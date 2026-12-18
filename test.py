@@ -33,7 +33,7 @@ PanelSpec = Tuple[str, Callable[[PuppetCharacter], None], float, float, float]
 
 def resolve_character(name: str, outfit: str = "suit") -> Tuple[str, CharacterConfig]:
     """Resolves a client character or built-in preset name to `(slug, CharacterConfig)`."""
-    key = (name or "gridnum").strip().lower().replace("-", "_").replace(" ", "_")
+    key = (name or "athlete").strip().lower().replace("-", "_").replace(" ", "_")
     if key in ("gridnum", "gridnum_host", "gridnum_suit", "host"):
         eff_outfit = "suit" if key == "gridnum_suit" else outfit
         cfg = gridnum_host(outfit=eff_outfit)
@@ -221,7 +221,7 @@ def export_pdf(pages: Sequence[Surface], out_pdf_path: str) -> None:
 
 
 def generate_hand_pose_report(
-    character: str = "gridnum",
+    character: str = "athlete",
     outfit: str = "suit",
     fmt: str = "both",
     out_dir: str = "hand_checks",
@@ -272,7 +272,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser = argparse.ArgumentParser(description="Render 3D hand-pose & turnaround inspection PNG/PDF sheets.")
     parser.add_argument(
         "--character",
-        default="gridnum",
+        default="athlete",
         help=f"Character key ('gridnum', 'gridnum_casual', 'athlete'/'vest', 'punk', or preset: {', '.join(CharacterPresets.list_names())})",
     )
     parser.add_argument("--outfit", default="suit", choices=("suit", "casual"), help="Wardrobe when character is 'gridnum'.")

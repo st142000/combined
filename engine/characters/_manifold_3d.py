@@ -2536,19 +2536,19 @@ def build_connected_torso_arms(
                 ]
             else:
                 top_stations = [
-                    (delt_origin,               ar * (0.99 + 0.03 * m_arm), ar * 0.91, ar * (0.93 + 0.02 * m_arm), {uarm_b: 0.78, clav_b: 0.22}, 0.88, 0.00, 0.00, ar * 0.01 * m_arm, False),
-                    (sh_pos + ax * (ul * 0.18), ar * (0.99 + 0.04 * m_arm), ar * 0.89, ar * (0.92 + 0.02 * m_arm), {uarm_b: 0.92, clav_b: 0.08}, 0.94, 0.00, 0.00, ar * 0.02 * m_arm, False),
-                    (sh_pos + ax * (ul * 0.35), ar * (0.91 + 0.02 * m_arm), ar * (0.86 + 0.02 * m_arm), ar * (0.86 + 0.02 * m_arm), {uarm_b: 0.98, clav_b: 0.02}, 0.96, 0.00, 0.00, ar * 0.02 * m_arm, False),
+                    (delt_origin,               ar * (0.98 + 0.03 * m_arm), ar * 0.90,                   ar * (0.92 + 0.02 * m_arm), {uarm_b: 0.78, clav_b: 0.22}, 0.88, 0.00, 0.00, ar * 0.01 * m_arm, False),
+                    (sh_pos + ax * (ul * 0.18), ar * (0.97 + 0.03 * m_arm), ar * (0.88 + 0.01 * m_arm),  ar * (0.91 + 0.02 * m_arm), {uarm_b: 0.92, clav_b: 0.08}, 0.94, 0.00, 0.00, ar * 0.02 * m_arm, False),
+                    (sh_pos + ax * (ul * 0.35), ar * (0.93 + 0.025 * m_arm), ar * (0.86 + 0.015 * m_arm), ar * (0.87 + 0.02 * m_arm), {uarm_b: 0.98, clav_b: 0.02}, 0.96, 0.00, 0.00, ar * 0.02 * m_arm, False),
                 ]
             return top_stations + [
-                # Smooth upper-arm fullness -> gentle supracondylar taper -> flush elbow -> subtle brachioradialis swell
-                (sh_pos + ax * (ul * 0.58),        ar * (0.90 + 0.04 * m_arm),  ar * (0.85 + 0.03 * m_arm),  ar * (0.85 + 0.04 * m_arm),  {uarm_b: 0.98, larm_b: 0.02},  0.96, 0.00, 0.00, ar * 0.035 * m_arm, False),
-                (sh_pos + ax * (ul * 0.84),        ar * (0.82 + 0.02 * m_arm),  ar * (0.78 + 0.01 * m_arm),  ar * (0.76 + 0.01 * m_arm),  {uarm_b: 0.90, larm_b: 0.10},  1.00, 0.00, 0.00, ar * 0.01 * m_arm,  False),
-                (sh_pos + ax * (ul * 0.93),        ar * (0.80 + 0.015 * m_arm), ar * (0.77 + 0.01 * m_arm),  ar * 0.74,                   {uarm_b: 0.72, larm_b: 0.28},  1.00, 0.00, 0.00, 0.00,               False),
-                (elb_pos,                          ar * (0.80 + 0.015 * m_arm), ar * (0.77 + 0.01 * m_arm),  ar * 0.73,                   {uarm_b: 0.46, larm_b: 0.54},  1.00, 0.00, 0.00, -ar * 0.01,         True),
-                (elb_pos + ax * (ll_eff * 0.080),  ar * (0.81 + 0.025 * m_arm), ar * (0.77 + 0.02 * m_arm),  ar * (0.73 + 0.015 * m_arm), {uarm_b: 0.14, larm_b: 0.86},  1.00, 0.00, 0.00, ar * 0.015 * m_arm, True),
-                (elb_pos + ax * (ll_eff * 0.220),  ar * (0.81 + 0.035 * m_arm), ar * (0.76 + 0.025 * m_arm), ar * (0.72 + 0.02 * m_arm),  {larm_b: 0.86, twist_b: 0.14}, 1.00, 0.00, 0.00, ar * 0.02 * m_arm,  True),
-                (elb_pos + ax * (ll_eff * 0.420),  ar * (0.71 + 0.02 * m_arm),  ar * (0.67 + 0.015 * m_arm), ar * (0.62 + 0.015 * m_arm), _fore_mix(0.42),               1.00, 0.00, 0.00, ar * 0.01 * m_arm,  True),
+                # Smooth deltoid-to-bicep sweep -> gradual supracondylar taper -> seamless elbow -> clean brachioradialis taper
+                (sh_pos + ax * (ul * 0.58),        ar * (0.91 + 0.03 * m_arm),  ar * (0.84 + 0.015 * m_arm), ar * (0.85 + 0.03 * m_arm),  {uarm_b: 0.98, larm_b: 0.02},  0.96, 0.00, 0.00, ar * 0.03 * m_arm,  False),
+                (sh_pos + ax * (ul * 0.84),        ar * (0.83 + 0.02 * m_arm),  ar * (0.79 + 0.01 * m_arm),  ar * (0.77 + 0.01 * m_arm),  {uarm_b: 0.90, larm_b: 0.10},  1.00, 0.00, 0.00, ar * 0.01 * m_arm,  False),
+                (sh_pos + ax * (ul * 0.93),        ar * (0.81 + 0.015 * m_arm), ar * (0.775 + 0.008 * m_arm), ar * 0.745,                 {uarm_b: 0.72, larm_b: 0.28},  1.00, 0.00, 0.00, 0.00,               False),
+                (elb_pos,                          ar * (0.805 + 0.015 * m_arm), ar * (0.770 + 0.008 * m_arm), ar * 0.735,                {uarm_b: 0.46, larm_b: 0.54},  1.00, 0.00, 0.00, -ar * 0.01,         True),
+                (elb_pos + ax * (ll_eff * 0.080),  ar * (0.810 + 0.020 * m_arm), ar * (0.766 + 0.010 * m_arm), ar * (0.73 + 0.015 * m_arm), {uarm_b: 0.14, larm_b: 0.86},  1.00, 0.00, 0.00, ar * 0.015 * m_arm, True),
+                (elb_pos + ax * (ll_eff * 0.220),  ar * (0.805 + 0.025 * m_arm), ar * (0.752 + 0.012 * m_arm), ar * (0.72 + 0.02 * m_arm),  {larm_b: 0.86, twist_b: 0.14}, 1.00, 0.00, 0.00, ar * 0.02 * m_arm,  True),
+                (elb_pos + ax * (ll_eff * 0.420),  ar * (0.715 + 0.018 * m_arm), ar * (0.672 + 0.012 * m_arm), ar * (0.62 + 0.015 * m_arm), _fore_mix(0.42),               1.00, 0.00, 0.00, ar * 0.01 * m_arm,  True),
                 (elb_pos + ax * (ll_eff * 0.640),  ar * (0.59 + 0.01 * m_arm),  ar * (0.57 + 0.01 * m_arm),  ar * 0.49,                   _fore_mix(0.66),               1.00, 0.00, 0.00, 0.00,               True),
                 (elb_pos + ax * (ll_eff * 0.785),  max(ar * 0.535, wri_ru * 1.02), max(ar * 0.530, wri_ru * 1.01), ar * 0.415,            _fore_mix(0.84),               1.00, 0.00, 0.00, 0.00,               True),
                 (elb_pos + ax * (ll_eff * 0.885),  wri_ru,                      wri_ru,                      wri_rz,                      {twist_b: 0.80, hand_b: 0.20}, 1.00, 0.00, 0.00, 0.00,               True),

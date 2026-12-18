@@ -1071,9 +1071,10 @@ class _RigFKMixin:
         th = float(self._torso_h) * self.scale
         sh_x = self._get_shoulder_x(tw)
         sh_y = self._get_shoulder_y(th)
-        waist_ratio = float(_get_shoulder_specs(tw, th, 0.0, self.config)[3])
+        t_specs = _get_shoulder_specs(tw, th, 0.0, self.config)
+        flank_x = float(t_specs[2]) * (0.55 * float(t_specs[3]) + 0.45 * float(t_specs[4]))
         ua_t = float(self.body_parts["upper_arm_L"].thickness) * self.scale
-        hip_x = 0.5 * tw * waist_ratio + ua_t * 0.14
+        hip_x = flank_x + ua_t * 0.16
         hip_y = 0.25 * th
         sh_l, el_l, _ = solve_two_bone_soft_ik((-sh_x, sh_y), (-hip_x, hip_y), l1_l, l2_l, bend_sign=1.0, soft_ratio=0.92)
         sh_r, el_r, _ = solve_two_bone_soft_ik((+sh_x, sh_y), (+hip_x, hip_y), l1_r, l2_r, bend_sign=-1.0, soft_ratio=0.92)

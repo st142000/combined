@@ -49,6 +49,7 @@ from ._skinning_3d import (
 )
 from ._skinning_3d import _quat_rotate_vec
 from ._clothing_casual import _draw_hoodie_back_drape
+from ._geom_math import get_face_points
 from ._clothing_neckwear import (
     draw_back_rounded_collar,
     draw_bowtie_overlay_3d,
@@ -1047,7 +1048,8 @@ def _draw_hybrid_atlas(
                 AntiAlias=True,
             ),
         )
-        # Dorsal thumb MCP knuckle crown highlight & ultra-delicate curved knuckle skin fold
+        # Dorsal thumb MCP knuckle warm subsurface glow, crown highlight & ultra-delicate curved skin fold
+        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.050, (warm_r, warm_g, warm_b, 9))
         _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.040, (lit_r, lit_g, lit_b, 14))
         _skin_crease_px(
             (
@@ -1058,8 +1060,9 @@ def _draw_hybrid_atlas(
             width_mul=0.0028, core_alpha=18, valley_alpha=8,
         )
 
-        # Palmar & dorsal thumb IP joint creases (+ subtle fleshy distal thumb pad highlight)
+        # Palmar & dorsal thumb IP joint creases (+ warm vascular subsurface blush & fleshy distal thumb pad highlight)
         p_th_pad_px = _b_uv_px(p_ip_3d + th_dir_h * (0.24 * 0.68 * hand_ar_h) + th_fwd_h * (r_th_ip * 0.65), True)
+        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.048, u_px_span * 0.125, (warm_r, warm_g, warm_b, 11))
         _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.036, u_px_span * 0.10, (lit_r, lit_g, lit_b, 12))
         for is_p_th, ca_th, va_th, w_th, surf_k, hw_k in (
             (True, 56, 22, 0.0042, (r_th_ip - 0.20 * r_th_base), 0.68),
@@ -1091,9 +1094,10 @@ def _draw_hybrid_atlas(
             fu_p, uf_p = _b_fu_uf(f"{dname}_pip_{sfx_h}")
             fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx_h}")
             fu_mc = fu_m + 0.16 * (fu_p - fu_m)
-            # Soft fleshy phalanx pad highlights between joints so fingers read as plump 3D cushions
+            # Soft fleshy phalanx pad highlights & warm vascular fingertip subsurface blush
             _soft_oval(_hx(0.50 * (fu_mc + fu_p)), _hy(palmar_cy, uf_m), h_span_abs * 0.036, u_px_span * (half_u_f * 0.78), (lit_r, lit_g, lit_b, 10))
             _soft_oval(_hx(0.50 * (fu_p + fu_d)), _hy(palmar_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.72), (lit_r, lit_g, lit_b, 10))
+            _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.042, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 11))
             _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.030, u_px_span * (half_u_f * 0.68), (lit_r, lit_g, lit_b, 12))
             # Palmar MCP crease
             _skin_crease(
@@ -1114,6 +1118,8 @@ def _draw_hybrid_atlas(
                 ((fu_d, uf_d - half_u_f * 0.72), (fu_d + 0.003, uf_d), (fu_d, uf_d + half_u_f * 0.72)),
                 width_mul=0.0036, core_alpha=44, valley_alpha=16,
             )
+            # Subtle warm living subsurface blush over dorsal PIP knuckle dome before delicate knuckle folds
+            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.028, u_px_span * (half_u_f * 0.86), (warm_r, warm_g, warm_b, 8))
             # Whisper-subtle curved dorsal PIP & DIP knuckle skin folds (dissolved into skin)
             _skin_crease_px(
                 (
@@ -1211,6 +1217,7 @@ def _draw_hybrid_atlas(
                     AntiAlias=True,
                 ),
             )
+            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.056, (warm_r, warm_g, warm_b, 9))
             _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.044, (lit_r, lit_g, lit_b, 12))
 
         # Biologically accurate universal nail palette across all complexions (pale -> light -> medium -> tan -> olive -> brown -> dark -> deep):
@@ -1221,9 +1228,9 @@ def _draw_hybrid_atlas(
         bed_mid_r  = 166.0 + (250.0 - 166.0) * (t_lum_h ** 0.70)
         bed_mid_g  = 128.0 + (214.0 - 128.0) * (t_lum_h ** 0.75)
         bed_mid_b  = 116.0 + (202.0 - 116.0) * (t_lum_h ** 0.78)
-        tip_tgt_r  = 214.0 + (254.0 - 214.0) * (t_lum_h ** 0.65)
-        tip_tgt_g  = 198.0 + (248.0 - 198.0) * (t_lum_h ** 0.65)
-        tip_tgt_b  = 180.0 + (238.0 - 180.0) * (t_lum_h ** 0.65)
+        tip_tgt_r  = 184.0 + (253.0 - 184.0) * (t_lum_h ** 0.76)
+        tip_tgt_g  = 162.0 + (246.0 - 162.0) * (t_lum_h ** 0.76)
+        tip_tgt_b  = 144.0 + (236.0 - 144.0) * (t_lum_h ** 0.76)
 
         nail_prox_r = max(0, min(255, int(round(bed_prox_r * 0.82 + skin_col[0] * 0.18))))
         nail_prox_g = max(0, min(255, int(round(bed_prox_g * 0.82 + skin_col[1] * 0.18))))
@@ -1231,9 +1238,9 @@ def _draw_hybrid_atlas(
         nail_r      = max(0, min(255, int(round(bed_mid_r  * 0.85 + skin_col[0] * 0.15))))
         nail_g      = max(0, min(255, int(round(bed_mid_g  * 0.85 + skin_col[1] * 0.15))))
         nail_b      = max(0, min(255, int(round(bed_mid_b  * 0.85 + skin_col[2] * 0.15))))
-        nail_tip_r  = max(0, min(255, int(round(tip_tgt_r  * 0.90 + skin_col[0] * 0.10))))
-        nail_tip_g  = max(0, min(255, int(round(tip_tgt_g  * 0.90 + skin_col[1] * 0.10))))
-        nail_tip_b  = max(0, min(255, int(round(tip_tgt_b  * 0.90 + skin_col[2] * 0.10))))
+        nail_tip_r  = max(0, min(255, int(round(tip_tgt_r  * 0.86 + skin_col[0] * 0.14))))
+        nail_tip_g  = max(0, min(255, int(round(tip_tgt_g  * 0.86 + skin_col[1] * 0.14))))
+        nail_tip_b  = max(0, min(255, int(round(tip_tgt_b  * 0.86 + skin_col[2] * 0.14))))
         lun_r = max(0, min(255, int(round(nail_r * 0.42 + tip_tgt_r * 0.58))))
         lun_g = max(0, min(255, int(round(nail_g * 0.42 + tip_tgt_g * 0.58))))
         lun_b = max(0, min(255, int(round(nail_b * 0.42 + tip_tgt_b * 0.58))))
@@ -1488,15 +1495,18 @@ def _draw_hybrid_atlas(
                 )
 
             # Natural translucent keratin free-edge crescent (~16-18% distal smile tip) calibrated per skin tone
-            tip_edge_r = min(255, int(round(nail_tip_r * 0.82 + 255 * 0.18)))
-            tip_edge_g = min(255, int(round(nail_tip_g * 0.82 + 251 * 0.18)))
-            tip_edge_b = min(255, int(round(nail_tip_b * 0.82 + 244 * 0.18)))
+            w_edge_l = 0.04 + 0.12 * t_lum_h
+            tip_edge_r = min(255, int(round(nail_tip_r * (1.0 - w_edge_l) + 255 * w_edge_l)))
+            tip_edge_g = min(255, int(round(nail_tip_g * (1.0 - w_edge_l) + 251 * w_edge_l)))
+            tip_edge_b = min(255, int(round(nail_tip_b * (1.0 - w_edge_l) + 244 * w_edge_l)))
+            tip_mid_a = max(96, min(140, int(round(108 + 26 * t_lum_h))))
+            tip_end_a = max(180, min(240, int(round(192 + 44 * t_lum_h))))
             tip_grad = skia.GradientShader.MakeLinear(
                 points=[skia.Point(0.58, 0.0), skia.Point(1.0, 0.0)],
                 colors=[
                     skia.ColorSetARGB(0, nail_r, nail_g, nail_b),
-                    skia.ColorSetARGB(132, nail_tip_r, nail_tip_g, nail_tip_b),
-                    skia.ColorSetARGB(238, tip_edge_r, tip_edge_g, tip_edge_b),
+                    skia.ColorSetARGB(tip_mid_a, nail_tip_r, nail_tip_g, nail_tip_b),
+                    skia.ColorSetARGB(tip_end_a, tip_edge_r, tip_edge_g, tip_edge_b),
                 ],
                 positions=[0.0, 0.36, 1.0],
             )
@@ -1841,6 +1851,257 @@ def _compute_hand_info(
     }
 
 
+_ARM_BONE_SETS: Tuple[Tuple[int, ...], Tuple[int, ...]] = (
+    tuple(
+        BONE_INDEX[k] for k in (
+            "clavicle_L", "upper_arm_L", "lower_arm_L", "forearm_twist_L",
+            "hand_L", "metacarpal_ulnar_L", "thumb_cmc_L", "thumb_L", "thumb_tip_L",
+            "index_L", "index_pip_L", "index_tip_L",
+            "middle_L", "middle_pip_L", "middle_tip_L",
+            "ring_L", "ring_pip_L", "ring_tip_L",
+            "pinky_L", "pinky_pip_L", "pinky_tip_L",
+        )
+    ),
+    tuple(
+        BONE_INDEX[k] for k in (
+            "clavicle_R", "upper_arm_R", "lower_arm_R", "forearm_twist_R",
+            "hand_R", "metacarpal_ulnar_R", "thumb_cmc_R", "thumb_R", "thumb_tip_R",
+            "index_R", "index_pip_R", "index_tip_R",
+            "middle_R", "middle_pip_R", "middle_tip_R",
+            "ring_R", "ring_pip_R", "ring_tip_R",
+            "pinky_R", "pinky_pip_R", "pinky_tip_R",
+        )
+    ),
+)
+
+
+def _apply_hand_body_contact_shadow(
+    hyb: ConnectedTorsoArmsData,
+    s_verts: np.ndarray,
+    s_norms: np.ndarray,
+    base_colors: np.ndarray,
+    dyn_skin_cols: Optional[np.ndarray],
+    cap_a: np.ndarray,
+    cap_b: np.ndarray,
+    p_orig: np.ndarray,
+    p_ax: np.ndarray,
+    p_dims: np.ndarray,
+    light_rad: float,
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+    """Applies soft 3D contact shadow under hands hovering closely over the torso or opposite arm."""
+    m_data = hyb.mesh
+    n_sim = s_verts.shape[0]
+    non_self = getattr(hyb, "_non_self_arm_masks", None)
+    if non_self is None:
+        b0 = m_data.bone_ids[:, 0]
+        non_self = (
+            ~np.isin(b0, _ARM_BONE_SETS[0]),
+            ~np.isin(b0, _ARM_BONE_SETS[1]),
+        )
+        try:
+            setattr(hyb, "_non_self_arm_masks", non_self)
+        except AttributeError:
+            pass
+
+    sh_occ = np.zeros(n_sim, dtype=np.float32)
+    any_hit = False
+    # Slight directional offset opposite studio key light in Y-up 3D space
+    lx_off = -math.cos(light_rad) * 0.22
+    ly_off = +math.sin(light_rad) * 0.22
+
+    for sd in (0, 1):
+        plen = float(p_dims[sd, 0])
+        pw = float(p_dims[sd, 1])
+        if plen < 1e-4 or pw < 1e-4:
+            continue
+        # 6 compact shadow spheres per hand (palm center, knuckle bar, and 4 mid-finger segments)
+        c_pts = np.empty((6, 3), dtype=np.float32)
+        c_rad = np.empty(6, dtype=np.float32)
+        c_pts[0] = p_orig[sd] + p_ax[sd] * (0.46 * plen)
+        c_rad[0] = 0.92 * pw
+        c_pts[1] = p_orig[sd] + p_ax[sd] * (0.88 * plen)
+        c_rad[1] = 0.84 * pw
+        for f_k in range(4):
+            si = (f_k + 1) * 3 + 1
+            c_pts[2 + f_k] = 0.5 * (cap_a[sd, si] + cap_b[sd, si])
+            c_rad[2 + f_k] = 0.44 * pw
+
+        r_max = float(np.max(c_rad)) * 1.60
+        z_max_d = float(np.max(c_rad)) * 3.10
+        x_lo = float(np.min(c_pts[:, 0])) - r_max
+        x_hi = float(np.max(c_pts[:, 0])) + r_max
+        y_lo = float(np.min(c_pts[:, 1])) - r_max
+        y_hi = float(np.max(c_pts[:, 1])) + r_max
+        z_hi = float(np.max(c_pts[:, 2]))
+        z_lo = float(np.min(c_pts[:, 2])) - z_max_d
+
+        cand_mask = (
+            non_self[sd]
+            & (s_verts[:, 0] >= x_lo) & (s_verts[:, 0] <= x_hi)
+            & (s_verts[:, 1] >= y_lo) & (s_verts[:, 1] <= y_hi)
+            & (s_verts[:, 2] >= z_lo) & (s_verts[:, 2] <= z_hi)
+            & (s_norms[:, 2] > 0.08)
+        )
+        c_idx = np.nonzero(cand_mask)[0]
+        if c_idx.size == 0:
+            continue
+
+        cv = s_verts[c_idx]
+        cn_z = np.clip(s_norms[c_idx, 2], 0.25, 1.0)
+        local_occ = np.zeros(c_idx.size, dtype=np.float32)
+        for j in range(6):
+            r_j = float(c_rad[j])
+            dz = float(c_pts[j, 2]) - cv[:, 2]
+            z_span = 3.10 * r_j
+            tz = np.clip(1.0 - dz / max(1e-4, z_span), 0.0, 1.0)
+            tz = np.where((dz > 0.02 * r_j) & (dz < z_span), tz, 0.0)
+            # Soft onset right behind hand so grazing contacts never hard-step
+            tz *= np.clip((dz - 0.02 * r_j) / max(1e-4, 0.28 * r_j), 0.0, 1.0)
+            dx = cv[:, 0] - (float(c_pts[j, 0]) + lx_off * dz)
+            dy = cv[:, 1] - (float(c_pts[j, 1]) + ly_off * dz)
+            r_xy = 1.55 * r_j
+            t_xy = np.clip(1.0 - np.hypot(dx, dy) / max(1e-4, r_xy), 0.0, 1.0)
+            occ_j = 0.22 * (t_xy * t_xy) * (tz * tz) * cn_z
+            local_occ = np.maximum(local_occ, occ_j)
+
+        hit = local_occ > 1e-3
+        if np.any(hit):
+            any_hit = True
+            h_idx = c_idx[hit]
+            sh_occ[h_idx] = np.maximum(sh_occ[h_idx], local_occ[hit])
+
+    if not any_hit:
+        return None, dyn_skin_cols
+
+    ren_occ = sh_occ[m_data.render_sim_idx]
+    cloth_cols = base_colors.copy()
+    cloth_mul = 1.0 - ren_occ
+    cloth_cols[:, 0] *= cloth_mul
+    cloth_cols[:, 1] *= cloth_mul
+    cloth_cols[:, 2] *= cloth_mul
+
+    skin_cols = dyn_skin_cols.copy() if dyn_skin_cols is not None else base_colors.copy()
+    skin_cols[:, 0] *= (1.0 - ren_occ * 0.54)
+    skin_cols[:, 1] *= (1.0 - ren_occ * 0.74)
+    skin_cols[:, 2] *= (1.0 - ren_occ * 0.84)
+    return cloth_cols, skin_cols
+
+
+def _draw_hand_head_contact_shadow(
+    canvas: Any,
+    rig: Any,
+    head_part: Any,
+    head_bounds: Tuple[float, float, float, float],
+    eff_head_rot: float,
+    cross_L: bool,
+    cross_R: bool,
+    cap_a: np.ndarray,
+    cap_b: np.ndarray,
+    cap_r: np.ndarray,
+    p_orig: np.ndarray,
+    p_ax: np.ndarray,
+    p_dims: np.ndarray,
+    tx_scr: float,
+    ty_scr: float,
+    px_per_unit: float,
+    light_rad: float,
+) -> None:
+    """Draws a warm, complexion-matched feathered contact shadow from a head-crossing hand strictly inside the jaw/face silhouette."""
+    if canvas is None or head_part is None or rig.opacity <= 0:
+        return
+    if not (cross_L or cross_R):
+        return
+    hx_c, hy_c, hw_c, hh_c = head_bounds
+    if hw_c <= 2.0 or hh_c <= 2.0:
+        return
+
+    cfg = getattr(rig, "config", None)
+    head_yaw = max(-1.0, min(1.0, float(getattr(head_part, "head_yaw", getattr(cfg, "head_yaw", 0.0) if cfg else 0.0))))
+    jaw_drop = max(0.0, min(1.0, float(getattr(head_part, "jaw_drop", 0.0))))
+    pts = get_face_points(head_part.face_shape, 0.0, 0.0, hw_c, hh_c, jaw_drop=jaw_drop, yaw=head_yaw, config=cfg)
+    if len(pts) < 3:
+        return
+
+    head_path = skia.Path()
+    head_path.moveTo(float(pts[0][0]), float(pts[0][1]))
+    for pt in pts[1:]:
+        head_path.lineTo(float(pt[0]), float(pt[1]))
+    head_path.close()
+
+    triad = derive_skin_triad(cfg.get_skin()) if (cfg and hasattr(cfg, "get_skin")) else {"line": (160, 110, 80)}
+    line_col = cfg.get_skin_line_color() if (cfg and hasattr(cfg, "get_skin_line_color")) else triad["line"]
+    sh_r = max(14, min(190, int(round(line_col[0] * 0.78))))
+    sh_g = max(10, min(150, int(round(line_col[1] * 0.70))))
+    sh_b = max(8,  min(130, int(round(line_col[2] * 0.64))))
+
+    sh_dx = -math.cos(light_rad) * 3.6 * px_per_unit
+    sh_dy = -math.sin(light_rad) * 3.6 * px_per_unit
+    sh_alpha = max(0, min(255, int(round(34 * (rig.opacity / 255.0)))))
+    if sh_alpha < 2:
+        return
+
+    def _to_scr(p3: np.ndarray) -> Tuple[float, float]:
+        return (float(tx_scr + p3[0] * px_per_unit + sh_dx), float(ty_scr - p3[1] * px_per_unit + sh_dy))
+
+    canvas.save()
+    canvas.translate(float(hx_c), float(hy_c))
+    if abs(eff_head_rot) > 0.01:
+        canvas.rotate(float(eff_head_rot))
+    canvas.clipPath(head_path, doAntiAlias=True)
+    if abs(eff_head_rot) > 0.01:
+        canvas.rotate(float(-eff_head_rot))
+    canvas.translate(float(-hx_c), float(-hy_c))
+
+    blur_sig = max(2.2, hw_c * 0.044)
+    for sd, active in ((0, cross_L), (1, cross_R)):
+        if not active:
+            continue
+        plen = float(p_dims[sd, 0])
+        pw = float(p_dims[sd, 1])
+        if plen < 1e-4 or pw < 1e-4:
+            continue
+        # Soft palm cushion shadow
+        p0_s = _to_scr(p_orig[sd] + p_ax[sd] * (0.18 * plen))
+        p1_s = _to_scr(p_orig[sd] + p_ax[sd] * (0.92 * plen))
+        palm_sw = max(2.5, pw * 1.65 * px_per_unit)
+        p_palm = skia.Path()
+        p_palm.moveTo(p0_s[0], p0_s[1])
+        p_palm.lineTo(p1_s[0], p1_s[1])
+        canvas.drawPath(
+            p_palm,
+            skia.Paint(
+                Color=skia.ColorSetARGB(sh_alpha, sh_r, sh_g, sh_b),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=float(palm_sw),
+                StrokeCap=skia.Paint.kRound_Cap,
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(blur_sig)),
+                AntiAlias=True,
+            ),
+        )
+        # Thumb & index/middle finger shadow capsules (primary jawline contact points in Thinking pose)
+        for d_idx in (0, 1, 2):
+            s0 = d_idx * 3
+            a_s = _to_scr(cap_a[sd, s0])
+            m_s = _to_scr(cap_b[sd, s0 + 1])
+            b_s = _to_scr(cap_b[sd, s0 + 2])
+            f_sw = max(1.8, float(cap_r[sd, s0 + 1]) * 1.95 * px_per_unit)
+            p_dig = skia.Path()
+            p_dig.moveTo(a_s[0], a_s[1])
+            p_dig.quadTo(m_s[0], m_s[1], b_s[0], b_s[1])
+            canvas.drawPath(
+                p_dig,
+                skia.Paint(
+                    Color=skia.ColorSetARGB(int(round(sh_alpha * 0.88)), sh_r, sh_g, sh_b),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=float(f_sw),
+                    StrokeCap=skia.Paint.kRound_Cap,
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(blur_sig * 0.82)),
+                    AntiAlias=True,
+                ),
+            )
+    canvas.restore()
+
+
 def _is_arm_crossing_head(
     rig: Any,
     is_left: bool,
@@ -2081,12 +2342,17 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         )
     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
 
+    light_ang = float(getattr(rig.config, "light_angle", -42.0))
+    l_rad = math.radians(light_ang)
+    dyn_cloth_cols: Optional[np.ndarray] = None
     dyn_skin_cols: Optional[np.ndarray] = None
+    hand_caps: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
     h_ao_idx = getattr(hyb, "hand_ao_vert_idx", None)
     if h_ao_idx is not None and len(h_ao_idx) > 0:
         cap_a, cap_b, cap_r, p_orig, p_ax, p_up, p_fwd, p_dims = build_hand_ao_capsules(
             rp, dq_r, dq_d, posed_quats,
         )
+        hand_caps = (cap_a, cap_b, cap_r, p_orig, p_ax, p_dims)
         dyn_skin_cols = compute_hand_contact_ao_numba(
             s_verts,
             s_norms,
@@ -2107,6 +2373,10 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             p_up,
             p_fwd,
             p_dims,
+        )
+        dyn_cloth_cols, dyn_skin_cols = _apply_hand_body_contact_shadow(
+            hyb, s_verts, s_norms, m_data.render_colors, dyn_skin_cols,
+            cap_a, cap_b, p_orig, p_ax, p_dims, l_rad,
         )
 
     ren_v = s_verts[m_data.render_sim_idx]
@@ -2184,8 +2454,6 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         ortho_height=ortho_h,
     )
 
-    light_ang = float(getattr(rig.config, "light_angle", -42.0))
-    l_rad = math.radians(light_ang)
     lights = [
         # Primary studio key
         GL3DLight(kind="directional", direction=(math.cos(l_rad) * 0.72, -math.sin(l_rad) * 0.68, 0.78), color=(1.0, 0.98, 0.96), intensity=0.68),
@@ -2219,7 +2487,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     cross_R = False if is_back else _is_arm_crossing_head(rig, False, right_front, hand_R, head_bounds)
 
     with shared_gl_context():
-        _update_gl_mesh_geom(mesh_base_cloth, base_cloth_v_idx, ren_v, ren_n)
+        _update_gl_mesh_geom(mesh_base_cloth, base_cloth_v_idx, ren_v, ren_n, dyn_cloth_cols if dyn_cloth_cols is not None else m_data.render_colors)
         _update_gl_mesh_geom(mesh_base_skin, base_skin_v_idx, ren_v, ren_n, dyn_skin_cols)
         if cross_L:
             _update_gl_mesh_geom(mesh_larm_cloth, larm_cloth_v_idx, ren_v, ren_n)
@@ -2333,8 +2601,16 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     if head_part is not None:
         rig._draw_hair_acc_pass(surface, camera, use_cache, cfg_key, eff_head_rot, is_back)
 
-    # GL Pass 2 (clipped cleanly above chin/neck so crossing forearms + 3D hands sit in front of jaw)
+    # GL Pass 2 (warm jaw-clipped contact shadow + crossing forearms/hands in front of jaw)
     if pass2_meshes:
+        if hand_caps is not None and not is_back:
+            _draw_hand_head_contact_shadow(
+                canvas, rig, head_part, head_bounds, eff_head_rot,
+                cross_L, cross_R,
+                hand_caps[0], hand_caps[1], hand_caps[2],
+                hand_caps[3], hand_caps[4], hand_caps[5],
+                tx_scr, ty_scr, px_per_unit, l_rad,
+            )
         clipped_head = canvas is not None
         if clipped_head:
             canvas.save()
