@@ -1012,9 +1012,10 @@ def _append_sculpted_3d_hand(
         ao_palmar=0.97, dorsal_arch=0.08, hollow_cup=0.10,
         ao_rad_web=0.96,
     )
+    w_wrist_mid = _blend_weight_dicts([builder.weights[prev_ring[5]], builder.weights[base_ring[6]]])
     _bridge_ring_8_to_10(
         builder, prev_ring, base_ring,
-        w_mid_fn=lambda _: {hand_b: 1.00},
+        w_mid_fn=lambda _: dict(w_wrist_mid),
         zone=arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin,
     )
 
@@ -3317,7 +3318,7 @@ def build_connected_torso_arms(
                             flex_bone_arr[vi] = j_b
                             flex_w_arr[vi] = fw_c
 
-        # Soft palm bridge fairing across extraordinary web poles
+        # Soft palm bridge fairing across extraordinary web poles + smooth wrist-curl hinge band & PSD
         wri_p_r = rest.bone_heads[hand_p_b]
         ax_p_r = rest.bone_dirs[hand_p_b]
         palm_len_p = 0.84 * 1.030 * float(hand_ar_ref)
@@ -3327,6 +3328,42 @@ def build_connected_torso_arms(
             in_bridge = (d_palm >= 0.42 * palm_len_p) & (d_palm <= 1.02 * palm_len_p)
             for vi in palm_cands[in_bridge]:
                 hand_fair_weights[int(vi)] = max(hand_fair_weights[int(vi)], 0.16)
+
+        twist_p_b = BONE_INDEX[f"forearm_twist_{sfx}"]
+        wri_band_len = 0.24 * palm_len_p
+        wri_cands = np.nonzero(np.isin(mesh.bone_ids[:, 0], (twist_p_b, hand_p_b)))[0]
+        if wri_cands.size > 0:
+            rel_w = sv[wri_cands] - wri_p_r
+            d_ax_w = rel_w @ ax_p_r
+            d_z_w = rel_w @ fwd_world
+            d_perp_w = np.linalg.norm(rel_w - np.outer(d_ax_w, ax_p_r), axis=1)
+            # Only apply wrist-curl PSD/fairing on bare skin wrist vertices (avoid disturbing stiff suit cuffs)
+            is_skin_w = np.abs(d_ax_w) <= wri_band_len
+            if long_sleeve:
+                is_skin_w = is_skin_w & (d_ax_w >= 0.04 * palm_len_p)
+            for ci in np.nonzero(is_skin_w)[0]:
+                vi = int(wri_cands[ci])
+                bell_w = 0.5 * (1.0 + math.cos(math.pi * float(d_ax_w[ci]) / max(1e-5, wri_band_len)))
+                hand_fair_weights[vi] = max(hand_fair_weights[vi], float(0.20 * bell_w))
+                z_norm_w = float(d_z_w[ci]) / max(1e-5, float(d_perp_w[ci]))
+                if z_norm_w < -0.25:
+                    w_dw = min(1.0, (-z_norm_w - 0.25) / 0.65)
+                    psd_kn_idx_l.append(vi)
+                    psd_kn_par_l.append(twist_p_b)
+                    psd_kn_bone_l.append(hand_p_b)
+                    psd_kn_dir_l.append((0.0, 0.0, -1.0))
+                    psd_kn_w_l.append(0.085 * 0.205 * float(hand_ar_ref) * bell_w * w_dw)
+                elif z_norm_w > 0.30:
+                    w_pw = min(1.0, (z_norm_w - 0.30) / 0.55)
+                    psd_cr_idx_l.append(vi)
+                    psd_cr_par_l.append(twist_p_b)
+                    psd_cr_bone_l.append(hand_p_b)
+                    psd_cr_dir_l.append((0.0, 0.0, -1.0))
+                    psd_cr_w_l.append(0.055 * 0.205 * float(hand_ar_ref) * bell_w * w_pw)
+                    fw_w = float(bell_w * w_pw * 0.85)
+                    if fw_w > flex_w_arr[vi]:
+                        flex_bone_arr[vi] = hand_p_b
+                        flex_w_arr[vi] = fw_w
 
         # Smooth thenar pad fullness + palmar thumb IP crease tracking
         has_cmc = np.any(mesh.bone_ids == t_cmc_p_b, axis=1)

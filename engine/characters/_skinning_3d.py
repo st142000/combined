@@ -139,6 +139,79 @@ def _pose_wrist_align_deg(hp_e: HandPose, cross_l: float) -> Tuple[float, float]
     return (0.0, 0.0)
 
 
+def _clamp_wrist_rom_ellipse(ext_deg: float, uln_deg: float) -> Tuple[float, float]:
+    """Enforces anatomical elliptical radiocarpal/midcarpal ROM (`+70` ext, `-75` curl, `+35` ulnar, `-22` radial)."""
+    e = float(ext_deg)
+    u = float(uln_deg)
+    e_lim = 70.0 if e >= 0.0 else 75.0
+    u_lim = 35.0 if u >= 0.0 else 22.0
+    rho = math.hypot(e / e_lim, u / u_lim)
+    if rho > 1.0:
+        inv_rho = 1.0 / rho
+        e *= inv_rho
+        u *= inv_rho
+    return e, u
+
+
+def _wrist_rest_basis(rest_ax: np.ndarray, sx_sign: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Returns orthonormal rest wrist basis `(ax, radial_up, palmar_fwd)`."""
+    ax = np.asarray(rest_ax, dtype=np.float64)
+    ax /= max(1e-7, float(np.linalg.norm(ax)))
+    fwd = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    up = np.cross(fwd, ax) * float(sx_sign)
+    up_n = float(np.linalg.norm(up))
+    if up_n < 1e-6:
+        up = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+    else:
+        up /= up_n
+    fwd_o = np.cross(ax, up) * float(sx_sign)
+    fwd_o /= max(1e-7, float(np.linalg.norm(fwd_o)))
+    return ax.astype(np.float32), up.astype(np.float32), fwd_o.astype(np.float32)
+
+
+def _extract_wrist_swing_deg(
+    q_tw: np.ndarray,
+    q_cand: np.ndarray,
+    rest_ax: np.ndarray,
+    sx_sign: float,
+) -> Tuple[float, float]:
+    """Projects any candidate hand rotation onto twist-free 2-DOF geodesic `(ext_deg, uln_deg)` in `q_tw` frame."""
+    r_ax, r_up, r_fwd = _wrist_rest_basis(rest_ax, sx_sign)
+    tw_ax = _quat_rotate_vec(q_tw, r_ax)
+    tw_up = _quat_rotate_vec(q_tw, r_up)
+    tw_fwd = _quat_rotate_vec(q_tw, r_fwd)
+    h_ax = _quat_rotate_vec(q_cand, r_ax)
+    x = float(np.clip(np.dot(h_ax, tw_ax), -1.0, 1.0))
+    y = float(np.dot(h_ax, tw_up))   # +radial, -ulnar
+    z = float(np.dot(h_ax, tw_fwd))  # +palmar curl, -dorsal extension
+    yz = math.hypot(y, z)
+    if yz < 1e-7:
+        return 0.0, 0.0
+    ang_deg = math.degrees(math.acos(x))
+    return -ang_deg * (z / yz), -ang_deg * (y / yz)
+
+
+def _build_pure_wrist_swing(
+    q_tw: np.ndarray,
+    rest_ax: np.ndarray,
+    sx_sign: float,
+    ext_deg: float,
+    uln_deg: float,
+) -> Tuple[np.ndarray, float, float]:
+    """Builds exact 0-twist geodesic 2-DOF wrist rotation clamped strictly inside the human elliptical ROM."""
+    ext_c, uln_c = _clamp_wrist_rom_ellipse(ext_deg, uln_deg)
+    _, r_up, r_fwd = _wrist_rest_basis(rest_ax, sx_sign)
+    tw_up = _quat_rotate_vec(q_tw, r_up)
+    tw_fwd = _quat_rotate_vec(q_tw, r_fwd)
+    # Rotation vector lies strictly in the (tw_up, tw_fwd) plane orthogonal to tw_ax -> mathematically 0.000 deg axial twist
+    rot_vec = tw_up * (float(sx_sign) * math.radians(ext_c)) + tw_fwd * (-float(sx_sign) * math.radians(uln_c))
+    ang = float(np.linalg.norm(rot_vec))
+    if ang < 1e-7:
+        return q_tw.copy(), ext_c, uln_c
+    q_sw = _quat_from_axis_angle(rot_vec / ang, ang)
+    return _quat_mul(q_sw, q_tw), ext_c, uln_c
+
+
 _THUMB_IK_CACHE: Dict[Tuple[int, bool, HandPose, Optional[float]], Tuple[float, float, float, float, float]] = {}
 _MAX_THUMB_IK_CACHE = 256
 
@@ -1490,7 +1563,13 @@ def evaluate_pose_dq_3d_ex(
 
         posed_wri = posed_elb + _quat_rotate_vec(q_l_delta, rest.bone_heads[h_b] - rest.bone_heads[l_b])
         posed_heads[h_b] = posed_wri
-        w_ang_deg = float((getattr(rig, "_talk_wrist_offsets", None) or {}).get(h_k, wrist_angs.get(side_k, 0.0)))
+        talk_ext_raw = float((getattr(rig, "_talk_wrist_offsets", None) or {}).get(h_k, 0.0))
+        manual_w_ang = float(wrist_angs.get(side_k, 0.0))
+        w_ctrl = (getattr(rig, "_wrist_ctrl", None) or {}).get(side_k) or {}
+        user_flex_deg = float(w_ctrl.get("flex_deg") or 0.0)
+        user_dev_deg = float(w_ctrl.get("dev_deg") or 0.0)
+        user_pron_override = w_ctrl.get("pronate_deg", None)
+
         w_ik_world = 0.0
         delta_w = 0.0
         aik = (getattr(rig, "_arm_ik", None) or {}).get(side_k, {})
@@ -1501,72 +1580,70 @@ def evaluate_pose_dq_3d_ex(
             delta_w = max(-65.0, min(65.0, delta_w))
             w_ik_world = max(0.0, min(1.0, float(aik["weight"])))
 
-        # Studio pose-specific wrist orientation with smooth interpolation across hand_blend and think_w
+        # Studio pose-specific forearm pronation & Thinking cradle blend
         base_hp = HandPose.RELAXED if (is_l and tw_eff > 1e-4 and hp == HandPose.THINKING and hand_blend is None) else hp
         if hand_blend is not None and len(hand_blend) >= 5:
             pa, oa, pb, ob, wb = hand_blend[:5]
+            w_b = max(0.0, min(1.0, float(wb)))
             p_a = _pose_pronate_deg(pa, oa, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
             p_b = _pose_pronate_deg(pb, ob, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
-            pronate_deg = p_a + (p_b - p_a) * max(0.0, min(1.0, float(wb)))
-        else:
-            pronate_deg = _pose_pronate_deg(base_hp, h_open, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
-
-        if tw_eff > 1e-4 and hand_blend is None:
-            th_pronate = _pose_pronate_deg(HandPose.THINKING, None, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
-            pronate_deg = pronate_deg * (1.0 - tw_eff) + th_pronate * tw_eff
-
-        # Distribute pronation along forearm_twist_L/R (0% elbow -> 100% wrist); wrist has 0 deg axial twist!
-        q_pronate = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(pronate_deg))
-        posed_heads[tw_b] = posed_elb
-        q_tw = _quat_mul(q_pronate, q_l_delta)
-        posed_quats[tw_b] = q_tw
-        if tilt_wrist_bone:
-            q_wri_tilt = _quat_from_axis_angle(torso_fwd, -math.radians(w_ang_deg * (1.0 - w_ik_world)))
-            if w_ik_world > 1e-4:
-                q_wri_tilt = _quat_mul(_quat_from_axis_angle(fwd_axis, -math.radians(delta_w * w_ik_world)), q_wri_tilt)
-            posed_quats[h_b] = _quat_mul(q_wri_tilt, q_tw)
-        else:
-            posed_quats[h_b] = q_tw
-
-        if hand_blend is not None and len(hand_blend) >= 5:
-            pa, _, pb, _, wb = hand_blend[:5]
+            pronate_deg = p_a + (p_b - p_a) * w_b
             e_a, u_a = _pose_wrist_align_deg(pa, cross_chest_l)
             e_b, u_b = _pose_wrist_align_deg(pb, cross_chest_l)
-            w_b = max(0.0, min(1.0, float(wb)))
             wri_ext_deg = e_a + (e_b - e_a) * w_b
             wri_uln_deg = u_a + (u_b - u_a) * w_b
-        else:
-            wri_ext_deg, wri_uln_deg = _pose_wrist_align_deg(base_hp, cross_chest_l)
-            if tw_eff > 1e-4:
-                wri_ext_deg *= (1.0 - tw_eff)
-                wri_uln_deg *= (1.0 - tw_eff)
-
-        if abs(wri_ext_deg) > 1e-3 or abs(wri_uln_deg) > 1e-3:
-            rest_up_w0 = np.cross(np.array([0.0, 0.0, 1.0], dtype=np.float32), rest.bone_dirs[h_b]) * sx_sign
-            w_up = _quat_rotate_vec(posed_quats[h_b], rest_up_w0)
-            w_fwd = _quat_rotate_vec(posed_quats[h_b], fwd_axis)
-            q_ext = _quat_from_axis_angle(w_up, +sx_sign * math.radians(wri_ext_deg))
-            q_dev = _quat_from_axis_angle(w_fwd, -sx_sign * math.radians(wri_uln_deg))
-            posed_quats[h_b] = _quat_mul(q_dev, _quat_mul(q_ext, posed_quats[h_b]))
-
-        if hand_blend is not None and len(hand_blend) >= 5:
-            pa, _, pb, _, wb = hand_blend[:5]
-            w_b = max(0.0, min(1.0, float(wb)))
             cradle_w = (1.0 if pa == HandPose.THINKING else 0.0) * (1.0 - w_b) + (
                 1.0 if pb == HandPose.THINKING else 0.0
             ) * w_b
-        elif is_l and tw_eff > 1e-4:
-            cradle_w = tw_eff
         else:
-            cradle_w = 1.0 if hp == HandPose.THINKING else 0.0
+            pronate_deg = _pose_pronate_deg(base_hp, h_open, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
+            wri_ext_deg, wri_uln_deg = _pose_wrist_align_deg(base_hp, cross_chest_l)
+            if tw_eff > 1e-4:
+                th_pronate = _pose_pronate_deg(HandPose.THINKING, None, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
+                pronate_deg = pronate_deg * (1.0 - tw_eff) + th_pronate * tw_eff
+                wri_ext_deg *= (1.0 - tw_eff)
+                wri_uln_deg *= (1.0 - tw_eff)
+            cradle_w = tw_eff if (is_l and tw_eff > 1e-4) else (1.0 if hp == HandPose.THINKING else 0.0)
 
+        # Route 100% of axial forearm rotation (including Thinking roll & user pronation) onto forearm_twist_L/R,
+        # clamped strictly inside radioulnar ROM [-160, +60] so DQS never hits +-180 antipodal seam!
+        if user_pron_override is not None:
+            eff_pronate_deg = float(user_pron_override)
+        else:
+            eff_pronate_deg = pronate_deg + 4.0 * cradle_w
+        eff_pronate_deg = max(-160.0, min(60.0, eff_pronate_deg))
+
+        q_pronate = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(eff_pronate_deg))
+        posed_heads[tw_b] = posed_elb
+        q_tw = _quat_mul(q_pronate, q_l_delta)
+        posed_quats[tw_b] = q_tw
+
+        # Project any screen-plane wrist tilt (legacy wrist_angles, IK world-lock, Thinking cradle) onto pure
+        # twist-free 2-DOF geodesic (ext_deg, uln_deg) in the forearm-twist frame -> GUARANTEED 0.000 deg axial wrist twist!
+        q_cand = q_tw
+        if tilt_wrist_bone:
+            if abs(manual_w_ang) > 1e-4 and (1.0 - w_ik_world) > 1e-4:
+                q_cand = _quat_mul(_quat_from_axis_angle(torso_fwd, -math.radians(manual_w_ang * (1.0 - w_ik_world))), q_cand)
+            if w_ik_world > 1e-4 and abs(delta_w) > 1e-4:
+                q_cand = _quat_mul(_quat_from_axis_angle(fwd_axis, -math.radians(delta_w * w_ik_world)), q_cand)
         if cradle_w > 1e-4:
-            # Open V-cradle chin rest: upright thumb on chin, angled index along jawline
-            rest_up_w = np.cross(np.array([0.0, 0.0, 1.0], dtype=np.float32), rest.bone_dirs[h_b]) * sx_sign
-            q_th_flex = _quat_from_axis_angle(_quat_rotate_vec(posed_quats[h_b], rest_up_w), -sx_sign * math.radians(4.0 * cradle_w))
-            q_th_roll = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(4.0 * cradle_w))
-            q_th_tilt = _quat_from_axis_angle(torso_fwd, math.radians(sx_sign * 32.0 * cradle_w))
-            posed_quats[h_b] = _quat_mul(q_th_tilt, _quat_mul(q_th_roll, _quat_mul(q_th_flex, posed_quats[h_b])))
+            q_cand = _quat_mul(_quat_from_axis_angle(torso_fwd, math.radians(sx_sign * 32.0 * cradle_w)), q_cand)
+
+        ext_tilt, uln_tilt = _extract_wrist_swing_deg(q_tw, q_cand, rest.bone_dirs[h_b], sx_sign)
+
+        # Symmetric speech-driven dorsal extension (tapered smoothly to 0 when forearm hangs straight down)
+        talk_ext_eff = talk_ext_raw * (1.0 - rest_hang_t) * (1.0 - w_ik_world) if tilt_wrist_bone else 0.0
+
+        # Compose all anatomical 2-DOF wrist curls/deviations cleanly in tangent space & clamp to human elliptical ROM
+        # Convention: +ext = dorsal extension, -ext = palmar curl (+user_flex_deg); +uln = ulnar dev, -uln = radial dev
+        total_ext_deg = ext_tilt + wri_ext_deg + talk_ext_eff - 4.0 * cradle_w - user_flex_deg
+        total_uln_deg = uln_tilt + wri_uln_deg + user_dev_deg
+        q_hand_pure, eff_ext_deg, _ = _build_pure_wrist_swing(
+            q_tw, rest.bone_dirs[h_b], sx_sign, total_ext_deg, total_uln_deg,
+        )
+        posed_quats[h_b] = q_hand_pure
+        # Drive wrist palmar-flexion PSD & soft crease darkening strictly when curling palmarly (eff_ext_deg < 0)
+        joint_flex_sin[h_b] = max(0.0, math.sin(math.radians(max(0.0, -eff_ext_deg))))
 
         base_spec = _hand_digit_curls(base_hp, h_open, hand_blend=hand_blend)
         if tw_eff > 1e-4 and hand_blend is None:

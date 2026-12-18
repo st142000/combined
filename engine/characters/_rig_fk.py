@@ -638,6 +638,9 @@ class _RigFKMixin:
         self._talk_yaw_offset = 0.0
         self._talk_brow_lift = 0.0
         self._talk_arm_offsets = {}
+        self._talk_wrist_offsets = {}
+        if hasattr(self, "wrist_angles") and isinstance(self.wrist_angles, dict):
+            self.wrist_angles.clear()
         self._mocap_eye_contact = None
         self._lock_lower_body = False
         self._thinking_arm_disabled = False
@@ -736,6 +739,46 @@ class _RigFKMixin:
         for sk in sides:
             self._arm_ik[sk] = {"target": None, "weight": 0.0, "soft": True, "wrist_mode": "local", "wrist_deg": None, "pole_sign": None}
         self.update_pose()
+        return self
+
+    def set_wrist(
+        self,
+        side: str = "both",
+        flex_deg: Optional[float] = None,
+        dev_deg: Optional[float] = None,
+        pronate_deg: Optional[float] = None,
+    ) -> "_RigFKMixin":
+        """Sets anatomical 3D wrist curl, deviation, and/or forearm pronation (0-twist elliptical ROM clamped).
+
+        Args:
+            side: ``"left"``/``"L"``, ``"right"``/``"R"``, or ``"both"``.
+            flex_deg: Palmar curl (``+`` up to ``+75°``) or dorsal extension (``-`` down to ``-70°``).
+            dev_deg: Ulnar deviation toward pinky (``+`` up to ``+35°``) or radial toward thumb (``-`` down to ``-22°``).
+            pronate_deg: Optional absolute forearm pronation/supination override in ``[-160°, +60°]``
+                (``None`` keeps pose-driven automatic pronation).
+        """
+        if not hasattr(self, "_wrist_ctrl"):
+            self._init_rigify_state()
+        s_low = str(side).strip().lower()
+        sides = ("L", "R") if s_low in ("both", "all") else (("L",) if s_low.startswith("l") else ("R",))
+        for sk in sides:
+            cur = self._wrist_ctrl.setdefault(sk, {"flex_deg": 0.0, "dev_deg": 0.0, "pronate_deg": None})
+            if flex_deg is not None:
+                cur["flex_deg"] = max(-70.0, min(75.0, float(flex_deg)))
+            if dev_deg is not None:
+                cur["dev_deg"] = max(-22.0, min(35.0, float(dev_deg)))
+            if pronate_deg is not None:
+                cur["pronate_deg"] = max(-160.0, min(60.0, float(pronate_deg)))
+        return self
+
+    def clear_wrist(self, side: str = "both") -> "_RigFKMixin":
+        """Resets manual 3D wrist curl, deviation, and pronation overrides back to pose defaults."""
+        if not hasattr(self, "_wrist_ctrl"):
+            self._init_rigify_state()
+        s_low = str(side).strip().lower()
+        sides = ("L", "R") if s_low in ("both", "all") else (("L",) if s_low.startswith("l") else ("R",))
+        for sk in sides:
+            self._wrist_ctrl[sk] = {"flex_deg": 0.0, "dev_deg": 0.0, "pronate_deg": None}
         return self
 
     def _compute_gaze_offset(

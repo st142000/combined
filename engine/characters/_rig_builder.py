@@ -47,6 +47,10 @@ class _RigBuilderMixin:
             "L": {"target": None, "weight": 0.0, "soft": True, "wrist_mode": "local", "wrist_deg": None, "pole_sign": None},
             "R": {"target": None, "weight": 0.0, "soft": True, "wrist_mode": "local", "wrist_deg": None, "pole_sign": None},
         }
+        self._wrist_ctrl: Dict[str, Dict[str, Optional[float]]] = {
+            "L": {"flex_deg": 0.0, "dev_deg": 0.0, "pronate_deg": None},
+            "R": {"flex_deg": 0.0, "dev_deg": 0.0, "pronate_deg": None},
+        }
         self._resolved_foot_angles: Dict[str, Optional[float]] = {"L": None, "R": None}
         self._clavicle_L_deg: float = 0.0
         self._clavicle_R_deg: float = 0.0
