@@ -763,14 +763,18 @@ def _bridge_edge_1_to_3(
     zone: str,
     uv_fn: Any = None,
     is_skin: bool = False,
+    force_palmar: Optional[bool] = None,
 ) -> None:
     """All-quad `1->3` manifold split replacing `(a, b, c3, c0)` with `(a->b)` bridging `(c0->c1->c2->c3)`."""
     def _uvs(v0: int, v1: int, v2: int, v3: int) -> Any:
         if uv_fn is None:
             return None
-        pts_q = [np.asarray(builder.verts[vi], dtype=np.float64) for vi in (v0, v1, v2, v3)]
-        z_avg = sum(float(p[2]) for p in pts_q) * 0.25
-        is_palm = z_avg >= 0.0
+        if force_palmar is None:
+            pts_q = [np.asarray(builder.verts[vi], dtype=np.float64) for vi in (v0, v1, v2, v3)]
+            z_avg = sum(float(p[2]) for p in pts_q) * 0.25
+            is_palm = z_avg >= 0.0
+        else:
+            is_palm = force_palmar
         try:
             return [uv_fn(v0, is_palm), uv_fn(v1, is_palm), uv_fn(v2, is_palm), uv_fn(v3, is_palm)]
         except TypeError:
@@ -999,14 +1003,14 @@ def _append_sculpted_3d_hand(
     mid_ring = _make_palm_ring(
         palm_mid_p, 1.00, 1.00, w_hand,
         thenar_flare=0.07, thenar_cmc_blend=0.38, ulnar_cup_blend=0.46,
-        ao_palmar=0.92, dorsal_arch=0.10, hollow_cup=0.16,
-        rad_dorsal_su=0.97, ao_rad_web=0.89,
+        ao_palmar=0.96, dorsal_arch=0.10, hollow_cup=0.16,
+        rad_dorsal_su=0.97, ao_rad_web=0.96,
     )
     web_ring = _make_palm_ring(
         palm_web_p, 1.02, 0.98, w_hand,
         thenar_flare=0.03, thenar_cmc_blend=0.20, ulnar_cup_blend=0.74,
-        ao_palmar=0.94, dorsal_arch=0.08, hollow_cup=0.10,
-        ao_rad_web=0.88,
+        ao_palmar=0.97, dorsal_arch=0.08, hollow_cup=0.10,
+        ao_rad_web=0.96,
     )
     _bridge_ring_8_to_10(
         builder, prev_ring, base_ring,
@@ -1105,8 +1109,8 @@ def _append_sculpted_3d_hand(
     th_ref_pts = [_th_pt(c_s, c_f, 0.22, 0.22, 1.26, 1.16, 0.90, 0.016) for (c_s, c_f) in th_hex_dirs]
     prev_th = th_loop
     for s_m, belly_m, w_tgt, ao_base_m, ao_web_m in (
-        (0.42, 0.07, {t_cmc_b: 0.60, t_b: 0.40}, 0.97, 0.89),
-        (0.78, 0.03, {t_cmc_b: 0.16, t_b: 0.84}, 0.98, 0.92),
+        (0.42, 0.07, {t_cmc_b: 0.60, t_b: 0.40}, 0.98, 0.95),
+        (0.78, 0.03, {t_cmc_b: 0.16, t_b: 0.84}, 0.99, 0.97),
     ):
         c_m = th_portal_c + (th_base_c + th_dir * (0.24 * th_len) - th_portal_c) * s_m
         r_m_t: List[int] = []
@@ -1139,7 +1143,7 @@ def _append_sculpted_3d_hand(
     ):
         ring_t: List[int] = []
         for idx_h, (c_s, c_f) in enumerate(th_hex_dirs):
-            ao_v = min(ao_t, 0.91) if (idx_h == 5 and frac_d <= 0.44) else ao_t
+            ao_v = min(ao_t, 0.96) if (idx_h == 5 and frac_d <= 0.44) else ao_t
             ring_t.append(builder.add_vert(_th_pt(c_s, c_f, frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad), w_th, tether=1.0, ao=ao_v))
         _bridge_uv_thumb(prev_th, ring_t)
         prev_th = ring_t
@@ -1168,7 +1172,7 @@ def _append_sculpted_3d_hand(
         # Palmar crease sits gently distal (+0.045) without skewing root quads at 86-deg flexion
         f_pt = palm_end_p + ax * (arch_x + 0.045 * palm_len_raw) + up_v * (uf * palm_w) + fwd_z * (1.02 * r_z_k + z_arch)
         b_pt = palm_end_p + ax * arch_x + up_v * (uf * palm_w) + fwd_z * (-1.08 * r_z_k + z_arch)
-        knu_ao = 0.86 if k_c in (1, 2, 3, 4, 5, 6) else 0.98
+        knu_ao = 0.95 if k_c in (1, 2, 3, 4, 5, 6) else 0.99
         w_base_k = dict(w_hand)
         if k_c >= 4:
             u_fac = 0.90 if k_c >= 6 else 0.65
@@ -1203,8 +1207,8 @@ def _append_sculpted_3d_hand(
         fb_k = f_bones_4[k_f]
         w_lat = {k: v * 0.86 for k, v in w_lat_base.items()}
         w_lat[fb_k] = w_lat.get(fb_k, 0.0) + 0.14
-        l_rad.append(builder.add_vert(mid_r, w_lat, tether=1.0, ao=0.98 if k_f == 0 else 0.86))
-        l_uln.append(builder.add_vert(mid_u, w_lat, tether=1.0, ao=0.98 if k_f == 3 else 0.86))
+        l_rad.append(builder.add_vert(mid_r, w_lat, tether=1.0, ao=0.99 if k_f == 0 else 0.95))
+        l_uln.append(builder.add_vert(mid_u, w_lat, tether=1.0, ao=0.99 if k_f == 3 else 0.95))
 
     def _add_mids(va: int, vb: int, vc0: int, vc3: int) -> Tuple[int, int]:
         pa, pb = np.array(builder.verts[va]), np.array(builder.verts[vb])
@@ -1219,17 +1223,17 @@ def _append_sculpted_3d_hand(
 
     if is_plus_x:
         m_f01, m_f02 = _add_mids(web_ring[7], web_ring[8], knu_fr[0], knu_fr[3])
-        _bridge_edge_1_to_3(builder, web_ring[7], web_ring[8], knu_fr[0], knu_fr[1], knu_fr[2], knu_fr[3], m_f01, m_f02, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin)
+        _bridge_edge_1_to_3(builder, web_ring[7], web_ring[8], knu_fr[0], knu_fr[1], knu_fr[2], knu_fr[3], m_f01, m_f02, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin, force_palmar=True)
         _add_q(web_ring[8], web_ring[9], knu_fr[4], knu_fr[3], force_palmar=True)
         m_f11, m_f12 = _add_mids(web_ring[9], web_ring[0], knu_fr[4], knu_fr[7])
-        _bridge_edge_1_to_3(builder, web_ring[9], web_ring[0], knu_fr[4], knu_fr[5], knu_fr[6], knu_fr[7], m_f11, m_f12, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin)
+        _bridge_edge_1_to_3(builder, web_ring[9], web_ring[0], knu_fr[4], knu_fr[5], knu_fr[6], knu_fr[7], m_f11, m_f12, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin, force_palmar=True)
         _add_q(web_ring[0], web_ring[1], l_uln[3], knu_fr[7], force_palmar=True)
         _add_q(web_ring[1], web_ring[2], knu_bk[7], l_uln[3], force_palmar=False)
         m_b11, m_b12 = _add_mids(web_ring[2], web_ring[3], knu_bk[7], knu_bk[4])
-        _bridge_edge_1_to_3(builder, web_ring[2], web_ring[3], knu_bk[7], knu_bk[6], knu_bk[5], knu_bk[4], m_b11, m_b12, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin)
+        _bridge_edge_1_to_3(builder, web_ring[2], web_ring[3], knu_bk[7], knu_bk[6], knu_bk[5], knu_bk[4], m_b11, m_b12, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin, force_palmar=False)
         _add_q(web_ring[3], web_ring[4], knu_bk[3], knu_bk[4], force_palmar=False)
         m_b01, m_b02 = _add_mids(web_ring[4], web_ring[5], knu_bk[3], knu_bk[0])
-        _bridge_edge_1_to_3(builder, web_ring[4], web_ring[5], knu_bk[3], knu_bk[2], knu_bk[1], knu_bk[0], m_b01, m_b02, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin)
+        _bridge_edge_1_to_3(builder, web_ring[4], web_ring[5], knu_bk[3], knu_bk[2], knu_bk[1], knu_bk[0], m_b01, m_b02, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin, force_palmar=False)
         _add_q(web_ring[5], web_ring[6], l_rad[0], knu_bk[0], force_palmar=False)
         _add_q(web_ring[6], web_ring[7], knu_fr[0], l_rad[0], force_palmar=True)
 
@@ -1244,17 +1248,17 @@ def _append_sculpted_3d_hand(
             _add_q(l_uln[fk], l_rad[fk + 1], knu_bk[w_c + 1], knu_bk[w_c], force_palmar=False)
     else:
         m_b01, m_b02 = _add_mids(web_ring[7], web_ring[8], knu_bk[0], knu_bk[3])
-        _bridge_edge_1_to_3(builder, web_ring[7], web_ring[8], knu_bk[0], knu_bk[1], knu_bk[2], knu_bk[3], m_b01, m_b02, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin)
+        _bridge_edge_1_to_3(builder, web_ring[7], web_ring[8], knu_bk[0], knu_bk[1], knu_bk[2], knu_bk[3], m_b01, m_b02, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin, force_palmar=False)
         _add_q(web_ring[8], web_ring[9], knu_bk[4], knu_bk[3], force_palmar=False)
         m_b11, m_b12 = _add_mids(web_ring[9], web_ring[0], knu_bk[4], knu_bk[7])
-        _bridge_edge_1_to_3(builder, web_ring[9], web_ring[0], knu_bk[4], knu_bk[5], knu_bk[6], knu_bk[7], m_b11, m_b12, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin)
+        _bridge_edge_1_to_3(builder, web_ring[9], web_ring[0], knu_bk[4], knu_bk[5], knu_bk[6], knu_bk[7], m_b11, m_b12, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin, force_palmar=False)
         _add_q(web_ring[0], web_ring[1], l_uln[3], knu_bk[7], force_palmar=False)
         _add_q(web_ring[1], web_ring[2], knu_fr[7], l_uln[3], force_palmar=True)
         m_f11, m_f12 = _add_mids(web_ring[2], web_ring[3], knu_fr[7], knu_fr[4])
-        _bridge_edge_1_to_3(builder, web_ring[2], web_ring[3], knu_fr[7], knu_fr[6], knu_fr[5], knu_fr[4], m_f11, m_f12, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin)
+        _bridge_edge_1_to_3(builder, web_ring[2], web_ring[3], knu_fr[7], knu_fr[6], knu_fr[5], knu_fr[4], m_f11, m_f12, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin, force_palmar=True)
         _add_q(web_ring[3], web_ring[4], knu_fr[3], knu_fr[4], force_palmar=True)
         m_f01, m_f02 = _add_mids(web_ring[4], web_ring[5], knu_fr[3], knu_fr[0])
-        _bridge_edge_1_to_3(builder, web_ring[4], web_ring[5], knu_fr[3], knu_fr[2], knu_fr[1], knu_fr[0], m_f01, m_f02, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin)
+        _bridge_edge_1_to_3(builder, web_ring[4], web_ring[5], knu_fr[3], knu_fr[2], knu_fr[1], knu_fr[0], m_f01, m_f02, arm_low_zone, uv_fn=uv_hand_fn, is_skin=is_skin, force_palmar=True)
         _add_q(web_ring[5], web_ring[6], l_rad[0], knu_fr[0], force_palmar=True)
         _add_q(web_ring[6], web_ring[7], knu_bk[0], l_rad[0], force_palmar=False)
 
@@ -1322,7 +1326,7 @@ def _append_sculpted_3d_hand(
                 pt = pv + (rp_v - pv) * s_m
                 ku_v = hex_coords[idx_v][0]
                 inner_wall = (ku_v < -0.85 and f_idx < 3) or (ku_v > 0.85 and f_idx > 0)
-                ao_v = (0.87 + 0.05 * s_m) if inner_wall else ao_m
+                ao_v = (0.95 + 0.03 * s_m) if inner_wall else ao_m
                 r_m.append(builder.add_vert(pt, w_m, tether=1.0, ao=ao_v))
             _bridge_uv_finger(prev_f, r_m)
             prev_f = r_m
@@ -1349,7 +1353,7 @@ def _append_sculpted_3d_hand(
             for (ku, kz) in hex_coords:
                 inner_wall = (ku < -0.85 and f_idx < 3) or (ku > 0.85 and f_idx > 0)
                 if inner_wall:
-                    wall_ao = 0.87 + 0.08 * min(1.0, max(0.0, (frac_d - 0.16) / 0.82))
+                    wall_ao = 0.95 + 0.04 * min(1.0, max(0.0, (frac_d - 0.16) / 0.82))
                     ao_v = min(ao_f, wall_ao)
                 else:
                     ao_v = ao_f
@@ -2508,7 +2512,7 @@ def build_connected_torso_arms(
             v_h = av1 - av0
             v_mid_h = (av0 + 0.25 * v_h) if is_palmar else (av0 + 0.75 * v_h)
             v_up = float(np.dot(v_xyz - wri_pos_uv, up_v))
-            v_pt = v_mid_h - (v_up / max(1e-4, hand_ar_ref * 0.90)) * (0.215 * v_h)
+            v_pt = v_mid_h - (v_up / max(1e-4, hand_ar_ref * 0.90)) * (0.175 * v_h)
             if is_palmar:
                 v_pt = max(av0 + 0.012, min(v_c_arm - 0.012, v_pt))
             else:
@@ -3346,6 +3350,53 @@ def build_connected_torso_arms(
                     psd_th_side_l.append(side_i)
                     psd_th_dir_l.append((0.0, 0.0, 1.0))
                     psd_th_w_l.append(0.10 * palm_t_r * w_th_psd)
+
+        # Thumb MCP & IP joint-band PSD + dynamic palmar crease flexion tracking along canted th_fwd
+        _, up_p_r, _ = _arm_ring_frame(rest.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l_p)
+        th_dir_u = th_dir_r.astype(np.float64)
+        th_dir_u /= max(1e-6, float(np.linalg.norm(th_dir_u)))
+        th_f0 = fwd_world.astype(np.float64) - th_dir_u * float(np.dot(fwd_world, th_dir_u))
+        th_f0 /= max(1e-6, float(np.linalg.norm(th_f0)))
+        th_u0 = -up_p_r + th_dir_u * float(np.dot(up_p_r, th_dir_u))
+        th_u0 /= max(1e-6, float(np.linalg.norm(th_u0)))
+        cant_p_r = math.radians(_THUMB_REST_CANT_DEG)
+        th_fwd_p = th_f0 * math.cos(cant_p_r) + th_u0 * math.sin(cant_p_r)
+        th_fwd_p /= max(1e-6, float(np.linalg.norm(th_fwd_p)))
+        th_cand_v = np.nonzero(np.isin(mesh.bone_ids[:, 0], (t_cmc_p_b, th_mcp_p_b, th_ip_p_b)))[0]
+        r_th_est = 0.138 * float(hand_ar_ref)
+        if th_cand_v.size > 0:
+            for par_tb, j_tb, band_tl, is_kn_tb in (
+                (t_cmc_p_b, th_mcp_p_b, th_len_r * 0.16, True),
+                (th_mcp_p_b, th_ip_p_b, th_len_r * 0.14, False),
+            ):
+                j_tp = rest.bone_heads[j_tb]
+                rel_t = sv[th_cand_v] - j_tp
+                d_ax_t = rel_t @ th_dir_u
+                d_z_t = rel_t @ th_fwd_p
+                d_perp_t = np.linalg.norm(rel_t - np.outer(d_ax_t, th_dir_u), axis=1)
+                near_t = (np.abs(d_ax_t) <= band_tl) & (d_perp_t <= r_th_est * 1.65)
+                for ci in np.nonzero(near_t)[0]:
+                    vi = int(th_cand_v[ci])
+                    bell_t = 0.5 * (1.0 + math.cos(math.pi * float(d_ax_t[ci]) / max(1e-5, band_tl)))
+                    z_norm_t = float(d_z_t[ci]) / max(1e-5, float(d_perp_t[ci]))
+                    if is_kn_tb and z_norm_t < -0.20:
+                        w_dt = min(1.0, (-z_norm_t - 0.20) / 0.65)
+                        psd_kn_idx_l.append(vi)
+                        psd_kn_par_l.append(par_tb)
+                        psd_kn_bone_l.append(j_tb)
+                        psd_kn_dir_l.append((float(-th_fwd_p[0]), float(-th_fwd_p[1]), float(-th_fwd_p[2])))
+                        psd_kn_w_l.append(0.055 * r_th_est * bell_t * w_dt)
+                    elif z_norm_t > 0.25:
+                        w_pt = min(1.0, (z_norm_t - 0.25) / 0.55)
+                        psd_cr_idx_l.append(vi)
+                        psd_cr_par_l.append(par_tb)
+                        psd_cr_bone_l.append(j_tb)
+                        psd_cr_dir_l.append((float(-th_fwd_p[0]), float(-th_fwd_p[1]), float(-th_fwd_p[2])))
+                        psd_cr_w_l.append(0.042 * r_th_est * bell_t * w_pt)
+                        fw_tc = float(bell_t * w_pt)
+                        if fw_tc > flex_w_arr[vi]:
+                            flex_bone_arr[vi] = j_tb
+                            flex_w_arr[vi] = fw_tc
 
         # Register all hand/digit sim vertices for real-time pose-aware inter-finger & palm contact AO
         digit_bone_groups = (

@@ -515,7 +515,7 @@ def _draw_hybrid_atlas(
         v_h_px = (av1 - av0) * _ATLAS_SIZE
         palmar_cy = (av0 + 0.25 * (av1 - av0)) * _ATLAS_SIZE
         dorsal_cy = (av0 + 0.75 * (av1 - av0)) * _ATLAS_SIZE
-        u_px_span = 0.129 * v_h_px
+        u_px_span = 0.105 * v_h_px
         h_span_abs = max(12.0, abs(dx_h))
 
         def _hx(fu: float) -> float:
@@ -700,82 +700,93 @@ def _draw_hybrid_atlas(
         _soft_oval(_hx(0.35 * pnk_mcp_fu), _hy(palmar_cy, 0.80 * pnk_mcp_uf), h_span_abs * 0.11, u_px_span * 0.24, (warm_r, warm_g, warm_b, 8))
         _soft_oval(_hx(0.35 * pnk_mcp_fu), _hy(palmar_cy, 0.80 * pnk_mcp_uf), h_span_abs * 0.085, u_px_span * 0.19, (lit_r, lit_g, lit_b, 8))
 
-        # 3 natural palmar lines anchored to real MCP & thumb CMC coordinates (kept delicate)
+        # 3 anatomical palmar lines anchored to true distal/mid palm pads (no orientation-breaking 2D white lips)
         _skin_crease(
             (
-                (0.58 * idx_mcp_fu, 0.80 * idx_mcp_uf),
-                (0.46 * mid_mcp_fu, 0.34),
-                (0.28 * mid_mcp_fu, 0.12),
-                (0.10 * mid_mcp_fu, 0.02),
+                (0.76 * idx_mcp_fu, 0.76 * idx_mcp_uf),
+                (0.56 * mid_mcp_fu, 0.42),
+                (0.34 * mid_mcp_fu, 0.16),
+                (0.14 * mid_mcp_fu, 0.04),
             ),
-            width_mul=0.0036, core_alpha=32, lip_dfu=-0.005, lip_duf=0.016,
+            width_mul=0.0032, core_alpha=24,
         )
         _skin_crease(
             (
-                (0.64 * idx_mcp_fu, 0.84 * idx_mcp_uf),
-                (0.56 * mid_mcp_fu, 0.24),
-                (0.48 * rng_mcp_fu, -0.24),
-                (0.42 * pnk_mcp_fu, 0.82 * pnk_mcp_uf),
+                (0.78 * idx_mcp_fu, 0.80 * idx_mcp_uf),
+                (0.68 * mid_mcp_fu, 0.24),
+                (0.60 * rng_mcp_fu, -0.22),
+                (0.52 * pnk_mcp_fu, 0.78 * pnk_mcp_uf),
             ),
-            width_mul=0.0034, core_alpha=34, lip_dfu=0.005, lip_duf=0.012,
+            width_mul=0.0030, core_alpha=24,
         )
         _skin_crease(
             (
-                (0.56 * pnk_mcp_fu, 1.02 * pnk_mcp_uf),
-                (0.64 * rng_mcp_fu, -0.36),
-                (0.68 * mid_mcp_fu, 0.08),
-                (0.74 * idx_mcp_fu, 0.56 * idx_mcp_uf),
+                (0.70 * pnk_mcp_fu, 0.96 * pnk_mcp_uf),
+                (0.76 * rng_mcp_fu, -0.34),
+                (0.82 * mid_mcp_fu, 0.06),
+                (0.86 * idx_mcp_fu, 0.50 * idx_mcp_uf),
             ),
-            width_mul=0.0036, core_alpha=36, lip_dfu=0.005, lip_duf=-0.008,
+            width_mul=0.0032, core_alpha=26,
         )
 
-        # Palmar & dorsal thumb IP crease anchored directly to projected thumb_tip bone head
-        for is_p_th, ca_th in ((True, 34), (False, 28)):
-            p_m_px = _b_uv_px(rest.bone_heads[BONE_INDEX[f"thumb_{sfx_h}"]], is_p_th)
-            p_i_px = _b_uv_px(rest.bone_heads[BONE_INDEX[f"thumb_tip_{sfx_h}"]], is_p_th)
-            tx_d, ty_d = p_i_px[0] - p_m_px[0], p_i_px[1] - p_m_px[1]
-            tl_d = max(1e-4, math.hypot(tx_d, ty_d))
-            ux_t, uy_t = tx_d / tl_d, ty_d / tl_d
-            nx_t, ny_t = -uy_t, ux_t
-            half_th = u_px_span * (0.095 if is_p_th else 0.082)
+        # Palmar & dorsal thumb IP crease projected from exact 3D canted surface center & transverse axis
+        th_dir_h = np.asarray(rest.bone_dirs[BONE_INDEX[f"thumb_tip_{sfx_h}"]], dtype=np.float64)
+        th_dir_h /= max(1e-6, float(np.linalg.norm(th_dir_h)))
+        fwd_h = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        th_f0_h = fwd_h - th_dir_h * float(np.dot(fwd_h, th_dir_h))
+        th_f0_h /= max(1e-6, float(np.linalg.norm(th_f0_h)))
+        th_u0_h = -up_h + th_dir_h * float(np.dot(up_h, th_dir_h))
+        th_u0_h /= max(1e-6, float(np.linalg.norm(th_u0_h)))
+        cant_h = math.radians(28.0)
+        th_fwd_h = th_f0_h * math.cos(cant_h) + th_u0_h * math.sin(cant_h)
+        th_fwd_h /= max(1e-6, float(np.linalg.norm(th_fwd_h)))
+        th_side_h = np.cross(th_dir_h, th_fwd_h)
+        th_side_h /= max(1e-6, float(np.linalg.norm(th_side_h)))
+        p_ip_3d = rest.bone_heads[BONE_INDEX[f"thumb_tip_{sfx_h}"]].astype(np.float64)
+        r_th_ip = 0.138 * hand_ar_h * 0.95
+        for is_p_th, ca_th, surf_k, hw_k in (
+            (True, 26, (r_th_ip - 0.20 * 0.138 * hand_ar_h), 0.62),
+            (False, 12, (-r_th_ip * 0.88 - 0.20 * 0.138 * hand_ar_h), 0.52),
+        ):
+            p_ctr_3d = p_ip_3d + th_fwd_h * surf_k
+            p_a_px = _b_uv_px(p_ctr_3d - th_side_h * (r_th_ip * hw_k), is_p_th)
+            p_m_px = _b_uv_px(p_ctr_3d + th_dir_h * (r_th_ip * 0.05), is_p_th)
+            p_b_px = _b_uv_px(p_ctr_3d + th_side_h * (r_th_ip * hw_k), is_p_th)
             _skin_crease_px(
-                (
-                    (p_i_px[0] - nx_t * half_th, p_i_px[1] - ny_t * half_th),
-                    (p_i_px[0] + ux_t * (h_span_abs * 0.004), p_i_px[1] + uy_t * (h_span_abs * 0.004)),
-                    (p_i_px[0] + nx_t * half_th, p_i_px[1] + ny_t * half_th),
-                ),
-                width_mul=0.0034, core_alpha=ca_th,
-                lip_off_px=(ux_t * (h_span_abs * 0.003), uy_t * (h_span_abs * 0.003)),
+                (p_a_px, p_m_px, p_b_px),
+                width_mul=0.0030 if is_p_th else 0.0024,
+                core_alpha=ca_th,
             )
 
-        # Palmar MCP/PIP/DIP & Dorsal PIP/DIP creases strictly centered on real bone heads (narrowed to ±55% finger width)
-        for dname, half_u_f in (("index", 0.110), ("middle", 0.116), ("ring", 0.108), ("pinky", 0.092)):
+        # Palmar MCP (aligned to digital-palmar web crease), PIP/DIP & ultra-subtle dorsal wrinkles
+        for dname, half_u_f in (("index", 0.106), ("middle", 0.112), ("ring", 0.104), ("pinky", 0.088)):
             fu_m, uf_m = _b_fu_uf(f"{dname}_{sfx_h}")
             fu_p, uf_p = _b_fu_uf(f"{dname}_pip_{sfx_h}")
             fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx_h}")
+            fu_mc = fu_m + 0.16 * (fu_p - fu_m)
             _skin_crease(
-                ((fu_m + 0.012, uf_m - half_u_f), (fu_m + 0.016, uf_m), (fu_m + 0.012, uf_m + half_u_f)),
-                width_mul=0.0034, core_alpha=34, lip_dfu=0.004,
+                ((fu_mc, uf_m - half_u_f), (fu_mc + 0.003, uf_m), (fu_mc, uf_m + half_u_f)),
+                width_mul=0.0030, core_alpha=24,
             )
             _skin_crease(
-                ((fu_p, uf_p - half_u_f * 0.86), (fu_p + 0.004, uf_p), (fu_p, uf_p + half_u_f * 0.86)),
-                width_mul=0.0032, core_alpha=32, lip_dfu=0.004,
+                ((fu_p, uf_p - half_u_f * 0.84), (fu_p + 0.003, uf_p), (fu_p, uf_p + half_u_f * 0.84)),
+                width_mul=0.0028, core_alpha=24,
             )
             _skin_crease(
-                ((fu_d, uf_d - half_u_f * 0.72), (fu_d + 0.003, uf_d), (fu_d, uf_d + half_u_f * 0.72)),
-                width_mul=0.0028, core_alpha=24, lip_dfu=0.003,
+                ((fu_d, uf_d - half_u_f * 0.70), (fu_d + 0.002, uf_d), (fu_d, uf_d + half_u_f * 0.70)),
+                width_mul=0.0024, core_alpha=18,
             )
-            # Subtle dorsal PIP/DIP wrinkles
+            # Whisper-light dorsal PIP/DIP skin lines so stretched fist knuckles stay smooth & clean
             _skin_crease_px(
-                ((_hx(fu_p), _hy(dorsal_cy, uf_p - half_u_f * 0.75)), (_hx(fu_p), _hy(dorsal_cy, uf_p + half_u_f * 0.75))),
-                width_mul=0.0030, core_alpha=26, lip_off_px=(dx_h * 0.003, 0.0),
+                ((_hx(fu_p), _hy(dorsal_cy, uf_p - half_u_f * 0.68)), (_hx(fu_p), _hy(dorsal_cy, uf_p + half_u_f * 0.68))),
+                width_mul=0.0024, core_alpha=10,
             )
             _skin_crease_px(
-                ((_hx(fu_d), _hy(dorsal_cy, uf_d - half_u_f * 0.62)), (_hx(fu_d), _hy(dorsal_cy, uf_d + half_u_f * 0.62))),
-                width_mul=0.0026, core_alpha=20, lip_off_px=(dx_h * 0.0025, 0.0),
+                ((_hx(fu_d), _hy(dorsal_cy, uf_d - half_u_f * 0.56)), (_hx(fu_d), _hy(dorsal_cy, uf_d + half_u_f * 0.56))),
+                width_mul=0.0020, core_alpha=7,
             )
 
-        # ── B. Soft Web Clefts Only (No Planar Flank Stripes — Real 3D Contact AO Separates Fingers!) ──
+        # ── B. Soft Web Clefts Only (Real 3D Contact AO Separates Fingers Dynamically) ──
         sep_r = min(255, int(skin_col[0] * 0.88 + 6))
         sep_g = max(0, int(skin_col[1] * 0.68))
         sep_b = max(0, int(skin_col[2] * 0.58))
@@ -788,7 +799,7 @@ def _draw_hybrid_atlas(
             for (fa, ua), (fb, ub) in mcp_pairs:
                 fu_wb = 0.5 * (fa + fb) - 0.025
                 uf_wb = 0.5 * (ua + ub)
-                _soft_oval(_hx(fu_wb), _hy(cy_side, uf_wb), h_span_abs * 0.032, u_px_span * 0.045, (sep_r, sep_g, sep_b, 26 if is_palmar_side else 20))
+                _soft_oval(_hx(fu_wb), _hy(cy_side, uf_wb), h_span_abs * 0.026, u_px_span * 0.038, (sep_r, sep_g, sep_b, 10 if is_palmar_side else 6))
 
         # ── C. Subtle Dorsal Extensor Tendons & Bone-Anchored Knuckle Highlights ──
         for fu_m, uf_m, uf_start in (
@@ -824,26 +835,29 @@ def _draw_hybrid_atlas(
             _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.042, (lit_r, lit_g, lit_b, 10))
 
         lum_sk = (0.299 * skin_col[0] + 0.587 * skin_col[1] + 0.114 * skin_col[2]) / 255.0
-        k_bed = 0.78 if lum_sk > 0.65 else (0.70 if lum_sk > 0.45 else 0.58)
-        k_tip = 0.92 if lum_sk > 0.65 else (0.86 if lum_sk > 0.45 else 0.76)
+        k_bed = 0.42 if lum_sk > 0.65 else (0.36 if lum_sk > 0.45 else 0.28)
+        k_tip = 0.82 if lum_sk > 0.65 else (0.76 if lum_sk > 0.45 else 0.66)
 
-        # Realistic milky-ivory / natural white nail plate with subtle living bed warmth
-        nail_prox_r = min(255, int(round(skin_col[0] * (1.0 - k_bed) + 252 * k_bed)))
-        nail_prox_g = min(255, int(round(skin_col[1] * (1.0 - k_bed) + 235 * k_bed)))
-        nail_prox_b = min(255, int(round(skin_col[2] * (1.0 - k_bed) + 229 * k_bed)))
-        nail_r = min(255, int(round(skin_col[0] * (1.0 - k_bed) + 254 * k_bed)))
-        nail_g = min(255, int(round(skin_col[1] * (1.0 - k_bed) + 243 * k_bed)))
-        nail_b = min(255, int(round(skin_col[2] * (1.0 - k_bed) + 237 * k_bed)))
-        nail_tip_r = min(255, int(round(skin_col[0] * (1.0 - k_tip) + 255 * k_tip)))
-        nail_tip_g = min(255, int(round(skin_col[1] * (1.0 - k_tip) + 253 * k_tip)))
-        nail_tip_b = min(255, int(round(skin_col[2] * (1.0 - k_tip) + 249 * k_tip)))
-        lun_r = min(255, int(round(skin_col[0] * 0.14 + 255 * 0.86)))
-        lun_g = min(255, int(round(skin_col[1] * 0.14 + 251 * 0.86)))
-        lun_b = min(255, int(round(skin_col[2] * 0.14 + 246 * 0.86)))
-        # Deep studio charcoal-umber cuticle & lateral groove line (Pixar/DreamWorks style crisp nail framing)
-        sulc_r = max(14, min(110, int(round(skin_col[0] * 0.18 + 8))))
-        sulc_g = max(10, min(84, int(round(skin_col[1] * 0.14 + 5))))
-        sulc_b = max(8, min(72, int(round(skin_col[2] * 0.13 + 4))))
+        # Warm translucent living nail bed harmonized with skin; ivory reserved for free edge & sheen
+        bed_base_r = min(255, skin_col[0] + 12)
+        bed_base_g = max(0, skin_col[1] - 4)
+        bed_base_b = max(0, skin_col[2] - 2)
+        nail_prox_r = min(255, int(round(bed_base_r * (1.0 - k_bed * 0.85) + 246 * (k_bed * 0.85))))
+        nail_prox_g = min(255, int(round(bed_base_g * (1.0 - k_bed * 0.85) + 224 * (k_bed * 0.85))))
+        nail_prox_b = min(255, int(round(bed_base_b * (1.0 - k_bed * 0.85) + 216 * (k_bed * 0.85))))
+        nail_r = min(255, int(round(bed_base_r * (1.0 - k_bed) + 250 * k_bed)))
+        nail_g = min(255, int(round(bed_base_g * (1.0 - k_bed) + 234 * k_bed)))
+        nail_b = min(255, int(round(bed_base_b * (1.0 - k_bed) + 226 * k_bed)))
+        nail_tip_r = min(255, int(round(skin_col[0] * (1.0 - k_tip) + 254 * k_tip)))
+        nail_tip_g = min(255, int(round(skin_col[1] * (1.0 - k_tip) + 249 * k_tip)))
+        nail_tip_b = min(255, int(round(skin_col[2] * (1.0 - k_tip) + 242 * k_tip)))
+        lun_r = min(255, int(round(skin_col[0] * 0.26 + 255 * 0.74)))
+        lun_g = min(255, int(round(skin_col[1] * 0.26 + 247 * 0.74)))
+        lun_b = min(255, int(round(skin_col[2] * 0.26 + 240 * 0.74)))
+        # Warm translucent rose-umber cuticle & lateral sulcus shadow (never harsh charcoal outline)
+        sulc_r = max(24, min(185, int(round(skin_col[0] * 0.56))))
+        sulc_g = max(18, min(145, int(round(skin_col[1] * 0.42))))
+        sulc_b = max(14, min(128, int(round(skin_col[2] * 0.36))))
 
         v_c_arm_px = (av0 + 0.50 * (av1 - av0)) * _ATLAS_SIZE
         # Strict rigid-phalanx dorsal nail-bed bounds: strictly distal to DIP joint (0.77) and inside tip dome (0.95)
@@ -945,15 +959,15 @@ def _draw_hybrid_atlas(
                 ),
             )
 
-            # 1. Clean milky-white / natural ivory keratin nail plate clearly legible at all scales
+            # 1. Translucent rose-peach keratin nail plate blending softly into fingertip skin
             plate_grad = skia.GradientShader.MakeLinear(
                 points=[_uv_pt(-1.0, 0.0), _uv_pt(1.0, 0.0)],
                 colors=[
-                    skia.ColorSetARGB(238, nail_prox_r, nail_prox_g, nail_prox_b),
-                    skia.ColorSetARGB(244, nail_r, nail_g, nail_b),
-                    skia.ColorSetARGB(248, nail_tip_r, nail_tip_g, nail_tip_b),
+                    skia.ColorSetARGB(196, nail_prox_r, nail_prox_g, nail_prox_b),
+                    skia.ColorSetARGB(214, nail_r, nail_g, nail_b),
+                    skia.ColorSetARGB(234, nail_tip_r, nail_tip_g, nail_tip_b),
                 ],
-                positions=[0.0, 0.65, 1.0],
+                positions=[0.0, 0.68, 1.0],
             )
             canvas.drawPath(nail_path, skia.Paint(Shader=plate_grad, AntiAlias=True))
 
@@ -1085,16 +1099,16 @@ def _draw_hybrid_atlas(
             canvas.restore()
             canvas.restore()
 
-            # 3. Refined studio dark-umber cuticle & lateral nail-fold crease framing base & sides cleanly
-            sw_fold = max(0.80, min_half * 0.072)
+            # 3. Warm recessed cuticle & lateral nail-fold shadow (fades smoothly before free tip)
+            sw_fold = max(0.75, min_half * 0.068)
             sulcus_grad = skia.GradientShader.MakeLinear(
-                points=[_uv_pt(-1.02, 0.0), _uv_pt(0.72, 0.0)],
+                points=[_uv_pt(-1.02, 0.0), _uv_pt(0.70, 0.0)],
                 colors=[
-                    skia.ColorSetARGB(148, sulc_r, sulc_g, sulc_b),
-                    skia.ColorSetARGB(112, sulc_r, sulc_g, sulc_b),
-                    skia.ColorSetARGB(18, sulc_r, sulc_g, sulc_b),
+                    skia.ColorSetARGB(76, sulc_r, sulc_g, sulc_b),
+                    skia.ColorSetARGB(48, sulc_r, sulc_g, sulc_b),
+                    skia.ColorSetARGB(8, sulc_r, sulc_g, sulc_b),
                 ],
-                positions=[0.0, 0.68, 1.0],
+                positions=[0.0, 0.65, 1.0],
             )
             canvas.drawPath(
                 fold_path,
@@ -1103,17 +1117,17 @@ def _draw_hybrid_atlas(
                     Style=skia.Paint.kStroke_Style,
                     StrokeWidth=sw_fold,
                     StrokeCap=skia.Paint.kRound_Cap,
-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.14, sw_fold * 0.14)),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.20, sw_fold * 0.22)),
                     AntiAlias=True,
                 ),
             )
-            # Fine continuous contact contour around the entire nail perimeter
+            # Whisper-soft perimeter seam (avoids dark ink outline around white nail tips)
             canvas.drawPath(
                 nail_path,
                 skia.Paint(
-                    Color=skia.ColorSetARGB(56, sulc_r, sulc_g, sulc_b),
+                    Color=skia.ColorSetARGB(12, sulc_r, sulc_g, sulc_b),
                     Style=skia.Paint.kStroke_Style,
-                    StrokeWidth=max(0.70, min_half * 0.056),
+                    StrokeWidth=max(0.55, min_half * 0.042),
                     AntiAlias=True,
                 ),
             )

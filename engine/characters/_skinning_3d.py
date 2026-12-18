@@ -1837,6 +1837,8 @@ def evaluate_pose_dq_3d_ex(
         posed_quats[th_db] = q_th_mcp
         posed_heads[th_tb] = p_th_ip
         posed_quats[th_tb] = q_th_ip
+        joint_flex_sin[th_db] = max(0.0, math.sin(math.radians(th_ang[3])))
+        joint_flex_sin[th_tb] = max(0.0, math.sin(math.radians(th_ang[4])))
         thenar_opp[slot_i] = float(max(0.0, min(1.0, (th_ang[0] + 10.0) / 40.0)))
 
     # Legs & Feet
@@ -2080,7 +2082,9 @@ def compute_hand_contact_ao_numba(
             if my_d >= 2 and d_other >= 2 and abs(d_other - my_d) > 1:
                 continue
             s_base = (d_other - 1) * 3
-            for seg_i in range(3):
+            # Skip root capsules embedded in the palm/thenar pad so open palms never self-shadow
+            seg_start = 1 if my_d == 0 else 0
+            for seg_i in range(seg_start, 3):
                 si = s_base + seg_i
                 ax = cap_a[sd, si, 0]
                 ay = cap_a[sd, si, 1]
@@ -2101,22 +2105,22 @@ def compute_hand_contact_ao_numba(
                 dz = (az + abz * t) - pz
                 dist = math.sqrt(dx * dx + dy * dy + dz * dz)
                 rc = cap_r[sd, si]
-                r_far = rc * 2.35
+                r_far = rc * 1.95
                 if dist < r_far:
-                    t_d = (r_far - dist) / max(1e-5, rc * 1.35)
+                    t_d = (r_far - dist) / max(1e-5, rc * 0.95)
                     if t_d > 1.0:
                         t_d = 1.0
                     facing = 1.0
                     if dist > 1e-5:
                         nd = (nx * dx + ny * dy + nz * dz) / dist
-                        facing = nd * 0.72 + 0.28
+                        facing = nd * 0.74 + 0.26
                         if facing < 0.0:
                             facing = 0.0
-                    c_val = 0.36 * t_d * t_d * facing
+                    c_val = 0.32 * t_d * t_d * facing
                     if c_val > occ_digit:
                         occ_digit = c_val
 
-        # 2. Curled finger-to-palm pocket occlusion
+        # 2. Curled finger-to-palm pocket occlusion (strictly gated to palmar half-space lz > 0.25*pt)
         occ_palm = 0.0
         if my_d >= 2:
             rx = px - palm_orig[sd, 0]
@@ -2128,15 +2132,18 @@ def compute_hand_contact_ao_numba(
             plen = palm_dims[sd, 0]
             pw = palm_dims[sd, 1]
             pt = palm_dims[sd, 2]
-            if 0.05 * plen < lx < 0.98 * plen and abs(lu) < 1.15 * pw and lz < pt * 3.0:
-                tz = (pt * 3.0 - lz) / max(1e-5, pt * 2.0)
+            if 0.08 * plen < lx < 0.92 * plen and abs(lu) < 1.05 * pw and (0.25 * pt) < lz < (pt * 2.6):
+                tz = (pt * 2.6 - lz) / max(1e-5, pt * 1.8)
                 if tz > 1.0:
                     tz = 1.0
-                if tz > 0.0:
+                tx = (0.92 * plen - lx) / max(1e-5, 0.18 * plen)
+                if tx > 1.0:
+                    tx = 1.0
+                if tz > 0.0 and tx > 0.0:
                     nd_p = -(nx * palm_fwd[sd, 0] + ny * palm_fwd[sd, 1] + nz * palm_fwd[sd, 2])
                     fp = nd_p * 0.70 + 0.30
                     if fp > 0.0:
-                        occ_palm = 0.26 * tz * tz * fp
+                        occ_palm = 0.24 * tz * tz * tx * fp
 
         # 3. Pose-driven palmar flexion crease darkening (0 when open, crisp when curled)
         occ_crease = 0.0
@@ -2144,14 +2151,14 @@ def compute_hand_contact_ao_numba(
         if fb >= 0:
             s_fl = joint_flex_sin[fb]
             if s_fl > 0.02:
-                occ_crease = 0.22 * hand_ao_flex_w[k] * s_fl
+                occ_crease = 0.20 * hand_ao_flex_w[k] * s_fl
 
         extra = occ_digit + occ_palm + occ_crease
-        if extra > 0.44:
-            extra = 0.44
+        if extra > 0.40:
+            extra = 0.40
         ao_v = hand_ao_base[k] * (1.0 - extra)
-        if ao_v < 0.54:
-            ao_v = 0.54
+        if ao_v < 0.60:
+            ao_v = 0.60
         sim_ao[vi] = ao_v
 
     out_cols = base_colors.copy()
@@ -2162,9 +2169,9 @@ def compute_hand_contact_ao_numba(
             occ = 1.0 - ao_v
             if occ < 0.0:
                 occ = 0.0
-            out_cols[r_i, 0] = 1.0 - occ * 0.62
-            out_cols[r_i, 1] = 1.0 - occ * 0.86
-            out_cols[r_i, 2] = 1.0 - occ * 0.96
+            out_cols[r_i, 0] = 1.0 - occ * 0.52
+            out_cols[r_i, 1] = 1.0 - occ * 0.72
+            out_cols[r_i, 2] = 1.0 - occ * 0.82
             out_cols[r_i, 3] = 1.0
     return out_cols
 
