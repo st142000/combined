@@ -2571,21 +2571,21 @@ def build_connected_torso_arms(
             rt_c, rb_c, rz_c, zsh_c = _eval_long_sleeve_radii(s_cap_ref, shirt_style, m_arm)
             cap_ring: List[int] = []
             max_cap_ax = -1e9
-            for p_vid, (ku, kz), pd, pu, pz in zip(portal_ring, oct_angles, p_ax_d, p_up_d, p_z_d):
-                d_new = max(pd + cap_step, 0.48 * pd + 0.52 * d_cap_target)
+            for ls_p_vid, (ku, kz), ls_pd, ls_pu, ls_pz in zip(portal_ring, oct_angles, p_ax_d, p_up_d, p_z_d):
+                d_new = max(ls_pd + cap_step, 0.48 * ls_pd + 0.52 * d_cap_target)
                 max_cap_ax = max(max_cap_ax, d_new)
                 r_u_tgt = ar * (rt_c if ku >= 0.0 else rb_c)
-                u_new = 0.42 * pu + 0.58 * (ku * r_u_tgt)
-                z_new = 0.42 * pz + 0.58 * (kz * ar * rz_c + ar * zsh_c * max(0.0, ku + 0.4) * 0.5)
+                u_new = 0.42 * ls_pu + 0.58 * (ku * r_u_tgt)
+                z_new = 0.42 * ls_pz + 0.58 * (kz * ar * rz_c + ar * zsh_c * max(0.0, ku + 0.4) * 0.5)
                 c_xyz = sh_pos + ax * d_new + up_v * u_new + fwd_z * z_new
-                w_p = dict(builder.weights[p_vid])
-                under_t = max(0.0, min(1.0, -ku))
+                ls_w_p = dict(builder.weights[ls_p_vid])
+                ls_under_t = max(0.0, min(1.0, -ku))
                 w_cap = _blend_weight_dicts([
-                    w_p,
+                    ls_w_p,
                     {
-                        uarm_b: 0.44 - 0.14 * under_t,
-                        clav_b: 0.34 - 0.04 * under_t,
-                        BONE_INDEX["spine_chest"]: 0.22 + 0.18 * under_t,
+                        uarm_b: 0.44 - 0.14 * ls_under_t,
+                        clav_b: 0.34 - 0.04 * ls_under_t,
+                        BONE_INDEX["spine_chest"]: 0.22 + 0.18 * ls_under_t,
                     },
                 ])
                 cap_ring.append(builder.add_vert(c_xyz, w_cap, tether=0.78, ao=1.0))
@@ -2597,19 +2597,19 @@ def build_connected_torso_arms(
             prev_ring = cap_ring
 
             # Place ring 0 strictly past cap_ring outermost projection with smooth shoulder-to-elbow ramp
-            uf0 = max(0.24, min(0.32, (max_cap_ax + ar * 0.28) / ul))
-            uf1 = max(uf0 + 0.12, 0.38)
-            uf2 = max(uf1 + 0.13, 0.53)
-            uf3 = 0.69
-            uf4 = 0.85
+            ls_uf0 = max(0.24, min(0.32, (max_cap_ax + ar * 0.28) / ul))
+            ls_uf1 = max(ls_uf0 + 0.12, 0.38)
+            ls_uf2 = max(ls_uf1 + 0.13, 0.53)
+            ls_uf3 = 0.69
+            ls_uf4 = 0.85
             arm_stations = []
             u_specs = (
-                (uf0,  {uarm_b: 0.64, clav_b: 0.28, BONE_INDEX["spine_chest"]: 0.08}, 0.86),
-                (uf1,  {uarm_b: 0.88, clav_b: 0.12}, 0.94),
-                (uf2,  {uarm_b: 0.99, clav_b: 0.01}, 0.99),
-                (uf3,  {uarm_b: 0.96, larm_b: 0.04}, 1.00),
-                (uf4,  {uarm_b: 0.76, larm_b: 0.24}, 1.00),
-                (1.00, {uarm_b: 0.50, larm_b: 0.50}, 1.00),
+                (ls_uf0, {uarm_b: 0.64, clav_b: 0.28, BONE_INDEX["spine_chest"]: 0.08}, 0.86),
+                (ls_uf1, {uarm_b: 0.88, clav_b: 0.12}, 0.94),
+                (ls_uf2, {uarm_b: 0.99, clav_b: 0.01}, 0.99),
+                (ls_uf3, {uarm_b: 0.96, larm_b: 0.04}, 1.00),
+                (ls_uf4, {uarm_b: 0.76, larm_b: 0.24}, 1.00),
+                (1.00,   {uarm_b: 0.50, larm_b: 0.50}, 1.00),
             )
             for uf, w_u, teth_u in u_specs:
                 rt, rb, rz, zsh = _eval_long_sleeve_radii((uf * ul) / L_slv, shirt_style, m_arm)
