@@ -1,0 +1,56 @@
+----------------------Animation 1-----------------------------
+
+Narration: Geometry and Trigonometry allow us to map and measure static shapes perfectly. But the physical universe is not static; it is constantly in motion. To understand continuous change, humans invented Calculus. It is the mathematics of change, designed to answer two specific questions: how fast is something changing at any given moment, and how much total change has accumulated over a period of time?
+
+Visuals: The static geometry shapes (triangle, circle, rectangle) jitter and collapse into a single point in the center of the screen. A Cartesian grid fades in, and a line graph dynamically traces a glowing cyan curved path. At the top, the heading "Calculus" appears in glowing white. Two large text boxes appear as overlays, presenting the two core questions of calculus. 
+
+
+----------------------Animation 2-----------------------------
+
+Narration: The first question is answered by Differential Calculus. If a curve represents a changing quantity, such as distance traveled over time, how do we find its exact speed at one frozen, instantaneous moment? We zoom in on the curve until it behaves like a straight line, and extract its slope. This is the derivative.
+
+Visuals: The first text box is brightly highlighted while the second dims. The heading changes to "Differentiation". The camera executes a smooth scale-zoom directly onto a point on the curve. Two distinct dots appear on the curve, connected by a yellow secant line. The second dot smoothly slides along the curve into the first dot, demonstrating the limit as the distance approaches zero. A right triangle forms under the line showing "dx" and "dt" shrinking. The secant line snaps into a rigid gold tangent line, and the formula "dx/dt" appears nearby.
+
+
+----------------------Animation 3-----------------------------
+
+Narration: A derivative tells you the exact rate of change at a specific point on a function.
+
+Visuals: The point begins to travel continuously along the undulating curve while the camera perfectly tracks it. The gold tangent line and a cyan directional vector arrow dynamically tilt and pivot in real-time, rigidly tracking the changing slope of the curve. The second text box highlights, shifting focus to the second question.
+
+
+----------------------Animation 4-----------------------------
+
+Narration: The second question—how much total change has happened over a period of time—is answered by Integral Calculus. If we know the varying speed of an object, integration is the reverse process used to find the total distance traveled. We do this by calculating the exact accumulation of area trapped underneath the curve.
+
+Visuals: The camera zooms back out to reveal the full graph. The tangent line, arrow, and text boxes dissolve away. The heading changes to "Integration". Beneath a new glowing cyan curve representing speed, 4 wide, semi-transparent vertical rectangular bars drop down to roughly approximate the geometric area between the curve and the X-axis.
+
+
+----------------------Animation 5-----------------------------
+
+Narration: Because measuring curved space with flat rectangles leaves gaps, the calculus forces the width of these rectangles to approach zero. As the number of discrete steps scales toward infinity, they resolve into a continuous integral, converting an infinite series of approximations into one exact measurement.
+
+Visuals: The discrete rectangular partitions multiply rapidly (from 4 to 8, 16, 32, 64, and eventually hundreds), becoming infinitely thin. Their rigid borders dissolve, morphing smoothly into a flawless, solid cyan fill perfectly bounding the exact area beneath the curve.
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+Geometry और Trigonometry static shapes को perfectly map और measure करने का framework देते हैं। लेकिन physical universe static नहीं है; ये constantly motion में है। Continuous change को समझने के लिए, humans ने Calculus invent किया। ये mathematics of change है। इसे दो specific questions answer करने के लिए design किया गया है: किसी given moment पर change का exact rate क्या है, और एक time period में total कितना change accumulate हुआ है?
+
+----------------------Animation 2-----------------------------
+
+पहले question का answer Differential Calculus देता है। अगर एक curve किसी changing quantity को represent करता है, जैसे time के respect में distance traveled, तो एक frozen, instantaneous moment पर उसकी exact speed कैसे find की जाए? इसके लिए curve पर तब तक zoom in किया जाता है जब तक वो एक straight line की तरह behave न करने लगे, और फिर उसका slope extract किया जाता है। ये derivative है।
+
+----------------------Animation 3-----------------------------
+
+Derivative किसी function के specific point पर exact rate of change को define करता है।
+
+----------------------Animation 4-----------------------------
+
+दूसरा question—एक time period में total कितना change accumulate हुआ है—इसका answer Integral Calculus देता है। अगर किसी object की varying speed known हो, तो integration वो reverse process है जिसके through total distance traveled find किया जाता है। इसे curve के underneath trapped area को calculate करके achieve किया जाता है।
+
+----------------------Animation 5-----------------------------
+
+चूँकि curved space को flat rectangles से measure करने पर gaps रह जाते हैं, तो Calculus इन rectangles की width को zero approach करने के लिए force करता है। जैसे-जैसे discrete steps का number infinity की तरफ scale होता है, वो एक continuous integral में resolve हो जाते हैं, जो infinite series of approximations को एक exact measurement में convert कर देता है।

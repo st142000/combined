@@ -1,0 +1,76 @@
+{
+  "client": "flavia",
+  "project": "short_1",
+  "title": "The Dunning-Kruger Effect & Metacognition",
+  "format": "9x16_reels",
+  "fps": 30,
+  "duration_s": 73.6321,
+  "narration": "audio/narration_timeline.json",
+  "audio_clean": "audio/narration_clean.wav",
+  "beats": [
+    {
+      "id": "hook_question",
+      "intent": "0-1.5s scroll-stopping kinetic hook pairing Flavia studio close-up with closed-form radial particle sparks and padded SDF paradox card",
+      "layout_mode": "full_character",
+      "anchor": "Have you ever noticed",
+      "start_s": 0.0,
+      "lead_ms": 0,
+      "transition": null,
+      "visual": "Dual _draw_closed_form_sparks bursts + padded render_sdf_card ('THE CONFIDENCE PARADOX') + Typst Formula ('Low Skill -> High Confidence') with gold highlight box"
+    },
+    {
+      "id": "reveal_dk_curve",
+      "intent": "Name the phenomenon and sweep smoothly into asymmetric split with animated LineGraph trace and post-draw Peak/Dip pins",
+      "layout_mode": "split",
+      "anchor": "This phenomenon is known",
+      "lead_ms": 80,
+      "transition": "whip_pan",
+      "visual": "'THE DUNNING-KRUGER EFFECT' headline + centered LineGraph (Confidence vs Competence, spline fill, glowing Circle2D tracer orb) + sequential coords_to_world() Peak/Dip pins & Typst labels + pivot camera push-in"
+    },
+    {
+      "id": "neuro_metacognition",
+      "intent": "Full-screen neuroscience dive with 3D holographic brain scan, prefrontal synapse constellation, 1.45x-1.90x tactical loupe, and Self-Check equation",
+      "layout_mode": "full_visual",
+      "anchor": "From a neuroscience perspective",
+      "lead_ms": 80,
+      "transition": "zoom_cut",
+      "visual": "'METACOGNITION' headline + draw_studio_glow + orbiting Circle2D neural ring & gold orb + AnatomicalOrgan3D('brain', view_mode='hologram', size=620) + prefrontal synapse constellation + label-free tactical draw_magnifying_loupe (1.45x-1.90x) + Typst Formula ('Self-Check -> Spotting Limits')"
+    },
+    {
+      "id": "pfc_triad",
+      "intent": "Show Flavia anchored below 3D prefrontal brain sending neural impulse packets along arrows into 3 padded SDF executive cards",
+      "layout_mode": "split",
+      "anchor": "The prefrontal cortex",
+      "lead_ms": 80,
+      "transition": "crossfade",
+      "visual": "'PREFRONTAL CORTEX' headline + draw_studio_glow + compact rotating AnatomicalOrgan3D('brain', size=305) + 3 glowing Arrow connectors with traveling neural impulse dots & sparks lighting SDF cards ('SELF-MONITORING', 'ERROR DETECTION', 'DECISION MAKING')"
+    },
+    {
+      "id": "blind_spot_gap",
+      "intent": "Compare Actual vs Perceived competence with animated BarChart overshoot, +68 GAP comparator, and Typst blind-spot inequality",
+      "layout_mode": "full_visual",
+      "anchor": "When we lack knowledge",
+      "lead_ms": 80,
+      "transition": "whip_pan",
+      "visual": "'THE SKILL BLIND SPOT' headline + centered animated BarChart ('Actual Skill' 24 vs 'Perceived' 24->92) + dashed 24 baseline guide + glowing vertical Gap bar & '+68 GAP' badge + color-highlighted Typst Formula ('Perceived > Actual ==> Blind Spot')"
+    },
+    {
+      "id": "distinction_pivot",
+      "intent": "Break visual pattern with human contrast pivot, particle burst, and padded Distinction SDF card",
+      "layout_mode": "full_character",
+      "anchor": "But here is an important distinction",
+      "lead_ms": 80,
+      "transition": "zoom_cut",
+      "visual": "Flavia close-up + dual particle bursts (on box open & Overconfident highlight) + padded render_sdf_card ('KEY DISTINCTION') + Typst Formula ('Low Skill != Overconfident') with alert highlight box"
+    },
+    {
+      "id": "takeaway_closing",
+      "intent": "Synthesize epistemic humility with concentric Circle2D rings, rotating dashed orbit, coupled radial Arrows, and closing SDF pills",
+      "layout_mode": "split",
+      "anchor": "The key takeaway is",
+      "lead_ms": 80,
+      "transition": "whip_pan",
+      "visual": "'TRUE INTELLIGENCE' headline + draw_studio_glow + expanding/breathing concentric Circle2D rings + rotating dashed orbital ring + 4 radius-coupled radial Arrows + Typst Formula ('Know + Recognize What You Don't Know') + padded SDF pills ('CRITICAL THINKING', 'LIFELONG LEARNING')"
+    }
+  ]
+}

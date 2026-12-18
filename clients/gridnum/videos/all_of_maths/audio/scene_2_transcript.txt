@@ -1,0 +1,13 @@
+शुरुआत में लोगों को बस अपने आस-पास की चीज़ें गिननी होती थीं, जैसे कितने दिन बीत गए, कितने जानवर हैं, या अनाज की कितनी बोरियाँ हैं। इसी काम के लिए इंसान ने सबसे simple tool बनाया: numbers। असल में number एक value है, जो बताती है कि कोई चीज़ कितनी है।
+
+गिनती वाले numbers तो सबसे पहले आ गए, लेकिन real life की हर situation को दिखाने के लिए हमें और numbers चाहिए थे। जब कुछ भी न हो, तो उसे दिखाने के लिए आया zero। और जब किसी से कुछ उधार लिया हो या कोई चीज़ कम पड़ जाए, तो उस कमी को दिखाने के लिए आए negative numbers।
+
+अब इन numbers पर calculations करने के लिए हमने arithmetic operations बनाए। Addition और subtraction चीज़ों को मिलाने या अलग करने के तरीके हैं, जबकि multiplication एक ही number को बार-बार जोड़ने का fast तरीका है, और division चीज़ों को बराबर हिस्सों में बाँटने का।
+
+लेकिन इन operations को करने का एक fixed rule होता है। सही answer निकालने के लिए, division और multiplication को addition और subtraction से पहले किया जाता है। अगर तुमने ये order तोड़ दिया, तो पूरा answer ही गलत हो जाएगा।
+
+अब इसी basic arithmetic से एक और खास branch निकलती है, जो कि है Number Theory। इसमें हम किसी चीज़ की लंबाई या वज़न नहीं नापते, बल्कि खुद numbers के behavior और उनकी properties को समझते हैं।
+
+इस branch के center में हैं prime numbers, यानी 1 से बड़े ऐसे whole numbers जो सिर्फ 1 और खुद से ही पूरी तरह divide होते हैं। समझ लो कि ये 1 से बड़े बाकी सारे whole numbers के basic building blocks होते हैं, जिन्हें और आगे तोड़ा नहीं जा सकता।
+
+दो बड़े prime numbers को आपस में multiply करना बहुत आसान है, लेकिन जो result निकलकर आता है, उसे वापस उन्हीं दो prime numbers में तोड़ना बेहद मुश्किल होता है। और यही simple property आज की modern cryptography का base है, जिसकी वजह से दुनिया भर की online banking और private chats safe रहती हैं।

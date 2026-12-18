@@ -1,0 +1,537 @@
+"""Solid and shadow-map GLSL 3.30 shader sources for the 3D pipeline."""
+
+__all__ = [
+    "_GL3D_SHADOW_FRAG_SRC",
+    "_GL3D_SHADOW_VERT_SRC",
+    "_GL3D_SOLID_FRAG_SRC",
+    "_GL3D_SOLID_VERT_SRC",
+]
+
+_GL3D_SHADOW_VERT_SRC = """
+#version 330 core
+uniform mat4 u_model;
+uniform mat4 u_light_vp;
+
+in vec3 in_position;
+in vec4 in_color;
+out vec3 v_local_pos;
+out float v_alpha;
+
+void main() {
+    v_local_pos = in_position;
+    v_alpha = in_color.a;
+    gl_Position = u_light_vp * u_model * vec4(in_position, 1.0);
+}
+"""
+
+_GL3D_SHADOW_FRAG_SRC = """
+#version 330 core
+uniform float u_opacity;
+uniform int u_clip_enabled;
+uniform vec4 u_clip_plane;
+in vec3 v_local_pos;
+in float v_alpha;
+
+void main() {
+    if (v_alpha * u_opacity <= 0.004) {
+        discard;
+    }
+    if (u_clip_enabled != 0 && dot(v_local_pos, u_clip_plane.xyz) > u_clip_plane.w) {
+        discard;
+    }
+}
+"""
+
+_GL3D_SOLID_VERT_SRC = """
+#version 330 core
+uniform mat4 u_model;
+uniform mat4 u_view;
+uniform mat4 u_proj;
+uniform mat3 u_normal_mat;
+uniform float u_depth_bias;
+uniform mat4 u_light_vp;
+
+in vec3 in_position;
+in vec3 in_normal;
+in vec4 in_color;
+in vec2 in_uv;
+
+out vec3 v_world_pos;
+out vec3 v_local_pos;
+out vec3 v_normal;
+out vec4 v_color;
+out vec2 v_uv;
+out vec4 v_shadow_coord;
+
+void main() {
+    vec4 world_p = u_model * vec4(in_position, 1.0);
+    v_world_pos = world_p.xyz;
+    v_local_pos = in_position;
+    v_normal = normalize(u_normal_mat * in_normal);
+    v_color = in_color;
+    v_uv = in_uv;
+    v_shadow_coord = u_light_vp * world_p;
+    vec4 p = u_proj * u_view * world_p;
+    p.z -= u_depth_bias * p.w;
+    gl_Position = p;
+}
+"""
+
+_GL3D_SOLID_FRAG_SRC = """
+#version 330 core
+uniform vec3 u_camera_pos;
+uniform vec3 u_light_dir;        // Primary directional key light direction
+uniform vec3 u_light_color;      // Primary directional key light color
+uniform int u_light_count;       // 0/1 = default studio rig, 1..4 = explicit lights
+uniform vec3 u_light_dirs[4];
+uniform vec3 u_light_positions[4];
+uniform vec3 u_light_colors[4];
+uniform float u_light_intensities[4];
+uniform float u_light_ranges[4];
+uniform int u_light_types[4];    // 0 = directional, 1 = point
+
+uniform float u_ambient;         // Ambient factor
+uniform float u_specular_strength;
+uniform float u_rim_strength;
+uniform vec3 u_rim_color;
+uniform float u_opacity;
+uniform float u_base_opacity;
+uniform float u_is_backface;
+
+// Realistic PBR uniforms
+uniform float u_roughness;             // Microfacet roughness [0.04 .. 1.0]
+uniform float u_metallic;              // Metallic workflow [0.0 .. 1.0]
+uniform float u_env_strength;          // Studio environment reflection intensity
+uniform float u_wrap_diffuse;          // Diffuse wrap bleed (without color shift)
+uniform float u_sss_strength;          // Opt-in biological subsurface red-scatter
+uniform float u_clearcoat;             // Opt-in clearcoat weight [0.0 .. 1.0]
+uniform float u_clearcoat_roughness;   // Clearcoat microfacet roughness [0.04 .. 1.0]
+uniform vec3 u_emissive;               // Emissive linear/sRGB color
+uniform float u_emissive_strength;     // Emissive HDR intensity
+
+// PBR Texture maps
+uniform int u_use_albedo_tex;
+uniform sampler2D u_albedo_tex;
+uniform int u_use_normal_tex;
+uniform sampler2D u_normal_tex;
+uniform float u_normal_scale;
+uniform int u_use_roughness_tex;
+uniform sampler2D u_roughness_tex;
+uniform int u_use_metallic_tex;
+uniform sampler2D u_metallic_tex;
+uniform int u_use_mr_tex;              // Packed glTF MetallicRoughness (G=rough, B=metal)
+uniform sampler2D u_mr_tex;
+
+// Directional Shadow Map (PCF)
+uniform int u_use_shadows;
+uniform int u_receive_shadows;
+uniform sampler2D u_shadow_tex;
+uniform float u_shadow_bias;
+
+uniform int u_target_bgra;             // Native Skia BGRA pixel layout match
+uniform int u_is_wireframe;            // Unlit emissive CAD wireframe flag
+uniform int u_shading_mode;            // 0 = ACES PBR, 1 = Exact 2.5D sRGB contour pass
+uniform int u_tone_map;                // 1 = ACESFilm in-shader, 0 = defer full ACES to post-processor
+uniform int u_fog_enabled;             // 1 = exponential atmospheric depth fog
+uniform vec3 u_fog_color;              // Atmospheric fog color (sRGB [0..1])
+uniform float u_fog_density;           // Exponential fog falloff density
+uniform float u_fog_start;             // Camera distance before fog onset
+uniform int u_alpha_pass;              // 0 = all, 1 = opaque only, 2 = translucent only
+uniform int u_clip_enabled;
+uniform vec4 u_clip_plane;             // visible when dot(v_local_pos, xyz) <= w
+uniform float u_clip_rim_width;
+uniform vec3 u_clip_rim_color;
+
+in vec3 v_world_pos;
+in vec3 v_local_pos;
+in vec3 v_normal;
+in vec4 v_color;
+in vec2 v_uv;
+in vec4 v_shadow_coord;
+
+out vec4 fragColor;
+
+// ── Physical Fresnel-Schlick ──
+vec3 F_Schlick(vec3 F0, float cosTheta) {
+    return F0 + (vec3(1.0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+// ── Trowbridge-Reitz GGX Normal Distribution ──
+float D_GGX(float NdotH, float rough) {
+    float a = rough * rough;
+    float a2 = a * a;
+    float NdotH2 = NdotH * NdotH;
+    float denom = NdotH2 * (a2 - 1.0) + 1.0;
+    return a2 / (3.14159265 * denom * denom + 1e-5);
+}
+
+// ── Smith Geometry Masking / Shadowing ──
+float G_SchlickGGX(float NdotV, float NdotL, float rough) {
+    float r = rough + 1.0;
+    float k = (r * r) / 8.0;
+    float gv = NdotV / (NdotV * (1.0 - k) + k + 1e-5);
+    float gl = NdotL / (NdotL * (1.0 - k) + k + 1e-5);
+    return gv * gl;
+}
+
+// ── Tangent-Free Screen-Space Normal Perturbation ──
+vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN, float scale) {
+    vec3 dp1 = dFdx(worldPos);
+    vec3 dp2 = dFdy(worldPos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    float uvEnergy = dot(duv1, duv1) + dot(duv2, duv2);
+    if (uvEnergy < 1e-10) {
+        return N;
+    }
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-10);
+    vec3 tangentN = mapN * 2.0 - 1.0;
+    tangentN.xy *= scale;
+    mat3 TBN = mat3(T * invmax, B * invmax, N);
+    return normalize(TBN * tangentN);
+}
+
+// ── Analytical Studio HDRI Environment Reflection ──
+vec3 studioEnv(vec3 r, float rough) {
+    vec3 sb1_dir = normalize(vec3(0.5, 0.8, -0.6));
+    float sb1 = pow(max(dot(r, sb1_dir), 0.0), mix(36.0, 2.5, rough));
+
+    vec3 sb2_dir = normalize(vec3(-0.6, 0.5, -0.7));
+    float sb2 = pow(max(dot(r, sb2_dir), 0.0), mix(24.0, 2.0, rough));
+
+    vec3 sb3_dir = normalize(vec3(0.0, 0.2, -0.95));
+    float sb3 = pow(max(dot(r, sb3_dir), 0.0), mix(28.0, 1.8, rough));
+
+    vec3 sb4_dir = normalize(vec3(0.2, 0.7, 0.7));
+    float sb4 = pow(max(dot(r, sb4_dir), 0.0), mix(45.0, 3.5, rough));
+
+    float horiz = clamp(r.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 skyAmb = mix(vec3(0.08, 0.10, 0.14), vec3(0.20, 0.24, 0.32), pow(horiz, 1.2));
+
+    return skyAmb + vec3(2.6, 2.4, 2.0) * sb1 * 2.4
+                  + vec3(1.4, 1.8, 2.4) * sb2 * 1.8
+                  + vec3(1.8, 1.8, 2.0) * sb3 * 1.6
+                  + vec3(2.0, 2.0, 2.2) * sb4 * 1.3;
+}
+
+// ── ACES Filmic Tone Mapping ──
+vec3 ACESFilm(vec3 x) {
+    float a = 2.51;
+    float b = 0.03;
+    float c = 2.43;
+    float d = 0.59;
+    float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+// ── 3x3 PCF Directional Shadow Sampling ──
+float sampleShadowFactor(vec3 N, vec3 L) {
+    if (u_use_shadows == 0 || u_receive_shadows == 0) {
+        return 1.0;
+    }
+    vec3 projCoords = v_shadow_coord.xyz / max(v_shadow_coord.w, 1e-5);
+    vec3 uvz = projCoords * 0.5 + 0.5;
+    if (uvz.z > 1.0 || uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0) {
+        return 1.0;
+    }
+    float bias = max(u_shadow_bias * (1.0 - max(dot(N, L), 0.0)), u_shadow_bias * 0.35);
+    vec2 texelSize = 1.0 / vec2(textureSize(u_shadow_tex, 0));
+    float shadow = 0.0;
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            float pcfDepth = texture(u_shadow_tex, uvz.xy + vec2(x, y) * texelSize).r;
+            shadow += ((uvz.z - bias) > pcfDepth) ? 1.0 : 0.0;
+        }
+    }
+    return 1.0 - (shadow / 9.0) * 0.88;
+}
+
+void evalLight(
+    vec3 L, vec3 lightRad, vec3 N, vec3 V, float NdotV,
+    vec3 diffColor, vec3 F0, float rough, float metal, float wrap,
+    float spec_str, float cc_weight, float cc_rough,
+    inout vec3 diffuseAcc, inout vec3 specAcc, inout vec3 ccAcc
+) {
+    vec3 H = normalize(L + V);
+    float NdotL = max(dot(N, L), 0.0);
+    float NdotH = max(dot(N, H), 0.0);
+    float VdotH = max(dot(V, H), 0.0);
+
+    float wrapDiff = max((dot(N, L) + wrap) / (1.0 + wrap), 0.0);
+    diffuseAcc += diffColor * wrapDiff * lightRad;
+
+    vec3 F = F_Schlick(F0, VdotH);
+    float D = D_GGX(NdotH, rough);
+    float G = G_SchlickGGX(NdotV, NdotL, rough);
+    specAcc += (D * G * F) / (4.0 * NdotV * NdotL + 1e-4) * lightRad * NdotL * spec_str;
+
+    if (cc_weight > 0.001) {
+        float Dc = D_GGX(NdotH, cc_rough);
+        float Gc = G_SchlickGGX(NdotV, NdotL, cc_rough);
+        vec3 Fc = F_Schlick(vec3(0.04), VdotH);
+        ccAcc += (Dc * Gc * Fc) / (4.0 * NdotV * NdotL + 1e-4) * lightRad * NdotL * cc_weight;
+    }
+}
+
+void main() {
+    float clip_dist = 1e6;
+    if (u_clip_enabled != 0) {
+        clip_dist = u_clip_plane.w - dot(v_local_pos, u_clip_plane.xyz);
+        if (clip_dist < 0.0) {
+            discard;
+        }
+    }
+
+    if (u_is_wireframe != 0) {
+        float alpha = clamp(v_color.a * u_opacity, 0.0, 1.0);
+        vec3 col = clamp(v_color.rgb, 0.0, 1.0);
+        if (u_target_bgra != 0) {
+            fragColor = vec4(col.b, col.g, col.r, alpha);
+        } else {
+            fragColor = vec4(col, alpha);
+        }
+        return;
+    }
+
+    if (u_shading_mode == 1) {
+        vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
+        vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
+        float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
+        if (u_alpha_pass == 1 && alpha < 0.98) {
+            discard;
+        }
+        if (u_alpha_pass == 2 && (alpha >= 0.98 || alpha <= 0.004)) {
+            discard;
+        }
+        if (u_alpha_pass == 0 && alpha <= 0.004) {
+            discard;
+        }
+        vec3 N_2d = normalize(v_normal);
+        vec3 V_2d = normalize(u_camera_pos - v_world_pos);
+        if (dot(N_2d, V_2d) < 0.0) {
+            N_2d = -N_2d;
+        }
+        vec3 L_k = normalize((u_light_count >= 1) ? u_light_dirs[0] : u_light_dir);
+        vec3 L_fill = normalize((u_light_count >= 2) ? u_light_dirs[1] : vec3(-0.45, -0.35, 0.84));
+        float front_f = clamp(dot(N_2d, V_2d), 0.0, 1.0);
+        float dir_lit = clamp(dot(N_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
+        float form_f = mix(0.82, 1.04, pow(dir_lit, 0.90)) * mix(0.86, 1.00, pow(front_f, 0.46));
+        float rim_25d = pow(1.0 - front_f, 2.5) * u_rim_strength;
+
+        // High-budget studio matte skin shading: matches face/neck complexion (~98% lit) with soft warm valley separation
+        float skin_sss = clamp((u_sss_strength - 0.14) / 0.12, 0.0, 1.0);
+        vec3 lit_rgb = baseSrgb * form_f;
+        vec3 sss_25d = vec3(0.0);
+        if (skin_sss > 0.001) {
+            float k_wrap = clamp((dot(N_2d, L_k) + 0.60) / 1.60, 0.0, 1.0);
+            float f_wrap = clamp((dot(N_2d, L_fill) + 0.58) / 1.58, 0.0, 1.0);
+            float lit_key = clamp(0.70 * k_wrap + 0.30 * f_wrap, 0.0, 1.0);
+            float lit_s = clamp(0.68 * lit_key + 0.32 * pow(front_f, 0.55), 0.0, 1.0);
+            // Matches face complexion at crown (0.982, 0.974, 0.968) with soft warm peach shadow (0.845, 0.790, 0.752)
+            vec3 sh_col = vec3(0.845, 0.790, 0.752);
+            vec3 hi_col = vec3(0.982, 0.974, 0.968);
+            vec3 skin_form = mix(sh_col, hi_col, smoothstep(0.0, 1.0, lit_s));
+            lit_rgb = baseSrgb * mix(vec3(form_f), skin_form, skin_sss);
+            float term_w = pow(clamp(1.0 - abs(dot(N_2d, L_k) + 0.08), 0.0, 1.0), 1.6);
+            sss_25d = baseSrgb * vec3(1.02, 0.58, 0.42) * term_w * (0.036 * skin_sss);
+        } else if (u_sss_strength > 0.001) {
+            float sss_wrap = pow(clamp(1.0 - abs(dot(N_2d, L_k)), 0.0, 1.0), 1.5) * clamp(dot(-V_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
+            sss_25d = baseSrgb * vec3(1.12, 0.48, 0.28) * sss_wrap * u_sss_strength * 0.42;
+        }
+        vec3 outSrgb = clamp(lit_rgb + sss_25d + u_rim_color * rim_25d, 0.0, 1.0);
+        if (u_target_bgra != 0) {
+            fragColor = vec4(outSrgb.b, outSrgb.g, outSrgb.r, alpha);
+        } else {
+            fragColor = vec4(outSrgb, alpha);
+        }
+        return;
+    }
+
+    vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
+    float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
+    if (u_alpha_pass == 1 && alpha < 0.98) {
+        discard;
+    }
+    if (u_alpha_pass == 2 && (alpha >= 0.98 || alpha <= 0.004)) {
+        discard;
+    }
+    if (u_alpha_pass == 0 && alpha <= 0.004) {
+        discard;
+    }
+
+    vec3 N = normalize(v_normal);
+    vec3 V = normalize(u_camera_pos - v_world_pos);
+    if (dot(N, V) < 0.0) {
+        N = -N;
+    }
+    if (u_use_normal_tex != 0) {
+        N = perturbNormal(N, v_world_pos, v_uv, texture(u_normal_tex, v_uv).rgb, u_normal_scale);
+    }
+    float NdotV = max(dot(N, V), 1e-4);
+
+    float rough = u_roughness;
+    float metal = u_metallic;
+    if (u_use_mr_tex != 0) {
+        vec4 mr = texture(u_mr_tex, v_uv);
+        rough *= mr.g;
+        metal *= mr.b;
+    }
+    if (u_use_roughness_tex != 0) {
+        rough *= texture(u_roughness_tex, v_uv).r;
+    }
+    if (u_use_metallic_tex != 0) {
+        metal *= texture(u_metallic_tex, v_uv).r;
+    }
+    rough = clamp(rough, 0.04, 1.0);
+    metal = clamp(metal, 0.0, 1.0);
+
+    float spec_str = u_specular_strength;
+    float wrap = u_wrap_diffuse * (1.0 - metal);
+    float cc_w = clamp(u_clearcoat, 0.0, 1.0);
+    float cc_r = clamp(u_clearcoat_roughness, 0.04, 1.0);
+
+    vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
+    vec3 baseLinear = pow(baseSrgb, vec3(2.2));
+    bool is_cut_interior = (u_clip_enabled != 0 && u_is_backface < 0.5 && !gl_FrontFacing);
+    if (is_cut_interior) {
+        baseLinear *= 0.52;
+        spec_str *= 0.25;
+        cc_w *= 0.15;
+    }
+    vec3 F0 = mix(vec3(0.04), baseLinear, metal);
+    vec3 diffColor = baseLinear * (1.0 - metal);
+
+    vec3 diffuseAcc = vec3(0.0);
+    vec3 specAcc = vec3(0.0);
+    vec3 ccAcc = vec3(0.0);
+
+    vec3 L1 = normalize(u_light_dir);
+    if (u_light_count >= 1 && u_light_types[0] == 0) {
+        L1 = normalize(u_light_dirs[0]);
+    }
+    float shadowVis = sampleShadowFactor(N, L1);
+
+    if (u_light_count <= 1) {
+        vec3 C_use = (u_light_count == 1) ? (u_light_colors[0] * u_light_intensities[0]) : u_light_color;
+        evalLight(L1, C_use * 1.4 * shadowVis, N, V, NdotV, diffColor, F0, rough, metal, wrap, spec_str, cc_w, cc_r, diffuseAcc, specAcc, ccAcc);
+
+        // Soft studio fill light
+        vec3 L2 = normalize(vec3(-L1.x * 0.75 + 0.2, 0.4, -L1.z * 0.6 - 0.3));
+        evalLight(L2, vec3(0.65, 0.75, 0.95) * 0.65, N, V, NdotV, diffColor, F0, rough, metal, wrap, spec_str * 0.75, cc_w * 0.5, cc_r, diffuseAcc, specAcc, ccAcc);
+    } else {
+        int count = min(u_light_count, 4);
+        for (int i = 0; i < count; ++i) {
+            vec3 L_vec;
+            float atten = 1.0;
+            if (u_light_types[i] == 1) {
+                vec3 toL = u_light_positions[i] - v_world_pos;
+                float dist = length(toL);
+                L_vec = toL / max(dist, 1e-4);
+                float rng = max(u_light_ranges[i], 1.0);
+                float falloff = clamp(1.0 - dist / rng, 0.0, 1.0);
+                atten = falloff * falloff;
+            } else {
+                L_vec = normalize(u_light_dirs[i]);
+            }
+            float vis = (i == 0 && u_light_types[0] == 0) ? shadowVis : 1.0;
+            vec3 rad = u_light_colors[i] * u_light_intensities[i] * atten * 1.4 * vis;
+            evalLight(L_vec, rad, N, V, NdotV, diffColor, F0, rough, metal, wrap, spec_str, cc_w, cc_r, diffuseAcc, specAcc, ccAcc);
+        }
+    }
+
+    // Opt-in Subsurface Red Tissue Scatter (disabled on matte/ceramic/metal/generic materials)
+    vec3 sssBleed = vec3(0.0);
+    if (u_sss_strength > 0.001) {
+        float sssNdotL = max(dot(-V, L1), 0.0);
+        float sssTrans = pow(sssNdotL, 3.5) * max(wrap, 0.25) * (1.0 - metal);
+        sssBleed = baseLinear * vec3(1.4, 0.45, 0.25) * sssTrans * u_sss_strength * 1.6;
+    }
+    vec3 diffuseTotal = diffuseAcc + sssBleed;
+
+    // Optional physical clearcoat Fresnel sheen
+    if (cc_w > 0.001) {
+        ccAcc += vec3(0.35) * pow(1.0 - NdotV, 5.0) * cc_w;
+    }
+    vec3 specTotal = specAcc + ccAcc;
+
+    // Analytical studio environment reflection
+    vec3 R = reflect(-V, N);
+    vec3 envRadiance = studioEnv(R, rough);
+    vec3 F_env = F_Schlick(F0, NdotV);
+    vec3 envSpec = envRadiance * F_env * (1.0 - rough * 0.40) * u_env_strength * spec_str * 1.35;
+
+    // Hemispherical ambient & cavity occlusion
+    float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    float cavityAO = clamp(pow(hemi, 0.32) * 0.88 + 0.12, 0.55, 1.0);
+    vec3 skyCol = vec3(0.48, 0.54, 0.68);
+    vec3 gndCol = vec3(0.20, 0.22, 0.26);
+    vec3 ambientIrr = mix(gndCol, skyCol, hemi) * (u_ambient * 2.2 + 0.25) * cavityAO;
+    vec3 ambient = ambientIrr * diffColor;
+
+    // Rim lighting
+    vec3 L3 = normalize(vec3(-L1.x * 0.3, 0.75, -L1.z + 0.7));
+    float NdotL3 = max(dot(N, L3), 0.0);
+    float rimFactor = pow(1.0 - NdotV, 3.5);
+    vec3 rimCol = (u_rim_strength > 0.0) ? (u_rim_color * (1.0 - metal) + F0 * metal) : vec3(0.0);
+    vec3 rim = u_rim_strength * rimFactor * rimCol * (0.8 + 0.4 * NdotL3);
+
+    vec3 emissiveTerm = pow(clamp(u_emissive, 0.0, 1.0), vec3(2.2)) * max(u_emissive_strength, 0.0);
+
+    vec3 glassExtra = vec3(0.0);
+    vec3 totalLinear;
+
+    if (u_is_backface > 0.5) {
+        vec3 backGem = baseLinear * 0.25;
+        totalLinear = ambient * 0.85 + diffuseTotal * 0.45 + backGem + emissiveTerm * 0.5;
+        alpha *= 0.65;
+    } else {
+        float eff_base_op = min(u_base_opacity, v_color.a);
+        if (eff_base_op < 0.95) {
+            diffuseTotal *= mix(0.55, 0.90, eff_base_op);
+            float glassFresnel = pow(1.0 - NdotV, 3.2);
+            float fadeFactor = clamp(u_opacity / max(1e-3, u_base_opacity), 0.0, 1.0);
+            vec3 gemTransmission = baseLinear * mix(0.30, 0.75, eff_base_op);
+            glassExtra = (gemTransmission + vec3(0.72, 0.88, 1.0) * glassFresnel * 0.85) * fadeFactor;
+            rim *= 0.60;
+            float rim_boost = 0.22 * smoothstep(0.0, 0.15, alpha);
+            alpha = mix(alpha * 0.78, min(1.0, alpha * 1.45 + rim_boost), glassFresnel);
+        }
+        totalLinear = ambient + diffuseTotal + specTotal + envSpec + rim + glassExtra + emissiveTerm;
+    }
+
+    if (u_fog_enabled != 0) {
+        float view_dist = length(u_camera_pos - v_world_pos);
+        float fog_d = max(0.0, view_dist - u_fog_start);
+        float fog_f = clamp(1.0 - exp(-fog_d * u_fog_density), 0.0, 0.92);
+        vec3 fog_lin = pow(clamp(u_fog_color, 0.0, 1.0), vec3(2.2)) / 1.30;
+        totalLinear = mix(totalLinear, fog_lin, fog_f);
+    }
+
+    if (u_clip_enabled != 0 && u_clip_rim_width > 0.001 && clip_dist < u_clip_rim_width) {
+        float rim_band = smoothstep(u_clip_rim_width, 0.0, clip_dist);
+        vec3 cut_lin = pow(clamp(u_clip_rim_color, 0.0, 1.0), vec3(2.2));
+        totalLinear = mix(totalLinear, cut_lin * 1.15, rim_band * 0.85);
+    }
+
+    vec3 exposed = totalLinear * 1.30;
+    vec3 toneMapped;
+    if (u_tone_map != 0) {
+        toneMapped = ACESFilm(exposed);
+    } else {
+        // Gentle specular shoulder only above 0.85 so highlights keep gradation before 8-bit Skia readback
+        vec3 over = max(exposed - vec3(0.85), vec3(0.0));
+        toneMapped = min(exposed, vec3(0.85)) + 0.15 * tanh(over / 0.15);
+    }
+    vec3 srgbColor = pow(clamp(toneMapped, 0.0, 1.0), vec3(1.0 / 2.2));
+
+    if (u_target_bgra != 0) {
+        fragColor = vec4(srgbColor.b, srgbColor.g, srgbColor.r, alpha);
+    } else {
+        fragColor = vec4(srgbColor, alpha);
+    }
+}
+"""

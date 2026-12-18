@@ -1,0 +1,5 @@
+ये digital ones और zeroes दिखाते हैं कि Applied Mathematics कैसे हमारी physical world के rules को technology में बदलती है। लेकिन अभी तक हमने maths का जो map देखा, वो कोई final list नहीं है।
+
+इन core branches के बाहर भी, maths लगातार expand होती रहती है, ताकि हम और भी complex systems को model कर सकें। जैसे, Fractal Geometry simple recursive rules की मदद से nature के उन patterns को map करती है जो हर scale पर खुद को repeat करते हैं। वहीं Tensors हमें वो multi-dimensional framework देते हैं, जिनका use space-time की curvature को calculate करने से लेकर modern AI systems को power करने तक होता है।
+
+आखिर में, maths सिर्फ formulas का कोई static collection नहीं है। ये logic का एक interconnected network है, और एक ऐसी universal language है जो लगातार evolve होती है, ताकि हम reality के hidden order को decode कर सकें।

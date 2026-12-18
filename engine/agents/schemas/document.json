@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "DocumentSpec",
+  "description": "Declarative Technical Document / Whitepaper specification compiling to vector PDF via Typst.",
+  "type": "object",
+  "required": ["deliverable", "title", "blocks"],
+  "properties": {
+    "deliverable": { "type": "string", "enum": ["document", "whitepaper", "report", "pdf"] },
+    "title": { "type": "string" },
+    "subtitle": { "type": "string" },
+    "author": { "type": "string" },
+    "date": { "type": "string" },
+    "paper": { "type": "string", "enum": ["a4", "letter"], "default": "a4" },
+    "theme": { "type": "string", "enum": ["corporate", "editorial", "dark_terminal", "cyberpunk", "minimal", "emerald"], "default": "corporate" },
+    "columns": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
+    "show_page_numbers": { "type": "boolean", "default": true },
+    "footer_text": { "type": "string" },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": { "type": "string", "enum": ["abstract", "kpis", "heading", "paragraph", "quote", "math", "code", "key_value", "columns", "timeline", "checklist", "table", "data_table", "callout", "pagebreak", "figure", "svg"] },
+          "text": { "type": "string" },
+          "level": { "type": "integer", "minimum": 1, "maximum": 4 },
+          "quote": { "type": "string" },
+          "author": { "type": "string" },
+          "role": { "type": "string" },
+          "equation": { "type": "string" },
+          "code": { "type": "string" },
+          "lang": { "type": "string" },
+          "items": { "type": ["object", "array"] },
+          "metrics": { "type": "array" },
+          "milestones": { "type": "array" },
+          "columns": { "type": "array" },
+          "ratios": { "type": "array", "items": { "type": "string" } },
+          "headers": { "type": "array", "items": { "type": "string" } },
+          "rows": { "type": "array" },
+          "csv": { "type": "string" },
+          "title": { "type": "string" },
+          "body": { "type": "string" },
+          "kind": { "type": "string", "enum": ["info", "success", "warning", "note"] }
+        }
+      }
+    }
+  }
+}
+

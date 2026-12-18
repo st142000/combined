@@ -1,0 +1,7 @@
+Basic Arithmetic तब तक ही काम आता है जब हमें सारे numbers पहले से पता हों। लेकिन सोचो, अगर बीच का कोई number ही गायब हो, तो क्या करेंगे? बस, यहीं पर काम आता है Algebra। समझ लो कि ये missing numbers वाला arithmetic है, जहाँ हम सीधा answer निकालने के बजाय उस गायब value की जगह x या y जैसे symbols रख देते हैं।
+
+इसका फायदा ये होता है कि अगर हमें final result पता हो, तो हम उल्टा चलकर वो गायब number आसानी से निकाल सकते हैं। बस यही तरीका real life की problems को simple equations में बदल देता है, ताकि हम बिल्कुल वही value ढूँढ सकें जिससे पूरी equation balance हो जाए।
+
+और equation का design ही बता देता है कि चीज़ें आपस में कैसे जुड़ी हुई हैं। जैसे, एक linear equation हमेशा सीधी line बनाती है—जहाँ input बराबर बढ़ाने पर output भी एक fixed rate से बदलता है। वहीं quadratic equation में x का square होता है, जिसकी वजह से ये हवा में फेंकी गई ball के रास्ते जैसा curved graph बनाती है।
+
+लेकिन जब एक ही problem में कई सारे variables आपस में उलझे हों, तो एक-एक equation से काम नहीं चलता। तब maths आगे बढ़ती है multi-dimensional spaces की तरफ, और यहीं शुरू होता है Linear Algebra। इसमें हम matrices और vectors का use करते हैं, ताकि linear equations के बड़े-बड़े systems को एक साथ solve कर सकें और space में होने वाली exact transformations को दिखा सकें।

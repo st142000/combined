@@ -1,0 +1,989 @@
+{
+  "client": "gridnum",
+  "title": "All of Mathematics — Complete Visual Map",
+  "format": "16x9_4k",
+  "fps_draft": 30,
+  "fps_master": 30,
+  "narration": "clients/gridnum/videos/all_of_maths/audio/narration_timeline.json",
+  "master_audio": "clients/gridnum/videos/all_of_maths/audio/narration_clean.wav",
+  "scene_offsets": "clients/gridnum/videos/all_of_maths/audio/scene_offsets.json",
+  "total_duration_s": 937.25,
+  "total_scenes": 11,
+  "total_beats": 45,
+  "inter_scene_bridge_s": 0.55,
+  "beats": [
+    {
+      "id": "s1_b1_hook",
+      "scene": 1,
+      "beat": 1,
+      "intent": "Arrest attention: Maths is a structured decoding system, not a random list",
+      "block": "KineticHookTakeover",
+      "anchor": "Maths सिर्फ formulas",
+      "scene_start_s": 0.0,
+      "master_start_s": 0.0,
+      "lead_sec": 0.07,
+      "transition": null,
+      "visual_focus": "12 Typst Formula capsules orbiting elliptically across cosmic_halo, spiraling inward into an astrolabe reticle + K12 polytope + 4-tier luminous Lemniscate (infinity) singularity collapse.",
+      "text_preview": "Maths सिर्फ formulas की कोई random list नहीं है। ये एक structured system है, जो हमारी दुनिया के hidden patterns को decod",
+      "duration_s": 9.48,
+      "reuse_from_bin": [
+        "scene_1.py: Formula Constellation, Horological Astrolabe, K12 Polytope, Lemniscate ribbon"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud",
+        "static footer pills"
+      ]
+    },
+    {
+      "id": "s1_b2_why_branches",
+      "scene": 1,
+      "beat": 2,
+      "intent": "Reveal causal law: new branches emerge when old tools fail",
+      "block": "ThreeStepCascade",
+      "anchor": "Maths की लगभग",
+      "scene_start_s": 9.48,
+      "master_start_s": 9.48,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Singularity photon glides smoothly to seed the timeline rail at Arithmetic (dead-center); when the beam meets a pure luminous limit ripple on the rail, a Theorem Gold breakthrough wave surges rightward to ignite Algebra directly on the unified timeline.",
+      "text_preview": "Maths की लगभग हर branch के पीछे एक ही वजह है। जब भी हमारे पुराने tools किसी नई problem को solve करने में fail हुए, तब एक",
+      "duration_s": 10.48,
+      "reuse_from_bin": [
+        "scene_1.py: gliding photon core, 4-tier luminous rail"
+      ],
+      "discarded_naive": [
+        "static text description footers"
+      ]
+    },
+    {
+      "id": "s1_b3_timeline_order",
+      "scene": 1,
+      "beat": 3,
+      "intent": "Open loop: interconnected timeline in exact causal order",
+      "block": "TimelineProgressBar",
+      "anchor": "यहाँ हर नया",
+      "scene_start_s": 19.96,
+      "master_start_s": 19.96,
+      "lead_sec": 0.07,
+      "transition": "slide",
+      "visual_focus": "Horizontal camera pan across pre-baked render_sdf_card TimelineNode mini-viewports with tapered Bezier blades hosting live MObjects (LineGraph, Table, Histogram, Camera3D+Torus3D, Circle2D).",
+      "text_preview": "यहाँ हर नया step पिछले वाले से जुड़ा है। इसलिए पूरी picture समझने के लिए, हमें इसके पूरे map को एक logical order में देख",
+      "duration_s": 10.6,
+      "reuse_from_bin": [
+        "scene_1.py: TimelineNode SDF viewports, horizontal cam_x pan, live MObject previews"
+      ],
+      "discarded_naive": [
+        "badge_rect pills",
+        "2-line static prose footers",
+        "13pt tag fonts"
+      ]
+    },
+    {
+      "id": "s1_b4_origin_pivot",
+      "scene": 1,
+      "beat": 4,
+      "intent": "Zoom into the origin before shapes and curves",
+      "block": "UIZoomSpotlight",
+      "anchor": "तो चलो, बिल्कुल",
+      "scene_start_s": 30.56,
+      "master_start_s": 30.56,
+      "lead_sec": 0.07,
+      "transition": "zoom_cut",
+      "visual_focus": "Smooth camera rewind glide sweeping back past folding higher branches (Applied Mathematics down to Algebra) as the rail retracts cleanly into Arithmetic, then transitioning Arithmetic's numerals via photonic sparks into precision 5-stroke luminous counting tallies for a seamless bridge into Scene 2.",
+      "text_preview": "तो चलो, बिल्कुल शुरुआत से शुरू करते हैं—shapes और curves के आने से भी पहले, इंसान के बनाए सबसे पहले और सबसे basic tool क",
+      "duration_s": 9.911,
+      "reuse_from_bin": [
+        "scene_1.py: timeline origin focus"
+      ],
+      "discarded_naive": [
+        "hard black fade cut"
+      ]
+    },
+    {
+      "id": "s2_b1_counting",
+      "scene": 2,
+      "beat": 1,
+      "intent": "Origin of numbers as symbols for counting",
+      "block": "StatCounterReveal",
+      "anchor": "शुरुआत में लोगों",
+      "scene_start_s": 0.0,
+      "master_start_s": 41.02,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Clean vector counting glyphs (solar tally marks, livestock silhouettes, grain icons — zero clipart PNGs) abstracting into glowing cyan numerals 1..9 on MathGridBackground(vignette=False).",
+      "text_preview": "शुरुआत में लोगों को बस अपने आस-पास की चीज़ें गिननी होती थीं, जैसे कितने दिन बीत गए, कितने जानवर हैं, या अनाज की कितनी बो",
+      "duration_s": 22.14,
+      "reuse_from_bin": [
+        "scene_2.py: 1..9 numeral emergence",
+        "MathGridBackground(vignette=False, spotlight=False)"
+      ],
+      "discarded_naive": [
+        "draw_room_bg 2D wall",
+        "raster clipart PNGs",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s2_b2_zero_negative",
+      "scene": 2,
+      "beat": 2,
+      "intent": "Expand number system to zero and negative numbers",
+      "block": "FormulaDerivationStage",
+      "anchor": "गिनती वाले numbers",
+      "scene_start_s": 22.14,
+      "master_start_s": 63.16,
+      "lead_sec": 0.07,
+      "transition": "slide",
+      "visual_focus": "Numerals 1..9 lock onto a 4-tier luminous horizontal number line, expanding left to ignite 0 in Theorem Gold and mirror negative numbers -1..-9 in Spectral Violet.",
+      "text_preview": "गिनती वाले numbers तो सबसे पहले आ गए, लेकिन real life की हर situation को दिखाने के लिए हमें और numbers चाहिए थे। जब कुछ ",
+      "duration_s": 21.12,
+      "reuse_from_bin": [
+        "scene_2.py: 0 and negative number expansion"
+      ],
+      "discarded_naive": [
+        "speech bubble 'Is that enough?'",
+        "PuppetCharacter look-away THINKING pose"
+      ]
+    },
+    {
+      "id": "s2_b3_arithmetic_ops",
+      "scene": 2,
+      "beat": 3,
+      "intent": "Addition, subtraction, and multiplication as fast repeated addition",
+      "block": "ThreeStepCascade",
+      "anchor": "अब इन numbers",
+      "scene_start_s": 43.26,
+      "master_start_s": 84.28,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Formula.write() reveals 3+4=7 and 8-5=3 cleanly, then 6x3 unfolds visually into 6+6+6=18 with luminous grouping arcs.",
+      "text_preview": "अब इन numbers पर calculations करने के लिए हमने arithmetic operations बनाए। Addition और subtraction चीज़ों को मिलाने या अ",
+      "duration_s": 15.78,
+      "reuse_from_bin": [
+        "scene_2.py: Formula.write() arithmetic and 6x3 => 6+6+6 expansion"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s2_b4_order_of_ops",
+      "scene": 2,
+      "beat": 4,
+      "intent": "Fixed rule of operator precedence (DMAS/BODMAS)",
+      "block": "CodeDiffWalkthrough",
+      "anchor": "लेकिन इन operations",
+      "scene_start_s": 59.04,
+      "master_start_s": 100.06,
+      "lead_sec": 0.07,
+      "transition": "zoom_cut",
+      "visual_focus": "Sub-expression bounding highlights via get_formula_sub_bounds() on 3 + 4 x 2: red rejection pulse on (3+4) vs green/cyan lock on (4x2), collapsing cleanly to 3 + 8 -> 11.",
+      "text_preview": "लेकिन इन operations को करने का एक fixed rule होता है। सही answer निकालने के लिए, division और multiplication को addition ",
+      "duration_s": 17.44,
+      "reuse_from_bin": [
+        "scene_2.py: get_formula_sub_bounds() red/green precedence brackets"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s2_b5_number_theory",
+      "scene": 2,
+      "beat": 5,
+      "intent": "Pivot from physical measurement to properties of numbers themselves",
+      "block": "SectionMarker",
+      "anchor": "अब इसी basic",
+      "scene_start_s": 76.48,
+      "master_start_s": 117.501,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Physical measurement vectors dissolve via StatelessParticle while a luminous integer lattice & Number Theory NetworkTree ignites (no clipart PNGs or red X's).",
+      "text_preview": "अब इसी basic arithmetic से एक और खास branch निकलती है, जो कि है Number Theory। इसमें हम किसी चीज़ की लंबाई या वज़न नहीं ",
+      "duration_s": 16.58,
+      "reuse_from_bin": [
+        "_common.py: StatelessParticle dissolve"
+      ],
+      "discarded_naive": [
+        "measuring_tape.png/weighing_machine.png with red X lines",
+        "draw_dynamic_checklist"
+      ]
+    },
+    {
+      "id": "s2_b6_prime_blocks",
+      "scene": 2,
+      "beat": 6,
+      "intent": "Prime numbers as indivisible building blocks",
+      "block": "FormulaDerivationStage",
+      "anchor": "इस branch के",
+      "scene_start_s": 93.06,
+      "master_start_s": 134.081,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Composite integers factor down into indivisible glowing Prime Atom nodes (2, 3, 5, 7, 11, 13) connected in factor trees — zero prose definition text walls.",
+      "text_preview": "इस branch के center में हैं prime numbers, यानी 1 से बड़े ऐसे whole numbers जो सिर्फ 1 और खुद से ही पूरी तरह divide होते",
+      "duration_s": 17.32,
+      "reuse_from_bin": [
+        "scene_2.py: prime number showcase elevated to factor atoms"
+      ],
+      "discarded_naive": [
+        "Prime Numbers prose definition wall"
+      ]
+    },
+    {
+      "id": "s2_b7_cryptography",
+      "scene": 2,
+      "beat": 7,
+      "intent": "Asymmetry of prime multiplication vs factoring powers modern security",
+      "block": "SplitPresenterCard",
+      "anchor": "दो बड़े prime",
+      "scene_start_s": 110.38,
+      "master_start_s": 151.4,
+      "lead_sec": 0.07,
+      "transition": "whip_pan",
+      "visual_focus": "Asymmetric split stage: effortless cyan flow p x q -> N (13 x 17 -> 221) on left vs N -> p x q hitting a luminous cryptographic lock & branching maze on right.",
+      "text_preview": "दो बड़े prime numbers को आपस में multiply करना बहुत आसान है, लेकिन जो result निकलकर आता है, उसे वापस उन्हीं दो prime num",
+      "duration_s": 21.442,
+      "reuse_from_bin": [
+        "scene_2.py: side-by-side p*q -> N vs N -> p*q Formula.write()"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s3_b1_algebra_missing",
+      "scene": 3,
+      "beat": 1,
+      "intent": "Introduce Algebra using x and y for missing values",
+      "block": "FormulaDerivationStage",
+      "anchor": "Basic Arithmetic तब",
+      "scene_start_s": 0.22,
+      "master_start_s": 173.613,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Glowing '?' unknown inside equation morphs into luminous cyan x and y highlighted dynamically via get_bounds_of_color('#68C6DE').",
+      "text_preview": "Basic Arithmetic तब तक ही काम आता है जब हमें सारे numbers पहले से पता हों। लेकिन सोचो, अगर बीच का कोई number ही गायब हो,",
+      "duration_s": 24.34,
+      "reuse_from_bin": [
+        "scene_3.py: get_bounds_of_color('#68C6DE') bounding box around unknown x"
+      ],
+      "discarded_naive": [
+        "speech bubble 'Missing numbers?'",
+        "draw_room_bg",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s3_b2_balance_backwards",
+      "scene": 3,
+      "beat": 2,
+      "intent": "Reverse-solving balanced equations for real-world unknowns",
+      "block": "FormulaDerivationStage",
+      "anchor": "इसका फायदा ये",
+      "scene_start_s": 24.56,
+      "master_start_s": 197.953,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Smooth reverse algebraic rearrangement (45x = 2700 -> x = 2700/45 = 60) paired with a balanced luminous fulcrum scale resolving to exact equilibrium.",
+      "text_preview": "इसका फायदा ये होता है कि अगर हमें final result पता हो, तो हम उल्टा चलकर वो गायब number आसानी से निकाल सकते हैं। बस यही त",
+      "duration_s": 19.76,
+      "reuse_from_bin": [
+        "scene_3.py: 45*x=2700 equation isolate with Formula.write()"
+      ],
+      "discarded_naive": [
+        "plain opacity swaps between static formula lines"
+      ]
+    },
+    {
+      "id": "s3_b3_linear_vs_quad",
+      "scene": 3,
+      "beat": 3,
+      "intent": "Contrast linear straight lines with quadratic ball-arc parabolas",
+      "block": "FormulaDerivationStage",
+      "anchor": "और equation का",
+      "scene_start_s": 44.32,
+      "master_start_s": 217.713,
+      "lead_sec": 0.07,
+      "transition": "slide",
+      "visual_focus": "Gridless LineGraph contrasting linear y = 2x (cyan beam with 2x input->output projection) vs quadratic y = x^2 (Theorem Gold ballistic parabola) with draw_curve_callout_pill.",
+      "text_preview": "और equation का design ही बता देता है कि चीज़ें आपस में कैसे जुड़ी हुई हैं। जैसे, एक linear equation हमेशा सीधी line बनात",
+      "duration_s": 22.68,
+      "reuse_from_bin": [
+        "scene_3.py: LineGraph linear vs quadratic comparison"
+      ],
+      "discarded_naive": [
+        "graph grid lines",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s3_b4_linear_algebra",
+      "scene": 3,
+      "beat": 4,
+      "intent": "Multi-variable systems via Linear Algebra vectors and matrices",
+      "block": "PhysicsDemo",
+      "anchor": "लेकिन जब एक",
+      "scene_start_s": 67.0,
+      "master_start_s": 240.393,
+      "lead_sec": 0.07,
+      "transition": "zoom_cut",
+      "visual_focus": "Typst 2x2 matrix [1, 1; 0, 1] paired with animated VectorField undergoing continuous matrix shear transformation (1.0, lerp(0,1), 0.0, 1.0) setting up Scene 4.",
+      "text_preview": "लेकिन जब एक ही problem में कई सारे variables आपस में उलझे हों, तो एक-एक equation से काम नहीं चलता। तब maths आगे बढ़ती है",
+      "duration_s": 26.18,
+      "reuse_from_bin": [
+        "scene_3.py: Typst matrix + continuous VectorField shear"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s4_b1_geometry_2d",
+      "scene": 4,
+      "beat": 1,
+      "intent": "Bring abstract algebra onto a physical 2D canvas",
+      "block": "SectionMarker",
+      "anchor": "Linear Algebra हमें",
+      "scene_start_s": 0.0,
+      "master_start_s": 267.123,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Opens on Scene 3's sheared space, snaps crisply orthogonal to Euclidean axes, and draws luminous 2D Rect2D and Circle2D blueprints with animated surface-area fill.",
+      "text_preview": "Linear Algebra हमें abstract spaces को transform करने की power देता है, लेकिन हमारी physical world को सीधे नापने के लिए ",
+      "duration_s": 21.78,
+      "reuse_from_bin": [
+        "scene_4.py: sheared-to-orthogonal grid snap + Rect2D/Circle2D progress draws"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s4_b2_geometry_3d",
+      "scene": 4,
+      "beat": 2,
+      "intent": "Extend into 3D volume measurement",
+      "block": "PhysicsDemo",
+      "anchor": "लेकिन हमारी दुनिया",
+      "scene_start_s": 21.78,
+      "master_start_s": 288.903,
+      "lead_sec": 0.07,
+      "transition": "zoom_cut",
+      "visual_focus": "Smooth Camera3D perspective tilt orbiting rotating volumetric Cuboid3D and Sphere3D meshes with luminous wireframe edges.",
+      "text_preview": "लेकिन हमारी दुनिया flat तो है नहीं। इसलिए Geometry आगे बढ़कर 3D में जाती है, जहाँ हम volume निकालते हैं। मतलब, हम ठीक-ठी",
+      "duration_s": 17.16,
+      "reuse_from_bin": [
+        "scene_4.py: Camera3D + Cuboid3D + Sphere3D volume projection"
+      ],
+      "discarded_naive": [
+        "hard 2D-to-3D opacity swap"
+      ]
+    },
+    {
+      "id": "s4_b3_coord_geom",
+      "scene": 4,
+      "beat": 3,
+      "intent": "Unite Geometry and Algebra on an X-Y coordinate plane",
+      "block": "FormulaDerivationStage",
+      "anchor": "Geometry की असली",
+      "scene_start_s": 38.94,
+      "master_start_s": 306.063,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "400-particle StatelessParticle dissolve transitions 3D solids into clean gridless Axes + Circle2D(show_radius=True) sliding left as x^2 + y^2 = r^2 writes via Formula.write().",
+      "text_preview": "Geometry की असली ताकत तब सामने आती है जब हम इसे Algebra के साथ जोड़ देते हैं। यहीं आती है Coordinate Geometry, जो shapes",
+      "duration_s": 25.72,
+      "reuse_from_bin": [
+        "scene_4.py: 400 StatelessParticle dissolve + Axes/Circle2D + x^2+y^2=r^2"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s4_b4_trig_triangles",
+      "scene": 4,
+      "beat": 4,
+      "intent": "Focus Trigonometry on right-triangle angle and side ratios",
+      "block": "FormulaDerivationStage",
+      "anchor": "Geometry से ही",
+      "scene_start_s": 64.66,
+      "master_start_s": 331.783,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Large glowing RightTriangle2D(show_right_angle=True, show_theta=True) draws in, slides left, and dynamically injects (p, b, h) side labels + AngleArc theta.",
+      "text_preview": "Geometry से ही एक और बहुत खास tool निकलता है: Trigonometry। ये complex shapes को छोड़कर right triangles को अपना base बना",
+      "duration_s": 15.44,
+      "reuse_from_bin": [
+        "scene_4.py: RightTriangle2D + dynamic (p, b, h) side labels"
+      ],
+      "discarded_naive": [
+        "unused AngleArc dead code"
+      ]
+    },
+    {
+      "id": "s4_b5_sin_cos_tan",
+      "scene": 4,
+      "beat": 5,
+      "intent": "Sine, cosine, tangent unlocking huge unknown distances",
+      "block": "VoxMapCallout",
+      "anchor": "इसके तीन main",
+      "scene_start_s": 80.1,
+      "master_start_s": 347.223,
+      "lead_sec": 0.07,
+      "transition": "whip_pan",
+      "visual_focus": "Motivated camera push-in focusing on RightTriangle2D ratio projection while sin(theta), cos(theta), tan(theta) Formulas write cleanly to solve distant unknown height.",
+      "text_preview": "इसके तीन main functions हैं: sine, cosine और tangent। इनका use करके हमें हर दूरी को खुद जाकर नापने की ज़रूरत नहीं पड़ती।",
+      "duration_s": 19.925,
+      "reuse_from_bin": [
+        "scene_4.py: sin/cos/tan Formulas + camera push-in"
+      ],
+      "discarded_naive": [
+        "static unzoomed T_A4_ZOOM",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s5_b1_calculus_motion",
+      "scene": 5,
+      "beat": 1,
+      "intent": "Calculus as the mathematics of continuous motion and two core questions",
+      "block": "SectionMarker",
+      "anchor": "Geometry और Trigonometry",
+      "scene_start_s": 0.0,
+      "master_start_s": 367.698,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Particle glides smoothly along a gridless LineGraph distance-time curve, branching cleanly into two luminous visual probes (Rate vs. Total) — zero dark-scrim prose cards.",
+      "text_preview": "Geometry और Trigonometry हमें रुके हुए shapes को ठीक से map करने और नापने का तरीका देते हैं। लेकिन हमारी physical world ",
+      "duration_s": 32.14,
+      "reuse_from_bin": [
+        "scene_5.py: gridless LineGraph distance-time curve"
+      ],
+      "discarded_naive": [
+        "20s dark-scrim draw_dynamic_box question walls",
+        "sinusoidal shape jitter under wrong Trigonometry title"
+      ]
+    },
+    {
+      "id": "s5_b2_differential",
+      "scene": 5,
+      "beat": 2,
+      "intent": "Differential Calculus: zoom in on a curve until slope becomes straight",
+      "block": "UIZoomSpotlight",
+      "anchor": "पहले सवाल का",
+      "scene_start_s": 32.14,
+      "master_start_s": 399.838,
+      "lead_sec": 0.07,
+      "transition": "zoom_cut",
+      "visual_focus": "Real self.camera zoom (1.0 -> 1.85) tracks graph.coords_to_world() as h -> 0 collapses the secant + dt/dx differential triangle smoothly into a straight tangent line.",
+      "text_preview": "पहले सवाल का जवाब Differential Calculus देता है। मान लो एक smooth curve किसी बदलती हुई चीज़ को दिखाता है, जैसे time के स",
+      "duration_s": 26.8,
+      "reuse_from_bin": [
+        "scene_5.py: camera-tracked secant-to-tangent limit (h: 1.5 -> 0.001) + dt/dx triangle"
+      ],
+      "discarded_naive": [
+        "prose overlay boxes"
+      ]
+    },
+    {
+      "id": "s5_b3_derivative_takeaway",
+      "scene": 5,
+      "beat": 3,
+      "intent": "Crisp takeaway: derivative gives exact instantaneous rate",
+      "block": "QuoteCallout",
+      "anchor": "मतलब, derivative हमें",
+      "scene_start_s": 58.94,
+      "master_start_s": 426.638,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Normalized glowing tangent vector Arrow + dx/dt Formula anchored via graph.coords_to_world() gliding smoothly along the curve (x: 0.5 -> 3.5).",
+      "text_preview": "मतलब, derivative हमें किसी smooth function के एक खास point पर change का exact rate बताता है।",
+      "duration_s": 9.4,
+      "reuse_from_bin": [
+        "scene_5.py: gliding tangent arrow + dx/dt along curve"
+      ],
+      "discarded_naive": [
+        "static summary card"
+      ]
+    },
+    {
+      "id": "s5_b4_integral_area",
+      "scene": 5,
+      "beat": 4,
+      "intent": "Integral Calculus: reversing speed to total distance via area under curve",
+      "block": "FormulaDerivationStage",
+      "anchor": "अब दूसरे सवाल",
+      "scene_start_s": 68.34,
+      "master_start_s": 436.038,
+      "lead_sec": 0.07,
+      "transition": "slide",
+      "visual_focus": "Camera zooms out cleanly (1.85 -> 1.0) onto a speed-vs-time gridless LineGraph as glowing RiemannArea columns rise underneath to measure total distance.",
+      "text_preview": "अब दूसरे सवाल की बात करें, कि एक time period में total कितना change हुआ है, तो इसका जवाब Integral Calculus देता है। अगर ",
+      "duration_s": 27.22,
+      "reuse_from_bin": [
+        "scene_5.py: camera zoom-out + speed LineGraph + RiemannArea height_progress"
+      ],
+      "discarded_naive": [
+        "dark-scrim prose question wall"
+      ]
+    },
+    {
+      "id": "s5_b5_riemann_infinity",
+      "scene": 5,
+      "beat": 5,
+      "intent": "Shrinking rectangle widths to zero for exact continuous integral",
+      "block": "FormulaDerivationStage",
+      "anchor": "क्योंकि किसी curved",
+      "scene_start_s": 95.56,
+      "master_start_s": 463.258,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "RiemannArea subdivides progressively (n = 4 -> 8 -> 16 -> 32 -> 64 -> 128), fading outlines smoothly (continuous_progress -> 1.0) into the exact integral Formula.",
+      "text_preview": "क्योंकि किसी curved हिस्से को flat rectangles से नापने पर बीच में थोड़े gaps रह जाते हैं, इसलिए Calculus इन rectangles क",
+      "duration_s": 23.537,
+      "reuse_from_bin": [
+        "scene_5.py: RiemannArea n=4..128 -> continuous_progress integral morph"
+      ],
+      "discarded_naive": [
+        "hard black fade"
+      ]
+    },
+    {
+      "id": "s6_b1_need_for_rigor",
+      "scene": 6,
+      "beat": 1,
+      "intent": "Moving from intuition to strict paradox-free rules",
+      "block": "SectionMarker",
+      "anchor": "Calculus के आने",
+      "scene_start_s": 0.0,
+      "master_start_s": 487.345,
+      "lead_sec": 0.07,
+      "transition": "whip_pan",
+      "visual_focus": "Fragile intuition curve pulses with a paradox glitch (1/0 & R={x|x not in x}) and locks into a crisp Obsidian Mathematical Blueprint frame.",
+      "text_preview": "Calculus के आने तक maths बहुत powerful हो चुकी थी, लेकिन उसका बहुत बड़ा हिस्सा अभी भी intuition पर ही टिका था। पूरे syst",
+      "duration_s": 16.12,
+      "reuse_from_bin": [
+        "scene_6.py: paradox pulse concept"
+      ],
+      "discarded_naive": [
+        "draw_room_bg classroom + idle PuppetCharacter looking off-camera",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s6_b2_logic_os",
+      "scene": 6,
+      "beat": 2,
+      "intent": "Mathematical Logic as the operating system of True/False proofs",
+      "block": "SystemArchDiagram",
+      "anchor": "इसकी शुरुआत Mathematical",
+      "scene_start_s": 16.12,
+      "master_start_s": 503.465,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "P => Q Formula.write() paired with native Table truth table (True/False semantic tinting) and an animated NetworkTree deductive proof chain.",
+      "text_preview": "इसकी शुरुआत Mathematical Logic से होती है। ये numbers और shapes को side में रखकर सिर्फ इस बात पर focus करता है कि statem",
+      "duration_s": 30.3,
+      "reuse_from_bin": [
+        "scene_6.py: P => Q Formula + native Table truth table"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s6_b3_set_theory",
+      "scene": 6,
+      "beat": 3,
+      "intent": "Set Theory grouping numbers, shapes, and infinite sets",
+      "block": "PhysicsDemo",
+      "anchor": "लेकिन logic को",
+      "scene_start_s": 46.42,
+      "master_start_s": 533.765,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "350-particle StatelessParticle burst dissolves the truth table into luminous Circle2D set boundaries enclosing non-overlapping NodeElement clusters (numbers, shapes, nested sets).",
+      "text_preview": "लेकिन logic को जिन objects पर काम करना होता है, उन्हें साफ-साफ define करने के लिए Set Theory सामने आती है। Set बस अलग-अल",
+      "duration_s": 26.92,
+      "reuse_from_bin": [
+        "scene_6.py: 350 StatelessParticle burst + Circle2D sets + non-overlapping NodeElement clusters"
+      ],
+      "discarded_naive": [
+        "point-source shatter instead of table dissolution"
+      ]
+    },
+    {
+      "id": "s6_b4_union_intersection",
+      "scene": 6,
+      "beat": 4,
+      "intent": "Union and Intersection turning logic into visual regions",
+      "block": "FormulaDerivationStage",
+      "anchor": "एक बार ये",
+      "scene_start_s": 73.34,
+      "master_start_s": 560.685,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Two Circle2D sets slide into overlap (dist 300 -> 120); Skia CSG (skia.Op kUnion_PathOp / kIntersect_PathOp) illuminates Union then isolates Intersection while NodeElements light up by membership + Formula.write().",
+      "text_preview": "एक बार ये collections बन जाएँ, तो हम इन पर exact operations कर सकते हैं। जैसे, Union से हम दो sets के सारे objects को एक",
+      "duration_s": 24.425,
+      "reuse_from_bin": [
+        "scene_6.py: skia.Op CSG Union/Intersection + membership-aware NodeElement activation"
+      ],
+      "discarded_naive": [
+        "plain opacity Formula swaps",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s7_b1_discrete_math",
+      "scene": 7,
+      "beat": 1,
+      "intent": "Contrast continuous curves with discrete computer steps",
+      "block": "AnimatedBarRace",
+      "anchor": "Calculus हमें smooth",
+      "scene_start_s": 0.0,
+      "master_start_s": 585.66,
+      "lead_sec": 0.07,
+      "transition": "whip_pan",
+      "visual_focus": "Smooth continuous LineGraph wave samples/quantizes into crisp discrete BarChart steps paired with a clean SDF digital 0/1 stream — fixing bin/scene_7's title mismatch.",
+      "text_preview": "Calculus हमें smooth और continuous change को नापने का तरीका देता है। लेकिन हर चीज़ continuous नहीं होती। जैसे-जैसे हमारी",
+      "duration_s": 26.12,
+      "reuse_from_bin": [
+        "scene_7.py: LineGraph to discrete quantization + clean 0/1 stream"
+      ],
+      "discarded_naive": [
+        "Calculus integral under Discrete Math title",
+        "draw_dialogue_hud",
+        "static camera"
+      ]
+    },
+    {
+      "id": "s7_b2_combinatorics",
+      "scene": 7,
+      "beat": 2,
+      "intent": "Combinatorics for smart counting, arrangements, and password outcomes",
+      "block": "ThreeStepCascade",
+      "anchor": "इसी का एक",
+      "scene_start_s": 26.12,
+      "master_start_s": 611.78,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Animated NetworkTree.from_n_ary_tree([3,3,3], glowing_nodes=True) branching password combinations alongside Formula.write() for P(n, r) = n!/(n-r)! and subtle camera pull-back.",
+      "text_preview": "इसी का एक बड़ा हिस्सा है Combinatorics। ये चीज़ों को systematically count, arrange और combine करने का maths है, जहाँ हर ",
+      "duration_s": 28.415,
+      "reuse_from_bin": [
+        "scene_7.py: NetworkTree.from_n_ary_tree(glowing_nodes=True) + P(n, r) Formula.write()"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud",
+        "hard black fade"
+      ]
+    },
+    {
+      "id": "s8_b1_topology_intro",
+      "scene": 8,
+      "beat": 1,
+      "intent": "Topology ignores exact angles/distances to study connectivity",
+      "block": "PhysicsDemo",
+      "anchor": "Geometry में हम",
+      "scene_start_s": 0.0,
+      "master_start_s": 640.745,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "MWavyLoop2D continuous Lp superellipse morph (p = 8 -> 2) with traveling harmonic ripples rendered via 4-tier draw_luminous_path showing loop invariance.",
+      "text_preview": "Geometry में हम shapes के exact angles और fixed distances को नापते हैं। लेकिन अगर तुम इन exact measurements को हटा दो और",
+      "duration_s": 22.68,
+      "reuse_from_bin": [
+        "scene_8.py: MWavyLoop2D Lp + harmonic draw_luminous_path morph"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s8_b2_two_rules",
+      "scene": 8,
+      "beat": 2,
+      "intent": "Two strict rules: no tearing and no gluing",
+      "block": "QuoteCallout",
+      "anchor": "यहाँ बस दो",
+      "scene_start_s": 22.68,
+      "master_start_s": 663.425,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Visual elastic loop demonstrating No Tear and No Glue topological constraints directly via boundary stress indicators + two crisp compact rule pills (zero dark-scrim prose cards).",
+      "text_preview": "यहाँ बस दो ही strict rules हैं। तुम किसी भी shape को न तो फाड़ सकते हो, और न ही उसके अलग हिस्सों को आपस में चिपका सकते ह",
+      "duration_s": 23.18,
+      "reuse_from_bin": [
+        "scene_8.py: elastic boundary concept"
+      ],
+      "discarded_naive": [
+        "dark scrim draw_rect + 2 stacked prose draw_dynamic_box cards"
+      ]
+    },
+    {
+      "id": "s8_b3_mug_donut_sphere",
+      "scene": 8,
+      "beat": 3,
+      "intent": "Coffee mug = donut (1 hole) vs solid sphere (0 holes)",
+      "block": "PhysicsDemo",
+      "anchor": "क्योंकि Topology में",
+      "scene_start_s": 45.86,
+      "master_start_s": 686.605,
+      "lead_sec": 0.07,
+      "transition": "zoom_cut",
+      "visual_focus": "Camera3D gently orbiting ParametricSurface3D mug_torus_parametric morphing continuously from coffee mug (beveled rim + cavity + handle) into torus (1 hole) next to rotating Sphere3D (0 holes), with cam3d.project() hole badges.",
+      "text_preview": "क्योंकि Topology में exact size या angles matter नहीं करते, इसलिए topologists किसी भी object को mainly इस हिसाब से group",
+      "duration_s": 25.315,
+      "reuse_from_bin": [
+        "scene_8.py: ParametricSurface3D mug-to-torus homeomorphism morph + Sphere3D + cam3d.project()"
+      ],
+      "discarded_naive": [
+        "abrupt Sphere3D pop-in",
+        "static Camera3D",
+        "quoted Formula strings"
+      ]
+    },
+    {
+      "id": "s9_b1_statistics_data",
+      "scene": 9,
+      "beat": 1,
+      "intent": "Organizing scattered real-world numbers with Statistics",
+      "block": "PhysicsParticleField",
+      "anchor": "जहाँ Topology हमें",
+      "scene_start_s": 0.0,
+      "master_start_s": 712.471,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Scattered numeric FallingDigit particle stream coalescing cleanly into ordered Histogram bin coordinates (coords_to_px_float).",
+      "text_preview": "जहाँ Topology हमें ये दिखाती है कि shape बदलने के बाद भी spaces आपस में कैसे जुड़े रहते हैं, वहीं हमारी physical world स",
+      "duration_s": 21.38,
+      "reuse_from_bin": [
+        "scene_9.py: FallingDigit particles coalescing into Histogram bins"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud",
+        "static camera"
+      ]
+    },
+    {
+      "id": "s9_b2_descriptive_stats",
+      "scene": 9,
+      "beat": 2,
+      "intent": "Mean, Median, and Standard Deviation risk spread",
+      "block": "AnimatedBarRace",
+      "anchor": "इसकी शुरुआत descriptive",
+      "scene_start_s": 21.38,
+      "master_start_s": 733.851,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Animated Histogram showing direct vertical Mean & Median markers on the chart as bars dynamically contract (low variance) and widen (high standard deviation risk).",
+      "text_preview": "इसकी शुरुआत descriptive statistics से होती है। इसमें Mean हमें overall average बताता है, जबकि median sorted data की ठीक ",
+      "duration_s": 30.28,
+      "reuse_from_bin": [
+        "scene_9.py: Histogram variance contraction/expansion"
+      ],
+      "discarded_naive": [
+        "top-right MEAN/MEDIAN draw_card telemetry box"
+      ]
+    },
+    {
+      "id": "s9_b3_probability_scale",
+      "scene": 9,
+      "beat": 3,
+      "intent": "Probability maps uncertainty onto a 0 to 1 scale",
+      "block": "TimelineProgressBar",
+      "anchor": "Descriptive statistics पुराने",
+      "scene_start_s": 51.66,
+      "master_start_s": 764.13,
+      "lead_sec": 0.07,
+      "transition": "slide",
+      "visual_focus": "4-tier luminous [0, 1] probability spectrum rail clipped cleanly via skia.Rect from 0 (Impossible) to 1 (Certain) with glowing sliding pointer.",
+      "text_preview": "Descriptive statistics पुराने data को summarize करती है, लेकिन uncertain future को predict करने के लिए हम इन summaries क",
+      "duration_s": 18.72,
+      "reuse_from_bin": [
+        "scene_9.py: 4-tier luminous [0, 1] spectrum line"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s9_b4_coin_example",
+      "scene": 9,
+      "beat": 4,
+      "intent": "Fair coin toss example: 0.5 / 50% heads or tails",
+      "block": "AnimatedPieReveal",
+      "anchor": "Example के तौर",
+      "scene_start_s": 70.38,
+      "master_start_s": 782.851,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "Pointer locks cleanly at 0.5 (P(E)=0.5) alongside a balanced 50%/50% PieChart & animated fair-coin split (Heads 50% vs Tails 50%).",
+      "text_preview": "Example के तौर पर, अगर तुम एक fair coin को toss करो, तो उसमें heads आने की probability 0.5 होती है और tails आने की भी 0.",
+      "duration_s": 13.84,
+      "reuse_from_bin": [
+        "scene_9.py: 0.5 probability marker elevated with PieChart"
+      ],
+      "discarded_naive": [
+        "static pause over bare line"
+      ]
+    },
+    {
+      "id": "s9_b5_distributions",
+      "scene": 9,
+      "beat": 5,
+      "intent": "Repeated random experiments converge to Binomial/Normal bell curves",
+      "block": "FormulaDerivationStage",
+      "anchor": "जब हम किसी",
+      "scene_start_s": 84.22,
+      "master_start_s": 796.691,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "300 glowing trial balls drop along t^2 arcs into empirical Histogram bars, morph smoothly into theoretical Binomial distribution, and trace over with a gridless Gaussian Normal LineGraph.",
+      "text_preview": "जब हम किसी random experiment को बार-बार करते हैं, तो ये सारे अलग-अलग और messy results भी मिलकर एक stable और predictable ",
+      "duration_s": 24.455,
+      "reuse_from_bin": [
+        "scene_9.py: 300-ball binomial Histogram morphing into Gaussian LineGraph"
+      ],
+      "discarded_naive": [
+        "hard black fade"
+      ]
+    },
+    {
+      "id": "s10_b1_applied_math",
+      "scene": 10,
+      "beat": 1,
+      "intent": "Applied Mathematics unites all tools for real-world systems",
+      "block": "SystemArchDiagram",
+      "anchor": "Probability uncertainty को",
+      "scene_start_s": 0.0,
+      "master_start_s": 821.696,
+      "lead_sec": 0.07,
+      "transition": "whip_pan",
+      "visual_focus": "Converging luminous branch nodes (Algebra, Calculus, Probability) uniting into a central Applied Mathematics engineering core — replacing the 25s static Bayes blackboard.",
+      "text_preview": "Probability uncertainty को measure करती है, लेकिन physical systems को model और design करने के लिए हम Applied Mathematics",
+      "duration_s": 17.14,
+      "reuse_from_bin": [
+        "_common.py: draw_luminous_path convergence"
+      ],
+      "discarded_naive": [
+        "25s static Bayes blackboard",
+        "draw_room_bg",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s10_b2_orbits_physics",
+      "scene": 10,
+      "beat": 2,
+      "intent": "Equations governing ball paths to planetary orbits",
+      "block": "PhysicsDemo",
+      "anchor": "यहाँ हम nature",
+      "scene_start_s": 17.14,
+      "master_start_s": 838.836,
+      "lead_sec": 0.07,
+      "transition": "zoom_cut",
+      "visual_focus": "Camera push-in onto Circle2D projectile decomposing live vx/vy velocity Arrows along a dashed PathEffect parabola, smoothly expanding into a glowing planetary elliptical orbit.",
+      "text_preview": "यहाँ हम nature के basic laws को equations के form में लिखते हैं, जिससे हम एक ball के path से लेकर planets के orbits तक क",
+      "duration_s": 11.44,
+      "reuse_from_bin": [
+        "scene_10.py: Circle2D projectile + live Arrow vx/vy + parabolic arc + camera 1.0->1.8 zoom"
+      ],
+      "discarded_naive": [
+        "classroom blackboard frame",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s10_b3_waves_info_theory",
+      "scene": 10,
+      "beat": 3,
+      "intent": "Energy waves and Information Theory encoding analog to binary",
+      "block": "FormulaDerivationStage",
+      "anchor": "Calculus और Trigonometry",
+      "scene_start_s": 28.58,
+      "master_start_s": 850.276,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "4-tier luminous sinusoidal wave (draw_luminous_path) sampling cleanly into tangent-rotated binary packets ('1011') flowing distortion-free between TX/RX wave nodes.",
+      "text_preview": "Calculus और Trigonometry को मिलाकर हम ये model करते हैं कि waves के ज़रिए space में energy कैसे travel करती है। और जब बा",
+      "duration_s": 25.24,
+      "reuse_from_bin": [
+        "scene_10.py: geodesic luminous wave + tangent-aligned binary packet cards"
+      ],
+      "discarded_naive": [
+        "100 Mbps / 5 GHz / 0.00% BER telemetry strings",
+        "draw_pill_centered TX/RX clutter",
+        "draw_dialogue_hud"
+      ]
+    },
+    {
+      "id": "s11_b1_not_final_list",
+      "scene": 11,
+      "beat": 1,
+      "intent": "Zooming out: the map of math continues to expand",
+      "block": "SectionMarker",
+      "anchor": "ये digital ones",
+      "scene_start_s": 0.28,
+      "master_start_s": 876.346,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "140 depth-layered StatelessBinaryStream columns consolidate radially into a horizontal panning Map of Mathematics with propagating luminous edges and clean branch labels.",
+      "text_preview": "ये digital ones और zeroes दिखाते हैं कि Applied Mathematics कैसे हमारी physical world के rules को technology में बदलती ह",
+      "duration_s": 14.78,
+      "reuse_from_bin": [
+        "scene_11.py: StatelessBinaryStream radial consolidation + panning Map of Mathematics"
+      ],
+      "discarded_naive": [
+        "draw_dialogue_hud",
+        "raw draw_card subject pills"
+      ]
+    },
+    {
+      "id": "s11_b2_fractal_tensor",
+      "scene": 11,
+      "beat": 2,
+      "intent": "Frontiers: Fractal Geometry recursion and Tensor Calculus in spacetime & AI",
+      "block": "PhysicsDemo",
+      "anchor": "इन core branches",
+      "scene_start_s": 15.06,
+      "master_start_s": 891.126,
+      "lead_sec": 0.07,
+      "transition": "zoom_cut",
+      "visual_focus": "4-tier luminous ternary Fractal tree (depth=6) with 1.0 -> 2.5 camera zoom bursting via 160 StatelessParticles into an isometric 40x40 Space-Time Gravity Well + AI tensor nodes.",
+      "text_preview": "इन core branches के बाहर भी, maths लगातार expand होती रहती है, ताकि हम और भी complex systems को model कर सकें। जैसे, Fra",
+      "duration_s": 29.0,
+      "reuse_from_bin": [
+        "scene_11.py: recursive ternary fractal + 1.0->2.5 zoom + StatelessParticle burst + 40x40 Gravity Well"
+      ],
+      "discarded_naive": [
+        "unbloomed raw draw_line fractal strokes"
+      ]
+    },
+    {
+      "id": "s11_b3_grand_outro",
+      "scene": 11,
+      "beat": 3,
+      "intent": "Closing thesis: math as an evolving universal language decoding reality",
+      "block": "KineticHookTakeover",
+      "anchor": "आखिर में, maths",
+      "scene_start_s": 44.06,
+      "master_start_s": 920.126,
+      "lead_sec": 0.07,
+      "transition": "crossfade",
+      "visual_focus": "5-layer depth-sorted 3D Armillary Sphere & Fibonacci Formula Knowledge Web (12 Formula capsules, 6 rotating rings, geodesic chords, volumetric MaskFilter core glow) landing cleanly on the Gridnum thesis.",
+      "text_preview": "आखिर में, maths सिर्फ formulas का कोई static collection नहीं है। ये logic का एक interconnected network है, और एक ऐसी uni",
+      "duration_s": 17.125,
+      "reuse_from_bin": [
+        "scene_11.py: 5-layer depth-sorted 3D Armillary Sphere & Fibonacci Formula Knowledge Web"
+      ],
+      "discarded_naive": [
+        "raw skia.RRect text pills (elevate to SDF capsules + Camera3D)"
+      ]
+    }
+  ],
+  "visual_direction_standard": "Gridnum Cinema-Documentary Studio Standard (Scene 3 standard): aurora_studio warm obsidian void (#0a0c12->#141822, grain=0.042, vignette=False), desaturated cinema accents (Glacier #68C6DE, Sapphire #5C92D6, Iris #9A94E2, Champagne Amber #EEBA62, Coral #E87276, Sage #6CCEA6), frosted glassmorphic SDF panels with #d8e0f0 specular rims, strictly gridless LineGraphs, matte 3D+2.5D host compositing (eye_contact_camera=True), zero captions/HUDs/prose walls."
+}

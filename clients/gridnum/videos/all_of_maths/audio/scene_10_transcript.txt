@@ -1,0 +1,5 @@
+Probability uncertainty को measure करती है, लेकिन physical systems को model और design करने के लिए हम Applied Mathematics का use करते हैं। इसमें हम अब तक के सारे tools को एक साथ जोड़ देते हैं, ताकि real-world problems को सीधे solve कर सकें।
+
+यहाँ हम nature के basic laws को equations के form में लिखते हैं, जिससे हम एक ball के path से लेकर planets के orbits तक को precisely predict कर सकते हैं।
+
+Calculus और Trigonometry को मिलाकर हम ये model करते हैं कि waves के ज़रिए space में energy कैसे travel करती है। और जब बात data की आती है, तो Information Theory हमें information को measure और encode करने का तरीका देती है। इसी mathematics की मदद से हम analog waves को binary code में बदलकर उसे efficiently compress करते हैं, और बिना data loss के दुनिया भर में transfer कर पाते हैं।

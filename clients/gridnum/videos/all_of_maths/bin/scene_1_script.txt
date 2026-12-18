@@ -1,0 +1,46 @@
+----------------------Animation 1-----------------------------
+
+Narration: Maths is not a random list of formulas. It is a deliberate system, built to decode the physical world.
+
+Visuals: The scene opens on a deep neural network background. A central glowing orb sits in the middle. 16 complex mathematical formulas (like E=mc^2) burst outward in a golden spiral arrangement, expanding into the void.
+
+
+----------------------Animation 2-----------------------------
+
+Narration: Every branch of math was invented for a single reason: existing tools failed to solve a new problem.
+
+Visuals: The complex formulas fade away. The central orb's inner details (a mystic rose and radial pins) dissolve, and the orb rapidly collapses into a small dot, gliding down to the bottom left to become the root node of a timeline.
+
+
+----------------------Animation 3-----------------------------
+
+Narration: Because it is a strict, sequential architecture, understanding it requires analyzing the timeline in exact chronological order.
+
+Visuals: A timeline stretches across the screen, and the camera begins continuously panning right. As it pans, sleek glassmorphic panels pop up sequentially, anchored to the timeline, introducing the branches of mathematics (Arithmetic, Algebra, Geometry, etc.).
+
+
+----------------------Animation 4-----------------------------
+
+Narration: We start at the absolute foundation, before shapes or curves existed, with the simplest discrete tool ever invented.
+
+Visuals: Each panel features a real-time mini-animation representing the branch (e.g. a bouncing ball for Applied, a 3D torus for Topology). The camera completes its pan across all 8 branches and holds.
+
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+Math कोई random list of formulas नहीं है। ये एक deliberate system है, जिसे physical world को decode करने के लिए design किया गया है।
+
+----------------------Animation 2-----------------------------
+
+Math की हर branch सिर्फ एक reason से invent हुई थी: existing tools किसी new problem को solve करने में fail हो गए थे।
+
+----------------------Animation 3-----------------------------
+
+क्योंकि ये एक strict, sequential architecture है, इसे समझने के लिए timeline को exact chronological order में analyze करना पड़ता है।
+
+----------------------Animation 4-----------------------------
+
+इसलिए, शुरुआत absolute foundation से होती है—shapes या curves के exist करने से भी पहले, सबसे simplest discrete tool के साथ।

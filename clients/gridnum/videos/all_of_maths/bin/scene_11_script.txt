@@ -1,0 +1,34 @@
+----------------------Animation 1-----------------------------
+
+Narration: These digital ones and zeroes show how applied mathematics translates the physical world into technology. However, the mathematical map explored here is not an exhaustive list.
+
+Visuals: Streams of green binary ones and zeroes fall down the screen against a dark grid. As they fade, a glowing network map of mathematics builds across the screen. Nodes representing the branches we've explored—Arithmetic, Algebra, Geometry, Calculus, Logic, Discrete Math, Topology, Statistics, and Applied Math—appear one by one, interconnected by cyan lines as the camera pans across them. A dialogue box appears at the bottom explaining the digital streams.
+
+
+----------------------Animation 2-----------------------------
+
+Narration: Beyond these core branches, mathematics continually expands to model extreme complexity. Fractal Geometry utilizes recursive algorithms to map self-replicating natural structures, while Tensor Calculus provides the multi-dimensional framework required to calculate the warping of space-time and architect modern artificial intelligence.
+
+Visuals: The network map fades out. In the center of the dark screen, the glowing white heading "Fractal Geometry" appears. Below it, a highly detailed, glowing fractal tree rapidly branches out. As the camera continuously zooms into a branch, the entire tree violently shatters into glowing cyan particles. The heading seamlessly updates to "Tensor Calculus", and a flat 3D coordinate grid appears in its place. The grid mathematically warps downwards into a deep gravity well, its lines shifting from deep blue to blazing cyan where the space-time curve is steepest.
+
+
+----------------------Animation 3-----------------------------
+
+Narration: In the end, Mathematics is not merely a collection of static formulas. It is a highly interconnected web of logic—an evolving, universal language designed to decode the hidden order of reality.
+
+Visuals: The warped space-time grid and heading dissolve. In the center of the void, a complex, rotating 3D wireframe sphere appears. Iconic mathematical formulas from every previous scene (E=mc^2, integrals, the Pythagorean theorem) orbit around it, all interconnected by glowing lines to form a massive, rotating, multi-dimensional web of logic. The glowing web continues to rotate as the screen slowly fades to pitch black.
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+ये digital ones और zeroes दिखाते हैं कि applied mathematics कैसे physical world को technology में translate करती है। लेकिन, यहाँ explore किया गया mathematical map कोई exhaustive list नहीं है।
+
+----------------------Animation 2-----------------------------
+
+इन core branches के beyond, mathematics extreme complexity को model करने के लिए continually expand होती रहती है। Fractal Geometry self-replicating natural structures को map करने के लिए recursive algorithms use करती है, जबकि Tensor Calculus space-time की warping को calculate करने और modern artificial intelligence को architect करने के लिए required multi-dimensional framework provide करता है।
+
+----------------------Animation 3-----------------------------
+
+आख़िर में, Mathematics सिर्फ static formulas का collection नहीं है। ये logic का एक highly interconnected web है—एक evolving, universal language जिसे reality के hidden order को decode करने के लिए design किया गया है।

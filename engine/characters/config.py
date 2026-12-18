@@ -1,0 +1,308 @@
+"""
+Character configuration dataclass defining all anatomical and aesthetic properties.
+"""
+
+from dataclasses import asdict, dataclass, fields
+from typing import Any, Dict, Mapping, Optional, Tuple
+
+from .types import FaceShape, BodyType, HairStyle, ShirtStyle
+from .palettes import SKIN_TONES, SKIN_TRIADS, HAIR_COLORS, derive_skin_triad
+
+
+def _coerce_enum(enum_cls: Any, val: Any, default: Any) -> Any:
+    """Coerces a string value/name or enum instance into `enum_cls`."""
+    if isinstance(val, enum_cls):
+        return val
+    if isinstance(val, str):
+        s = val.strip()
+        for member in enum_cls:
+            if member.value.lower() == s.lower() or member.name.lower() == s.lower():
+                return member
+    return default
+
+
+def _coerce_rgb(val: Any) -> Optional[Tuple[int, int, int]]:
+    """Coerces an RGB list/tuple or '#rgb'/'#rrggbb' hex string into a clamped 3-int tuple."""
+    if val is None:
+        return None
+    if isinstance(val, str):
+        s = val.strip().lstrip("#")
+        if len(s) == 3:
+            s = "".join(ch * 2 for ch in s)
+        if len(s) == 6:
+            return tuple(max(0, min(255, int(s[i:i + 2], 16))) for i in (0, 2, 4))  # type: ignore[return-value]
+        raise ValueError(f"Invalid hex color string: {val!r}")
+    if isinstance(val, (list, tuple)) and len(val) >= 3:
+        return tuple(max(0, min(255, int(val[i]))) for i in range(3))  # type: ignore[return-value]
+    raise ValueError(f"Invalid RGB color value: {val!r}")
+
+
+def _coerce_str_tuple(val: Any) -> Tuple[str, ...]:
+    """Coerces a string or iterable of strings into a hashable tuple of layer IDs."""
+    if val is None:
+        return ()
+    if isinstance(val, str):
+        return (val,) if val.strip() else ()
+    return tuple(str(x) for x in val if str(x).strip())
+
+
+def _coerce_bool(val: Any) -> bool:
+    """Coerces booleans and JSON-style strings ('true'/'false'/'1'/'0') safely."""
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("true", "1", "yes", "on"):
+            return True
+        if s in ("false", "0", "no", "off", ""):
+            return False
+        raise ValueError(f"Invalid boolean string: {val!r}")
+    return bool(val)
+
+
+@dataclass
+class CharacterConfig:
+    """All parameters to define a unique character."""
+    # Body
+    body_type: BodyType = BodyType.AVERAGE
+    height_factor: float = 1.0        # multiplier on total height
+    width_factor: float = 1.0         # multiplier on torso/limb width
+    limb_thickness: float = 1.0       # multiplier on limb thickness
+    arm_thickness: float = 1.0        # multiplier on arm thickness specifically
+    leg_thickness: float = 1.0        # multiplier on leg thickness specifically
+
+    # Face
+    face_shape: FaceShape = FaceShape.OVAL
+    head_scale: float = 1.0           # multiplier on cranial + facial feature size
+    face_width: float = 1.0           # multiplier
+    face_height: float = 1.0          # multiplier
+    jaw_width: float = 1.0            # multiplier on lower-jaw / gonial contour width
+    chin_length: float = 1.0          # multiplier on chin vertical drop
+    cheek_fullness: float = 1.0       # multiplier on mid-face / cheekbone width
+    forehead_height: float = 1.0      # multiplier on upper cranial vault height
+    eye_size: float = 0.86            # multiplier on eye radius
+    pupil_size: float = 1.0           # multiplier on pupil radius
+    eye_spacing: float = 1.0          # multiplier on distance between eyes
+    eye_color: Optional[Tuple[int, int, int]] = None  # None = warm natural hazel/chestnut (65, 45, 32)
+    brow_spacing: float = 1.0         # multiplier on distance between eyebrows
+    brow_y_offset: float = 0.0        # shift eyebrows up/down (negative = up)
+    mouth_y_offset: float = 0.0       # shift mouth up/down (multiplier of head height)
+    lip_color: Optional[Tuple[int, int, int]] = None  # None = natural skin-harmonized lip tone
+    nose_style: str = "sculpted"      # "sculpted" or "button"
+    nose_scale: float = 1.0           # multiplier on overall nose prominence
+    nose_width: float = 1.0           # multiplier on alar/bridge width
+    nose_length: float = 1.0          # multiplier on bridge length
+    face_border: bool = False          # boundary stroke separating face from neck and ears
+    face_border_color: Optional[Tuple[int, int, int]] = None  # None = dynamic warm skin shadow tone
+    face_border_width: float = 1.0    # multiplier on default proportional border width
+
+    # Skin (3-tier harmonious skin colors: face, neck, and arms/hands)
+    skin_tone: str = "light"          # key into SKIN_TONES or "custom"
+    skin_color: Tuple[int, int, int] = (255, 224, 189)  # used when skin_tone="custom"
+    neck_color: Optional[Tuple[int, int, int]] = None  # None = dynamic warm neck shadow tone
+    limb_skin_color: Optional[Tuple[int, int, int]] = None  # None = matched warm hands/arms skin tone
+
+    # Clothing
+    shirt_style: ShirtStyle = ShirtStyle.T_SHIRT
+    shirt_color: Tuple[int, int, int] = (65, 105, 225)
+    pants_color: Tuple[int, int, int] = (50, 50, 50)
+    shoes_color: Tuple[int, int, int] = (20, 20, 20)
+
+    # Hair
+    hair_style: HairStyle = HairStyle.SHORT
+    hair_color: str = "dark_brown"            # key into HAIR_COLORS or "custom"
+    hair_color_rgb: Tuple[int, int, int] = (60, 40, 25)  # used when hair_color="custom"
+    suppress_base_hair: bool = False          # skip built-in front hair when replaced by custom_head_layers
+
+    # Accessories
+    glasses: bool = False
+    glasses_color: Tuple[int, int, int] = (40, 40, 40)
+    glasses_style: str = "round"      # "round", "square", "aviator"
+    glasses_scale: float = 1.0
+    glasses_width_scale: float = 1.0
+    glasses_height_scale: float = 1.0
+    hat: bool = False
+    hat_color: Tuple[int, int, int] = (40, 40, 60)
+    hat_style: str = "cap"            # "cap", "beanie", "top_hat"
+    bowtie: bool = False
+    bowtie_color: Tuple[int, int, int] = (180, 30, 30)
+    tie: bool = False
+    tie_color: Tuple[int, int, int] = (215, 35, 45)
+    tie_style: str = "classic"
+    open_suit_front: bool = False     # True hides inner dress-shirt triangle/collar on suits for custom open-blazer tops
+    direction_back: bool = False      # true if facing away from camera
+    character_id: str = ""
+    use_gl: bool = True
+    composite_layer: bool = False
+    drop_shadow: bool = False
+    shadow_opacity: float = 0.25
+    shadow_scale: float = 1.0
+    shadow_offset_y: float = 0.0
+
+    # 2.5D Volumetric Depth, Lighting & Orientation
+    enable_25d: bool = True
+    enable_3d_body: bool = True       # Procedural watertight 3D DQS + XPBD body via ModernGL
+    head_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
+    body_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
+    eye_contact_camera: bool = True   # Keep pupils locked onto camera lens (VOR) while talking/anchoring; non-talking yawing looks in the turned direction
+    light_angle: float = -42.0        # studio key light direction in degrees (-42 = upper-left)
+    depth_intensity: float = 1.0      # multiplier for 2.5D shading, rim light & cast shadows
+
+    # Client-Specific Custom Assets & Layer Hooks (all hashable for stamp caching)
+    chest_logo_path: Optional[str] = None
+    chest_logo_scale: float = 1.0
+    chest_logo_offset: Tuple[float, float] = (0.0, 0.0)
+    custom_face_layers: Tuple[str, ...] = ()
+    custom_head_layers: Tuple[str, ...] = ()
+    custom_torso_layers: Tuple[str, ...] = ()
+
+    def get_skin(self) -> Tuple[int, int, int]:
+        """Returns the resolved face skin RGB color tuple."""
+        if self.skin_tone == "custom":
+            return self.skin_color
+        return SKIN_TONES.get(self.skin_tone, SKIN_TONES["light"])
+
+    def get_neck_color(self) -> Tuple[int, int, int]:
+        """Return a harmonious, realistic subtle ambient shade of face skin tone for the neck."""
+        if self.neck_color is not None:
+            return self.neck_color[:3]
+        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+            return SKIN_TRIADS[self.skin_tone]["neck"]
+        return derive_skin_triad(self.get_skin())["neck"]
+
+    def get_limb_skin_color(self) -> Tuple[int, int, int]:
+        """Return the base skin tone for bare arms and hands (unified with Skin_Base unless overridden)."""
+        if self.limb_skin_color is not None:
+            return self.limb_skin_color[:3]
+        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+            return SKIN_TRIADS[self.skin_tone]["limb"]
+        return derive_skin_triad(self.get_skin())["limb"]
+
+    def get_skin_line_color(self) -> Tuple[int, int, int]:
+        """Return the warm contour stroke color (`Skin_Line`) for hand/skin boundary separation."""
+        if self.face_border_color is not None:
+            return self.face_border_color[:3]
+        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+            return SKIN_TRIADS[self.skin_tone]["line"]
+        return derive_skin_triad(self.get_skin())["line"]
+
+    def get_skin_triad(self) -> Dict[str, Tuple[int, int, int]]:
+        """Return the studio skin color ramp: `{'face', 'neck', 'limb', 'line'}`."""
+        return {
+            "face": self.get_skin(),
+            "neck": self.get_neck_color(),
+            "limb": self.get_limb_skin_color(),
+            "line": self.get_skin_line_color(),
+        }
+
+    def get_hair_rgb(self) -> Tuple[int, int, int]:
+        """Returns the resolved hair RGB color tuple."""
+        if self.hair_color == "custom":
+            return self.hair_color_rgb
+        return HAIR_COLORS.get(self.hair_color, HAIR_COLORS["dark_brown"])
+
+    def get_body_params(self) -> dict:
+        """Return body proportion multipliers based on body_type."""
+        base = {
+            BodyType.AVERAGE: {"torso_w": 1.0,  "torso_h": 1.0,  "arm_len": 1.0,  "leg_len": 1.0,  "head_scale": 1.0,  "limb_thick": 1.0},
+            BodyType.SLIM:    {"torso_w": 0.84, "torso_h": 1.03, "arm_len": 1.02, "leg_len": 1.02, "head_scale": 0.96, "limb_thick": 0.93},
+            BodyType.STOCKY:  {"torso_w": 1.16, "torso_h": 0.96, "arm_len": 0.96, "leg_len": 0.96, "head_scale": 1.02, "limb_thick": 1.0},
+            BodyType.CHILD:   {"torso_w": 0.82, "torso_h": 0.72, "arm_len": 0.76, "leg_len": 0.72, "head_scale": 0.88, "limb_thick": 1.0},
+            BodyType.TALL:    {"torso_w": 0.86, "torso_h": 1.06, "arm_len": 1.04, "leg_len": 1.05, "head_scale": 0.96, "limb_thick": 0.95},
+        }
+        p = base.get(self.body_type, base[BodyType.AVERAGE]).copy()
+        p["torso_w"] *= self.width_factor
+        p["torso_h"] *= self.height_factor
+        p["arm_len"] *= self.height_factor
+        p["leg_len"] *= self.height_factor
+        p["head_scale"] *= self.head_scale
+        return p
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes this configuration to a JSON-friendly plain dictionary."""
+        raw = asdict(self)
+        for key in ("body_type", "face_shape", "hair_style", "shirt_style"):
+            val = raw.get(key)
+            if hasattr(val, "value"):
+                raw[key] = val.value
+        for key, val in list(raw.items()):
+            if isinstance(val, tuple):
+                raw[key] = list(val)
+        return raw
+
+    @classmethod
+    def from_dict(cls, data: Optional[Mapping[str, Any]], base: Optional["CharacterConfig"] = None) -> "CharacterConfig":
+        """Constructs a `CharacterConfig` from a dictionary, optionally starting from a preset or base config."""
+        if not data and base is None:
+            return cls()
+        payload = dict(data or {})
+        preset_name = payload.pop("preset", None)
+        if base is not None:
+            cfg_dict = asdict(base)
+        elif preset_name:
+            from .presets import CharacterPresets
+
+            cfg_dict = asdict(CharacterPresets.get(str(preset_name)))
+        else:
+            cfg_dict = asdict(cls())
+
+        enum_fields = {
+            "body_type": BodyType,
+            "face_shape": FaceShape,
+            "hair_style": HairStyle,
+            "shirt_style": ShirtStyle,
+        }
+        optional_rgb_fields = {
+            "eye_color", "lip_color", "face_border_color", "neck_color", "limb_skin_color",
+        }
+        required_rgb_fields = {
+            "skin_color", "shirt_color", "pants_color", "shoes_color", "hair_color_rgb",
+            "glasses_color", "hat_color", "bowtie_color", "tie_color",
+        }
+        rgb_fields = optional_rgb_fields | required_rgb_fields
+        layer_fields = {"custom_face_layers", "custom_head_layers", "custom_torso_layers"}
+        lower_str_fields = {"skin_tone", "hair_color", "glasses_style", "hat_style", "nose_style", "tie_style"}
+        field_objs = {f.name: f for f in fields(cls)}
+        valid_fields = set(field_objs)
+
+        for key, val in payload.items():
+            if key not in valid_fields:
+                continue
+            default_val = getattr(cls, key, None)
+            if key in enum_fields:
+                cfg_dict[key] = _coerce_enum(enum_fields[key], val, cfg_dict[key])
+            elif key in rgb_fields:
+                if key in required_rgb_fields and val is None:
+                    raise ValueError(f"Required RGB field {key!r} cannot be None.")
+                cfg_dict[key] = _coerce_rgb(val)
+                if key == "skin_color" and "skin_tone" not in payload and val is not None:
+                    cfg_dict["skin_tone"] = "custom"
+                elif key == "hair_color_rgb" and "hair_color" not in payload and val is not None:
+                    cfg_dict["hair_color"] = "custom"
+            elif key == "chest_logo_offset":
+                if val is None:
+                    cfg_dict[key] = (0.0, 0.0)
+                elif isinstance(val, (list, tuple)) and len(val) >= 2:
+                    cfg_dict[key] = (float(val[0]), float(val[1]))
+                else:
+                    raise ValueError(f"Invalid chest_logo_offset value: {val!r}")
+            elif key in layer_fields:
+                cfg_dict[key] = _coerce_str_tuple(val)
+            elif key in lower_str_fields:
+                if val is not None and str(val).strip():
+                    cfg_dict[key] = str(val).strip().lower()
+            elif type(default_val) is bool:
+                cfg_dict[key] = _coerce_bool(val)
+            elif type(default_val) is float:
+                if val is not None:
+                    cfg_dict[key] = float(val)
+            elif type(default_val) is int:
+                if val is not None:
+                    cfg_dict[key] = int(val)
+            else:
+                cfg_dict[key] = val
+
+        return cls(**cfg_dict)
+
+
+__all__ = ["CharacterConfig"]

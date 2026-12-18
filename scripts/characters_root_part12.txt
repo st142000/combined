@@ -1,0 +1,1886 @@
+
+================================================================================
+# FILE: _render_3d.py
+================================================================================
+"""
+Builds or updates connected watertight torso+arms+5-finger-hand 3D mesh,
+atlas texture, Dual-Quaternion Skinning, XPBD solve, and 2-pass GL compositing
+while keeping legs/feet, neck, head, face, hair, and 2D fallback crisp.
+"""
+
+import math
+from typing import Any, Dict, List, Optional, Tuple
+import numpy as np
+import skia
+
+from engine.core.surface import Surface, _parse_color
+from engine.geometry.three_d.gl_camera import GL3DCamera, GL3DLight
+from engine.geometry.three_d.gl_material import GL3DMaterial
+from engine.geometry.three_d.gl_mesh import GL3DMesh
+from engine.geometry.three_d.gl_renderer import get_shared_gl3d_renderer
+from engine.shaders import shared_gl_context
+from ._legs_3d import (
+    ConnectedLegsData,
+    _LEGS_ATLAS_SIZE,
+    build_connected_legs,
+    deform_connected_legs,
+    draw_legs_3d_atlas,
+)
+from ._manifold_3d import (
+    BONE_INDEX,
+    ConnectedTorsoArmsData,
+    UV_HYB_ARM_L,
+    UV_HYB_ARM_R,
+    UV_HYB_TORSO_B,
+    UV_HYB_TORSO_F,
+    build_connected_torso_arms,
+)
+from ._skinning_3d import (
+    apply_hand_psd_numba,
+    compute_normals_numba,
+    enforce_arm_volume_numba,
+    enforce_shoulder_arch_numba,
+    evaluate_pose_dq_3d_ex,
+    sculpt_arm_anatomy_numba,
+    skin_dqs_numba,
+    taubin_smooth_numba,
+    xpbd_solve_numba,
+)
+from ._skinning_3d import _quat_rotate_vec
+from ._clothing_casual import _draw_hoodie_back_drape
+from ._clothing_neckwear import (
+    draw_back_rounded_collar,
+    draw_bowtie_overlay_3d,
+    draw_collar_neck_bridge,
+    draw_dress_neck_bridge,
+    draw_open_vneck_bridge,
+    should_bridge_collar_neck,
+    should_bridge_dress_neck,
+    should_bridge_open_vneck,
+)
+from ._opts import clamp_u8, hoodie_rib_palette, rgb_luminance, shade_rgba, tank_trim_palette
+from .palettes import derive_skin_triad
+from .registry import CharacterLayerContext, draw_registered_layers
+from .types import HairStyle, ShirtStyle
+
+_ATLAS_SIZE = 2048
+
+
+def _apply_hybrid_torso_shading(
+    canvas: skia.Canvas, q_rect: skia.Rect, ox: float, oy: float,
+    tw_px: float, th_px: float, cfg: Any, is_back_q: bool,
+    shirt_style: ShirtStyle = ShirtStyle.T_SHIRT,
+) -> None:
+    """Applies localized collar/hem depth without baking flat gradients across shoulder UV portals.
+
+    3D surface normals (`2d_srgb` shader) handle all torso-to-arm cylindrical form shading seamlessly,
+    so any baked texture shading must never cross or clip against the shoulder portal UV boundaries.
+    """
+    depth = (float(getattr(cfg, "depth_intensity", 1.0)) if cfg else 1.0) * 0.70
+    if depth <= 0.01:
+        return
+    top_y = oy - th_px * 0.50
+    bot_y = oy + th_px * 0.50
+
+    # Soft elliptical under-chin / neck ambient occlusion confined strictly inside the collar zone
+    if not is_back_q and shirt_style not in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
+        neck_rx = max(6.0, tw_px * 0.21)
+        neck_ry = max(6.0, th_px * 0.11)
+        canvas.save()
+        canvas.translate(float(ox), float(top_y + neck_ry * 0.15))
+        canvas.scale(1.0, float(neck_ry / neck_rx))
+        neck_grad = skia.GradientShader.MakeRadial(
+            center=skia.Point(0.0, 0.0),
+            radius=float(neck_rx),
+            colors=[_parse_color((8, 10, 22, clamp_u8(28 * depth))), _parse_color((8, 10, 22, 0))],
+            positions=[0.0, 1.0],
+        )
+        canvas.drawCircle(0.0, 0.0, float(neck_rx), skia.Paint(Shader=neck_grad, AntiAlias=True))
+        canvas.restore()
+
+    # Bottom hems rely on 3D surface normals (hoodies render their own knit ribbing); no flat dark hem gradient strip
+
+
+def _fit_digit_nail_uv_frame(
+    ren_verts: np.ndarray,
+    ren_uvs: np.ndarray,
+    ren_bids: np.ndarray,
+    ren_bws: np.ndarray,
+    rest_pose: Any,
+    is_l: bool,
+    v_c_arm_px: float,
+    dname: str,
+    base_frac: float,
+    tip_frac: float,
+    w_frac: float,
+) -> Optional[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]]:
+    """Fits exact 3D-to-UV pixel affine basis `(ctr_px, v_ax_px, v_side_px)` on a digit's flat dorsal bed."""
+    sfx = "_L" if is_l else "_R"
+    b_pip = BONE_INDEX[("thumb" if dname == "thumb" else f"{dname}_pip") + sfx]
+    b_tip = BONE_INDEX[f"{dname}_tip{sfx}"]
+    p_pip = rest_pose.bone_heads[b_pip]
+    p_dip = rest_pose.bone_heads[b_tip]
+    d_dir = np.asarray(rest_pose.bone_dirs[b_tip], dtype=np.float64)
+    d_dir /= max(1e-8, float(np.linalg.norm(d_dir)))
+
+    frac_anchor, seg_span = (0.52, 0.48) if dname == "thumb" else (0.77, 0.31)
+    d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
+    if d_len <= 1e-6:
+        return None
+
+    mask = ((ren_bids == b_tip) & (ren_bws > 0.85)).any(axis=1) & (ren_uvs[:, 1] * _ATLAS_SIZE > v_c_arm_px)
+    if int(np.sum(mask)) < 8:
+        return None
+
+    pts_d = ren_verts[mask]
+    uvs_d = ren_uvs[mask]
+    fr_v = frac_anchor + np.dot(pts_d - p_dip, d_dir) / d_len
+    zone = (fr_v >= base_frac - 0.04) & (fr_v <= tip_frac + 0.03)
+    if int(np.sum(zone)) < 6:
+        return None
+
+    pts_z = pts_d[zone]
+    uvs_z = uvs_d[zone]
+    fr_z = fr_v[zone]
+    perp = pts_z - (p_dip + ((fr_z - frac_anchor) * d_len)[:, None] * d_dir[None, :])
+    perp -= np.dot(perp, d_dir)[:, None] * d_dir[None, :]
+    dorsal_n = np.mean(perp, axis=0)
+    dorsal_n -= d_dir * float(np.dot(dorsal_n, d_dir))
+    dn_len = float(np.linalg.norm(dorsal_n))
+    if dn_len <= 1e-6:
+        return None
+    dorsal_n /= dn_len
+
+    side_n = np.cross(d_dir, dorsal_n)
+    sn_len = float(np.linalg.norm(side_n))
+    if sn_len <= 1e-6:
+        return None
+    side_n /= sn_len
+    if side_n[1] < 0.0:
+        side_n = -side_n
+
+    d_dors = np.dot(perp, dorsal_n)
+    d_lat = np.dot(perp, side_n)
+    d_max = float(d_dors.max())
+    if d_max <= 1e-6:
+        return None
+    half_rad = max(1e-5, float(np.percentile(np.abs(d_lat), 95)))
+    crown = (d_dors >= 0.42 * d_max) & (np.abs(d_lat) <= 0.65 * half_rad)
+    if int(np.sum(crown)) < 6:
+        return None
+
+    mid_f = 0.5 * (base_frac + tip_frac)
+    A = np.column_stack([fr_z[crown] - mid_f, d_lat[crown] / half_rad, np.ones(int(np.sum(crown)))])
+    B = uvs_z[crown] * _ATLAS_SIZE
+    sol, _, _, _ = np.linalg.lstsq(A, B, rcond=None)
+
+    half_f = 0.5 * (tip_frac - base_frac)
+    ctr_px = (float(sol[2, 0]), float(sol[2, 1]))
+    v_ax_px = (float(sol[0, 0] * half_f), float(sol[0, 1] * half_f))
+    v_side_px = (float(sol[1, 0] * w_frac), float(sol[1, 1] * w_frac))
+    return (ctr_px, v_ax_px, v_side_px)
+
+
+def _draw_hybrid_atlas(
+    atlas: Surface, rig: Any, hyb_data: ConnectedTorsoArmsData, cfg: Any,
+) -> None:
+    """Bakes rest-pose 2.5D torso front/back and A-pose arms into the 2048x2048 GL atlas."""
+    canvas = atlas.canvas
+    canvas.clear(skia.ColorSetARGB(0, 0, 0, 0))
+
+    shirt_style = getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) if cfg else ShirtStyle.T_SHIRT
+    shirt_col = tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3]) if cfg else (65, 105, 225)
+    triad = derive_skin_triad(cfg.get_skin()) if (cfg and hasattr(cfg, "get_skin")) else {"limb": (255, 224, 189), "line": (160, 110, 80)}
+    skin_col = cfg.get_limb_skin_color() if (cfg and hasattr(cfg, "get_limb_skin_color")) else triad["limb"]
+    line_col = cfg.get_skin_line_color() if (cfg and hasattr(cfg, "get_skin_line_color")) else triad["line"]
+
+    torso_part = rig.body_parts.get("torso")
+    fill_base = getattr(torso_part, "color", shirt_col) if torso_part is not None else shirt_col
+    fill_rgb = tuple(int(c) for c in fill_base[:3])
+    sleeve_rgb = tuple(int(c) for c in (cfg.get_sleeve_color() if (cfg and hasattr(cfg, "get_sleeve_color")) else shirt_col)[:3])
+
+    # ── 1 & 2. Torso Front & Back Quadrants ──
+    tw_2d = max(1e-4, float(hyb_data.torso_w_2d))
+    th_2d = max(1e-4, float(hyb_data.torso_h_2d))
+    tor_uv_span = 0.84
+
+    if torso_part is not None:
+        saved_state = (
+            torso_part.visible,
+            torso_part.rotation,
+            getattr(torso_part, "body_yaw", 0.0),
+            getattr(torso_part, "sh_lift_l", 0.0),
+            getattr(torso_part, "sh_lift_r", 0.0),
+            getattr(torso_part, "spine_bend", 0.0),
+            getattr(torso_part, "pelvis_tilt", 0.0),
+        )
+        saved_rig_yaw = getattr(rig, "_body_yaw", 0.0)
+        saved_rig_opacity = getattr(rig, "opacity", 255)
+        try:
+            torso_part.visible = True
+            torso_part.rotation = 0.0
+            torso_part.body_yaw = 0.0
+            torso_part.sh_lift_l = 0.0
+            torso_part.sh_lift_r = 0.0
+            torso_part.spine_bend = 0.0
+            torso_part.pelvis_tilt = 0.0
+            rig._body_yaw = 0.0
+            rig.opacity = 255
+
+            for is_back_q, box in ((False, UV_HYB_TORSO_F), (True, UV_HYB_TORSO_B)):
+                u0, v0, u1, v1 = box
+                qx0 = max(0.0, u0 * _ATLAS_SIZE - 40.0)
+                qy0 = max(0.0, v0 * _ATLAS_SIZE - 40.0)
+                qx1 = min(float(_ATLAS_SIZE), u1 * _ATLAS_SIZE + 40.0)
+                qy1 = min(float(_ATLAS_SIZE), v1 * _ATLAS_SIZE + 40.0)
+                ox = 0.5 * (u0 + u1) * _ATLAS_SIZE
+                oy = 0.5 * (v0 + v1) * _ATLAS_SIZE
+                sc_torso = ((u1 - u0) * _ATLAS_SIZE * tor_uv_span) / max(tw_2d, th_2d)
+
+                canvas.save()
+                canvas.clipRect(skia.Rect(qx0, qy0, qx1, qy1))
+                q_rect = skia.Rect(qx0, qy0, qx1, qy1)
+                canvas.drawRect(
+                    q_rect,
+                    skia.Paint(Color=skia.ColorSetARGB(255, *fill_rgb)),
+                )
+                tw_px = tw_2d * sc_torso
+                th_px = th_2d * sc_torso
+                _apply_hybrid_torso_shading(canvas, q_rect, ox, oy, tw_px, th_px, cfg, is_back_q, shirt_style=shirt_style)
+                if not is_back_q:
+                    # Pad above top collar border before drawing shirt details so cap/mipmap filtering never bleeds coat color or clips tie/collar tops
+                    top_edge_y = oy - th_px * 0.498
+                    pad_col = None
+                    pad_hw = tw_px * 0.14
+                    if shirt_style in (ShirtStyle.T_SHIRT, ShirtStyle.TANK_TOP):
+                        nk_def = cfg.get_neck_color() if (cfg and hasattr(cfg, "get_neck_color")) else skin_col
+                        sk_face = cfg.get_skin() if (cfg and hasattr(cfg, "get_skin")) else skin_col
+                        pad_col = tuple(int(round(nk_def[k] * 0.90 + sk_face[k] * 0.10)) for k in range(3))
+                        pad_hw = tw_px * 0.18
+                    elif shirt_style == ShirtStyle.SUIT:
+                        has_open_custom = (
+                            bool(getattr(cfg, "open_suit_front", False))
+                            and not bool(getattr(cfg, "tie", False))
+                            and not bool(getattr(cfg, "bowtie", False))
+                        )
+                        if has_open_custom:
+                            pad_col = (cfg.get_neck_color() if (cfg and hasattr(cfg, "get_neck_color")) else skin_col)[:3]
+                            # Keep pad strictly inside open blazer V-gorge so skin never spills above dark shoulders
+                            pad_hw = tw_px * 0.105
+                        else:
+                            nk_def = cfg.get_neck_color() if (cfg and hasattr(cfg, "get_neck_color")) else skin_col
+                            sk_face = cfg.get_skin() if (cfg and hasattr(cfg, "get_skin")) else skin_col
+                            pad_col = tuple(int(round(nk_def[k] * 0.65 + sk_face[k] * 0.35)) for k in range(3))
+                            pad_hw = tw_px * 0.115
+                    elif shirt_style == ShirtStyle.DRESS_SHIRT:
+                        nk_def = cfg.get_neck_color() if (cfg and hasattr(cfg, "get_neck_color")) else skin_col
+                        sk_face = cfg.get_skin() if (cfg and hasattr(cfg, "get_skin")) else skin_col
+                        pad_col = tuple(int(round(nk_def[k] * 0.65 + sk_face[k] * 0.35)) for k in range(3))
+                        pad_hw = tw_px * 0.115
+                    elif shirt_style == ShirtStyle.HOODIE:
+                        pad_f = 0.94 if rgb_luminance(fill_rgb) > 180.0 else 0.92
+                        pad_col = tuple(int(c) for c in shade_rgba(fill_rgb, pad_f)[:3])
+                        pad_hw = tw_px * 0.16
+                    if pad_col is not None and top_edge_y > qy0:
+                        pad_bot = top_edge_y + (0.5 if shirt_style == ShirtStyle.HOODIE else 2.0)
+                        canvas.drawRect(
+                            skia.Rect(ox - pad_hw, qy0, ox + pad_hw, pad_bot),
+                            skia.Paint(Color=skia.ColorSetARGB(255, *pad_col), AntiAlias=True),
+                        )
+                    # Bake crisp vector apparel details directly over uniform base so 3D normals handle all form shading cleanly
+                    rig._draw_shirt_details(
+                        atlas, ox, oy, float(sc_torso), body_yaw=0.0,
+                        sh_lift_l=0.0, sh_lift_r=0.0, spine_bend=0.0, pelvis_tilt=0.0,
+                        is_3d_atlas=True,
+                    )
+                else:
+                    if shirt_style == ShirtStyle.HOODIE:
+                        th_px = th_2d * sc_torso
+                        band_top_b = oy + th_px * 0.405
+                        bot_pad_b = min(float(_ATLAS_SIZE), qy1)
+                        rect_back_band = skia.Rect(qx0, band_top_b, qx1, bot_pad_b)
+                        rib_pal = hoodie_rib_palette(fill_rgb)
+                        canvas.drawRect(
+                            rect_back_band,
+                            skia.Paint(
+                                Shader=skia.GradientShader.MakeLinear(
+                                    points=[skia.Point(0.0, float(band_top_b)), skia.Point(0.0, float(oy + th_px * 0.50))],
+                                    colors=[skia.ColorSetARGB(255, *c) for c in rib_pal["stops"]],
+                                    positions=[0.0, 0.38, 1.0],
+                                ),
+                                Style=skia.Paint.kFill_Style,
+                                AntiAlias=True,
+                            ),
+                        )
+                        # Smooth overhang crease shadow below back waistband seam (no vertical rib lines; plain upper back cloth)
+                        canvas.drawLine(
+                            float(qx0), float(band_top_b + max(1.0, tw_px * 0.008)),
+                            float(qx1), float(band_top_b + max(1.0, tw_px * 0.008)),
+                            skia.Paint(
+                                Color=skia.ColorSetARGB(30, 8, 12, 26),
+                                Style=skia.Paint.kStroke_Style,
+                                StrokeWidth=max(1.2, tw_px * 0.012),
+                                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.0, tw_px * 0.014)),
+                                AntiAlias=True,
+                            ),
+                        )
+                        canvas.drawLine(float(qx0), float(band_top_b), float(qx1), float(band_top_b), skia.Paint(Color=skia.ColorSetARGB(128, *rib_pal["seam"]), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, tw_px * 0.005), AntiAlias=True))
+                        canvas.drawLine(float(qx0), float(band_top_b + 1.0), float(qx1), float(band_top_b + 1.0), skia.Paint(Color=skia.ColorSetARGB(44, *rib_pal["hi"]), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.8, tw_px * 0.0045), AntiAlias=True))
+                        _draw_hoodie_back_drape(
+                            canvas, int(round(ox)), int(round(tw_px)), int(round(th_px)),
+                            int(round(oy - th_px * 0.5)), fill_rgb, is_3d_atlas=True,
+                        )
+                    elif shirt_style in (ShirtStyle.T_SHIRT, ShirtStyle.TANK_TOP):
+                        th_px = th_2d * sc_torso
+                        cid_b = getattr(cfg, "character_id", "") if cfg else ""
+                        body_b = getattr(cfg, "body_type", None) if cfg else None
+                        if shirt_style == ShirtStyle.TANK_TOP:
+                            b_cols = tank_trim_palette(cid_b, body_b, fill_rgb)
+                        elif cid_b == "child" or str(body_b).endswith("CHILD"):
+                            b_cols = ((235, 68, 48, 255), shade_rgba(fill_rgb, 0.72))
+                        else:
+                            b_cols = (shade_rgba(fill_rgb, 0.84), shade_rgba(fill_rgb, 0.72))
+                        draw_back_rounded_collar(canvas, ox, oy, tw_px, th_px, cfg, b_cols, skin_col)
+
+                    custom_torso_b = getattr(cfg, "custom_torso_layers", ()) if cfg else ()
+                    if custom_torso_b:
+                        ctx_b = CharacterLayerContext(
+                            surface=atlas,
+                            canvas=canvas,
+                            cx=float(ox),
+                            cy=float(oy),
+                            width=float(tw_2d),
+                            height=float(th_2d),
+                            sc=float(sc_torso),
+                            config=cfg,
+                            opacity=255,
+                            yaw=0.0,
+                            is_back=True,
+                            is_3d_atlas=True,
+                        )
+                        draw_registered_layers(tuple(custom_torso_b), ctx_b)
+                canvas.restore()
+        finally:
+            (
+                torso_part.visible,
+                torso_part.rotation,
+                torso_part.body_yaw,
+                torso_part.sh_lift_l,
+                torso_part.sh_lift_r,
+                torso_part.spine_bend,
+                torso_part.pelvis_tilt,
+            ) = saved_state
+            rig._body_yaw = saved_rig_yaw
+            rig.opacity = saved_rig_opacity
+
+    # ── 3 & 4. Left & Right Horizontal Rest Arms (Borderless Cylindrical PBR Albedo) ──
+    rest = hyb_data.mesh.rest_pose
+    m_hyb = hyb_data.mesh
+    ren_verts_uv = m_hyb.sim_verts[m_hyb.render_sim_idx]
+    ren_uvs_uv = m_hyb.render_uvs
+    ren_bids_uv = m_hyb.bone_ids[m_hyb.render_sim_idx]
+    ren_bws_uv = m_hyb.bone_weights[m_hyb.render_sim_idx]
+    ul = float(rest.uarm_len)
+    arm_end_dist = float(hyb_data.arm_end_dist)
+    arm_thick_u = float(rest.arm_r) * 2.0
+    long_sleeve = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT, ShirtStyle.HOODIE)
+
+    for is_l, box in ((True, UV_HYB_ARM_L), (False, UV_HYB_ARM_R)):
+        au0, av0, au1, av1 = box
+        qx0 = max(0.0, au0 * _ATLAS_SIZE - 40.0)
+        qy0 = max(0.0, av0 * _ATLAS_SIZE - 40.0)
+        qx1 = min(float(_ATLAS_SIZE), au1 * _ATLAS_SIZE + 40.0)
+        qy1 = min(float(_ATLAS_SIZE), av1 * _ATLAS_SIZE + 40.0)
+
+        u_len_uv = (au1 - au0) * float(hyb_data.arm_uv_span_frac)
+        u_sh = (au1 - (au1 - au0) * float(hyb_data.arm_uv_sh_frac)) if is_l else (au0 + (au1 - au0) * float(hyb_data.arm_uv_sh_frac))
+        sh_px = u_sh * _ATLAS_SIZE
+        sh_py = 0.5 * (av0 + av1) * _ATLAS_SIZE
+        sc_arm = (u_len_uv * _ATLAS_SIZE) / max(1e-4, arm_end_dist)
+        sgn = -1.0 if is_l else 1.0
+        half_w_px = arm_thick_u * sc_arm * 0.58
+
+        canvas.save()
+        canvas.clipRect(skia.Rect(qx0, qy0, qx1, qy1))
+        if shirt_style == ShirtStyle.TANK_TOP:
+            cid_t = getattr(cfg, "character_id", "") if cfg else ""
+            body_t = getattr(cfg, "body_type", None) if cfg else None
+            trim_fill, trim_edge = tank_trim_palette(cid_t, body_t, fill_rgb)
+            # Reserve [0.00..0.078] behind u_sh for the 360-deg 3D ribbed armhole trim ring wrapping each arm
+            trim_split_u = (au1 - (au1 - au0) * 0.078) if is_l else (au0 + (au1 - au0) * 0.078)
+            trim_split_px = trim_split_u * _ATLAS_SIZE
+            skin_rect = skia.Rect(qx0, qy0, trim_split_px, qy1) if is_l else skia.Rect(trim_split_px, qy0, qx1, qy1)
+            trim_rect = skia.Rect(trim_split_px, qy0, qx1, qy1) if is_l else skia.Rect(qx0, qy0, trim_split_px, qy1)
+            canvas.drawRect(skin_rect, skia.Paint(Color=skia.ColorSetARGB(255, *skin_col[:3])))
+            canvas.drawRect(trim_rect, skia.Paint(Color=_parse_color(trim_fill)))
+            # Draw outer ribbed border inside the mapped trim band [0.014..0.068]
+            seam_u = (au1 - (au1 - au0) * 0.065) if is_l else (au0 + (au1 - au0) * 0.065)
+            seam_px = seam_u * _ATLAS_SIZE
+            seam_w = max(1.2, (au1 - au0) * _ATLAS_SIZE * 0.004)
+            canvas.drawLine(
+                float(seam_px), float(qy0), float(seam_px), float(qy1),
+                skia.Paint(Color=_parse_color((*trim_edge[:3], 130)), StrokeWidth=float(seam_w), AntiAlias=True),
+            )
+        elif long_sleeve:
+            cuff_x = sh_px + sgn * (arm_end_dist * sc_arm)
+            skin_rect = skia.Rect(qx0, qy0, cuff_x, qy1) if is_l else skia.Rect(cuff_x, qy0, qx1, qy1)
+            slv_rect = skia.Rect(cuff_x, qy0, qx1, qy1) if is_l else skia.Rect(qx0, qy0, cuff_x, qy1)
+            canvas.drawRect(skin_rect, skia.Paint(Color=skia.ColorSetARGB(255, *skin_col[:3])))
+            canvas.drawRect(slv_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
+
+            band_w = max(10.0, half_w_px * 0.30)
+            band_rect = (
+                skia.Rect(cuff_x, qy0, cuff_x + band_w, qy1) if is_l
+                else skia.Rect(cuff_x - band_w, qy0, cuff_x, qy1)
+            )
+            if shirt_style == ShirtStyle.DRESS_SHIRT:
+                cuff_c = tuple(int(c) for c in shade_rgba(sleeve_rgb, 1.07, 6)[:3])
+                canvas.drawRect(band_rect, skia.Paint(Color=skia.ColorSetARGB(255, *cuff_c)))
+                seam_x = cuff_x + (band_w if is_l else -band_w)
+                canvas.drawLine(
+                    float(seam_x), float(qy0), float(seam_x), float(qy1),
+                    skia.Paint(
+                        Color=skia.ColorSetARGB(105, max(0, int(sleeve_rgb[0] * 0.65)), max(0, int(sleeve_rgb[1] * 0.65)), max(0, int(sleeve_rgb[2] * 0.65))),
+                        StrokeWidth=max(1.5, half_w_px * 0.032), AntiAlias=True,
+                    ),
+                )
+            elif shirt_style == ShirtStyle.HOODIE:
+                rib = hoodie_rib_palette(sleeve_rgb)
+                canvas.drawRect(band_rect, skia.Paint(Color=skia.ColorSetARGB(255, *rib["stops"][1])))
+                seam_x = cuff_x + (band_w if is_l else -band_w)
+                canvas.drawLine(
+                    float(seam_x), float(qy0), float(seam_x), float(qy1),
+                    skia.Paint(Color=skia.ColorSetARGB(120, *rib["seam"]), StrokeWidth=max(1.8, half_w_px * 0.036), AntiAlias=True),
+                )
+            if shirt_style == ShirtStyle.SUIT:
+                # Plain tailored suit sleeve hem + crisp peeking white dress-shirt cuff on wrist
+                bev_w = max(4.0, half_w_px * 0.09)
+                bev_pts = [skia.Point(float(cuff_x + sgn * (-bev_w)), float(sh_py)), skia.Point(float(cuff_x), float(sh_py))]
+                bev_grad = skia.GradientShader.MakeLinear(
+                    points=bev_pts,
+                    colors=[skia.ColorSetARGB(0, 8, 12, 24), skia.ColorSetARGB(34, 8, 12, 24)],
+                    positions=[0.0, 1.0],
+                )
+                bev_rect = skia.Rect(cuff_x, qy0, cuff_x + bev_w, qy1) if is_l else skia.Rect(cuff_x - bev_w, qy0, cuff_x, qy1)
+                canvas.drawRect(bev_rect, skia.Paint(Shader=bev_grad, AntiAlias=True))
+
+                shirt_cuff_w = 0.0112 * _ATLAS_SIZE
+                sc_rect = (
+                    skia.Rect(cuff_x - shirt_cuff_w, qy0, cuff_x, qy1) if is_l
+                    else skia.Rect(cuff_x, qy0, cuff_x + shirt_cuff_w, qy1)
+                )
+                sc_grad = skia.GradientShader.MakeLinear(
+                    points=[skia.Point(float(cuff_x), float(sh_py)), skia.Point(float(cuff_x + sgn * shirt_cuff_w), float(sh_py))],
+                    colors=[skia.ColorSetARGB(255, 224, 230, 240), skia.ColorSetARGB(255, 247, 249, 253)],
+                    positions=[0.0, 1.0],
+                )
+                canvas.drawRect(sc_rect, skia.Paint(Shader=sc_grad, AntiAlias=True))
+        else:
+            # T-shirt / Polo: seamless bare skin (forearm + wrist + 3D hand) & crisp short-sleeve fabric hem
+            split_x = sh_px + sgn * (ul * 0.35 * sc_arm)
+            canvas.drawRect(skia.Rect(qx0, qy0, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *skin_col[:3])))
+            sh_edge_w = max(2.0, half_w_px * 0.06)
+            hem_sh_rect = skia.Rect(split_x - sh_edge_w, qy0, split_x, qy1) if is_l else skia.Rect(split_x, qy0, split_x + sh_edge_w, qy1)
+            hem_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(float(split_x), float(sh_py)), skia.Point(float(split_x + sgn * sh_edge_w), float(sh_py))],
+                colors=[skia.ColorSetARGB(30, 38, 18, 10), skia.ColorSetARGB(0, 38, 18, 10)],
+                positions=[0.0, 1.0],
+            )
+            canvas.drawRect(hem_sh_rect, skia.Paint(Shader=hem_grad, AntiAlias=True))
+            sh_rect = skia.Rect(split_x, qy0, qx1, qy1) if is_l else skia.Rect(qx0, qy0, split_x, qy1)
+            canvas.drawRect(sh_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
+            stitch_x = split_x - sgn * max(3.0, half_w_px * 0.09)
+            canvas.drawLine(
+                float(stitch_x), float(qy0), float(stitch_x), float(qy1),
+                skia.Paint(
+                    Color=skia.ColorSetARGB(72, max(0, int(sleeve_rgb[0] * 0.68)), max(0, int(sleeve_rgb[1] * 0.68)), max(0, int(sleeve_rgb[2] * 0.68))),
+                    StrokeWidth=max(1.0, half_w_px * 0.018),
+                    AntiAlias=True,
+                ),
+            )
+            canvas.drawLine(
+                float(split_x), float(qy0), float(split_x), float(qy1),
+                skia.Paint(
+                    Color=skia.ColorSetARGB(105, max(0, int(sleeve_rgb[0] * 0.64)), max(0, int(sleeve_rgb[1] * 0.64)), max(0, int(sleeve_rgb[2] * 0.64))),
+                    StrokeWidth=max(1.2, half_w_px * 0.024),
+                    AntiAlias=True,
+                ),
+            )
+
+        # Baked Dorsal / Palmar Hand Lookdev aligned strictly to u_cuff +/- 0.015 (wri_pos origin)
+        u_hand_start_px = ((u_sh - u_len_uv - 0.015) if is_l else (u_sh + u_len_uv + 0.015)) * _ATLAS_SIZE
+        u_out_px = (au0 + 0.010 if is_l else au1 - 0.010) * _ATLAS_SIZE
+        dx_h = u_out_px - u_hand_start_px
+        v_h_px = (av1 - av0) * _ATLAS_SIZE
+        palmar_cy = (av0 + 0.25 * (av1 - av0)) * _ATLAS_SIZE
+        dorsal_cy = (av0 + 0.75 * (av1 - av0)) * _ATLAS_SIZE
+        u_px_span = 0.129 * v_h_px
+        h_span_abs = max(12.0, abs(dx_h))
+
+        def _hx(fu: float) -> float:
+            return float(u_hand_start_px + dx_h * fu)
+
+        def _hy(cy: float, u_f: float) -> float:
+            return float(cy - u_f * u_px_span)
+
+        def _soft_blob(cx: float, cy: float, rx: float, col_rgba: Tuple[int, int, int, int]) -> None:
+            r = max(2.0, float(rx))
+            canvas.drawCircle(
+                float(cx), float(cy), r,
+                skia.Paint(
+                    Shader=skia.GradientShader.MakeRadial(
+                        center=skia.Point(float(cx), float(cy)),
+                        radius=r,
+                        colors=[skia.ColorSetARGB(col_rgba[3], col_rgba[0], col_rgba[1], col_rgba[2]), skia.ColorSetARGB(0, col_rgba[0], col_rgba[1], col_rgba[2])],
+                        positions=[0.0, 1.0],
+                    ),
+                    AntiAlias=True,
+                ),
+            )
+
+        warm_r = min(255, int(skin_col[0] * 0.96 + 22))
+        warm_g = max(0, int(skin_col[1] * 0.80))
+        warm_b = max(0, int(skin_col[2] * 0.76))
+        umber_r = max(0, int(skin_col[0] * 0.56))
+        umber_g = max(0, int(skin_col[1] * 0.44))
+        umber_b = max(0, int(skin_col[2] * 0.38))
+        # Soft organic Skin_Line crease tone matching natural skin depth
+        lc_r = max(0, min(255, int(round(skin_col[0] * 0.56 + line_col[0] * 0.44))))
+        lc_g = max(0, min(255, int(round(skin_col[1] * 0.52 + line_col[1] * 0.48))))
+        lc_b = max(0, min(255, int(round(skin_col[2] * 0.50 + line_col[2] * 0.50))))
+
+        lit_r = min(255, int(skin_col[0] + (255 - skin_col[0]) * 0.28))
+        lit_g = min(255, int(skin_col[1] + (248 - skin_col[1]) * 0.24))
+        lit_b = min(255, int(skin_col[2] + (236 - skin_col[2]) * 0.20))
+
+        def _soft_oval(cx: float, cy: float, rx: float, ry: float, col_rgba: Tuple[int, int, int, int]) -> None:
+            rx_f, ry_f = max(2.0, float(rx)), max(2.0, float(ry))
+            canvas.save()
+            canvas.translate(float(cx), float(cy))
+            canvas.scale(1.0, ry_f / rx_f)
+            canvas.drawCircle(
+                0.0, 0.0, rx_f,
+                skia.Paint(
+                    Shader=skia.GradientShader.MakeRadial(
+                        center=skia.Point(0.0, 0.0),
+                        radius=rx_f,
+                        colors=[
+                            skia.ColorSetARGB(col_rgba[3], col_rgba[0], col_rgba[1], col_rgba[2]),
+                            skia.ColorSetARGB(0, col_rgba[0], col_rgba[1], col_rgba[2]),
+                        ],
+                        positions=[0.0, 1.0],
+                    ),
+                    AntiAlias=True,
+                ),
+            )
+            canvas.restore()
+
+        def _skin_crease_px(
+            pts_px: Tuple[Tuple[float, float], ...],
+            width_mul: float,
+            core_alpha: int,
+            valley_alpha: int = 0,
+            lip_off_px: Tuple[float, float] = (0.0, 0.0),
+            end_fade_mul: float = 1.0,
+        ) -> None:
+            """Draws a crisp, warm, hair-thin skin line with subtle catchlight (zero smoky blotch)."""
+            del valley_alpha  # intentionally unused: wide blurs cause muddy/black skin
+            p = skia.Path()
+            p.moveTo(pts_px[0][0], pts_px[0][1])
+            if len(pts_px) == 4:
+                p.cubicTo(pts_px[1][0], pts_px[1][1], pts_px[2][0], pts_px[2][1], pts_px[3][0], pts_px[3][1])
+            elif len(pts_px) == 3:
+                p.quadTo(pts_px[1][0], pts_px[1][1], pts_px[2][0], pts_px[2][1])
+            else:
+                p.lineTo(pts_px[-1][0], pts_px[-1][1])
+
+            p0, p1 = skia.Point(pts_px[0][0], pts_px[0][1]), skia.Point(pts_px[-1][0], pts_px[-1][1])
+            w_core = max(0.75, h_span_abs * width_mul)
+            end_a = max(0, min(255, int(round(core_alpha * end_fade_mul))))
+
+            core_grad = skia.GradientShader.MakeLinear(
+                points=[p0, p1],
+                colors=[
+                    skia.ColorSetARGB(0, lc_r, lc_g, lc_b),
+                    skia.ColorSetARGB(core_alpha, lc_r, lc_g, lc_b),
+                    skia.ColorSetARGB(end_a, lc_r, lc_g, lc_b),
+                    skia.ColorSetARGB(0, lc_r, lc_g, lc_b),
+                ],
+                positions=[0.0, 0.18, 0.80, 1.0],
+            )
+            canvas.drawPath(
+                p,
+                skia.Paint(
+                    Shader=core_grad,
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=w_core,
+                    StrokeCap=skia.Paint.kRound_Cap,
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.30, w_core * 0.28)),
+                    AntiAlias=True,
+                ),
+            )
+
+            if abs(lip_off_px[0]) > 1e-3 or abs(lip_off_px[1]) > 1e-3:
+                l_pts = [(px + lip_off_px[0], py + lip_off_px[1]) for px, py in pts_px]
+                pl = skia.Path()
+                pl.moveTo(l_pts[0][0], l_pts[0][1])
+                if len(l_pts) == 4:
+                    pl.cubicTo(l_pts[1][0], l_pts[1][1], l_pts[2][0], l_pts[2][1], l_pts[3][0], l_pts[3][1])
+                elif len(l_pts) == 3:
+                    pl.quadTo(l_pts[1][0], l_pts[1][1], l_pts[2][0], l_pts[2][1])
+                else:
+                    pl.lineTo(l_pts[-1][0], l_pts[-1][1])
+                lip_a = max(6, int(round(core_alpha * 0.35)))
+                lip_end_a = max(0, min(255, int(round(lip_a * end_fade_mul))))
+                lip_grad = skia.GradientShader.MakeLinear(
+                    points=[skia.Point(l_pts[0][0], l_pts[0][1]), skia.Point(l_pts[-1][0], l_pts[-1][1])],
+                    colors=[
+                        skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+                        skia.ColorSetARGB(lip_a, lit_r, lit_g, lit_b),
+                        skia.ColorSetARGB(lip_end_a, lit_r, lit_g, lit_b),
+                        skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+                    ],
+                    positions=[0.0, 0.22, 0.78, 1.0],
+                )
+                canvas.drawPath(
+                    pl,
+                    skia.Paint(
+                        Shader=lip_grad,
+                        Style=skia.Paint.kStroke_Style,
+                        StrokeWidth=w_core * 0.95,
+                        StrokeCap=skia.Paint.kRound_Cap,
+                        AntiAlias=True,
+                    ),
+                )
+
+        def _skin_crease(
+            pts_fu: Tuple[Tuple[float, float], ...],
+            width_mul: float,
+            core_alpha: int,
+            valley_alpha: int = 0,
+            lip_dfu: float = 0.0,
+            lip_duf: float = 0.0,
+        ) -> None:
+            pts = tuple((_hx(fu), _hy(palmar_cy, uf)) for fu, uf in pts_fu)
+            lip_px = (dx_h * lip_dfu, -u_px_span * lip_duf)
+            _skin_crease_px(pts, width_mul, core_alpha, valley_alpha, lip_px)
+
+        # ── A. Matte Sculpted Palmar Cushions & Delicate Flexion Folds (matching face/neck tone) ──
+        _soft_oval(_hx(0.145), _hy(palmar_cy, 0.58), h_span_abs * 0.155, u_px_span * 0.36, (warm_r, warm_g, warm_b, 8))
+        _soft_oval(_hx(0.145), _hy(palmar_cy, 0.58), h_span_abs * 0.130, u_px_span * 0.30, (lit_r, lit_g, lit_b, 10))
+        _soft_oval(_hx(0.118), _hy(palmar_cy, -0.64), h_span_abs * 0.125, u_px_span * 0.26, (warm_r, warm_g, warm_b, 8))
+        _soft_oval(_hx(0.118), _hy(palmar_cy, -0.64), h_span_abs * 0.100, u_px_span * 0.21, (lit_r, lit_g, lit_b, 9))
+        for fu_pad, uf_pad in ((0.375, 0.72), (0.390, 0.22), (0.360, -0.30), (0.310, -0.76)):
+            _soft_oval(_hx(fu_pad - 0.010), _hy(palmar_cy, uf_pad), h_span_abs * 0.056, u_px_span * 0.14, (warm_r, warm_g, warm_b, 7))
+            _soft_oval(_hx(fu_pad - 0.010), _hy(palmar_cy, uf_pad), h_span_abs * 0.044, u_px_span * 0.10, (lit_r, lit_g, lit_b, 9))
+        for fu_tip, uf_tip in ((0.885, 0.758), (0.945, 0.223), (0.870, -0.308), (0.730, -0.794), (0.405, 1.480)):
+            _soft_blob(_hx(fu_tip), _hy(palmar_cy, uf_tip), h_span_abs * 0.062, (warm_r, warm_g, warm_b, 10))
+
+        # 3 natural palmar creases with subtle anatomical catchlights
+        _skin_crease(
+            ((0.265, 0.62), (0.212, 0.30), (0.128, 0.12), (0.045, 0.04)),
+            width_mul=0.0040, core_alpha=40, lip_dfu=-0.007, lip_duf=0.022,
+        )
+        _skin_crease(
+            ((0.298, 0.66), (0.270, 0.24), (0.225, -0.22), (0.172, -0.64)),
+            width_mul=0.0038, core_alpha=44, lip_dfu=0.006, lip_duf=0.014,
+        )
+        _skin_crease(
+            ((0.226, -0.84), (0.270, -0.40), (0.304, 0.04), (0.334, 0.42)),
+            width_mul=0.0040, core_alpha=46, lip_dfu=0.007, lip_duf=-0.010,
+        )
+
+        # Palmar thumb MCP & IP creases
+        for p_a, p_b, ca_j, w_j, end_f_j in (
+            ((0.194, 1.005), (0.236, 0.850), 32, 0.0034, 0.35),
+            ((0.284, 1.255), (0.326, 1.065), 44, 0.0038, 0.90),
+        ):
+            ax0, ay0 = _hx(p_a[0]), _hy(palmar_cy, p_a[1])
+            bx0, by0 = _hx(p_b[0]), _hy(palmar_cy, p_b[1])
+            mx0, my0 = 0.5 * (ax0 + bx0), 0.5 * (ay0 + by0)
+            # Slight distal arch along thumb axis
+            tx_d = _hx(0.304) - _hx(0.214)
+            ty_d = _hy(palmar_cy, 1.171) - _hy(palmar_cy, 0.929)
+            tl_d = max(1e-4, math.hypot(tx_d, ty_d))
+            ux_t, uy_t = tx_d / tl_d, ty_d / tl_d
+            _skin_crease_px(
+                (
+                    (ax0, ay0),
+                    (mx0 + ux_t * (h_span_abs * 0.005), my0 + uy_t * (h_span_abs * 0.005)),
+                    (bx0, by0),
+                ),
+                width_mul=w_j, core_alpha=ca_j,
+                lip_off_px=(ux_t * (h_span_abs * 0.0035), uy_t * (h_span_abs * 0.0035)),
+                end_fade_mul=end_f_j,
+            )
+
+        # Palmar MCP + PIP + DIP flexion lines (aligned to exact 3D bone joint heads)
+        for fu_mcp, fu_pip, fu_dip, uf_f, half_u in (
+            (0.464, 0.658, 0.804, 0.758, 0.14),
+            (0.480, 0.693, 0.852, 0.223, 0.15),
+            (0.441, 0.638, 0.786, -0.308, 0.14),
+            (0.383, 0.546, 0.667, -0.794, 0.12),
+        ):
+            _skin_crease(
+                ((fu_mcp, uf_f - half_u), (fu_mcp + 0.006, uf_f), (fu_mcp, uf_f + half_u)),
+                width_mul=0.0038, core_alpha=48, lip_dfu=0.005,
+            )
+            _skin_crease(
+                ((fu_pip, uf_f - half_u * 0.88), (fu_pip + 0.005, uf_f), (fu_pip, uf_f + half_u * 0.88)),
+                width_mul=0.0036, core_alpha=46, lip_dfu=0.005,
+            )
+            _skin_crease(
+                ((fu_dip, uf_f - half_u * 0.75), (fu_dip + 0.004, uf_f), (fu_dip, uf_f + half_u * 0.75)),
+                width_mul=0.0032, core_alpha=36, lip_dfu=0.004,
+            )
+
+        # ── B. Natural Studio Finger Separation (soft warm valley + fine anatomical seam) ──
+        sep_r = min(255, int(skin_col[0] * 0.90 + 6))
+        sep_g = max(0, int(skin_col[1] * 0.72))
+        sep_b = max(0, int(skin_col[2] * 0.62))
+
+        finger_uv_spans = (
+            (0.456, 0.912,  0.758, 0.106),
+            (0.472, 0.971,  0.223, 0.112),
+            (0.432, 0.897, -0.308, 0.106),
+            (0.376, 0.754, -0.794, 0.090),
+        )
+        # Actual inner-facing lateral flank u_f coordinates (index ulnar, mid rad/uln, ring rad/uln, pinky radial)
+        flank_uv_spans = (
+            (0.452, 0.885,  0.555),  # index ulnar flank
+            (0.462, 0.930,  0.432),  # middle radial flank
+            (0.462, 0.930,  0.014),  # middle ulnar flank
+            (0.426, 0.868, -0.108),  # ring radial flank
+            (0.426, 0.855, -0.508),  # ring ulnar flank
+            (0.374, 0.720, -0.620),  # pinky radial flank
+        )
+        for cy_side, is_palmar_side in ((palmar_cy, True), (dorsal_cy, False)):
+            for fu0_f, fu1_f, uf_c, r_hi in finger_uv_spans:
+                hi_end = (fu0_f + (fu1_f - fu0_f) * 0.72) if (not is_palmar_side) else fu1_f
+                _soft_oval(
+                    _hx(0.5 * (fu0_f + hi_end)), _hy(cy_side, uf_c),
+                    h_span_abs * 0.44 * (hi_end - fu0_f), u_px_span * r_hi,
+                    (lit_r, lit_g, lit_b, 8 if not is_palmar_side else 6),
+                )
+            # Two-pass inter-finger separation: soft warm valley + crisp Skin_Line anatomical groove
+            for fu_w0, fu_w1, uf_flank in flank_uv_spans:
+                y_fl = _hy(cy_side, uf_flank)
+                p_fl = skia.Path()
+                p_fl.moveTo(_hx(fu_w0), y_fl)
+                p_fl.lineTo(_hx(fu_w1), y_fl)
+                fl_a = 38 if is_palmar_side else 32
+                fl_grad = skia.GradientShader.MakeLinear(
+                    points=[skia.Point(_hx(fu_w0), y_fl), skia.Point(_hx(fu_w1), y_fl)],
+                    colors=[
+                        skia.ColorSetARGB(0, sep_r, sep_g, sep_b),
+                        skia.ColorSetARGB(fl_a, sep_r, sep_g, sep_b),
+                        skia.ColorSetARGB(int(fl_a * 0.55), sep_r, sep_g, sep_b),
+                        skia.ColorSetARGB(0, sep_r, sep_g, sep_b),
+                    ],
+                    positions=[0.0, 0.14, 0.80, 1.0],
+                )
+                w_fl = max(1.1, h_span_abs * 0.0110)
+                canvas.drawPath(
+                    p_fl,
+                    skia.Paint(
+                        Shader=fl_grad,
+                        Style=skia.Paint.kStroke_Style,
+                        StrokeWidth=w_fl,
+                        StrokeCap=skia.Paint.kRound_Cap,
+                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.5, w_fl * 0.35)),
+                        AntiAlias=True,
+                    ),
+                )
+                line_a = 64 if is_palmar_side else 54
+                line_grad = skia.GradientShader.MakeLinear(
+                    points=[skia.Point(_hx(fu_w0), y_fl), skia.Point(_hx(fu_w1), y_fl)],
+                    colors=[
+                        skia.ColorSetARGB(0, lc_r, lc_g, lc_b),
+                        skia.ColorSetARGB(line_a, lc_r, lc_g, lc_b),
+                        skia.ColorSetARGB(int(line_a * 0.55), lc_r, lc_g, lc_b),
+                        skia.ColorSetARGB(0, lc_r, lc_g, lc_b),
+                    ],
+                    positions=[0.0, 0.14, 0.80, 1.0],
+                )
+                w_ln = max(0.80, h_span_abs * 0.0050)
+                canvas.drawPath(
+                    p_fl,
+                    skia.Paint(
+                        Shader=line_grad,
+                        Style=skia.Paint.kStroke_Style,
+                        StrokeWidth=w_ln,
+                        StrokeCap=skia.Paint.kRound_Cap,
+                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.25, w_ln * 0.25)),
+                        AntiAlias=True,
+                    ),
+                )
+            # Subtle interdigital V-web cleft shadow + delicate web arch
+            for fu_wb, uf_wb in ((0.405, 0.491), (0.400, -0.043), (0.360, -0.551)):
+                _soft_oval(_hx(fu_wb), _hy(cy_side, uf_wb), h_span_abs * 0.038, u_px_span * 0.054, (sep_r, sep_g, sep_b, 28))
+                w_arch = skia.Path()
+                wx_0, wy_0 = _hx(fu_wb + 0.020), _hy(cy_side, uf_wb - 0.042)
+                wx_1, wy_1 = _hx(fu_wb + 0.020), _hy(cy_side, uf_wb + 0.042)
+                w_arch.moveTo(wx_0, wy_0)
+                w_arch.quadTo(_hx(fu_wb - 0.015), _hy(cy_side, uf_wb), wx_1, wy_1)
+                canvas.drawPath(
+                    w_arch,
+                    skia.Paint(
+                        Color=skia.ColorSetARGB(48 if is_palmar_side else 36, lc_r, lc_g, lc_b),
+                        Style=skia.Paint.kStroke_Style,
+                        StrokeWidth=max(0.80, h_span_abs * 0.0048),
+                        StrokeCap=skia.Paint.kRound_Cap,
+                        AntiAlias=True,
+                    ),
+                )
+
+        # ── C. Dorsal Knuckle Highlights, Extensor Tendons + Crisp PIP, DIP & Thumb IP Creases ──
+        for fu_t0, uf_t0, fu_t1, uf_t1 in (
+            (0.11,  0.14, 0.43,  0.758),
+            (0.11,  0.04, 0.45,  0.223),
+            (0.11, -0.05, 0.41, -0.308),
+            (0.11, -0.14, 0.36, -0.794),
+        ):
+            tx0, ty0 = _hx(fu_t0), _hy(dorsal_cy, uf_t0)
+            tx1, ty1 = _hx(fu_t1), _hy(dorsal_cy, uf_t1)
+            td_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(tx0, ty0), skia.Point(tx1, ty1)],
+                colors=[
+                    skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+                    skia.ColorSetARGB(24, lit_r, lit_g, lit_b),
+                    skia.ColorSetARGB(18, lit_r, lit_g, lit_b),
+                    skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+                ],
+                positions=[0.0, 0.25, 0.78, 1.0],
+            )
+            w_td = max(1.1, h_span_abs * 0.0068)
+            canvas.drawLine(
+                tx0, ty0, tx1, ty1,
+                skia.Paint(
+                    Shader=td_grad,
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=w_td,
+                    StrokeCap=skia.Paint.kRound_Cap,
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.5, w_td * 0.45)),
+                    AntiAlias=True,
+                ),
+            )
+
+        for uf_k, fu_k in ((0.758, 0.448), (0.223, 0.463), (-0.308, 0.423), (-0.794, 0.358), (0.970, 0.223), (1.282, 0.302)):
+            _soft_blob(_hx(fu_k), _hy(dorsal_cy, uf_k), h_span_abs * 0.052, (warm_r, warm_g, warm_b, 8))
+            _soft_blob(_hx(fu_k), _hy(dorsal_cy, uf_k), h_span_abs * 0.038, (lit_r, lit_g, lit_b, 9))
+        for fu_pip, fu_dip, uf_f, half_u in (
+            (0.658, 0.804,  0.758, 0.12),
+            (0.693, 0.853,  0.223, 0.13),
+            (0.638, 0.787, -0.308, 0.12),
+            (0.547, 0.670, -0.794, 0.10),
+        ):
+            _skin_crease_px(
+                ((_hx(fu_pip), _hy(dorsal_cy, uf_f - half_u)), (_hx(fu_pip), _hy(dorsal_cy, uf_f + half_u))),
+                width_mul=0.0036, core_alpha=42, lip_off_px=(dx_h * 0.004, 0.0),
+            )
+            _skin_crease_px(
+                ((_hx(fu_dip), _hy(dorsal_cy, uf_f - half_u * 0.82)), (_hx(fu_dip), _hy(dorsal_cy, uf_f + half_u * 0.82))),
+                width_mul=0.0032, core_alpha=34, lip_off_px=(dx_h * 0.003, 0.0),
+            )
+        # Dorsal thumb IP crease
+        _skin_crease_px(
+            (
+                (_hx(0.282), _hy(dorsal_cy, 1.265)),
+                (_hx(0.302), _hy(dorsal_cy, 1.180)),
+                (_hx(0.322), _hy(dorsal_cy, 1.095)),
+            ),
+            width_mul=0.0034, core_alpha=36, lip_off_px=(dx_h * 0.0035, 0.0),
+        )
+
+        lum_sk = (0.299 * skin_col[0] + 0.587 * skin_col[1] + 0.114 * skin_col[2]) / 255.0
+        k_bed = 0.78 if lum_sk > 0.65 else (0.70 if lum_sk > 0.45 else 0.58)
+        k_tip = 0.92 if lum_sk > 0.65 else (0.86 if lum_sk > 0.45 else 0.76)
+
+        # Realistic milky-ivory / natural white nail plate with subtle living bed warmth
+        nail_prox_r = min(255, int(round(skin_col[0] * (1.0 - k_bed) + 252 * k_bed)))
+        nail_prox_g = min(255, int(round(skin_col[1] * (1.0 - k_bed) + 235 * k_bed)))
+        nail_prox_b = min(255, int(round(skin_col[2] * (1.0 - k_bed) + 229 * k_bed)))
+        nail_r = min(255, int(round(skin_col[0] * (1.0 - k_bed) + 254 * k_bed)))
+        nail_g = min(255, int(round(skin_col[1] * (1.0 - k_bed) + 243 * k_bed)))
+        nail_b = min(255, int(round(skin_col[2] * (1.0 - k_bed) + 237 * k_bed)))
+        nail_tip_r = min(255, int(round(skin_col[0] * (1.0 - k_tip) + 255 * k_tip)))
+        nail_tip_g = min(255, int(round(skin_col[1] * (1.0 - k_tip) + 253 * k_tip)))
+        nail_tip_b = min(255, int(round(skin_col[2] * (1.0 - k_tip) + 249 * k_tip)))
+        lun_r = min(255, int(round(skin_col[0] * 0.14 + 255 * 0.86)))
+        lun_g = min(255, int(round(skin_col[1] * 0.14 + 251 * 0.86)))
+        lun_b = min(255, int(round(skin_col[2] * 0.14 + 246 * 0.86)))
+        # Deep studio charcoal-umber cuticle & lateral groove line (Pixar/DreamWorks style crisp nail framing)
+        sulc_r = max(14, min(110, int(round(skin_col[0] * 0.18 + 8))))
+        sulc_g = max(10, min(84, int(round(skin_col[1] * 0.14 + 5))))
+        sulc_b = max(8, min(72, int(round(skin_col[2] * 0.13 + 4))))
+
+        v_c_arm_px = (av0 + 0.50 * (av1 - av0)) * _ATLAS_SIZE
+        # Strict rigid-phalanx dorsal nail-bed bounds: strictly distal to DIP joint (0.77) and inside tip dome (0.95)
+        digit_nail_beds = (
+            ("index",  0.818, 0.946, 0.44),
+            ("middle", 0.818, 0.950, 0.45),
+            ("ring",   0.818, 0.946, 0.44),
+            ("pinky",  0.820, 0.942, 0.42),
+            ("thumb",  0.665, 0.905, 0.46),
+        )
+        fallback_specs = {
+            "index":  (0.848,  0.778, 0.044, 0.148, 0.0),
+            "middle": (0.902,  0.223, 0.048, 0.152, 0.0),
+            "ring":   (0.828, -0.322, 0.044, 0.146, 0.0),
+            "pinky":  (0.684, -0.818, 0.036, 0.126, 0.0),
+            "thumb":  (0.346,  1.608, 0.048, 0.122, math.degrees(math.atan2(-u_px_span * 0.12, dx_h * 0.05))),
+        }
+
+        # Natural tapered oval-squoval nail contour (rounded cuticle base, straight-slender sides, smooth rounded tip)
+        unit_nail = skia.Path()
+        unit_nail.moveTo(-1.00, 0.00)
+        unit_nail.cubicTo(-1.00, -0.52, -0.78, -0.88, -0.30, -0.90)
+        unit_nail.cubicTo(0.18, -0.92, 0.56, -0.86, 0.78, -0.62)
+        unit_nail.cubicTo(0.96, -0.44, 1.00, -0.22, 1.00, 0.00)
+        unit_nail.cubicTo(1.00, 0.22, 0.96, 0.44, 0.78, 0.62)
+        unit_nail.cubicTo(0.56, 0.86, 0.18, 0.92, -0.30, 0.90)
+        unit_nail.cubicTo(-0.78, 0.88, -1.00, 0.52, -1.00, 0.00)
+        unit_nail.close()
+
+        # Crisp studio dark crease line hugging proximal cuticle U & lateral nail grooves
+        unit_fold = skia.Path()
+        unit_fold.moveTo(0.66, -0.74)
+        unit_fold.cubicTo(0.40, -0.88, 0.06, -0.91, -0.30, -0.90)
+        unit_fold.cubicTo(-0.78, -0.88, -1.00, -0.52, -1.00, 0.00)
+        unit_fold.cubicTo(-1.00, 0.52, -0.78, 0.88, -0.30, 0.90)
+        unit_fold.cubicTo(0.06, 0.91, 0.40, 0.88, 0.66, 0.74)
+
+        # Raised outer skin-fold bevel highlight around cuticle & lateral walls
+        unit_eponychium = skia.Path()
+        unit_eponychium.moveTo(0.56, -0.88)
+        unit_eponychium.cubicTo(0.28, -1.02, -0.06, -1.02, -0.38, -1.02)
+        unit_eponychium.cubicTo(-0.88, -1.00, -1.12, -0.60, -1.12, 0.00)
+        unit_eponychium.cubicTo(-1.12, 0.60, -0.88, 1.00, -0.38, 1.02)
+        unit_eponychium.cubicTo(-0.06, 1.02, 0.28, 1.02, 0.56, 0.88)
+
+        for dname, base_f, tip_f, w_f in digit_nail_beds:
+            frame = _fit_digit_nail_uv_frame(
+                ren_verts_uv, ren_uvs_uv, ren_bids_uv, ren_bws_uv, rest,
+                is_l, v_c_arm_px, dname, base_f, tip_f, w_f,
+            )
+            if frame is not None:
+                (nx, ny), (vax_x, vax_y), (vsd_x, vsd_y) = frame
+            else:
+                fu_n, uf_n, nl_fu, nw_uf, ang_d = fallback_specs[dname]
+                nx, ny = _hx(fu_n), _hy(dorsal_cy, uf_n)
+                hw_fb = max(2.25, 0.5 * h_span_abs * nl_fu)
+                hh_fb = max(1.75, 0.5 * u_px_span * nw_uf)
+                sx_fb = -1.0 if (is_l and abs(ang_d) <= 1e-3) else 1.0
+                rad_d = math.radians(ang_d)
+                ca_d, sa_d = math.cos(rad_d), math.sin(rad_d)
+                vax_x, vax_y = ca_d * hw_fb * sx_fb, sa_d * hw_fb * sx_fb
+                vsd_x, vsd_y = -sa_d * hh_fb, ca_d * hh_fb
+
+            def _uv_pt(u_n: float, v_n: float) -> skia.Point:
+                return skia.Point(float(nx + vax_x * u_n + vsd_x * v_n), float(ny + vax_y * u_n + vsd_y * v_n))
+
+            m_uv = skia.Matrix.MakeAll(vax_x, vsd_x, nx, vax_y, vsd_y, ny, 0.0, 0.0, 1.0)
+            nail_path = skia.Path(unit_nail)
+            nail_path.transform(m_uv)
+            fold_path = skia.Path(unit_fold)
+            fold_path.transform(m_uv)
+            lip_path = skia.Path(unit_eponychium)
+            lip_path.transform(m_uv)
+
+            px_ax = math.hypot(vax_x, vax_y)
+            px_sd = math.hypot(vsd_x, vsd_y)
+            min_half = max(2.5, min(px_ax, px_sd))
+
+            # 0. Subtle warm fingertip blush + clean outer eponychium & lateral skin-fold catchlight
+            _soft_blob(nx, ny, max(px_ax, px_sd) * 1.35, (warm_r, warm_g, warm_b, 14))
+            lip_grad = skia.GradientShader.MakeLinear(
+                points=[_uv_pt(-1.12, 0.0), _uv_pt(0.64, 0.0)],
+                colors=[
+                    skia.ColorSetARGB(52, lit_r, lit_g, lit_b),
+                    skia.ColorSetARGB(28, lit_r, lit_g, lit_b),
+                    skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+                ],
+                positions=[0.0, 0.55, 1.0],
+            )
+            canvas.drawPath(
+                lip_path,
+                skia.Paint(
+                    Shader=lip_grad,
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=max(1.0, min_half * 0.15),
+                    StrokeCap=skia.Paint.kRound_Cap,
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.28, min_half * 0.04)),
+                    AntiAlias=True,
+                ),
+            )
+
+            # 1. Clean milky-white / natural ivory keratin nail plate clearly legible at all scales
+            plate_grad = skia.GradientShader.MakeLinear(
+                points=[_uv_pt(-1.0, 0.0), _uv_pt(1.0, 0.0)],
+                colors=[
+                    skia.ColorSetARGB(238, nail_prox_r, nail_prox_g, nail_prox_b),
+                    skia.ColorSetARGB(244, nail_r, nail_g, nail_b),
+                    skia.ColorSetARGB(248, nail_tip_r, nail_tip_g, nail_tip_b),
+                ],
+                positions=[0.0, 0.65, 1.0],
+            )
+            canvas.drawPath(nail_path, skia.Paint(Shader=plate_grad, AntiAlias=True))
+
+            # 2. Clipped recessed sulcus depth, milky lunula, crisp white free-edge crescent & glossy keratin sheen
+            canvas.save()
+            canvas.clipPath(nail_path, doAntiAlias=True)
+
+            # Subtle internal recessed bevel around cuticle & lateral folds
+            pocket_grad = skia.GradientShader.MakeLinear(
+                points=[_uv_pt(-1.0, 0.0), _uv_pt(0.72, 0.0)],
+                colors=[
+                    skia.ColorSetARGB(58, sulc_r, sulc_g, sulc_b),
+                    skia.ColorSetARGB(28, sulc_r, sulc_g, sulc_b),
+                    skia.ColorSetARGB(0, sulc_r, sulc_g, sulc_b),
+                ],
+                positions=[0.0, 0.58, 1.0],
+            )
+            canvas.drawPath(
+                fold_path,
+                skia.Paint(
+                    Shader=pocket_grad,
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=max(1.0, min_half * 0.20),
+                    StrokeCap=skia.Paint.kRound_Cap,
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.32, min_half * 0.07)),
+                    AntiAlias=True,
+                ),
+            )
+
+            canvas.save()
+            canvas.concat(m_uv)
+            # Natural bright milky-white lunula at base
+            lun_sigma = max(0.05, 0.42 / min_half)
+            lun_specs = {
+                "thumb":  (-1.08, 0.62, 0.54, 148),
+                "index":  (-1.08, 0.50, 0.45, 112),
+                "middle": (-1.08, 0.52, 0.47, 116),
+                "ring":   (-1.08, 0.40, 0.39, 84),
+                "pinky":  (-1.08, 0.32, 0.33, 62),
+            }
+            lx_0, lw_d, lry_d, la_d = lun_specs.get(dname, (-1.08, 0.46, 0.42, 88))
+            if la_d > 0:
+                canvas.drawOval(
+                    skia.Rect.MakeXYWH(lx_0, -lry_d, lw_d, lry_d * 2.0),
+                    skia.Paint(
+                        Color=skia.ColorSetARGB(la_d, lun_r, lun_g, lun_b),
+                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, lun_sigma),
+                        AntiAlias=True,
+                    ),
+                )
+
+            # Crisp bright ivory-white free-edge crescent (~16-18% distal smile tip) + warm nailbed transition band
+            tip_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(0.56, 0.0), skia.Point(1.0, 0.0)],
+                colors=[
+                    skia.ColorSetARGB(0, nail_r, nail_g, nail_b),
+                    skia.ColorSetARGB(120, nail_tip_r, nail_tip_g, nail_tip_b),
+                    skia.ColorSetARGB(236, 255, 254, 251),
+                ],
+                positions=[0.0, 0.34, 1.0],
+            )
+            smile_path = skia.Path()
+            smile_path.moveTo(0.58, -1.00)
+            smile_path.quadTo(0.80, 0.0, 0.58, 1.00)
+            smile_path.lineTo(1.02, 1.00)
+            smile_path.lineTo(1.02, -1.00)
+            smile_path.close()
+            canvas.drawPath(
+                smile_path,
+                skia.Paint(
+                    Shader=tip_grad,
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.025, 0.25 / min_half)),
+                    AntiAlias=True,
+                ),
+            )
+            hypo_path = skia.Path()
+            hypo_path.moveTo(0.55, -0.92)
+            hypo_path.quadTo(0.77, 0.0, 0.55, 0.92)
+            canvas.drawPath(
+                hypo_path,
+                skia.Paint(
+                    Color=skia.ColorSetARGB(56, warm_r, warm_g, warm_b),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=0.068,
+                    StrokeCap=skia.Paint.kRound_Cap,
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.03, 0.24 / min_half)),
+                    AntiAlias=True,
+                ),
+            )
+
+            # Longitudinal studio keratin sheen (keeps clean white nails feeling volumetric & glossy)
+            canvas.save()
+            canvas.translate(0.02, -0.24)
+            canvas.scale(1.0, 0.16 / 0.66)
+            canvas.drawCircle(
+                0.0, 0.0, 0.66,
+                skia.Paint(
+                    Shader=skia.GradientShader.MakeRadial(
+                        center=skia.Point(0.0, 0.0),
+                        radius=0.66,
+                        colors=[
+                            skia.ColorSetARGB(190, 255, 255, 255),
+                            skia.ColorSetARGB(76, 255, 253, 250),
+                            skia.ColorSetARGB(0, 255, 253, 250),
+                        ],
+                        positions=[0.0, 0.42, 1.0],
+                    ),
+                    AntiAlias=True,
+                ),
+            )
+            canvas.restore()
+
+            canvas.save()
+            canvas.translate(0.08, 0.42)
+            canvas.scale(1.0, 0.12 / 0.44)
+            canvas.drawCircle(
+                0.0, 0.0, 0.44,
+                skia.Paint(
+                    Shader=skia.GradientShader.MakeRadial(
+                        center=skia.Point(0.0, 0.0),
+                        radius=0.44,
+                        colors=[skia.ColorSetARGB(50, 255, 250, 244), skia.ColorSetARGB(0, 255, 250, 244)],
+                        positions=[0.0, 1.0],
+                    ),
+                    AntiAlias=True,
+                ),
+            )
+            canvas.restore()
+            canvas.restore()
+            canvas.restore()
+
+            # 3. Refined studio dark-umber cuticle & lateral nail-fold crease framing base & sides cleanly
+            sw_fold = max(0.80, min_half * 0.072)
+            sulcus_grad = skia.GradientShader.MakeLinear(
+                points=[_uv_pt(-1.02, 0.0), _uv_pt(0.72, 0.0)],
+                colors=[
+                    skia.ColorSetARGB(148, sulc_r, sulc_g, sulc_b),
+                    skia.ColorSetARGB(112, sulc_r, sulc_g, sulc_b),
+                    skia.ColorSetARGB(18, sulc_r, sulc_g, sulc_b),
+                ],
+                positions=[0.0, 0.68, 1.0],
+            )
+            canvas.drawPath(
+                fold_path,
+                skia.Paint(
+                    Shader=sulcus_grad,
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=sw_fold,
+                    StrokeCap=skia.Paint.kRound_Cap,
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.14, sw_fold * 0.14)),
+                    AntiAlias=True,
+                ),
+            )
+            # Fine continuous contact contour around the entire nail perimeter
+            canvas.drawPath(
+                nail_path,
+                skia.Paint(
+                    Color=skia.ColorSetARGB(56, sulc_r, sulc_g, sulc_b),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=max(0.70, min_half * 0.056),
+                    AntiAlias=True,
+                ),
+            )
+
+        canvas.restore()
+
+
+def _release_hybrid_state(state: Dict[str, Any]) -> None:
+    """Safely releases cached GPU meshes in `_state_hybrid_3d`."""
+    for key in (
+        "mesh_base_cloth",
+        "mesh_base_skin",
+        "mesh_larm_cloth",
+        "mesh_larm_skin",
+        "mesh_rarm_cloth",
+        "mesh_rarm_skin",
+        "mesh_legs",
+    ):
+        mesh = state.get(key)
+        if mesh is not None:
+            mesh.release()
+
+
+def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
+    """Builds or returns cached connected torso+arms mesh, UV atlas, and GL3DMesh split buffers."""
+    cfg = getattr(rig, "config", None)
+    sf = float(getattr(rig, "scale_factor", 100.0))
+    cfg_key = rig._config_cache_key() if hasattr(rig, "_config_cache_key") else ()
+    cfg_sig = (id(cfg), cfg_key, sf)
+    state = getattr(rig, "_state_hybrid_3d", None)
+    if state is not None and state.get("cfg_sig") == cfg_sig:
+        return state
+    if state is not None:
+        _release_hybrid_state(state)
+
+    hyb = build_connected_torso_arms(cfg, scale_factor=sf, subdiv_levels=2)
+    atlas = Surface(_ATLAS_SIZE, _ATLAS_SIZE)
+    _draw_hybrid_atlas(atlas, rig, hyb, cfg)
+
+    m_data = hyb.mesh
+    ren_v = m_data.sim_verts[m_data.render_sim_idx]
+    ren_n = m_data.sim_normals[m_data.render_sim_idx]
+    shirt_rgb = tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3]) if cfg else (65, 105, 225)
+    dark_cloth = (
+        getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) in (ShirtStyle.SUIT, ShirtStyle.HOODIE, ShirtStyle.DRESS_SHIRT)
+        and rgb_luminance(shirt_rgb) < 95.0
+    )
+    mat = GL3DMaterial(
+        color=(1.0, 1.0, 1.0, 1.0),
+        albedo_texture=atlas,
+        shading_mode="2d_srgb",
+        cull_backfaces=False,
+        roughness=0.74 if dark_cloth else 0.78,
+        metallic=0.0,
+        ambient=0.24 if dark_cloth else 0.26,
+        wrap_diffuse=0.50 if dark_cloth else 0.56,
+        sss_strength=0.12,
+        specular_strength=0.07 if dark_cloth else 0.05,
+        rim_strength=0.11 if dark_cloth else 0.10,
+        rim_color=(0.55, 0.62, 0.78) if dark_cloth else (1.0, 0.98, 0.95),
+        env_strength=0.05 if dark_cloth else 0.04,
+    )
+    mat_skin = GL3DMaterial(
+        color=(1.0, 1.0, 1.0, 1.0),
+        albedo_texture=atlas,
+        shading_mode="2d_srgb",
+        cull_backfaces=False,
+        roughness=0.84,
+        metallic=0.0,
+        ambient=0.30,
+        wrap_diffuse=0.70,
+        sss_strength=0.26,
+        specular_strength=0.0,
+        rim_strength=0.025,
+        rim_color=(1.0, 0.96, 0.92),
+        env_strength=0.0,
+    )
+    skin_tri = (
+        hyb.tri_mask_skin
+        if getattr(hyb, "tri_mask_skin", None) is not None
+        else np.zeros((len(m_data.render_tris),), dtype=bool)
+    )
+    all_pass1_mask = hyb.tri_mask_base | hyb.tri_mask_larm_low | hyb.tri_mask_rarm_low
+
+    def _build_compacted_submesh(
+        tri_mask: np.ndarray,
+        mesh_mat: GL3DMaterial,
+    ) -> Tuple[Optional[GL3DMesh], np.ndarray]:
+        sub_tris = m_data.render_tris[tri_mask][:, [0, 2, 1]]
+        if len(sub_tris) == 0:
+            return None, np.zeros((0,), dtype=np.int32)
+        v_idx, inv = np.unique(sub_tris, return_inverse=True)
+        v_idx = v_idx.astype(np.int32)
+        remapped = inv.reshape(sub_tris.shape).astype(np.uint32)
+        sub_mesh = GL3DMesh(
+            ren_v[v_idx], ren_n[v_idx], m_data.render_colors[v_idx], remapped,
+            uvs=m_data.render_uvs[v_idx], material=mesh_mat,
+        )
+        return sub_mesh, v_idx
+
+    mesh_base_cloth, base_cloth_v_idx = _build_compacted_submesh(all_pass1_mask & (~skin_tri), mat)
+    mesh_base_skin, base_skin_v_idx = _build_compacted_submesh(all_pass1_mask & skin_tri, mat_skin)
+    mesh_larm_cloth, larm_cloth_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & (~skin_tri), mat)
+    mesh_larm_skin, larm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & skin_tri, mat_skin)
+    mesh_rarm_cloth, rarm_cloth_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & (~skin_tri), mat)
+    mesh_rarm_skin, rarm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & skin_tri, mat_skin)
+
+    legs_data = build_connected_legs(cfg, scale_factor=sf, subdiv_levels=2)
+    legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
+    draw_legs_3d_atlas(legs_atlas, cfg)
+    lm_data = legs_data.mesh
+    leg_v0 = lm_data.sim_verts[lm_data.render_sim_idx]
+    leg_n0 = lm_data.sim_normals[lm_data.render_sim_idx]
+    pants_rgb = tuple(int(c) for c in getattr(cfg, "pants_color", (28, 32, 44))[:3]) if cfg else (28, 32, 44)
+    dark_pants = rgb_luminance(pants_rgb) < 85.0
+    mat_legs = GL3DMaterial(
+        color=(1.0, 1.0, 1.0, 1.0),
+        albedo_texture=legs_atlas,
+        shading_mode="2d_srgb",
+        cull_backfaces=False,
+        roughness=0.72 if dark_pants else 0.78,
+        metallic=0.0,
+        ambient=0.25 if dark_pants else 0.27,
+        wrap_diffuse=0.46 if dark_pants else 0.54,
+        sss_strength=0.04,
+        specular_strength=0.08 if dark_pants else 0.05,
+        rim_strength=0.14 if dark_pants else 0.09,
+        rim_color=(0.56, 0.62, 0.76) if dark_pants else (1.0, 0.98, 0.95),
+        env_strength=0.05,
+    )
+    mesh_legs = GL3DMesh(
+        leg_v0, leg_n0, lm_data.render_colors, lm_data.render_tris[:, [0, 2, 1]],
+        uvs=lm_data.render_uvs, material=mat_legs,
+    )
+
+    state = {
+        "cfg_sig": cfg_sig,
+        "hyb": hyb,
+        "legs": legs_data,
+        "atlas": atlas,
+        "legs_atlas": legs_atlas,
+        "mesh_base_cloth": mesh_base_cloth,
+        "mesh_base_skin": mesh_base_skin,
+        "base_cloth_v_idx": base_cloth_v_idx,
+        "base_skin_v_idx": base_skin_v_idx,
+        "mesh_larm_cloth": mesh_larm_cloth,
+        "mesh_larm_skin": mesh_larm_skin,
+        "larm_cloth_v_idx": larm_cloth_v_idx,
+        "larm_skin_v_idx": larm_skin_v_idx,
+        "mesh_rarm_cloth": mesh_rarm_cloth,
+        "mesh_rarm_skin": mesh_rarm_skin,
+        "rarm_cloth_v_idx": rarm_cloth_v_idx,
+        "rarm_skin_v_idx": rarm_skin_v_idx,
+        "mesh_legs": mesh_legs,
+    }
+    rig._state_hybrid_3d = state
+    return state
+
+
+def _composite_gl_pass(
+    renderer: Any,
+    meshes: List[GL3DMesh],
+    gl_cam: GL3DCamera,
+    lights: List[GL3DLight],
+    surface: Surface,
+    tx_scr: float,
+    ty_scr: float,
+    ox: float,
+    oy: float,
+    ratio: float,
+    opacity: int,
+    blend_mode: Optional[Any] = None,
+) -> bool:
+    """Renders `meshes` to offscreen FBO and composites aligned 1:1 with `surface`."""
+    if not meshes:
+        return True
+    gl_surf = renderer.render(meshes, gl_cam, lights=lights)
+    if gl_surf is None or getattr(gl_surf, "image", None) is None:
+        return False
+    canvas = getattr(surface, "canvas", None)
+    if canvas is None:
+        return False
+
+    canvas.save()
+    canvas.translate(float(tx_scr), float(ty_scr))
+    if abs(ratio - 1.0) > 1e-4:
+        canvas.scale(float(ratio), float(ratio))
+    paint = skia.Paint(AntiAlias=True)
+    if opacity < 255:
+        paint.setAlpha(max(0, min(255, int(opacity))))
+    if blend_mode is not None:
+        paint.setBlendMode(blend_mode)
+    sampling = (
+        skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
+        if ratio < 0.45
+        else skia.SamplingOptions(skia.FilterMode.kLinear)
+    )
+    canvas.drawImage(
+        gl_surf.image,
+        float(-ox),
+        float(-oy),
+        sampling,
+        paint,
+    )
+    canvas.restore()
+    return True
+
+
+def _compute_hand_info(
+    rig: Any,
+    hyb: ConnectedTorsoArmsData,
+    s_verts: np.ndarray,
+    is_left: bool,
+    tx_scr: float,
+    ty_scr: float,
+    px_per_unit: float,
+) -> Optional[Dict[str, Any]]:
+    """Extracts solved post-XPBD screen wrist/forearm anchors for Pass-2 head crossing checks."""
+    w_idx = hyb.wrist_idx_L if is_left else hyb.wrist_idx_R
+    f_idx = hyb.forearm_idx_L if is_left else hyb.forearm_idx_R
+    if len(w_idx) == 0 or len(f_idx) == 0:
+        return None
+    w_3d = np.mean(s_verts[w_idx], axis=0)
+    f_3d = np.mean(s_verts[f_idx], axis=0)
+    return {
+        "wx_s": float(tx_scr + w_3d[0] * px_per_unit),
+        "wy_s": float(ty_scr - w_3d[1] * px_per_unit),
+        "fx_s": float(tx_scr + f_3d[0] * px_per_unit),
+        "fy_s": float(ty_scr - f_3d[1] * px_per_unit),
+    }
+
+
+def _is_arm_crossing_head(
+    rig: Any,
+    is_left: bool,
+    is_front: bool,
+    info: Optional[Dict[str, Any]],
+    head_bounds: Tuple[float, float, float, float],
+) -> bool:
+    """Checks whether a front-layered forearm crosses in front of the face/chin (Pass 2 over head)."""
+    if not is_front or info is None:
+        return False
+    if is_left and float(getattr(rig, "_thinking_weight", 0.0)) > 0.15:
+        return True
+    hx_s, hy_s, hw_s, hh_s = head_bounds
+    wx_s, wy_s = info["wx_s"], info["wy_s"]
+    fx_s, fy_s = info["fx_s"], info["fy_s"]
+    # Overhead arms raised alongside head/ear stay behind face so the sleeve never splits mid-elbow
+    if fy_s < hy_s + hh_s * 0.65:
+        return False
+    x_min, x_max = hx_s - hw_s * 0.68, hx_s + hw_s * 0.68
+    y_min, y_max = hy_s - hh_s * 0.65, hy_s + hh_s * 0.72
+    for px, py in ((wx_s, wy_s), (0.5 * (wx_s + fx_s), 0.5 * (wy_s + fy_s))):
+        if x_min <= px <= x_max and y_min <= py <= y_max:
+            return True
+    return False
+
+
+def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
+    """Renders `rig` via Hybrid 2.5D + Connected Watertight Torso/Arms pipeline.
+
+    Returns `True` on success, or `False` if ModernGL offscreen FBO is unavailable.
+    """
+    state = _ensure_hybrid_state(rig)
+    hyb: ConnectedTorsoArmsData = state["hyb"]
+    legs_data: ConnectedLegsData = state["legs"]
+    m_data = hyb.mesh
+    mesh_base_cloth: Optional[GL3DMesh] = state["mesh_base_cloth"]
+    mesh_base_skin: Optional[GL3DMesh] = state["mesh_base_skin"]
+    base_cloth_v_idx: np.ndarray = state["base_cloth_v_idx"]
+    base_skin_v_idx: np.ndarray = state["base_skin_v_idx"]
+    mesh_larm_cloth: Optional[GL3DMesh] = state["mesh_larm_cloth"]
+    mesh_larm_skin: Optional[GL3DMesh] = state["mesh_larm_skin"]
+    larm_cloth_v_idx: np.ndarray = state["larm_cloth_v_idx"]
+    larm_skin_v_idx: np.ndarray = state["larm_skin_v_idx"]
+    mesh_rarm_cloth: Optional[GL3DMesh] = state["mesh_rarm_cloth"]
+    mesh_rarm_skin: Optional[GL3DMesh] = state["mesh_rarm_skin"]
+    rarm_cloth_v_idx: np.ndarray = state["rarm_cloth_v_idx"]
+    rarm_skin_v_idx: np.ndarray = state["rarm_skin_v_idx"]
+    mesh_legs: GL3DMesh = state["mesh_legs"]
+
+    # Run Numba DQS + XPBD Soft-Tissue Physics on connected torso + arms (XPBD gated off distal hand)
+    dq_r, dq_d, bulge_factors, c_p0, c_p1, posed_quats, joint_flex_sin, thenar_opp = evaluate_pose_dq_3d_ex(
+        rig, m_data.rest_pose, tilt_wrist_bone=True,
+    )
+    dqs_verts = skin_dqs_numba(
+        m_data.sim_verts, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d,
+    )
+    rp = m_data.rest_pose
+    sc_q = posed_quats[BONE_INDEX["spine_chest"]]
+    chest_right = _quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+    chest_fwd = _quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    s_verts = xpbd_solve_numba(
+        dqs_verts,
+        m_data.sim_tris,
+        m_data.edge_pairs,
+        m_data.edge_rest_len,
+        m_data.edge_compliance,
+        m_data.tether_stiffness,
+        m_data.bulge_weights,
+        bulge_factors,
+        float(rp.arm_r * 0.25),
+        c_p0,
+        c_p1,
+        float(rp.torso_w * 0.30),
+        float(rp.torso_h * 0.14),
+        chest_right,
+        chest_fwd,
+        m_data.bone_ids,
+        5,
+    )
+    # Transform shoulder, elbow, wrist & collarbone roof anchors through DQS for exact arch & full-arm volume
+    col_x = float(rp.torso_w) * 0.19
+    col_y = float(rp.torso_h) * 0.48
+    arm_anchors = np.array([
+        rp.bone_heads[BONE_INDEX["upper_arm_L"]],
+        rp.bone_heads[BONE_INDEX["lower_arm_L"]],
+        rp.bone_heads[BONE_INDEX["upper_arm_R"]],
+        rp.bone_heads[BONE_INDEX["lower_arm_R"]],
+        [-col_x, col_y, 0.0],
+        [col_x, col_y, 0.0],
+        rp.bone_heads[BONE_INDEX["hand_L"]],
+        rp.bone_heads[BONE_INDEX["hand_R"]],
+    ], dtype=np.float32)
+    arm_bids = np.array([
+        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+        [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], 0, 0],
+        [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], 0, 0],
+        [BONE_INDEX["lower_arm_L"], 0, 0, 0],
+        [BONE_INDEX["lower_arm_R"], 0, 0, 0],
+    ], dtype=np.int32)
+    arm_bw = np.array([
+        [1.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.75, 0.25, 0.0, 0.0],
+        [0.75, 0.25, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+    ], dtype=np.float32)
+    posed_arm_pts = skin_dqs_numba(arm_anchors, arm_bids, arm_bw, dq_r, dq_d)
+    # 1. Taubin fairing first (cleans shoulder/chest DQS seams without blurring elbow anatomy)
+    s_verts = taubin_smooth_numba(
+        s_verts,
+        hyb.nbr_offsets,
+        hyb.nbr_indices,
+        hyb.smooth_weights,
+        5,
+        0.30,
+        -0.315,
+    )
+    # 2. Shoulder arch & cylindrical shaft volume guards
+    s_verts = enforce_shoulder_arch_numba(
+        s_verts,
+        hyb.sh_arch_idx,
+        hyb.sh_arch_side,
+        hyb.sh_arch_t,
+        posed_arm_pts[4],
+        posed_arm_pts[0],
+        posed_arm_pts[1],
+        posed_arm_pts[5],
+        posed_arm_pts[2],
+        posed_arm_pts[3],
+        float(rp.arm_r),
+    )
+    n_uarm_vol = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
+    s_verts = enforce_arm_volume_numba(
+        s_verts,
+        hyb.arm_vol_idx[:n_uarm_vol],
+        hyb.arm_vol_side[:n_uarm_vol],
+        hyb.arm_vol_r[:n_uarm_vol],
+        posed_arm_pts[0],
+        posed_arm_pts[1],
+        posed_arm_pts[2],
+        posed_arm_pts[3],
+        0.98, 0.04, 0.14, 0.72, 0.88,
+    )
+    if len(hyb.arm_vol_idx) > n_uarm_vol:
+        s_verts = enforce_arm_volume_numba(
+            s_verts,
+            hyb.arm_vol_idx[n_uarm_vol:],
+            hyb.arm_vol_side[n_uarm_vol:],
+            hyb.arm_vol_r[n_uarm_vol:],
+            posed_arm_pts[1],
+            posed_arm_pts[6],
+            posed_arm_pts[3],
+            posed_arm_pts[7],
+            0.96, 0.155, 0.315, 0.74, 0.88,
+        )
+    # 3. Crisp pose-space elbow & muscle anatomy (AFTER Taubin so olecranon/crease/bicep stay sharp!)
+    if len(hyb.elb_idx) > 0:
+        s_verts = sculpt_arm_anatomy_numba(
+            s_verts,
+            hyb.elb_idx,
+            hyb.elb_side,
+            hyb.elb_s_rel,
+            hyb.elb_r,
+            hyb.arm_mus_idx,
+            hyb.arm_mus_side,
+            hyb.arm_mus_part,
+            hyb.arm_mus_t,
+            hyb.arm_mus_r,
+            float(getattr(hyb, "arm_elbow_scale", 1.0)),
+            hyb.arm_muscle_scale,
+            posed_arm_pts[0],
+            posed_arm_pts[1],
+            posed_arm_pts[6],
+            posed_arm_pts[2],
+            posed_arm_pts[3],
+            posed_arm_pts[7],
+        )
+    arm_fair = getattr(hyb, "arm_fair_weights", None)
+    if arm_fair is not None and len(arm_fair) > 0:
+        s_verts = taubin_smooth_numba(
+            s_verts, hyb.nbr_offsets, hyb.nbr_indices, arm_fair, 2, 0.24, -0.252,
+        )
+    s_verts = apply_hand_psd_numba(
+        s_verts,
+        posed_quats,
+        joint_flex_sin,
+        hyb.psd_knuckle_idx,
+        hyb.psd_knuckle_parent,
+        hyb.psd_knuckle_bone,
+        hyb.psd_knuckle_dir,
+        hyb.psd_knuckle_w,
+        hyb.psd_crease_idx,
+        hyb.psd_crease_parent,
+        hyb.psd_crease_bone,
+        hyb.psd_crease_dir,
+        hyb.psd_crease_w,
+        hyb.psd_thenar_idx,
+        hyb.psd_thenar_side,
+        hyb.psd_thenar_dir,
+        hyb.psd_thenar_w,
+        thenar_opp,
+        BONE_INDEX["hand_L"],
+        BONE_INDEX["hand_R"],
+    )
+    s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
+
+    ren_v = s_verts[m_data.render_sim_idx]
+    ren_n = s_norms[m_data.render_sim_idx]
+    leg_v, leg_n = deform_connected_legs(legs_data, rig)
+
+    # Exact 2x supersampled orthographic FBO registered cleanly to Skia screen coordinates
+    torso_part = rig.body_parts.get("torso")
+    anchor_pos = torso_part.pos if torso_part is not None else (0.0, 0.0)
+    _, _, sc = rig.resolve_screen_transform(surface, camera)
+    tx_scr, ty_scr = rig.resolve_point(*anchor_pos, surface, camera)
+    px_per_unit = max(0.05, float(sc))
+    ss_ppu = px_per_unit * 2.0
+
+    # Fixed rest-pose reach envelope stabilizes FBO size & center across arm gestures (zero shimmer)
+    rest_env = getattr(hyb, "_rest_fbo_bounds", None)
+    if rest_env is None:
+        m_rest = m_data.sim_verts[m_data.render_sim_idx]
+        l_rest = legs_data.mesh.sim_verts
+        r_min = np.minimum(np.min(m_rest, axis=0), np.min(l_rest, axis=0))
+        r_max = np.maximum(np.max(m_rest, axis=0), np.max(l_rest, axis=0))
+        sh_x = max(
+            abs(float(rp.bone_heads[BONE_INDEX["upper_arm_L"]][0])),
+            abs(float(rp.bone_heads[BONE_INDEX["upper_arm_R"]][0])),
+        )
+        sh_y = float(rp.bone_heads[BONE_INDEX["upper_arm_L"]][1])
+        arm_reach = float(rp.uarm_len + rp.larm_len + max(float(rp.arm_r) * 3.0, 0.14 * rp.torso_h))
+        rest_env = (
+            min(float(r_min[0]), -(sh_x + arm_reach)),
+            max(float(r_max[0]), +(sh_x + arm_reach)),
+            float(r_min[1]) - float(rp.arm_r) * 2.0,
+            max(float(r_max[1]), sh_y + arm_reach),
+        )
+        try:
+            setattr(hyb, "_rest_fbo_bounds", rest_env)
+        except AttributeError:
+            pass
+
+    env_x0, env_x1, env_y0, env_y1 = rest_env
+    if abs(float(getattr(rig, "rotation", 0.0))) > 1e-3:
+        b_min = np.minimum(np.min(ren_v, axis=0), np.min(leg_v, axis=0))
+        b_max = np.maximum(np.max(ren_v, axis=0), np.max(leg_v, axis=0))
+        env_x0 = min(env_x0, float(b_min[0]))
+        env_x1 = max(env_x1, float(b_max[0]))
+        env_y0 = min(env_y0, float(b_min[1]))
+        env_y1 = max(env_y1, float(b_max[1]))
+
+    cx_u = 0.5 * (env_x0 + env_x1)
+    cy_u = 0.5 * (env_y0 + env_y1)
+    span_x = env_x1 - env_x0
+    span_y = env_y1 - env_y0
+    pad_u = max(18.0, float(rp.arm_r) * 2.5)
+    raw_w = int(math.ceil((span_x + pad_u * 2.0) * ss_ppu))
+    raw_h = int(math.ceil((span_y + pad_u * 2.0) * ss_ppu))
+    fbo_w = max(128, min(2048, ((raw_w + 63) // 64) * 64))
+    fbo_h = max(128, min(2048, ((raw_h + 63) // 64) * 64))
+
+    renderer = get_shared_gl3d_renderer(fbo_w, fbo_h, require=False)
+    if renderer is None or not renderer.is_active:
+        return False
+
+    scale_x = fbo_w / (span_x + pad_u * 2.0)
+    scale_y = fbo_h / (span_y + pad_u * 2.0)
+    eff_px_per_unit = min(ss_ppu, scale_x, scale_y)
+
+    ortho_h = fbo_h / max(1e-5, eff_px_per_unit)
+    z_cam = max(220.0, ortho_h * 2.5)
+    gl_cam = GL3DCamera(
+        pos=(cx_u, cy_u, z_cam),
+        look_at=(cx_u, cy_u, 0.0),
+        up=(0.0, 1.0, 0.0),
+        fov=24.0,
+        near=10.0,
+        far=z_cam * 4.0,
+        ortho_height=ortho_h,
+    )
+
+    light_ang = float(getattr(rig.config, "light_angle", -42.0))
+    l_rad = math.radians(light_ang)
+    lights = [
+        # Primary studio key
+        GL3DLight(kind="directional", direction=(math.cos(l_rad) * 0.72, -math.sin(l_rad) * 0.68, 0.78), color=(1.0, 0.98, 0.96), intensity=0.68),
+        # Soft lower-front bounce fill so downward armpit crevices never crush to black
+        GL3DLight(kind="directional", direction=(-0.45, -0.35, 0.84), color=(0.94, 0.96, 1.0), intensity=0.38),
+    ]
+    ox = fbo_w * 0.5 - cx_u * eff_px_per_unit
+    oy = fbo_h * 0.5 + cy_u * eff_px_per_unit
+    ratio = px_per_unit / max(1e-5, eff_px_per_unit)
+
+    # Hand anchors & crossing foreground logic
+    hand_L = _compute_hand_info(rig, hyb, s_verts, True, tx_scr, ty_scr, px_per_unit)
+    hand_R = _compute_hand_info(rig, hyb, s_verts, False, tx_scr, ty_scr, px_per_unit)
+
+    is_back = rig._is_back_view()
+    left_front = False if is_back else rig._is_arm_front(is_left=True)
+    right_front = False if is_back else rig._is_arm_front(is_left=False)
+
+    head_part = rig.body_parts.get("head")
+    if head_part is not None:
+        hx_s, hy_s = rig.resolve_point(*head_part.pos, surface, camera)
+    else:
+        hx_s, hy_s = tx_scr, ty_scr - m_data.rest_pose.torso_h * px_per_unit
+    head_bounds = (
+        float(hx_s),
+        float(hy_s),
+        float(getattr(rig, "_head_w", 68.0) * px_per_unit),
+        float(getattr(rig, "_head_h", 76.0) * px_per_unit),
+    )
+    cross_L = False if is_back else _is_arm_crossing_head(rig, True, left_front, hand_L, head_bounds)
+    cross_R = False if is_back else _is_arm_crossing_head(rig, False, right_front, hand_R, head_bounds)
+
+    with shared_gl_context():
+        if mesh_base_cloth is not None and len(base_cloth_v_idx) > 0:
+            mesh_base_cloth.update_geometry(verts=ren_v[base_cloth_v_idx], normals=ren_n[base_cloth_v_idx])
+        if mesh_base_skin is not None and len(base_skin_v_idx) > 0:
+            mesh_base_skin.update_geometry(verts=ren_v[base_skin_v_idx], normals=ren_n[base_skin_v_idx])
+        if cross_L:
+            if mesh_larm_cloth is not None and len(larm_cloth_v_idx) > 0:
+                mesh_larm_cloth.update_geometry(verts=ren_v[larm_cloth_v_idx], normals=ren_n[larm_cloth_v_idx])
+            if mesh_larm_skin is not None and len(larm_skin_v_idx) > 0:
+                mesh_larm_skin.update_geometry(verts=ren_v[larm_skin_v_idx], normals=ren_n[larm_skin_v_idx])
+        if cross_R:
+            if mesh_rarm_cloth is not None and len(rarm_cloth_v_idx) > 0:
+                mesh_rarm_cloth.update_geometry(verts=ren_v[rarm_cloth_v_idx], normals=ren_n[rarm_cloth_v_idx])
+            if mesh_rarm_skin is not None and len(rarm_skin_v_idx) > 0:
+                mesh_rarm_skin.update_geometry(verts=ren_v[rarm_skin_v_idx], normals=ren_n[rarm_skin_v_idx])
+        mesh_legs.update_geometry(verts=leg_v, normals=leg_n)
+
+    canvas = getattr(surface, "canvas", None)
+    use_cache = getattr(rig, "enable_stamp_cache", True) and (canvas is not None)
+    cfg_key = rig._config_cache_key() if use_cache else None
+    eff_head_rot = float(head_part.rotation) if head_part is not None else (
+        rig.rotation + float(rig.joint_angles.get("head", 0.0)) + float(getattr(rig, "_talk_pitch_offset", 0.0))
+    )
+
+    # ── Ordered Hybrid Skia + Ortho GL Layer Composition ──
+    rig._draw_hair_back_pass(surface, camera, use_cache, cfg_key, eff_head_rot, is_back)
+
+    uv_box_proj = UV_HYB_TORSO_B if is_back else UV_HYB_TORSO_F
+    mesh_proj_3d = (ren_v, m_data.render_uvs, m_data.render_tris[hyb.tri_mask_base], uv_box_proj, _ATLAS_SIZE, tx_scr, ty_scr, px_per_unit)
+    t_part3d = rig.body_parts.get("torso")
+    t_rot3d = float(t_part3d.rotation) if t_part3d is not None else float(getattr(rig, "rotation", 0.0))
+    b_yaw3d = rig._effective_body_yaw() if hasattr(rig, "_effective_body_yaw") else 0.0
+
+    for hp_key in ("neck", "head"):
+        if hp_key in rig.body_parts:
+            rig.body_parts[hp_key].is_back_view = is_back
+    bridge_neck = should_bridge_collar_neck(rig.config, is_back, surface, is_3d=True)
+    if "neck" in rig.body_parts and not bridge_neck:
+        rig.body_parts["neck"].draw(surface, camera)
+
+    # GL Pass 1: Connected Torso + Arms + Hands (cloth + warm skin) + 3D Legs + 3D Shoes in shared depth buffer
+    pass1_meshes: List[GL3DMesh] = [
+        m for m in (mesh_base_cloth, mesh_base_skin, mesh_legs) if m is not None
+    ]
+    if not _composite_gl_pass(renderer, pass1_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity):
+        return False
+
+    pass2_meshes: List[GL3DMesh] = []
+    if cross_L:
+        if mesh_larm_cloth is not None:
+            pass2_meshes.append(mesh_larm_cloth)
+        if mesh_larm_skin is not None:
+            pass2_meshes.append(mesh_larm_skin)
+    if cross_R:
+        if mesh_rarm_cloth is not None:
+            pass2_meshes.append(mesh_rarm_cloth)
+        if mesh_rarm_skin is not None:
+            pass2_meshes.append(mesh_rarm_skin)
+
+    bridge_dress = should_bridge_dress_neck(rig.config, is_back, surface)
+    bridge_vneck = should_bridge_open_vneck(rig.config, is_back, surface)
+    has_bowtie_3d = (not is_back) and bool(getattr(rig.config, "bowtie", False))
+    if ((bridge_neck or bridge_dress or bridge_vneck) and "neck" in rig.body_parts) or has_bowtie_3d:
+        masked_bridge = bool(pass2_meshes and canvas is not None)
+        if masked_bridge:
+            tw_p = float(hyb.torso_w_2d * px_per_unit)
+            th_p = float(hyb.torso_h_2d * px_per_unit)
+            hh_c = head_bounds[3]
+            layer_rect = skia.Rect(
+                float(tx_scr - tw_p * 0.75),
+                float(min(hy_s - hh_c * 0.65, ty_scr - th_p * 1.25)),
+                float(tx_scr + tw_p * 0.75),
+                float(ty_scr + th_p * 0.15),
+            )
+            canvas.saveLayer(layer_rect, None)
+        try:
+            if bridge_neck and "neck" in rig.body_parts:
+                draw_collar_neck_bridge(
+                    surface, camera, rig.body_parts["neck"], rig.config,
+                    (tx_scr, ty_scr), float(hyb.torso_w_2d), float(hyb.torso_h_2d), px_per_unit,
+                    torso_rot=t_rot3d, body_yaw=b_yaw3d, is_3d=True, opacity=rig.opacity,
+                    mesh_proj_3d=mesh_proj_3d, is_back=is_back,
+                )
+            elif bridge_dress and "neck" in rig.body_parts:
+                draw_dress_neck_bridge(
+                    surface, camera, rig.body_parts["neck"], rig.config,
+                    (tx_scr, ty_scr), float(hyb.torso_w_2d), float(hyb.torso_h_2d), px_per_unit,
+                    torso_rot=t_rot3d, body_yaw=b_yaw3d, is_3d=True,
+                    mesh_proj_3d=mesh_proj_3d,
+                )
+            elif bridge_vneck and "neck" in rig.body_parts:
+                draw_open_vneck_bridge(
+                    surface, camera, rig.body_parts["neck"], rig.config,
+                    float(hyb.torso_w_2d), float(hyb.torso_h_2d), mesh_proj_3d, opacity=rig.opacity,
+                )
+            if has_bowtie_3d:
+                draw_bowtie_overlay_3d(
+                    surface, rig.config, float(hyb.torso_w_2d), float(hyb.torso_h_2d),
+                    mesh_proj_3d, opacity=rig.opacity,
+                )
+            if masked_bridge:
+                # Punch out crossing foreground arms so the neck collar rim never draws in front of a raised arm
+                _composite_gl_pass(
+                    renderer, pass2_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, 255,
+                    blend_mode=skia.BlendMode.kDstOut,
+                )
+        finally:
+            if masked_bridge:
+                canvas.restore()
+
+    # Pure 2.5D Skia Head, Facial Features, Hair & Accessories
+    if head_part is not None:
+        head_part.draw(surface, camera)
+    if not is_back:
+        for feat in rig.facial_features.values():
+            feat.draw(surface, camera)
+        if hasattr(rig, "_draw_custom_face_layers"):
+            rig._draw_custom_face_layers(surface, camera, is_back)
+    if head_part is not None:
+        rig._draw_hair_acc_pass(surface, camera, use_cache, cfg_key, eff_head_rot, is_back)
+
+    # GL Pass 2 (clipped cleanly above chin/neck so crossing forearms + 3D hands sit in front of jaw)
+    if pass2_meshes:
+        clipped_head = canvas is not None
+        if clipped_head:
+            canvas.save()
+            hx_c, hy_c, hw_c, hh_c = head_bounds
+            canvas.translate(float(hx_c), float(hy_c))
+            if abs(eff_head_rot) > 0.01:
+                canvas.rotate(float(eff_head_rot))
+            top_clip = -max(hh_c * 2.2, hy_c + hh_c * 1.5)
+            bot_clip = hh_c * (0.74 if getattr(getattr(rig, "config", None), "hair_style", None) == HairStyle.LONG else 0.62)
+            canvas.clipRect(skia.Rect(-hw_c * 1.15, float(top_clip), hw_c * 1.15, float(bot_clip)))
+            if abs(eff_head_rot) > 0.01:
+                canvas.rotate(float(-eff_head_rot))
+            canvas.translate(float(-hx_c), float(-hy_c))
+        try:
+            ok2 = _composite_gl_pass(renderer, pass2_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity)
+        finally:
+            if clipped_head:
+                canvas.restore()
+        if not ok2:
+            return False
+
+    return True
+
+
+__all__ = ["draw_character_3d"]

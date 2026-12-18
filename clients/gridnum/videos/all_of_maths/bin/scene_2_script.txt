@@ -1,0 +1,74 @@
+
+----------------------Animation 1-----------------------------
+
+Narration: Humans originally needed to count physical, distinct objects, such as days, livestock, or units of grain. To do this, they invented the simplest mathematical tool: the number. A number is simply a symbol that represents a quantity.
+
+Visuals: The scene opens in a dimly lit classroom with a wooden blackboard. A software engineer character slides into view from the right. Three Polaroid-style images (Days, Livestock, Grain) appear sequentially on the board. As the concept of abstract numbers is introduced, the images fade out and a grid of numbers (1 through 9) pops into existence on the blackboard.
+
+----------------------Animation 2-----------------------------
+
+Narration: The counting numbers came first, but the system had to expand to describe the real world accurately. Zero was invented to represent the exact absence of quantity. Negative numbers were created to represent a deficit, such as owing resources.
+
+Visuals: The software engineer enters a "thinking" pose with a speech bubble asking "Is that enough?". The camera then executes a rapid zoom directly into the blackboard, transitioning the scene from the classroom into a pure, deep-blue mathematical grid space. As the grid stabilizes, a 0 appears, followed by negative numbers (-1 through -9), expanding the grid of numbers.
+
+----------------------Animation 3-----------------------------
+
+Narration: To manipulate these quantities, we developed arithmetic operations. Addition and subtraction are mechanical tools for combining or separating amounts. Multiplication was invented purely as a mechanism for fast addition.
+
+Visuals: The glowing golden heading "Arithmetic" appears at the top. Below it, mathematical equations sequentially pop in: first addition (3 + 4 = 7), then subtraction (8 - 5 = 3), and finally multiplication showing how it expands into addition (6 x 3 = 18 => 6 + 6 + 6 = 18).
+
+----------------------Animation 4-----------------------------
+
+Narration: The execution of these operations is governed by a strict hierarchy. To maintain mathematical accuracy, division and multiplication are resolved before addition and subtraction. Violating this predefined order makes the final output completely invalid.
+
+Visuals: The mathematical expression "3 + 4 × 2" appears. A red bounding box anchors over the incorrect "3 + 4" segment, while a green bounding box anchors over the correct "4 × 2" segment. The red box fades out, isolating the correct segment, which evaluates to 8. The expression updates to "3 + 8" (with the green box), which finally resolves to "11".
+
+----------------------Animation 5-----------------------------
+
+Narration: From this basic arithmetic, we extract a specialized branch: Number Theory. Instead of measuring physical lengths or weights, Number Theory studies the properties of the pure numbers themselves.
+
+Visuals: The glowing golden heading "Number Theory" appears at the top. On the left, images of a measuring tape and a weighing machine appear, but are immediately crossed out with red X's to show we aren't measuring physical objects. On the right, a glowing green checklist dynamically pops in, listing topics like "Integers", "Divisibility", "Prime Numbers", and "Modular Arithmetic".
+
+----------------------Animation 6-----------------------------
+
+Narration: The core focus of this branch is the prime number—an integer that can only be divided by one and itself. Prime numbers act as the indestructible atomic building blocks of all other numbers.
+
+Visuals: The screen clears, and the definition of prime numbers appears cleanly formatted in text: "Prime Numbers: An integer greater than 1 that can only be divided by 1 and itself." Below the definition, a glowing green list of examples pops in: "2, 3, 5, 7, 11, 13...".
+
+----------------------Animation 7-----------------------------
+
+Narration: Because it is mathematically easy to multiply two massive prime numbers together, but exceptionally difficult to break the resulting composite number back into its original primes, this property forms the foundation of modern cryptography, securing all global digital communication and passwords.
+
+Visuals: Two columns of equations appear side-by-side. The left column shows "p x q -> N" labeled "Easy to compute" with an example (13 x 17 -> 221). The right column shows the reverse "N -> p x q" labeled "Hard to reverse" with its example (221 -> 13 x 17). A professional dialogue HUD anchors the scene at the bottom with the text: "This property forms the foundation of modern cryptography."
+
+
+================== HINDI Narration ===========================
+
+
+----------------------Animation 1-----------------------------
+
+Humans को originally physical और distinct objects count करने की ज़रूरत थी, जैसे days, livestock, या grain units। इसके लिए, उन्होंने simplest mathematical tool invent किया: number। Number सिर्फ एक symbol है जो quantity represent करता है।
+
+----------------------Animation 2-----------------------------
+
+Counting numbers सबसे पहले आए, लेकिन real world को accurately describe करने के लिए system को expand होना पड़ा। Zero को exact absence of quantity represent करने के लिए invent किया गया। Negative numbers deficit represent करने के लिए create हुए, जैसे resources owe करना।
+
+----------------------Animation 3-----------------------------
+
+इन quantities को manipulate करने के लिए, हमने arithmetic operations develop किए। Addition और subtraction amounts को combine या separate करने का mechanical tools हैं। Multiplication purely fast addition के mechanism की तरह invent हुआ था।
+
+----------------------Animation 4-----------------------------
+
+इन operations का execution एक strict hierarchy से governed होता है। Mathematical accuracy maintain करने के लिए, division और multiplication को addition और subtraction से पहले resolve किया जाता है। इस predefined order को violate करने से final output completely invalid हो जाता है।
+
+----------------------Animation 5-----------------------------
+
+इसी basic arithmetic से, हम एक specialized branch extract करते हैं: Number Theory। Physical lengths या weights measure करने के बजाय, Number Theory pure numbers की properties को study करती है।
+
+----------------------Animation 6-----------------------------
+
+इस branch का core focus prime numbers हैं—एक ऐसा integer जो सिर्फ 1 और खुद से divide हो सकता है। Prime numbers बाकी सभी numbers के indestructible atomic building blocks की तरह act करते हैं।
+
+----------------------Animation 7-----------------------------
+
+चूँकि दो massive prime numbers को multiply करना mathematically easy है, लेकिन resulting composite number को वापस उसके original primes में break करना exceptionally difficult है। ये property modern cryptography का foundation बनती है, जो global digital communication और passwords को secure बनाती है।

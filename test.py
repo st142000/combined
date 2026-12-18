@@ -1,0 +1,294 @@
+"""
+Render comprehensive 3D character hand-pose and turnaround inspection sheets (PNG & PDF).
+
+Usage examples:
+    python test.py
+    python test.py --character athlete --format both
+    python test.py --character punk --format both
+    python test.py --character gridnum --outfit suit --format both
+    python test.py --character casual --format png
+    python test.py --character woman_leader --format pdf --out-dir hand_checks
+"""
+
+import argparse
+import os
+import sys
+from dataclasses import replace
+from typing import Callable, List, Optional, Sequence, Tuple
+
+import skia
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from clients.gridnum._brand.characters import host as gridnum_host
+from engine import Surface
+from engine.characters import CharacterConfig, CharacterPresets, HandPose, PuppetCharacter
+
+
+# (label, setup_fn, scale, x_frac, y_frac)
+PanelSpec = Tuple[str, Callable[[PuppetCharacter], None], float, float, float]
+
+
+def resolve_character(name: str, outfit: str = "suit") -> Tuple[str, CharacterConfig]:
+    """Resolves a client character or built-in preset name to `(slug, CharacterConfig)`."""
+    key = (name or "gridnum").strip().lower().replace("-", "_").replace(" ", "_")
+    if key in ("gridnum", "gridnum_host", "gridnum_suit", "host"):
+        eff_outfit = "suit" if key == "gridnum_suit" else outfit
+        cfg = gridnum_host(outfit=eff_outfit)
+        return f"gridnum_{eff_outfit}", replace(cfg, enable_3d_body=True, enable_25d=True)
+    if key in ("gridnum_casual", "engineer"):
+        cfg = gridnum_host(outfit="casual")
+        return "gridnum_casual", replace(cfg, enable_3d_body=True, enable_25d=True)
+    if key in ("vest", "tank", "tank_top"):
+        cfg = CharacterPresets.get("athlete")
+        return "athlete", replace(cfg, enable_3d_body=True, enable_25d=True)
+    cfg = CharacterPresets.get(key)
+    return key, replace(cfg, enable_3d_body=True, enable_25d=True)
+
+
+def _apply_pose_mode(mode: str, yaw: float = 0.0) -> Callable[[PuppetCharacter], None]:
+    """Returns a callback that configures a `PuppetCharacter` into the requested pose and yaw."""
+    def _setup(ch: PuppetCharacter) -> None:
+        if mode == "idle":
+            ch.animate_idle(0.0)
+        elif mode == "explaining":
+            ch.pose_explaining()
+        elif mode == "point_R":
+            ch.pose_pointing("right")
+        elif mode == "point_L":
+            ch.pose_pointing("left")
+        elif mode == "hips":
+            ch.pose_hands_on_hips()
+        elif mode == "thinking":
+            ch.pose_thinking()
+        elif mode == "waving":
+            ch.pose_waving("right")
+        elif mode == "crossed":
+            ch.pose_crossed_arms()
+        elif mode == "fist_hang":
+            ch.animate_idle(0.0)
+            ch.hand_pose_L = HandPose.FIST
+            ch.hand_pose_R = HandPose.FIST
+        ch.update_pose()
+        if yaw != 0.0:
+            ch.body_yaw = yaw
+    return _setup
+
+
+def _make_char(cfg: CharacterConfig, scale: float, x: float, y: float) -> PuppetCharacter:
+    """Instantiates a 3D-enabled `PuppetCharacter` at screen `(x, y)`."""
+    ch = PuppetCharacter(scale_factor=scale, config=cfg, use_gl=True)
+    ch.x = x
+    ch.y = y
+    return ch
+
+
+def _draw_text(
+    canvas: skia.Canvas,
+    text: str,
+    x: float,
+    y: float,
+    size: float = 20.0,
+    color: Tuple[int, int, int] = (28, 38, 58),
+    bold: bool = True,
+) -> None:
+    """Draws crisp anti-aliased text on a Skia canvas."""
+    style = skia.FontStyle.Bold() if bold else skia.FontStyle.Normal()
+    font = skia.Font(skia.Typeface("Arial", style), size)
+    paint = skia.Paint(Color=skia.Color(*color), AntiAlias=True)
+    canvas.drawString(text, x, y, font, paint)
+
+
+def _render_sheet(
+    title: str,
+    subtitle: str,
+    cfg: CharacterConfig,
+    panels: Sequence[PanelSpec],
+    start_idx: int = 1,
+) -> Surface:
+    """Renders a 4x2 grid sheet at native 1920x1080 logical space so 3D GL coordinates stay 1:1."""
+    sheet_w, sheet_h = 1920, 1080
+    header_h = 74
+    cols, rows = 4, 2
+    surf = Surface(sheet_w, sheet_h, transparent=False)
+    canvas = surf.canvas
+    canvas.clear(skia.Color(235, 240, 247))
+
+    hdr_paint = skia.Paint(Color=skia.Color(24, 34, 54), AntiAlias=True)
+    canvas.drawRect(skia.Rect.MakeXYWH(0, 0, sheet_w, header_h), hdr_paint)
+    _draw_text(canvas, title, 28, 34, size=24, color=(244, 248, 255), bold=True)
+    _draw_text(canvas, subtitle, 28, 60, size=15, color=(175, 195, 224), bold=False)
+
+    pad = 14.0
+    cw = (sheet_w - pad * (cols + 1)) / cols
+    ch_h = (sheet_h - header_h - pad * (rows + 1)) / rows
+
+    card_bg = skia.Paint(Color=skia.Color(246, 249, 253), AntiAlias=True)
+    card_border = skia.Paint(
+        Color=skia.Color(200, 210, 226),
+        Style=skia.Paint.kStroke_Style,
+        StrokeWidth=2.0,
+        AntiAlias=True,
+    )
+    pill_bg = skia.Paint(Color=skia.Color(226, 234, 245), AntiAlias=True)
+
+    for idx, (label, setup_fn, scale, x_frac, y_frac) in enumerate(panels):
+        c, r = idx % cols, idx // cols
+        px0 = pad + c * (cw + pad)
+        py0 = header_h + pad + r * (ch_h + pad)
+        rect = skia.Rect.MakeXYWH(px0, py0, cw, ch_h)
+        rrect = skia.RRect.MakeRectXY(rect, 12.0, 12.0)
+
+        canvas.drawRRect(rrect, card_bg)
+        canvas.save()
+        canvas.clipRRect(rrect, doAntiAlias=True)
+
+        cx = px0 + cw * 0.5 + x_frac * scale
+        cy = py0 + 38.0 + (ch_h - 38.0) * 0.5 + y_frac * scale
+        ch = _make_char(cfg, scale=scale, x=cx, y=cy)
+        setup_fn(ch)
+        ch.draw(surf)
+
+        canvas.drawRect(skia.Rect.MakeXYWH(px0, py0, cw, 38.0), pill_bg)
+        _draw_text(canvas, f"{start_idx + idx:02d}. {label}", px0 + 14.0, py0 + 25.0, size=16, color=(28, 38, 58), bold=True)
+        canvas.restore()
+        canvas.drawRRect(rrect, card_border)
+
+    return surf
+
+
+def _build_page1_panels() -> List[PanelSpec]:
+    """Page 1: 8 core full-body poses & yaw turnarounds."""
+    return [
+        ("Idle — Front", _apply_pose_mode("idle", 0.0), 265.0, 0.0, 0.05),
+        ("Idle — 3/4 (yaw=0.55)", _apply_pose_mode("idle", 0.55), 265.0, 0.0, 0.05),
+        ("Idle — Side (yaw=1.20)", _apply_pose_mode("idle", 1.20), 265.0, 0.0, 0.05),
+        ("Explaining (OPEN)", _apply_pose_mode("explaining", 0.0), 265.0, 0.0, 0.05),
+        ("Pointing Right (POINT)", _apply_pose_mode("point_R", 0.0), 235.0, -0.25, 0.05),
+        ("Pointing Left (POINT)", _apply_pose_mode("point_L", 0.0), 235.0, +0.25, 0.05),
+        ("Hands on Hips (FIST)", _apply_pose_mode("hips", 0.0), 265.0, 0.0, 0.05),
+        ("Thinking (THINKING)", _apply_pose_mode("thinking", 0.0), 265.0, 0.0, 0.05),
+    ]
+
+
+def _build_page2_panels() -> List[PanelSpec]:
+    """Page 2: Action poses + zoomed idle & open hands."""
+    z = 620.0
+    return [
+        ("Waving Right (OPEN)", _apply_pose_mode("waving", 0.0), 255.0, -0.07, 0.12),
+        ("Crossed Arms (RELAXED)", _apply_pose_mode("crossed", 0.0), 265.0, 0.0, 0.05),
+        ("Hanging Fist — Front", _apply_pose_mode("fist_hang", 0.0), 265.0, 0.0, 0.05),
+        ("Hanging Fist — 3/4", _apply_pose_mode("fist_hang", 0.55), 265.0, 0.0, 0.05),
+        ("Idle Sideways — Front (Zoom)", _apply_pose_mode("idle", 0.0), z, 0.0, -0.28),
+        ("Idle Sideways — 3/4 (Zoom)", _apply_pose_mode("idle", 0.55), z, 0.0, -0.28),
+        ("Idle Sideways — Side (Zoom)", _apply_pose_mode("idle", 1.20), z, 0.0, -0.28),
+        ("Explaining Hands (Zoom)", _apply_pose_mode("explaining", 0.0), 550.0, 0.0, -0.28),
+    ]
+
+
+def _build_page3_panels() -> List[PanelSpec]:
+    """Page 3: Zoomed gesture hands, thumbs & closed fists."""
+    z = 620.0
+    return [
+        ("Pointing Right Hand (Zoom)", _apply_pose_mode("point_R", 0.0), z, -0.74, +0.19),
+        ("Pointing Left Hand (Zoom)", _apply_pose_mode("point_L", 0.0), z, +0.74, +0.19),
+        ("Waving Hand (Zoom)", _apply_pose_mode("waving", 0.0), 535.0, -0.28, +0.57),
+        ("Thinking Chin Fist (Zoom)", _apply_pose_mode("thinking", 0.0), z, +0.02, +0.24),
+        ("Hips Closed Fists (Zoom)", _apply_pose_mode("hips", 0.0), z, 0.0, -0.18),
+        ("Hanging Fist Front (Zoom)", _apply_pose_mode("fist_hang", 0.0), z, 0.0, -0.27),
+        ("Hanging Fist 3/4 (Zoom)", _apply_pose_mode("fist_hang", 0.55), z, 0.0, -0.27),
+        ("Crossed Arms Hands (Zoom)", _apply_pose_mode("crossed", 0.0), 590.0, 0.0, -0.02),
+    ]
+
+
+def export_pdf(pages: Sequence[Surface], out_pdf_path: str) -> None:
+    """Writes rendered `Surface` pages into a multi-page landscape Skia PDF document."""
+    stream = skia.FILEWStream(out_pdf_path)
+    doc = skia.PDF.MakeDocument(stream)
+    for surf in pages:
+        w, h = float(surf.width), float(surf.height)
+        pdf_canvas = doc.beginPage(w, h)
+        img = surf.skia_surface.makeImageSnapshot()
+        pdf_canvas.drawImageRect(
+            img,
+            skia.Rect.MakeWH(w, h),
+            skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear),
+        )
+        doc.endPage()
+    doc.close()
+
+
+def generate_hand_pose_report(
+    character: str = "gridnum",
+    outfit: str = "suit",
+    fmt: str = "both",
+    out_dir: str = "hand_checks",
+) -> List[str]:
+    """Generates PNG and/or PDF hand-pose inspection sheets for the given character."""
+    slug, cfg = resolve_character(character, outfit=outfit)
+    out_abs = os.path.abspath(os.path.join(ROOT, out_dir) if not os.path.isabs(out_dir) else out_dir)
+    os.makedirs(out_abs, exist_ok=True)
+
+    p1 = _render_sheet(
+        title=f"3D Hand & Pose Sheet — {slug} (Page 1/3: Idle & Core Poses)",
+        subtitle=f"shirt_style={cfg.shirt_style.value} | 1920x1080 | full-body turnarounds & key poses",
+        cfg=cfg,
+        panels=_build_page1_panels(),
+        start_idx=1,
+    )
+    p2 = _render_sheet(
+        title=f"3D Hand & Pose Sheet — {slug} (Page 2/3: Action Poses & Idle Hand Zooms)",
+        subtitle=f"shirt_style={cfg.shirt_style.value} | 1920x1080 | waving, crossed, fist hang & sideways idle close-ups",
+        cfg=cfg,
+        panels=_build_page2_panels(),
+        start_idx=9,
+    )
+    p3 = _render_sheet(
+        title=f"3D Hand & Pose Sheet — {slug} (Page 3/3: Gesture, Thumb & Fist Close-Ups)",
+        subtitle=f"shirt_style={cfg.shirt_style.value} | 1920x1080 | zoomed pointing, waving, thinking, hips & fists",
+        cfg=cfg,
+        panels=_build_page3_panels(),
+        start_idx=17,
+    )
+
+    written: List[str] = []
+    if fmt in ("png", "both"):
+        for idx, surf in enumerate((p1, p2, p3), start=1):
+            png_path = os.path.join(out_abs, f"{slug}_hand_poses_p{idx}.png")
+            surf.skia_surface.makeImageSnapshot().save(png_path, skia.kPNG)
+            written.append(png_path)
+
+    if fmt in ("pdf", "both"):
+        pdf_path = os.path.join(out_abs, f"{slug}_hand_poses.pdf")
+        export_pdf([p1, p2, p3], pdf_path)
+        written.append(pdf_path)
+
+    return written
+
+
+def main(argv: Optional[Sequence[str]] = None) -> None:
+    parser = argparse.ArgumentParser(description="Render 3D hand-pose & turnaround inspection PNG/PDF sheets.")
+    parser.add_argument(
+        "--character",
+        default="gridnum",
+        help=f"Character key ('gridnum', 'gridnum_casual', 'athlete'/'vest', 'punk', or preset: {', '.join(CharacterPresets.list_names())})",
+    )
+    parser.add_argument("--outfit", default="suit", choices=("suit", "casual"), help="Wardrobe when character is 'gridnum'.")
+    parser.add_argument("--format", default="both", choices=("both", "png", "pdf"), help="Output file format.")
+    parser.add_argument("--out-dir", default="hand_checks", help="Output directory relative to repo root.")
+    args = parser.parse_args(argv)
+
+    paths = generate_hand_pose_report(
+        character=args.character,
+        outfit=args.outfit,
+        fmt=args.format,
+        out_dir=args.out_dir,
+    )
+    for p in paths:
+        print("Saved:", p)
+
+
+if __name__ == "__main__":
+    main()

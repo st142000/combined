@@ -1,0 +1,21 @@
+{
+  "voice_name": "en-us-varo",
+  "language_code": "hi-IN",
+  "style_prompts": {
+    "short": "Natural Indian Hinglish studio-mic vertical Short host for an advanced math and physics channel: conversational Hindi seamlessly blended with crisp Indian English technical terms, confident, curious, energetic yet grounded, punchy hook, tight natural transitions, and clear articulation.",
+    "explainer": "Natural Indian Hinglish studio-mic documentary narrator for mathematics and physics: warm, authoritative conversational Hindi seamlessly mixed with crisp Indian English technical terms, unhurried educational cadence around 135 WPM with clear pauses after key concepts so viewers can absorb each idea."
+  },
+  "mood_prompts": {
+    "hook": "Intrigued opening hook: engaging, crisp, conversational curiosity that pulls the listener in right away.",
+    "story": "Warm narrative storytelling: unhurried, friendly Hinglish flow, painting the real-world intuition smoothly.",
+    "concept": "Measured math explainer: calm, unhurried 130-145 WPM delivery, crystal-clear articulation on every English math term, leaving subtle room after definitions.",
+    "emphasis": "Key rule or contrast: slow down noticeably, emphasize the critical rule or warning with quiet authority, and let the consequence land cleanly.",
+    "payoff": "Excited Aha connection: warm rising wonder connecting the math concept to real-world technology or the bigger picture.",
+    "outro": "Resonant closing thesis: slow down noticeably to ~120-132 WPM, warm deep Hinglish gravitas, deliberate weight on the takeaway, and clean finality on the closing line."
+  },
+  "pronunciation_glossary": {},
+  "target_wpm": {
+    "short": [155, 190],
+    "explainer": [128, 152]
+  }
+}

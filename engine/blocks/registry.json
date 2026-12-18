@@ -1,0 +1,221 @@
+{
+  "version": "1.0",
+  "blocks": [
+    {
+      "name": "KineticHookTakeover",
+      "category": "narrative",
+      "module": "engine.blocks.narrative.kinetic_hook",
+      "description": "Full-canvas kinetic hook: headline words cascade in one-by-one with glowing accent underline.",
+      "text_slots": ["headline", "subline"],
+      "extras": ["word_delay_frames", "glow_color_key"],
+      "typical_duration_s": 3.0
+    },
+    {
+      "name": "SplitPresenterCard",
+      "category": "narrative",
+      "module": "engine.blocks.narrative.split_presenter",
+      "description": "50/50 split layout: left accent panel + right headline/body card.",
+      "text_slots": ["left_value", "left_label", "headline", "body", "tag"],
+      "extras": ["accent_key", "slide_frames"],
+      "typical_duration_s": 4.0
+    },
+    {
+      "name": "StatCounterReveal",
+      "category": "narrative",
+      "module": "engine.blocks.narrative.stat_counter",
+      "description": "Animated counter from 0 → target with eased acceleration and glow.",
+      "text_slots": ["stat", "label", "prefix", "suffix"],
+      "extras": ["count_from", "count_to", "count_frames", "separator", "accent_key"],
+      "typical_duration_s": 3.5
+    },
+    {
+      "name": "QuoteCallout",
+      "category": "narrative",
+      "module": "engine.blocks.narrative.quote_callout",
+      "description": "Animated pull-quote card with large quotation mark, speaker attribution, left accent bar.",
+      "text_slots": ["quote", "speaker", "source"],
+      "extras": ["accent_key", "bar_width"],
+      "typical_duration_s": 4.0
+    },
+    {
+      "name": "ThreeStepCascade",
+      "category": "narrative",
+      "module": "engine.blocks.narrative.three_step_cascade",
+      "description": "Three horizontal step cards cascade in with stagger: number badge + heading + body.",
+      "text_slots": ["title", "step1_head", "step1_body", "step2_head", "step2_body", "step3_head", "step3_body"],
+      "extras": ["stagger_frames", "card_appear_dur"],
+      "typical_duration_s": 4.5
+    },
+    {
+      "name": "ListBulletCascade",
+      "category": "narrative",
+      "module": "engine.blocks.narrative.list_bullet",
+      "description": "Up to 6 bullet items stagger in with accent dot animation.",
+      "text_slots": ["title", "item1", "item2", "item3", "item4", "item5", "item6"],
+      "extras": ["stagger_frames", "bullet_char", "accent_key", "numbered"],
+      "typical_duration_s": 5.0
+    },
+    {
+      "name": "TimelineProgressBar",
+      "category": "narrative",
+      "module": "engine.blocks.narrative.timeline_bar",
+      "description": "Horizontal animated timeline bar with milestone dots and labels.",
+      "text_slots": ["title", "m1_label", "m2_label", "m3_label", "m4_label", "m5_label"],
+      "extras": ["milestone_count", "fill_frames", "accent_key", "active_milestone"],
+      "typical_duration_s": 4.0
+    },
+    {
+      "name": "SectionMarker",
+      "category": "narrative",
+      "module": "engine.blocks.narrative.section_marker",
+      "description": "Chapter divider with large title, pill label, and accent sweep.",
+      "text_slots": ["chapter", "title", "cta"],
+      "extras": ["accent_key", "sweep_dur"],
+      "typical_duration_s": 3.0
+    },
+    {
+      "name": "CodeDiffWalkthrough",
+      "category": "technical",
+      "module": "engine.blocks.technical.code_diff",
+      "description": "Animated code block with line-by-line highlight sweep and diff +/- annotations.",
+      "text_slots": ["title", "code", "lang"],
+      "extras": ["highlight_line", "frames_per_line", "diff_mode", "accent_key"],
+      "typical_duration_s": 6.0
+    },
+    {
+      "name": "TerminalTypingScene",
+      "category": "technical",
+      "module": "engine.blocks.technical.terminal_typing",
+      "description": "Animated terminal with character-by-character typing and blinking cursor.",
+      "text_slots": ["title", "session"],
+      "extras": ["chars_per_frame", "prompt_color", "cursor_blink_hz"],
+      "typical_duration_s": 5.0
+    },
+    {
+      "name": "SystemArchDiagram",
+      "category": "technical",
+      "module": "engine.blocks.technical.system_arch",
+      "description": "Animated node-and-edge architecture diagram with arrow draw-on effect.",
+      "text_slots": ["title", "node1_label", "node2_label", "node3_label", "node4_label", "edge1", "edge2", "edge3"],
+      "extras": ["node_count", "layout", "stagger_frames", "arrow_frames", "accent_key"],
+      "typical_duration_s": 5.0
+    },
+    {
+      "name": "FormulaDerivationStage",
+      "category": "technical",
+      "module": "engine.blocks.technical.formula_stage",
+      "description": "Multi-step LaTeX formula derivation using the engine Formula (Typst) primitive.",
+      "text_slots": ["title", "step1", "step2", "step3", "step1_label", "step2_label", "step3_label"],
+      "extras": ["step_count", "frames_per_step", "font_size", "accent_key"],
+      "typical_duration_s": 6.0
+    },
+    {
+      "name": "AnimatedBarRace",
+      "category": "technical",
+      "module": "engine.blocks.technical.bar_race",
+      "description": "Horizontal bar chart animating from 0 to target values with stagger and glow.",
+      "text_slots": ["title", "label1", "label2", "label3", "label4", "label5"],
+      "extras": ["values", "max_value", "bar_count", "grow_frames", "highlight_idx", "accent_key"],
+      "typical_duration_s": 4.0
+    },
+    {
+      "name": "AnimatedPieReveal",
+      "category": "technical",
+      "module": "engine.blocks.technical.pie_reveal",
+      "description": "Donut/pie chart with animated arc sweeps and labelled segments.",
+      "text_slots": ["title", "label1", "label2", "label3", "label4"],
+      "extras": ["values", "seg_count", "donut", "sweep_frames", "center_text", "accent_key"],
+      "typical_duration_s": 4.0
+    },
+    {
+      "name": "DataTableReveal",
+      "category": "technical",
+      "module": "engine.blocks.technical.data_table",
+      "description": "Animated data table: header + rows reveal top-to-bottom with stagger.",
+      "text_slots": ["title", "col1_header", "col2_header", "col3_header"],
+      "extras": ["col_count", "row_count", "highlight_col", "stagger_frames", "accent_key"],
+      "typical_duration_s": 5.0
+    },
+    {
+      "name": "PuppetPresenterBeat",
+      "category": "moat",
+      "module": "engine.blocks.moat.puppet_presenter",
+      "description": "Rigged character presenter with narration-synced lip sync. Unique to combined.",
+      "text_slots": ["headline", "body", "character"],
+      "extras": ["audio_path", "client", "character", "character_overrides", "character_config", "char_x", "char_y", "scale_factor", "accent_key", "show_card"],
+      "typical_duration_s": 8.0
+    },
+    {
+      "name": "VoxMapCallout",
+      "category": "moat",
+      "module": "engine.blocks.moat.vox_map_callout",
+      "description": "Globe or map region with animated pin drop and callout annotation.",
+      "text_slots": ["title", "location", "caption"],
+      "extras": ["lat", "lon", "zoom", "accent_key", "pin_frames"],
+      "typical_duration_s": 4.0
+    },
+    {
+      "name": "PhysicsDemo",
+      "category": "moat",
+      "module": "engine.blocks.moat.physics_demo",
+      "description": "Live physics simulation (bouncing balls with trails). Unique engine capability.",
+      "text_slots": ["title", "caption"],
+      "extras": ["ball_count", "gravity", "accent_key", "trail_frames", "bounce_dampening"],
+      "typical_duration_s": 6.0
+    },
+    {
+      "name": "UIZoomSpotlight",
+      "category": "moat",
+      "module": "engine.blocks.moat.ui_zoom_spotlight",
+      "description": "Spotlights a UI region: dark overlay + bright cutout + zoom + cursor pulse.",
+      "text_slots": ["title", "ui_label", "caption"],
+      "extras": ["spot_x", "spot_y", "spot_radius", "zoom_frames", "accent_key", "cursor_pulse"],
+      "typical_duration_s": 4.0
+    },
+    {
+      "name": "UIScreenCard",
+      "category": "moat",
+      "module": "engine.blocks.moat.ui_screen_card",
+      "description": "Composites real screen-recording MP4 via PyAV with smart active-region cropping and cursor click highlights.",
+      "text_slots": ["title", "subtitle", "url_bar", "caption"],
+      "extras": ["clip_path", "cursor_log", "smart_crop", "zoom_frames", "trim_start_s", "trim_end_s", "speed", "loop", "window_chrome", "accent_key"],
+      "typical_duration_s": 5.0
+    },
+    {
+      "name": "AnatomyLayerReveal",
+      "category": "moat",
+      "module": "engine.blocks.moat.anatomy_reveal",
+      "description": "Reveals anatomical / layered-system diagrams (skeleton, cardiovascular, nervous…) one layer at a time with 4-tier luminous glow per tier.",
+      "text_slots": ["title", "layer1_name", "layer2_name", "layer3_name", "layer4_name", "layer5_name", "layer6_name"],
+      "extras": ["layer_count", "frames_per_layer", "accent_key", "body_w", "body_h"],
+      "typical_duration_s": 5.0
+    },
+    {
+      "name": "WhipCutTransition",
+      "category": "transitions",
+      "module": "engine.blocks.transitions.wipes",
+      "description": "High-velocity whip-pan with motion blur streaks.",
+      "text_slots": [],
+      "extras": ["direction", "smear_frames", "accent_key"],
+      "typical_duration_s": 0.5
+    },
+    {
+      "name": "FadeBlackTransition",
+      "category": "transitions",
+      "module": "engine.blocks.transitions.wipes",
+      "description": "Clean dip-to-black (or any palette colour) transition.",
+      "text_slots": [],
+      "extras": ["dip_color", "hold_frames"],
+      "typical_duration_s": 0.7
+    },
+    {
+      "name": "SplitWipeTransition",
+      "category": "transitions",
+      "module": "engine.blocks.transitions.wipes",
+      "description": "Vertical split wipe: two halves slide apart from centre with accent seam glow.",
+      "text_slots": [],
+      "extras": ["reveal", "accent_key"],
+      "typical_duration_s": 0.5
+    }
+  ]
+}

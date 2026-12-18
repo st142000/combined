@@ -1,0 +1,94 @@
+{
+  "input_path": "clients\\flavia\\shorts\\short_1\\narration.wav",
+  "output_path": "clients\\flavia\\shorts\\short_1\\audio\\narration_clean.wav",
+  "preset": "shorts",
+  "noise_floor_db": -46.21,
+  "open_threshold_db": -34.21,
+  "close_threshold_db": -40.21,
+  "input_duration_s": 77.7157,
+  "output_duration_s": 73.6321,
+  "removed_total_s": 4.0836,
+  "speech_segments_count": 18,
+  "cuts": [
+    {
+      "kind": "head",
+      "source_start_s": 0.0,
+      "source_end_s": 0.58,
+      "removed_s": 0.58,
+      "retained_gap_s": 0.18,
+      "output_time_s": 0.0
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 9.303,
+      "source_end_s": 9.632,
+      "removed_s": 0.329,
+      "retained_gap_s": 0.16,
+      "output_time_s": 8.723
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 22.793,
+      "source_end_s": 23.002,
+      "removed_s": 0.209,
+      "retained_gap_s": 0.16,
+      "output_time_s": 21.868
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 31.683,
+      "source_end_s": 32.192,
+      "removed_s": 0.509,
+      "retained_gap_s": 0.16,
+      "output_time_s": 30.533
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 35.49,
+      "source_end_s": 35.995,
+      "removed_s": 0.505,
+      "retained_gap_s": 0.234,
+      "output_time_s": 33.815
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 48.42,
+      "source_end_s": 48.925,
+      "removed_s": 0.505,
+      "retained_gap_s": 0.234,
+      "output_time_s": 46.224
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 56.073,
+      "source_end_s": 56.352,
+      "removed_s": 0.279,
+      "retained_gap_s": 0.16,
+      "output_time_s": 53.356
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 59.613,
+      "source_end_s": 60.182,
+      "removed_s": 0.569,
+      "retained_gap_s": 0.16,
+      "output_time_s": 56.601
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 65.053,
+      "source_end_s": 65.332,
+      "removed_s": 0.279,
+      "retained_gap_s": 0.16,
+      "output_time_s": 61.456
+    },
+    {
+      "kind": "gap",
+      "source_start_s": 71.223,
+      "source_end_s": 71.482,
+      "removed_s": 0.259,
+      "retained_gap_s": 0.16,
+      "output_time_s": 67.331
+    }
+  ]
+}

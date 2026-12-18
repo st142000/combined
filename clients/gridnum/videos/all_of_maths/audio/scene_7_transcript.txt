@@ -1,0 +1,3 @@
+Calculus हमें smooth और continuous change को नापने का तरीका देता है। लेकिन हर चीज़ continuous नहीं होती। जैसे-जैसे हमारी technology आगे बढ़ी, एक अलग तरह की maths की ज़रूरत बढ़ी—क्योंकि digital computers continuous curves को सीधे नहीं समझते, बल्कि वो information को अलग-अलग, distinct steps में process करते हैं। और यहीं Discrete Mathematics सबसे ज़्यादा काम आती है।
+
+इसी का एक बड़ा हिस्सा है Combinatorics। ये चीज़ों को systematically count, arrange और combine करने का maths है, जहाँ हर possibility को एक-एक करके लिखने की ज़रूरत नहीं पड़ती। अगर तुम्हें ये calculate करना हो कि दिए गए letters से exactly कितने unique passwords बन सकते हैं, या किसी random situation में total कितने possible outcomes हो सकते हैं, तो यहीं Combinatorics काम आता है।

@@ -1,0 +1,147 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VideoSpec",
+  "description": "Declarative Multi-Beat Video Specification compiling registered GameScene blocks into a master MP4 via VideoProject.",
+  "type": "object",
+  "required": ["deliverable", "beats"],
+  "properties": {
+    "deliverable": {
+      "type": "string",
+      "enum": ["video", "mp4", "film", "reel", "short"]
+    },
+    "title": {
+      "type": "string",
+      "description": "Human-readable project title."
+    },
+    "client": {
+      "type": "string",
+      "description": "Client slug under clients/<client>/_brand/palette.py (e.g. 'gridnum').",
+      "default": "gridnum"
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "16x9_4k", "4k", "uhd", "2160p",
+        "16x9_2k", "2k", "qhd", "1440p",
+        "16x9_1080p", "16x9_fhd", "fhd", "1080p", "16x9",
+        "16x9_720p", "hd", "720p",
+        "16x9_480p", "480p", "sd",
+        "9x16_reels", "9x16", "reels", "shorts", "tiktok", "vertical",
+        "9x16_480p", "vertical_sd",
+        "1x1_square", "1x1", "square"
+      ],
+      "default": "16x9_1080p"
+    },
+    "fps": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 120,
+      "default": 30
+    },
+    "preset": {
+      "type": "string",
+      "enum": ["ultrafast", "veryfast", "faster", "fast", "medium", "slow"],
+      "default": "fast"
+    },
+    "quality": {
+      "type": "string",
+      "enum": ["best", "high", "medium"],
+      "default": "best"
+    },
+    "target_duration_s": {
+      "type": "number",
+      "minimum": 0.5,
+      "description": "Optional target duration in seconds; last beat expands to fill remaining time if specified."
+    },
+    "narration": {
+      "type": "string",
+      "description": "Optional path to narration_timeline.json produced by Phase 1 NarrationPipeline."
+    },
+    "audio": {
+      "type": "string",
+      "description": "Optional explicit audio WAV/AAC path to mux ONLY when requested."
+    },
+    "palette_overrides": {
+      "type": "object",
+      "description": "Optional token overrides (RGB arrays [r,g,b] or '#rrggbb' strings)."
+    },
+    "character": {
+      "type": ["string", "null"],
+      "description": "Default client character slug from clients/<client>/_brand/characters.py or built-in CharacterPresets."
+    },
+    "character_overrides": {
+      "type": "object",
+      "description": "Optional CharacterConfig field overrides (clothes, colors, face deformation, custom layers)."
+    },
+    "default_transition": {
+      "type": ["string", "null"],
+      "default": null
+    },
+    "transition_duration_frames": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 12
+    },
+    "beats": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["block"],
+        "properties": {
+          "id": { "type": "string" },
+          "block": {
+            "type": "string",
+            "description": "Registered block class name from engine/blocks/registry.json."
+          },
+          "anchor": {
+            "type": "string",
+            "description": "Spoken phrase in narration_timeline.json to lock beat start frame."
+          },
+          "end_anchor": {
+            "type": "string",
+            "description": "Optional spoken word/phrase where this beat should finish."
+          },
+          "lead_sec": {
+            "type": "number",
+            "default": 0.0,
+            "description": "Anticipation time in seconds before the anchor word lands."
+          },
+          "duration_s": {
+            "type": "number",
+            "minimum": 0.1,
+            "description": "Explicit beat duration in seconds."
+          },
+          "duration_frames": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Explicit beat duration in frames (overrides duration_s)."
+          },
+          "transition": {
+            "type": ["string", "null"],
+            "description": "Transition AFTER this beat into the next beat (e.g. crossfade, whip_pan, zoom_cut, dip_black, slide, glitch, cut)."
+          },
+          "transition_duration_frames": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
+          "character": {
+            "type": ["string", "null"],
+            "description": "Optional per-beat character override slug (client cast or built-in preset)."
+          },
+          "character_overrides": {
+            "type": "object",
+            "description": "Optional per-beat CharacterConfig field overrides."
+          },
+          "extras": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

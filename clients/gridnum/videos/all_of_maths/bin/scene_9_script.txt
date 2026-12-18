@@ -1,0 +1,56 @@
+----------------------Animation 1-----------------------------
+
+Narration: While topology shows us how spaces remain connected under deformation, we still live in a world driven by vast, unorganized streams of raw numbers. To process this numerical data and organize it into reliable models, we use Statistics.
+
+Visuals: The scene opens on a dark grid background. Hundreds of chaotic, randomly valued numerical digits fall down the screen like rain. A stylized dialogue box appears at the bottom typing out: "We live in a world driven by vast, unorganized streams of raw numbers."
+
+
+----------------------Animation 2-----------------------------
+
+Narration: This process starts with descriptive statistics. The mean calculates the overall average, while the median reveals the true midpoint. To measure how data fluctuates, we calculate the standard deviation. A high standard deviation indicates inconsistency or systemic risk.
+
+Visuals: The heading "Statistics" appears at the top. The falling digits smoothly converge toward the center of the screen, stacking up to form a raw data histogram. A glowing UI box appears in the top right corner, dynamically displaying the calculated "Mean" and "Median" of the data. The histogram bars then contract tightly toward the center to demonstrate a low standard deviation, before expanding outward evenly to visualize a high standard deviation.
+
+
+----------------------Animation 3-----------------------------
+
+Narration: Statistics summarizes past data, but to predict an uncertain future, we combine these summaries with Probability. Expressed as a number from zero to one, probability measures likelihood, mapping absolute impossibility to zero, absolute certainty to one, and a fair coin flip to zero point five.
+
+Visuals: The histogram fades out and the heading changes to "Probability". A clean horizontal slider scale is drawn in the center of the screen, with "0 (Impossible)" on the left and "1 (Certain)" on the right. A glowing cyan pointer dot travels dynamically along the slider. As it lands exactly at the midpoint, the text "P(E) = 0.5" appears above it. A dialogue HUD explains the probability scale.
+
+
+----------------------Animation 4-----------------------------
+
+Narration: When we run a random experiment repeatedly, the individual chaotic outcomes converge into a stable, predictable pattern.
+
+Visuals: The slider dissolves. Hundreds of data points (glowing dots) drop from the top of the screen. They fall erratically and stack up into chaotic bins along the bottom, slowly constructing a jagged, raw probability distribution over several seconds.
+
+
+----------------------Animation 5-----------------------------
+
+Narration: Using mathematical frameworks like the binomial or normal distribution, we can calculate the precise probability of complex events.
+
+Visuals: The chaotic random distribution smoothly morphs into a pristine binomial distribution. Over these bars, a smooth, glowing magenta Gaussian bell curve traces across the screen with a semi-transparent gradient fill beneath it. The text "Normal Distribution" appears above the curve.
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+जहाँ Topology हमें दिखाती है कि deformation के बावजूद spaces कैसे connected रहते हैं, वहीं हमारी physical world raw numbers की vast और unorganized streams से driven होता है। इस numerical data को process करने और reliable models में organize करने के लिए, हम Statistics का use करते हैं।
+
+----------------------Animation 2-----------------------------
+
+ये process descriptive statistics से start होता है। Mean, overall average को represent करता है, जबकि median true midpoint reveal करता है। Data के fluctuation को measure करने के लिए, हम standard deviation का use करते हैं। एक high standard deviation, inconsistency या systemic risk को indicate करता है।
+
+----------------------Animation 3-----------------------------
+
+Statistics past data को summarize करती है, लेकिन uncertain future को predict करने के लिए, हम इन summaries को Probability के साथ combine करते हैं। Probability likelihood को 0 से 1 तक के number के form में express करती है—जहाँ absolute impossibility 0 पर, absolute certainty 1 पर, और एक fair coin flip 0.5 पर map होता है।
+
+----------------------Animation 4-----------------------------
+
+जब हम किसी random experiment को repeatedly run करते हैं, तो individual chaotic outcomes एक stable, predictable pattern में converge हो जाते हैं।
+
+----------------------Animation 5-----------------------------
+
+Binomial या normal distribution जैसे mathematical frameworks का use करके, हम complex events की precise probability calculate कर सकते हैं।

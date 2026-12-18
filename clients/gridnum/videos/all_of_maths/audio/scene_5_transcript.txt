@@ -1,0 +1,9 @@
+Geometry और Trigonometry हमें रुके हुए shapes को ठीक से map करने और नापने का तरीका देते हैं। लेकिन हमारी physical world रुकी हुई नहीं है, यहाँ हर चीज़ लगातार motion में है। इसी बदलाव को समझने के लिए इंसान ने Calculus बनाया, जो कि change का ही maths है। ये दो खास सवालों का जवाब देता है: पहला, किसी एक exact time पर change का rate क्या है, और दूसरा, एक time period में total कितना change हुआ है?
+
+पहले सवाल का जवाब Differential Calculus देता है। मान लो एक smooth curve किसी बदलती हुई चीज़ को दिखाता है, जैसे time के साथ cover की गई distance। तो किसी एक exact time पर उसकी speed कैसे निकालेंगे? इसके लिए हम उस curve पर तब तक zoom in करते हैं जब तक वो एक सीधी line जैसा न दिखने लगे, और फिर उसका slope निकाल लेते हैं। बस, यही है derivative।
+
+मतलब, derivative हमें किसी smooth function के एक खास point पर change का exact rate बताता है।
+
+अब दूसरे सवाल की बात करें, कि एक time period में total कितना change हुआ है, तो इसका जवाब Integral Calculus देता है। अगर हमें किसी object की बदलती हुई speed पता हो, तो integration, derivative का ही उल्टा तरीका है, जिससे हम ये निकालते हैं कि उसने total कितनी distance cover की। और इसके लिए हम बस उस curve के नीचे बने पूरे area को calculate कर लेते हैं।
+
+क्योंकि किसी curved हिस्से को flat rectangles से नापने पर बीच में थोड़े gaps रह जाते हैं, इसलिए Calculus इन rectangles की width को छोटा करते-करते zero की तरफ ले जाता है। जैसे-जैसे इन पतले rectangles की गिनती infinity की तरफ बढ़ती है, इनका sum एक continuous integral बन जाता है, जो इस rough estimate को बिल्कुल exact measurement में बदल देता है।

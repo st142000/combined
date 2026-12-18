@@ -1,0 +1,9 @@
+Linear Algebra हमें abstract spaces को transform करने की power देता है, लेकिन हमारी physical world को सीधे नापने के लिए हमें एक असली canvas चाहिए। और यहीं काम आती है Geometry। इसकी शुरुआत simple 2D shapes से होती है, जिनसे हम ज़मीन बाँटने या buildings के blueprints बनाने के लिए exact area निकाल सकते हैं।
+
+लेकिन हमारी दुनिया flat तो है नहीं। इसलिए Geometry आगे बढ़कर 3D में जाती है, जहाँ हम volume निकालते हैं। मतलब, हम ठीक-ठीक ये नाप सकते हैं कि कोई भी object, जैसे एक box या sphere, कितनी जगह घेरता है।
+
+Geometry की असली ताकत तब सामने आती है जब हम इसे Algebra के साथ जोड़ देते हैं। यहीं आती है Coordinate Geometry, जो shapes को एक numbered grid पर रख देती है। यहाँ हर point का अपना एक X और Y coordinate होता है, जिससे तुम geometric shapes को exact equations में लिख सकते हो, और equations को visual shapes की तरह draw कर सकते हो।
+
+Geometry से ही एक और बहुत खास tool निकलता है: Trigonometry। ये complex shapes को छोड़कर right triangles को अपना base बनाता है, और उनके angles और sides की लंबाई के बीच के exact relationship को समझता है।
+
+इसके तीन main functions हैं: sine, cosine और tangent। इनका use करके हमें हर दूरी को खुद जाकर नापने की ज़रूरत नहीं पड़ती। अगर तुम्हें बस एक acute angle और एक side की लंबाई पता हो, तो तुम बिना वहाँ पहुँचे भी बहुत बड़ी unknown distances आसानी से calculate कर सकते हो।

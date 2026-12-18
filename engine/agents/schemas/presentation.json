@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PresentationSpec",
+  "description": "Declarative 16:9 Presentation Deck specification compiling to native PowerPoint (.pptx) or vector PDF slides.",
+  "type": "object",
+  "required": ["deliverable", "title", "slides"],
+  "properties": {
+    "deliverable": { "type": "string", "enum": ["presentation", "slides", "deck", "pptx", "powerpoint"] },
+    "title": { "type": "string" },
+    "subtitle": { "type": "string" },
+    "presenter": { "type": "string" },
+    "theme": { "type": "string", "enum": ["dark", "midnight", "light", "minimal", "cyberpunk", "executive", "emerald"], "default": "midnight" },
+    "template": { "type": "string", "description": "Optional corporate brand.pptx template to ingest" },
+    "format": { "type": "string", "enum": ["pptx", "pdf"], "default": "pptx" },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": { "type": "string", "enum": ["title", "slide", "split", "metrics", "comparison", "timeline", "table", "quote", "section", "process", "team", "faq"] },
+          "title": { "type": "string" },
+          "subtitle": { "type": "string" },
+          "bullets": { "type": "array", "items": { "type": "string" } },
+          "math": { "type": "string" },
+          "quote": { "type": "string" },
+          "author": { "type": "string" },
+          "role": { "type": "string" },
+          "number": { "type": "string" },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["value", "label"],
+              "properties": {
+                "value": { "type": "string" },
+                "label": { "type": "string" },
+                "delta": { "type": "string" }
+              }
+            }
+          },
+          "columns": { "type": "array" },
+          "milestones": { "type": "array" },
+          "steps": { "type": "array" },
+          "members": { "type": "array" },
+          "items": { "type": "array" }
+        }
+      }
+    }
+  }
+}
+

@@ -1,0 +1,1831 @@
+
+================================================================================
+# FILE: mocap.py
+================================================================================
+"""
+MediaPipe Tasks Video Motion-Capture & Stateless Rig Retargeting (`MocapClip`).
+
+Extracts smoothed facial blendshapes, head pose, upper-body arm FK angles
+(strictly locking hips/knees/feet below waist), and hand poses offline from
+any reference video using ``mediapipe.tasks.python.vision`` and ``scipy``,
+then exports compact JSON clips for zero-overhead multi-worker replay.
+"""
+
+from dataclasses import dataclass
+import json
+import math
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+import numpy as np
+from scipy.signal import savgol_filter
+
+__all__ = [
+    "DEFAULT_MEDIAPIPE_MODELS_DIR",
+    "MocapClip",
+    "MocapSample",
+    "extract_mocap_from_video",
+    "record_mocap_from_webcam",
+]
+
+_ENGINE_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_MEDIAPIPE_MODELS_DIR = _ENGINE_ROOT / "assets" / "models" / "mediapipe"
+
+
+@dataclass(frozen=True)
+class MocapSample:
+    """Stateless per-frame upper-body & facial motion sample."""
+
+    head_yaw: float = 0.0
+    head_roll: float = 0.0
+    head_pitch: float = 0.0
+    brow_lift_L: float = 0.0
+    brow_lift_R: float = 0.0
+    brow_rot_L: float = 0.0
+    brow_rot_R: float = 0.0
+    blink_L: float = 0.0
+    blink_R: float = 0.0
+    gaze_x: float = 0.0
+    gaze_y: float = 0.0
+    mouth_open: float = 0.0
+    mouth_width: float = 1.0
+    mouth_smile: float = 0.24
+    mouth_pucker: float = 0.0
+    shoulder_L: float = 105.0
+    elbow_L: float = 98.0
+    shoulder_R: float = 75.0
+    elbow_R: float = 82.0
+    hand_L: str = "relaxed"
+    hand_R: str = "relaxed"
+
+
+_FLOAT_CHANNELS = (
+    "head_yaw", "head_roll", "head_pitch",
+    "brow_lift_L", "brow_lift_R", "brow_rot_L", "brow_rot_R",
+    "blink_L", "blink_R", "gaze_x", "gaze_y",
+    "mouth_open", "mouth_width", "mouth_smile", "mouth_pucker",
+    "shoulder_L", "elbow_L", "shoulder_R", "elbow_R",
+)
+_ANGLE_CHANNELS = frozenset(("shoulder_L", "elbow_L", "shoulder_R", "elbow_R"))
+
+
+def _debounce_hand_labels(labels: Sequence[str], win: int = 5) -> List[str]:
+    """Suppresses brief 1-2 frame classifier flicker in hand pose sequences using majority voting."""
+    n = len(labels)
+    if n <= 2:
+        return list(labels)
+    w = max(3, int(win) | 1)
+    half = w // 2
+    out: List[str] = []
+    for i in range(n):
+        lo = max(0, i - half)
+        hi = min(n, i + half + 1)
+        counts: Dict[str, int] = {}
+        for lbl in labels[lo:hi]:
+            counts[lbl] = counts.get(lbl, 0) + 1
+        max_cnt = max(counts.values())
+        winners = [k for k, v in counts.items() if v == max_cnt]
+        if len(winners) == 1:
+            out.append(winners[0])
+        elif out and out[-1] in winners:
+            out.append(out[-1])
+        else:
+            out.append(labels[i])
+    return out
+
+
+def _interp_missing(arr: np.ndarray, valid: np.ndarray, default_val: float) -> np.ndarray:
+    """Fills missing frames linearly between valid detections."""
+    n = len(arr)
+    if n == 0:
+        return arr
+    idx = np.arange(n)
+    good = idx[valid]
+    if len(good) == 0:
+        return np.full(n, default_val, dtype=np.float32)
+    if len(good) == 1:
+        return np.full(n, float(arr[good[0]]), dtype=np.float32)
+    return np.interp(idx, good, arr[good]).astype(np.float32)
+
+
+def _smooth_savgol(arr: np.ndarray, win_frames: int, polyorder: int = 2) -> np.ndarray:
+    """Applies zero-phase Savitzky-Golay smoothing safely across short or long arrays."""
+    n = len(arr)
+    if n < 5 or win_frames < 3:
+        return arr.astype(np.float32)
+    w = min(n if n % 2 == 1 else n - 1, win_frames if win_frames % 2 == 1 else win_frames + 1)
+    if w <= polyorder or w < 3:
+        return arr.astype(np.float32)
+    return savgol_filter(arr.astype(np.float64), window_length=w, polyorder=polyorder).astype(np.float32)
+
+
+class MocapClip:
+    """Cacheable, multi-worker-safe container for smoothed MediaPipe motion curves."""
+
+    def __init__(
+        self,
+        fps: float,
+        duration: float,
+        channels: Dict[str, np.ndarray],
+        hand_L: List[str],
+        hand_R: List[str],
+        metadata: Optional[Dict[str, Any]] = None,
+    ):
+        self.fps = max(1.0, float(fps))
+        self.duration = max(0.0, float(duration))
+        self.channels = {k: np.asarray(v, dtype=np.float32) for k, v in channels.items()}
+        self._n_frames = max(1, len(next(iter(self.channels.values()))) if self.channels else 1)
+        self.hand_L = list(hand_L) if hand_L else ["relaxed"] * self._n_frames
+        self.hand_R = list(hand_R) if hand_R else ["relaxed"] * self._n_frames
+        self.metadata = dict(metadata or {})
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "MocapClip":
+        """Constructs a MocapClip from parsed JSON dictionary."""
+        fps = float(data.get("fps", 30.0))
+        duration = float(data.get("duration", 0.0))
+        ch = {k: np.asarray(data["channels"][k], dtype=np.float32) for k in _FLOAT_CHANNELS if k in data.get("channels", {})}
+        return cls(
+            fps=fps,
+            duration=duration,
+            channels=ch,
+            hand_L=list(data.get("hand_L", [])),
+            hand_R=list(data.get("hand_R", [])),
+            metadata=data.get("metadata", {}),
+        )
+
+    @classmethod
+    def load(cls, path: str) -> "MocapClip":
+        """Loads a cached motion clip JSON file."""
+        with open(path, "r", encoding="utf-8") as fh:
+            return cls.from_dict(json.load(fh))
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes clip curves into JSON-safe primitives."""
+        return {
+            "version": 1,
+            "fps": round(self.fps, 4),
+            "duration": round(self.duration, 4),
+            "n_frames": self._n_frames,
+            "metadata": self.metadata,
+            "channels": {k: [round(float(x), 4) for x in v.tolist()] for k, v in self.channels.items()},
+            "hand_L": self.hand_L,
+            "hand_R": self.hand_R,
+        }
+
+    def save(self, path: str) -> Path:
+        """Writes smoothed motion clip to JSON for fast multi-worker replay."""
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+        return out
+
+    def smooth(self, window_s: float = 0.22, polyorder: int = 2) -> "MocapClip":
+        """Returns a new MocapClip with Savitzky-Golay channels, unwrapped angles, and debounced hands."""
+        win_frames = max(3, int(round(window_s * self.fps)))
+        fast_win = max(3, int(round(min(0.10, window_s) * self.fps)))
+        hand_win = min(7, max(5, int(round(0.18 * self.fps)) | 1))
+        out_ch: Dict[str, np.ndarray] = {}
+        for k, arr in self.channels.items():
+            if k in ("blink_L", "blink_R", "mouth_open", "mouth_width", "mouth_pucker"):
+                out_ch[k] = _smooth_savgol(arr, fast_win, polyorder=min(2, polyorder))
+            elif k in _ANGLE_CHANNELS:
+                unwrapped = np.rad2deg(np.unwrap(np.deg2rad(arr.astype(np.float64)))).astype(np.float32)
+                out_ch[k] = _smooth_savgol(unwrapped, win_frames, polyorder=polyorder)
+            else:
+                out_ch[k] = _smooth_savgol(arr, win_frames, polyorder=polyorder)
+        hand_l_sm = _debounce_hand_labels(self.hand_L, win=hand_win)
+        hand_r_sm = _debounce_hand_labels(self.hand_R, win=hand_win)
+        return MocapClip(self.fps, self.duration, out_ch, hand_l_sm, hand_r_sm, self.metadata)
+
+    def sample(self, time_sec: float) -> MocapSample:
+        """Statelessly samples linearly interpolated upper-body & facial motion at ``time_sec``."""
+        t = max(0.0, min(self.duration, float(time_sec)))
+        f_idx = min(float(self._n_frames - 1), t * self.fps)
+        i0 = int(math.floor(f_idx))
+        i1 = min(self._n_frames - 1, i0 + 1)
+        frac = f_idx - i0
+
+        def _val(name: str, default: float) -> float:
+            arr = self.channels.get(name)
+            if arr is None or len(arr) == 0:
+                return default
+            idx0 = min(i0, len(arr) - 1)
+            idx1 = min(i1, len(arr) - 1)
+            v0 = float(arr[idx0])
+            v1 = float(arr[idx1])
+            if name in _ANGLE_CHANNELS:
+                delta = ((v1 - v0 + 180.0) % 360.0) - 180.0
+                return v0 + delta * frac
+            return float(v0 * (1.0 - frac) + v1 * frac)
+
+        hl = self.hand_L[min(i0, len(self.hand_L) - 1)] if self.hand_L else "relaxed"
+        hr = self.hand_R[min(i0, len(self.hand_R) - 1)] if self.hand_R else "relaxed"
+        return MocapSample(
+            head_yaw=_val("head_yaw", 0.0),
+            head_roll=_val("head_roll", 0.0),
+            head_pitch=_val("head_pitch", 0.0),
+            brow_lift_L=_val("brow_lift_L", 0.0),
+            brow_lift_R=_val("brow_lift_R", 0.0),
+            brow_rot_L=_val("brow_rot_L", 0.0),
+            brow_rot_R=_val("brow_rot_R", 0.0),
+            blink_L=max(0.0, min(1.0, _val("blink_L", 0.0))),
+            blink_R=max(0.0, min(1.0, _val("blink_R", 0.0))),
+            gaze_x=_val("gaze_x", 0.0),
+            gaze_y=_val("gaze_y", 0.0),
+            mouth_open=max(0.0, min(1.0, _val("mouth_open", 0.0))),
+            mouth_width=max(0.65, min(1.35, _val("mouth_width", 1.0))),
+            mouth_smile=max(-0.25, min(0.65, _val("mouth_smile", 0.24))),
+            mouth_pucker=max(0.0, min(1.0, _val("mouth_pucker", 0.0))),
+            shoulder_L=_val("shoulder_L", 105.0),
+            elbow_L=_val("elbow_L", 98.0),
+            shoulder_R=_val("shoulder_R", 75.0),
+            elbow_R=_val("elbow_R", 82.0),
+            hand_L=hl,
+            hand_R=hr,
+        )
+
+
+def _classify_hand_landmarks(lm: Any) -> str:
+    """Classifies 21 MediaPipe hand landmarks into supported HandPose names."""
+    def _dist(idx_a: int, idx_b: int) -> float:
+        return math.hypot(lm[idx_a].x - lm[idx_b].x, lm[idx_a].y - lm[idx_b].y)
+
+    palm_scale = max(1e-4, _dist(0, 9))
+    idx_ext = _dist(0, 8) / palm_scale > 1.55 and _dist(0, 8) > _dist(0, 6) * 1.12
+    mid_ext = _dist(0, 12) / palm_scale > 1.50 and _dist(0, 12) > _dist(0, 10) * 1.12
+    ring_ext = _dist(0, 16) / palm_scale > 1.40 and _dist(0, 16) > _dist(0, 14) * 1.10
+    pinky_ext = _dist(0, 20) / palm_scale > 1.28 and _dist(0, 20) > _dist(0, 18) * 1.08
+
+    if _dist(4, 8) / palm_scale < 0.34 and _dist(0, 8) / palm_scale > 1.05:
+        return "pinch"
+    if idx_ext and mid_ext and (not ring_ext) and (not pinky_ext):
+        return "peace"
+    if idx_ext and (not mid_ext) and (not ring_ext):
+        return "point"
+    if (int(idx_ext) + int(mid_ext) + int(ring_ext) + int(pinky_ext)) >= 3:
+        return "open"
+
+    tip_mcp_avg = sum(_dist(m, t) for m, t in ((5, 8), (9, 12), (13, 16), (17, 20))) / (4.0 * palm_scale)
+    thumb_ext = _dist(2, 4) / palm_scale > 0.55 and _dist(0, 4) > _dist(0, 3) * 1.06
+    if (
+        thumb_ext
+        and tip_mcp_avg < 0.65
+        and ((lm[2].y - lm[4].y) / palm_scale > 0.38)
+        and ((lm[3].y - lm[4].y) / palm_scale > 0.12)
+    ):
+        return "thumbs_up"
+
+    if tip_mcp_avg < 0.44:
+        return "fist"
+    if tip_mcp_avg < 0.62:
+        return "grip"
+    return "relaxed"
+
+
+def _clamp_angle_deg(val: float, lo: float, hi: float) -> float:
+    """Wraps angle into [-180, 180] around range midpoint then clamps smoothly."""
+    mid = 0.5 * (lo + hi)
+    diff = ((val - mid + 180.0) % 360.0) - 180.0
+    return max(lo, min(hi, mid + diff))
+
+
+def _process_capture(
+    cap: Any,
+    fps: float,
+    models_dir: Optional[str] = None,
+    smooth_s: float = 0.22,
+    mirror: bool = True,
+    max_duration_s: Optional[float] = None,
+    show_preview: bool = False,
+) -> MocapClip:
+    """Shared MediaPipe Face/Pose/Hand extraction loop over an opened cv2.VideoCapture."""
+    import cv2
+    import mediapipe as mp
+    from mediapipe.tasks.python.core import base_options
+    from mediapipe.tasks.python import vision
+    import time
+
+    m_dir = Path(models_dir) if models_dir else DEFAULT_MEDIAPIPE_MODELS_DIR
+    face_model = m_dir / "face_landmarker.task"
+    pose_model = m_dir / "pose_landmarker_lite.task"
+    hand_model = m_dir / "hand_landmarker.task"
+    for mp_file in (face_model, pose_model, hand_model):
+        if not mp_file.is_file():
+            raise FileNotFoundError(f"Required MediaPipe task model missing: {mp_file}")
+
+    buffers: Dict[str, List[float]] = {k: [] for k in _FLOAT_CHANNELS}
+    face_valid: List[bool] = []
+    pose_valid: List[bool] = []
+    hand_l_seq: List[str] = []
+    hand_r_seq: List[str] = []
+
+    face_opts = vision.FaceLandmarkerOptions(
+        base_options=base_options.BaseOptions(model_asset_path=str(face_model)),
+        running_mode=vision.RunningMode.IMAGE,
+        num_faces=1,
+        output_face_blendshapes=True,
+        output_facial_transformation_matrixes=True,
+    )
+    pose_opts = vision.PoseLandmarkerOptions(
+        base_options=base_options.BaseOptions(model_asset_path=str(pose_model)),
+        running_mode=vision.RunningMode.IMAGE,
+        num_poses=1,
+    )
+    hand_opts = vision.HandLandmarkerOptions(
+        base_options=base_options.BaseOptions(model_asset_path=str(hand_model)),
+        running_mode=vision.RunningMode.IMAGE,
+        num_hands=2,
+    )
+
+    try:
+        with (
+            vision.FaceLandmarker.create_from_options(face_opts) as face_det,
+            vision.PoseLandmarker.create_from_options(pose_opts) as pose_det,
+            vision.HandLandmarker.create_from_options(hand_opts) as hand_det,
+        ):
+            t0 = time.perf_counter()
+            while True:
+                if max_duration_s is not None and (time.perf_counter() - t0) >= float(max_duration_s):
+                    break
+                ok, bgr = cap.read()
+                if not ok:
+                    break
+                rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+                mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+
+                f_res = face_det.detect(mp_img)
+                p_res = pose_det.detect(mp_img)
+                h_res = hand_det.detect(mp_img)
+
+                if f_res.face_blendshapes:
+                    face_valid.append(True)
+                    bs = {b.category_name: float(b.score) for b in f_res.face_blendshapes[0]}
+                    yaw_rad, pitch_deg, roll_deg = 0.0, 0.0, 0.0
+                    if f_res.facial_transformation_matrixes:
+                        mat = np.asarray(f_res.facial_transformation_matrixes[0], dtype=np.float64)
+                        sy = math.hypot(mat[0, 0], mat[1, 0])
+                        yaw_rad = math.atan2(-mat[2, 0], sy)
+                        pitch_deg = math.degrees(math.atan2(mat[2, 1], mat[2, 2]))
+                        roll_deg = math.degrees(math.atan2(mat[1, 0], mat[0, 0]))
+                    sign_m = -1.0 if mirror else 1.0
+                    buffers["head_yaw"].append(max(-1.0, min(1.0, (yaw_rad / 0.55) * sign_m)))
+                    buffers["head_roll"].append(max(-18.0, min(18.0, roll_deg * sign_m)))
+                    buffers["head_pitch"].append(max(-14.0, min(14.0, pitch_deg * 0.45)))
+
+                    b_in = bs.get("browInnerUp", 0.0)
+                    b_out_l = bs.get("browOuterUpRight" if mirror else "browOuterUpLeft", 0.0)
+                    b_out_r = bs.get("browOuterUpLeft" if mirror else "browOuterUpRight", 0.0)
+                    b_dn_l = bs.get("browDownRight" if mirror else "browDownLeft", 0.0)
+                    b_dn_r = bs.get("browDownLeft" if mirror else "browDownRight", 0.0)
+                    buffers["brow_lift_L"].append(0.012 * (0.65 * b_in + 0.55 * b_out_l - 0.5 * b_dn_l))
+                    buffers["brow_lift_R"].append(0.012 * (0.65 * b_in + 0.55 * b_out_r - 0.5 * b_dn_r))
+                    buffers["brow_rot_L"].append(-6.0 * (b_out_l - b_in) + 8.0 * b_dn_l)
+                    buffers["brow_rot_R"].append(6.0 * (b_out_r - b_in) - 8.0 * b_dn_r)
+                    buffers["blink_L"].append(min(1.0, bs.get("eyeBlinkRight" if mirror else "eyeBlinkLeft", 0.0) * 1.15))
+                    buffers["blink_R"].append(min(1.0, bs.get("eyeBlinkLeft" if mirror else "eyeBlinkRight", 0.0) * 1.15))
+
+                    look_x = (bs.get("eyeLookOutRight", 0.0) - bs.get("eyeLookOutLeft", 0.0)) * 0.018 * sign_m
+                    look_y = (bs.get("eyeLookDownLeft", 0.0) - bs.get("eyeLookUpLeft", 0.0)) * 0.015
+                    buffers["gaze_x"].append(look_x)
+                    buffers["gaze_y"].append(look_y)
+
+                    jaw = bs.get("jawOpen", 0.0)
+                    pucker = bs.get("mouthPucker", 0.0)
+                    funnel = bs.get("mouthFunnel", 0.0)
+                    smile_avg = 0.5 * (bs.get("mouthSmileLeft", 0.0) + bs.get("mouthSmileRight", 0.0))
+                    buffers["mouth_open"].append(min(1.0, jaw * 1.35))
+                    buffers["mouth_width"].append(max(0.68, min(1.32, 1.0 + 0.25 * smile_avg - 0.34 * pucker - 0.16 * funnel)))
+                    buffers["mouth_smile"].append(max(-0.20, min(0.62, 0.16 + 0.52 * smile_avg)))
+                    buffers["mouth_pucker"].append(min(1.0, pucker + 0.5 * funnel))
+                else:
+                    face_valid.append(False)
+                    for k, dv in (
+                        ("head_yaw", 0.0), ("head_roll", 0.0), ("head_pitch", 0.0),
+                        ("brow_lift_L", 0.0), ("brow_lift_R", 0.0), ("brow_rot_L", 0.0), ("brow_rot_R", 0.0),
+                        ("blink_L", 0.0), ("blink_R", 0.0), ("gaze_x", 0.0), ("gaze_y", 0.0),
+                        ("mouth_open", 0.0), ("mouth_width", 1.0), ("mouth_smile", 0.24), ("mouth_pucker", 0.0),
+                    ):
+                        buffers[k].append(dv)
+
+                # Strictly upper-body pose landmarks 11..16 (shoulders, elbows, wrists; NEVER touch waist/legs)
+                if p_res.pose_landmarks:
+                    pose_valid.append(True)
+                    lm = p_res.pose_landmarks[0]
+                    if mirror:
+                        l_pair = ((12, 14, 16), 1.0)
+                        r_pair = ((11, 13, 15), 1.0)
+                    else:
+                        l_pair = ((11, 13, 15), -1.0)
+                        r_pair = ((12, 14, 16), -1.0)
+                    (ls, le, lw), sx_l = l_pair
+                    (rs, re_, rw), sx_r = r_pair
+                    sh_l = _clamp_angle_deg(math.degrees(math.atan2(lm[le].y - lm[ls].y, (lm[le].x - lm[ls].x) * sx_l)), 72.0, 148.0)
+                    el_l = _clamp_angle_deg(math.degrees(math.atan2(lm[lw].y - lm[le].y, (lm[lw].x - lm[le].x) * sx_l)), -35.0, 135.0)
+                    sh_r = _clamp_angle_deg(math.degrees(math.atan2(lm[re_].y - lm[rs].y, (lm[re_].x - lm[rs].x) * sx_r)), 32.0, 108.0)
+                    el_r = _clamp_angle_deg(math.degrees(math.atan2(lm[rw].y - lm[re_].y, (lm[rw].x - lm[re_].x) * sx_r)), 45.0, 215.0)
+                    buffers["shoulder_L"].append(sh_l)
+                    buffers["elbow_L"].append(el_l)
+                    buffers["shoulder_R"].append(sh_r)
+                    buffers["elbow_R"].append(el_r)
+                else:
+                    pose_valid.append(False)
+                    buffers["shoulder_L"].append(105.0)
+                    buffers["elbow_L"].append(98.0)
+                    buffers["shoulder_R"].append(75.0)
+                    buffers["elbow_R"].append(82.0)
+
+                hl, hr = "relaxed", "relaxed"
+                if h_res.hand_landmarks and h_res.handedness:
+                    for h_lm, h_meta in zip(h_res.hand_landmarks, h_res.handedness):
+                        side_label = (h_meta[0].category_name or "").lower()
+                        cls_name = _classify_hand_landmarks(h_lm)
+                        is_char_left = (side_label == "right") if mirror else (side_label == "left")
+                        if is_char_left:
+                            hl = cls_name
+                        else:
+                            hr = cls_name
+                hand_l_seq.append(hl)
+                hand_r_seq.append(hr)
+
+                if show_preview:
+                    disp = cv2.flip(bgr, 1) if mirror else bgr.copy()
+                    cv2.putText(disp, "Recording Mocap (Press Q to finish)", (18, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 230, 180), 2)
+                    cv2.imshow("Antigravity MediaPipe Mocap", disp)
+                    if (cv2.waitKey(1) & 0xFF) in (ord("q"), 27):
+                        break
+            elapsed_s = max(1e-3, time.perf_counter() - t0)
+    finally:
+        if show_preview:
+            cv2.destroyAllWindows()
+
+    n_frames = len(face_valid)
+    fv = np.asarray(face_valid, dtype=bool)
+    pv = np.asarray(pose_valid, dtype=bool)
+    face_defaults = {
+        "head_yaw": 0.0, "head_roll": 0.0, "head_pitch": 0.0,
+        "brow_lift_L": 0.0, "brow_lift_R": 0.0, "brow_rot_L": 0.0, "brow_rot_R": 0.0,
+        "blink_L": 0.0, "blink_R": 0.0, "gaze_x": 0.0, "gaze_y": 0.0,
+        "mouth_open": 0.0, "mouth_width": 1.0, "mouth_smile": 0.24, "mouth_pucker": 0.0,
+    }
+    pose_defaults = {"shoulder_L": 105.0, "elbow_L": 98.0, "shoulder_R": 75.0, "elbow_R": 82.0}
+
+    interp_ch: Dict[str, np.ndarray] = {}
+    for k, dv in face_defaults.items():
+        interp_ch[k] = _interp_missing(np.asarray(buffers[k], dtype=np.float32), fv, dv)
+    for k, dv in pose_defaults.items():
+        interp_ch[k] = _interp_missing(np.asarray(buffers[k], dtype=np.float32), pv, dv)
+
+    eff_fps = (float(n_frames) / elapsed_s) if (max_duration_s is not None and n_frames > 0) else float(fps)
+    duration = float(n_frames) / eff_fps if n_frames > 0 else 0.0
+    return MocapClip(
+        fps=eff_fps,
+        duration=duration,
+        channels=interp_ch,
+        hand_L=hand_l_seq,
+        hand_R=hand_r_seq,
+        metadata={"lower_body_locked": True, "n_frames": n_frames},
+    ).smooth(window_s=smooth_s)
+
+
+def extract_mocap_from_video(
+    video_path: str,
+    output_json: Optional[str] = None,
+    models_dir: Optional[str] = None,
+    smooth_s: float = 0.22,
+    mirror: bool = True,
+) -> MocapClip:
+    """Runs MediaPipe Face/Pose/Hand Landmarkers across ``video_path`` to build a smoothed ``MocapClip``."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise IOError(f"Could not open video file: {video_path}")
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+    if fps <= 1.0:
+        fps = 30.0
+    try:
+        clip = _process_capture(cap, fps=fps, models_dir=models_dir, smooth_s=smooth_s, mirror=mirror)
+    finally:
+        cap.release()
+    clip.metadata["source"] = str(video_path)
+    if output_json:
+        clip.save(output_json)
+    return clip
+
+
+def record_mocap_from_webcam(
+    output_json: str,
+    duration_s: float = 15.0,
+    camera_idx: int = 0,
+    models_dir: Optional[str] = None,
+    smooth_s: float = 0.22,
+    mirror: bool = True,
+    show_preview: bool = True,
+) -> MocapClip:
+    """Captures live webcam acting via MediaPipe Landmarkers and exports smoothed ``MocapClip`` JSON."""
+    import cv2
+
+    cap = cv2.VideoCapture(int(camera_idx))
+    if not cap.isOpened():
+        raise IOError(f"Could not open webcam index {camera_idx}")
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+    if fps <= 1.0 or fps > 120.0:
+        fps = 30.0
+    try:
+        clip = _process_capture(
+            cap, fps=fps, models_dir=models_dir, smooth_s=smooth_s,
+            mirror=mirror, max_duration_s=duration_s, show_preview=show_preview,
+        )
+    finally:
+        cap.release()
+    clip.metadata["source"] = f"webcam:{camera_idx}"
+    clip.save(output_json)
+    return clip
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="MediaPipe Upper-Body & Facial Motion-Capture Extractor")
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--video", type=str, help="Input reference video (.mp4/.mov) to retarget")
+    src.add_argument("--webcam", type=float, metavar="SECONDS", help="Capture live webcam clip for N seconds")
+    parser.add_argument("-o", "--output", type=str, required=True, help="Output mocap JSON path")
+    parser.add_argument("--camera", type=int, default=0, help="Webcam index (default: 0)")
+    parser.add_argument("--smooth", type=float, default=0.22, help="Savitzky-Golay smoothing window in seconds")
+    parser.add_argument("--no-mirror", action="store_true", help="Disable horizontal mirror mapping")
+    parser.add_argument("--headless", action="store_true", help="Disable webcam OpenCV preview window")
+    args = parser.parse_args()
+
+    if args.video:
+        out_clip = extract_mocap_from_video(
+            args.video, output_json=args.output, smooth_s=args.smooth, mirror=not args.no_mirror,
+        )
+    else:
+        out_clip = record_mocap_from_webcam(
+            args.output, duration_s=args.webcam, camera_idx=args.camera,
+            smooth_s=args.smooth, mirror=not args.no_mirror, show_preview=not args.headless,
+        )
+    print(f"[Mocap] Saved {out_clip._n_frames} frames ({out_clip.duration:.2f}s @ {out_clip.fps:.1f}fps) -> {args.output}")
+
+================================================================================
+# FILE: palettes.py
+================================================================================
+"""
+Color palettes for puppet character skin tones and hair colors.
+"""
+
+import colorsys
+from typing import Dict, Tuple
+
+SKIN_TONES = {
+    "pale":       (255, 236, 220),
+    "light":      (255, 224, 189),
+    "medium":     (234, 192, 150),
+    "tan":        (210, 165, 120),
+    "olive":      (206, 168, 134),
+    "brown":      (165, 120, 80),
+    "dark":       (120, 80, 50),
+    "deep":       (80, 50, 30),
+}
+
+# Studio 3-role skin ramps:
+# - face: Skin_Base (lit complexion shared by face, ears, bare arms, and foreground hands)
+# - neck: Skin_Shadow (warm under-chin ambient occlusion tone ~12% deeper with subsurface hue shift)
+# - limb: unified with Skin_Base (`face`) so hands touching chin/face match complexion seamlessly
+# - line: Skin_Line (warm-tinted contour shade for clean skin-over-skin separation)
+SKIN_TRIADS: Dict[str, Dict[str, Tuple[int, int, int]]] = {
+    "pale":   {"face": (255, 236, 220), "neck": (230, 199, 178), "limb": (255, 236, 220), "line": (205, 168, 146)},
+    "light":  {"face": (255, 224, 189), "neck": (228, 190, 154), "limb": (255, 224, 189), "line": (202, 159, 122)},
+    "medium": {"face": (234, 192, 150), "neck": (205, 160, 120), "limb": (234, 192, 150), "line": (179, 133, 95)},
+    "tan":    {"face": (210, 165, 120), "neck": (182, 136, 94),  "limb": (210, 165, 120), "line": (156, 111, 73)},
+    "olive":  {"face": (206, 168, 134), "neck": (180, 141, 112), "limb": (206, 168, 134), "line": (157, 119, 94)},
+    "brown":  {"face": (165, 120, 80),  "neck": (139, 96,  61),  "limb": (165, 120, 80),  "line": (116, 77,  46)},
+    "dark":   {"face": (120, 80,  50),  "neck": (99,  62,  36),  "limb": (120, 80,  50),  "line": (80,  47,  25)},
+    "deep":   {"face": (80,  50,  30),  "neck": (64,  38,  21),  "limb": (80,  50,  30),  "line": (50,  28,  14)},
+}
+
+
+def _hsv_to_clamped_rgb(
+    hue: float, sat: float, val: float, hue_shift: float, sat_mul: float, val_mul: float
+) -> Tuple[int, int, int]:
+    """Shifts an HSV color and converts back to clamped 0-255 RGB integers."""
+    nh = (hue + hue_shift) % 1.0
+    ns = max(0.0, min(1.0, sat * sat_mul))
+    nv = max(0.0, min(1.0, val * val_mul))
+    nr, ng, nb = colorsys.hsv_to_rgb(nh, ns, nv)
+    return (
+        max(0, min(255, int(round(nr * 255)))),
+        max(0, min(255, int(round(ng * 255)))),
+        max(0, min(255, int(round(nb * 255)))),
+    )
+
+
+def derive_skin_triad(face_rgb: Tuple[int, int, int]) -> Dict[str, Tuple[int, int, int]]:
+    """Derives studio (face/limb, neck shadow, warm contour line) colors for arbitrary RGB skin tones."""
+    r, g, b = int(face_rgb[0]), int(face_rgb[1]), int(face_rgb[2])
+    h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+    base = (max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)))
+    return {
+        "face": base,
+        "neck": _hsv_to_clamped_rgb(h, s, v, -0.008, 1.08, 0.875),
+        "limb": base,
+        "line": _hsv_to_clamped_rgb(h, s, v, -0.012, 1.15, 0.760),
+    }
+
+HAIR_COLORS = {
+    # ── Existing ──────────────────────────────────────────────────────
+    "black":            (45,  35,  25),
+    "dark_brown":       (60,  40,  25),
+    "brown":            (110, 70,  40),
+    "auburn":           (150, 60,  30),
+    "red":              (180, 50,  30),
+    "blonde":           (220, 190, 120),
+    "platinum":         (230, 225, 210),
+    "gray":             (160, 160, 165),
+    "white":            (230, 230, 235),
+    "blue":             (60,  100, 220),
+    "pink":             (230, 100, 150),
+    "green":            (60,  180, 80),
+    "purple":           (130, 60,  180),
+
+    # ── Added: blacks ─────────────────────────────────────────────────
+    "jet_black":        (20,  15,  10),
+    "soft_black":       (38,  28,  20),
+
+    # ── Added: dark browns ────────────────────────────────────────────
+    "espresso":         (45,  30,  18),
+    "chocolate":        (75,  50,  28),
+
+    # ── Added: medium browns ──────────────────────────────────────────
+    "warm_brown":       (95,  62,  32),
+    "chestnut":         (90,  55,  30),
+
+    # ── Added: light browns ───────────────────────────────────────────
+    "light_brown":      (130, 90,  55),
+    "ash_brown":        (115, 95,  78),
+    "tan_brown":        (145, 108, 72),
+
+    # ── Added: grays ──────────────────────────────────────────────────
+    "dark_gray":        (90,  88,  88),
+    "silver":           (185, 182, 180),
+    "light_gray":       (210, 208, 205),
+}
+
+__all__ = ["HAIR_COLORS", "SKIN_TONES", "SKIN_TRIADS", "derive_skin_triad"]
+
+================================================================================
+# FILE: presets.py
+================================================================================
+"""
+Preconfigured archetype configurations for characters (Businessman, Gentleman, Punk, Student, etc.).
+"""
+
+from .types import FaceShape, BodyType, HairStyle, ShirtStyle
+from .config import CharacterConfig
+
+
+class CharacterPresets:
+    """Factory methods returning curated `CharacterConfig` archetypes."""
+
+    @staticmethod
+    def default() -> CharacterConfig:
+        """Returns the default balanced character configuration."""
+        return CharacterConfig(head_scale=0.92, eye_size=0.86)
+
+    @staticmethod
+    def businessman() -> CharacterConfig:
+        """Returns a suited businessman preset with glasses and classic tie."""
+        return CharacterConfig(
+            character_id="businessman",
+            body_type=BodyType.AVERAGE, face_shape=FaceShape.SQUARE,
+            head_scale=0.92, face_width=0.94, face_height=0.94,
+            skin_tone="medium", shirt_style=ShirtStyle.SUIT,
+            shirt_color=(45, 95, 180), pants_color=(35, 75, 150),
+            shoes_color=(50, 25, 15), hair_style=HairStyle.SIDE_PART,
+            hair_color="dark_brown", brow_y_offset=0.0, brow_spacing=1.0,
+            eye_size=0.81,
+            glasses=True, glasses_style="square", glasses_color=(68, 18, 20),
+            glasses_scale=1.10, glasses_width_scale=1.14, glasses_height_scale=0.89,
+            bowtie=False, tie=True, tie_color=(215, 35, 45), tie_style="classic",
+        )
+
+    @staticmethod
+    def software_engineer() -> CharacterConfig:
+        """Returns a tall hoodie-wearing software engineer preset with blue glasses."""
+        return CharacterConfig(
+            character_id="software_engineer",
+            # ── Body: Tall with relaxed, wider hoodie proportions matching businessman coat
+            body_type      = BodyType.TALL,
+            head_scale     = 0.92,
+            height_factor  = 1.0,
+            width_factor   = 1.16,
+            limb_thickness = 1.07,
+
+            # ── Face: Oval, slightly thin/fit
+            face_shape     = FaceShape.OVAL,
+            face_width     = 0.98,
+            face_height    = 0.98,
+            eye_size       = 0.84,
+            eye_spacing    = 0.98,
+            brow_y_offset  = 0.0,
+
+            # ── Skin: Medium
+            skin_tone      = "medium",
+
+            # ── Clothing: Bright colors on dark background
+            shirt_style    = ShirtStyle.HOODIE,
+            shirt_color    = (60, 130, 255),    # Electric blue hoodie
+            pants_color    = (80, 60, 200),     # Deep violet jeans
+            shoes_color    = (255, 220, 60),    # Bright yellow sneakers
+
+            # ── Hair
+            hair_style     = HairStyle.MEDIUM,
+            hair_color     = "dark_brown",
+
+            # ── Glasses
+            glasses             = True,
+            glasses_style       = "rounded_square",
+            glasses_color       = (100, 180, 255),
+            glasses_scale       = 1.16,
+            glasses_width_scale = 1.06,
+            glasses_height_scale = 0.94,
+
+            hat            = False,
+            bowtie         = False,
+        )
+
+    @staticmethod
+    def student() -> CharacterConfig:
+        """Returns a slim student preset with a purple hoodie."""
+        return CharacterConfig(
+            character_id="student",
+            body_type=BodyType.SLIM, face_shape=FaceShape.OVAL,
+            head_scale=0.93,
+            skin_tone="light", shirt_style=ShirtStyle.HOODIE,
+            shirt_color=(100, 60, 160), pants_color=(50, 50, 70),
+            hair_style=HairStyle.SHORT, hair_color="brown",
+            width_factor=1.15, limb_thickness=1.07,
+            eye_size=0.88,
+        )
+
+    @staticmethod
+    def athlete() -> CharacterConfig:
+        """Returns a stocky athletic preset with a tank top."""
+        return CharacterConfig(
+            character_id="athlete",
+            body_type=BodyType.STOCKY, face_shape=FaceShape.SQUARE,
+            skin_tone="tan", shirt_style=ShirtStyle.TANK_TOP,
+            shirt_color=(220, 60, 40), pants_color=(40, 40, 50),
+            hair_style=HairStyle.SHORT, hair_color="black",
+            width_factor=1.06, height_factor=1.10, limb_thickness=1.15,
+            eye_size=0.82,
+        )
+
+    @staticmethod
+    def child() -> CharacterConfig:
+        """Returns a child preset with scaled limbs and spiky blonde hair."""
+        return CharacterConfig(
+            character_id="child",
+            body_type=BodyType.CHILD, face_shape=FaceShape.ROUND,
+            skin_tone="light", shirt_style=ShirtStyle.T_SHIRT,
+            shirt_color=(255, 180, 60), pants_color=(70, 130, 200),
+            shoes_color=(220, 60, 60), hair_style=HairStyle.SPIKY,
+            hair_color="blonde", eye_size=1.12, face_width=1.0,
+            arm_thickness=0.84, leg_thickness=0.80,
+        )
+
+    @staticmethod
+    def scientist() -> CharacterConfig:
+        """Returns a chief scientist preset with dress shirt, bun hair, and round glasses."""
+        return CharacterConfig(
+            character_id="scientist",
+            body_type=BodyType.TALL, face_shape=FaceShape.OVAL,
+            head_scale=0.93,
+            skin_tone="medium", shirt_style=ShirtStyle.DRESS_SHIRT,
+            shirt_color=(240, 240, 245), pants_color=(40, 40, 50),
+            hair_style=HairStyle.BUN, hair_color="gray", eye_size=0.82,
+            width_factor=1.15, limb_thickness=1.06,
+            eye_spacing=1.0, glasses=True, glasses_style="round",
+            glasses_scale=1.12, glasses_width_scale=1.07, glasses_height_scale=0.88, glasses_color=(110, 70, 40)
+        )
+
+    @staticmethod
+    def punk() -> CharacterConfig:
+        """Returns a slim punk preset with pink mohawk and sleeveless tank top."""
+        return CharacterConfig(
+            character_id="punk",
+            body_type=BodyType.SLIM, face_shape=FaceShape.DIAMOND,
+            head_scale=0.93,
+            skin_tone="pale", shirt_style=ShirtStyle.TANK_TOP,
+            shirt_color=(120, 32, 72), pants_color=(30, 30, 30),
+            shoes_color=(60, 20, 80), hair_style=HairStyle.MOHAWK,
+            hair_color="pink", width_factor=1.15, limb_thickness=1.07,
+            eye_size=0.84,
+        )
+
+    @staticmethod
+    def gentleman() -> CharacterConfig:
+        """Returns a suited gentleman preset with heart jawline and gold bowtie."""
+        return CharacterConfig(
+            character_id="gentleman",
+            body_type=BodyType.AVERAGE, face_shape=FaceShape.HEART,
+            head_scale=0.92,
+            skin_tone="olive", shirt_style=ShirtStyle.SUIT,
+            shirt_color=(20, 40, 60), pants_color=(20, 35, 55),
+            hair_style=HairStyle.SHORT, hair_color="black",
+            hat=False,
+            bowtie=True, bowtie_color=(200, 180, 60),
+            eye_size=0.83,
+        )
+
+    @staticmethod
+    def casual() -> CharacterConfig:
+        """Returns an everyday casual character preset in a teal t-shirt."""
+        return CharacterConfig(
+            character_id="casual",
+            body_type=BodyType.AVERAGE, face_shape=FaceShape.ROUND,
+            head_scale=0.92,
+            skin_tone="brown", shirt_style=ShirtStyle.T_SHIRT,
+            shirt_color=(60, 160, 120), pants_color=(60, 80, 120),
+            hair_style=HairStyle.MEDIUM, hair_color="dark_brown",
+            eye_size=0.88,
+        )
+
+    @staticmethod
+    def aviator() -> CharacterConfig:
+        """Returns an orange-hoodie preset with aviator sunglasses and spiky hair."""
+        return CharacterConfig(
+            character_id="aviator",
+            body_type=BodyType.AVERAGE, face_shape=FaceShape.ROUND,
+            head_scale=0.92,
+            hair_style=HairStyle.SPIKY, hair_color="blonde",
+            eye_size=0.86,
+            glasses=True, glasses_style="aviator", glasses_color=(146, 102, 36),
+            glasses_scale=1.08, glasses_height_scale=0.76,
+            shirt_style=ShirtStyle.HOODIE, shirt_color=(245, 115, 35),
+            pants_color=(45, 55, 75)
+        )
+
+    @staticmethod
+    def woman_leader() -> CharacterConfig:
+        """Returns a female leader preset with slim suit and long dark brown hair."""
+        return CharacterConfig(
+            character_id="woman_leader",
+            body_type=BodyType.SLIM, face_shape=FaceShape.OVAL,
+            head_scale=0.93,
+            skin_tone="light", shirt_style=ShirtStyle.SUIT,
+            shirt_color=(35, 45, 85), pants_color=(25, 30, 60),
+            hair_style=HairStyle.LONG, hair_color="dark_brown",
+            width_factor=1.08, limb_thickness=1.04,
+            glasses=False, glasses_style="round",
+            glasses_scale=1.12, glasses_height_scale=0.94,
+            glasses_color=(95, 45, 25),
+            brow_y_offset=0.010,
+            eye_size=0.86, face_width=0.96
+        )
+
+    @staticmethod
+    def classic_man() -> CharacterConfig:
+        """Returns a classic male preset with square jaw and blue t-shirt."""
+        return CharacterConfig(
+            character_id="classic_man",
+            body_type=BodyType.AVERAGE, face_shape=FaceShape.SQUARE,
+            head_scale=0.92,
+            skin_tone="medium", shirt_style=ShirtStyle.T_SHIRT,
+            shirt_color=(50, 95, 185), pants_color=(35, 40, 65),
+            shoes_color=(30, 20, 15), hair_style=HairStyle.SHORT,
+            hair_color="dark_brown",
+            eye_size=0.85,
+        )
+
+    @classmethod
+    def list_names(cls) -> tuple:
+        """Returns the tuple of all built-in preset identifiers."""
+        return (
+            "default",
+            "businessman",
+            "software_engineer",
+            "student",
+            "athlete",
+            "child",
+            "scientist",
+            "punk",
+            "gentleman",
+            "casual",
+            "aviator",
+            "woman_leader",
+            "classic_man",
+        )
+
+    @classmethod
+    def get(cls, name: str) -> CharacterConfig:
+        """Resolves a built-in preset by name (case-insensitive) and returns a fresh `CharacterConfig`."""
+        key = str(name or "default").strip().lower().replace("-", "_").replace(" ", "_")
+        factories = {
+            "default": cls.default,
+            "businessman": cls.businessman,
+            "software_engineer": cls.software_engineer,
+            "student": cls.student,
+            "athlete": cls.athlete,
+            "child": cls.child,
+            "scientist": cls.scientist,
+            "punk": cls.punk,
+            "gentleman": cls.gentleman,
+            "casual": cls.casual,
+            "aviator": cls.aviator,
+            "woman_leader": cls.woman_leader,
+            "classic_man": cls.classic_man,
+        }
+        factory = factories.get(key)
+        if factory is None:
+            supported = ", ".join(cls.list_names())
+            raise ValueError(f"Unknown character preset {name!r}. Supported presets: {supported}")
+        return factory()
+
+
+__all__ = ["CharacterPresets"]
+
+================================================================================
+# FILE: registry.py
+================================================================================
+"""
+Client character registry, resolution, and extensible custom-layer hook system.
+
+Allows each client workspace (`clients/<client_name>/_brand/characters.py`) to
+define custom brand-aligned characters, face/proportion overrides, and
+client-specific Skia overlay layers without polluting the core engine.
+"""
+
+from __future__ import annotations
+
+import colorsys
+import importlib
+import importlib.util
+import sys
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+
+import skia
+
+from .config import CharacterConfig, _coerce_rgb, _coerce_str_tuple
+from .presets import CharacterPresets
+from .types import ShirtStyle
+
+
+@dataclass(frozen=True)
+class CharacterLayerContext:
+    """Drawing context passed to registered custom Skia character layer hooks."""
+
+    surface: Any
+    canvas: Optional[skia.Canvas]
+    cx: float
+    cy: float
+    width: float
+    height: float
+    sc: float
+    config: CharacterConfig
+    opacity: int = 255
+    yaw: float = 0.0
+    is_back: bool = False
+    is_3d_atlas: bool = False
+
+
+CharacterLayerFn = Callable[[CharacterLayerContext], None]
+
+_CUSTOM_LAYER_REGISTRY: Dict[str, CharacterLayerFn] = {}
+
+
+def register_character_layer(layer_id: str, fn: CharacterLayerFn) -> None:
+    """Registers a custom Skia layer renderer callable under `layer_id`."""
+    key = str(layer_id).strip()
+    if not key:
+        raise ValueError("layer_id must be a non-empty string.")
+    if not callable(fn):
+        raise TypeError(f"Layer renderer for {key!r} must be callable.")
+    _CUSTOM_LAYER_REGISTRY[key] = fn
+
+
+def get_character_layer(layer_id: str) -> Optional[CharacterLayerFn]:
+    """Returns the registered custom layer callable for `layer_id`, or None."""
+    return _CUSTOM_LAYER_REGISTRY.get(str(layer_id).strip())
+
+
+def list_character_layers() -> Dict[str, CharacterLayerFn]:
+    """Returns a shallow copy of all registered custom character layer callables."""
+    return dict(_CUSTOM_LAYER_REGISTRY)
+
+
+def draw_registered_layers(layer_ids: Tuple[str, ...], ctx: CharacterLayerContext) -> None:
+    """Executes all registered custom layer renderers listed in `layer_ids`."""
+    if not layer_ids:
+        return
+    for lid in layer_ids:
+        fn = get_character_layer(lid)
+        if fn is not None:
+            fn(ctx)
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _import_client_characters_module(client_name: str) -> Optional[Any]:
+    """Imports `clients.<client_name>._brand.characters` if present on disk."""
+    name = str(client_name or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise ValueError(f"Invalid client_name: {client_name!r}")
+    root = _repo_root()
+    clients_dir = (root / "clients").resolve()
+    client_dir = (clients_dir / name).resolve()
+    if client_dir.parent != clients_dir:
+        raise ValueError(f"Invalid client_name path traversal: {client_name!r}")
+    root_str = str(root)
+    if root_str not in sys.path:
+        sys.path.insert(0, root_str)
+
+    for fpath, mod_name in (
+        (client_dir / "_brand" / "characters.py", f"clients.{name}._brand.characters"),
+        (client_dir / "characters.py", f"clients.{name}.characters"),
+    ):
+        if not fpath.is_file():
+            continue
+        try:
+            return importlib.import_module(mod_name)
+        except ImportError:
+            spec = importlib.util.spec_from_file_location(mod_name, str(fpath))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules[mod_name] = mod
+                try:
+                    spec.loader.exec_module(mod)
+                except Exception:
+                    sys.modules.pop(mod_name, None)
+                    raise
+                return mod
+    return None
+
+
+def load_client_characters(
+    client_name: Optional[str] = None,
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """
+    Loads `CLIENT_CHARACTERS` and `DEFAULT_CHARACTER` from
+    `clients/<client_name>/_brand/characters.py`.
+    Returns `(characters_map, default_character_key)`.
+    """
+    if not client_name:
+        return {}, None
+    mod = _import_client_characters_module(str(client_name).strip())
+    if mod is None:
+        return {}, None
+    raw_map = getattr(mod, "CLIENT_CHARACTERS", None)
+    char_map = dict(raw_map) if isinstance(raw_map, Mapping) else {}
+    default_key = getattr(mod, "DEFAULT_CHARACTER", None)
+    if default_key is not None:
+        default_key = str(default_key)
+    elif char_map:
+        default_key = next(iter(char_map))
+    return char_map, default_key
+
+
+def _materialize_entry(entry: Any) -> CharacterConfig:
+    """Converts a registry entry (factory, CharacterConfig, or dict) into a fresh CharacterConfig."""
+    if callable(entry):
+        res = entry()
+        if isinstance(res, CharacterConfig):
+            return replace(res)
+        if isinstance(res, Mapping):
+            return CharacterConfig.from_dict(res)
+        raise TypeError(f"Character factory must return CharacterConfig or mapping, got {type(res).__name__}")
+    if isinstance(entry, CharacterConfig):
+        return replace(entry)
+    if isinstance(entry, Mapping):
+        return CharacterConfig.from_dict(entry)
+    raise TypeError(f"Unsupported character registry entry type: {type(entry).__name__}")
+
+
+def _resolve_key_insensitive(mapping: Mapping[str, Any], key: str) -> Optional[Any]:
+    if key in mapping:
+        return mapping[key]
+    low = key.lower()
+    for k, v in mapping.items():
+        if str(k).lower() == low:
+            return v
+    return None
+
+
+def list_client_characters(client_name: Optional[str] = None) -> Dict[str, CharacterConfig]:
+    """Materializes all named characters defined for `client_name` (or built-in presets if omitted)."""
+    if client_name:
+        char_map, _ = load_client_characters(client_name)
+        return {str(k): _materialize_entry(v) for k, v in char_map.items()}
+    return {name: CharacterPresets.get(name) for name in CharacterPresets.list_names()}
+
+
+def validate_client_characters(client_name: str, render_smoke: bool = True) -> List[str]:
+    """
+    Validates all characters in `clients/<client_name>/_brand/characters.py`:
+    - Verifies `CLIENT_CHARACTERS` and `DEFAULT_CHARACTER`
+    - Checks registered `custom_*_layers` and `chest_logo_path` existence
+    - Optionally runs a headless `PuppetCharacter` pose/expression/yaw/draw smoke test
+    Returns the list of validated character names, raising `ValueError` on any error.
+    """
+    char_map, default_key = load_client_characters(client_name)
+    if not char_map:
+        raise ValueError(f"No CLIENT_CHARACTERS found for client {client_name!r}.")
+    if not default_key or _resolve_key_insensitive(char_map, default_key) is None:
+        raise ValueError(f"DEFAULT_CHARACTER {default_key!r} is missing from CLIENT_CHARACTERS for {client_name!r}.")
+
+    errors: List[str] = []
+    validated: List[str] = []
+    if render_smoke:
+        from engine import Camera2D
+        from engine.core.surface import Surface
+        from .rig import PuppetCharacter
+        from .types import Expression
+
+        surf = Surface(320, 320)
+        cam = Camera2D()
+
+    for name in char_map:
+        try:
+            cfg = resolve_character_config(client_name, str(name))
+            for attr in ("custom_face_layers", "custom_head_layers", "custom_torso_layers"):
+                for lid in getattr(cfg, attr, ()) or ():
+                    if get_character_layer(lid) is None:
+                        errors.append(f"{name}: unregistered {attr} layer {lid!r}")
+            if cfg.chest_logo_path:
+                lp = Path(cfg.chest_logo_path)
+                if not lp.is_file() and not (_repo_root() / cfg.chest_logo_path).is_file():
+                    errors.append(f"{name}: missing chest_logo_path {cfg.chest_logo_path!r}")
+            if render_smoke:
+                rig = PuppetCharacter(scale_factor=140.0, config=cfg)
+                try:
+                    for expr in (Expression.NEUTRAL, Expression.HAPPY, Expression.THINKING):
+                        rig.set_expression(expr, weight=0.0)
+                        rig.set_yaw(head_yaw=0.35, body_yaw=0.15)
+                        rig.set_talk_state(0.55, 1.1)
+                        rig.draw(surf, cam)
+                finally:
+                    rig.release()
+            validated.append(str(name))
+        except Exception as exc:
+            errors.append(f"{name}: {exc}")
+
+    if errors:
+        raise ValueError("Client character validation failed:\n  - " + "\n  - ".join(errors))
+    return validated
+
+
+STUDIO_GLASSES_PEWTER: Tuple[int, int, int] = (142, 156, 180)
+
+_STUDIO_OUTFIT_BASES: Dict[str, Dict[str, Any]] = {
+    "suit": {
+        "shirt_style": ShirtStyle.SUIT,
+        "shirt_color": (34, 42, 60),
+        "pants_color": (20, 24, 36),
+        "shoes_color": (24, 28, 38),
+        "tie": True,
+        "bowtie": False,
+    },
+    "smart": {
+        "shirt_style": ShirtStyle.DRESS_SHIRT,
+        "shirt_color": (46, 54, 72),
+        "pants_color": (22, 26, 38),
+        "shoes_color": (24, 28, 38),
+        "tie": False,
+        "bowtie": False,
+    },
+    "dress_shirt": {
+        "shirt_style": ShirtStyle.DRESS_SHIRT,
+        "shirt_color": (46, 54, 72),
+        "pants_color": (22, 26, 38),
+        "shoes_color": (24, 28, 38),
+        "tie": False,
+        "bowtie": False,
+    },
+    "casual": {
+        "shirt_style": ShirtStyle.HOODIE,
+        "shirt_color": (38, 46, 66),
+        "pants_color": (24, 28, 40),
+        "shoes_color": (26, 30, 42),
+        "tie": False,
+        "bowtie": False,
+    },
+    "hoodie": {
+        "shirt_style": ShirtStyle.HOODIE,
+        "shirt_color": (38, 46, 66),
+        "pants_color": (24, 28, 40),
+        "shoes_color": (26, 30, 42),
+        "tie": False,
+        "bowtie": False,
+    },
+    "t_shirt": {
+        "shirt_style": ShirtStyle.T_SHIRT,
+        "shirt_color": (44, 52, 72),
+        "pants_color": (24, 28, 40),
+        "shoes_color": (26, 30, 42),
+        "tie": False,
+        "bowtie": False,
+    },
+}
+
+
+def clamp_wardrobe_chroma(
+    rgb: Tuple[int, int, int],
+    *,
+    max_sat: float = 0.45,
+    max_val: float = 0.72,
+    min_val: float = 0.08,
+) -> Tuple[int, int, int]:
+    """Tames garment saturation and brightness into low-chroma editorial studio neutrals."""
+    r, g, b = (max(0, min(255, int(c))) / 255.0 for c in rgb[:3])
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    s = min(s, float(max_sat))
+    v = max(float(min_val), min(v, float(max_val)))
+    nr, ng, nb = colorsys.hsv_to_rgb(h, s, v)
+    return (int(round(nr * 255.0)), int(round(ng * 255.0)), int(round(nb * 255.0)))
+
+
+def derive_wardrobe_accent(
+    rgb: Tuple[int, int, int],
+    *,
+    max_sat: float = 0.58,
+    min_val: float = 0.36,
+    max_val: float = 0.80,
+) -> Tuple[int, int, int]:
+    """Derives a refined, non-neon editorial accessory accent (e.g. silk tie) from any brand/video color."""
+    r, g, b = (max(0, min(255, int(c))) / 255.0 for c in rgb[:3])
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    s = min(s, float(max_sat))
+    v = max(float(min_val), min(v, float(max_val)))
+    nr, ng, nb = colorsys.hsv_to_rgb(h, s, v)
+    return (int(round(nr * 255.0)), int(round(ng * 255.0)), int(round(nb * 255.0)))
+
+
+def apply_video_wardrobe(
+    base_cfg: CharacterConfig,
+    *,
+    outfit: Optional[str] = None,
+    accent_color: Optional[Any] = None,
+    shirt_color: Optional[Any] = None,
+    pants_color: Optional[Any] = None,
+    shoes_color: Optional[Any] = None,
+    tie: Optional[bool] = None,
+    tie_color: Optional[Any] = None,
+    bowtie: Optional[bool] = None,
+    bowtie_color: Optional[Any] = None,
+    custom_torso_layers: Optional[Tuple[str, ...]] = None,
+    open_suit_front: Optional[bool] = None,
+    clamp_garment_chroma: bool = True,
+) -> CharacterConfig:
+    """
+    Applies per-video studio wardrobe styling onto a fixed character identity without
+    altering face, hair, body proportions, or signature glasses.
+    """
+    cfg = replace(base_cfg)
+    if outfit is not None:
+        key = str(outfit).strip().lower()
+        preset = _STUDIO_OUTFIT_BASES.get(key)
+        if preset is None:
+            valid = ", ".join(sorted(_STUDIO_OUTFIT_BASES))
+            raise ValueError(f"Unknown studio outfit {outfit!r}. Valid options: {valid}")
+        cfg.shirt_style = preset["shirt_style"]
+        cfg.shirt_color = preset["shirt_color"]
+        cfg.pants_color = preset["pants_color"]
+        cfg.shoes_color = preset["shoes_color"]
+        cfg.tie = preset["tie"]
+        cfg.bowtie = preset["bowtie"]
+        if custom_torso_layers is None:
+            cfg.custom_torso_layers = ()
+        if open_suit_front is None:
+            cfg.open_suit_front = False
+
+    eff_accent = _coerce_rgb(accent_color) if accent_color is not None else None
+    if eff_accent is not None:
+        muted_acc = derive_wardrobe_accent(eff_accent)
+        cfg.tie_color = muted_acc
+        cfg.bowtie_color = muted_acc
+
+    if shirt_color is not None:
+        sc_rgb = _coerce_rgb(shirt_color)
+        if sc_rgb is not None:
+            cfg.shirt_color = clamp_wardrobe_chroma(sc_rgb) if clamp_garment_chroma else sc_rgb
+    if pants_color is not None:
+        pc_rgb = _coerce_rgb(pants_color)
+        if pc_rgb is not None:
+            cfg.pants_color = clamp_wardrobe_chroma(pc_rgb, max_sat=0.35, max_val=0.45) if clamp_garment_chroma else pc_rgb
+    if shoes_color is not None:
+        sh_rgb = _coerce_rgb(shoes_color)
+        if sh_rgb is not None:
+            cfg.shoes_color = clamp_wardrobe_chroma(sh_rgb, max_sat=0.35, max_val=0.45) if clamp_garment_chroma else sh_rgb
+    if tie is not None:
+        cfg.tie = bool(tie)
+    if tie_color is not None:
+        tc_rgb = _coerce_rgb(tie_color)
+        if tc_rgb is not None:
+            cfg.tie_color = derive_wardrobe_accent(tc_rgb) if clamp_garment_chroma else tc_rgb
+    if bowtie is not None:
+        cfg.bowtie = bool(bowtie)
+    if bowtie_color is not None:
+        bc_rgb = _coerce_rgb(bowtie_color)
+        if bc_rgb is not None:
+            cfg.bowtie_color = derive_wardrobe_accent(bc_rgb) if clamp_garment_chroma else bc_rgb
+    if custom_torso_layers is not None:
+        cfg.custom_torso_layers = _coerce_str_tuple(custom_torso_layers)
+    if open_suit_front is not None:
+        cfg.open_suit_front = bool(open_suit_front)
+    return cfg
+
+
+def resolve_character_config(
+    client_name: Optional[str] = None,
+    character_name: Optional[str] = None,
+    overrides: Optional[Mapping[str, Any]] = None,
+    *,
+    wardrobe: Optional[Mapping[str, Any]] = None,
+) -> CharacterConfig:
+    """
+    Resolves a fresh `CharacterConfig` using precedence:
+    1. `clients/<client_name>/_brand/characters.py` (`character_name` or `DEFAULT_CHARACTER`)
+    2. Built-in `CharacterPresets` by name
+    3. `CharacterPresets.default()`
+    Then applies optional `wardrobe` (via `apply_video_wardrobe`) and `overrides`.
+    """
+    cfg: Optional[CharacterConfig] = None
+    char_key = str(character_name).strip() if character_name else ""
+
+    if client_name:
+        char_map, default_key = load_client_characters(client_name)
+        lookup_key = char_key or (default_key or "")
+        if lookup_key and char_map:
+            entry = _resolve_key_insensitive(char_map, lookup_key)
+            if entry is not None:
+                cfg = _materialize_entry(entry)
+
+    if cfg is None and char_key:
+        try:
+            cfg = CharacterPresets.get(char_key)
+        except ValueError:
+            cfg = None
+
+    if cfg is None:
+        cfg = CharacterPresets.default()
+
+    if wardrobe:
+        cfg = apply_video_wardrobe(cfg, **dict(wardrobe))
+
+    if overrides:
+        cfg = CharacterConfig.from_dict(overrides, base=cfg)
+
+    return cfg
+
+
+__all__ = [
+    "CharacterLayerContext",
+    "CharacterLayerFn",
+    "STUDIO_GLASSES_PEWTER",
+    "apply_video_wardrobe",
+    "clamp_wardrobe_chroma",
+    "derive_wardrobe_accent",
+    "draw_registered_layers",
+    "get_character_layer",
+    "list_character_layers",
+    "list_client_characters",
+    "load_client_characters",
+    "register_character_layer",
+    "resolve_character_config",
+    "validate_client_characters",
+]
+
+================================================================================
+# FILE: rig.py
+================================================================================
+"""
+Core puppet character rig combining FK joints, layered Skia rendering, and idle animation.
+"""
+
+from collections import OrderedDict
+from dataclasses import replace
+from typing import Any, Dict, Optional, Tuple
+
+from engine.core.surface import Surface
+from engine.nodes import NodeGroup
+from .config import CharacterConfig
+from ._render_3d import _release_hybrid_state
+from ._rig_builder import _RigBuilderMixin
+from ._rig_fk import _RigFKMixin
+from ._rig_idle import _RigIdleMixin
+from ._rig_profiles import CHARACTER_EYEBROW_PROFILES
+from ._rig_render import _RigRenderMixin
+from ._rig_stamps import _RigStampMixin
+from .types import Expression, HandPose
+
+
+class PuppetCharacter(_RigFKMixin, _RigBuilderMixin, _RigRenderMixin, _RigStampMixin, _RigIdleMixin, NodeGroup):
+    """Configurable puppet character with FK rigging, layered Skia drawing, and idle animation."""
+
+    def __init__(
+        self,
+        scale_factor: float = 100,
+        config: Optional[CharacterConfig] = None,
+        use_gl: bool = True,
+        **kwargs,
+    ):
+        """Initialize instance state."""
+        super().__init__(**kwargs)
+        self.scale_factor = scale_factor
+        self._use_gl = bool(use_gl)
+        self.config = replace(config) if config is not None else CharacterConfig()
+        self.config.use_gl = (self._use_gl and self.config.use_gl) if hasattr(self.config, "use_gl") else self._use_gl
+        self._body_params = self.config.get_body_params()
+
+        self.joint_angles: Dict[str, float] = dict(self.DEFAULT_JOINT_ANGLES)
+        self.hand_pose_L: HandPose = HandPose.RELAXED
+        self.hand_pose_R: HandPose = HandPose.RELAXED
+        self.hand_open_L: Optional[float] = None
+        self.hand_open_R: Optional[float] = None
+
+        self._pointing_active: bool = False
+        self._pointing_weight: float = 0.0
+        self._pointing_weight_manual: bool = False
+        self._pointing_target: Optional[Any] = None
+        self._pointing_arm: str = "auto"
+        self._pointing_resolved_arm: str = "right"
+        self._pointing_angles: Tuple[float, float] = (
+            self.DEFAULT_JOINT_ANGLES["shoulder_R"],
+            self.DEFAULT_JOINT_ANGLES["elbow_R"],
+        )
+        self._pointing_elbow_bend: float = 0.0
+        self._pointing_camera: Any = None
+        self._pointing_surface: Any = None
+        self._pose_override_joints: set = set()
+        self._last_gaze_time: Optional[float] = None
+        self._head_yaw: float = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
+        self._body_yaw: float = max(-1.0, min(1.0, float(getattr(self.config, "body_yaw", 0.0))))
+        self.mouth_open: Optional[float] = None
+        self.mouth_width: float = 1.0
+        self.mouth_lip_tuck: float = 0.0
+        self.mouth_smile: Optional[float] = None
+        self.mouth_viseme_from: Optional[str] = None
+        self.mouth_viseme_to: Optional[str] = None
+        self.mouth_viseme_blend: float = 0.0
+        self.blink_amount: float = 0.0
+        self._talk_pitch_offset: float = 0.0
+        self._talk_yaw_offset: float = 0.0
+        self._talk_brow_lift: float = 0.0
+        self._talk_arm_offsets: Dict[str, float] = {}
+        self._hand_blend_L: Optional[Tuple[Any, Optional[float], Any, Optional[float], float]] = None
+        self._hand_blend_R: Optional[Tuple[Any, Optional[float], Any, Optional[float], float]] = None
+        self._lock_lower_body: bool = False
+        self._thinking_arm_disabled: bool = False
+        self._continuous_smile_bias: Optional[float] = None
+        self._init_rigify_state()
+        self._stamp_cache: OrderedDict = OrderedDict()
+        self.enable_stamp_cache: bool = True
+
+        self.build_body()
+        self.set_expression(Expression.NEUTRAL)
+        self._apply_initial_rotations()
+        self.update_pose()
+        self.right_forearm = self.body_parts["lower_arm_R"]
+        self.left_forearm = self.body_parts["lower_arm_L"]
+
+    def release(self) -> None:
+        """Releases cached Skia stamps and GPU 3D mesh/atlas resources held by this character."""
+        if hasattr(self, "_stamp_cache"):
+            self._stamp_cache.clear()
+        st3d = getattr(self, "_state_3d", None)
+        if st3d is not None:
+            if st3d.get("body_mesh") is not None:
+                st3d["body_mesh"].release()
+            if st3d.get("acc_state") is not None:
+                for item in st3d["acc_state"].get("items", ()):
+                    item["mesh"].release()
+            self._state_3d = None
+        st_hyb = getattr(self, "_state_hybrid_3d", None)
+        if st_hyb is not None:
+            _release_hybrid_state(st_hyb)
+            self._state_hybrid_3d = None
+
+    def rebuild(self, new_config: Optional[CharacterConfig] = None) -> None:
+        """Rebuilds the puppet hierarchy after changes to config or scale_factor."""
+        if new_config is not None:
+            self.config = replace(new_config)
+        use_gl_pref = getattr(self, "_use_gl", True)
+        if hasattr(self.config, "use_gl"):
+            self.config.use_gl = bool(use_gl_pref and self.config.use_gl)
+        self.release()
+        self.children.clear()
+        self._body_params = self.config.get_body_params()
+        self._head_yaw = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
+        self._body_yaw = max(-1.0, min(1.0, float(getattr(self.config, "body_yaw", 0.0))))
+        self.mouth_open = None
+        self.mouth_width = 1.0
+        self.mouth_lip_tuck = 0.0
+        self.mouth_smile = None
+        self.mouth_viseme_from = None
+        self.mouth_viseme_to = None
+        self.mouth_viseme_blend = 0.0
+        self.blink_amount = 0.0
+        self._talk_pitch_offset = 0.0
+        self._talk_yaw_offset = 0.0
+        self._talk_brow_lift = 0.0
+        self._talk_arm_offsets = {}
+        self._hand_blend_L = None
+        self._hand_blend_R = None
+        self._lock_lower_body = False
+        self._thinking_arm_disabled = False
+        self._continuous_smile_bias = None
+        self._init_rigify_state()
+        self._reset_dynamic_pose_state()
+        self.build_body()
+        self.set_expression(getattr(self, "expression", Expression.NEUTRAL), force=True)
+        self._apply_initial_rotations()
+        self.update_pose()
+        self.right_forearm = self.body_parts.get("lower_arm_R")
+        self.left_forearm = self.body_parts.get("lower_arm_L")
+
+
+__all__ = [
+    "CHARACTER_EYEBROW_PROFILES",
+    "PuppetCharacter",
+    "Surface",
+]
+
+================================================================================
+# FILE: studio_comp.py
+================================================================================
+"""
+Studio Film-Grade Character Compositor.
+
+Integrates rigged 3D + 2.5D PuppetCharacters seamlessly into cinema-lit scenes
+with Rec.709 film saturation/exposure grading, obsidian shadow-toe matching,
+directional key/fill rim light-wrap, and grounded lower-stage ambient depth.
+Uses SIMD Skia ColorFilters and gradient shaders (zero slow 2D ImageFilter blurs).
+"""
+
+from typing import Any, Optional, Tuple
+import skia
+
+
+RGBColor = Tuple[int, int, int]
+
+
+def _clamp01(val: float) -> float:
+    return max(0.0, min(1.0, float(val)))
+
+
+def _build_film_grade_matrix(
+    saturation: float,
+    exposure: float,
+    ambient_rgb: RGBColor,
+    ambient_lift: float,
+    tint_rgb: Tuple[float, float, float] = (0.98, 0.99, 1.02),
+) -> skia.ColorFilter:
+    """Constructs a Rec.709 filmic color-grading matrix with subtle cool shadow-toe matching."""
+    s = max(0.0, float(saturation))
+    inv_s = 1.0 - s
+    rw, gw, bw = 0.2126 * inv_s, 0.7152 * inv_s, 0.0722 * inv_s
+    e = max(0.1, float(exposure))
+    tr, tg, tb = float(tint_rgb[0]), float(tint_rgb[1]), float(tint_rgb[2])
+    lift = _clamp01(ambient_lift)
+    off_r = (float(ambient_rgb[0]) / 255.0) * lift
+    off_g = (float(ambient_rgb[1]) / 255.0) * lift
+    off_b = (float(ambient_rgb[2]) / 255.0) * lift
+    return skia.ColorFilters.Matrix([
+        (rw + s) * e * tr, gw * e * tr,       bw * e * tr,       0.0, off_r,
+        rw * e * tg,       (gw + s) * e * tg, bw * e * tg,       0.0, off_g,
+        rw * e * tb,       gw * e * tb,       (bw + s) * e * tb, 0.0, off_b,
+        0.0,               0.0,               0.0,               1.0, 0.0,
+    ])
+
+
+def draw_studio_composited_character(
+    character: Any,
+    surface: Any,
+    camera: Any = None,
+    *,
+    opacity: float = 1.0,
+    saturation: float = 0.84,
+    exposure: float = 0.92,
+    ambient_rgb: RGBColor = (12, 16, 26),
+    ambient_lift: float = 0.22,
+    key_rim_color: Optional[RGBColor] = (104, 198, 222),
+    key_rim_alpha: int = 98,
+    key_rim_offset: Tuple[float, float] = (3.4, -0.8),
+    fill_rim_color: Optional[RGBColor] = (92, 146, 214),
+    fill_rim_alpha: int = 48,
+    fill_rim_offset: Tuple[float, float] = (-2.6, -1.2),
+    bottom_fade_frac: float = 0.22,
+    bottom_fade_alpha: int = 165,
+    backdrop_shadow_alpha: int = 105,
+    tint_rgb: Tuple[float, float, float] = (0.97, 0.99, 1.03),
+) -> None:
+    """
+    Renders a ``PuppetCharacter`` seamlessly integrated into the active scene lighting.
+
+    Combines Rec.709 filmic saturation/exposure grading, shadow-toe black-point matching,
+    directional dual-rim light-wrap matching nearby luminous elements, and a
+    grounded lower-stage atmospheric falloff at full multi-worker rendering speed.
+    """
+    if character is None or not getattr(character, "visible", True):
+        return
+    char_op = _clamp01(float(getattr(character, "opacity", 255)) / 255.0)
+    eff_op = _clamp01(opacity)
+    if eff_op <= 0.01 or char_op <= 0.01:
+        return
+    canvas = getattr(surface, "canvas", None)
+    if canvas is None:
+        character.draw(surface, camera=camera)
+        return
+
+    character.update_pose()
+    bx, by, bw, bh = character.get_bounding_box()
+    sx0, sy0 = character.resolve_point(bx, by, surface, camera)
+    sx1, sy1 = character.resolve_point(bx + bw, by + bh, surface, camera)
+    rx0, ry0 = min(sx0, sx1), min(sy0, sy1)
+    rx1, ry1 = max(sx0, sx1), max(sy0, sy1)
+    cw, ch_px = max(4.0, rx1 - rx0), max(4.0, ry1 - ry0)
+    pad = max(24.0, 0.08 * max(cw, ch_px))
+    bounds = skia.Rect.MakeLTRB(float(rx0 - pad), float(ry0 - pad), float(rx1 + pad), float(ry1 + pad))
+
+    # 1. Soft radial backdrop depth halo behind torso/head (SIMD radial shader — zero Gaussian stall)
+    drop_a = max(0, min(255, int(round(backdrop_shadow_alpha * eff_op * char_op))))
+    if drop_a > 2:
+        scx, scy = 0.5 * (rx0 + rx1), 0.5 * (ry0 + ry1)
+        srx, sry = max(8.0, cw * 0.58), max(8.0, ch_px * 0.54)
+        sh_rad = skia.GradientShader.MakeRadial(
+            center=skia.Point(0.0, 0.0),
+            radius=float(srx),
+            colors=[
+                skia.ColorSetARGB(drop_a, 4, 6, 12),
+                skia.ColorSetARGB(int(drop_a * 0.45), 4, 6, 12),
+                skia.ColorSetARGB(0, 4, 6, 12),
+            ],
+            positions=[0.0, 0.52, 1.0],
+        )
+        canvas.save()
+        canvas.translate(float(scx), float(scy))
+        canvas.scale(1.0, float(sry / srx))
+        canvas.drawCircle(0.0, 0.0, float(srx), skia.Paint(Shader=sh_rad, AntiAlias=True))
+        canvas.restore()
+
+    # 2. Fast Rec.709 color-graded character layer
+    grade_cf = _build_film_grade_matrix(saturation, exposure, ambient_rgb, ambient_lift, tint_rgb=tint_rgb)
+    layer_paint = skia.Paint(ColorFilter=grade_cf, Alphaf=float(eff_op))
+    canvas.saveLayer(bounds, layer_paint)
+    try:
+        character.draw(surface, camera=camera)
+
+        # 3. Directional grazing key/fill rim wrap & subtle shadow side strictly inside character alpha (kSrcATop)
+        kr = key_rim_color or ambient_rgb
+        fr = fill_rim_color or ambient_rgb
+        k_a = max(0, min(255, int(round(key_rim_alpha * 0.45)))) if key_rim_color else 0
+        f_a = max(0, min(255, int(round(fill_rim_alpha * 0.50)))) if fill_rim_color else 0
+        kx, ky = float(key_rim_offset[0]), float(key_rim_offset[1])
+        fx, fy = float(fill_rim_offset[0]), float(fill_rim_offset[1])
+        key_on_left = kx < 0.0
+        fill_on_left = fx < 0.0 if abs(fx) > 1e-4 else (not key_on_left)
+        p_fill_x = float(rx0 if fill_on_left else rx1)
+        p_key_x = float(rx0 if key_on_left else rx1)
+        if abs(p_fill_x - p_key_x) < 1e-3:
+            p_fill_x = float(rx1 if key_on_left else rx0)
+        mid_y = float(0.5 * (ry0 + ry1))
+        p_fill_y = mid_y + max(-0.25, min(0.25, fy * 0.08)) * ch_px
+        p_key_y = mid_y + max(-0.25, min(0.25, ky * 0.08)) * ch_px
+        dir_grad = skia.GradientShader.MakeLinear(
+            points=[skia.Point(p_fill_x, p_fill_y), skia.Point(p_key_x, p_key_y)],
+            colors=[
+                skia.ColorSetARGB(f_a, int(fr[0]), int(fr[1]), int(fr[2])),
+                skia.ColorSetARGB(26, int(ambient_rgb[0]), int(ambient_rgb[1]), int(ambient_rgb[2])),
+                skia.ColorSetARGB(0, 0, 0, 0),
+                skia.ColorSetARGB(int(k_a * 0.35), int(kr[0]), int(kr[1]), int(kr[2])),
+                skia.ColorSetARGB(k_a, int(kr[0]), int(kr[1]), int(kr[2])),
+            ],
+            positions=[0.0, 0.14, 0.54, 0.86, 1.0],
+        )
+        canvas.drawRect(bounds, skia.Paint(Shader=dir_grad, BlendMode=skia.BlendMode.kSrcATop, AntiAlias=True))
+
+        # Overhead or underlit rim catchlight guided by key_rim_offset[1]
+        if key_rim_color is not None and k_a > 2 and abs(ky) > 1e-4:
+            if ky < 0.0:
+                v_p0, v_p1 = skia.Point(0.0, float(ry0)), skia.Point(0.0, float(ry0 + ch_px * 0.24))
+            else:
+                v_p0, v_p1 = skia.Point(0.0, float(ry1)), skia.Point(0.0, float(ry1 - ch_px * 0.24))
+            top_grad = skia.GradientShader.MakeLinear(
+                points=[v_p0, v_p1],
+                colors=[
+                    skia.ColorSetARGB(int(k_a * 0.48), int(kr[0]), int(kr[1]), int(kr[2])),
+                    skia.ColorSetARGB(0, int(kr[0]), int(kr[1]), int(kr[2])),
+                ],
+                positions=[0.0, 1.0],
+            )
+            canvas.drawRect(bounds, skia.Paint(Shader=top_grad, BlendMode=skia.BlendMode.kSrcATop, AntiAlias=True))
+
+        # 4. Grounded lower-stage atmospheric vignette blending waist smoothly into dark floor
+        if bottom_fade_alpha > 2 and bottom_fade_frac > 0.01:
+            y_fade_top = ry1 - ch_px * min(0.45, float(bottom_fade_frac))
+            bot_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(0.0, float(y_fade_top)), skia.Point(0.0, float(ry1 + 4.0))],
+                colors=[
+                    skia.ColorSetARGB(0, int(ambient_rgb[0]), int(ambient_rgb[1]), int(ambient_rgb[2])),
+                    skia.ColorSetARGB(max(0, min(255, int(bottom_fade_alpha))), int(ambient_rgb[0]), int(ambient_rgb[1]), int(ambient_rgb[2])),
+                ],
+                positions=[0.0, 1.0],
+            )
+            canvas.drawRect(bounds, skia.Paint(Shader=bot_grad, BlendMode=skia.BlendMode.kSrcATop, AntiAlias=True))
+    finally:
+        canvas.restore()
+
+
+__all__ = ["draw_studio_composited_character"]
+
+================================================================================
+# FILE: types.py
+================================================================================
+"""
+Enums defining character anatomy, styling, and expressions.
+"""
+
+from enum import Enum
+
+
+class FaceShape(Enum):
+    """Supported cranial and jawline silhouettes."""
+
+    OVAL = "oval"
+    ROUND = "round"
+    SQUARE = "square"
+    DIAMOND = "diamond"
+    HEART = "heart"
+
+
+class BodyType(Enum):
+    """Preset torso and limb proportion archetypes."""
+
+    AVERAGE = "average"
+    SLIM = "slim"
+    STOCKY = "stocky"
+    CHILD = "child"
+    TALL = "tall"
+
+
+class HairStyle(Enum):
+    """Supported hairstyle silhouettes."""
+
+    BALD = "bald"
+    SHORT = "short"
+    MEDIUM = "medium"
+    LONG = "long"
+    MOHAWK = "mohawk"
+    BUN = "bun"
+    SPIKY = "spiky"
+    SIDE_PART = "side_part"
+
+
+class ShirtStyle(Enum):
+    """Supported upper-body garment silhouettes."""
+
+    T_SHIRT = "t_shirt"
+    DRESS_SHIRT = "dress_shirt"
+    HOODIE = "hoodie"
+    TANK_TOP = "tank_top"
+    SUIT = "suit"
+
+
+class Expression(Enum):
+    """Supported facial expressions."""
+
+    NEUTRAL = "neutral"
+    HAPPY = "happy"
+    SAD = "sad"
+    SURPRISED = "surprised"
+    ANGRY = "angry"
+    THINKING = "thinking"
+
+
+class HandPose(Enum):
+    """Supported sculpted hand poses."""
+
+    RELAXED = "relaxed"
+    OPEN = "open"
+    POINT = "point"
+    THINKING = "thinking"
+    FIST = "fist"
+    PINCH = "pinch"
+    GRIP = "grip"
+    PEACE = "peace"
+    THUMBS_UP = "thumbs_up"
+
+
+__all__ = [
+    "BodyType",
+    "Expression",
+    "FaceShape",
+    "HairStyle",
+    "HandPose",
+    "ShirtStyle",
+]

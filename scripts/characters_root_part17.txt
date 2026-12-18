@@ -1,0 +1,1545 @@
+
+================================================================================
+# FILE: accessories.py
+================================================================================
+"""
+Procedural facial accessories (glasses, aviators, baseball caps, beanies, top hats) for characters.
+"""
+
+import math
+import skia
+
+from engine.core.surface import Surface
+from ._acc_glasses import _build_aviator_lens_path, _draw_glasses, _draw_lens_glass_effect
+from ._acc_hats import _draw_baseball_cap, _draw_knit_beanie, _draw_top_hat
+from .config import CharacterConfig
+
+
+def _draw_accessories(
+    surface: Surface, cx: float, cy: float, head_w: float, head_h: float, sc: float,
+    config: CharacterConfig, opacity: int, back_view: bool = False,
+    draw_glasses: bool = True, draw_hat: bool = True, head_yaw: float = 0.0,
+    ear_pitch_dy: float = 0.0,
+) -> None:
+    """Draws glasses and/or hat accessories for a rigged character head with 2.5D yaw parallax."""
+    eff_op = max(0, min(255, int(opacity)))
+    if eff_op <= 0:
+        return
+    has_glasses = config.glasses and not back_view and draw_glasses
+    has_hat = config.hat and draw_hat
+    if not has_glasses and not has_hat:
+        return
+    yaw = max(-1.0, min(1.0, float(head_yaw)))
+    hw, hh = float(head_w * sc), float(head_h * sc)
+    if hw <= 0.0 or hh <= 0.0:
+        return
+    cx_f, cy_f = float(cx), float(cy)
+
+    canvas = getattr(surface, "canvas", surface)
+    needs_alpha = eff_op < 255
+    if needs_alpha:
+        canvas.saveLayerAlpha(skia.Rect(cx_f - hw * 2.2, cy_f - hh * 2.2, cx_f + hw * 2.2, cy_f + hh * 1.8), eff_op)
+
+    if has_glasses:
+        # Match cranial brow/eye plane (`z_glasses = 0.325 * hw`) and foreshortening (`cos(yaw * 0.48)`)
+        yaw_rad = yaw * 0.48
+        gx_shift = (0.325 * hw) * math.sin(yaw_rad)
+        g_scale_x = max(0.76, math.cos(yaw_rad))
+        canvas.save()
+        canvas.translate(cx_f + gx_shift, cy_f)
+        canvas.scale(float(g_scale_x), 1.0)
+        canvas.translate(-cx_f, -cy_f)
+        _draw_glasses(surface, cx_f, cy_f, head_w, head_h, sc, config, head_yaw=yaw, gx_shift=gx_shift, g_scale_x=g_scale_x, ear_pitch_dy=ear_pitch_dy)
+        canvas.restore()
+    if has_hat:
+        hx_shift = yaw * hw * (-0.022 if back_view else 0.022)
+        hat_hw = max(2.0, hw * (1.0 - 0.056 * (yaw ** 2)))
+        hat_cx = cx_f + hx_shift
+        head_top4 = cy_f - hh * 0.5
+        hat_drawers = {"top_hat": _draw_top_hat, "cap": _draw_baseball_cap, "beanie": _draw_knit_beanie}
+        drawer = hat_drawers.get(config.hat_style)
+        if drawer is not None:
+            drawer(surface, hat_cx, hat_hw, hh, head_top4, config, back_view=back_view)
+
+    if needs_alpha:
+        canvas.restore()
+
+
+__all__ = [
+    "_build_aviator_lens_path",
+    "_draw_accessories",
+    "_draw_baseball_cap",
+    "_draw_knit_beanie",
+    "_draw_lens_glass_effect",
+    "_draw_top_hat",
+]
+
+================================================================================
+# FILE: archetypes.py
+================================================================================
+"""
+Specialized character archetypes (ManCharacter, WomanCharacter).
+"""
+
+from dataclasses import replace
+from typing import Optional
+
+from .config import CharacterConfig
+from .rig import PuppetCharacter
+from .types import BodyType, FaceShape, HairStyle, ShirtStyle
+
+
+class ManCharacter(PuppetCharacter):
+    """Male character archetype defaulting to square jaw, short dark hair, and casual t-shirt."""
+
+    def __init__(
+        self,
+        scale_factor: float = 100,
+        config: CharacterConfig = None,
+        direction: str = "front",
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+        **kwargs,
+    ):
+        """Initialize instance state."""
+        if config is None:
+            config = CharacterConfig(
+                character_id="classic_man",
+                body_type=BodyType.AVERAGE,
+                face_shape=FaceShape.SQUARE,
+                skin_tone="medium",
+                shirt_style=ShirtStyle.T_SHIRT,
+                shirt_color=(50, 80, 160),
+                pants_color=(35, 35, 70),
+                shoes_color=(30, 20, 10),
+                hair_style=HairStyle.SHORT,
+                hair_color="dark_brown",
+            )
+        elif not config.character_id:
+            config = replace(config, character_id="classic_man")
+        super().__init__(scale_factor=scale_factor, config=config, **kwargs)
+        self.direction = direction
+        if x is not None:
+            self.x = x
+        if y is not None:
+            self.y = y
+        self.update_pose()
+
+
+class WomanCharacter(PuppetCharacter):
+    """Female leader character archetype with slim build, oval face, suit, and long hair."""
+
+    def __init__(
+        self,
+        scale_factor: float = 100,
+        config: CharacterConfig = None,
+        direction: str = "front",
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+        **kwargs,
+    ):
+        """Initialize instance state."""
+        if config is None:
+            config = CharacterConfig(
+                character_id="woman_leader",
+                body_type=BodyType.SLIM,
+                face_shape=FaceShape.OVAL,
+                skin_tone="light",
+                shirt_style=ShirtStyle.SUIT,
+                shirt_color=(20, 30, 60),
+                pants_color=(20, 25, 55),
+                shoes_color=(20, 10, 10),
+                hair_style=HairStyle.LONG,
+                hair_color="dark_brown",
+                width_factor=1.08,
+                limb_thickness=1.04,
+                brow_y_offset=0.010,
+                eye_size=0.86,
+                face_width=0.95,
+            )
+        elif not config.character_id:
+            config = replace(config, character_id="woman_leader")
+        super().__init__(scale_factor=scale_factor, config=config, **kwargs)
+        self.direction = direction
+        if x is not None:
+            self.x = x
+        if y is not None:
+            self.y = y
+        self.update_pose()
+
+
+__all__ = ["ManCharacter", "WomanCharacter"]
+
+================================================================================
+# FILE: clothing.py
+================================================================================
+"""
+Procedural clothing and apparel renderers (suit, dress shirt, hoodie, tank top, t-shirt, neckwear).
+Facade dispatching garment style builders and re-exporting neckwear helpers.
+"""
+
+from functools import lru_cache
+import math
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional, Tuple
+import skia
+
+from engine.core.surface import Surface
+from ._clothing_casual import (
+    _draw_hoodie_torso,
+    _draw_standalone_neckwear,
+    _draw_tank_top_torso,
+    _draw_tshirt_torso,
+)
+from ._clothing_neckwear import (
+    _draw_bowtie,
+    _draw_hoodie_grommet_and_aglet,
+    _draw_rounded_neck_collar,
+    _draw_shirt_button,
+    _make_ribbon_polygon,
+)
+from ._clothing_shirts import _draw_dress_shirt_torso, _draw_suit_torso
+from ._prim_torso import get_neck_specs, get_torso_path
+from .registry import CharacterLayerContext, draw_registered_layers
+from .types import BodyType, ShirtStyle
+
+
+@lru_cache(maxsize=32)
+def _load_logo_asset(logo_path: str) -> Tuple[str, Any]:
+    """Loads and caches a PNG/WebP/JPG Skia Image or SVGDOM for chest logo rendering."""
+    p = Path(logo_path)
+    if not p.is_file():
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        candidate = repo_root / logo_path
+        if candidate.is_file():
+            p = candidate
+        else:
+            return ("none", None)
+    try:
+        data = p.read_bytes()
+        if p.suffix.lower() == ".svg":
+            dom = skia.SVGDOM.MakeFromStream(skia.MemoryStream(data))
+            return ("svg", dom) if dom is not None else ("none", None)
+        img = skia.Image.MakeFromEncoded(skia.Data.MakeWithCopy(data))
+        return ("img", img) if img is not None else ("none", None)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return ("none", None)
+
+
+def _draw_chest_logo(canvas: Optional[skia.Canvas], params: Dict[str, Any]) -> None:
+    """Draws an optional client logo badge onto the upper-left chest area."""
+    if canvas is None or params.get("is_back"):
+        return
+    cfg = params.get("cfg")
+    logo_path = getattr(cfg, "chest_logo_path", None) if cfg is not None else None
+    if not logo_path:
+        return
+    kind, asset = _load_logo_asset(str(logo_path))
+    if asset is None:
+        return
+
+    tw, th = float(params["tw"]), float(params["th"])
+    itx, top_y = float(params["itx"]), float(params["top_y"])
+    logo_scale = max(0.1, float(getattr(cfg, "chest_logo_scale", 1.0)))
+    off_x, off_y = getattr(cfg, "chest_logo_offset", (0.0, 0.0))
+
+    target_w = tw * 0.22 * logo_scale
+    cx = itx + tw * (0.20 + float(off_x))
+    cy = top_y + th * (0.24 + float(off_y))
+
+    canvas.save()
+    if kind == "svg":
+        csize = asset.containerSize()
+        ow = csize.width() if csize.width() > 0 else 100.0
+        oh = csize.height() if csize.height() > 0 else 100.0
+        target_h = target_w * (oh / ow)
+        asset.setContainerSize(skia.Size(ow, oh))
+        canvas.translate(cx - target_w * 0.5, cy - target_h * 0.5)
+        canvas.scale(target_w / ow, target_h / oh)
+        asset.render(canvas)
+    elif kind == "img":
+        ow = max(1.0, float(asset.width()))
+        oh = max(1.0, float(asset.height()))
+        target_h = target_w * (oh / ow)
+        dst = skia.Rect.MakeXYWH(cx - target_w * 0.5, cy - target_h * 0.5, target_w, target_h)
+        canvas.drawImageRect(asset, dst, skia.SamplingOptions(skia.FilterMode.kLinear))
+    canvas.restore()
+
+
+_STYLE_DRAWERS: Dict[ShirtStyle, Callable[[Surface, Optional[skia.Canvas], Dict[str, Any]], None]] = {
+    ShirtStyle.SUIT: _draw_suit_torso,
+    ShirtStyle.DRESS_SHIRT: _draw_dress_shirt_torso,
+    ShirtStyle.HOODIE: _draw_hoodie_torso,
+    ShirtStyle.T_SHIRT: _draw_tshirt_torso,
+    ShirtStyle.TANK_TOP: _draw_tank_top_torso,
+}
+
+
+def _draw_shirt_and_neckwear(
+    surface: Surface, cx: float, cy: float, torso_w: float, torso_h: float,
+    sc: float, config: Any, opacity: int = 255, body_yaw: float = 0.0,
+    sh_lift_l: float = 0.0, sh_lift_r: float = 0.0,
+    spine_bend: float = 0.0, pelvis_tilt: float = 0.0,
+    is_3d_atlas: bool = False,
+    is_back: bool = False,
+) -> None:
+    """Dispatches tailored upper-body garment and neckwear rendering with 2.5D yaw parallax."""
+    if not config:
+        return
+    yaw = max(-1.0, min(1.0, float(body_yaw)))
+    eff_tw = torso_w * math.cos(yaw * 0.42)
+    tw, th = int(round(eff_tw * sc)), int(round(torso_h * sc))
+    if tw <= 0 or th <= 0:
+        return
+
+    style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+    r, g, b = getattr(config, "shirt_color", (50, 100, 200))[:3]
+    cid = getattr(config, "character_id", "")
+    body = getattr(config, "body_type", BodyType.AVERAGE)
+    bp = config.get_body_params() if hasattr(config, "get_body_params") else {}
+    sf_est = (torso_w * sc) / (0.58 * bp.get("torso_w", 1.0))
+
+    placket_shift = yaw * tw * 0.10
+    itx, ity = int(round(cx + placket_shift)), int(round(cy))
+    top_y, bot_y = int(math.floor(cy - torso_h * sc * 0.5)), int(math.ceil(cy + torso_h * sc * 0.5))
+    canvas = getattr(surface, "canvas", None)
+    needs_alpha = opacity < 255 and canvas is not None
+    if needs_alpha:
+        canvas.saveLayerAlpha(skia.Rect(float(itx - tw * 2.5), float(top_y - th * 0.5), float(itx + tw * 2.5), float(bot_y + th * 1.5)), int(opacity))
+
+    _, _, neck_cur_w, _, _ = get_neck_specs(sf_est, config)
+    c_br = int(5.5 * sf_est / 100)
+    torso_path = get_torso_path(
+        float(round(cx)), float(ity), float(tw), float(th), float(c_br), config,
+        sh_lift_l=sh_lift_l, sh_lift_r=sh_lift_r,
+        spine_bend=spine_bend, pelvis_tilt=pelvis_tilt,
+    )
+    clipped_yaw = abs(yaw) > 1e-3 and canvas is not None
+    if clipped_yaw:
+        canvas.save()
+        canvas.clipPath(torso_path, doAntiAlias=True)
+
+    params = {
+        "cx": cx + placket_shift, "cy": cy, "torso_w": eff_tw, "torso_h": torso_h, "sc": sc,
+        "tw": tw, "th": th, "itx": itx, "ity": ity, "top_y": top_y, "bot_y": bot_y,
+        "r": r, "g": g, "b": b, "cfg": config, "cid": cid, "body": body,
+        "style": style, "sf_est": sf_est, "c_br": c_br, "neck_cur_w": neck_cur_w,
+        "torso_path": torso_path,
+        "is_3d_atlas": bool(is_3d_atlas),
+        "is_back": bool(is_back),
+        "is_necktie": bool(getattr(config, "tie", False)),
+        "is_bowtie": bool(getattr(config, "bowtie", False)),
+        "tie_col": getattr(config, "tie_color", (180, 30, 30)),
+    }
+    drawer = _STYLE_DRAWERS.get(style)
+    if drawer is not None and ((not is_back) or style == ShirtStyle.HOODIE):
+        drawer(surface, canvas, params)
+    if not is_back:
+        if clipped_yaw and params["is_bowtie"]:
+            canvas.restore()
+            _draw_standalone_neckwear(surface, params)
+            canvas.save()
+            canvas.clipPath(torso_path, doAntiAlias=True)
+        else:
+            _draw_standalone_neckwear(surface, params)
+        _draw_chest_logo(canvas, params)
+
+    custom_torso = getattr(config, "custom_torso_layers", ()) or ()
+    if custom_torso:
+        ctx = CharacterLayerContext(
+            surface=surface,
+            canvas=canvas,
+            cx=float(params["cx"]),
+            cy=float(cy),
+            width=float(eff_tw),
+            height=float(torso_h),
+            sc=float(sc),
+            config=config,
+            opacity=int(opacity),
+            yaw=float(yaw),
+            is_back=bool(is_back),
+            is_3d_atlas=bool(is_3d_atlas),
+        )
+        draw_registered_layers(tuple(custom_torso), ctx)
+
+    if clipped_yaw:
+        canvas.restore()
+    if needs_alpha and canvas is not None:
+        canvas.restore()
+
+
+def _get_shirt_mods(style: ShirtStyle) -> dict:
+    """Returns garment capability flags for the given `ShirtStyle`."""
+    base = {"collar": False, "v_neck": False, "sleeveless": False, "lapel": False, "hood": False, "overlay_color": None}
+    if style == ShirtStyle.DRESS_SHIRT:
+        base["collar"] = True
+    elif style == ShirtStyle.HOODIE:
+        base["hood"] = True
+    elif style == ShirtStyle.TANK_TOP:
+        base["sleeveless"] = True
+    elif style == ShirtStyle.SUIT:
+        base["collar"] = True
+        base["lapel"] = True
+    return base
+
+
+__all__ = [
+    "_draw_bowtie",
+    "_draw_hoodie_grommet_and_aglet",
+    "_draw_rounded_neck_collar",
+    "_draw_shirt_and_neckwear",
+    "_draw_shirt_button",
+    "_get_shirt_mods",
+    "_make_ribbon_polygon",
+]
+
+================================================================================
+# FILE: config.py
+================================================================================
+"""
+Character configuration dataclass defining all anatomical and aesthetic properties.
+"""
+
+from dataclasses import asdict, dataclass, fields
+from typing import Any, Dict, Mapping, Optional, Tuple
+
+from .types import FaceShape, BodyType, HairStyle, ShirtStyle
+from .palettes import SKIN_TONES, SKIN_TRIADS, HAIR_COLORS, derive_skin_triad
+
+
+def _coerce_enum(enum_cls: Any, val: Any, default: Any) -> Any:
+    """Coerces a string value/name or enum instance into `enum_cls`."""
+    if isinstance(val, enum_cls):
+        return val
+    if isinstance(val, str):
+        s = val.strip()
+        for member in enum_cls:
+            if member.value.lower() == s.lower() or member.name.lower() == s.lower():
+                return member
+    return default
+
+
+def _coerce_rgb(val: Any) -> Optional[Tuple[int, int, int]]:
+    """Coerces an RGB list/tuple or '#rgb'/'#rrggbb' hex string into a clamped 3-int tuple."""
+    if val is None:
+        return None
+    if isinstance(val, str):
+        s = val.strip().lstrip("#")
+        if len(s) == 3:
+            s = "".join(ch * 2 for ch in s)
+        if len(s) == 6:
+            return tuple(max(0, min(255, int(s[i:i + 2], 16))) for i in (0, 2, 4))  # type: ignore[return-value]
+        raise ValueError(f"Invalid hex color string: {val!r}")
+    if isinstance(val, (list, tuple)) and len(val) >= 3:
+        return tuple(max(0, min(255, int(val[i]))) for i in range(3))  # type: ignore[return-value]
+    raise ValueError(f"Invalid RGB color value: {val!r}")
+
+
+def _coerce_str_tuple(val: Any) -> Tuple[str, ...]:
+    """Coerces a string or iterable of strings into a hashable tuple of layer IDs."""
+    if val is None:
+        return ()
+    if isinstance(val, str):
+        return (val,) if val.strip() else ()
+    return tuple(str(x) for x in val if str(x).strip())
+
+
+def _coerce_bool(val: Any) -> bool:
+    """Coerces booleans and JSON-style strings ('true'/'false'/'1'/'0') safely."""
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("true", "1", "yes", "on"):
+            return True
+        if s in ("false", "0", "no", "off", ""):
+            return False
+        raise ValueError(f"Invalid boolean string: {val!r}")
+    return bool(val)
+
+
+@dataclass
+class CharacterConfig:
+    """All parameters to define a unique character."""
+    # Body
+    body_type: BodyType = BodyType.AVERAGE
+    height_factor: float = 1.0        # multiplier on total height
+    width_factor: float = 1.0         # multiplier on torso/limb width
+    limb_thickness: float = 1.0       # multiplier on limb thickness
+    arm_thickness: float = 1.0        # multiplier on arm thickness specifically
+    leg_thickness: float = 1.0        # multiplier on leg thickness specifically
+
+    # Face
+    face_shape: FaceShape = FaceShape.OVAL
+    head_scale: float = 1.0           # multiplier on cranial + facial feature size
+    face_width: float = 1.0           # multiplier
+    face_height: float = 1.0          # multiplier
+    jaw_width: float = 1.0            # multiplier on lower-jaw / gonial contour width
+    chin_length: float = 1.0          # multiplier on chin vertical drop
+    cheek_fullness: float = 1.0       # multiplier on mid-face / cheekbone width
+    forehead_height: float = 1.0      # multiplier on upper cranial vault height
+    eye_size: float = 0.86            # multiplier on eye radius
+    pupil_size: float = 1.0           # multiplier on pupil radius
+    eye_spacing: float = 1.0          # multiplier on distance between eyes
+    eye_color: Optional[Tuple[int, int, int]] = None  # None = warm natural hazel/chestnut (65, 45, 32)
+    brow_spacing: float = 1.0         # multiplier on distance between eyebrows
+    brow_y_offset: float = 0.0        # shift eyebrows up/down (negative = up)
+    mouth_y_offset: float = 0.0       # shift mouth up/down (multiplier of head height)
+    lip_color: Optional[Tuple[int, int, int]] = None  # None = natural skin-harmonized lip tone
+    nose_style: str = "sculpted"      # "sculpted" or "button"
+    nose_scale: float = 1.0           # multiplier on overall nose prominence
+    nose_width: float = 1.0           # multiplier on alar/bridge width
+    nose_length: float = 1.0          # multiplier on bridge length
+    face_border: bool = False          # boundary stroke separating face from neck and ears
+    face_border_color: Optional[Tuple[int, int, int]] = None  # None = dynamic warm skin shadow tone
+    face_border_width: float = 1.0    # multiplier on default proportional border width
+
+    # Skin (3-tier harmonious skin colors: face, neck, and arms/hands)
+    skin_tone: str = "light"          # key into SKIN_TONES or "custom"
+    skin_color: Tuple[int, int, int] = (255, 224, 189)  # used when skin_tone="custom"
+    neck_color: Optional[Tuple[int, int, int]] = None  # None = dynamic warm neck shadow tone
+    limb_skin_color: Optional[Tuple[int, int, int]] = None  # None = matched warm hands/arms skin tone
+
+    # Clothing
+    shirt_style: ShirtStyle = ShirtStyle.T_SHIRT
+    shirt_color: Tuple[int, int, int] = (65, 105, 225)
+    pants_color: Tuple[int, int, int] = (50, 50, 50)
+    shoes_color: Tuple[int, int, int] = (20, 20, 20)
+
+    # Hair
+    hair_style: HairStyle = HairStyle.SHORT
+    hair_color: str = "dark_brown"            # key into HAIR_COLORS or "custom"
+    hair_color_rgb: Tuple[int, int, int] = (60, 40, 25)  # used when hair_color="custom"
+    suppress_base_hair: bool = False          # skip built-in front hair when replaced by custom_head_layers
+
+    # Accessories
+    glasses: bool = False
+    glasses_color: Tuple[int, int, int] = (40, 40, 40)
+    glasses_style: str = "round"      # "round", "square", "aviator"
+    glasses_scale: float = 1.0
+    glasses_width_scale: float = 1.0
+    glasses_height_scale: float = 1.0
+    hat: bool = False
+    hat_color: Tuple[int, int, int] = (40, 40, 60)
+    hat_style: str = "cap"            # "cap", "beanie", "top_hat"
+    bowtie: bool = False
+    bowtie_color: Tuple[int, int, int] = (180, 30, 30)
+    tie: bool = False
+    tie_color: Tuple[int, int, int] = (215, 35, 45)
+    tie_style: str = "classic"
+    open_suit_front: bool = False     # True hides inner dress-shirt triangle/collar on suits for custom open-blazer tops
+    direction_back: bool = False      # true if facing away from camera
+    character_id: str = ""
+    use_gl: bool = True
+    composite_layer: bool = False
+    drop_shadow: bool = False
+    shadow_opacity: float = 0.25
+    shadow_scale: float = 1.0
+    shadow_offset_y: float = 0.0
+
+    # 2.5D Volumetric Depth, Lighting & Orientation
+    enable_25d: bool = True
+    enable_3d_body: bool = True       # Procedural watertight 3D DQS + XPBD body via ModernGL
+    head_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
+    body_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
+    eye_contact_camera: bool = True   # Keep pupils locked onto camera lens (VOR) while talking/anchoring; non-talking yawing looks in the turned direction
+    light_angle: float = -42.0        # studio key light direction in degrees (-42 = upper-left)
+    depth_intensity: float = 1.0      # multiplier for 2.5D shading, rim light & cast shadows
+
+    # Client-Specific Custom Assets & Layer Hooks (all hashable for stamp caching)
+    chest_logo_path: Optional[str] = None
+    chest_logo_scale: float = 1.0
+    chest_logo_offset: Tuple[float, float] = (0.0, 0.0)
+    custom_face_layers: Tuple[str, ...] = ()
+    custom_head_layers: Tuple[str, ...] = ()
+    custom_torso_layers: Tuple[str, ...] = ()
+
+    def get_skin(self) -> Tuple[int, int, int]:
+        """Returns the resolved face skin RGB color tuple."""
+        if self.skin_tone == "custom":
+            return self.skin_color
+        return SKIN_TONES.get(self.skin_tone, SKIN_TONES["light"])
+
+    def get_neck_color(self) -> Tuple[int, int, int]:
+        """Return a harmonious, realistic subtle ambient shade of face skin tone for the neck."""
+        if self.neck_color is not None:
+            return self.neck_color[:3]
+        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+            return SKIN_TRIADS[self.skin_tone]["neck"]
+        return derive_skin_triad(self.get_skin())["neck"]
+
+    def get_limb_skin_color(self) -> Tuple[int, int, int]:
+        """Return the base skin tone for bare arms and hands (unified with Skin_Base unless overridden)."""
+        if self.limb_skin_color is not None:
+            return self.limb_skin_color[:3]
+        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+            return SKIN_TRIADS[self.skin_tone]["limb"]
+        return derive_skin_triad(self.get_skin())["limb"]
+
+    def get_skin_line_color(self) -> Tuple[int, int, int]:
+        """Return the warm contour stroke color (`Skin_Line`) for hand/skin boundary separation."""
+        if self.face_border_color is not None:
+            return self.face_border_color[:3]
+        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+            return SKIN_TRIADS[self.skin_tone]["line"]
+        return derive_skin_triad(self.get_skin())["line"]
+
+    def get_skin_triad(self) -> Dict[str, Tuple[int, int, int]]:
+        """Return the studio skin color ramp: `{'face', 'neck', 'limb', 'line'}`."""
+        return {
+            "face": self.get_skin(),
+            "neck": self.get_neck_color(),
+            "limb": self.get_limb_skin_color(),
+            "line": self.get_skin_line_color(),
+        }
+
+    def get_hair_rgb(self) -> Tuple[int, int, int]:
+        """Returns the resolved hair RGB color tuple."""
+        if self.hair_color == "custom":
+            return self.hair_color_rgb
+        return HAIR_COLORS.get(self.hair_color, HAIR_COLORS["dark_brown"])
+
+    def get_body_params(self) -> dict:
+        """Return body proportion multipliers based on body_type."""
+        base = {
+            BodyType.AVERAGE: {"torso_w": 1.0,  "torso_h": 1.0,  "arm_len": 1.0,  "leg_len": 1.0,  "head_scale": 1.0,  "limb_thick": 1.0},
+            BodyType.SLIM:    {"torso_w": 0.84, "torso_h": 1.03, "arm_len": 1.02, "leg_len": 1.02, "head_scale": 0.96, "limb_thick": 0.93},
+            BodyType.STOCKY:  {"torso_w": 1.16, "torso_h": 0.96, "arm_len": 0.96, "leg_len": 0.96, "head_scale": 1.02, "limb_thick": 1.0},
+            BodyType.CHILD:   {"torso_w": 0.82, "torso_h": 0.72, "arm_len": 0.76, "leg_len": 0.72, "head_scale": 0.88, "limb_thick": 1.0},
+            BodyType.TALL:    {"torso_w": 0.86, "torso_h": 1.06, "arm_len": 1.04, "leg_len": 1.05, "head_scale": 0.96, "limb_thick": 0.95},
+        }
+        p = base.get(self.body_type, base[BodyType.AVERAGE]).copy()
+        p["torso_w"] *= self.width_factor
+        p["torso_h"] *= self.height_factor
+        p["arm_len"] *= self.height_factor
+        p["leg_len"] *= self.height_factor
+        p["head_scale"] *= self.head_scale
+        return p
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serializes this configuration to a JSON-friendly plain dictionary."""
+        raw = asdict(self)
+        for key in ("body_type", "face_shape", "hair_style", "shirt_style"):
+            val = raw.get(key)
+            if hasattr(val, "value"):
+                raw[key] = val.value
+        for key, val in list(raw.items()):
+            if isinstance(val, tuple):
+                raw[key] = list(val)
+        return raw
+
+    @classmethod
+    def from_dict(cls, data: Optional[Mapping[str, Any]], base: Optional["CharacterConfig"] = None) -> "CharacterConfig":
+        """Constructs a `CharacterConfig` from a dictionary, optionally starting from a preset or base config."""
+        if not data and base is None:
+            return cls()
+        payload = dict(data or {})
+        preset_name = payload.pop("preset", None)
+        if base is not None:
+            cfg_dict = asdict(base)
+        elif preset_name:
+            from .presets import CharacterPresets
+
+            cfg_dict = asdict(CharacterPresets.get(str(preset_name)))
+        else:
+            cfg_dict = asdict(cls())
+
+        enum_fields = {
+            "body_type": BodyType,
+            "face_shape": FaceShape,
+            "hair_style": HairStyle,
+            "shirt_style": ShirtStyle,
+        }
+        optional_rgb_fields = {
+            "eye_color", "lip_color", "face_border_color", "neck_color", "limb_skin_color",
+        }
+        required_rgb_fields = {
+            "skin_color", "shirt_color", "pants_color", "shoes_color", "hair_color_rgb",
+            "glasses_color", "hat_color", "bowtie_color", "tie_color",
+        }
+        rgb_fields = optional_rgb_fields | required_rgb_fields
+        layer_fields = {"custom_face_layers", "custom_head_layers", "custom_torso_layers"}
+        lower_str_fields = {"skin_tone", "hair_color", "glasses_style", "hat_style", "nose_style", "tie_style"}
+        field_objs = {f.name: f for f in fields(cls)}
+        valid_fields = set(field_objs)
+
+        for key, val in payload.items():
+            if key not in valid_fields:
+                continue
+            default_val = getattr(cls, key, None)
+            if key in enum_fields:
+                cfg_dict[key] = _coerce_enum(enum_fields[key], val, cfg_dict[key])
+            elif key in rgb_fields:
+                if key in required_rgb_fields and val is None:
+                    raise ValueError(f"Required RGB field {key!r} cannot be None.")
+                cfg_dict[key] = _coerce_rgb(val)
+                if key == "skin_color" and "skin_tone" not in payload and val is not None:
+                    cfg_dict["skin_tone"] = "custom"
+                elif key == "hair_color_rgb" and "hair_color" not in payload and val is not None:
+                    cfg_dict["hair_color"] = "custom"
+            elif key == "chest_logo_offset":
+                if val is None:
+                    cfg_dict[key] = (0.0, 0.0)
+                elif isinstance(val, (list, tuple)) and len(val) >= 2:
+                    cfg_dict[key] = (float(val[0]), float(val[1]))
+                else:
+                    raise ValueError(f"Invalid chest_logo_offset value: {val!r}")
+            elif key in layer_fields:
+                cfg_dict[key] = _coerce_str_tuple(val)
+            elif key in lower_str_fields:
+                if val is not None and str(val).strip():
+                    cfg_dict[key] = str(val).strip().lower()
+            elif type(default_val) is bool:
+                cfg_dict[key] = _coerce_bool(val)
+            elif type(default_val) is float:
+                if val is not None:
+                    cfg_dict[key] = float(val)
+            elif type(default_val) is int:
+                if val is not None:
+                    cfg_dict[key] = int(val)
+            else:
+                cfg_dict[key] = val
+
+        return cls(**cfg_dict)
+
+
+__all__ = ["CharacterConfig"]
+
+================================================================================
+# FILE: feet.py
+================================================================================
+"""
+Stylized sculpted vector leg, trouser-hem, and shoe/foot rendering for rigged 2D characters.
+"""
+
+import math
+from typing import Any, Dict, Tuple
+import skia
+
+from engine.core.surface import Surface, _parse_color
+from ._limb_mesh import render_deformable_limb
+from ._opts import expose_opts_signature, extract_opts, rgb_luminance, shade_rgb
+from .types import ShirtStyle
+
+
+def _resolve_outward_sign(u1y: float, is_left: bool) -> float:
+    """Determines whether `+n = (-u1y, u1x)` or `-n` points anatomically outward for a foot."""
+    nx = -u1y
+    outward_x = -1.0 if is_left else 1.0
+    if abs(nx) > 1e-4:
+        return 1.0 if (nx * outward_x) >= 0.0 else -1.0
+    return 1.0 if not is_left else -1.0
+
+
+def _shoe_pt(
+    ankle_px: Tuple[float, float], u1: Tuple[float, float], out_n: Tuple[float, float],
+    r: float, f: float, s: float,
+) -> Tuple[float, float]:
+    """Maps shoe-local `(forward, side)` normalized coords to pixel coordinates."""
+    return (
+        ankle_px[0] + (f * u1[0] + s * out_n[0]) * r,
+        ankle_px[1] + (f * u1[1] + s * out_n[1]) * r,
+    )
+
+
+def _build_shoe_path(
+    ankle_px: Tuple[float, float], u1: Tuple[float, float], out_n: Tuple[float, float],
+    r: float, is_dress: bool = False,
+) -> skia.Path:
+    """Builds a sculpted 3/4-front shoe silhouette tucked smoothly beneath the trouser cuff."""
+    if is_dress:
+        # Tailored executive dress shoe: sleek collar, sculpted medial arch, tapered almond toe
+        s_col_in, s_col_out = -0.64, 0.66
+        s_lat, s_med = 0.82, -0.66
+        s_toe_out, s_toe_in = 0.48, -0.36
+        tip_f, tip_s = 1.055, 0.06
+        arch_f, arch_s = 0.14, -0.60
+    else:
+        # Clean court sneaker: structured sidewall, rounded toe box
+        s_col_in, s_col_out = -0.66, 0.68
+        s_lat, s_med = 0.90, -0.74
+        s_toe_out, s_toe_in = 0.64, -0.50
+        tip_f, tip_s = 1.04, 0.07
+        arch_f, arch_s = 0.10, -0.68
+
+    path = skia.Path()
+    path.moveTo(*_shoe_pt(ankle_px, u1, out_n, r, -0.54, s_col_in))
+    path.lineTo(*_shoe_pt(ankle_px, u1, out_n, r, -0.54, s_col_out))
+    path.cubicTo(
+        *_shoe_pt(ankle_px, u1, out_n, r, -0.22, s_col_out + 0.04),
+        *_shoe_pt(ankle_px, u1, out_n, r, 0.14, s_lat * 0.94),
+        *_shoe_pt(ankle_px, u1, out_n, r, 0.50, s_lat),
+    )
+    path.cubicTo(
+        *_shoe_pt(ankle_px, u1, out_n, r, 0.78, s_lat * 0.96),
+        *_shoe_pt(ankle_px, u1, out_n, r, 0.95, s_toe_out + 0.08),
+        *_shoe_pt(ankle_px, u1, out_n, r, 0.985, s_toe_out),
+    )
+    path.cubicTo(
+        *_shoe_pt(ankle_px, u1, out_n, r, tip_f, s_toe_out * 0.55),
+        *_shoe_pt(ankle_px, u1, out_n, r, tip_f, s_toe_in * 0.45),
+        *_shoe_pt(ankle_px, u1, out_n, r, 0.985, s_toe_in),
+    )
+    path.cubicTo(
+        *_shoe_pt(ankle_px, u1, out_n, r, 0.92, s_med - 0.02),
+        *_shoe_pt(ankle_px, u1, out_n, r, 0.52, s_med),
+        *_shoe_pt(ankle_px, u1, out_n, r, arch_f, arch_s),
+    )
+    path.cubicTo(
+        *_shoe_pt(ankle_px, u1, out_n, r, -0.14, arch_s - 0.01),
+        *_shoe_pt(ankle_px, u1, out_n, r, -0.34, s_col_in),
+        *_shoe_pt(ankle_px, u1, out_n, r, -0.54, s_col_in),
+    )
+    path.close()
+    return path
+
+
+def _draw_shoe_shadow_and_base(
+    canvas: skia.Canvas, shoe_path: skia.Path, ankle_px: Tuple[float, float], u1: Tuple[float, float],
+    out_n: Tuple[float, float], foot_r: float, shoe_color: Tuple[int, int, int], eff_a: float,
+) -> None:
+    """Draws the grounded floor contact oval shadow and solid shoe upper fill."""
+    sh_off = max(0.7, foot_r * 0.14)
+    canvas.save()
+    canvas.translate(u1[0] * sh_off, u1[1] * sh_off)
+    canvas.drawPath(shoe_path, skia.Paint(
+        Color=_parse_color((6, 8, 16, int(round(52 * eff_a)))),
+        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.9, foot_r * 0.16)), AntiAlias=True,
+    ))
+    canvas.restore()
+    # Tight crisp floor contact ellipse directly under outsole
+    cx, cy = _shoe_pt(ankle_px, u1, out_n, foot_r, 1.03, 0.08)
+    rx, ry = max(1.5, foot_r * 0.72), max(0.7, foot_r * 0.12)
+    canvas.save()
+    canvas.translate(float(cx), float(cy))
+    canvas.rotate(math.degrees(math.atan2(u1[1], u1[0])) - 90.0)
+    canvas.drawOval(
+        skia.Rect.MakeLTRB(-rx, -ry, rx, ry),
+        skia.Paint(
+            Color=_parse_color((4, 6, 12, int(round(62 * eff_a)))),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.5, foot_r * 0.06)),
+            AntiAlias=True,
+        ),
+    )
+    canvas.restore()
+    canvas.drawPath(shoe_path, skia.Paint(Color=_parse_color(shoe_color, eff_a), Style=skia.Paint.kFill_Style, AntiAlias=True))
+
+
+def _draw_dress_shoe_details(
+    canvas: skia.Canvas, ankle_px: Tuple[float, float], u1: Tuple[float, float], out_n: Tuple[float, float],
+    foot_r: float, shoe_color: Tuple[int, int, int], lum: float, eff_a: float, is_back: bool,
+) -> None:
+    """Draws tailored Oxford vamp quarters, lace bars, cap-toe seam, specular leather sheen, and stacked welt sole."""
+    if not is_back:
+        # 1. Polished calfskin toe-cap & vamp specular reflection (subtle studio gloss preserving deep black leather)
+        cap_c = _shoe_pt(ankle_px, u1, out_n, foot_r, 0.58, 0.08)
+        cap_r = max(1.5, foot_r * 0.54)
+        cap_a = int(round((26 if lum < 45 else 34) * eff_a))
+        cap_grad = skia.GradientShader.MakeRadial(
+            skia.Point(*cap_c), float(cap_r),
+            [_parse_color((255, 250, 244, cap_a)), _parse_color((255, 250, 244, 0))],
+            [0.0, 1.0], skia.TileMode.kClamp,
+        )
+        canvas.drawCircle(float(cap_c[0]), float(cap_c[1]), float(cap_r), skia.Paint(Shader=cap_grad, AntiAlias=True))
+
+        # 2. Instep tongue shading & quarter-panel V-seam descending beneath trouser hem
+        seam_dark = (6, 6, 10, int(round(92 * eff_a))) if lum < 55 else (*shade_rgb(shoe_color, 0.42), int(round(125 * eff_a)))
+        seam_hi = (255, 250, 244, int(round((14 if lum < 55 else 26) * eff_a)))
+        sw_fine = max(0.50, foot_r * 0.042)
+
+        # Curved stitched cap-toe line across forefoot
+        cap_line = skia.Path()
+        cap_line.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.48, -0.80))
+        cap_line.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.54, 0.06), *_shoe_pt(ankle_px, u1, out_n, foot_r, 0.48, 0.88))
+        canvas.drawPath(cap_line, skia.Paint(Color=_parse_color(seam_dark), Style=skia.Paint.kStroke_Style, StrokeWidth=sw_fine * 1.15, AntiAlias=True))
+        cap_bevel = skia.Path()
+        cap_bevel.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.505, -0.78))
+        cap_bevel.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.565, 0.06), *_shoe_pt(ankle_px, u1, out_n, foot_r, 0.505, 0.86))
+        canvas.drawPath(cap_bevel, skia.Paint(Color=_parse_color(seam_hi), Style=skia.Paint.kStroke_Style, StrokeWidth=sw_fine * 0.80, AntiAlias=True))
+
+        # Subtle instep throat / Oxford vamp seam & tonal lace bars
+        tongue_shade = skia.Path()
+        tongue_shade.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, -0.35, -0.15))
+        tongue_shade.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.14, -0.09))
+        tongue_shade.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.21, 0.05), *_shoe_pt(ankle_px, u1, out_n, foot_r, 0.14, 0.19))
+        tongue_shade.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, -0.35, 0.24))
+        tongue_shade.close()
+        canvas.drawPath(tongue_shade, skia.Paint(Color=_parse_color((0, 0, 0, int(round(44 * eff_a)))), AntiAlias=True))
+
+        q_path = skia.Path()
+        q_path.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, -0.32, -0.19))
+        q_path.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.14, -0.12), *_shoe_pt(ankle_px, u1, out_n, foot_r, 0.20, 0.05))
+        q_path.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.14, 0.22), *_shoe_pt(ankle_px, u1, out_n, foot_r, -0.32, 0.28))
+        canvas.drawPath(q_path, skia.Paint(Color=_parse_color(seam_hi), Style=skia.Paint.kStroke_Style, StrokeWidth=sw_fine * 0.85, StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+
+        lace_col = (58, 62, 70, int(round(88 * eff_a))) if lum < 45 else (*shade_rgb(shoe_color, 0.40), int(round(145 * eff_a)))
+        lace_p = skia.Paint(Color=_parse_color(lace_col), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.58, foot_r * 0.044), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True)
+        for lf in (-0.11, -0.01, 0.09):
+            canvas.drawLine(*_shoe_pt(ankle_px, u1, out_n, foot_r, lf, -0.09), *_shoe_pt(ankle_px, u1, out_n, foot_r, lf, 0.19), lace_p)
+
+    # 3. Sleek Goodyear welt & thin stacked outsole at bottom edge
+    sole_top_f = 0.86
+    sole_path = skia.Path()
+    sole_path.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f, -1.6))
+    sole_path.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f + 0.025, 0.06), *_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f, 1.8))
+    sole_path.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 1.35, 1.8))
+    sole_path.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 1.35, -1.6))
+    sole_path.close()
+    sole_col = (28, 24, 24) if lum < 45 else shade_rgb(shoe_color, 0.44)
+    canvas.drawPath(sole_path, skia.Paint(Color=_parse_color(sole_col, eff_a * 0.96), AntiAlias=True))
+
+    welt = skia.Path()
+    welt.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f, -1.2))
+    welt.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f + 0.025, 0.06), *_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f, 1.3))
+    canvas.drawPath(welt, skia.Paint(Color=_parse_color((255, 248, 236, int(round(24 * eff_a)))), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.50, foot_r * 0.048), AntiAlias=True))
+
+
+def _draw_shoe_sole_and_vamp(
+    canvas: skia.Canvas, shoe_path: skia.Path, ankle_px: Tuple[float, float], u1: Tuple[float, float],
+    out_n: Tuple[float, float], foot_r: float, shoe_color: Tuple[int, int, int],
+    side_grad: skia.Shader, eff_a: float, is_dress: bool, is_back: bool,
+) -> None:
+    """Draws clipped dress-shoe detailing or clean court sneaker outsole, bevels, and laces."""
+    lum = rgb_luminance(shoe_color)
+    if is_dress:
+        _draw_dress_shoe_details(canvas, ankle_px, u1, out_n, foot_r, shoe_color, lum, eff_a, is_back)
+        return
+
+    # Sleek court sneaker midsole + beveled rubber outsole + crisp eyestay laces
+    sole_top_f = 0.80
+    sole_path = skia.Path()
+    sole_path.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f, -1.6))
+    sole_path.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f + 0.025, 0.08), *_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f, 1.8))
+    sole_path.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 1.35, 1.8))
+    sole_path.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 1.35, -1.6))
+    sole_path.close()
+
+    mid_col = (232, 235, 240) if lum < 210 else (216, 220, 228)
+    canvas.drawPath(sole_path, skia.Paint(Color=_parse_color(mid_col, eff_a * 0.98), AntiAlias=True))
+    canvas.drawPath(shoe_path, skia.Paint(Shader=side_grad, AntiAlias=True))
+
+    # Crisp midsole stitch/shadow groove so light/white sneakers separate cleanly from outsole
+    groove = skia.Path()
+    groove.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f, -1.4))
+    groove.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f + 0.025, 0.08), *_shoe_pt(ankle_px, u1, out_n, foot_r, sole_top_f, 1.4))
+    canvas.drawPath(groove, skia.Paint(Color=_parse_color((48, 54, 68, int(round((115 if lum > 175 else 85) * eff_a)))), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.65, foot_r * 0.060), AntiAlias=True))
+
+    tread = skia.Path()
+    tread.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.935, -1.6))
+    tread.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.950, 0.08), *_shoe_pt(ankle_px, u1, out_n, foot_r, 0.935, 1.8))
+    tread.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 1.35, 1.8))
+    tread.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 1.35, -1.6))
+    tread.close()
+    canvas.drawPath(tread, skia.Paint(Color=_parse_color((42, 46, 56), eff_a * 0.88), AntiAlias=True))
+
+    if not is_back:
+        vamp = skia.Path()
+        vamp.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.44, -0.78))
+        vamp.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.34, 0.08), *_shoe_pt(ankle_px, u1, out_n, foot_r, 0.44, 0.90))
+        vamp_col = (140, 148, 162, int(round(120 * eff_a))) if lum > 175 else (255, 255, 255, int(round(52 * eff_a)))
+        canvas.drawPath(vamp, skia.Paint(Color=_parse_color(vamp_col), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.6, foot_r * 0.055), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+
+        # Eyestay & 3 tonal court laces
+        eyestay = skia.Path()
+        eyestay.moveTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, -0.34, -0.22))
+        eyestay.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.24, -0.18))
+        eyestay.quadTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.30, 0.08), *_shoe_pt(ankle_px, u1, out_n, foot_r, 0.24, 0.32))
+        eyestay.lineTo(*_shoe_pt(ankle_px, u1, out_n, foot_r, -0.34, 0.36))
+        eyestay.close()
+        eye_col = (205, 210, 220, int(round(85 * eff_a))) if lum > 175 else (0, 0, 0, int(round(42 * eff_a)))
+        canvas.drawPath(eyestay, skia.Paint(Color=_parse_color(eye_col), AntiAlias=True))
+
+        lace_col = (150, 156, 168, int(round(130 * eff_a))) if lum > 175 else (238, 240, 246, int(round(125 * eff_a)))
+        lace_p = skia.Paint(Color=_parse_color(lace_col), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.70, foot_r * 0.060), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True)
+        for lf in (-0.14, 0.00, 0.14):
+            canvas.drawLine(*_shoe_pt(ankle_px, u1, out_n, foot_r, lf, -0.11), *_shoe_pt(ankle_px, u1, out_n, foot_r, lf, 0.24), lace_p)
+
+
+def _draw_sculpted_shoe(
+    canvas: skia.Canvas, ankle_px: Tuple[float, float], u1: Tuple[float, float], out_n: Tuple[float, float],
+    foot_r: float, shoe_color: Tuple[int, int, int], is_dress: bool, eff_a: float, is_back: bool = False,
+) -> None:
+    """Draws a tailored executive vector shoe with 3D leather dome sheen, stitching seams, and beveled outsole."""
+    if eff_a <= 0.0 or foot_r <= 0.5:
+        return
+    shoe_path = _build_shoe_path(ankle_px, u1, out_n, foot_r, is_dress=is_dress)
+    lum = rgb_luminance(shoe_color)
+    _draw_shoe_shadow_and_base(canvas, shoe_path, ankle_px, u1, out_n, foot_r, shoe_color, eff_a)
+
+    canvas.save()
+    canvas.clipPath(shoe_path, doAntiAlias=True)
+    side_grad = skia.GradientShader.MakeLinear(
+        points=[skia.Point(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.10, -0.78)), skia.Point(*_shoe_pt(ankle_px, u1, out_n, foot_r, 0.68, 0.92))],
+        colors=[
+            _parse_color((0, 0, 0, int(round((34 if lum < 175 else 24) * eff_a)))),
+            _parse_color((255, 252, 246, int(round((20 if lum < 60 else (24 if lum < 175 else 14)) * eff_a)))),
+            _parse_color((0, 0, 0, int(round((54 if lum < 175 else 38) * eff_a)))),
+        ],
+        positions=[0.0, 0.40, 1.0],
+    )
+    canvas.drawPath(shoe_path, skia.Paint(Shader=side_grad, AntiAlias=True))
+    if not is_back:
+        dome_center = _shoe_pt(ankle_px, u1, out_n, foot_r, 0.26, 0.06)
+        dome_r = max(1.5, foot_r * 0.78)
+        dome_a = int(round((26 if (is_dress and lum < 50) else (36 if is_dress else 22)) * eff_a))
+        dome_grad = skia.GradientShader.MakeRadial(
+            skia.Point(*dome_center), float(dome_r),
+            [_parse_color((255, 252, 246, dome_a)), _parse_color((255, 252, 246, 0))],
+            [0.0, 1.0], skia.TileMode.kClamp,
+        )
+        canvas.drawCircle(float(dome_center[0]), float(dome_center[1]), float(dome_r), skia.Paint(Shader=dome_grad, AntiAlias=True))
+    _draw_shoe_sole_and_vamp(canvas, shoe_path, ankle_px, u1, out_n, foot_r, shoe_color, side_grad, eff_a, is_dress, is_back)
+    canvas.restore()
+
+    rim_col, rim_alpha = (
+        ((38, 42, 52), eff_a * 0.42) if lum < 48
+        else ((148, 154, 168), eff_a * 0.55) if lum > 180
+        else (shade_rgb(shoe_color, 0.58), eff_a * 0.58)
+    )
+    canvas.drawPath(
+        shoe_path,
+        skia.Paint(
+            Color=_parse_color(rim_col, rim_alpha), Style=skia.Paint.kStroke_Style,
+            StrokeWidth=max(0.65, foot_r * 0.072), StrokeJoin=skia.Paint.kRound_Join, StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True,
+        ),
+    )
+
+
+def _draw_cuff_cast_shadow(canvas: skia.Canvas, hem_p: Tuple[float, float], u1x: float, u1y: float, ankle_thick: float, eff_a: float) -> None:
+    """Draws the soft trouser hem cast shadow onto the shoe collar."""
+    nx, ny = -u1y, u1x
+    cuff_r, sh_len = ankle_thick * 0.50, ankle_thick * 0.15
+    sh_p = skia.Path()
+    sh_p.moveTo(hem_p[0] + nx * cuff_r, hem_p[1] + ny * cuff_r)
+    sh_p.lineTo(hem_p[0] - nx * cuff_r, hem_p[1] - ny * cuff_r)
+    sh_p.lineTo(hem_p[0] - nx * cuff_r + u1x * sh_len, hem_p[1] - ny * cuff_r + u1y * sh_len)
+    sh_p.lineTo(hem_p[0] + nx * cuff_r + u1x * sh_len, hem_p[1] + ny * cuff_r + u1y * sh_len)
+    sh_p.close()
+    canvas.drawPath(sh_p, skia.Paint(Color=_parse_color((6, 8, 16, int(round(50 * eff_a)))), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.7, ankle_thick * 0.065)), AntiAlias=True))
+
+
+_LEG_RENDER_DEFAULTS: Dict[str, Any] = {
+    "shirt_style": ShirtStyle.T_SHIRT,
+    "is_left": True,
+    "opacity": 255,
+    "use_gl": True,
+    "is_back": False,
+    "shoe_angle_deg": None,
+}
+
+
+def render_character_leg_and_foot(
+    surface: Surface, p0: Tuple[float, float], p1: Tuple[float, float], p2: Tuple[float, float],
+    thickness: float, pants_color: Tuple[int, int, int], shoe_color: Tuple[int, int, int], **opts: Any,
+) -> None:
+    """Renders a complete character leg with tapered trouser cuff, shadow, and sculpted shoe."""
+    cfg = extract_opts(opts, _LEG_RENDER_DEFAULTS, "render_character_leg_and_foot")
+    opacity = int(cfg["opacity"])
+    if opacity <= 0 or thickness <= 0:
+        return
+    canvas = surface.canvas if hasattr(surface, "canvas") else surface
+    eff_a = max(0.0, min(1.0, opacity / 255.0))
+
+    dx1, dy1 = float(p2[0] - p1[0]), float(p2[1] - p1[1])
+    len1 = math.hypot(dx1, dy1)
+    if len1 > 1e-4:
+        u1x, u1y = dx1 / len1, dy1 / len1
+    else:
+        dx0, dy0 = float(p1[0] - p0[0]), float(p1[1] - p0[1])
+        len0 = math.hypot(dx0, dy0)
+        u1x, u1y = (dx0 / len0, dy0 / len0) if len0 > 1e-4 else (0.0, 1.0)
+
+    shoe_ang_deg = cfg.get("shoe_angle_deg")
+    if shoe_ang_deg is not None:
+        s_rad = math.radians(float(shoe_ang_deg))
+        usx, usy = math.cos(s_rad), math.sin(s_rad)
+    else:
+        usx, usy = u1x, u1y
+    out_sign = _resolve_outward_sign(usy, is_left=cfg["is_left"])
+    leg_thick = float(thickness)
+    ankle_thick = leg_thick * 0.76
+    hem_p = (p2[0] - u1x * (min(len1 * 0.18, leg_thick * 0.24) if len1 > 1e-4 else 0.0), p2[1] - u1y * (min(len1 * 0.18, leg_thick * 0.24) if len1 > 1e-4 else 0.0))
+
+    _draw_sculpted_shoe(
+        canvas, p2, (usx, usy), (out_sign * (-usy), out_sign * usx), leg_thick * 0.45,
+        shoe_color, cfg["shirt_style"] in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT), eff_a, is_back=cfg["is_back"],
+    )
+    _draw_cuff_cast_shadow(canvas, hem_p, u1x, u1y, ankle_thick, eff_a)
+    render_deformable_limb(
+        surface=surface, p0=p0, p1=p1, p2=hem_p, thickness=leg_thick, elbow_thickness=leg_thick * 0.89,
+        end_thickness=ankle_thick, color=pants_color, end_color=None, opacity=opacity, use_gl=cfg["use_gl"],
+        shade_matte=True, top_ao=True, edge_alpha=18, flat_end=True, trouser_contour=True,
+    )
+
+
+expose_opts_signature(render_character_leg_and_foot, _LEG_RENDER_DEFAULTS)
+
+__all__ = ["render_character_leg_and_foot"]
+
+================================================================================
+# FILE: hair.py
+================================================================================
+"""
+Procedural vector hair renderers for rigged 2D characters.
+Facade re-exporting front, back, spiky/mohawk, and cache helpers.
+"""
+
+import skia
+
+from engine.core.surface import Surface
+from ._hair_back import (
+    _build_back_cranium,
+    _build_long_hair_back_polygon,
+    _draw_bun_back_view,
+    _draw_hair_back_drape,
+    _draw_hair_back_view,
+    _draw_head_mask,
+)
+from ._hair_front import (
+    _draw_hair_front_view,
+    _get_hair_front_path,
+    _get_hair_shades,
+    _get_hat_hair_cutout_paths,
+)
+from ._hair_spikes import (
+    SPIKY_TUFTS,
+    _draw_mohawk_back_view,
+    _draw_mohawk_spikes,
+    _draw_spiky_back_view,
+)
+from .config import CharacterConfig
+from .types import HairStyle
+
+
+def _draw_hair(
+    surface: Surface, cx: float, cy: float, head_w: float, head_h: float, sc: float,
+    config: CharacterConfig, opacity: int, back_view: bool = False, head_yaw: float = 0.0,
+) -> None:
+    """Draws front or back hair over the head silhouette with optional hat cutouts and 2.5D yaw parallax."""
+    eff_op = max(0, min(255, int(opacity)))
+    if config.hair_style == HairStyle.BALD or eff_op <= 0:
+        return
+    yaw = max(-1.0, min(1.0, float(head_yaw)))
+    hw, hh = float(head_w * sc), float(head_h * sc)
+    if hw <= 0.0 or hh <= 0.0:
+        return
+    # Pass true head center `cx` and un-foreshortened `hw` to front hair so `_get_hair_front_path` handles 3D yaw cleanly
+    parallax_shift = yaw * hw * (-0.022 if back_view else 0.0)
+    icx, icy = float(cx) + parallax_shift, float(cy)
+    hw_yaw = max(2.0, hw * (1.0 - 0.056 * (yaw ** 2))) if back_view else hw
+
+    head_top4 = icy - hh * 0.5
+    hair_rgb = config.get_hair_rgb()
+    hc = (*hair_rgb, 255)
+    canvas = getattr(surface, "canvas", surface)
+    canvas.save()
+
+    if config.hat:
+        hat_icx = float(cx) + yaw * hw * (-0.022 if back_view else 0.022)
+        hat_hw = max(2.0, hw * (1.0 - 0.056 * (yaw ** 2)))
+        p_sky, clear_rect = _get_hat_hair_cutout_paths(
+            hat_icx, hat_hw, hh, head_top4,
+            config.hat_style, back_view, config.hair_style,
+        )
+        if p_sky:
+            canvas.clipPath(p_sky, skia.ClipOp.kDifference, doAntiAlias=True)
+        if clear_rect:
+            canvas.clipRect(clear_rect, skia.ClipOp.kDifference, doAntiAlias=True)
+
+    needs_alpha = eff_op < 255
+    if needs_alpha:
+        canvas.saveLayerAlpha(skia.Rect(float(icx - hw * 2.5), float(head_top4 - hh * 1.2), float(icx + hw * 2.5), float(icy + hh * 3.5)), eff_op)
+
+    if back_view:
+        _draw_hair_back_view(surface, icx, hw_yaw, hh, head_top4, config, hair_rgb, hc, head_yaw=yaw)
+    elif not getattr(config, "suppress_base_hair", False):
+        _draw_hair_front_view(surface, icx, hw_yaw, hh, head_top4, config, hair_rgb, head_yaw=yaw)
+
+    if needs_alpha:
+        canvas.restore()
+    canvas.restore()
+
+
+__all__ = [
+    "SPIKY_TUFTS",
+    "_build_back_cranium",
+    "_build_long_hair_back_polygon",
+    "_draw_bun_back_view",
+    "_draw_hair",
+    "_draw_hair_back_drape",
+    "_draw_hair_back_view",
+    "_draw_hair_front_view",
+    "_draw_head_mask",
+    "_draw_mohawk_back_view",
+    "_draw_mohawk_spikes",
+    "_draw_spiky_back_view",
+    "_get_hair_front_path",
+    "_get_hair_shades",
+    "_get_hat_hair_cutout_paths",
+]
+
+================================================================================
+# FILE: hands.py
+================================================================================
+"""
+Stylized sculpted vector hand and sleeve/cuff rendering for rigged 2D characters.
+Facade re-exporting palm, cuff, and full-arm character renderers.
+"""
+
+import math
+from typing import Any, Dict, Optional, Tuple
+import skia
+
+from engine.core.surface import Surface, _parse_color
+from ._hands_palm import (
+    _build_hand_path,
+    _clamp_u8,
+    _draw_sculpted_hand,
+    _resolve_hand_scales,
+    _resolve_thumb_roll,
+    _resolve_thumb_sign,
+    _shade_rgb,
+)
+from ._hands_sleeves import _draw_long_sleeve_cuff, _draw_short_sleeve_cap
+from ._limb_mesh import render_deformable_limb
+from ._opts import expose_opts_signature, extract_opts
+from .types import HandPose, ShirtStyle
+
+
+_ARM_RENDER_DEFAULTS: Dict[str, Any] = {
+    "shirt_style": ShirtStyle.T_SHIRT,
+    "hand_pose": HandPose.RELAXED,
+    "is_left": True,
+    "opacity": 255,
+    "use_gl": True,
+    "is_back": False,
+    "is_foreground": False,
+    "line_color": None,
+    "muscle": 1.0,
+    "forearm_only": False,
+    "wrist_angle": 0.0,
+    "draw_arm": True,
+    "draw_hand": True,
+    "enable_25d": True,
+    "light_angle": -42.0,
+    "depth_intensity": 1.0,
+    "forearm_scale": 1.0,
+    "wrist_world_lock": False,
+    "cuff_thick": None,
+    "draw_cuff": None,
+    "hand_open": None,
+    "feather_wrist": False,
+}
+
+_CUFF_LIP_OFFSET: Dict[ShirtStyle, float] = {
+    ShirtStyle.HOODIE: 0.095,
+    ShirtStyle.DRESS_SHIRT: 0.070,
+    ShirtStyle.SUIT: 0.050,
+}
+
+
+def _resolve_cuff_and_wrist(
+    p2: Tuple[float, float],
+    u1: Tuple[float, float],
+    len1: float,
+    sh_thick: float,
+    shirt_style: ShirtStyle,
+    f_scale: float = 1.0,
+    cuff_thick_override: Optional[float] = None,
+) -> Tuple[Tuple[float, float], Tuple[float, float], float, float, float]:
+    """Computes exact `(cuff_p, hand_wrist, cuff_thick, wrist_r, lip_frac)` with zero wrist gap."""
+    u1x, u1y = u1
+    wrist_r = sh_thick * 0.39 * 0.5 * f_scale
+    cuff_mul = 0.555 if shirt_style == ShirtStyle.SUIT else (0.525 if shirt_style == ShirtStyle.DRESS_SHIRT else 0.560)
+    cuff_thick = float(cuff_thick_override) if cuff_thick_override is not None else (sh_thick * cuff_mul * f_scale)
+    setback = min(len1 * 0.27, max(wrist_r * 2.25, sh_thick * 0.60)) if len1 > 1e-4 else 0.0
+    cuff_p = (p2[0] - u1x * setback, p2[1] - u1y * setback)
+    lip_frac = _CUFF_LIP_OFFSET.get(shirt_style, 0.100)
+    # Place wrist crease past the cuff lip so the palm/thumb emerge cleanly after the strip
+    # while proximal hand heel (-0.34 * hand_scale_r ≈ -0.153 * cuff_thick) tucks inside the cuff.
+    cuff_exit = cuff_thick * (lip_frac + 0.045)
+    hand_wrist = (cuff_p[0] + u1x * cuff_exit, cuff_p[1] + u1y * cuff_exit)
+    return cuff_p, hand_wrist, cuff_thick, wrist_r, lip_frac
+
+
+def _rotate_hand_basis(
+    u1: Tuple[float, float], thumb_n: Tuple[float, float], tilt_deg: float, world_lock: bool = False,
+) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    """Tilts or world-locks the hand basis around the wrist without leg-hooking flips."""
+    if world_lock:
+        eff_deg = float(tilt_deg)
+        if abs(eff_deg) <= 1e-3:
+            return u1, thumb_n
+        rad = math.radians(eff_deg)
+        c, s = math.cos(rad), math.sin(rad)
+        hu = (u1[0] * c - u1[1] * s, u1[0] * s + u1[1] * c)
+        hn = (thumb_n[0] * c - thumb_n[1] * s, thumb_n[0] * s + thumb_n[1] * c)
+        return hu, hn
+
+    # Taper local wrist tilt smoothly to 0 when forearm hangs vertically down so resting hands never hook sideways
+    up_weight = max(0.0, min(1.0, (abs(u1[0]) - 0.08) / 0.24)) if u1[1] > -0.35 else 1.0
+    eff_deg = float(tilt_deg) * (up_weight * up_weight * (3.0 - 2.0 * up_weight))
+    if abs(eff_deg) <= 1e-3:
+        return u1, thumb_n
+    # Rotate along screen-upward perpendicular (+up) rather than raw thumb_sign so sign flips never snap wrists
+    up_n = (u1[1], -u1[0]) if u1[0] >= 0.0 else (-u1[1], u1[0])
+    side_dot = 1.0 if (up_n[0] * thumb_n[0] + up_n[1] * thumb_n[1]) >= 0.0 else -1.0
+    rad = math.radians(eff_deg)
+    c, s = math.cos(rad), math.sin(rad)
+    hu = (u1[0] * c + up_n[0] * s, u1[1] * c + up_n[1] * s)
+    rot_perp = (up_n[0] * c - u1[0] * s, up_n[1] * c - u1[1] * s)
+    hn = (rot_perp[0] * side_dot, rot_perp[1] * side_dot)
+    return hu, hn
+
+
+def _draw_cuff_overlay(
+    canvas: Any,
+    cuff_p: Tuple[float, float],
+    u1: Tuple[float, float],
+    thumb_n: Tuple[float, float],
+    cuff_thick: float,
+    wrist_r: float,
+    lip_frac: float,
+    sleeve_color: Tuple[int, int, int],
+    shirt_style: ShirtStyle,
+    eff_a: float,
+) -> None:
+    """Draws the sleeve cuff cast shadow onto the wrist followed by the cuff trim on top."""
+    if canvas is None:
+        return
+    u1x, u1y = u1
+    nx, ny = -u1y, u1x
+    sh_len = cuff_thick * 0.13
+    c_sh = (cuff_p[0] + u1x * (cuff_thick * lip_frac * 0.55), cuff_p[1] + u1y * (cuff_thick * lip_frac * 0.55))
+    sh_p = skia.Path()
+    sh_p.moveTo(c_sh[0] + nx * wrist_r, c_sh[1] + ny * wrist_r)
+    sh_p.lineTo(c_sh[0] - nx * wrist_r, c_sh[1] - ny * wrist_r)
+    sh_p.lineTo(c_sh[0] - nx * wrist_r + u1x * sh_len, c_sh[1] - ny * wrist_r + u1y * sh_len)
+    sh_p.lineTo(c_sh[0] + nx * wrist_r + u1x * sh_len, c_sh[1] + ny * wrist_r + u1y * sh_len)
+    sh_p.close()
+    canvas.drawPath(
+        sh_p,
+        skia.Paint(
+            Color=_parse_color((45, 18, 6, int(round(42 * eff_a)))),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.8, cuff_thick * 0.06)),
+            AntiAlias=True,
+        ),
+    )
+    _draw_long_sleeve_cuff(canvas, cuff_p, u1, thumb_n, cuff_thick, sleeve_color, shirt_style, eff_a)
+
+
+def _draw_wrist_bridge(
+    canvas: Any,
+    start_p: Tuple[float, float],
+    end_p: Tuple[float, float],
+    u1: Tuple[float, float],
+    w_in: float,
+    r_w: float,
+    skin_color: Tuple[int, int, int],
+    eff_a: float,
+    feather_start: bool = False,
+) -> None:
+    """Draws skin wrist bridge (`start_p -> end_p`) with exact half-widths and zero overhang."""
+    if canvas is None:
+        return
+    u1x, u1y = u1
+    nx, ny = -u1y, u1x
+    wx, wy = float(end_p[0]), float(end_p[1])
+    path = skia.Path()
+    path.moveTo(float(start_p[0] - nx * w_in), float(start_p[1] - ny * w_in))
+    path.lineTo(float(wx - nx * r_w), float(wy - ny * r_w))
+    path.arcTo(
+        skia.Rect(float(wx - r_w), float(wy - r_w), float(wx + r_w), float(wy + r_w)),
+        math.degrees(math.atan2(-ny, -nx)),
+        180.0,
+        False,
+    )
+    path.lineTo(float(start_p[0] + nx * w_in), float(start_p[1] + ny * w_in))
+    path.close()
+    if feather_start:
+        paint = skia.Paint(
+            Shader=skia.GradientShader.MakeLinear(
+                points=[skia.Point(float(start_p[0]), float(start_p[1])), skia.Point(wx, wy)],
+                colors=[_parse_color(skin_color, 0.0), _parse_color(skin_color, eff_a)],
+                positions=[0.0, 1.0],
+            ),
+            AntiAlias=True,
+        )
+    else:
+        paint = skia.Paint(Color=_parse_color(skin_color, eff_a), AntiAlias=True)
+    canvas.drawPath(path, paint)
+
+
+def _draw_sleeved_arm(
+    surface: Surface, canvas: Any, pts: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]],
+    u0: Tuple[float, float], u1: Tuple[float, float], len0: float, len1: float, sh_thick: float,
+    colors: Tuple[Tuple[int, int, int], Tuple[int, int, int]],
+    thumb_n: Tuple[float, float], sleeve_prof: Dict[str, Any], cfg: Dict[str, Any], eff_a: float,
+) -> None:
+    """Renders long-sleeved garment arm, wrist cuff shadow, cuff trim, and hand."""
+    p0, p1, p2 = pts
+    u0x, u0y = u0
+    u1x, u1y = u1
+    sleeve_color, skin_color = colors
+    f_scale = max(0.92, min(1.10, float(cfg.get("forearm_scale", 1.0))))
+    arm_span = float(len0 + len1)
+    hand_scale_r = (0.72 * (arm_span * 0.0668) + 0.28 * (sh_thick * 0.252)) * f_scale if (len0 > 1e-3 and len1 > 1e-3) else (sh_thick * 0.252 * f_scale)
+    shirt_style, opacity = cfg["shirt_style"], int(cfg["opacity"])
+    enable_25d = bool(cfg.get("enable_25d", True))
+    light_angle = float(cfg.get("light_angle", -42.0))
+    depth_intensity = float(cfg.get("depth_intensity", 1.0))
+
+    cuff_p, hand_wrist, cuff_thick, wrist_r, lip_frac = _resolve_cuff_and_wrist(
+        p2, u1, len1, sh_thick, shirt_style, f_scale=f_scale, cuff_thick_override=cfg.get("cuff_thick"),
+    )
+    hand_u, hand_n = _rotate_hand_basis(
+        u1, thumb_n, float(cfg.get("wrist_angle", 0.0)), world_lock=bool(cfg.get("wrist_world_lock", False)),
+    )
+    if cfg.get("draw_hand", True):
+        _, eff_s_sc = _resolve_hand_scales(cfg["hand_pose"])
+        r_w = hand_scale_r * 0.88 * eff_s_sc
+        _draw_wrist_bridge(canvas, cuff_p, hand_wrist, u1, min(r_w, cuff_thick * 0.44), r_w, skin_color, eff_a)
+        _draw_sculpted_hand(
+            canvas, hand_wrist, hand_u, hand_n, hand_scale_r, skin_color, cfg["hand_pose"], eff_a,
+            is_back=cfg["is_back"], cast_shadow=cfg["is_foreground"], line_color=cfg["line_color"],
+            roll_rad=float(cfg.get("roll_rad", 0.0)), hand_open=cfg.get("hand_open"),
+        )
+    if not cfg.get("draw_arm", True):
+        draw_cuff = cfg.get("draw_cuff", None)
+        should_cuff = bool(draw_cuff) if draw_cuff is not None else (cfg.get("draw_hand", True) and (not cfg["is_back"]))
+        if should_cuff:
+            _draw_cuff_overlay(
+                canvas, cuff_p, u1, thumb_n, cuff_thick, wrist_r, lip_frac, sleeve_color, shirt_style, eff_a,
+            )
+        return
+
+    elb_mul = 0.75 if shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT) else 0.79
+    if cfg.get("forearm_only", False):
+        elb_t = sh_thick * elb_mul * (0.5 + 0.5 * f_scale)
+        pre_step = min(len0 * 0.48, elb_t * 0.52) if len0 > 1e-3 else elb_t * 0.35
+        p_elbow_pre = (p1[0] - u0x * pre_step, p1[1] - u0y * pre_step)
+        fore_prof = dict(sleeve_prof)
+        fore_prof["skip_shoulder_rim"] = True
+        render_deformable_limb(
+            surface=surface, p0=p_elbow_pre, p1=p1, p2=cuff_p, thickness=elb_t * 1.03,
+            elbow_thickness=elb_t, end_thickness=cuff_thick, color=sleeve_color,
+            opacity=opacity, use_gl=cfg["use_gl"], shade_matte=True, top_ao=False,
+            edge_alpha=18, flat_end=True, anatomical_profile=fore_prof,
+            enable_25d=enable_25d, light_angle=light_angle, depth_intensity=depth_intensity,
+            proximal_fade=True, elbow_crease=True,
+        )
+    else:
+        prof = dict(sleeve_prof)
+        if cfg.get("is_foreground", False):
+            prof["skip_shoulder_rim"] = True
+        render_deformable_limb(
+            surface=surface, p0=p0, p1=p1, p2=cuff_p, thickness=sh_thick,
+            elbow_thickness=sh_thick * elb_mul * (0.5 + 0.5 * f_scale), end_thickness=cuff_thick,
+            color=sleeve_color, opacity=opacity, use_gl=cfg["use_gl"], shade_matte=True,
+            top_ao=(not cfg["is_foreground"]) and enable_25d, edge_alpha=18, flat_end=True,
+            anatomical_profile=prof, enable_25d=enable_25d, light_angle=light_angle,
+            depth_intensity=depth_intensity, elbow_crease=True,
+        )
+    _draw_cuff_overlay(canvas, cuff_p, u1, thumb_n, cuff_thick, wrist_r, lip_frac, sleeve_color, shirt_style, eff_a)
+
+
+def render_character_arm_and_hand(
+    surface: Surface, p0: Tuple[float, float], p1: Tuple[float, float], p2: Tuple[float, float],
+    thickness: float, sleeve_color: Tuple[int, int, int], skin_color: Tuple[int, int, int], **opts: Any,
+) -> None:
+    """Renders a complete character arm with contoured muscle/sleeve drape and sculpted hand."""
+    cfg = extract_opts(opts, _ARM_RENDER_DEFAULTS, "render_character_arm_and_hand")
+    opacity = int(cfg["opacity"])
+    if opacity <= 0 or thickness <= 0:
+        return
+
+    canvas = surface.canvas if hasattr(surface, "canvas") else surface
+    eff_a = max(0.0, min(1.0, opacity / 255.0))
+    dx0, dy0 = float(p1[0] - p0[0]), float(p1[1] - p0[1])
+    len0 = math.hypot(dx0, dy0)
+    u0x, u0y = (dx0 / len0, dy0 / len0) if len0 > 1e-4 else (0.0, 1.0)
+    dx1, dy1 = float(p2[0] - p1[0]), float(p2[1] - p1[1])
+    len1 = math.hypot(dx1, dy1)
+    u1x, u1y = (dx1 / len1, dy1 / len1) if len1 > 1e-4 else (u0x, u0y)
+
+    thumb_sign, thumb_roll = _resolve_thumb_roll(u1x, u1y, is_left=cfg["is_left"])
+    thumb_n = (thumb_sign * (-u1y), thumb_sign * u1x)
+    # Continuous mirror-symmetric upper-arm normal so tricep/deltoid profile never flips mid-lift
+    upper_sign = -1.0 if cfg["is_left"] else 1.0
+    sh_thick = float(thickness)
+    shirt_style, muscle = cfg["shirt_style"], float(cfg["muscle"])
+    bicep_dir = (upper_sign * (-u0y), upper_sign * u0x)
+    inward_dir = (1.0 if cfg["is_left"] else -1.0, 0.0)
+
+    enable_25d = bool(cfg.get("enable_25d", True))
+    light_angle = float(cfg.get("light_angle", -42.0))
+    depth_intensity = float(cfg.get("depth_intensity", 1.0))
+    f_scale = max(0.92, min(1.10, float(cfg.get("forearm_scale", 1.0))))
+
+    if shirt_style in (ShirtStyle.TANK_TOP, ShirtStyle.T_SHIRT):
+        wrist_thick = sh_thick * 0.39 * f_scale
+        setback = min(len1 * 0.25, max(wrist_thick * 1.05, sh_thick * 0.56)) if len1 > 1e-4 else 0.0
+        limb_end = (p2[0] - u1x * setback, p2[1] - u1y * setback)
+        t0, t1 = (sh_thick * 0.96, sh_thick * 0.74) if shirt_style == ShirtStyle.TANK_TOP else (sh_thick * 0.94, sh_thick * 0.73)
+        t1 = t1 * (0.5 + 0.5 * f_scale)
+        skin_prof = {"muscle": muscle, "is_sleeve": False, "bicep_dir": bicep_dir, "inward_dir": inward_dir}
+        if cfg.get("draw_arm", True):
+            if cfg.get("forearm_only", False):
+                pre_step = min(len0 * 0.45, t1 * 0.48) if len0 > 1e-3 else t1 * 0.35
+                p_elbow_pre = (p1[0] - u0x * pre_step, p1[1] - u0y * pre_step)
+                fore_prof = dict(skin_prof)
+                fore_prof["skip_shoulder_rim"] = True
+                render_deformable_limb(
+                    surface=surface, p0=p_elbow_pre, p1=p1, p2=limb_end, thickness=t1 * 1.02,
+                    elbow_thickness=t1, end_thickness=wrist_thick, color=skin_color,
+                    opacity=opacity, use_gl=cfg["use_gl"], shade_matte=True, top_ao=False,
+                    edge_alpha=12, anatomical_profile=fore_prof,
+                    enable_25d=enable_25d, light_angle=light_angle, depth_intensity=depth_intensity,
+                    proximal_fade=True,
+                )
+            else:
+                if cfg.get("is_foreground", False):
+                    skin_prof["skip_shoulder_rim"] = True
+                render_deformable_limb(
+                    surface=surface, p0=p0, p1=p1, p2=limb_end, thickness=t0, elbow_thickness=t1, end_thickness=wrist_thick,
+                    color=skin_color, opacity=opacity, use_gl=cfg["use_gl"], shade_matte=True,
+                    top_ao=(not cfg["is_foreground"]) and enable_25d, edge_alpha=12,
+                    anatomical_profile=skin_prof,
+                    enable_25d=enable_25d, light_angle=light_angle, depth_intensity=depth_intensity,
+                )
+        if cfg.get("draw_hand", True):
+            hand_u, hand_n = _rotate_hand_basis(
+                (u1x, u1y), thumb_n, float(cfg.get("wrist_angle", 0.0)), world_lock=bool(cfg.get("wrist_world_lock", False)),
+            )
+            hand_scale_r = (0.72 * ((len0 + len1) * 0.0668) + 0.28 * (sh_thick * 0.252)) * f_scale if (len0 > 1e-3 and len1 > 1e-3) else (sh_thick * 0.252 * f_scale)
+            _draw_sculpted_hand(
+                canvas, limb_end, hand_u, hand_n, hand_scale_r, skin_color, cfg["hand_pose"], eff_a,
+                is_back=cfg["is_back"], cast_shadow=cfg["is_foreground"], line_color=cfg["line_color"],
+                roll_rad=thumb_roll, hand_open=cfg.get("hand_open"), feather_wrist=bool(cfg.get("feather_wrist", False)),
+            )
+        if cfg.get("draw_arm", True) and shirt_style == ShirtStyle.T_SHIRT and not cfg.get("forearm_only", False):
+            _draw_short_sleeve_cap(canvas, p0, p1, sh_thick, sleeve_color, eff_a, muscle=muscle)
+        return
+
+    cfg = dict(cfg)
+    cfg["roll_rad"] = thumb_roll
+    sleeve_muscle = muscle * (0.38 if shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT) else 0.72)
+    _draw_sleeved_arm(
+        surface, canvas, (p0, p1, p2), (u0x, u0y), (u1x, u1y), len0, len1, sh_thick, (sleeve_color, skin_color), thumb_n,
+        {"muscle": sleeve_muscle, "is_sleeve": True, "bicep_dir": bicep_dir, "inward_dir": inward_dir}, cfg, eff_a,
+    )
+
+
+expose_opts_signature(render_character_arm_and_hand, _ARM_RENDER_DEFAULTS)
+
+__all__ = [
+    "_build_hand_path",
+    "_clamp_u8",
+    "_draw_long_sleeve_cuff",
+    "_draw_sculpted_hand",
+    "_draw_short_sleeve_cap",
+    "_resolve_cuff_and_wrist",
+    "_resolve_thumb_sign",
+    "_shade_rgb",
+    "render_character_arm_and_hand",
+]

@@ -1,0 +1,224 @@
+# SCENE 1
+# BEAT 1
+# MOOD: story — intriguing unhurried documentary opener around 138 WPM, crystal-clear pronunciation on "Maths"
+Maths सिर्फ formulas की कोई random list नहीं है। <short pause> ये एक structured system है, जो हमारी दुनिया के hidden patterns को decode करता है।
+# PAUSE: 0.55s
+
+# BEAT 2
+# MOOD: concept — crisp intrigue around 140 WPM, clear deliberate articulation on "Maths की लगभग हर branch"
+Maths की लगभग हर branch के पीछे एक ही वजह है। <short pause> जब भी हमारे पुराने tools किसी नई problem को solve करने में fail हुए, तब एक नई branch बनी।
+# PAUSE: 0.55s
+
+# BEAT 3
+# MOOD: concept — measured pace around 140 WPM, clear forward momentum on timeline map
+यहाँ हर नया step पिछले वाले से जुड़ा है। <short pause> इसलिए पूरी picture समझने के लिए, हमें इसके पूरे map को एक logical order में देखना होगा।
+# PAUSE: 0.75s
+
+# BEAT 4
+# MOOD: story — warm, inviting launchpad descending smoothly into the journey
+तो चलो, बिल्कुल शुरुआत से शुरू {{करते हैं—shapes=>करते हैं, <short pause> shapes}} और curves के आने से भी पहले, इंसान के बनाए सबसे पहले और सबसे basic tool के साथ।
+
+# SCENE 2
+# BEAT 1
+# MOOD: story
+शुरुआत में लोगों को बस अपने {{आस-पास=>आस पास}} की चीज़ें गिननी होती थीं, जैसे कितने दिन बीत गए, कितने जानवर हैं, या अनाज की कितनी बोरियाँ हैं। इसी काम के लिए इंसान ने सबसे simple tool बनाया: <short pause> numbers। असल में number एक value है, जो बताती है कि कोई चीज़ कितनी है।
+# PAUSE: 0.9s
+
+# BEAT 2
+# MOOD: concept
+गिनती वाले numbers तो सबसे पहले आ गए, लेकिन real life की हर situation को दिखाने के लिए हमें और numbers चाहिए थे। जब कुछ भी न हो, तो उसे दिखाने के लिए आया <short pause> zero। और जब किसी से कुछ उधार लिया हो या कोई चीज़ कम पड़ जाए, तो उस कमी को दिखाने के लिए आए negative numbers।
+# PAUSE: 1.0s
+
+# BEAT 3
+# MOOD: concept
+अब इन numbers पर calculations करने के लिए हमने arithmetic operations बनाए। Addition और subtraction चीज़ों को मिलाने या अलग करने के तरीके हैं, <short pause> जबकि multiplication एक ही number को {{बार-बार=>बार बार}} जोड़ने का fast तरीका है, और division चीज़ों को बराबर हिस्सों में बाँटने का।
+# PAUSE: 0.9s
+
+# BEAT 4
+# MOOD: emphasis
+लेकिन इन operations को करने का एक fixed rule होता है। <short pause> सही answer निकालने के लिए, division और multiplication को addition और subtraction से पहले किया जाता है। <short pause> अगर तुमने ये order तोड़ दिया, तो पूरा answer ही गलत हो जाएगा।
+# PAUSE: 1.2s
+
+# BEAT 5
+# MOOD: story — curious transition into a deeper branch
+अब इसी basic arithmetic से एक और खास branch निकलती है, जो कि है Number Theory। इसमें हम किसी चीज़ की लंबाई या वज़न नहीं नापते, बल्कि खुद numbers के behavior और उनकी properties को समझते हैं।
+# PAUSE: 0.9s
+
+# BEAT 6
+# MOOD: concept
+इस branch के center में हैं prime numbers, यानी {{1=>one}} से बड़े ऐसे whole numbers जो सिर्फ {{1=>one}} और खुद से ही पूरी तरह divide होते हैं। <short pause> समझ लो कि ये {{1=>one}} से बड़े बाकी सारे whole numbers के basic building blocks होते हैं, जिन्हें और आगे तोड़ा नहीं जा सकता।
+# PAUSE: 1.1s
+
+# BEAT 7
+# MOOD: payoff
+दो बड़े prime numbers को आपस में multiply करना बहुत आसान है, <short pause> लेकिन जो result निकलकर आता है, उसे वापस उन्हीं दो prime numbers में तोड़ना बेहद मुश्किल होता है। <short pause> और यही simple property आज की modern cryptography का base है, जिसकी वजह से दुनिया भर की online banking और private chats safe रहती हैं।
+
+# SCENE 3
+# BEAT 1
+# MOOD: story — curious problem pivot into Algebra
+Basic Arithmetic तब तक ही काम आता है जब हमें सारे numbers पहले से पता हों। लेकिन सोचो, अगर बीच का कोई number ही गायब हो, तो क्या करेंगे? <short pause> बस, यहीं पर काम आता है Algebra। <short pause> समझ लो कि ये missing numbers वाला arithmetic है, जहाँ हम सीधा answer निकालने के बजाय उस गायब value की जगह x या y जैसे symbols रख देते हैं।
+# PAUSE: 0.95s
+
+# BEAT 2
+# MOOD: concept
+इसका फायदा ये होता है कि अगर हमें final result पता हो, तो हम उल्टा चलकर वो गायब number आसानी से निकाल सकते हैं। बस यही तरीका real life की problems को simple equations में बदल देता है, <short pause> ताकि हम बिल्कुल वही value ढूँढ सकें जिससे पूरी equation balance हो जाए।
+# PAUSE: 1.05s
+
+# BEAT 3
+# MOOD: concept — clear contrast between linear and quadratic shapes
+और equation का design ही बता देता है कि चीज़ें आपस में कैसे जुड़ी हुई हैं। <short pause> जैसे, एक linear equation हमेशा सीधी line {{बनाती है—जहाँ=>बनाती है, <short pause> जहाँ}} input बराबर बढ़ाने पर output भी एक fixed rate से बदलता है। <short pause> वहीं quadratic equation में x का square होता है, जिसकी वजह से ये हवा में फेंकी गई ball के रास्ते जैसा curved graph बनाती है।
+# PAUSE: 1.15s
+
+# BEAT 4
+# MOOD: payoff — expanding into multi-dimensional Linear Algebra
+लेकिन जब एक ही problem में कई सारे variables आपस में उलझे हों, तो {{एक-एक=>एक एक}} equation से काम नहीं चलता। <short pause> तब maths आगे बढ़ती है {{multi-dimensional=>multi dimensional}} spaces की तरफ, और यहीं शुरू होता है Linear Algebra। इसमें हम matrices और vectors का use करते हैं, ताकि linear equations के {{बड़े-बड़े=>बड़े बड़े}} systems को एक साथ solve कर सकें और space में होने वाली exact transformations को दिखा सकें।
+
+# SCENE 4
+# BEAT 1
+# MOOD: story — grounding abstract algebra into physical Geometry
+Linear Algebra हमें abstract spaces को transform करने की power देता है, लेकिन हमारी physical world को सीधे नापने के लिए हमें एक असली canvas चाहिए। <short pause> और यहीं काम आती है Geometry। इसकी शुरुआत simple {{2D=>two D}} shapes से होती है, जिनसे हम ज़मीन बाँटने या buildings के blueprints बनाने के लिए exact area निकाल सकते हैं।
+# PAUSE: 0.90s
+
+# BEAT 2
+# MOOD: concept — stepping into 3D volume
+लेकिन हमारी दुनिया flat तो है नहीं। <short pause> इसलिए Geometry आगे बढ़कर {{3D=>three D}} में जाती है, जहाँ हम volume निकालते हैं। मतलब, हम {{ठीक-ठीक=>ठीक ठीक}} ये नाप सकते हैं कि कोई भी object, जैसे एक box या sphere, कितनी जगह घेरता है।
+# PAUSE: 1.00s
+
+# BEAT 3
+# MOOD: emphasis — merging Geometry and Algebra into Coordinate Geometry
+Geometry की असली ताकत तब सामने आती है जब हम इसे Algebra के साथ जोड़ देते हैं। <short pause> यहीं आती है Coordinate Geometry, जो shapes को एक numbered grid पर रख देती है। यहाँ हर point का अपना एक X और Y coordinate होता है, जिससे तुम geometric shapes को exact equations में लिख सकते हो, <short pause> और equations को visual shapes की तरह draw कर सकते हो।
+# PAUSE: 1.15s
+
+# BEAT 4
+# MOOD: concept — focusing on right triangles in Trigonometry
+Geometry से ही एक और बहुत खास tool निकलता है: <short pause> Trigonometry। ये complex shapes को छोड़कर right triangles को अपना base बनाता है, और उनके angles और sides की लंबाई के बीच के exact relationship को समझता है।
+# PAUSE: 0.85s
+
+# BEAT 5
+# MOOD: payoff — sine, cosine, tangent unlocking huge distances
+इसके तीन main functions हैं: <short pause> sine, cosine और tangent। इनका use करके हमें हर दूरी को खुद जाकर नापने की ज़रूरत नहीं पड़ती। अगर तुम्हें बस एक acute angle और एक side की लंबाई पता हो, तो तुम बिना वहाँ पहुँचे भी बहुत बड़ी unknown distances आसानी से calculate कर सकते हो।
+
+# SCENE 5
+# BEAT 1
+# MOOD: story — introducing motion and the two core questions of Calculus
+Geometry और Trigonometry हमें रुके हुए shapes को ठीक से {{map=>मैप}} करने और नापने का तरीका देते हैं। <short pause> लेकिन हमारी physical world रुकी हुई नहीं है, यहाँ हर चीज़ लगातार motion में है। इसी बदलाव को समझने के लिए इंसान ने Calculus बनाया, जो कि change का ही maths है। <short pause> ये दो खास सवालों का जवाब देता है: पहला, किसी एक exact time पर change का rate क्या है, <short pause> और दूसरा, एक time period में total कितना change हुआ है?
+# PAUSE: 1.15s
+
+# BEAT 2
+# MOOD: concept — Differential Calculus and zooming in to a straight slope
+पहले सवाल का जवाब Differential Calculus देता है। मान लो एक smooth curve किसी बदलती हुई चीज़ को दिखाता है, जैसे time के साथ cover की गई distance। तो किसी एक exact time पर उसकी speed कैसे निकालेंगे? <short pause> इसके लिए हम उस curve पर तब तक zoom in करते हैं जब तक वो एक सीधी line जैसा न दिखने लगे, और फिर उसका slope निकाल लेते हैं। <short pause> बस, यही है derivative।
+# PAUSE: 1.05s
+
+# BEAT 3
+# MOOD: emphasis — clear takeaway of what derivative means
+मतलब, derivative हमें किसी smooth function के एक खास point पर change का exact rate बताता है।
+# PAUSE: 1.20s
+
+# BEAT 4
+# MOOD: concept — Integral Calculus and area under the curve
+अब दूसरे सवाल की बात करें, कि एक time period में total कितना change हुआ है, तो इसका जवाब Integral Calculus देता है। अगर हमें किसी object की बदलती हुई speed पता हो, तो integration, derivative का ही उल्टा तरीका है, जिससे हम ये निकालते हैं कि उसने total कितनी distance cover की। <short pause> और इसके लिए हम बस उस curve के नीचे बने पूरे area को calculate कर लेते हैं।
+# PAUSE: 1.00s
+
+# BEAT 5
+# MOOD: payoff — shrinking rectangles to infinity into an exact integral
+क्योंकि किसी curved हिस्से को flat rectangles से नापने पर बीच में थोड़े gaps रह जाते हैं, इसलिए Calculus इन rectangles की width को छोटा {{करते-करते=>करते करते}} zero की तरफ ले जाता है। <short pause> {{जैसे-जैसे=>जैसे जैसे}} इन पतले rectangles की गिनती infinity की तरफ बढ़ती है, इनका sum एक continuous integral बन जाता है, <short pause> जो इस rough estimate को बिल्कुल exact measurement में बदल देता है।
+
+# SCENE 6
+# BEAT 1
+# MOOD: story — why intuition needed a strict rulebook against paradoxes
+Calculus के आने तक maths बहुत powerful हो चुकी थी, लेकिन उसका बहुत बड़ा हिस्सा अभी भी intuition पर ही टिका था। <short pause> पूरे system को contradictions और paradoxes से बचाने के लिए, mathematicians को समझ आ गया कि उन्हें एक strict और common rulebook {{चाहिए—जहाँ=>चाहिए, <short pause> जहाँ}} reasoning साफ और fixed rules पर चले।
+# PAUSE: 1.00s
+
+# BEAT 2
+# MOOD: concept — Mathematical Logic as the operating system for proofs
+इसकी शुरुआत Mathematical Logic से होती है। ये numbers और shapes को side में रखकर सिर्फ इस बात पर focus करता है कि statements के true या false होने के rules क्या हैं। <short pause> ये exact तरीके बताता है कि एक true statement से दूसरी true statement को logically कैसे निकाला जाए। एक तरह से, ये सारे mathematical proofs के लिए operating system की तरह काम करता है।
+# PAUSE: 1.10s
+
+# BEAT 3
+# MOOD: concept — Set Theory organizing collections and infinite concepts
+लेकिन logic को जिन objects पर काम करना होता है, उन्हें {{साफ-साफ=>साफ साफ}} define करने के लिए Set Theory सामने आती है। <short pause> Set बस {{अलग-अलग=>अलग अलग}} objects का एक {{well-defined=>well defined}} {{collection है—चाहे=>collection है, <short pause> चाहे}} वो numbers हों, shapes हों, या फिर खुद दूसरे sets। ये grouping का सबसे powerful तरीका है, जिसकी मदद से हम infinite collections को भी ऐसे structures में organize कर सकते हैं जिन्हें बिना confusion के analyze किया जा सके।
+# PAUSE: 1.00s
+
+# BEAT 4
+# MOOD: payoff — Union and Intersection turning logic into visual areas
+एक बार ये collections बन जाएँ, तो हम इन पर exact operations कर सकते हैं। <short pause> जैसे, Union से हम दो sets के सारे objects को एक साथ मिला सकते हैं, या फिर Intersection से सिर्फ उन्हीं objects को निकाल सकते हैं जो दोनों में common हों। <short pause> बस यही तरीका कई मुश्किल logical relationships को ऐसे visual areas में बदल देता है जिन्हें आसानी से समझा जा सकता है।
+
+# SCENE 7
+# BEAT 1
+# MOOD: story — pivoting from continuous Calculus to countable Discrete Mathematics
+Calculus हमें smooth और continuous change को नापने का तरीका देता है। लेकिन हर चीज़ continuous नहीं होती। {{जैसे-जैसे=>जैसे जैसे}} हमारी technology आगे बढ़ी, एक अलग तरह की maths की ज़रूरत {{बढ़ी—क्योंकि=>बढ़ी, <short pause> क्योंकि}} digital computers continuous curves को सीधे नहीं समझते, बल्कि वो information को {{अलग-अलग=>अलग अलग}}, distinct steps में process करते हैं। <short pause> और यहीं Discrete Mathematics सबसे ज़्यादा काम आती है।
+# PAUSE: 1.00s
+
+# BEAT 2
+# MOOD: concept — Combinatorics for counting, arranging, and passwords
+इसी का एक बड़ा हिस्सा है Combinatorics। ये चीज़ों को systematically count, arrange और combine करने का maths है, जहाँ हर possibility को {{एक-एक=>एक एक}} करके लिखने की ज़रूरत नहीं पड़ती। <short pause> अगर तुम्हें ये calculate करना हो कि दिए गए letters से exactly कितने unique passwords बन सकते हैं, या किसी random situation में total कितने possible outcomes हो सकते हैं, <short pause> तो यहीं Combinatorics काम आता है।
+
+# SCENE 8
+# BEAT 1
+# MOOD: story — stripping away measurements to reveal Topology
+Geometry में हम shapes के exact angles और fixed distances को नापते हैं। लेकिन अगर तुम इन exact measurements को हटा दो और सिर्फ ये देखो कि चीज़ें आपस में कैसे जुड़ी हुई हैं, <short pause> तो बस यही Topology है। इसमें हम space की उन properties को समझते हैं जो किसी object को continuously stretch, twist या bend करने पर भी बिल्कुल नहीं बदलतीं।
+# PAUSE: 1.00s
+
+# BEAT 2
+# MOOD: emphasis — the two strict rules of Topology
+यहाँ बस दो ही strict rules हैं। <short pause> तुम किसी भी shape को न तो फाड़ सकते हो, और न ही उसके अलग हिस्सों को आपस में चिपका सकते हो। अगर इन rules को तोड़े बिना एक shape दूसरी shape में बदल जाए, तो उन दोनों को topologically equivalent माना जाता है।
+# PAUSE: 1.05s
+
+# BEAT 3
+# MOOD: payoff — coffee mug and donut equivalence by hole count vs solid sphere
+क्योंकि Topology में exact size या angles matter नहीं करते, इसलिए topologists किसी भी object को mainly इस हिसाब से group करते हैं कि उसमें कितने holes हैं। <short pause> इसी वजह से एक coffee mug और एक donut, यानी torus, topologically बिल्कुल same हैं, क्योंकि दोनों में ठीक एक ही hole होता है। <short pause> वहीं एक solid sphere में zero holes होते हैं, इसलिए solid sphere और torus बिल्कुल {{अलग-अलग=>अलग अलग}} categories में आते हैं।
+
+# SCENE 9
+# BEAT 1
+# MOOD: story — pivoting from Topology to scattered raw data and Statistics
+जहाँ Topology हमें ये दिखाती है कि shape बदलने के बाद भी spaces आपस में कैसे जुड़े रहते हैं, <short pause> वहीं हमारी physical world से हमें बहुत सारा बिखरा हुआ raw data मिलता है। इस data को process करने और उसे reliable models में बदलने के लिए हम Statistics का use करते हैं।
+# PAUSE: 0.95s
+
+# BEAT 2
+# MOOD: concept — descriptive statistics: Mean, median, and standard deviation
+इसकी शुरुआत descriptive statistics से होती है। इसमें Mean हमें overall average बताता है, जबकि median sorted data की ठीक बीच की value दिखाता है। <short pause> Data अपने average से कितना फैला हुआ है, ये नापने के लिए हम standard deviation का use करते हैं। अगर standard deviation high है, तो इसका मतलब है कि values काफी बिखरी हुई {{हैं—और=>हैं, <short pause> और}} कई systems में यही ज़्यादा unpredictability या risk दिखाता है।
+# PAUSE: 1.15s
+
+# BEAT 3
+# MOOD: concept — introducing Probability on a 0 to 1 scale
+Descriptive statistics पुराने data को summarize करती है, लेकिन uncertain future को predict करने के लिए हम इन summaries को Probability के साथ जोड़ देते हैं। <short pause> Probability किसी चीज़ के होने के chance को {{0=>zero}} से {{1=>one}} तक के एक number में दिखाती है। इसमें {{0=>zero}} का मतलब है कि वो चीज़ बिल्कुल impossible है, और {{1=>one}} का मतलब है कि उसका होना पक्का है।
+# PAUSE: 0.90s
+
+# BEAT 4
+# MOOD: concept — fair coin toss example at 0.5 and 50-50 percent
+Example के तौर पर, अगर तुम एक fair coin को toss करो, तो उसमें heads आने की probability {{0.5=>zero point five}} होती है और tails आने की भी {{0.5—यानी=>zero point five, <short pause> यानी}} दोनों का बराबर, {{50-50%=>fifty fifty percent}} chance होता है।
+# PAUSE: 1.05s
+
+# BEAT 5
+# MOOD: payoff — messy randomness forming Binomial and Normal distributions
+जब हम किसी random experiment को {{बार-बार=>बार बार}} करते हैं, तो ये सारे {{अलग-अलग=>अलग अलग}} और messy results भी मिलकर एक stable और predictable pattern बना लेते हैं। <short pause> और फिर Binomial या Normal distribution जैसे mathematical models का use करके, हम complex events की probability भी काफी accurately calculate कर सकते हैं।
+
+# SCENE 10
+# BEAT 1
+# MOOD: story — uniting every mathematical tool in Applied Mathematics
+Probability uncertainty को measure करती है, लेकिन physical systems को model और design करने के लिए हम Applied Mathematics का use करते हैं। <short pause> इसमें हम अब तक के सारे tools को एक साथ जोड़ देते हैं, ताकि {{real-world=>real world}} problems को सीधे solve कर सकें।
+# PAUSE: 0.90s
+
+# BEAT 2
+# MOOD: concept — translating nature's basic laws from balls to planetary orbits
+यहाँ हम nature के basic laws को equations के form में लिखते हैं, जिससे हम एक ball के path से लेकर planets के orbits तक को precisely predict कर सकते हैं।
+# PAUSE: 1.00s
+
+# BEAT 3
+# MOOD: payoff — modeling energy waves and Information Theory compression
+Calculus और Trigonometry को मिलाकर हम ये model करते हैं कि waves के ज़रिए space में energy कैसे travel करती है। <short pause> और जब बात data की आती है, तो Information Theory हमें information को measure और encode करने का तरीका देती है। इसी mathematics की मदद से हम analog waves को binary code में बदलकर उसे efficiently compress करते हैं, <short pause> और बिना data loss के दुनिया भर में transfer कर पाते हैं।
+
+# SCENE 11
+# BEAT 1
+# MOOD: story — zooming out from digital ones and zeroes to the bigger map
+ये digital ones और zeroes दिखाते हैं कि Applied Mathematics कैसे हमारी physical world के rules को technology में बदलती है। <short pause> लेकिन अभी तक हमने maths का जो map देखा, वो कोई final list नहीं है।
+# PAUSE: 0.90s
+
+# BEAT 2
+# MOOD: payoff — awe-inspired frontier: Fractal Geometry, space-time, and AI
+इन core branches के बाहर भी, maths लगातार expand होती रहती है, ताकि हम और भी complex systems को model कर सकें। <short pause> जैसे, Fractal Geometry simple recursive rules की मदद से nature के उन patterns को map करती है जो हर scale पर खुद को repeat करते हैं। <short pause> वहीं Tensors हमें वो {{multi-dimensional=>multi dimensional}} framework देते हैं, जिनका use {{space-time=>space time}} की curvature को calculate करने से लेकर modern AI systems को power करने तक होता है।
+# PAUSE: 1.25s
+
+# BEAT 3
+# MOOD: outro
+आखिर में, <short pause> maths सिर्फ formulas का कोई static collection नहीं है। ये logic का एक interconnected network है, <short pause> और एक ऐसी universal language है जो लगातार evolve होती है, ताकि हम reality के hidden order को decode कर सकें।

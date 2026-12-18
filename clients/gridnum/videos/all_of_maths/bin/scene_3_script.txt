@@ -1,0 +1,45 @@
+----------------------Animation 1-----------------------------
+
+Narration: Number Theory and arithmetic rely on calculating known quantities to secure physical and digital systems. But what happens when the exact numbers are missing? Algebra is arithmetic with unknowns. Instead of calculating a forward result, we use symbols to represent missing information.
+
+Visuals: The scene fades from black into a dimly lit classroom. A software engineer character stands on the left in a thinking pose. On the blackboard, the arithmetic calculation "45 x 60 = 2700" smoothly appears. Shortly after, the generalized algebraic form appears below it: "45 x x = 2700", with the "x" highlighted in a brilliant glowing cyan.
+
+
+----------------------Animation 2-----------------------------
+
+Narration: This generalization allows us to work backward from a known result to find a missing input, turning real-world word problems into solvable equations. By defining the relationship, we extract the exact value required to balance the system.
+
+Visuals: A speech bubble appears next to the engineer asking "Missing numbers?". On the blackboard, a glowing cyan bounding box snaps tightly around the cyan "x" variable in the second equation. A third equation appears isolating the variable: "x = 2700 / 45" as a fraction. The cyan bounding box smoothly animates down to highlight the "x" in this new equation, while the engineer's gaze tracks its movement precisely.
+
+
+----------------------Animation 3-----------------------------
+
+Narration: The structure of the equation defines the exact relationship. A linear equation produces a straight-line relationship, where doubling the input doubles the output. A quadratic equation contains a squared variable, describing curved relationships like the path of a thrown object.
+
+Visuals: The camera executes a rapid, seamless scale-zoom directly into the blackboard, dissolving the classroom entirely and plunging the viewer into a deep, infinite Cartesian grid space. The glowing white word "Algebra" anchors cleanly at the top. A line graph dynamically traces a glowing cyan straight line (y = 2x). Immediately after, a second series traces a smooth magenta parabolic curve (y = x^2), complete with a semi-transparent gradient fill beneath the curve.
+
+
+----------------------Animation 4-----------------------------
+
+Narration: When a system contains multiple overlapping variables, simple equations are insufficient. The mathematics must expand into multi-dimensional spaces. This is Linear Algebra. It utilizes matrices and vectors to solve massive systems of equations and to model precise physical transformations.
+
+Visuals: The title transitions to "Linear Algebra" and the graphs rapidly dissolve. A 2x2 transformation matrix (a shear matrix) slides into the center of the screen. A dense vector field appears, populating the mathematical grid with hundreds of directional vector arrows. The entire Cartesian grid and vector field mathematically shear and stretch diagonally, visually demonstrating a continuous linear transformation.
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+Number Theory और Arithmetic known quantities को calculate करने पर rely करते हैं ताकि physical और digital systems secure रह सकें। लेकिन exact numbers missing होने पर Algebra का framework काम आता है। ये unknowns numbers का arithmetic है। इसमें forward result calculate करने के बजाय, missing information को represent करने के लिए symbols का use किया जाता है।
+
+----------------------Animation 2-----------------------------
+
+इस generalization के through, known result से backward work करके missing input find किया जा सकता है, जिससे real-world problems solvable equations में convert हो जाती हैं। Relationship को define करके, system को balance करने के लिए required exact value extract की जाती है।
+
+----------------------Animation 3-----------------------------
+
+Equation का structure exact relationship को define करता है। Linear equation एक straight-line relationship produce करती है, जहाँ input double करने से output भी double हो जाता है। Quadratic equation में एक squared variable होता है, जो thrown object के path जैसे curved relationships को describe करता है।
+
+----------------------Animation 4-----------------------------
+
+जब किसी system में multiple overlapping variables होते हैं, तो simple equations insufficient हो जाती हैं। यहाँ Mathematics multi-dimensional spaces में expand होती है। ये Linear Algebra है। इसमें massive systems of equations को solve करने और precise physical transformations को model करने के लिए matrices और vectors का use किया जाता है।

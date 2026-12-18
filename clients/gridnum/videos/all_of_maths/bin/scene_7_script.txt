@@ -1,0 +1,23 @@
+----------------------Animation 1-----------------------------
+
+Narration: Calculus provides the mathematical framework to measure smooth, continuous change. However, as human technology evolved into the computer age, we required a different system. Computers do not understand continuous curves; they process information in distinct, separated, countable steps. This is the domain of Discrete Mathematics.
+
+Visuals: A continuous cyan curve and its smoothly shaded integral area are drawn on a Cartesian grid. The camera zooms out and pans right, revealing a modern computer monitor fading in beside the graph. Inside the monitor screen, columns of green binary code (0s and 1s) rapidly fluctuate, visually contrasting the continuous math on the left with the discrete processing on the right. The glowing white heading "Discrete Mathematics" anchors at the top.
+
+
+----------------------Animation 2-----------------------------
+
+Narration: Within this domain lies Combinatorics. It is the mathematics of counting, arranging, and combining distinct items efficiently, without having to list every single possibility manually. If you need to calculate exactly how many unique passwords can be generated from an alphabet, or the total possible outcomes in a system of chance, you use combinatorics.
+
+Visuals: The graph and monitor dissolve into darkness. The heading changes to "Combinatorics". A massive network tree grows downwards from a single root node. It branches into 3 child nodes, which each branch into 3 more, cascading downward to fill the screen to visualize a massive sample space of combinations. Beside the glowing tree, the permutation formula "P(n,r) = n! / (n-r)!" is neatly written out. A dialogue HUD appears at the bottom explaining combinatorics.
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+Calculus smooth, continuous change को measure करने का mathematical framework देता है। लेकिन, human technology के evolve होने के साथ, हमें एक different system की ज़रूरत पड़ी। Computers continuous curves नहीं समझते; वो information को distinct, separated, और countable steps में process करते हैं। यहीं से Discrete Mathematics का domain शुरू होता है।
+
+----------------------Animation 2-----------------------------
+
+इसी domain का हिस्सा है Combinatorics। ये distinct items को efficiently count, arrange, और combine करने की mathematics है, जहाँ हर single possibility को manually list करने की ज़रूरत नहीं पड़ती। अगर यह calculate करना हो कि एक alphabet से exactly कितने unique passwords generate हो सकते हैं, या किसी chance-based system में total possible outcomes क्या होंगे, तो Combinatorics का use किया जाता है।

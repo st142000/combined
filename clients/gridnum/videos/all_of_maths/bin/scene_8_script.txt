@@ -1,0 +1,34 @@
+----------------------Animation 1-----------------------------
+
+Narration: Geometry measures exact shapes, angles, and rigid distances. But what if we strip away exact measurements and only study the fundamental connections? This is Topology. It studies the properties of space that survive when an object is continuously stretched, twisted, or bent.
+
+Visuals: The scene opens on a dark grid background with the heading "Topology" at the top. A highly distorted, jagged, and wavy continuous 2D loop appears in the center. Over a few seconds, the wavy loop seamlessly smooths and morphs into a perfect, uniform circle, visually proving that without exact geometric measurements, the two shapes are mathematically identical. A dialogue box appears at the bottom explaining topology.
+
+
+----------------------Animation 2-----------------------------
+
+Narration: There are only two strict rules in topology: you cannot tear the structure, and you cannot glue new parts together. If one shape can morph into another without breaking these rules, they are considered topologically equivalent. 
+
+Visuals: The 2D shape fades out, and the background dims. Two large, glowing UI boxes smoothly slide up onto the screen. The first box displays: "Rule 1: You cannot tear the structure apart." The second box displays: "Rule 2: You cannot glue new parts together."
+
+
+----------------------Animation 3-----------------------------
+
+Narration: Because exact dimensions do not matter in topology, a coffee mug and a donut are mathematically equivalent. This equivalence exists because topologists classify objects primarily by their number of holes. A torus has one hole, while a solid sphere has zero holes.
+
+Visuals: The rule boxes fade out. A detailed 3D wireframe mesh of a coffee mug appears in the center, slowly rotating. Through a continuous spatial deformation, the cup's center depression shallows out while its handle thickens, seamlessly morphing the entire 3D mug into a perfect torus (donut) while maintaining the single hole. The torus shifts to the right, and a solid 3D sphere appears on the left. Text labels appear under them: "No of holes: 0" under the sphere, and "No of holes: 1" under the torus.
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+Geometry exact shapes, angles, और rigid distances को measure करती है। लेकिन exact measurements को हटाकर, अगर सिर्फ fundamental connections को study किया जाए, तो वो Topology है। ये space की उन properties को study करती है जो किसी object को continuously stretch, twist, या bend करने पर भी unchanged रहती हैं।
+
+----------------------Animation 2-----------------------------
+
+Topology में सिर्फ दो strict rules हैं: structure को tear नहीं किया जा सकता, और नए parts को आपस में glue नहीं किया जा सकता। अगर एक shape बिना इन rules को break किए दूसरी shape में morph हो सकती है, तो उन्हें topologically equivalent माना जाता है।
+
+----------------------Animation 3-----------------------------
+
+क्योंकि Topology में exact dimensions matter नहीं करते, एक coffee mug और एक donut mathematically equivalent हैं। ये equivalence इसलिए exist करती है क्योंकि topologists objects को primarily उनके number of holes के basis पर classify करते हैं। एक torus में एक hole होता है, जबकि solid sphere में zero holes होते हैं।

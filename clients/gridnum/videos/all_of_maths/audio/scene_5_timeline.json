@@ -1,0 +1,2686 @@
+{
+  "words": [
+    {
+      "word": "Geometry",
+      "start": 0.0,
+      "end": 0.655,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "और",
+      "start": 0.665,
+      "end": 0.821,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "Trigonometry",
+      "start": 0.831,
+      "end": 1.818,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "हमें",
+      "start": 1.828,
+      "end": 2.16,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "रुके",
+      "start": 2.38,
+      "end": 2.679,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हुए",
+      "start": 2.689,
+      "end": 2.91,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "shapes",
+      "start": 2.92,
+      "end": 3.373,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 3.383,
+      "end": 3.527,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "ठीक",
+      "start": 3.537,
+      "end": 3.759,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "से",
+      "start": 3.769,
+      "end": 3.913,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "map",
+      "start": 3.923,
+      "end": 4.144,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "करने",
+      "start": 4.154,
+      "end": 4.453,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "और",
+      "start": 4.463,
+      "end": 4.607,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "नापने",
+      "start": 4.617,
+      "end": 4.993,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "का",
+      "start": 5.003,
+      "end": 5.147,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "तरीका",
+      "start": 5.157,
+      "end": 5.533,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "देते",
+      "start": 5.543,
+      "end": 5.841,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "हैं।",
+      "start": 5.851,
+      "end": 6.16,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "लेकिन",
+      "start": 6.98,
+      "end": 7.364,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "हमारी",
+      "start": 7.374,
+      "end": 7.759,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "physical",
+      "start": 7.769,
+      "end": 8.39,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "world",
+      "start": 8.4,
+      "end": 8.784,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "रुकी",
+      "start": 8.794,
+      "end": 9.1,
+      "viseme": "G",
+      "confidence": 0.92
+    },
+    {
+      "word": "हुई",
+      "start": 9.11,
+      "end": 9.337,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "नहीं",
+      "start": 9.347,
+      "end": 9.652,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है,",
+      "start": 9.662,
+      "end": 9.82,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "यहाँ",
+      "start": 10.3,
+      "end": 10.661,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "हर",
+      "start": 10.671,
+      "end": 10.847,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "चीज़",
+      "start": 10.857,
+      "end": 11.219,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "लगातार",
+      "start": 11.229,
+      "end": 11.776,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "motion",
+      "start": 11.786,
+      "end": 12.333,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "में",
+      "start": 12.343,
+      "end": 12.611,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 12.621,
+      "end": 12.9,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "इसी",
+      "start": 13.62,
+      "end": 13.869,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बदलाव",
+      "start": 13.879,
+      "end": 14.302,
+      "viseme": "H",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 14.312,
+      "end": 14.475,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "समझने",
+      "start": 14.485,
+      "end": 14.907,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 14.917,
+      "end": 15.08,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "लिए",
+      "start": 15.09,
+      "end": 15.34,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "इंसान",
+      "start": 15.35,
+      "end": 15.772,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "ने",
+      "start": 15.782,
+      "end": 15.945,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "Calculus",
+      "start": 15.955,
+      "end": 16.637,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बनाया,",
+      "start": 16.647,
+      "end": 17.08,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "जो",
+      "start": 17.6,
+      "end": 17.92,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "कि",
+      "start": 18.16,
+      "end": 18.27,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "change",
+      "start": 18.28,
+      "end": 18.63,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "का",
+      "start": 18.64,
+      "end": 18.75,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "ही",
+      "start": 18.76,
+      "end": 18.87,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "maths",
+      "start": 18.88,
+      "end": 19.17,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 19.18,
+      "end": 19.36,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "ये",
+      "start": 20.26,
+      "end": 20.444,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "दो",
+      "start": 20.454,
+      "end": 20.637,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "खास",
+      "start": 20.647,
+      "end": 20.928,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "सवालों",
+      "start": 20.938,
+      "end": 21.508,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "का",
+      "start": 21.518,
+      "end": 21.702,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "जवाब",
+      "start": 21.712,
+      "end": 22.089,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "देता",
+      "start": 22.099,
+      "end": 22.476,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है:",
+      "start": 22.486,
+      "end": 22.68,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पहला,",
+      "start": 23.34,
+      "end": 23.722,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "किसी",
+      "start": 23.732,
+      "end": 24.114,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 24.124,
+      "end": 24.309,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "exact",
+      "start": 24.319,
+      "end": 24.799,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "time",
+      "start": 24.809,
+      "end": 25.191,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पर",
+      "start": 25.201,
+      "end": 25.387,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "change",
+      "start": 25.397,
+      "end": 25.975,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "का",
+      "start": 25.985,
+      "end": 26.171,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "rate",
+      "start": 26.181,
+      "end": 26.562,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "क्या",
+      "start": 26.572,
+      "end": 26.954,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है,",
+      "start": 26.964,
+      "end": 27.16,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "और",
+      "start": 27.88,
+      "end": 28.063,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "दूसरा,",
+      "start": 28.073,
+      "end": 28.545,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 28.555,
+      "end": 28.737,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "time",
+      "start": 28.747,
+      "end": 29.123,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "period",
+      "start": 29.133,
+      "end": 29.701,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "में",
+      "start": 29.711,
+      "end": 30.0,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "total",
+      "start": 30.22,
+      "end": 30.486,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "कितना",
+      "start": 30.496,
+      "end": 30.762,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "change",
+      "start": 30.772,
+      "end": 31.094,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हुआ",
+      "start": 31.104,
+      "end": 31.26,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "है?",
+      "start": 31.27,
+      "end": 31.38,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पहले",
+      "start": 32.14,
+      "end": 32.432,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "सवाल",
+      "start": 32.442,
+      "end": 32.735,
+      "viseme": "H",
+      "confidence": 0.92
+    },
+    {
+      "word": "का",
+      "start": 32.745,
+      "end": 32.886,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "जवाब",
+      "start": 32.896,
+      "end": 33.189,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "Differential",
+      "start": 33.199,
+      "end": 34.096,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "Calculus",
+      "start": 34.106,
+      "end": 34.701,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "देता",
+      "start": 34.711,
+      "end": 35.003,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 35.013,
+      "end": 35.24,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "मान",
+      "start": 36.0,
+      "end": 36.245,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "लो",
+      "start": 36.255,
+      "end": 36.415,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 36.425,
+      "end": 36.585,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "smooth",
+      "start": 36.595,
+      "end": 37.095,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "curve",
+      "start": 37.105,
+      "end": 37.52,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "किसी",
+      "start": 37.53,
+      "end": 37.86,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बदलती",
+      "start": 37.87,
+      "end": 38.285,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "हुई",
+      "start": 38.295,
+      "end": 38.54,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "चीज़",
+      "start": 38.55,
+      "end": 38.88,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 38.89,
+      "end": 39.05,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "दिखाता",
+      "start": 39.06,
+      "end": 39.56,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "है,",
+      "start": 39.57,
+      "end": 39.74,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "जैसे",
+      "start": 40.24,
+      "end": 40.509,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "time",
+      "start": 40.519,
+      "end": 40.787,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 40.797,
+      "end": 40.927,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "साथ",
+      "start": 40.937,
+      "end": 41.136,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "cover",
+      "start": 41.146,
+      "end": 41.484,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 41.494,
+      "end": 41.624,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "गई",
+      "start": 41.634,
+      "end": 41.763,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "distance।",
+      "start": 41.773,
+      "end": 42.4,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "तो",
+      "start": 42.88,
+      "end": 43.052,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "किसी",
+      "start": 43.062,
+      "end": 43.417,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 43.427,
+      "end": 43.6,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "exact",
+      "start": 43.61,
+      "end": 44.056,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "time",
+      "start": 44.066,
+      "end": 44.421,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "पर",
+      "start": 44.431,
+      "end": 44.603,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "उसकी",
+      "start": 44.613,
+      "end": 44.968,
+      "viseme": "H",
+      "confidence": 0.92
+    },
+    {
+      "word": "speed",
+      "start": 44.978,
+      "end": 45.424,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "कैसे",
+      "start": 45.434,
+      "end": 45.789,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "निकालेंगे?",
+      "start": 45.799,
+      "end": 46.62,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "इसके",
+      "start": 47.44,
+      "end": 47.799,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "लिए",
+      "start": 47.809,
+      "end": 48.076,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हम",
+      "start": 48.086,
+      "end": 48.26,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "उस",
+      "start": 48.27,
+      "end": 48.444,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "curve",
+      "start": 48.454,
+      "end": 48.906,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "पर",
+      "start": 48.916,
+      "end": 49.1,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "तब",
+      "start": 49.34,
+      "end": 49.492,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "तक",
+      "start": 49.502,
+      "end": 49.653,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "zoom",
+      "start": 49.663,
+      "end": 49.977,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "in",
+      "start": 49.987,
+      "end": 50.139,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "करते",
+      "start": 50.149,
+      "end": 50.462,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हैं",
+      "start": 50.472,
+      "end": 50.704,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "जब",
+      "start": 50.714,
+      "end": 50.866,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "तक",
+      "start": 50.876,
+      "end": 51.028,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "वो",
+      "start": 51.038,
+      "end": 51.19,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 51.2,
+      "end": 51.351,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "सीधी",
+      "start": 51.361,
+      "end": 51.675,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "line",
+      "start": 51.685,
+      "end": 51.998,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "जैसा",
+      "start": 52.008,
+      "end": 52.321,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "न",
+      "start": 52.331,
+      "end": 52.483,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "दिखने",
+      "start": 52.493,
+      "end": 52.887,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "लगे,",
+      "start": 52.897,
+      "end": 53.14,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "और",
+      "start": 53.8,
+      "end": 54.2,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "फिर",
+      "start": 54.48,
+      "end": 54.614,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "उसका",
+      "start": 54.624,
+      "end": 54.806,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "slope",
+      "start": 54.816,
+      "end": 55.046,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "निकाल",
+      "start": 55.056,
+      "end": 55.286,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "लेते",
+      "start": 55.296,
+      "end": 55.478,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हैं।",
+      "start": 55.488,
+      "end": 55.68,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बस,",
+      "start": 56.34,
+      "end": 56.72,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "यही",
+      "start": 56.98,
+      "end": 57.154,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "है",
+      "start": 57.164,
+      "end": 57.276,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "derivative।",
+      "start": 57.286,
+      "end": 57.96,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "मतलब,",
+      "start": 58.94,
+      "end": 59.368,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "derivative",
+      "start": 59.378,
+      "end": 60.464,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हमें",
+      "start": 60.474,
+      "end": 60.903,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "किसी",
+      "start": 60.913,
+      "end": 61.341,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "smooth",
+      "start": 61.351,
+      "end": 61.999,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "function",
+      "start": 62.009,
+      "end": 62.876,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 62.886,
+      "end": 63.095,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 63.105,
+      "end": 63.314,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "खास",
+      "start": 63.324,
+      "end": 63.643,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "point",
+      "start": 63.653,
+      "end": 64.191,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पर",
+      "start": 64.201,
+      "end": 64.41,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "change",
+      "start": 64.42,
+      "end": 65.068,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "का",
+      "start": 65.078,
+      "end": 65.287,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "exact",
+      "start": 65.297,
+      "end": 65.835,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "rate",
+      "start": 65.845,
+      "end": 66.273,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बताता",
+      "start": 66.283,
+      "end": 66.821,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 66.831,
+      "end": 67.16,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "अब",
+      "start": 68.34,
+      "end": 68.536,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "दूसरे",
+      "start": 68.546,
+      "end": 69.053,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "सवाल",
+      "start": 69.063,
+      "end": 69.466,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 69.476,
+      "end": 69.672,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बात",
+      "start": 69.682,
+      "end": 69.982,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "करें,",
+      "start": 69.992,
+      "end": 70.395,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "कि",
+      "start": 70.405,
+      "end": 70.601,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 70.611,
+      "end": 70.808,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "time",
+      "start": 70.818,
+      "end": 71.221,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "period",
+      "start": 71.231,
+      "end": 71.84,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "में",
+      "start": 71.85,
+      "end": 72.16,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "total",
+      "start": 72.42,
+      "end": 72.724,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "कितना",
+      "start": 72.734,
+      "end": 73.039,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "change",
+      "start": 73.049,
+      "end": 73.416,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हुआ",
+      "start": 73.426,
+      "end": 73.604,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "है,",
+      "start": 73.614,
+      "end": 73.74,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "तो",
+      "start": 74.28,
+      "end": 74.462,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "इसका",
+      "start": 74.472,
+      "end": 74.846,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "जवाब",
+      "start": 74.856,
+      "end": 75.24,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "Integral",
+      "start": 75.56,
+      "end": 76.002,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "Calculus",
+      "start": 76.012,
+      "end": 76.454,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "देता",
+      "start": 76.464,
+      "end": 76.68,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 76.69,
+      "end": 76.86,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "अगर",
+      "start": 77.64,
+      "end": 77.917,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "हमें",
+      "start": 77.927,
+      "end": 78.3,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "किसी",
+      "start": 78.31,
+      "end": 78.682,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "object",
+      "start": 78.692,
+      "end": 79.256,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 79.266,
+      "end": 79.448,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बदलती",
+      "start": 79.458,
+      "end": 79.926,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "हुई",
+      "start": 79.936,
+      "end": 80.213,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "speed",
+      "start": 80.223,
+      "end": 80.692,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "पता",
+      "start": 80.702,
+      "end": 80.979,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "हो,",
+      "start": 80.989,
+      "end": 81.18,
+      "viseme": "H",
+      "confidence": 0.92
+    },
+    {
+      "word": "तो",
+      "start": 81.52,
+      "end": 81.681,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "integration,",
+      "start": 81.691,
+      "end": 82.623,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "derivative",
+      "start": 82.633,
+      "end": 83.48,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "का",
+      "start": 83.49,
+      "end": 83.651,
+      "viseme": "G",
+      "confidence": 0.92
+    },
+    {
+      "word": "ही",
+      "start": 83.661,
+      "end": 83.822,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "उल्टा",
+      "start": 83.832,
+      "end": 84.251,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "तरीका",
+      "start": 84.261,
+      "end": 84.679,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है,",
+      "start": 84.689,
+      "end": 84.86,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "जिससे",
+      "start": 85.26,
+      "end": 85.601,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हम",
+      "start": 85.611,
+      "end": 85.741,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "ये",
+      "start": 85.751,
+      "end": 85.882,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "निकालते",
+      "start": 85.892,
+      "end": 86.373,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हैं",
+      "start": 86.383,
+      "end": 86.584,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "कि",
+      "start": 86.594,
+      "end": 86.724,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "उसने",
+      "start": 86.734,
+      "end": 87.005,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "total",
+      "start": 87.015,
+      "end": 87.356,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "कितनी",
+      "start": 87.366,
+      "end": 87.707,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "distance",
+      "start": 87.717,
+      "end": 88.268,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "cover",
+      "start": 88.278,
+      "end": 88.619,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "की।",
+      "start": 88.629,
+      "end": 88.84,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "और",
+      "start": 89.54,
+      "end": 89.696,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "इसके",
+      "start": 89.706,
+      "end": 90.029,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "लिए",
+      "start": 90.039,
+      "end": 90.278,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हम",
+      "start": 90.288,
+      "end": 90.444,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बस",
+      "start": 90.454,
+      "end": 90.61,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "उस",
+      "start": 90.62,
+      "end": 90.777,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "curve",
+      "start": 90.787,
+      "end": 91.192,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 91.202,
+      "end": 91.358,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "नीचे",
+      "start": 91.368,
+      "end": 91.691,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "बने",
+      "start": 91.701,
+      "end": 91.94,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पूरे",
+      "start": 91.95,
+      "end": 92.272,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "area",
+      "start": 92.282,
+      "end": 92.605,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 92.615,
+      "end": 92.771,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "calculate",
+      "start": 92.781,
+      "end": 93.519,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "कर",
+      "start": 93.529,
+      "end": 93.685,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "लेते",
+      "start": 93.695,
+      "end": 94.018,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हैं।",
+      "start": 94.028,
+      "end": 94.36,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "क्योंकि",
+      "start": 95.56,
+      "end": 96.118,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "किसी",
+      "start": 96.128,
+      "end": 96.443,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "curved",
+      "start": 96.453,
+      "end": 96.93,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हिस्से",
+      "start": 96.94,
+      "end": 97.417,
+      "viseme": "G",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 97.427,
+      "end": 97.579,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "flat",
+      "start": 97.589,
+      "end": 97.904,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "rectangles",
+      "start": 97.914,
+      "end": 98.716,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "से",
+      "start": 98.726,
+      "end": 98.878,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "नापने",
+      "start": 98.888,
+      "end": 99.284,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "पर",
+      "start": 99.294,
+      "end": 99.446,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बीच",
+      "start": 99.456,
+      "end": 99.69,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "में",
+      "start": 99.7,
+      "end": 99.934,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "थोड़े",
+      "start": 99.944,
+      "end": 100.339,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "gaps",
+      "start": 100.349,
+      "end": 100.664,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "रह",
+      "start": 100.674,
+      "end": 100.826,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "जाते",
+      "start": 100.836,
+      "end": 101.151,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "हैं,",
+      "start": 101.161,
+      "end": 101.395,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "इसलिए",
+      "start": 101.405,
+      "end": 101.801,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "Calculus",
+      "start": 101.811,
+      "end": 102.45,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "इन",
+      "start": 102.46,
+      "end": 102.612,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "rectangles",
+      "start": 102.622,
+      "end": 103.424,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 103.434,
+      "end": 103.586,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "width",
+      "start": 103.596,
+      "end": 103.992,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 104.002,
+      "end": 104.155,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "छोटा",
+      "start": 104.165,
+      "end": 104.479,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "करते-करते",
+      "start": 104.489,
+      "end": 105.129,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "zero",
+      "start": 105.139,
+      "end": 105.454,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 105.464,
+      "end": 105.616,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "तरफ",
+      "start": 105.626,
+      "end": 105.859,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "ले",
+      "start": 105.869,
+      "end": 106.022,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "जाता",
+      "start": 106.032,
+      "end": 106.346,
+      "viseme": "H",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 106.356,
+      "end": 106.6,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "जैसे-जैसे",
+      "start": 107.1,
+      "end": 107.769,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "इन",
+      "start": 107.779,
+      "end": 107.939,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "पतले",
+      "start": 107.949,
+      "end": 108.278,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "rectangles",
+      "start": 108.288,
+      "end": 109.127,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 109.137,
+      "end": 109.297,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "गिनती",
+      "start": 109.307,
+      "end": 109.721,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "infinity",
+      "start": 109.731,
+      "end": 110.4,
+      "viseme": "G",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 110.41,
+      "end": 110.57,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "तरफ",
+      "start": 110.58,
+      "end": 110.825,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "बढ़ती",
+      "start": 110.835,
+      "end": 111.249,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है,",
+      "start": 111.259,
+      "end": 111.419,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "इनका",
+      "start": 111.429,
+      "end": 111.759,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "sum",
+      "start": 111.769,
+      "end": 112.013,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 112.023,
+      "end": 112.183,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "continuous",
+      "start": 112.193,
+      "end": 113.032,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "integral",
+      "start": 113.042,
+      "end": 113.711,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बन",
+      "start": 113.721,
+      "end": 113.881,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "जाता",
+      "start": 113.891,
+      "end": 114.22,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "है,",
+      "start": 114.23,
+      "end": 114.4,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "जो",
+      "start": 114.9,
+      "end": 115.035,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "इस",
+      "start": 115.045,
+      "end": 115.181,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "rough",
+      "start": 115.191,
+      "end": 115.545,
+      "viseme": "G",
+      "confidence": 0.92
+    },
+    {
+      "word": "estimate",
+      "start": 115.555,
+      "end": 116.126,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 116.136,
+      "end": 116.272,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "बिल्कुल",
+      "start": 116.282,
+      "end": 116.781,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "exact",
+      "start": 116.791,
+      "end": 117.145,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "measurement",
+      "start": 117.155,
+      "end": 117.945,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "में",
+      "start": 117.955,
+      "end": 118.163,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बदल",
+      "start": 118.173,
+      "end": 118.381,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "देता",
+      "start": 118.391,
+      "end": 118.672,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 118.682,
+      "end": 118.9,
+      "viseme": "C",
+      "confidence": 0.92
+    }
+  ],
+  "phrases": [
+    {
+      "text": "Geometry और Trigonometry हमें रुके हुए shapes को ठीक से map करने और नापने का तरीका देते हैं।",
+      "start": 0.0,
+      "end": 6.16,
+      "word_indices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ]
+    },
+    {
+      "text": "लेकिन हमारी physical world रुकी हुई नहीं है,",
+      "start": 6.98,
+      "end": 9.82,
+      "word_indices": [
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ]
+    },
+    {
+      "text": "यहाँ हर चीज़ लगातार motion में है।",
+      "start": 10.3,
+      "end": 12.9,
+      "word_indices": [
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32
+      ]
+    },
+    {
+      "text": "इसी बदलाव को समझने के लिए इंसान ने Calculus बनाया,",
+      "start": 13.62,
+      "end": 17.08,
+      "word_indices": [
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42
+      ]
+    },
+    {
+      "text": "जो कि change का ही maths है।",
+      "start": 17.6,
+      "end": 19.36,
+      "word_indices": [
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49
+      ]
+    },
+    {
+      "text": "ये दो खास सवालों का जवाब देता है:",
+      "start": 20.26,
+      "end": 22.68,
+      "word_indices": [
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57
+      ]
+    },
+    {
+      "text": "पहला, किसी एक exact time पर change का rate क्या है,",
+      "start": 23.34,
+      "end": 27.16,
+      "word_indices": [
+        58,
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66,
+        67,
+        68
+      ]
+    },
+    {
+      "text": "और दूसरा, एक time period में total कितना change हुआ है?",
+      "start": 27.88,
+      "end": 31.38,
+      "word_indices": [
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79
+      ]
+    },
+    {
+      "text": "पहले सवाल का जवाब Differential Calculus देता है।",
+      "start": 32.14,
+      "end": 35.24,
+      "word_indices": [
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87
+      ]
+    },
+    {
+      "text": "मान लो एक smooth curve किसी बदलती हुई चीज़ को दिखाता है,",
+      "start": 36.0,
+      "end": 39.74,
+      "word_indices": [
+        88,
+        89,
+        90,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97,
+        98,
+        99
+      ]
+    },
+    {
+      "text": "जैसे time के साथ cover की गई distance।",
+      "start": 40.24,
+      "end": 42.4,
+      "word_indices": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107
+      ]
+    },
+    {
+      "text": "तो किसी एक exact time पर उसकी speed कैसे निकालेंगे?",
+      "start": 42.88,
+      "end": 46.62,
+      "word_indices": [
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117
+      ]
+    },
+    {
+      "text": "इसके लिए हम उस curve पर तब तक zoom in करते हैं जब तक वो एक सीधी line जैसा न दिखने लगे,",
+      "start": 47.44,
+      "end": 53.14,
+      "word_indices": [
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124,
+        125,
+        126,
+        127,
+        128,
+        129,
+        130,
+        131,
+        132,
+        133,
+        134,
+        135,
+        136,
+        137,
+        138,
+        139
+      ]
+    },
+    {
+      "text": "और फिर उसका slope निकाल लेते हैं।",
+      "start": 53.8,
+      "end": 55.68,
+      "word_indices": [
+        140,
+        141,
+        142,
+        143,
+        144,
+        145,
+        146
+      ]
+    },
+    {
+      "text": "बस, यही है derivative।",
+      "start": 56.34,
+      "end": 57.96,
+      "word_indices": [
+        147,
+        148,
+        149,
+        150
+      ]
+    },
+    {
+      "text": "मतलब, derivative हमें किसी smooth function के एक खास point पर change का exact rate बताता है।",
+      "start": 58.94,
+      "end": 67.16,
+      "word_indices": [
+        151,
+        152,
+        153,
+        154,
+        155,
+        156,
+        157,
+        158,
+        159,
+        160,
+        161,
+        162,
+        163,
+        164,
+        165,
+        166,
+        167
+      ]
+    },
+    {
+      "text": "अब दूसरे सवाल की बात करें, कि एक time period में total कितना change हुआ है,",
+      "start": 68.34,
+      "end": 73.74,
+      "word_indices": [
+        168,
+        169,
+        170,
+        171,
+        172,
+        173,
+        174,
+        175,
+        176,
+        177,
+        178,
+        179,
+        180,
+        181,
+        182,
+        183
+      ]
+    },
+    {
+      "text": "तो इसका जवाब Integral Calculus देता है।",
+      "start": 74.28,
+      "end": 76.86,
+      "word_indices": [
+        184,
+        185,
+        186,
+        187,
+        188,
+        189,
+        190
+      ]
+    },
+    {
+      "text": "अगर हमें किसी object की बदलती हुई speed पता हो, तो integration, derivative का ही उल्टा तरीका है,",
+      "start": 77.64,
+      "end": 84.86,
+      "word_indices": [
+        191,
+        192,
+        193,
+        194,
+        195,
+        196,
+        197,
+        198,
+        199,
+        200,
+        201,
+        202,
+        203,
+        204,
+        205,
+        206,
+        207,
+        208
+      ]
+    },
+    {
+      "text": "जिससे हम ये निकालते हैं कि उसने total कितनी distance cover की।",
+      "start": 85.26,
+      "end": 88.84,
+      "word_indices": [
+        209,
+        210,
+        211,
+        212,
+        213,
+        214,
+        215,
+        216,
+        217,
+        218,
+        219,
+        220
+      ]
+    },
+    {
+      "text": "और इसके लिए हम बस उस curve के नीचे बने पूरे area को calculate कर लेते हैं।",
+      "start": 89.54,
+      "end": 94.36,
+      "word_indices": [
+        221,
+        222,
+        223,
+        224,
+        225,
+        226,
+        227,
+        228,
+        229,
+        230,
+        231,
+        232,
+        233,
+        234,
+        235,
+        236,
+        237
+      ]
+    },
+    {
+      "text": "क्योंकि किसी curved हिस्से को flat rectangles से नापने पर बीच में थोड़े gaps रह जाते हैं, इसलिए Calculus इन rectangles की width को छोटा करते-करते zero की तरफ ले जाता है।",
+      "start": 95.56,
+      "end": 106.6,
+      "word_indices": [
+        238,
+        239,
+        240,
+        241,
+        242,
+        243,
+        244,
+        245,
+        246,
+        247,
+        248,
+        249,
+        250,
+        251,
+        252,
+        253,
+        254,
+        255,
+        256,
+        257,
+        258,
+        259,
+        260,
+        261,
+        262,
+        263,
+        264,
+        265,
+        266,
+        267,
+        268,
+        269
+      ]
+    },
+    {
+      "text": "जैसे-जैसे इन पतले rectangles की गिनती infinity की तरफ बढ़ती है, इनका sum एक continuous integral बन जाता है,",
+      "start": 107.1,
+      "end": 114.4,
+      "word_indices": [
+        270,
+        271,
+        272,
+        273,
+        274,
+        275,
+        276,
+        277,
+        278,
+        279,
+        280,
+        281,
+        282,
+        283,
+        284,
+        285,
+        286,
+        287,
+        288
+      ]
+    },
+    {
+      "text": "जो इस rough estimate को बिल्कुल exact measurement में बदल देता है।",
+      "start": 114.9,
+      "end": 118.9,
+      "word_indices": [
+        289,
+        290,
+        291,
+        292,
+        293,
+        294,
+        295,
+        296,
+        297,
+        298,
+        299,
+        300
+      ]
+    }
+  ],
+  "silence_gaps": [
+    {
+      "start": 6.16,
+      "end": 6.98
+    },
+    {
+      "start": 9.82,
+      "end": 10.3
+    },
+    {
+      "start": 12.9,
+      "end": 13.62
+    },
+    {
+      "start": 17.08,
+      "end": 17.6
+    },
+    {
+      "start": 19.36,
+      "end": 20.26
+    },
+    {
+      "start": 22.68,
+      "end": 23.34
+    },
+    {
+      "start": 27.16,
+      "end": 27.88
+    },
+    {
+      "start": 31.38,
+      "end": 32.14
+    },
+    {
+      "start": 35.24,
+      "end": 36.0
+    },
+    {
+      "start": 39.74,
+      "end": 40.24
+    },
+    {
+      "start": 42.4,
+      "end": 42.88
+    },
+    {
+      "start": 46.62,
+      "end": 47.44
+    },
+    {
+      "start": 53.14,
+      "end": 53.8
+    },
+    {
+      "start": 55.68,
+      "end": 56.34
+    },
+    {
+      "start": 57.96,
+      "end": 58.94
+    },
+    {
+      "start": 67.16,
+      "end": 68.34
+    },
+    {
+      "start": 73.74,
+      "end": 74.28
+    },
+    {
+      "start": 76.86,
+      "end": 77.64
+    },
+    {
+      "start": 84.86,
+      "end": 85.26
+    },
+    {
+      "start": 88.84,
+      "end": 89.54
+    },
+    {
+      "start": 94.36,
+      "end": 95.56
+    },
+    {
+      "start": 106.6,
+      "end": 107.1
+    },
+    {
+      "start": 114.4,
+      "end": 114.9
+    }
+  ],
+  "meta": {
+    "duration_s": 119.097,
+    "provider": "client_audio",
+    "voice_id": "client_voiceover",
+    "audio_path": "C:\\Users\\priyanshu\\OneDrive\\Documents\\Programming Stuffs\\combined\\clients\\gridnum\\videos\\all_of_maths\\audio\\scene_5_clean.wav",
+    "created_at": "2026-12-13T15:06:53.484984+00:00",
+    "model": "",
+    "sample_rate": 48000,
+    "alignment_method": "gemini_acoustic"
+  }
+}

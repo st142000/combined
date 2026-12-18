@@ -1,0 +1,2015 @@
+{
+  "version": 1,
+  "root": "sound_effects",
+  "sfx_count": 70,
+  "suites": [
+    "01_transitions_whooshes",
+    "02_ui_clicks_pops",
+    "03_writing_and_charts",
+    "04_science_scanners_sparkles",
+    "05_impacts_and_risers",
+    "06_alerts_and_errors",
+    "07_ambience_drones",
+    "08_ambience_nature",
+    "09_foley_and_gamified"
+  ],
+  "items": [
+    {
+      "id": "card_slide_1",
+      "filename": "card_slide_1.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/card_slide_1.wav",
+      "cues": [
+        "transition_slide",
+        "card_slide"
+      ],
+      "tags": [
+        "studio",
+        "paper",
+        "slide"
+      ],
+      "duration_s": 0.6,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.003,
+      "active_end_s": 0.584,
+      "active_duration_s": 0.581,
+      "peak_onset_s": 0.33,
+      "active_rms_db": -19.14,
+      "peak_db": -2.76,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 1.14
+    },
+    {
+      "id": "card_slide_2",
+      "filename": "card_slide_2.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/card_slide_2.wav",
+      "cues": [
+        "transition_slide",
+        "card_slide"
+      ],
+      "tags": [
+        "studio",
+        "paper",
+        "slide"
+      ],
+      "duration_s": 0.6,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.531,
+      "active_duration_s": 0.53,
+      "peak_onset_s": 0.217,
+      "active_rms_db": -17.66,
+      "peak_db": -2.35,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -0.34
+    },
+    {
+      "id": "reverse_breath_1",
+      "filename": "reverse_breath_1.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/reverse_breath_1.wav",
+      "cues": [
+        "riser_subtle",
+        "transition_zoom"
+      ],
+      "tags": [
+        "studio",
+        "reverse",
+        "breath"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.097,
+      "active_end_s": 0.669,
+      "active_duration_s": 0.571,
+      "peak_onset_s": 0.585,
+      "active_rms_db": -23.8,
+      "peak_db": -7.38,
+      "recommended_clip_start_s": 0.087,
+      "recommended_gain_offset_db": 5.8
+    },
+    {
+      "id": "reverse_breath_2",
+      "filename": "reverse_breath_2.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/reverse_breath_2.wav",
+      "cues": [
+        "riser_subtle",
+        "transition_zoom"
+      ],
+      "tags": [
+        "studio",
+        "reverse",
+        "breath"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.009,
+      "active_end_s": 0.664,
+      "active_duration_s": 0.656,
+      "peak_onset_s": 0.547,
+      "active_rms_db": -18.4,
+      "peak_db": -4.19,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 0.4
+    },
+    {
+      "id": "whip_air_1",
+      "filename": "whip_air_1.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/whip_air_1.wav",
+      "cues": [
+        "whoosh_soft",
+        "whip_fast",
+        "transition_whip"
+      ],
+      "tags": [
+        "studio",
+        "whip",
+        "crisp",
+        "fast"
+      ],
+      "duration_s": 0.6,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.116,
+      "active_end_s": 0.228,
+      "active_duration_s": 0.112,
+      "peak_onset_s": 0.154,
+      "active_rms_db": -25.15,
+      "peak_db": -10.77,
+      "recommended_clip_start_s": 0.106,
+      "recommended_gain_offset_db": 7.15
+    },
+    {
+      "id": "whip_air_2",
+      "filename": "whip_air_2.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/whip_air_2.wav",
+      "cues": [
+        "whoosh_soft",
+        "whip_fast",
+        "transition_whip"
+      ],
+      "tags": [
+        "studio",
+        "whip",
+        "crisp",
+        "fast"
+      ],
+      "duration_s": 0.6,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.012,
+      "active_end_s": 0.182,
+      "active_duration_s": 0.17,
+      "peak_onset_s": 0.077,
+      "active_rms_db": -23.8,
+      "peak_db": -7.2,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 5.8
+    },
+    {
+      "id": "whoosh_1",
+      "filename": "whoosh_1.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "01_transitions_whooshes/whoosh_1.wav",
+      "cues": [
+        "whoosh_soft",
+        "transition_whip"
+      ],
+      "tags": [
+        "crisp",
+        "fast",
+        "clean"
+      ],
+      "duration_s": 1.08,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.178,
+      "active_end_s": 0.697,
+      "active_duration_s": 0.519,
+      "peak_onset_s": 0.346,
+      "active_rms_db": -21.86,
+      "peak_db": -2.19,
+      "recommended_clip_start_s": 0.168,
+      "recommended_gain_offset_db": 3.86
+    },
+    {
+      "id": "whoosh_velvet_1",
+      "filename": "whoosh_velvet_1.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/whoosh_velvet_1.wav",
+      "cues": [
+        "whoosh_soft",
+        "transition_whip",
+        "transition_fade"
+      ],
+      "tags": [
+        "studio",
+        "velvet",
+        "air",
+        "smooth"
+      ],
+      "duration_s": 0.8,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.136,
+      "active_end_s": 0.504,
+      "active_duration_s": 0.368,
+      "peak_onset_s": 0.339,
+      "active_rms_db": -17.79,
+      "peak_db": -4.32,
+      "recommended_clip_start_s": 0.126,
+      "recommended_gain_offset_db": -0.21
+    },
+    {
+      "id": "whoosh_velvet_2",
+      "filename": "whoosh_velvet_2.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/whoosh_velvet_2.wav",
+      "cues": [
+        "whoosh_soft",
+        "transition_whip",
+        "transition_fade"
+      ],
+      "tags": [
+        "studio",
+        "velvet",
+        "air",
+        "smooth"
+      ],
+      "duration_s": 0.8,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.011,
+      "active_end_s": 0.356,
+      "active_duration_s": 0.345,
+      "peak_onset_s": 0.189,
+      "active_rms_db": -23.03,
+      "peak_db": -4.61,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 5.03
+    },
+    {
+      "id": "zoom_focus_1",
+      "filename": "zoom_focus_1.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/zoom_focus_1.wav",
+      "cues": [
+        "transition_zoom",
+        "zoom_swoosh",
+        "whoosh_soft"
+      ],
+      "tags": [
+        "studio",
+        "optical",
+        "zoom",
+        "camera"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.093,
+      "active_end_s": 0.873,
+      "active_duration_s": 0.78,
+      "peak_onset_s": 0.618,
+      "active_rms_db": -27.24,
+      "peak_db": -2.21,
+      "recommended_clip_start_s": 0.083,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "zoom_focus_2",
+      "filename": "zoom_focus_2.wav",
+      "suite": "01_transitions_whooshes",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "01_transitions_whooshes/zoom_focus_2.wav",
+      "cues": [
+        "transition_zoom",
+        "zoom_swoosh",
+        "whoosh_soft"
+      ],
+      "tags": [
+        "studio",
+        "optical",
+        "zoom",
+        "camera"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.048,
+      "active_end_s": 0.868,
+      "active_duration_s": 0.82,
+      "peak_onset_s": 0.487,
+      "active_rms_db": -25.94,
+      "peak_db": -2.28,
+      "recommended_clip_start_s": 0.038,
+      "recommended_gain_offset_db": 7.94
+    },
+    {
+      "id": "cluster_points",
+      "filename": "cluster_points.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "02_ui_clicks_pops/cluster_points.wav",
+      "cues": [
+        "counter_tick",
+        "data_reveal"
+      ],
+      "tags": [
+        "scatter",
+        "points",
+        "graph"
+      ],
+      "duration_s": 1.36,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.003,
+      "active_end_s": 0.719,
+      "active_duration_s": 0.716,
+      "peak_onset_s": 0.338,
+      "active_rms_db": -18.42,
+      "peak_db": -3.05,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 0.42
+    },
+    {
+      "id": "dialogue_box",
+      "filename": "dialogue_box.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "02_ui_clicks_pops/dialogue_box.wav",
+      "cues": [
+        "card_pop",
+        "popup"
+      ],
+      "tags": [
+        "modal",
+        "dialogue"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.64,
+      "active_duration_s": 0.64,
+      "peak_onset_s": 0.034,
+      "active_rms_db": -14.51,
+      "peak_db": -2.5,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -3.49
+    },
+    {
+      "id": "ding",
+      "filename": "ding.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "02_ui_clicks_pops/ding.wav",
+      "cues": [
+        "data_reveal",
+        "highlight"
+      ],
+      "tags": [
+        "bell",
+        "clean",
+        "confirmation"
+      ],
+      "duration_s": 1.2,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.002,
+      "active_end_s": 0.745,
+      "active_duration_s": 0.743,
+      "peak_onset_s": 0.035,
+      "active_rms_db": -15.04,
+      "peak_db": -3.02,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -2.96
+    },
+    {
+      "id": "felt_pop_1",
+      "filename": "felt_pop_1.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "02_ui_clicks_pops/felt_pop_1.wav",
+      "cues": [
+        "card_pop",
+        "popup"
+      ],
+      "tags": [
+        "studio",
+        "matte",
+        "felt",
+        "warm"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.122,
+      "active_duration_s": 0.122,
+      "peak_onset_s": 0.025,
+      "active_rms_db": -18.98,
+      "peak_db": -2.24,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 0.98
+    },
+    {
+      "id": "felt_pop_2",
+      "filename": "felt_pop_2.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "02_ui_clicks_pops/felt_pop_2.wav",
+      "cues": [
+        "card_pop",
+        "popup"
+      ],
+      "tags": [
+        "studio",
+        "matte",
+        "felt",
+        "warm"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.01,
+      "active_end_s": 0.055,
+      "active_duration_s": 0.046,
+      "peak_onset_s": 0.034,
+      "active_rms_db": -18.81,
+      "peak_db": -2.33,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 0.81
+    },
+    {
+      "id": "glass_tap_1",
+      "filename": "glass_tap_1.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "02_ui_clicks_pops/glass_tap_1.wav",
+      "cues": [
+        "ui_click",
+        "action"
+      ],
+      "tags": [
+        "studio",
+        "glass",
+        "minimal",
+        "tactile"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.219,
+      "active_duration_s": 0.219,
+      "peak_onset_s": 0.027,
+      "active_rms_db": -23.93,
+      "peak_db": -3.97,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 5.93
+    },
+    {
+      "id": "glass_tap_2",
+      "filename": "glass_tap_2.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "02_ui_clicks_pops/glass_tap_2.wav",
+      "cues": [
+        "ui_click",
+        "action"
+      ],
+      "tags": [
+        "studio",
+        "glass",
+        "minimal",
+        "tactile"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.263,
+      "active_duration_s": 0.263,
+      "peak_onset_s": 0.025,
+      "active_rms_db": -25.09,
+      "peak_db": -4.98,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 7.09
+    },
+    {
+      "id": "highlight_sweep_1",
+      "filename": "highlight_sweep_1.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "02_ui_clicks_pops/highlight_sweep_1.wav",
+      "cues": [
+        "ui_click",
+        "highlight"
+      ],
+      "tags": [
+        "studio",
+        "highlight",
+        "brush"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.032,
+      "active_end_s": 0.677,
+      "active_duration_s": 0.645,
+      "peak_onset_s": 0.408,
+      "active_rms_db": -17.2,
+      "peak_db": -2.07,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -0.8
+    },
+    {
+      "id": "highlight_sweep_2",
+      "filename": "highlight_sweep_2.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "02_ui_clicks_pops/highlight_sweep_2.wav",
+      "cues": [
+        "ui_click",
+        "highlight"
+      ],
+      "tags": [
+        "studio",
+        "highlight",
+        "brush"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.123,
+      "active_end_s": 0.516,
+      "active_duration_s": 0.393,
+      "peak_onset_s": 0.341,
+      "active_rms_db": -17.02,
+      "peak_db": -2.33,
+      "recommended_clip_start_s": 0.113,
+      "recommended_gain_offset_db": -0.98
+    },
+    {
+      "id": "pill_snap_1",
+      "filename": "pill_snap_1.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "02_ui_clicks_pops/pill_snap_1.wav",
+      "cues": [
+        "card_pop",
+        "popup",
+        "ui_click"
+      ],
+      "tags": [
+        "studio",
+        "pill",
+        "snap",
+        "crisp"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.03,
+      "active_end_s": 0.139,
+      "active_duration_s": 0.11,
+      "peak_onset_s": 0.056,
+      "active_rms_db": -27.34,
+      "peak_db": -3.94,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "pill_snap_2",
+      "filename": "pill_snap_2.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "02_ui_clicks_pops/pill_snap_2.wav",
+      "cues": [
+        "card_pop",
+        "popup",
+        "ui_click"
+      ],
+      "tags": [
+        "studio",
+        "pill",
+        "snap",
+        "crisp"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.197,
+      "active_end_s": 0.254,
+      "active_duration_s": 0.057,
+      "peak_onset_s": 0.224,
+      "active_rms_db": -21.81,
+      "peak_db": -5.52,
+      "recommended_clip_start_s": 0.187,
+      "recommended_gain_offset_db": 3.81
+    },
+    {
+      "id": "pop_multiple",
+      "filename": "pop_multiple.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "02_ui_clicks_pops/pop_multiple.wav",
+      "cues": [
+        "card_pop",
+        "cascade"
+      ],
+      "tags": [
+        "staggered",
+        "multi_pop"
+      ],
+      "duration_s": 1.08,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.01,
+      "active_end_s": 0.997,
+      "active_duration_s": 0.987,
+      "peak_onset_s": 0.969,
+      "active_rms_db": -28.34,
+      "peak_db": -2.16,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "typing_data",
+      "filename": "typing_data.wav",
+      "suite": "02_ui_clicks_pops",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "02_ui_clicks_pops/typing_data.wav",
+      "cues": [
+        "ui_click",
+        "counter_tick"
+      ],
+      "tags": [
+        "digital",
+        "data",
+        "clean"
+      ],
+      "duration_s": 1.36,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.375,
+      "active_end_s": 1.101,
+      "active_duration_s": 0.727,
+      "peak_onset_s": 0.999,
+      "active_rms_db": -33.59,
+      "peak_db": -5.55,
+      "recommended_clip_start_s": 0.365,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "bar_rise_1",
+      "filename": "bar_rise_1.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/bar_rise_1.wav",
+      "cues": [
+        "data_reveal",
+        "bar_rise"
+      ],
+      "tags": [
+        "studio",
+        "bar_chart",
+        "ascending",
+        "swell"
+      ],
+      "duration_s": 1.6,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.007,
+      "active_end_s": 0.897,
+      "active_duration_s": 0.891,
+      "peak_onset_s": 0.308,
+      "active_rms_db": -16.4,
+      "peak_db": -4.49,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -1.6
+    },
+    {
+      "id": "bar_rise_2",
+      "filename": "bar_rise_2.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/bar_rise_2.wav",
+      "cues": [
+        "data_reveal",
+        "bar_rise"
+      ],
+      "tags": [
+        "studio",
+        "bar_chart",
+        "ascending",
+        "swell"
+      ],
+      "duration_s": 1.6,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.84,
+      "active_duration_s": 0.839,
+      "peak_onset_s": 0.381,
+      "active_rms_db": -16.47,
+      "peak_db": -3.51,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -1.53
+    },
+    {
+      "id": "chalk_stylus_1",
+      "filename": "chalk_stylus_1.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/chalk_stylus_1.wav",
+      "cues": [
+        "pencil_write",
+        "chalk_write"
+      ],
+      "tags": [
+        "studio",
+        "stylus",
+        "chalk",
+        "write"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.134,
+      "active_end_s": 0.677,
+      "active_duration_s": 0.543,
+      "peak_onset_s": 0.163,
+      "active_rms_db": -30.87,
+      "peak_db": -5.68,
+      "recommended_clip_start_s": 0.124,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "chalk_stylus_2",
+      "filename": "chalk_stylus_2.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/chalk_stylus_2.wav",
+      "cues": [
+        "pencil_write",
+        "chalk_write"
+      ],
+      "tags": [
+        "studio",
+        "stylus",
+        "chalk",
+        "write"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.136,
+      "active_end_s": 0.675,
+      "active_duration_s": 0.539,
+      "peak_onset_s": 0.164,
+      "active_rms_db": -29.4,
+      "peak_db": -2.95,
+      "recommended_clip_start_s": 0.126,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "curve_draw_1",
+      "filename": "curve_draw_1.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/curve_draw_1.wav",
+      "cues": [
+        "data_reveal",
+        "graph_trace"
+      ],
+      "tags": [
+        "studio",
+        "curve",
+        "chalk",
+        "smooth"
+      ],
+      "duration_s": 1.36,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.005,
+      "active_end_s": 0.986,
+      "active_duration_s": 0.981,
+      "peak_onset_s": 0.454,
+      "active_rms_db": -15.52,
+      "peak_db": -2.3,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -2.48
+    },
+    {
+      "id": "curve_draw_2",
+      "filename": "curve_draw_2.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/curve_draw_2.wav",
+      "cues": [
+        "data_reveal",
+        "graph_trace"
+      ],
+      "tags": [
+        "studio",
+        "curve",
+        "chalk",
+        "smooth"
+      ],
+      "duration_s": 1.36,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.003,
+      "active_end_s": 0.88,
+      "active_duration_s": 0.877,
+      "peak_onset_s": 0.247,
+      "active_rms_db": -14.11,
+      "peak_db": -2.1,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -3.89
+    },
+    {
+      "id": "equation_lock_1",
+      "filename": "equation_lock_1.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/equation_lock_1.wav",
+      "cues": [
+        "data_reveal",
+        "spark_reveal"
+      ],
+      "tags": [
+        "studio",
+        "formula",
+        "warm",
+        "resolve"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.633,
+      "active_duration_s": 0.632,
+      "peak_onset_s": 0.038,
+      "active_rms_db": -18.59,
+      "peak_db": -3.31,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 0.59
+    },
+    {
+      "id": "equation_lock_2",
+      "filename": "equation_lock_2.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/equation_lock_2.wav",
+      "cues": [
+        "data_reveal",
+        "spark_reveal"
+      ],
+      "tags": [
+        "studio",
+        "formula",
+        "warm",
+        "resolve"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.557,
+      "active_duration_s": 0.556,
+      "peak_onset_s": 0.03,
+      "active_rms_db": -18.61,
+      "peak_db": -3.46,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 0.61
+    },
+    {
+      "id": "keyboard_typing_1",
+      "filename": "keyboard_typing_1.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "03_writing_and_charts/keyboard_typing_1.wav",
+      "cues": [
+        "typing"
+      ],
+      "tags": [
+        "mechanical",
+        "code"
+      ],
+      "duration_s": 6.0,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.024,
+      "active_end_s": 5.558,
+      "active_duration_s": 5.534,
+      "peak_onset_s": 2.406,
+      "active_rms_db": -34.46,
+      "peak_db": -2.64,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "keyboard_typing_2",
+      "filename": "keyboard_typing_2.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "03_writing_and_charts/keyboard_typing_2.wav",
+      "cues": [
+        "typing"
+      ],
+      "tags": [
+        "typing",
+        "burst"
+      ],
+      "duration_s": 6.0,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 5.217,
+      "active_duration_s": 5.217,
+      "peak_onset_s": 0.427,
+      "active_rms_db": -29.97,
+      "peak_db": -1.96,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "pin_tick_1",
+      "filename": "pin_tick_1.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/pin_tick_1.wav",
+      "cues": [
+        "counter_tick",
+        "token_reveal"
+      ],
+      "tags": [
+        "studio",
+        "precision",
+        "pin",
+        "tick"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.058,
+      "active_duration_s": 0.058,
+      "peak_onset_s": 0.025,
+      "active_rms_db": -17.66,
+      "peak_db": -2.28,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -0.34
+    },
+    {
+      "id": "pin_tick_2",
+      "filename": "pin_tick_2.wav",
+      "suite": "03_writing_and_charts",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "03_writing_and_charts/pin_tick_2.wav",
+      "cues": [
+        "counter_tick",
+        "token_reveal"
+      ],
+      "tags": [
+        "studio",
+        "precision",
+        "pin",
+        "tick"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.08,
+      "active_duration_s": 0.08,
+      "peak_onset_s": 0.025,
+      "active_rms_db": -19.38,
+      "peak_db": -3.49,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 1.38
+    },
+    {
+      "id": "clarity_resolve_1",
+      "filename": "clarity_resolve_1.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/clarity_resolve_1.wav",
+      "cues": [
+        "data_reveal",
+        "resolution"
+      ],
+      "tags": [
+        "studio",
+        "emotion",
+        "clarity",
+        "warm"
+      ],
+      "duration_s": 1.2,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.501,
+      "active_duration_s": 0.499,
+      "peak_onset_s": 0.033,
+      "active_rms_db": -21.52,
+      "peak_db": -4.44,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 3.52
+    },
+    {
+      "id": "clarity_resolve_2",
+      "filename": "clarity_resolve_2.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/clarity_resolve_2.wav",
+      "cues": [
+        "data_reveal",
+        "resolution"
+      ],
+      "tags": [
+        "studio",
+        "emotion",
+        "clarity",
+        "warm"
+      ],
+      "duration_s": 1.2,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.675,
+      "active_duration_s": 0.675,
+      "peak_onset_s": 0.026,
+      "active_rms_db": -21.45,
+      "peak_db": -4.16,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 3.45
+    },
+    {
+      "id": "curiosity_pluck_1",
+      "filename": "curiosity_pluck_1.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/curiosity_pluck_1.wav",
+      "cues": [
+        "data_reveal",
+        "curiosity"
+      ],
+      "tags": [
+        "studio",
+        "emotion",
+        "curiosity",
+        "marimba"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.429,
+      "active_duration_s": 0.429,
+      "peak_onset_s": 0.026,
+      "active_rms_db": -25.92,
+      "peak_db": -7.09,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 7.92
+    },
+    {
+      "id": "curiosity_pluck_2",
+      "filename": "curiosity_pluck_2.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/curiosity_pluck_2.wav",
+      "cues": [
+        "data_reveal",
+        "curiosity"
+      ],
+      "tags": [
+        "studio",
+        "emotion",
+        "curiosity",
+        "marimba"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.398,
+      "active_duration_s": 0.398,
+      "peak_onset_s": 0.034,
+      "active_rms_db": -23.2,
+      "peak_db": -4.74,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 5.2
+    },
+    {
+      "id": "hologram_pulse_1",
+      "filename": "hologram_pulse_1.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/hologram_pulse_1.wav",
+      "cues": [
+        "hologram_scan",
+        "brain_scan"
+      ],
+      "tags": [
+        "studio",
+        "hologram",
+        "warm",
+        "neuro"
+      ],
+      "duration_s": 2.2,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.088,
+      "active_end_s": 1.724,
+      "active_duration_s": 1.637,
+      "peak_onset_s": 0.493,
+      "active_rms_db": -9.81,
+      "peak_db": -2.14,
+      "recommended_clip_start_s": 0.078,
+      "recommended_gain_offset_db": -8.19
+    },
+    {
+      "id": "hologram_pulse_2",
+      "filename": "hologram_pulse_2.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/hologram_pulse_2.wav",
+      "cues": [
+        "hologram_scan",
+        "brain_scan"
+      ],
+      "tags": [
+        "studio",
+        "hologram",
+        "warm",
+        "neuro"
+      ],
+      "duration_s": 2.2,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.142,
+      "active_end_s": 1.384,
+      "active_duration_s": 1.243,
+      "peak_onset_s": 0.419,
+      "active_rms_db": -12.65,
+      "peak_db": -2.31,
+      "recommended_clip_start_s": 0.132,
+      "recommended_gain_offset_db": -5.35
+    },
+    {
+      "id": "optical_loupe_1",
+      "filename": "optical_loupe_1.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/optical_loupe_1.wav",
+      "cues": [
+        "hologram_scan",
+        "optical_focus"
+      ],
+      "tags": [
+        "studio",
+        "lens",
+        "focus",
+        "optics"
+      ],
+      "duration_s": 0.8,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.395,
+      "active_end_s": 0.516,
+      "active_duration_s": 0.121,
+      "peak_onset_s": 0.481,
+      "active_rms_db": -25.35,
+      "peak_db": -2.46,
+      "recommended_clip_start_s": 0.385,
+      "recommended_gain_offset_db": 7.35
+    },
+    {
+      "id": "optical_loupe_2",
+      "filename": "optical_loupe_2.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/optical_loupe_2.wav",
+      "cues": [
+        "hologram_scan",
+        "optical_focus"
+      ],
+      "tags": [
+        "studio",
+        "lens",
+        "focus",
+        "optics"
+      ],
+      "duration_s": 0.8,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.352,
+      "active_end_s": 0.643,
+      "active_duration_s": 0.291,
+      "peak_onset_s": 0.603,
+      "active_rms_db": -26.49,
+      "peak_db": -4.92,
+      "recommended_clip_start_s": 0.342,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "particle_dust_1",
+      "filename": "particle_dust_1.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/particle_dust_1.wav",
+      "cues": [
+        "sparkle",
+        "physics_burst"
+      ],
+      "tags": [
+        "studio",
+        "crystal",
+        "dust",
+        "organic"
+      ],
+      "duration_s": 1.0,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.004,
+      "active_end_s": 0.95,
+      "active_duration_s": 0.946,
+      "peak_onset_s": 0.037,
+      "active_rms_db": -25.97,
+      "peak_db": -8.91,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 7.97
+    },
+    {
+      "id": "particle_dust_2",
+      "filename": "particle_dust_2.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/particle_dust_2.wav",
+      "cues": [
+        "sparkle",
+        "physics_burst"
+      ],
+      "tags": [
+        "studio",
+        "crystal",
+        "dust",
+        "organic"
+      ],
+      "duration_s": 1.0,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.003,
+      "active_end_s": 0.974,
+      "active_duration_s": 0.971,
+      "peak_onset_s": 0.034,
+      "active_rms_db": -22.39,
+      "peak_db": -7.78,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 4.39
+    },
+    {
+      "id": "scifi_scanner",
+      "filename": "scifi_scanner.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "04_science_scanners_sparkles/scifi_scanner.wav",
+      "cues": [
+        "hologram_scan",
+        "brain_scan"
+      ],
+      "tags": [
+        "scanner",
+        "hologram",
+        "telemetry"
+      ],
+      "duration_s": 2.2,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.013,
+      "active_end_s": 1.79,
+      "active_duration_s": 1.777,
+      "peak_onset_s": 0.783,
+      "active_rms_db": -21.71,
+      "peak_db": -5.54,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 3.71
+    },
+    {
+      "id": "synapse_spark_1",
+      "filename": "synapse_spark_1.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/synapse_spark_1.wav",
+      "cues": [
+        "sparkle",
+        "neural_impulse"
+      ],
+      "tags": [
+        "studio",
+        "synapse",
+        "delicate",
+        "science"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.674,
+      "active_duration_s": 0.673,
+      "peak_onset_s": 0.039,
+      "active_rms_db": -12.43,
+      "peak_db": -3.25,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -5.57
+    },
+    {
+      "id": "synapse_spark_2",
+      "filename": "synapse_spark_2.wav",
+      "suite": "04_science_scanners_sparkles",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "04_science_scanners_sparkles/synapse_spark_2.wav",
+      "cues": [
+        "sparkle",
+        "neural_impulse"
+      ],
+      "tags": [
+        "studio",
+        "synapse",
+        "delicate",
+        "science"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.651,
+      "active_duration_s": 0.65,
+      "peak_onset_s": 0.03,
+      "active_rms_db": -26.04,
+      "peak_db": -4.87,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "earth_cracking",
+      "filename": "earth_cracking.wav",
+      "suite": "05_impacts_and_risers",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "05_impacts_and_risers/earth_cracking.wav",
+      "cues": [
+        "collapse",
+        "dramatic"
+      ],
+      "tags": [
+        "crack",
+        "heavy",
+        "cinematic"
+      ],
+      "duration_s": 8.0,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.163,
+      "active_end_s": 7.046,
+      "active_duration_s": 6.883,
+      "peak_onset_s": 2.666,
+      "active_rms_db": -16.31,
+      "peak_db": -0.03,
+      "recommended_clip_start_s": 0.153,
+      "recommended_gain_offset_db": -1.69
+    },
+    {
+      "id": "riser_clean_1",
+      "filename": "riser_clean_1.wav",
+      "suite": "05_impacts_and_risers",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "05_impacts_and_risers/riser_clean_1.wav",
+      "cues": [
+        "riser_subtle",
+        "buildup"
+      ],
+      "tags": [
+        "studio",
+        "riser",
+        "clean",
+        "air"
+      ],
+      "duration_s": 1.28,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.359,
+      "active_end_s": 1.269,
+      "active_duration_s": 0.91,
+      "peak_onset_s": 1.167,
+      "active_rms_db": -23.32,
+      "peak_db": -5.37,
+      "recommended_clip_start_s": 0.349,
+      "recommended_gain_offset_db": 5.32
+    },
+    {
+      "id": "riser_clean_2",
+      "filename": "riser_clean_2.wav",
+      "suite": "05_impacts_and_risers",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "05_impacts_and_risers/riser_clean_2.wav",
+      "cues": [
+        "riser_subtle",
+        "buildup"
+      ],
+      "tags": [
+        "studio",
+        "riser",
+        "clean",
+        "air"
+      ],
+      "duration_s": 1.28,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.23,
+      "active_end_s": 1.265,
+      "active_duration_s": 1.035,
+      "peak_onset_s": 1.147,
+      "active_rms_db": -24.94,
+      "peak_db": -7.49,
+      "recommended_clip_start_s": 0.22,
+      "recommended_gain_offset_db": 6.94
+    },
+    {
+      "id": "sub_bloom_1",
+      "filename": "sub_bloom_1.wav",
+      "suite": "05_impacts_and_risers",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "05_impacts_and_risers/sub_bloom_1.wav",
+      "cues": [
+        "logo_land",
+        "bass_drop",
+        "transition_zoom"
+      ],
+      "tags": [
+        "studio",
+        "sub",
+        "warm",
+        "deep"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.696,
+      "active_duration_s": 0.695,
+      "peak_onset_s": 0.1,
+      "active_rms_db": -13.8,
+      "peak_db": -2.8,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -4.2
+    },
+    {
+      "id": "sub_bloom_2",
+      "filename": "sub_bloom_2.wav",
+      "suite": "05_impacts_and_risers",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "05_impacts_and_risers/sub_bloom_2.wav",
+      "cues": [
+        "logo_land",
+        "bass_drop",
+        "transition_zoom"
+      ],
+      "tags": [
+        "studio",
+        "sub",
+        "warm",
+        "deep"
+      ],
+      "duration_s": 0.88,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.539,
+      "active_duration_s": 0.539,
+      "peak_onset_s": 0.026,
+      "active_rms_db": -16.02,
+      "peak_db": -2.07,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -1.98
+    },
+    {
+      "id": "tension_pulse_1",
+      "filename": "tension_pulse_1.wav",
+      "suite": "05_impacts_and_risers",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "05_impacts_and_risers/tension_pulse_1.wav",
+      "cues": [
+        "tension_hit",
+        "logo_land"
+      ],
+      "tags": [
+        "studio",
+        "tension",
+        "paradox"
+      ],
+      "duration_s": 1.0,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.007,
+      "active_end_s": 0.762,
+      "active_duration_s": 0.755,
+      "peak_onset_s": 0.038,
+      "active_rms_db": -23.43,
+      "peak_db": -3.18,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 5.43
+    },
+    {
+      "id": "tension_pulse_2",
+      "filename": "tension_pulse_2.wav",
+      "suite": "05_impacts_and_risers",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "05_impacts_and_risers/tension_pulse_2.wav",
+      "cues": [
+        "tension_hit",
+        "logo_land"
+      ],
+      "tags": [
+        "studio",
+        "tension",
+        "paradox"
+      ],
+      "duration_s": 1.0,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.007,
+      "active_end_s": 0.786,
+      "active_duration_s": 0.779,
+      "peak_onset_s": 0.036,
+      "active_rms_db": -21.92,
+      "peak_db": -4.23,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 3.92
+    },
+    {
+      "id": "paradox_hollow_1",
+      "filename": "paradox_hollow_1.wav",
+      "suite": "06_alerts_and_errors",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "06_alerts_and_errors/paradox_hollow_1.wav",
+      "cues": [
+        "error_buzz",
+        "paradox_contrast"
+      ],
+      "tags": [
+        "studio",
+        "emotion",
+        "paradox",
+        "muted"
+      ],
+      "duration_s": 0.8,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 0.396,
+      "active_duration_s": 0.395,
+      "peak_onset_s": 0.028,
+      "active_rms_db": -17.38,
+      "peak_db": -3.61,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -0.62
+    },
+    {
+      "id": "paradox_hollow_2",
+      "filename": "paradox_hollow_2.wav",
+      "suite": "06_alerts_and_errors",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "06_alerts_and_errors/paradox_hollow_2.wav",
+      "cues": [
+        "error_buzz",
+        "paradox_contrast"
+      ],
+      "tags": [
+        "studio",
+        "emotion",
+        "paradox",
+        "muted"
+      ],
+      "duration_s": 0.8,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.43,
+      "active_duration_s": 0.43,
+      "peak_onset_s": 0.029,
+      "active_rms_db": -15.36,
+      "peak_db": -2.09,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -2.64
+    },
+    {
+      "id": "drone_mystery",
+      "filename": "drone_mystery.wav",
+      "suite": "07_ambience_drones",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "07_ambience_drones/drone_mystery.wav",
+      "cues": [
+        "ambience_bed"
+      ],
+      "tags": [
+        "mystery",
+        "drone",
+        "math"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 0.48,
+      "active_duration_s": 0.48,
+      "peak_onset_s": 0.074,
+      "active_rms_db": -17.1,
+      "peak_db": -7.53,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -0.9
+    },
+    {
+      "id": "room_air_1",
+      "filename": "room_air_1.wav",
+      "suite": "07_ambience_drones",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "07_ambience_drones/room_air_1.wav",
+      "cues": [
+        "ambience_bed"
+      ],
+      "tags": [
+        "studio",
+        "room_tone",
+        "warm",
+        "subtle"
+      ],
+      "duration_s": 3.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.001,
+      "active_end_s": 3.477,
+      "active_duration_s": 3.476,
+      "peak_onset_s": 2.407,
+      "active_rms_db": -18.53,
+      "peak_db": -3.37,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 0.53
+    },
+    {
+      "id": "room_air_2",
+      "filename": "room_air_2.wav",
+      "suite": "07_ambience_drones",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "07_ambience_drones/room_air_2.wav",
+      "cues": [
+        "ambience_bed"
+      ],
+      "tags": [
+        "studio",
+        "room_tone",
+        "warm",
+        "subtle"
+      ],
+      "duration_s": 3.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.006,
+      "active_end_s": 3.475,
+      "active_duration_s": 3.469,
+      "peak_onset_s": 1.146,
+      "active_rms_db": -21.45,
+      "peak_db": -3.8,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 3.45
+    },
+    {
+      "id": "ocean_waves",
+      "filename": "ocean_waves.wav",
+      "suite": "08_ambience_nature",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "08_ambience_nature/ocean_waves.wav",
+      "cues": [
+        "ambience_nature"
+      ],
+      "tags": [
+        "ocean",
+        "waves"
+      ],
+      "duration_s": 5.0,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.049,
+      "active_end_s": 4.86,
+      "active_duration_s": 4.811,
+      "peak_onset_s": 2.499,
+      "active_rms_db": -22.16,
+      "peak_db": -5.82,
+      "recommended_clip_start_s": 0.039,
+      "recommended_gain_offset_db": 4.16
+    },
+    {
+      "id": "rain_gentle",
+      "filename": "rain_gentle.wav",
+      "suite": "08_ambience_nature",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "08_ambience_nature/rain_gentle.wav",
+      "cues": [
+        "ambience_nature"
+      ],
+      "tags": [
+        "rain",
+        "calm"
+      ],
+      "duration_s": 5.0,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 5.0,
+      "active_duration_s": 5.0,
+      "peak_onset_s": 0.489,
+      "active_rms_db": -17.91,
+      "peak_db": -0.2,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -0.09
+    },
+    {
+      "id": "rolling_thunder",
+      "filename": "rolling_thunder.wav",
+      "suite": "08_ambience_nature",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "08_ambience_nature/rolling_thunder.wav",
+      "cues": [
+        "ambience_nature"
+      ],
+      "tags": [
+        "thunder",
+        "rumble"
+      ],
+      "duration_s": 5.0,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.123,
+      "active_end_s": 4.547,
+      "active_duration_s": 4.424,
+      "peak_onset_s": 2.128,
+      "active_rms_db": -28.15,
+      "peak_db": -10.71,
+      "recommended_clip_start_s": 0.113,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "thunderstorm_heavy",
+      "filename": "thunderstorm_heavy.wav",
+      "suite": "08_ambience_nature",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "08_ambience_nature/thunderstorm_heavy.wav",
+      "cues": [
+        "ambience_nature"
+      ],
+      "tags": [
+        "storm",
+        "thunder"
+      ],
+      "duration_s": 3.0,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.0,
+      "active_end_s": 2.777,
+      "active_duration_s": 2.777,
+      "peak_onset_s": 0.444,
+      "active_rms_db": -15.71,
+      "peak_db": -0.38,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": -2.29
+    },
+    {
+      "id": "wind_grass",
+      "filename": "wind_grass.wav",
+      "suite": "08_ambience_nature",
+      "style_tier": "realistic_studio",
+      "curated": false,
+      "file": "08_ambience_nature/wind_grass.wav",
+      "cues": [
+        "ambience_nature"
+      ],
+      "tags": [
+        "wind",
+        "open_air"
+      ],
+      "duration_s": 5.0,
+      "sample_rate": 44100,
+      "channels": 2,
+      "active_start_s": 0.112,
+      "active_end_s": 4.89,
+      "active_duration_s": 4.778,
+      "peak_onset_s": 2.887,
+      "active_rms_db": -20.5,
+      "peak_db": -7.0,
+      "recommended_clip_start_s": 0.102,
+      "recommended_gain_offset_db": 2.5
+    },
+    {
+      "id": "camera_shutter_1",
+      "filename": "camera_shutter_1.wav",
+      "suite": "09_foley_and_gamified",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "09_foley_and_gamified/camera_shutter_1.wav",
+      "cues": [
+        "ui_click",
+        "optical_focus"
+      ],
+      "tags": [
+        "studio",
+        "foley",
+        "shutter",
+        "real"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.004,
+      "active_end_s": 0.076,
+      "active_duration_s": 0.072,
+      "peak_onset_s": 0.031,
+      "active_rms_db": -21.79,
+      "peak_db": -2.52,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 3.79
+    },
+    {
+      "id": "camera_shutter_2",
+      "filename": "camera_shutter_2.wav",
+      "suite": "09_foley_and_gamified",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "09_foley_and_gamified/camera_shutter_2.wav",
+      "cues": [
+        "ui_click",
+        "optical_focus"
+      ],
+      "tags": [
+        "studio",
+        "foley",
+        "shutter",
+        "real"
+      ],
+      "duration_s": 0.48,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.032,
+      "active_end_s": 0.239,
+      "active_duration_s": 0.207,
+      "peak_onset_s": 0.203,
+      "active_rms_db": -21.6,
+      "peak_db": -2.16,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 3.6
+    },
+    {
+      "id": "page_turn_1",
+      "filename": "page_turn_1.wav",
+      "suite": "09_foley_and_gamified",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "09_foley_and_gamified/page_turn_1.wav",
+      "cues": [
+        "foley_paper",
+        "transition_slide"
+      ],
+      "tags": [
+        "studio",
+        "foley",
+        "paper",
+        "book"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.04,
+      "active_end_s": 0.498,
+      "active_duration_s": 0.458,
+      "peak_onset_s": 0.424,
+      "active_rms_db": -27.52,
+      "peak_db": -2.26,
+      "recommended_clip_start_s": 0.03,
+      "recommended_gain_offset_db": 8.0
+    },
+    {
+      "id": "page_turn_2",
+      "filename": "page_turn_2.wav",
+      "suite": "09_foley_and_gamified",
+      "style_tier": "realistic_studio",
+      "curated": true,
+      "file": "09_foley_and_gamified/page_turn_2.wav",
+      "cues": [
+        "foley_paper",
+        "transition_slide"
+      ],
+      "tags": [
+        "studio",
+        "foley",
+        "paper",
+        "book"
+      ],
+      "duration_s": 0.68,
+      "sample_rate": 48000,
+      "channels": 2,
+      "active_start_s": 0.023,
+      "active_end_s": 0.425,
+      "active_duration_s": 0.403,
+      "peak_onset_s": 0.338,
+      "active_rms_db": -24.32,
+      "peak_db": -2.07,
+      "recommended_clip_start_s": 0.0,
+      "recommended_gain_offset_db": 6.32
+    }
+  ]
+}

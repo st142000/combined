@@ -1,0 +1,39 @@
+TITLE: FLAVIA_SHORT_1
+FCM: NON-DROP FRAME
+
+001  CARD_POP A     C        00:00:00:00 00:00:02:15 00:00:00:00 00:00:02:15
+* FROM CLIP NAME: CARD_POP
+* COMMENT: action | cue=card_pop | gain=-14.0dB | src=hook_question | hook_question
+002  CARD_POP A     C        00:00:00:00 00:00:00:01 00:00:06:25 00:00:06:26
+* FROM CLIP NAME: CARD_POP
+* COMMENT: popup | cue=card_pop | gain=-10.0dB | src=hook_paradox | Confidence Paradox
+003  WHOOSH_S A     C        00:00:00:00 00:00:00:12 00:00:08:22 00:00:09:04
+* FROM CLIP NAME: WHOOSH_SOFT
+* COMMENT: transition_whip | cue=whoosh_soft | gain=-12.0dB | src=WhipPanTransition | reveal_dk_curve
+004  DATA_REV A     C        00:00:00:00 00:00:01:00 00:00:08:24 00:00:09:24
+* FROM CLIP NAME: DATA_REVEAL
+* COMMENT: spark_reveal | cue=data_reveal | gain=-12.0dB | src=dk_curve | DK LineGraph
+005  LOGO_LAN A     C        00:00:00:00 00:00:00:10 00:00:11:27 00:00:12:07
+* FROM CLIP NAME: LOGO_LAND
+* COMMENT: transition_zoom | cue=logo_land | gain=-10.0dB | src=ZoomCutTransition | neuro_metacognition
+006  CARD_POP A     C        00:00:00:00 00:00:00:01 00:00:15:20 00:00:15:21
+* FROM CLIP NAME: CARD_POP
+* COMMENT: popup | cue=card_pop | gain=-10.0dB | src=brain_loupe | Metacognition Neural Scan
+007  WHOOSH_S A     C        00:00:00:00 00:00:00:12 00:00:21:28 00:00:22:10
+* FROM CLIP NAME: WHOOSH_SOFT
+* COMMENT: transition_fade | cue=whoosh_soft | gain=-16.0dB | src=CrossDissolveTransition | pfc_triad
+008  WHOOSH_S A     C        00:00:00:00 00:00:00:12 00:00:30:13 00:00:30:25
+* FROM CLIP NAME: WHOOSH_SOFT
+* COMMENT: transition_whip | cue=whoosh_soft | gain=-12.0dB | src=WhipPanTransition | blind_spot_gap
+009  CARD_POP A     C        00:00:00:00 00:00:00:01 00:00:41:22 00:00:41:23
+* FROM CLIP NAME: CARD_POP
+* COMMENT: popup | cue=card_pop | gain=-10.0dB | src=blind_spot_eq | Perceived > Actual
+010  LOGO_LAN A     C        00:00:00:00 00:00:00:10 00:00:46:09 00:00:46:19
+* FROM CLIP NAME: LOGO_LAND
+* COMMENT: transition_zoom | cue=logo_land | gain=-10.0dB | src=ZoomCutTransition | distinction_pivot
+011  WHOOSH_S A     C        00:00:00:00 00:00:00:12 00:00:56:24 00:00:57:06
+* FROM CLIP NAME: WHOOSH_SOFT
+* COMMENT: transition_whip | cue=whoosh_soft | gain=-12.0dB | src=WhipPanTransition | takeaway_closing
+012  CARD_POP A     C        00:00:00:00 00:00:00:01 00:01:05:11 00:01:05:12
+* FROM CLIP NAME: CARD_POP
+* COMMENT: popup | cue=card_pop | gain=-10.0dB | src=wisdom_rings | Epistemic Humility

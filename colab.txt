@@ -1,0 +1,35 @@
+from google.colab import drive
+drive.mount('/content/drive')
+
+# Install system-level FFmpeg for your video/audio pipeline
+!apt-get update
+!apt-get install -y ffmpeg
+
+# Install Python packages
+!pip install skia-python moderngl glfw pydub typst
+
+# Change this path to match exactly where you uploaded the folder
+%cd /content/drive/MyDrive/Render_Server/science_of_randomess
+
+# Run the render script. 
+# You can append your --2k flag here to utilize the 2560x1440 supersampling!
+!python scene_1.py --2k
+
+
+// local download
+rclone copy gdrive:combined/why_SIPs_feel_safe/scene_12_conclusion.mp4 /home/priyanshu/Animation/combined/why_SIPs_feel_safe/ --progress
+
+rclone copy gdrive:combined/videos/how_llms_work/scene_1.mp4 /home/priyanshu/Animation/combined/videos/how_llms_work/ --progress
+
+--------------------------------------------------
+
+[Phase 1: Zero-Risk Performance]
+Add Numba (@njit) to heavy math in optics.py, waves.py, and physics.py.
+      ↓
+[Phase 2: Cinematic Post-Processing via ModernGL]
+Create an optional PostProcessor in engine/custom/shaders.py:
+Skia Surface → ModernGL Framebuffer (Bloom / Neon Glow / Chromatic Aberration) → Screen.
+      ↓
+[Phase 3: Hardware-Accelerated 3D]
+Allow MMesh3D to optionally render through ModernGL with real Z-buffering when complex meshes are needed.
+

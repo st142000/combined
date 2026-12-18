@@ -1,0 +1,45 @@
+----------------------Animation 1-----------------------------
+
+Narration: By the time humans invented Calculus, mathematics had become incredibly powerful, but it was largely built on human intuition. To prevent the entire system from collapsing under structural paradoxes, mathematicians realized they needed a strict, universal rulebook. They needed to formalize exactly how to reason. 
+
+Visuals: The scene fades into a dimly lit classroom. A software engineer stands next to a blackboard. On the board, the heading "Calculus" appears along with integral and derivative formulas. This is followed by the heading "Structural Paradoxes" and two paradoxes written in chalk: "1/0 = ?" and Russell's paradox "R = {x | x \notin x}".
+
+
+----------------------Animation 2-----------------------------
+
+Narration: This formalization begins with Mathematical Logic. It strips away numbers and shapes to focus purely on statements of absolute truth and falsehood. It defines the exact mechanical rules for how one true statement can logically guarantee another, acting as the operating system for all mathematical proofs.
+
+Visuals: The camera executes a smooth scale-zoom directly into the blackboard, dissolving the classroom entirely and plunging the viewer into a deep, infinite Cartesian grid space. The glowing white heading "Mathematical Logic" anchors cleanly at the top. The logical implication "P => Q" appears in the center. Below it, a rigid logical truth table fades in and pulses softly, displaying the Boolean truth values for P, Q, and P => Q.
+
+
+----------------------Animation 3-----------------------------
+
+Narration: But logic needs objects to operate on. This gave birth to Set Theory. A set is simply a well-defined collection of distinct objects—whether they are numbers, shapes, or even other sets. It is the ultimate grouping mechanism, allowing us to organize infinite concepts into manageable structures.
+
+Visuals: The logic implication and truth table violently explode and shatter into particles. The heading changes to "Set Theory". Two distinct, hovering circular boundaries (one cyan, one magenta) smoothly appear on the grid, representing sets A and B. Glowing dots representing individual distinct elements or nodes pop into existence securely inside each defined boundary.
+
+
+----------------------Animation 4-----------------------------
+
+Narration: By defining these collections, we can perform precise operations. We can combine every object from both groups through a Union, or extract only the specific objects they share through an Intersection. This framework translates complex logical arguments into visual, solvable regions.
+
+Visuals: The two set circles smoothly pull together until they overlap, forming a precise Venn Diagram with elements now caught in the overlapping middle region. First, the Union operation is shown: both circles illuminate with a glowing fill, and the text "A U B" appears. Next, the Intersection operation is shown: only the exact overlapping center region glows brightly, and the text "A \cap B" appears. Finally, the Difference operation is shown: only the left side of Set A glows, and the text "A - B" appears.
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+Calculus के invention तक, mathematics incredibly powerful बन चुकी थी, लेकिन ये largely human intuition पर built थी। Entire system को structural paradoxes के कारण collapse होने से बचाने के लिए, mathematicians ने realize किया कि उन्हें एक strict, universal rulebook चाहिए। उन्हें reasoning के process को exactly formalize करना था।
+
+----------------------Animation 2-----------------------------
+
+ये formalization Mathematical Logic से start होता है। ये numbers और shapes को हटाकर purely statements के absolute truth और falsehood पर focus करता है। ये exact mechanical rules define करता है कि एक true statement से दूसरी statement को logically कैसे derive किया जाए। एक तरह से, ये सभी mathematical proofs के लिए operating system का काम करता है।
+
+----------------------Animation 3-----------------------------
+
+लेकिन logic को function करने के लिए objects की ज़रूरत होती है। इसी requirement ने Set Theory को जन्म दिया। Set, simply distinct objects का collection है—चाहे वो numbers हों, shapes हों, या फिर दूसरे sets। ये ultimate grouping mechanism है, जो हमें infinite concepts को manageable structures में organize करने देता है।
+
+----------------------Animation 4-----------------------------
+
+इन collections को define करने के बाद, precise operations perform किए जा सकते हैं। Union के through दोनों groups के हर object को combine किया जा सकता है, या फिर Intersection के through सिर्फ उन specific objects को extract किया जा सकता है जो दोनों में common हों। ये framework complex logical arguments को visual, solvable regions में convert कर देता है।

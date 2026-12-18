@@ -1,0 +1,14 @@
+{
+  "target_lufs": -14.0,
+  "target_tp_db": -1.5,
+  "measured_file": "C:\\Users\\priyanshu\\OneDrive\\Documents\\Programming Stuffs\\combined\\clients\\flavia\\shorts\\short_1\\renders\\master.mp4",
+  "integrated_lufs": -14.01,
+  "true_peak_dbtp": -4.06,
+  "lra_lu": 1.8,
+  "threshold_lufs": -24.12,
+  "passes_lufs": true,
+  "passes_true_peak": true,
+  "passes_broadcast_spec": true,
+  "sfx_events_mixed": 22,
+  "music_cues_mixed": 3
+}

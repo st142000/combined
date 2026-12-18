@@ -1,0 +1,5 @@
+Geometry में हम shapes के exact angles और fixed distances को नापते हैं। लेकिन अगर तुम इन exact measurements को हटा दो और सिर्फ ये देखो कि चीज़ें आपस में कैसे जुड़ी हुई हैं, तो बस यही Topology है। इसमें हम space की उन properties को समझते हैं जो किसी object को continuously stretch, twist या bend करने पर भी बिल्कुल नहीं बदलतीं।
+
+यहाँ बस दो ही strict rules हैं। तुम किसी भी shape को न तो फाड़ सकते हो, और न ही उसके अलग हिस्सों को आपस में चिपका सकते हो। अगर इन rules को तोड़े बिना एक shape दूसरी shape में बदल जाए, तो उन दोनों को topologically equivalent माना जाता है।
+
+क्योंकि Topology में exact size या angles matter नहीं करते, इसलिए topologists किसी भी object को mainly इस हिसाब से group करते हैं कि उसमें कितने holes हैं। इसी वजह से एक coffee mug और एक donut, यानी torus, topologically बिल्कुल same हैं, क्योंकि दोनों में ठीक एक ही hole होता है। वहीं एक solid sphere में zero holes होते हैं, इसलिए solid sphere और torus बिल्कुल अलग-अलग categories में आते हैं।

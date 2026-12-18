@@ -1,0 +1,56 @@
+----------------------Animation 1-----------------------------
+
+Narration: Linear Algebra gives us the power to warp abstract dimensions, but to measure the physical universe, we must pull those equations out of the void and map them onto a spatial canvas. This is Geometry. It begins as the study of basic two-dimensional shapes, allowing us to calculate surface areas to divide land or blueprint structures.
+
+Visuals: The heavily sheared Cartesian grid from the Linear Algebra sequence instantly snaps back into a rigid, orthogonal grid. An abstract mathematical equation (T(v) = Av) briefly floats in the void and fades. Glowing cyan lines rapidly trace and enclose to form a precise 2D rectangle and a perfect 2D circle on the grid. A stylized dialogue HUD appears at the bottom.
+
+
+----------------------Animation 2-----------------------------
+
+Narration: But the physical world is not flat. Geometry extends into three dimensions, allowing us to compute volume—measuring exactly how much physical space an object, like a box or a sphere, can hold. 
+
+Visuals: The 2D grid dynamically tilts into a 3D perspective. The flat rectangle and circle smoothly transition into a 3D cuboid and a 3D sphere. The 3D objects slowly rotate in the dark space.
+
+
+----------------------Animation 3-----------------------------
+
+Narration: The true power of this branch unlocks when we combine it with Algebra. Coordinate Geometry places these physical shapes onto a numbered grid. Because every point has an X and Y coordinate, anything you can draw can be described with an exact equation, and any equation can be drawn as a physical shape.
+
+Visuals: The 3D objects violently explode and shatter into glowing cyan particles. The scene clears to reveal a flat Cartesian axis. A glowing cyan circle is drawn, prominently labeling its radius 'r'. Beside the circle, the algebraic equation "$x^2 + y^2 = r^2$" is written out in pure white, linking the geometry to the algebra. The heading changes to "Coordinate Geometry".
+
+
+----------------------Animation 4-----------------------------
+
+Narration: Within this spatial canvas lies a highly specialized mechanical tool: Trigonometry. It strips away complex shapes to focus exclusively on the strict mathematical ratios between the angles and side lengths of right triangles.
+
+Visuals: The circle and grid dissolve away. The glowing white heading "Trigonometry" appears at the top. A massive, precise right-angled triangle smoothly slides into view. A cyan angle arc forms at its base, labeled with the symbol "$\theta$", and its side lengths are labeled p, b, and h.
+
+
+----------------------Animation 5-----------------------------
+
+Narration: Using three fundamental functions—sine, cosine, and tangent—we bypass the need for direct physical measurement. By knowing just one angle and one side length, we can mathematically extract vast unknown distances.
+
+Visuals: To the right of the triangle, the three fundamental trigonometric ratios neatly appear one by one in text: $\sin(\theta) = p/h$, $\cos(\theta) = b/h$, and $\tan(\theta) = p/b$. 
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+Linear Algebra हमें abstract dimensions warp करने की power देता है, लेकिन physical universe को measure करने के लिए, हमें उन equations को void से निकालकर spatial canvas पर map करना होता है। ये Geometry है। ये basic two-dimensional shapes की study से होती है, जिससे हम land divide करने या structures के blueprint बनाने के लिए surface areas calculate कर सकते हैं।
+
+----------------------Animation 2-----------------------------
+
+लेकिन physical world flat नहीं है। Geometry three dimensions में extend होती है, जिससे volume compute किया जाता है—यानी exactly measure करना कि कोई object, जैसे box या sphere, कितना physical space occupy करता है।
+
+----------------------Animation 3-----------------------------
+
+इस branch की true power तब unlock होती है जब इसे Algebra के साथ combine किया जाता है। Coordinate Geometry इन physical shapes को numbered grid पर place करती है। क्योंकि हर point का एक X और Y coordinate होता है, किसी भी drawn shape को exact equation से describe किया जा सकता है, और किसी भी equation को physical shape की तरह draw किया जा सकता है।
+
+----------------------Animation 4-----------------------------
+
+इस spatial canvas के अंदर एक highly specialized mechanical tool exist करता है: Trigonometry। ये complex shapes को strip away करके exclusively right triangles के angles और side lengths के strict mathematical ratios पर focus करता है।
+
+----------------------Animation 5-----------------------------
+
+Three fundamental functions—sine, cosine, और tangent—का use करके, हम direct physical measurement की need को bypass कर देते हैं। सिर्फ एक angle और एक side length पता होने से, हम mathematically vast unknown distances extract कर सकते हैं।

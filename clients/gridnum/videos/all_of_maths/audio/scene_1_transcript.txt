@@ -1,0 +1,7 @@
+Maths सिर्फ formulas की कोई random list नहीं है। ये एक structured system है, जो हमारी दुनिया के hidden patterns को decode करता है।
+
+Maths की लगभग हर branch के पीछे एक ही वजह है। जब भी हमारे पुराने tools किसी नई problem को solve करने में fail हुए, तब एक नई branch बनी।
+
+यहाँ हर नया step पिछले वाले से जुड़ा है। इसलिए पूरी picture समझने के लिए, हमें इसके पूरे map को एक logical order में देखना होगा।
+
+तो चलो, बिल्कुल शुरुआत से शुरू करते हैं—shapes और curves के आने से भी पहले, इंसान के बनाए सबसे पहले और सबसे basic tool के साथ।

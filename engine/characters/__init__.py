@@ -1,0 +1,210 @@
+"""
+Engine Characters Package
+Modular, production-grade 2D rigged puppet characters with Forward Kinematics (FK),
+procedural facial expressions, customizable hair, clothing, and accessories.
+"""
+
+from .types import (
+    FaceShape,
+    BodyType,
+    HairStyle,
+    ShirtStyle,
+    Expression,
+    HandPose,
+)
+
+from .palettes import (
+    SKIN_TONES,
+    SKIN_TRIADS,
+    HAIR_COLORS,
+    derive_skin_triad,
+)
+
+from .config import (
+    CharacterConfig,
+)
+
+from .presets import (
+    CharacterPresets,
+)
+
+from .registry import (
+    STUDIO_GLASSES_PEWTER,
+    CharacterLayerContext,
+    CharacterLayerFn,
+    apply_video_wardrobe,
+    clamp_wardrobe_chroma,
+    derive_wardrobe_accent,
+    get_character_layer,
+    list_character_layers,
+    list_client_characters,
+    load_client_characters,
+    register_character_layer,
+    resolve_character_config,
+    validate_client_characters,
+)
+
+from ._geom_math import (
+    get_face_points,
+    get_cap_crown_width,
+    EAR_CREST_RATIO,
+    _bezier_pts,
+    _draw_smooth_line,
+    _px,
+    _eff_sc,
+    _draw_circle_alpha,
+    _draw_ellipse_alpha,
+)
+
+from ._prim_base import (
+    WHITE,
+    FEATURE_COLOR,
+    MOUTH_COLOR,
+    PivotObject,
+    PuppetSegment,
+    PuppetCircle,
+    PuppetEllipse,
+)
+from ._prim_face import PuppetEye, PuppetEyebrow, PuppetHead, PuppetNose
+from ._prim_torso import (
+    PuppetNeck,
+    get_neck_specs,
+    get_torso_path,
+    get_shoulder_slope_y,
+    get_arm_clearance_mask,
+    PuppetTorso,
+)
+from ._prim_mouths import (
+    PuppetSmile,
+    PuppetFrown,
+    PuppetPill,
+    PuppetOpenMouth,
+    PuppetSmirk,
+    PuppetTalkingMouth,
+)
+
+from .hair import (
+    _draw_head_mask,
+    _draw_hair_back_drape,
+    _draw_hair,
+)
+
+from .accessories import (
+    _draw_accessories,
+)
+
+from .clothing import (
+    _draw_bowtie,
+    _make_ribbon_polygon,
+    _draw_shirt_and_neckwear,
+    _get_shirt_mods,
+)
+
+from .hands import (
+    render_character_arm_and_hand,
+)
+from .feet import (
+    render_character_leg_and_foot,
+)
+
+from .rig import PuppetCharacter
+from .studio_comp import draw_studio_composited_character
+from .mocap import (
+    DEFAULT_MEDIAPIPE_MODELS_DIR,
+    MocapClip,
+    MocapSample,
+    extract_mocap_from_video,
+    record_mocap_from_webcam,
+)
+
+from .archetypes import (
+    ManCharacter,
+    WomanCharacter,
+)
+
+__all__ = [
+    # Enums
+    "FaceShape",
+    "BodyType",
+    "HairStyle",
+    "ShirtStyle",
+    "Expression",
+    "HandPose",
+    # Palettes
+    "SKIN_TONES",
+    "SKIN_TRIADS",
+    "HAIR_COLORS",
+    "derive_skin_triad",
+    "WHITE",
+    "FEATURE_COLOR",
+    "MOUTH_COLOR",
+    # Config & Presets
+    "CharacterConfig",
+    "CharacterPresets",
+    # Client Registry & Custom Layers
+    "STUDIO_GLASSES_PEWTER",
+    "CharacterLayerContext",
+    "CharacterLayerFn",
+    "apply_video_wardrobe",
+    "clamp_wardrobe_chroma",
+    "derive_wardrobe_accent",
+    "register_character_layer",
+    "get_character_layer",
+    "list_character_layers",
+    "load_client_characters",
+    "list_client_characters",
+    "resolve_character_config",
+    "validate_client_characters",
+    # Geometry
+    "get_face_points",
+    "get_cap_crown_width",
+    "EAR_CREST_RATIO",
+    "_bezier_pts",
+    "_draw_smooth_line",
+    "_px",
+    "_eff_sc",
+    "_draw_circle_alpha",
+    "_draw_ellipse_alpha",
+    # Primitives
+    "PivotObject",
+    "PuppetSegment",
+    "PuppetCircle",
+    "PuppetEllipse",
+    "PuppetEye",
+    "PuppetEyebrow",
+    "PuppetHead",
+    "PuppetNose",
+    "PuppetNeck",
+    "get_neck_specs",
+    "get_torso_path",
+    "get_shoulder_slope_y",
+    "get_arm_clearance_mask",
+    "PuppetTorso",
+    "PuppetSmile",
+    "PuppetFrown",
+    "PuppetPill",
+    "PuppetOpenMouth",
+    "PuppetSmirk",
+    "PuppetTalkingMouth",
+    # Renderers & Caches
+    "draw_studio_composited_character",
+    "_draw_head_mask",
+    "_draw_hair_back_drape",
+    "_draw_hair",
+    "_draw_accessories",
+    "_draw_bowtie",
+    "_make_ribbon_polygon",
+    "_draw_shirt_and_neckwear",
+    "_get_shirt_mods",
+    "render_character_arm_and_hand",
+    "render_character_leg_and_foot",
+    # Rig, Mocap & Archetypes
+    "PuppetCharacter",
+    "DEFAULT_MEDIAPIPE_MODELS_DIR",
+    "MocapClip",
+    "MocapSample",
+    "extract_mocap_from_video",
+    "record_mocap_from_webcam",
+    "ManCharacter",
+    "WomanCharacter",
+]

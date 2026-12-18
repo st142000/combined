@@ -1,0 +1,1378 @@
+{
+  "words": [
+    {
+      "word": "Have",
+      "start": 0.0,
+      "end": 0.15,
+      "viseme": "X",
+      "confidence": 0.451
+    },
+    {
+      "word": "you",
+      "start": 0.16,
+      "end": 0.31,
+      "viseme": "C",
+      "confidence": 0.451
+    },
+    {
+      "word": "ever",
+      "start": 0.32,
+      "end": 0.47,
+      "viseme": "G",
+      "confidence": 0.451
+    },
+    {
+      "word": "noticed",
+      "start": 0.48,
+      "end": 1.02,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "that",
+      "start": 1.02,
+      "end": 1.48,
+      "viseme": "F",
+      "confidence": 0.985
+    },
+    {
+      "word": "some",
+      "start": 1.48,
+      "end": 1.86,
+      "viseme": "B",
+      "confidence": 0.991
+    },
+    {
+      "word": "people",
+      "start": 1.86,
+      "end": 2.18,
+      "viseme": "A",
+      "confidence": 0.997
+    },
+    {
+      "word": "know",
+      "start": 2.18,
+      "end": 2.44,
+      "viseme": "B",
+      "confidence": 0.985
+    },
+    {
+      "word": "very",
+      "start": 2.44,
+      "end": 2.76,
+      "viseme": "G",
+      "confidence": 0.993
+    },
+    {
+      "word": "little",
+      "start": 2.76,
+      "end": 3.12,
+      "viseme": "B",
+      "confidence": 0.922
+    },
+    {
+      "word": "about",
+      "start": 3.12,
+      "end": 3.52,
+      "viseme": "A",
+      "confidence": 0.998
+    },
+    {
+      "word": "a",
+      "start": 3.52,
+      "end": 3.74,
+      "viseme": "C",
+      "confidence": 0.989
+    },
+    {
+      "word": "particular",
+      "start": 3.74,
+      "end": 4.14,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "subject,",
+      "start": 4.14,
+      "end": 4.84,
+      "viseme": "A",
+      "confidence": 0.999
+    },
+    {
+      "word": "yet",
+      "start": 5.26,
+      "end": 5.48,
+      "viseme": "C",
+      "confidence": 0.988
+    },
+    {
+      "word": "speak",
+      "start": 5.48,
+      "end": 5.88,
+      "viseme": "B",
+      "confidence": 0.965
+    },
+    {
+      "word": "about",
+      "start": 5.88,
+      "end": 6.16,
+      "viseme": "C",
+      "confidence": 0.997
+    },
+    {
+      "word": "it",
+      "start": 6.16,
+      "end": 6.46,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "with",
+      "start": 6.46,
+      "end": 6.84,
+      "viseme": "B",
+      "confidence": 0.973
+    },
+    {
+      "word": "extraordinary",
+      "start": 6.84,
+      "end": 7.52,
+      "viseme": "B",
+      "confidence": 0.972
+    },
+    {
+      "word": "confidence?",
+      "start": 7.52,
+      "end": 8.3,
+      "viseme": "D",
+      "confidence": 0.99
+    },
+    {
+      "word": "This",
+      "start": 8.8,
+      "end": 8.94,
+      "viseme": "B",
+      "confidence": 0.986
+    },
+    {
+      "word": "phenomenon",
+      "start": 8.94,
+      "end": 9.2,
+      "viseme": "B",
+      "confidence": 0.914
+    },
+    {
+      "word": "is",
+      "start": 9.2,
+      "end": 9.56,
+      "viseme": "B",
+      "confidence": 0.997
+    },
+    {
+      "word": "known",
+      "start": 9.56,
+      "end": 9.78,
+      "viseme": "A",
+      "confidence": 0.97
+    },
+    {
+      "word": "as",
+      "start": 9.78,
+      "end": 10.14,
+      "viseme": "E",
+      "confidence": 0.998
+    },
+    {
+      "word": "the",
+      "start": 10.14,
+      "end": 10.28,
+      "viseme": "B",
+      "confidence": 0.96
+    },
+    {
+      "word": "Dunning-Kruger",
+      "start": 10.28,
+      "end": 10.92,
+      "viseme": "B",
+      "confidence": 0.639
+    },
+    {
+      "word": "effect.",
+      "start": 10.92,
+      "end": 11.48,
+      "viseme": "G",
+      "confidence": 0.771
+    },
+    {
+      "word": "From",
+      "start": 11.98,
+      "end": 12.1,
+      "viseme": "B",
+      "confidence": 0.986
+    },
+    {
+      "word": "a",
+      "start": 12.1,
+      "end": 12.28,
+      "viseme": "F",
+      "confidence": 0.65
+    },
+    {
+      "word": "neuroscience",
+      "start": 12.28,
+      "end": 12.7,
+      "viseme": "C",
+      "confidence": 0.919
+    },
+    {
+      "word": "perspective,",
+      "start": 12.7,
+      "end": 13.62,
+      "viseme": "A",
+      "confidence": 0.999
+    },
+    {
+      "word": "one",
+      "start": 13.88,
+      "end": 13.94,
+      "viseme": "C",
+      "confidence": 0.889
+    },
+    {
+      "word": "possible",
+      "start": 13.94,
+      "end": 14.36,
+      "viseme": "D",
+      "confidence": 0.99
+    },
+    {
+      "word": "explanation",
+      "start": 14.36,
+      "end": 14.92,
+      "viseme": "A",
+      "confidence": 0.991
+    },
+    {
+      "word": "involves",
+      "start": 14.92,
+      "end": 15.67,
+      "viseme": "G",
+      "confidence": 0.612
+    },
+    {
+      "word": "metacognition,",
+      "start": 15.68,
+      "end": 16.43,
+      "viseme": "B",
+      "confidence": 0.612
+    },
+    {
+      "word": "the",
+      "start": 16.98,
+      "end": 17.32,
+      "viseme": "C",
+      "confidence": 0.868
+    },
+    {
+      "word": "brain's",
+      "start": 17.32,
+      "end": 17.62,
+      "viseme": "B",
+      "confidence": 0.871
+    },
+    {
+      "word": "ability",
+      "start": 17.62,
+      "end": 17.96,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "to",
+      "start": 17.96,
+      "end": 18.22,
+      "viseme": "F",
+      "confidence": 1.0
+    },
+    {
+      "word": "evaluate",
+      "start": 18.22,
+      "end": 18.58,
+      "viseme": "C",
+      "confidence": 0.998
+    },
+    {
+      "word": "its",
+      "start": 18.58,
+      "end": 19.02,
+      "viseme": "B",
+      "confidence": 0.937
+    },
+    {
+      "word": "own",
+      "start": 19.02,
+      "end": 19.18,
+      "viseme": "E",
+      "confidence": 0.931
+    },
+    {
+      "word": "knowledge",
+      "start": 19.18,
+      "end": 19.62,
+      "viseme": "C",
+      "confidence": 0.999
+    },
+    {
+      "word": "and",
+      "start": 19.62,
+      "end": 20.0,
+      "viseme": "B",
+      "confidence": 0.978
+    },
+    {
+      "word": "recognize",
+      "start": 20.0,
+      "end": 20.52,
+      "viseme": "C",
+      "confidence": 0.93
+    },
+    {
+      "word": "its",
+      "start": 20.52,
+      "end": 20.9,
+      "viseme": "B",
+      "confidence": 0.985
+    },
+    {
+      "word": "limitations.",
+      "start": 20.9,
+      "end": 21.44,
+      "viseme": "C",
+      "confidence": 0.998
+    },
+    {
+      "word": "The",
+      "start": 22.0,
+      "end": 22.26,
+      "viseme": "A",
+      "confidence": 0.971
+    },
+    {
+      "word": "prefrontal",
+      "start": 22.26,
+      "end": 22.62,
+      "viseme": "B",
+      "confidence": 0.372
+    },
+    {
+      "word": "cortex",
+      "start": 22.62,
+      "end": 22.98,
+      "viseme": "E",
+      "confidence": 0.317
+    },
+    {
+      "word": "plays",
+      "start": 22.98,
+      "end": 23.64,
+      "viseme": "C",
+      "confidence": 0.234
+    },
+    {
+      "word": "an",
+      "start": 23.64,
+      "end": 23.96,
+      "viseme": "B",
+      "confidence": 0.986
+    },
+    {
+      "word": "important",
+      "start": 23.96,
+      "end": 24.44,
+      "viseme": "E",
+      "confidence": 0.998
+    },
+    {
+      "word": "role",
+      "start": 24.44,
+      "end": 24.76,
+      "viseme": "E",
+      "confidence": 0.997
+    },
+    {
+      "word": "in",
+      "start": 24.76,
+      "end": 25.08,
+      "viseme": "B",
+      "confidence": 0.996
+    },
+    {
+      "word": "processes",
+      "start": 25.08,
+      "end": 25.62,
+      "viseme": "B",
+      "confidence": 0.995
+    },
+    {
+      "word": "such",
+      "start": 26.02,
+      "end": 26.5,
+      "viseme": "B",
+      "confidence": 0.484
+    },
+    {
+      "word": "as",
+      "start": 26.5,
+      "end": 26.62,
+      "viseme": "C",
+      "confidence": 0.933
+    },
+    {
+      "word": "self-monitoring,",
+      "start": 26.62,
+      "end": 27.66,
+      "viseme": "D",
+      "confidence": 0.925
+    },
+    {
+      "word": "error",
+      "start": 27.9,
+      "end": 28.1,
+      "viseme": "E",
+      "confidence": 0.978
+    },
+    {
+      "word": "detection,",
+      "start": 28.1,
+      "end": 28.54,
+      "viseme": "C",
+      "confidence": 0.933
+    },
+    {
+      "word": "and",
+      "start": 28.54,
+      "end": 29.1,
+      "viseme": "B",
+      "confidence": 0.654
+    },
+    {
+      "word": "decision",
+      "start": 29.1,
+      "end": 29.5,
+      "viseme": "B",
+      "confidence": 0.992
+    },
+    {
+      "word": "making.",
+      "start": 29.5,
+      "end": 30.0,
+      "viseme": "C",
+      "confidence": 0.674
+    },
+    {
+      "word": "When",
+      "start": 30.5,
+      "end": 30.78,
+      "viseme": "F",
+      "confidence": 0.645
+    },
+    {
+      "word": "we",
+      "start": 30.78,
+      "end": 30.92,
+      "viseme": "B",
+      "confidence": 0.231
+    },
+    {
+      "word": "lack",
+      "start": 30.92,
+      "end": 31.26,
+      "viseme": "C",
+      "confidence": 0.983
+    },
+    {
+      "word": "knowledge",
+      "start": 31.26,
+      "end": 31.88,
+      "viseme": "B",
+      "confidence": 0.993
+    },
+    {
+      "word": "about",
+      "start": 31.88,
+      "end": 32.28,
+      "viseme": "A",
+      "confidence": 0.986
+    },
+    {
+      "word": "a",
+      "start": 32.28,
+      "end": 32.74,
+      "viseme": "E",
+      "confidence": 0.567
+    },
+    {
+      "word": "subject,",
+      "start": 32.74,
+      "end": 33.4,
+      "viseme": "C",
+      "confidence": 0.992
+    },
+    {
+      "word": "we",
+      "start": 34.0,
+      "end": 34.7,
+      "viseme": "E",
+      "confidence": 0.957
+    },
+    {
+      "word": "may",
+      "start": 34.7,
+      "end": 34.86,
+      "viseme": "F",
+      "confidence": 0.989
+    },
+    {
+      "word": "not",
+      "start": 34.86,
+      "end": 35.04,
+      "viseme": "D",
+      "confidence": 0.994
+    },
+    {
+      "word": "even",
+      "start": 35.04,
+      "end": 35.46,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "possess",
+      "start": 35.46,
+      "end": 35.82,
+      "viseme": "C",
+      "confidence": 0.911
+    },
+    {
+      "word": "the",
+      "start": 35.82,
+      "end": 36.04,
+      "viseme": "B",
+      "confidence": 0.978
+    },
+    {
+      "word": "necessary",
+      "start": 36.04,
+      "end": 36.5,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "skills",
+      "start": 36.5,
+      "end": 37.16,
+      "viseme": "B",
+      "confidence": 0.993
+    },
+    {
+      "word": "to",
+      "start": 37.16,
+      "end": 37.5,
+      "viseme": "F",
+      "confidence": 0.998
+    },
+    {
+      "word": "recognize",
+      "start": 37.5,
+      "end": 38.14,
+      "viseme": "C",
+      "confidence": 0.96
+    },
+    {
+      "word": "our",
+      "start": 38.14,
+      "end": 38.82,
+      "viseme": "B",
+      "confidence": 0.996
+    },
+    {
+      "word": "own",
+      "start": 38.82,
+      "end": 39.18,
+      "viseme": "E",
+      "confidence": 0.992
+    },
+    {
+      "word": "mistakes.",
+      "start": 39.18,
+      "end": 39.68,
+      "viseme": "C",
+      "confidence": 0.835
+    },
+    {
+      "word": "As",
+      "start": 40.28,
+      "end": 40.48,
+      "viseme": "C",
+      "confidence": 0.992
+    },
+    {
+      "word": "a",
+      "start": 40.48,
+      "end": 40.58,
+      "viseme": "C",
+      "confidence": 0.998
+    },
+    {
+      "word": "result,",
+      "start": 40.58,
+      "end": 41.06,
+      "viseme": "B",
+      "confidence": 1.0
+    },
+    {
+      "word": "our",
+      "start": 41.54,
+      "end": 41.74,
+      "viseme": "E",
+      "confidence": 0.997
+    },
+    {
+      "word": "perceived",
+      "start": 41.74,
+      "end": 42.36,
+      "viseme": "B",
+      "confidence": 0.997
+    },
+    {
+      "word": "competence",
+      "start": 42.36,
+      "end": 43.08,
+      "viseme": "C",
+      "confidence": 0.995
+    },
+    {
+      "word": "may",
+      "start": 43.08,
+      "end": 43.56,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "exceed",
+      "start": 43.56,
+      "end": 44.32,
+      "viseme": "C",
+      "confidence": 0.997
+    },
+    {
+      "word": "our",
+      "start": 44.32,
+      "end": 44.66,
+      "viseme": "C",
+      "confidence": 0.996
+    },
+    {
+      "word": "actual",
+      "start": 44.66,
+      "end": 45.16,
+      "viseme": "B",
+      "confidence": 0.891
+    },
+    {
+      "word": "competence.",
+      "start": 45.16,
+      "end": 45.76,
+      "viseme": "A",
+      "confidence": 0.996
+    },
+    {
+      "word": "But",
+      "start": 46.36,
+      "end": 46.5,
+      "viseme": "B",
+      "confidence": 0.966
+    },
+    {
+      "word": "here",
+      "start": 46.5,
+      "end": 46.96,
+      "viseme": "B",
+      "confidence": 0.979
+    },
+    {
+      "word": "is",
+      "start": 46.96,
+      "end": 47.58,
+      "viseme": "B",
+      "confidence": 0.985
+    },
+    {
+      "word": "an",
+      "start": 47.58,
+      "end": 47.8,
+      "viseme": "C",
+      "confidence": 0.994
+    },
+    {
+      "word": "important",
+      "start": 47.8,
+      "end": 48.34,
+      "viseme": "D",
+      "confidence": 0.997
+    },
+    {
+      "word": "distinction.",
+      "start": 48.34,
+      "end": 49.08,
+      "viseme": "B",
+      "confidence": 0.999
+    },
+    {
+      "word": "The",
+      "start": 49.58,
+      "end": 49.66,
+      "viseme": "B",
+      "confidence": 0.985
+    },
+    {
+      "word": "Dunning-Kruger",
+      "start": 49.66,
+      "end": 50.32,
+      "viseme": "F",
+      "confidence": 0.691
+    },
+    {
+      "word": "effect",
+      "start": 50.32,
+      "end": 50.9,
+      "viseme": "G",
+      "confidence": 0.907
+    },
+    {
+      "word": "does",
+      "start": 50.9,
+      "end": 51.42,
+      "viseme": "B",
+      "confidence": 0.942
+    },
+    {
+      "word": "not",
+      "start": 51.42,
+      "end": 51.68,
+      "viseme": "C",
+      "confidence": 0.998
+    },
+    {
+      "word": "mean",
+      "start": 51.68,
+      "end": 51.96,
+      "viseme": "A",
+      "confidence": 0.999
+    },
+    {
+      "word": "that",
+      "start": 51.96,
+      "end": 52.22,
+      "viseme": "B",
+      "confidence": 0.973
+    },
+    {
+      "word": "everyone",
+      "start": 52.22,
+      "end": 53.06,
+      "viseme": "C",
+      "confidence": 0.961
+    },
+    {
+      "word": "with",
+      "start": 53.06,
+      "end": 53.72,
+      "viseme": "B",
+      "confidence": 0.874
+    },
+    {
+      "word": "limited",
+      "start": 53.72,
+      "end": 54.24,
+      "viseme": "B",
+      "confidence": 0.997
+    },
+    {
+      "word": "knowledge",
+      "start": 54.24,
+      "end": 54.84,
+      "viseme": "D",
+      "confidence": 0.997
+    },
+    {
+      "word": "is",
+      "start": 54.84,
+      "end": 55.26,
+      "viseme": "B",
+      "confidence": 0.506
+    },
+    {
+      "word": "overconfident.",
+      "start": 55.26,
+      "end": 56.3,
+      "viseme": "D",
+      "confidence": 0.913
+    },
+    {
+      "word": "The",
+      "start": 56.88,
+      "end": 57.2,
+      "viseme": "B",
+      "confidence": 0.896
+    },
+    {
+      "word": "key",
+      "start": 57.2,
+      "end": 57.44,
+      "viseme": "C",
+      "confidence": 0.923
+    },
+    {
+      "word": "takeaway",
+      "start": 57.44,
+      "end": 58.06,
+      "viseme": "C",
+      "confidence": 0.985
+    },
+    {
+      "word": "is",
+      "start": 58.06,
+      "end": 58.58,
+      "viseme": "B",
+      "confidence": 0.982
+    },
+    {
+      "word": "that",
+      "start": 58.58,
+      "end": 58.76,
+      "viseme": "C",
+      "confidence": 0.923
+    },
+    {
+      "word": "intelligence",
+      "start": 58.76,
+      "end": 59.42,
+      "viseme": "C",
+      "confidence": 0.996
+    },
+    {
+      "word": "is",
+      "start": 59.42,
+      "end": 59.86,
+      "viseme": "B",
+      "confidence": 0.935
+    },
+    {
+      "word": "not",
+      "start": 59.86,
+      "end": 60.08,
+      "viseme": "C",
+      "confidence": 0.995
+    },
+    {
+      "word": "just",
+      "start": 60.08,
+      "end": 60.64,
+      "viseme": "C",
+      "confidence": 0.995
+    },
+    {
+      "word": "about",
+      "start": 60.64,
+      "end": 60.92,
+      "viseme": "C",
+      "confidence": 0.972
+    },
+    {
+      "word": "what",
+      "start": 60.92,
+      "end": 62.52,
+      "viseme": "D",
+      "confidence": 0.866
+    },
+    {
+      "word": "we",
+      "start": 62.52,
+      "end": 62.74,
+      "viseme": "F",
+      "confidence": 0.998
+    },
+    {
+      "word": "know.",
+      "start": 62.74,
+      "end": 62.98,
+      "viseme": "E",
+      "confidence": 0.998
+    },
+    {
+      "word": "It's",
+      "start": 63.64,
+      "end": 63.94,
+      "viseme": "B",
+      "confidence": 0.941
+    },
+    {
+      "word": "also",
+      "start": 63.94,
+      "end": 64.22,
+      "viseme": "E",
+      "confidence": 0.995
+    },
+    {
+      "word": "about",
+      "start": 64.22,
+      "end": 64.52,
+      "viseme": "A",
+      "confidence": 0.999
+    },
+    {
+      "word": "recognizing",
+      "start": 64.52,
+      "end": 65.38,
+      "viseme": "C",
+      "confidence": 0.945
+    },
+    {
+      "word": "what",
+      "start": 65.38,
+      "end": 65.94,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "we",
+      "start": 65.94,
+      "end": 66.2,
+      "viseme": "B",
+      "confidence": 0.999
+    },
+    {
+      "word": "don't",
+      "start": 66.2,
+      "end": 66.78,
+      "viseme": "E",
+      "confidence": 0.992
+    },
+    {
+      "word": "know,",
+      "start": 66.78,
+      "end": 67.18,
+      "viseme": "C",
+      "confidence": 0.999
+    },
+    {
+      "word": "and",
+      "start": 67.6,
+      "end": 67.84,
+      "viseme": "B",
+      "confidence": 0.966
+    },
+    {
+      "word": "that",
+      "start": 67.84,
+      "end": 68.48,
+      "viseme": "D",
+      "confidence": 0.955
+    },
+    {
+      "word": "awareness",
+      "start": 68.48,
+      "end": 68.98,
+      "viseme": "C",
+      "confidence": 0.999
+    },
+    {
+      "word": "is",
+      "start": 68.98,
+      "end": 69.34,
+      "viseme": "B",
+      "confidence": 0.997
+    },
+    {
+      "word": "essential",
+      "start": 69.34,
+      "end": 69.8,
+      "viseme": "C",
+      "confidence": 0.996
+    },
+    {
+      "word": "for",
+      "start": 69.8,
+      "end": 70.12,
+      "viseme": "G",
+      "confidence": 0.995
+    },
+    {
+      "word": "critical",
+      "start": 70.12,
+      "end": 70.68,
+      "viseme": "B",
+      "confidence": 0.998
+    },
+    {
+      "word": "thinking",
+      "start": 70.68,
+      "end": 71.34,
+      "viseme": "B",
+      "confidence": 0.999
+    },
+    {
+      "word": "and",
+      "start": 71.34,
+      "end": 72.1,
+      "viseme": "B",
+      "confidence": 0.941
+    },
+    {
+      "word": "lifelong",
+      "start": 72.1,
+      "end": 72.6,
+      "viseme": "H",
+      "confidence": 0.695
+    },
+    {
+      "word": "learning.",
+      "start": 72.6,
+      "end": 73.32,
+      "viseme": "E",
+      "confidence": 1.0
+    }
+  ],
+  "phrases": [
+    {
+      "text": "Have you ever noticed that some people know very little about a particular subject,",
+      "start": 0.0,
+      "end": 4.84,
+      "word_indices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ]
+    },
+    {
+      "text": "yet speak about it with extraordinary confidence?",
+      "start": 5.26,
+      "end": 8.3,
+      "word_indices": [
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ]
+    },
+    {
+      "text": "This phenomenon is known as the Dunning-Kruger effect.",
+      "start": 8.8,
+      "end": 11.48,
+      "word_indices": [
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "text": "From a neuroscience perspective, one possible explanation involves metacognition,",
+      "start": 11.98,
+      "end": 16.43,
+      "word_indices": [
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37
+      ]
+    },
+    {
+      "text": "the brain's ability to evaluate its own knowledge and recognize its limitations.",
+      "start": 16.98,
+      "end": 21.44,
+      "word_indices": [
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49
+      ]
+    },
+    {
+      "text": "The prefrontal cortex plays an important role in processes",
+      "start": 22.0,
+      "end": 25.62,
+      "word_indices": [
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56,
+        57,
+        58
+      ]
+    },
+    {
+      "text": "such as self-monitoring, error detection, and decision making.",
+      "start": 26.02,
+      "end": 30.0,
+      "word_indices": [
+        59,
+        60,
+        61,
+        62,
+        63,
+        64,
+        65,
+        66
+      ]
+    },
+    {
+      "text": "When we lack knowledge about a subject,",
+      "start": 30.5,
+      "end": 33.4,
+      "word_indices": [
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73
+      ]
+    },
+    {
+      "text": "we may not even possess the necessary skills to recognize our own mistakes.",
+      "start": 34.0,
+      "end": 39.68,
+      "word_indices": [
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86
+      ]
+    },
+    {
+      "text": "As a result,",
+      "start": 40.28,
+      "end": 41.06,
+      "word_indices": [
+        87,
+        88,
+        89
+      ]
+    },
+    {
+      "text": "our perceived competence may exceed our actual competence.",
+      "start": 41.54,
+      "end": 45.76,
+      "word_indices": [
+        90,
+        91,
+        92,
+        93,
+        94,
+        95,
+        96,
+        97
+      ]
+    },
+    {
+      "text": "But here is an important distinction.",
+      "start": 46.36,
+      "end": 49.08,
+      "word_indices": [
+        98,
+        99,
+        100,
+        101,
+        102,
+        103
+      ]
+    },
+    {
+      "text": "The Dunning-Kruger effect does not mean that everyone with limited knowledge is overconfident.",
+      "start": 49.58,
+      "end": 56.3,
+      "word_indices": [
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116
+      ]
+    },
+    {
+      "text": "The key takeaway is that intelligence is not just about what we know.",
+      "start": 56.88,
+      "end": 62.98,
+      "word_indices": [
+        117,
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124,
+        125,
+        126,
+        127,
+        128,
+        129
+      ]
+    },
+    {
+      "text": "It's also about recognizing what we don't know,",
+      "start": 63.64,
+      "end": 67.18,
+      "word_indices": [
+        130,
+        131,
+        132,
+        133,
+        134,
+        135,
+        136,
+        137
+      ]
+    },
+    {
+      "text": "and that awareness is essential for critical thinking and lifelong learning.",
+      "start": 67.6,
+      "end": 73.32,
+      "word_indices": [
+        138,
+        139,
+        140,
+        141,
+        142,
+        143,
+        144,
+        145,
+        146,
+        147,
+        148
+      ]
+    }
+  ],
+  "silence_gaps": [
+    {
+      "start": 4.84,
+      "end": 5.26
+    },
+    {
+      "start": 8.3,
+      "end": 8.8
+    },
+    {
+      "start": 11.48,
+      "end": 11.98
+    },
+    {
+      "start": 16.43,
+      "end": 16.98
+    },
+    {
+      "start": 21.44,
+      "end": 22.0
+    },
+    {
+      "start": 30.0,
+      "end": 30.5
+    },
+    {
+      "start": 33.4,
+      "end": 34.0
+    },
+    {
+      "start": 39.68,
+      "end": 40.28
+    },
+    {
+      "start": 41.06,
+      "end": 41.54
+    },
+    {
+      "start": 45.76,
+      "end": 46.36
+    },
+    {
+      "start": 49.08,
+      "end": 49.58
+    },
+    {
+      "start": 56.3,
+      "end": 56.88
+    },
+    {
+      "start": 62.98,
+      "end": 63.64
+    },
+    {
+      "start": 67.18,
+      "end": 67.6
+    }
+  ],
+  "meta": {
+    "duration_s": 73.6321,
+    "provider": "client_audio",
+    "voice_id": "client_voiceover",
+    "audio_path": "C:\\Users\\priyanshu\\OneDrive\\Documents\\Programming Stuffs\\combined\\clients\\flavia\\shorts\\short_1\\audio\\narration_clean.wav",
+    "created_at": "2026-12-05T12:45:35.346203+00:00",
+    "model": "",
+    "sample_rate": 48000,
+    "alignment_method": "faster_whisper"
+  }
+}

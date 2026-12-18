@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "LottieSpec",
+  "description": "Declarative pure vector Lottie & dotLottie animation specification.",
+  "type": "object",
+  "required": ["deliverable"],
+  "properties": {
+    "deliverable": { "type": "string", "enum": ["lottie", "animation", "micro_animation"] },
+    "template": { "type": "string", "enum": ["success_checkmark", "loading_spinner", "pulse_ring_badge", "warning_attention"] },
+    "size": { "type": "number", "default": 300 },
+    "width": { "type": "number", "default": 400 },
+    "height": { "type": "number", "default": 400 },
+    "fps": { "type": "integer", "default": 60 },
+    "duration_frames": { "type": "integer", "default": 60 },
+    "name": { "type": "string", "default": "Animation" },
+    "dotlottie": { "type": "boolean", "default": false },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "position": { "type": "array", "items": { "type": "number" } },
+          "shapes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type"],
+              "properties": {
+                "type": { "type": "string", "enum": ["circle", "rect", "svg_path"] },
+                "radius": { "type": "number" },
+                "width": { "type": "number" },
+                "height": { "type": "number" },
+                "path": { "type": "string" },
+                "fill": { "type": "array", "items": { "type": "integer" } },
+                "stroke": { "type": "array", "items": { "type": "integer" } },
+                "stroke_width": { "type": "number" }
+              }
+            }
+          },
+          "trim_path": {
+            "type": "object",
+            "properties": {
+              "start": { "type": "number" },
+              "end": { "type": "number" },
+              "offset": { "type": "number" },
+              "animate_end": { "type": "array" }
+            }
+          },
+          "animate_scale": { "type": "array" },
+          "animate_opacity": { "type": "array" }
+        }
+      }
+    }
+  }
+}
+

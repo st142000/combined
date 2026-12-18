@@ -1,0 +1,9 @@
+skia-python
+moderngl
+glfw
+numpy
+opencv-python
+pydub
+numba
+typst
+python-pptx

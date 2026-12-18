@@ -1,0 +1,216 @@
+[
+  {
+    "scene": 1,
+    "input_duration_s": 40.65,
+    "duration_s": 40.471,
+    "silence_removed_s": 0.179,
+    "input_rms_db": -22.38,
+    "output_rms_db": -16.58,
+    "output_peak_db": -2.0,
+    "cuts": []
+  },
+  {
+    "scene": 2,
+    "input_duration_s": 132.94,
+    "duration_s": 131.822,
+    "silence_removed_s": 1.118,
+    "input_rms_db": -21.75,
+    "output_rms_db": -16.41,
+    "output_peak_db": -1.97,
+    "cuts": []
+  },
+  {
+    "scene": 3,
+    "input_duration_s": 93.18,
+    "duration_s": 93.18,
+    "silence_removed_s": 0.0,
+    "input_rms_db": -22.35,
+    "output_rms_db": -16.63,
+    "output_peak_db": -1.98,
+    "cuts": []
+  },
+  {
+    "scene": 4,
+    "input_duration_s": 100.34,
+    "duration_s": 100.025,
+    "silence_removed_s": 0.315,
+    "input_rms_db": -22.81,
+    "output_rms_db": -16.62,
+    "output_peak_db": -1.98,
+    "cuts": [
+      {
+        "kind": "head",
+        "source_start_s": 0.0,
+        "source_end_s": 0.08,
+        "removed_s": 0.08,
+        "retained_gap_s": 0.18,
+        "output_time_s": 0.0
+      },
+      {
+        "kind": "tail",
+        "source_start_s": 100.105,
+        "source_end_s": 100.34,
+        "removed_s": 0.235,
+        "retained_gap_s": 0.3,
+        "output_time_s": 100.025
+      }
+    ]
+  },
+  {
+    "scene": 5,
+    "input_duration_s": 119.7,
+    "duration_s": 119.097,
+    "silence_removed_s": 0.603,
+    "input_rms_db": -22.74,
+    "output_rms_db": -16.63,
+    "output_peak_db": -1.99,
+    "cuts": [
+      {
+        "kind": "gap",
+        "source_start_s": 31.81,
+        "source_end_s": 32.405,
+        "removed_s": 0.595,
+        "retained_gap_s": 0.734,
+        "output_time_s": 31.81
+      }
+    ]
+  },
+  {
+    "scene": 6,
+    "input_duration_s": 98.12,
+    "duration_s": 97.765,
+    "silence_removed_s": 0.355,
+    "input_rms_db": -21.5,
+    "output_rms_db": -16.5,
+    "output_peak_db": -1.99,
+    "cuts": [
+      {
+        "kind": "head",
+        "source_start_s": 0.0,
+        "source_end_s": 0.26,
+        "removed_s": 0.26,
+        "retained_gap_s": 0.18,
+        "output_time_s": 0.0
+      },
+      {
+        "kind": "tail",
+        "source_start_s": 98.025,
+        "source_end_s": 98.12,
+        "removed_s": 0.095,
+        "retained_gap_s": 0.3,
+        "output_time_s": 97.765
+      }
+    ]
+  },
+  {
+    "scene": 7,
+    "input_duration_s": 54.95,
+    "duration_s": 54.535,
+    "silence_removed_s": 0.415,
+    "input_rms_db": -22.26,
+    "output_rms_db": -16.61,
+    "output_peak_db": -2.0,
+    "cuts": [
+      {
+        "kind": "head",
+        "source_start_s": 0.0,
+        "source_end_s": 0.2,
+        "removed_s": 0.2,
+        "retained_gap_s": 0.18,
+        "output_time_s": 0.0
+      },
+      {
+        "kind": "tail",
+        "source_start_s": 54.735,
+        "source_end_s": 54.95,
+        "removed_s": 0.215,
+        "retained_gap_s": 0.3,
+        "output_time_s": 54.535
+      }
+    ]
+  },
+  {
+    "scene": 8,
+    "input_duration_s": 71.28,
+    "duration_s": 71.175,
+    "silence_removed_s": 0.105,
+    "input_rms_db": -21.89,
+    "output_rms_db": -16.45,
+    "output_peak_db": -2.0,
+    "cuts": [
+      {
+        "kind": "head",
+        "source_start_s": 0.0,
+        "source_end_s": 0.07,
+        "removed_s": 0.07,
+        "retained_gap_s": 0.18,
+        "output_time_s": 0.0
+      },
+      {
+        "kind": "tail",
+        "source_start_s": 71.245,
+        "source_end_s": 71.28,
+        "removed_s": 0.035,
+        "retained_gap_s": 0.3,
+        "output_time_s": 71.175
+      }
+    ]
+  },
+  {
+    "scene": 9,
+    "input_duration_s": 108.74,
+    "duration_s": 108.675,
+    "silence_removed_s": 0.065,
+    "input_rms_db": -21.97,
+    "output_rms_db": -16.49,
+    "output_peak_db": -2.0,
+    "cuts": [
+      {
+        "kind": "head",
+        "source_start_s": 0.0,
+        "source_end_s": 0.07,
+        "removed_s": 0.07,
+        "retained_gap_s": 0.18,
+        "output_time_s": 0.0
+      }
+    ]
+  },
+  {
+    "scene": 10,
+    "input_duration_s": 53.89,
+    "duration_s": 53.82,
+    "silence_removed_s": 0.07,
+    "input_rms_db": -21.32,
+    "output_rms_db": -16.4,
+    "output_peak_db": -1.99,
+    "cuts": [
+      {
+        "kind": "head",
+        "source_start_s": 0.0,
+        "source_end_s": 0.07,
+        "removed_s": 0.07,
+        "retained_gap_s": 0.18,
+        "output_time_s": 0.0
+      }
+    ]
+  },
+  {
+    "scene": 11,
+    "input_duration_s": 61.26,
+    "duration_s": 61.185,
+    "silence_removed_s": 0.075,
+    "input_rms_db": -21.76,
+    "output_rms_db": -16.3,
+    "output_peak_db": -1.99,
+    "cuts": [
+      {
+        "kind": "tail",
+        "source_start_s": 61.185,
+        "source_end_s": 61.26,
+        "removed_s": 0.075,
+        "retained_gap_s": 0.3,
+        "output_time_s": 61.185
+      }
+    ]
+  }
+]

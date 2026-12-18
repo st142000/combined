@@ -1,0 +1,7 @@
+Calculus के आने तक maths बहुत powerful हो चुकी थी, लेकिन उसका बहुत बड़ा हिस्सा अभी भी intuition पर ही टिका था। पूरे system को contradictions और paradoxes से बचाने के लिए, mathematicians को समझ आ गया कि उन्हें एक strict और common rulebook चाहिए—जहाँ reasoning साफ और fixed rules पर चले।
+
+इसकी शुरुआत Mathematical Logic से होती है। ये numbers और shapes को side में रखकर सिर्फ इस बात पर focus करता है कि statements के true या false होने के rules क्या हैं। ये exact तरीके बताता है कि एक true statement से दूसरी true statement को logically कैसे निकाला जाए। एक तरह से, ये सारे mathematical proofs के लिए operating system की तरह काम करता है।
+
+लेकिन logic को जिन objects पर काम करना होता है, उन्हें साफ-साफ define करने के लिए Set Theory सामने आती है। Set बस अलग-अलग objects का एक well-defined collection है—चाहे वो numbers हों, shapes हों, या फिर खुद दूसरे sets। ये grouping का सबसे powerful तरीका है, जिसकी मदद से हम infinite collections को भी ऐसे structures में organize कर सकते हैं जिन्हें बिना confusion के analyze किया जा सके।
+
+एक बार ये collections बन जाएँ, तो हम इन पर exact operations कर सकते हैं। जैसे, Union से हम दो sets के सारे objects को एक साथ मिला सकते हैं, या फिर Intersection से सिर्फ उन्हीं objects को निकाल सकते हैं जो दोनों में common हों। बस यही तरीका कई मुश्किल logical relationships को ऐसे visual areas में बदल देता है जिन्हें आसानी से समझा जा सकता है।

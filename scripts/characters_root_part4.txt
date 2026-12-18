@@ -1,0 +1,1461 @@
+
+================================================================================
+# FILE: _hair_front.py
+================================================================================
+"""
+Front-view hair contours, chignon bun dome, and hat-cutout clipping helpers.
+"""
+
+import math
+from typing import Any, Dict, List, Optional, Tuple
+import skia
+
+from engine.core.surface import Surface
+from ._geom_math import _bezier_pts, get_cap_crown_width
+from ._hair_spikes import _draw_mohawk_spikes
+from ._opts import shade_rgb
+from .config import CharacterConfig
+from .types import HairStyle
+
+
+def _get_hair_shades(hair_rgb: Tuple[int, int, int], opacity: int = 255) -> Tuple[int, int, int]:
+    """Returns `(main, shadow, dark)` Skia ARGB integer colors for hair rendering."""
+    c_main = skia.ColorSetARGB(opacity, *hair_rgb)
+    c_shadow = skia.ColorSetARGB(opacity, *shade_rgb(hair_rgb, 0.68))
+    c_dark = skia.ColorSetARGB(opacity, *shade_rgb(hair_rgb, 0.45))
+    return c_main, c_shadow, c_dark
+
+
+def _draw_bun_chignon(canvas: Optional[skia.Canvas], cx: float, hw: float, hh: float, head_top: float, c_main: int, c_shadow: int, head_yaw: float = 0.0) -> None:
+    """Draws the spherical chignon bun dome and gather root crease line with 3D posterior yaw parallax."""
+    if canvas is None:
+        return
+    yaw = max(-1.0, min(1.0, float(head_yaw)))
+    yaw_rad = yaw * 0.48
+    bx_cx = cx - (hw * 0.18) * math.sin(yaw_rad)
+    bun_rx, bun_ry, apex_y = hw * 0.225 * max(0.75, math.cos(yaw_rad)), hh * 0.140, head_top - hh * 0.046
+    bun_cy, base_y, seam_arch = apex_y - bun_ry * 0.65, apex_y + hh * 0.006, hh * 0.014
+    phi_c = math.asin(max(0.0, min(0.999, (base_y - bun_cy) / bun_ry)))
+    angles = [math.pi + phi_c + i * (-2.0 * phi_c - math.pi) / 63.0 for i in range(64)]
+    arc_pts = [(bx_cx + bun_rx * math.cos(a), bun_cy - bun_ry * math.sin(a)) for a in angles]
+
+    bun_path = skia.Path()
+    bun_path.moveTo(float(arc_pts[0][0]), float(arc_pts[0][1]))
+    for p in arc_pts[1:]:
+        bun_path.lineTo(float(p[0]), float(p[1]))
+    bun_path.quadTo(float(bx_cx), float(base_y - seam_arch), float(arc_pts[0][0]), float(arc_pts[0][1]))
+    bun_path.close()
+    canvas.drawPath(bun_path, skia.Paint(Color=c_main, Style=skia.Paint.kFill_Style, AntiAlias=True))
+
+    r_path = skia.Path()
+    r_path.moveTo(float(arc_pts[0][0]), float(arc_pts[0][1]))
+    r_path.quadTo(float(bx_cx), float(base_y - seam_arch), float(arc_pts[-1][0]), float(arc_pts[-1][1]))
+    canvas.drawPath(r_path, skia.Paint(Color=c_shadow, Style=skia.Paint.kStroke_Style, StrokeWidth=max(2.4, hh * 0.011), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap))
+
+
+def _crown_arch_pts(
+    cx: float, hw: float, hh: float, head_top: float, ear_root_x: float,
+    bot_y_start: float, burn_y: float, side_x: float, apex_y: float, temple_y: float, apex_pt: Optional[Tuple[float, float]] = None,
+) -> List[Tuple[float, float]]:
+    """Builds the symmetric outer cranial cap contour for short, side-part, medium, and bun styles."""
+    ax_pt = (cx, apex_y) if apex_pt is None else apex_pt
+    ctrl_l = (cx - hw * 0.35, apex_y + hh * 0.005) if apex_pt is None else (cx - hw * 0.32, apex_y + hh * 0.004)
+    ctrl_r = (cx + hw * 0.35, apex_y + hh * 0.005) if apex_pt is None else (cx + hw * 0.34, apex_y + hh * 0.006)
+    return (
+        _bezier_pts((cx - ear_root_x, bot_y_start), (cx - side_x * 0.99, burn_y - hh * 0.10), (cx - side_x, temple_y + hh * 0.06), (cx - side_x, temple_y), steps=28)[:-1]
+        + _bezier_pts((cx - side_x, temple_y), (cx - side_x * 0.98, head_top + hh * 0.08), ctrl_l, ax_pt, steps=36)[:-1]
+        + _bezier_pts(ax_pt, ctrl_r, (cx + side_x * 0.98, head_top + hh * 0.08), (cx + side_x, temple_y), steps=36)[:-1]
+        + _bezier_pts((cx + side_x, temple_y), (cx + side_x, temple_y + hh * 0.06), (cx + side_x * 0.99, burn_y - hh * 0.10), (cx + ear_root_x, bot_y_start), steps=28)
+    )
+
+
+def _hairline_sideburns(b: Dict[str, Any], mid_segs: List[Tuple[float, float]], recess_r: Tuple[float, float], recess_l: Tuple[float, float]) -> List[Tuple[float, float]]:
+    """Attaches tapered right and left sideburns around foreground hairline points."""
+    return (
+        b["bot_r"]
+        + _bezier_pts((b["cx"] + b["burn_inner_bot_x"], b["bot_y_start"]), (b["cx"] + b["burn_inner_mid_x"], b["burn_mid_y"]), (b["cx"] + b["burn_inner_top_x"], b["burn_top_y"]), recess_r, steps=28)[:-1]
+        + mid_segs
+        + _bezier_pts(recess_l, (b["cx"] - b["burn_inner_top_x"], b["burn_top_y"]), (b["cx"] - b["burn_inner_mid_x"], b["burn_mid_y"]), (b["cx"] - b["burn_inner_bot_x"], b["bot_y_start"]), steps=28)[:-1]
+        + b["bot_l"]
+    )
+
+
+def _front_poly_short_side_medium(style: HairStyle, b: Dict[str, Any]) -> Tuple[List[Tuple[float, float]], int]:
+    """Builds the front hair polygon for SHORT, SIDE_PART, and MEDIUM styles and returns `(poly, outer_count)`."""
+    cx, hw, hh, ht = b["cx"], b["hw"], b["hh"], b["head_top"]
+    temple_y = ht + hh * 0.18
+    if style == HairStyle.SHORT:
+        outer = _crown_arch_pts(cx, hw, hh, ht, b["ear_root_x"], b["bot_y_start"], b["burn_y"], hw * 0.535, ht - hh * 0.050, temple_y)
+        rec_r, rec_l, mid = (cx + hw * 0.365, ht + hh * 0.215), (cx - hw * 0.365, ht + hh * 0.215), (cx, ht + hh * 0.248)
+        mids = _bezier_pts(rec_r, (cx + hw * 0.26, ht + hh * 0.235), (cx + hw * 0.13, ht + hh * 0.245), mid, steps=32)[:-1] + _bezier_pts(mid, (cx - hw * 0.13, ht + hh * 0.245), (cx - hw * 0.26, ht + hh * 0.235), rec_l, steps=32)[:-1]
+        return outer + _hairline_sideburns(b, mids, rec_r, rec_l), len(outer)
+    if style == HairStyle.SIDE_PART:
+        outer = _crown_arch_pts(cx, hw, hh, ht, b["ear_root_x"], b["bot_y_start"], b["burn_y"], hw * 0.535, ht - hh * 0.055, temple_y)
+        rec_r, rec_l, part = (cx + hw * 0.375, ht + hh * 0.215), (cx - hw * 0.375, ht + hh * 0.210), (cx - hw * 0.06, ht + hh * 0.232)
+        mids = _bezier_pts(rec_r, (cx + hw * 0.26, ht + hh * 0.255), (cx + hw * 0.08, ht + hh * 0.250), part, steps=32)[:-1] + _bezier_pts(part, (cx - hw * 0.20, ht + hh * 0.215), (cx - hw * 0.30, ht + hh * 0.210), rec_l, steps=32)[:-1]
+        return outer + _hairline_sideburns(b, mids, rec_r, rec_l), len(outer)
+
+    apex_y = ht - hh * 0.058
+    outer = _crown_arch_pts(cx, hw, hh, ht, b["ear_root_x"], b["bot_y_start"], b["burn_y"], hw * 0.528, apex_y, temple_y, apex_pt=(cx + hw * 0.04, apex_y - hh * 0.008))
+    rec_r, rec_l, dip = (cx + hw * 0.365, ht + hh * 0.205), (cx - hw * 0.365, ht + hh * 0.210), (cx - hw * 0.10, ht + hh * 0.230)
+    mids = _bezier_pts(rec_r, (cx + hw * 0.22, ht + hh * 0.245), (cx + hw * 0.04, ht + hh * 0.245), dip, steps=32)[:-1] + _bezier_pts(dip, (cx - hw * 0.22, ht + hh * 0.215), (cx - hw * 0.30, ht + hh * 0.208), rec_l, steps=32)[:-1]
+    return outer + _hairline_sideburns(b, mids, rec_r, rec_l), len(outer)
+
+
+def _front_poly_spiky_bun_long(style: HairStyle, b: Dict[str, Any]) -> Tuple[List[Tuple[float, float]], int, int, int]:
+    """Builds the front hair polygon for SPIKY, BUN, and LONG styles and returns `(poly, outer_count, inner_start, inner_end)`."""
+    cx, hw, hh, ht = b["cx"], b["hw"], b["hh"], b["head_top"]
+    if style == HairStyle.SPIKY:
+        side_x, temple_y = hw * 0.528, ht + hh * 0.18
+        spikes_top = (
+            (cx - hw * 0.42, ht + hh * 0.05, cx - hw * 0.48, ht - hh * 0.07),
+            (cx - hw * 0.30, ht - hh * 0.02, cx - hw * 0.35, ht - hh * 0.15),
+            (cx - hw * 0.16, ht - hh * 0.05, cx - hw * 0.19, ht - hh * 0.20),
+            (cx, ht - hh * 0.06, cx + hw * 0.02, ht - hh * 0.23),
+            (cx + hw * 0.16, ht - hh * 0.05, cx + hw * 0.20, ht - hh * 0.19),
+            (cx + hw * 0.30, ht - hh * 0.02, cx + hw * 0.36, ht - hh * 0.14),
+            (cx + hw * 0.42, ht + hh * 0.05, cx + hw * 0.48, ht - hh * 0.07),
+        )
+        top_spikes_pts: List[Tuple[float, float]] = []
+        for bx, by, tx, ty in spikes_top:
+            top_spikes_pts.extend(((tx, ty), (bx + hw * 0.03, by + hh * 0.02)))
+        outer_l = _bezier_pts((cx - b["ear_root_x"], b["bot_y_start"]), (cx - side_x, b["burn_y"] - hh * 0.10), (cx - side_x, temple_y + hh * 0.06), (cx - side_x, temple_y), steps=32)[:-1]
+        outer_r = _bezier_pts((cx + side_x, temple_y), (cx + side_x, temple_y + hh * 0.06), (cx + side_x, b["burn_y"] - hh * 0.10), (cx + b["ear_root_x"], b["bot_y_start"]), steps=32)
+        outer = outer_l + [(cx - side_x, temple_y)] + top_spikes_pts + [(cx + side_x, temple_y)] + outer_r
+        in_start = len(outer_l) + 1
+        in_end = in_start + len(top_spikes_pts)
+        rec_r, rec_l = (cx + hw * 0.365, ht + hh * 0.215), (cx - hw * 0.365, ht + hh * 0.215)
+        tufts = [
+            rec_r, (cx + hw * 0.28, ht + hh * 0.27), (cx + hw * 0.21, ht + hh * 0.23), (cx + hw * 0.11, ht + hh * 0.285),
+            (cx + hw * 0.02, ht + hh * 0.235), (cx - hw * 0.08, ht + hh * 0.28), (cx - hw * 0.18, ht + hh * 0.23),
+            (cx - hw * 0.26, ht + hh * 0.27), rec_l,
+        ]
+        return outer + _hairline_sideburns(b, tufts, rec_r, rec_l), len(outer), in_start, in_end
+
+    if style == HairStyle.BUN:
+        cr_apex = (ht - hh * 0.046) - hh * 0.018
+        outer = _crown_arch_pts(cx, hw, hh, ht, b["ear_root_x"], b["bot_y_start"], b["burn_y"], hw * 0.525, cr_apex, ht + hh * 0.18)
+        fringe_dip, corner_r, corner_l = (cx - hw * 0.05, ht + hh * 0.245), (cx + hw * 0.355, ht + hh * 0.215), (cx - hw * 0.355, ht + hh * 0.218)
+        tr_s, tr_t, tl_t, tl_s = (cx + hw * 0.388, ht + hh * 0.270), (cx + hw * 0.290, ht + hh * 0.226), (cx - hw * 0.290, ht + hh * 0.228), (cx - hw * 0.388, ht + hh * 0.270)
+        mids = (
+            _bezier_pts(tr_s, corner_r, (cx + hw * 0.335, ht + hh * 0.218), tr_t, steps=24)[:-1]
+            + _bezier_pts(tr_t, (cx + hw * 0.20, ht + hh * 0.236), (cx + hw * 0.08, ht + hh * 0.248), fringe_dip, steps=32)[:-1]
+            + _bezier_pts(fringe_dip, (cx - hw * 0.18, ht + hh * 0.240), (cx - hw * 0.24, ht + hh * 0.232), tl_t, steps=32)[:-1]
+            + _bezier_pts(tl_t, (cx - hw * 0.335, ht + hh * 0.220), corner_l, tl_s, steps=24)[:-1]
+        )
+        return outer + _hairline_sideburns(b, mids, tr_s, tl_s), len(outer), -1, -1
+
+    apex, w_flair, tip_y = (cx, ht - max(2.0, hh * 0.018)), hw * 0.59, ht + hh * 1.15
+    ear_l, ear_r, tip_l, tip_r = (cx - w_flair, ht + hh * 0.46), (cx + w_flair + hw * 0.01, ht + hh * 0.46), (cx - hw * 0.46, tip_y), (cx + hw * 0.46, tip_y)
+    left_outer = _bezier_pts(apex, (cx - hw * 0.35, apex[1] - max(1.0, hh * 0.003)), (cx - w_flair * 0.95, ht + hh * 0.20), ear_l, steps=36)[:-1] + _bezier_pts(ear_l, (cx - w_flair * 1.01, ht + hh * 0.72), (cx - w_flair * 0.90, ht + hh * 0.96), tip_l, steps=36)
+    right_outer = _bezier_pts(apex, (cx + hw * 0.35, apex[1] - max(1.0, hh * 0.003)), (cx + w_flair * 0.94, ht + hh * 0.20), ear_r, steps=36)[:-1] + _bezier_pts(ear_r, (cx + w_flair * 1.01, ht + hh * 0.72), (cx + w_flair * 0.90, ht + hh * 0.96), tip_r, steps=36)
+    tip_in_l, tip_in_r = (cx - 0.35 * hw, tip_y - hh * 0.04), (cx + 0.35 * hw, tip_y - hh * 0.04)
+    tip_l_rnd = _bezier_pts(tip_l, (tip_l[0] + 0.04 * hw, tip_y + hh * 0.02), (tip_in_l[0] - 0.02 * hw, tip_y + hh * 0.01), tip_in_l, steps=28)
+    tip_r_rnd = _bezier_pts(tip_in_r, (tip_in_r[0] + 0.02 * hw, tip_y + hh * 0.01), (tip_r[0] - 0.04 * hw, tip_y + hh * 0.02), tip_r, steps=28)
+    p_part, p_temple_r = (cx - hw * 0.14, ht + hh * 0.22), (cx + 0.33 * hw, ht + hh * 0.34)
+    inner = (
+        _bezier_pts(tip_in_l, (cx - 0.35 * hw, ht + hh * 0.90), (cx - 0.40 * hw, ht + hh * 0.65), (cx - 0.40 * hw, ht + hh * 0.44), steps=36)[:-1]
+        + _bezier_pts((cx - 0.40 * hw, ht + hh * 0.44), (cx - 0.36 * hw, ht + hh * 0.34), (cx - 0.26 * hw, ht + hh * 0.24), p_part, steps=36)[:-1]
+        + _bezier_pts(p_part, (cx + 0.04 * hw, ht + hh * 0.24), (cx + 0.18 * hw, ht + hh * 0.28), p_temple_r, steps=36)[:-1]
+        + _bezier_pts(p_temple_r, (cx + 0.40 * hw, ht + hh * 0.44), (cx + 0.40 * hw, ht + hh * 0.65), (cx + 0.35 * hw, ht + hh * 0.90), steps=36)[:-1]
+        + _bezier_pts((cx + 0.35 * hw, ht + hh * 0.90), (cx + 0.35 * hw, tip_r[1] - hh * 0.08), (tip_in_r[0] - 0.02 * hw, tip_r[1] - hh * 0.05), tip_in_r, steps=36)
+    )
+    in_start = len(left_outer) + len(tip_l_rnd) - 1
+    in_end = in_start + len(inner) - 1
+    return left_outer + tip_l_rnd[1:] + inner[1:] + tip_r_rnd[1:] + right_outer[::-1], 0, in_start, in_end
+
+
+def _yaw_deform_hair_poly(
+    pts: List[Tuple[float, float]], cx: float, hw: float, head_yaw: float, outer_count: int = 0,
+    inner_start: int = -1, inner_end: int = -1, z_depth_scale: float = 1.0,
+    head_top: Optional[float] = None, hh: Optional[float] = None,
+    crown_z_scale: Optional[float] = None, is_long: bool = False,
+) -> List[Tuple[float, float]]:
+    """Deforms a front-hair polygon mathematically under 3D cranial yaw matching the skull, temple, forehead, and jaw envelope."""
+    yaw = max(-1.0, min(1.0, float(head_yaw)))
+    if abs(yaw) <= 1e-4 or hw <= 1e-4 or not pts:
+        return pts
+    yaw_rad = yaw * 0.48
+    y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
+    yaw2 = yaw ** 2
+
+    if head_top is not None and hh is not None and hh > 1e-4:
+        cy_head = float(head_top) + float(hh) * 0.5
+        half_hh = float(hh) * 0.5
+    else:
+        ys = [p[1] for p in pts]
+        min_y, max_y = min(ys), max(ys)
+        span_y = max(1e-4, max_y - min_y)
+        cy_head = min_y + span_y * 0.65
+        half_hh = max(1e-4, span_y * 0.65)
+
+    rx_ell = max(1e-4, hw * 0.525)
+    rz_base = hw * 0.335
+    has_separate_crown = (outer_count > 0 and inner_start >= 0 and inner_end > inner_start and inner_end <= outer_count)
+
+    out: List[Tuple[float, float]] = []
+    for i, (px, py) in enumerate(pts):
+        lx = px - cx
+        # Normalized vertical coordinate along head (-1=crown apex, 0=mid-ear/cy, +1=chin)
+        v = (py - cy_head) / half_hh
+        # Smooth lateral skull-rim center & width matching get_face_points from crown down to ear root / cheek
+        s_cheek = 0.5 * (1.0 + math.tanh((v + 0.22) * 3.6))
+        s_neck_ease = 1.0 - 0.38 * (0.5 * (1.0 + math.tanh((v - 0.45) * 2.4))) if is_long else 1.0
+        eff_cheek = s_cheek * s_neck_ease
+        cx_out = cx + yaw * hw * (0.021 + 0.017 * eff_cheek)
+        w_scale_out = 1.0 - (0.055 - 0.035 * eff_cheek) * yaw2
+        x_outer_rim = cx_out + lx * w_scale_out
+
+        is_crown_zone = has_separate_crown and (inner_start <= i < inner_end)
+        is_forehead_inner = (
+            (outer_count > 0 and i >= outer_count)
+            or (not has_separate_crown and inner_start >= 0 and inner_start <= i < inner_end)
+        )
+        if is_crown_zone:
+            z_sc = float(crown_z_scale if crown_z_scale is not None else z_depth_scale)
+            u_c = min(1.0, abs(lx) / max(1e-4, hw * 0.505))
+            # Tether coronal spike roots smoothly at lateral temples while rotating crown peaks gently
+            t_c = max(0.0, (u_c - 0.72) / 0.28)
+            t_c = t_c * t_c * (3.0 - 2.0 * t_c)
+            z_pt = rz_base * z_sc * math.sqrt(max(0.0, 1.0 - min(1.0, (abs(lx) / rx_ell) ** 2)))
+            nx_crown = cx_out + lx * y_cos + z_pt * y_sin
+            nx = nx_crown * (1.0 - t_c) + x_outer_rim * t_c
+            out.append((float(nx), float(py)))
+        elif is_forehead_inner:
+            u_lat = min(1.0, abs(lx) / max(1e-4, hw * 0.505))
+            if is_long:
+                # Forehead center part sits at anterior brow plane (~0.94); temple/cheek curtain stays at z_depth_scale (~0.35)
+                u_fore = min(1.0, abs(lx) / max(1e-4, hw * 0.24))
+                lat_w = 1.0 - (u_fore * u_fore * (3.0 - 2.0 * u_fore))
+                vert_w = 0.5 - 0.5 * math.tanh((v + 0.36) * 5.0)
+                z_sc = z_depth_scale + (0.94 - z_depth_scale) * lat_w * vert_w
+            else:
+                z_sc = z_depth_scale
+
+            z_pt = rz_base * z_sc * math.sqrt(max(0.0, 1.0 - min(1.0, (abs(lx) / rx_ell) ** 2)))
+            jaw_follow = 0.0
+            if is_long:
+                # Follow rotated lower jaw/cheek cleanly so long face-framing inner edges never slice across the far jaw
+                jaw_w = 0.5 * (1.0 + math.tanh((v - 0.32) * 3.0))
+                jaw_follow = jaw_w * hw * 0.155 * y_sin
+
+            nx_ell = cx + lx * y_cos + z_pt * y_sin + jaw_follow
+            max_lim = hw * 0.502 * w_scale_out
+            nx_ell = max(cx_out - max_lim, min(cx_out + max_lim, nx_ell))
+
+            # C1 smooth tether into lateral ear-root/sideburn outer rim (eliminates sharp cutoff shelf at 0.498*hw)
+            if not is_long:
+                r_t = max(0.0, (u_lat - 0.84) / 0.16)
+                t_rim = r_t * r_t * (3.0 - 2.0 * r_t)
+            else:
+                r_t = max(0.0, (u_lat - 0.90) / 0.10)
+                t_rim = r_t * r_t * (3.0 - 2.0 * r_t)
+            nx = nx_ell * (1.0 - t_rim) + x_outer_rim * t_rim
+            out.append((float(nx), float(py)))
+        else:
+            out.append((float(x_outer_rim), float(py)))
+    return out
+
+
+def _get_hair_front_path(
+    cx4: float, hw4: float, hh4: float, head_top4: float, style: HairStyle, head_yaw: float = 0.0,
+) -> Optional[skia.Path]:
+    """Returns the vector `skia.Path` for the front hair silhouette with 3D cranial yaw deformation, or `None` for bald/mohawk."""
+    if style in (HairStyle.BALD, HairStyle.MOHAWK, None):
+        return None
+    cx, hw, hh, ht = float(cx4), float(hw4), float(hh4), float(head_top4)
+    ear_root_x, burn_y, burn_top_y = hw * 0.505, ht + hh * 0.560, ht + hh * 0.420
+    burn_inner_top_x, burn_inner_mid_x, burn_inner_bot_x = hw * 0.420, hw * 0.455, hw * 0.465
+    bot_y_start = burn_y - hh * 0.006
+    b = {
+        "cx": cx, "hw": hw, "hh": hh, "head_top": ht, "ear_root_x": ear_root_x,
+        "burn_y": burn_y, "burn_top_y": burn_top_y, "burn_mid_y": ht + hh * (0.420 + 0.560) * 0.5,
+        "burn_inner_top_x": burn_inner_top_x, "burn_inner_mid_x": burn_inner_mid_x, "burn_inner_bot_x": burn_inner_bot_x,
+        "bot_y_start": bot_y_start,
+        "bot_r": [(cx + ear_root_x, bot_y_start), (cx + (ear_root_x + burn_inner_bot_x) * 0.5, burn_y), (cx + burn_inner_bot_x, bot_y_start)],
+        "bot_l": [(cx - burn_inner_bot_x, bot_y_start), (cx - (ear_root_x + burn_inner_bot_x) * 0.5, burn_y), (cx - ear_root_x, bot_y_start)],
+    }
+    if style in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
+        full_poly, n_outer = _front_poly_short_side_medium(style, b)
+        full_poly = _yaw_deform_hair_poly(full_poly, cx, hw, head_yaw, outer_count=n_outer, head_top=ht, hh=hh)
+    elif style in (HairStyle.SPIKY, HairStyle.BUN, HairStyle.LONG):
+        full_poly, n_outer, in_s, in_e = _front_poly_spiky_bun_long(style, b)
+        if style == HairStyle.BUN:
+            full_poly = _yaw_deform_hair_poly(full_poly, cx, hw, head_yaw, outer_count=n_outer, head_top=ht, hh=hh)
+        elif style == HairStyle.SPIKY:
+            full_poly = _yaw_deform_hair_poly(
+                full_poly, cx, hw, head_yaw, outer_count=n_outer, inner_start=in_s, inner_end=in_e,
+                z_depth_scale=1.0, crown_z_scale=0.45, head_top=ht, hh=hh,
+            )
+        else:
+            full_poly = _yaw_deform_hair_poly(
+                full_poly, cx, hw, head_yaw, inner_start=in_s, inner_end=in_e, z_depth_scale=0.36,
+                head_top=ht, hh=hh, is_long=True,
+            )
+    else:
+        return None
+
+    path = skia.Path()
+    path.moveTo(float(full_poly[0][0]), float(full_poly[0][1]))
+    for p in full_poly[1:]:
+        path.lineTo(float(p[0]), float(p[1]))
+    path.close()
+    return path
+
+
+def _draw_hair_25d_volume(
+    canvas: skia.Canvas,
+    path: skia.Path,
+    cx4: float,
+    hw4: float,
+    hh4: float,
+    head_top4: float,
+    hair_rgb: Tuple[int, int, int],
+    config: CharacterConfig,
+    is_back: bool = False,
+    head_yaw: float = 0.0,
+) -> None:
+    """Applies subtle 2.5D cranial crown sheen, depth falloff, and forehead drop shadow for hair."""
+    if canvas is None or (config is not None and not getattr(config, "enable_25d", True)):
+        return
+    depth = max(0.0, float(getattr(config, "depth_intensity", 1.0) if config else 1.0))
+    if depth <= 0.01:
+        return
+    ang_rad = math.radians(float(getattr(config, "light_angle", -42.0) if config else -42.0))
+    lx = math.cos(ang_rad)
+    yaw_x = -max(-1.0, min(1.0, float(head_yaw))) * hw4 * 0.12 if not is_back else 0.0
+    hi_x = cx4 + lx * hw4 * 0.14 + yaw_x
+    hi_y = head_top4 + hh4 * (0.28 if is_back else 0.14)
+    rad = max(4.0, max(hw4, hh4) * (0.68 if is_back else 0.62))
+    hi_col = tuple(min(255, int(round(c + (255 - c) * 0.18))) for c in hair_rgb[:3])
+    sh_col = shade_rgb(hair_rgb, 0.56)
+
+    canvas.save()
+    canvas.clipPath(path, doAntiAlias=True)
+    crown_grad = skia.GradientShader.MakeRadial(
+        center=skia.Point(float(hi_x), float(hi_y)),
+        radius=float(rad),
+        colors=[
+            skia.ColorSetARGB(int(round(min(255, 76 * depth))), *hi_col),
+            skia.ColorSetARGB(0, *hair_rgb[:3]),
+            skia.ColorSetARGB(int(round(min(255, (72 if is_back else 58) * depth))), *sh_col),
+        ],
+        positions=[0.0, 0.48, 1.0],
+        mode=skia.TileMode.kClamp,
+    )
+    canvas.drawPath(path, skia.Paint(Shader=crown_grad, AntiAlias=True))
+    canvas.restore()
+
+
+def _draw_hair_front_view(
+    surface: Surface, cx4: float, hw4: float, hh4: float, head_top4: float,
+    config: CharacterConfig, hair_rgb: Tuple[int, int, int], head_yaw: float = 0.0,
+) -> None:
+    """Renders front-view hairstyles onto `surface.canvas` with 3D yaw deformation and 2.5D volume."""
+    style = config.hair_style
+    if style == HairStyle.MOHAWK:
+        _draw_mohawk_spikes(surface, int(round(cx4)), int(round(hw4)), int(hh4), int(head_top4), config, hair_rgb, head_yaw=head_yaw)
+        return
+    c_main, c_shadow, _ = _get_hair_shades(hair_rgb, 255)
+    canvas = getattr(surface, "canvas", surface)
+    path = _get_hair_front_path(cx4, hw4, hh4, head_top4, style, head_yaw=head_yaw)
+    if path:
+        if getattr(config, "enable_25d", True) and style not in (HairStyle.BALD, HairStyle.MOHAWK, None):
+            # Subtle hairline contact shadow onto forehead only (clipped inside rotated cranial forehead bounds)
+            yaw = max(-1.0, min(1.0, float(head_yaw)))
+            cx_clip = float(cx4) + yaw * float(hw4) * 0.025
+            clip_w = float(hw4) * 0.92 * (1.0 - 0.050 * (yaw ** 2))
+            canvas.save()
+            canvas.clipRect(skia.Rect.MakeXYWH(
+                cx_clip - clip_w * 0.5, float(head_top4 + hh4 * 0.06),
+                clip_w, float(hh4 * 0.42),
+            ))
+            canvas.translate(0.0, float(max(0.8, hh4 * 0.012)))
+            canvas.drawPath(
+                path,
+                skia.Paint(
+                    Color=skia.ColorSetARGB(30, 35, 18, 8),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(max(0.9, hh4 * 0.011))),
+                    AntiAlias=True,
+                ),
+            )
+            canvas.restore()
+        canvas.drawPath(path, skia.Paint(Color=c_main, Style=skia.Paint.kFill_Style, AntiAlias=True))
+        _draw_hair_25d_volume(canvas, path, cx4, hw4, hh4, head_top4, hair_rgb, config, is_back=False, head_yaw=head_yaw)
+    if style == HairStyle.BUN:
+        _draw_bun_chignon(canvas, float(cx4), float(hw4), float(hh4), float(head_top4), c_main, c_shadow, head_yaw=head_yaw)
+
+
+def _get_hat_hair_cutout_paths(
+    cx4: float, hw4: float, hh4: float, head_top4: float, hat_style: str, back_view: bool, hair_style: Optional[HairStyle] = None,
+) -> Tuple[Optional[skia.Path], Optional[skia.Rect]]:
+    """Computes vector difference clip paths so hair never protrudes above or outside hats."""
+    cx_f, hw_f, hh_f, top_f = float(cx4), float(hw4), float(hh4), float(head_top4)
+    if hat_style == "cap":
+        crown_w4, apex_y4, base_y4 = float(get_cap_crown_width(hw_f, hair_style)), top_f - hh_f * 0.08, top_f + hh_f * 0.19
+        half_w = crown_w4 * 0.5
+        left_dome = _bezier_pts((cx_f - half_w, base_y4), (cx_f - half_w - max(1.0, hw_f * 0.008), base_y4 - (base_y4 - apex_y4) * 0.45), (cx_f - crown_w4 * 0.26, apex_y4), (cx_f, apex_y4), steps=16)
+        dome_outer = left_dome[:-1] + [(cx_f + (cx_f - pt[0]), pt[1]) for pt in left_dome[::-1]]
+    elif hat_style == "beanie":
+        crown_w4, apex_y4, base_y4 = hw_f * 1.10, top_f - hh_f * 0.14, top_f + hh_f * 0.22
+        half_cw = crown_w4 * 0.5
+        dome_outer = [
+            (cx_f - half_cw, base_y4), (cx_f - half_cw - max(1.0, hw_f * 0.01), top_f + hh_f * 0.02),
+            (cx_f - crown_w4 * 0.42, apex_y4 + hh_f * 0.04), (cx_f - crown_w4 * 0.20, apex_y4),
+            (cx_f, apex_y4 - max(1.0, hh_f * 0.005)), (cx_f + crown_w4 * 0.20, apex_y4),
+            (cx_f + crown_w4 * 0.42, apex_y4 + hh_f * 0.04), (cx_f + half_cw + max(1.0, hw_f * 0.01), top_f + hh_f * 0.02),
+            (cx_f + half_cw, base_y4),
+        ]
+    elif hat_style == "top_hat":
+        crown_h4, base_y4 = hh_f * 0.62, top_f + hh_f * 0.11
+        crown_top_y4, waist_y4 = base_y4 - crown_h4, base_y4 - crown_h4 * 0.48
+        cw_top, cw_waist, cw_bot = hw_f * 0.78, hw_f * 0.69, hw_f * 0.72
+        dome_outer = [
+            (cx_f - cw_bot * 0.5, base_y4), (cx_f - cw_waist * 0.5, waist_y4), (cx_f - cw_top * 0.5, crown_top_y4),
+            (cx_f, crown_top_y4 - max(2.0, hh_f * 0.04)), (cx_f + cw_top * 0.5, crown_top_y4),
+            (cx_f + cw_waist * 0.5, waist_y4), (cx_f + cw_bot * 0.5, base_y4),
+        ]
+    else:
+        return None, None
+
+    sky_poly = [(-1e6, -1e6), (1e6, -1e6), (1e6, base_y4)] + dome_outer[::-1] + [(-1e6, base_y4)]
+    p_sky = skia.Path()
+    p_sky.moveTo(float(sky_poly[0][0]), float(sky_poly[0][1]))
+    for p in sky_poly[1:]:
+        p_sky.lineTo(float(p[0]), float(p[1]))
+    p_sky.close()
+
+    clear_rect = None
+    if hat_style == "cap" and not back_view:
+        crown_w4 = float(get_cap_crown_width(hw_f, hair_style))
+        front_lip_y = base_y4 - max(2.0, hh_f * 0.012) + hh_f * 0.14
+        mask_w = crown_w4 * 0.68
+        clear_rect = skia.Rect.MakeXYWH(float(cx_f - mask_w * 0.5), float(top_f), float(mask_w), float(front_lip_y - top_f))
+    return p_sky, clear_rect
+
+
+__all__ = ["_draw_bun_chignon", "_draw_hair_25d_volume", "_draw_hair_front_view", "_get_hair_front_path", "_get_hair_shades", "_get_hat_hair_cutout_paths"]
+
+================================================================================
+# FILE: _hair_spikes.py
+================================================================================
+"""
+Faceted punk mohawk and spiky tuft renderers for rigged 2D characters.
+"""
+
+import math
+from typing import Dict, List, Tuple
+import skia
+
+from engine.core.surface import Surface
+from ._geom_math import _bezier_pts
+from ._opts import shade_rgb as _shade_rgb, shade_rgba as _shade_rgba
+from .config import CharacterConfig
+
+
+SPIKY_TUFTS = [
+    (-0.305, -0.035, 0.105, 0.090, -0.015),
+    (-0.205, -0.025, 0.160, 0.115, -0.010),
+    (-0.100, -0.010, 0.200, 0.125,  0.010),
+    ( 0.010,  0.015, 0.215, 0.130,  0.015),
+    ( 0.115,  0.035, 0.175, 0.125,  0.020),
+    ( 0.215,  0.055, 0.140, 0.115,  0.025),
+    ( 0.305,  0.050, 0.100, 0.090,  0.015),
+]
+
+
+def _mohawk_palette(config: CharacterConfig, hair_rgb: Tuple[int, int, int]) -> Dict[str, Tuple[int, int, int, int]]:
+    """Derives the 5-tone dual-facet shading palette for mohawk spikes."""
+    if config.hair_color == "pink" or hair_rgb in ((230, 100, 150), (235, 40, 130)):
+        return {
+            "shadow": (70, 10, 42, 255), "deep": (140, 18, 78, 255), "body": (235, 40, 130, 255),
+            "hot": (255, 80, 170, 255), "spec": (255, 220, 245, 255),
+        }
+    r, g, b = hair_rgb
+    return {
+        "shadow": (max(0, int(r * 0.30)), max(0, int(g * 0.15)), max(0, int(b * 0.25)), 255),
+        "deep": (max(0, int(r * 0.60)), max(0, int(g * 0.25)), max(0, int(b * 0.45)), 255),
+        "body": (*hair_rgb, 255),
+        "hot": _shade_rgba(hair_rgb, 1.20, 30),
+        "spec": _shade_rgba(hair_rgb, 1.15, 130),
+    }
+
+
+def _mohawk_root_y(u_val: float, base_center_y: int, arc_h: int) -> int:
+    """Computes curved cranial root elevation for a mohawk spike at horizontal fraction `u_val`."""
+    return base_center_y - int(arc_h * (min(1.0, abs(u_val) / 0.130) ** 1.8))
+
+
+def _draw_single_faceted_spike(
+    surface: Surface, hw4: float, hh4: float, tip_x: float, tip_y: float,
+    base_x: float, base_y: float, width: float, pal: Dict[str, Tuple[int, int, int, int]],
+) -> None:
+    """Draws one dual-faceted 3D spike with root shadow and specular ridge."""
+    half_w = int(round(width * 0.5))
+    mid_y = tip_y + int((base_y - tip_y) * 0.52)
+    surface.draw_polygon([
+        (base_x - half_w - max(1, int(hw4 * 0.003)), base_y), (tip_x - int(half_w * 0.55), mid_y),
+        (tip_x, tip_y), (tip_x + int(half_w * 0.55), mid_y), (base_x + half_w + max(1, int(hw4 * 0.003)), base_y),
+    ], pal["shadow"])
+    surface.draw_polygon([(base_x - half_w, base_y), (tip_x - int(half_w * 0.40), mid_y), (tip_x, tip_y), (base_x, base_y)], pal["deep"])
+    surface.draw_polygon([(base_x, base_y), (tip_x, tip_y), (tip_x + int(half_w * 0.40), mid_y), (base_x + half_w, base_y)], pal["hot"])
+    surface.draw_polygon([
+        (tip_x, tip_y), (tip_x + int(half_w * 0.18), mid_y), (base_x + int(half_w * 0.08), base_y),
+        (tip_x + max(1, int(hw4 * 0.004)), tip_y + max(2, int(hh4 * 0.006))),
+    ], pal["spec"])
+
+
+def _draw_mohawk_spikes(
+    surface: Surface, cx4: int, hw4: int, hh4: int, head_top4: int,
+    config: CharacterConfig, hair_rgb: Tuple[int, int, int], head_yaw: float = 0.0,
+) -> None:
+    """Renders the 5-spike front-view mohawk crown projected along the 3D sagittal cranial crest."""
+    pal = _mohawk_palette(config, hair_rgb)
+    yaw = max(-1.0, min(1.0, float(head_yaw)))
+    yaw_rad = yaw * 0.48
+    y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
+
+    base_w, base_h, base_center_y, arc_h = int(hw4 * 0.25), int(hh4 * 0.12), head_top4 + int(hh4 * 0.155), int(hh4 * 0.038)
+    spikes = ((-0.08, -0.02, 0.115, 0.09), (0.08, 0.02, 0.115, 0.09), (-0.04, -0.01, 0.165, 0.10), (0.04, 0.01, 0.165, 0.10), (0.00, 0.00, 0.195, 0.11))
+
+    canvas = getattr(surface, "canvas", surface)
+    crest_top_y, crest_bot_y = head_top4 - max(2, int(hh4 * 0.022)), base_center_y + int(base_h * 0.20)
+    crest_h, rad = crest_bot_y - crest_top_y, float(base_w / 2)
+
+    def _spine_x(py: float) -> float:
+        if abs(yaw) <= 1e-4:
+            return float(cx4)
+        span = max(1.0, float(crest_bot_y - crest_top_y))
+        t_ant = max(0.0, min(1.0, (float(py) - float(crest_top_y)) / span))
+        # Stay aligned along upper-frontal cranial crest (~0.21..0.26 * hw4) so spikes never lean backward
+        z_s = hw4 * (0.21 + 0.05 * t_ant)
+        return float(cx4) + z_s * y_sin
+
+    p_l = skia.Paint(Color=skia.ColorSetARGB(pal["deep"][3], *pal["deep"][:3]), Style=skia.Paint.kFill_Style, AntiAlias=True)
+    p_r = skia.Paint(Color=skia.ColorSetARGB(pal["hot"][3], *pal["hot"][:3]), Style=skia.Paint.kFill_Style, AntiAlias=True)
+
+    # Curved 3D sagittal crest polygon with visible posterior fin thickness when yawed
+    x_top, x_bot = _spine_x(crest_top_y + rad * 0.5), _spine_x(crest_bot_y - rad * 0.5)
+    x_rear = float(cx4) + (hw4 * 0.04) * y_sin
+    crest_half = rad * max(0.72, y_cos)
+    sh_pad_x, sh_pad_y = float(hw4 * 0.006), float(hh4 * 0.004)
+    n_arc = 12
+    crest_pts: List[Tuple[float, float]] = []
+    sh_pts: List[Tuple[float, float]] = []
+    for s in range(n_arc + 1):
+        ang = math.pi + (math.pi * s / n_arc)
+        cos_a, sin_a = math.cos(ang), math.sin(ang)
+        # Expand the trailing rear wall toward x_rear so the lateral mohawk profile opens naturally with yaw
+        dx_a = cos_a * crest_half
+        if (y_sin < 0.0 and cos_a > 0.0) or (y_sin > 0.0 and cos_a < 0.0):
+            dx_a += (x_rear - x_top) * 0.55 * abs(cos_a)
+        dy_a = sin_a * rad
+        crest_pts.append((x_top + dx_a, float(crest_top_y) + rad + dy_a))
+        sh_pts.append((x_top + dx_a * (1.0 + sh_pad_x / max(1.0, crest_half)), float(crest_top_y) + rad + dy_a - sh_pad_y))
+    for s in range(n_arc + 1):
+        ang = math.pi * s / n_arc
+        cos_a, sin_a = math.cos(ang), math.sin(ang)
+        dx_a = cos_a * crest_half
+        if (y_sin < 0.0 and cos_a > 0.0) or (y_sin > 0.0 and cos_a < 0.0):
+            dx_a += (x_rear - x_bot) * 0.35 * abs(cos_a)
+        dy_a = sin_a * rad
+        crest_pts.append((x_bot + dx_a, float(crest_bot_y) - rad + dy_a))
+        sh_pts.append((x_bot + dx_a * (1.0 + sh_pad_x / max(1.0, crest_half)), float(crest_bot_y) - rad + dy_a + sh_pad_y))
+
+    crest_path = skia.Path()
+    crest_path.moveTo(float(crest_pts[0][0]), float(crest_pts[0][1]))
+    for pt in crest_pts[1:]:
+        crest_path.lineTo(float(pt[0]), float(pt[1]))
+    crest_path.close()
+    surface.draw_polygon(sh_pts, pal["shadow"])
+
+    # Clip left/right shaded halves cleanly along the tilted 3D sagittal spine
+    sp_top, sp_mid, sp_bot = _spine_x(crest_top_y - hh4 * 0.25), _spine_x(crest_top_y + crest_h * 0.5), _spine_x(crest_bot_y + hh4 * 0.25)
+    for is_left, p in ((True, p_l), (False, p_r)):
+        far_x = float(cx4 - hw4 * 2.0) if is_left else float(cx4 + hw4 * 2.0)
+        clip_p = skia.Path()
+        clip_p.moveTo(far_x, float(crest_top_y - hh4 * 0.5))
+        clip_p.lineTo(sp_top, float(crest_top_y - hh4 * 0.25))
+        clip_p.lineTo(sp_mid, float(crest_top_y + crest_h * 0.5))
+        clip_p.lineTo(sp_bot, float(crest_bot_y + hh4 * 0.25))
+        clip_p.lineTo(far_x, float(crest_bot_y + hh4 * 0.5))
+        clip_p.close()
+        canvas.save()
+        canvas.clipPath(clip_p, doAntiAlias=True)
+        canvas.drawPath(crest_path, p)
+        canvas.restore()
+
+    lat_sc = max(0.70, y_cos)
+    for u, t_dx, th_r, w_r in spikes:
+        tpy = head_top4 - int(th_r * hh4)
+        ry_c = _mohawk_root_y(u, base_center_y, arc_h)
+        w = int(w_r * hw4 * 0.50 * lat_sc)
+        ry_l = _mohawk_root_y(u - (w_r * 0.50), base_center_y, arc_h)
+        ry_r = _mohawk_root_y(u + (w_r * 0.50), base_center_y, arc_h)
+        bcx = _spine_x(ry_c) + u * hw4 * y_cos
+        tpx = _spine_x(tpy) + (u + t_dx) * hw4 * y_cos
+        mid_y = tpy + int((ry_c - tpy) * 0.55)
+        surface.draw_polygon([(bcx - w - max(1, int(hw4 * 0.003)), ry_l), (tpx - int(w * 0.55), mid_y), (tpx, tpy), (tpx + int(w * 0.55), mid_y), (bcx + w + max(1, int(hw4 * 0.003)), ry_r)], pal["shadow"])
+
+    for u, t_dx, th_r, w_r in spikes:
+        tpy = head_top4 - int(th_r * hh4)
+        ry_c = _mohawk_root_y(u, base_center_y, arc_h)
+        w = int(w_r * hw4 * 0.46 * lat_sc)
+        ry_l = _mohawk_root_y(u - (w_r * 0.46), base_center_y, arc_h)
+        ry_r = _mohawk_root_y(u + (w_r * 0.46), base_center_y, arc_h)
+        bcx = _spine_x(ry_c) + u * hw4 * y_cos
+        tpx = _spine_x(tpy) + (u + t_dx) * hw4 * y_cos
+        mid_y = tpy + int((ry_c - tpy) * 0.52)
+        surface.draw_polygon([(bcx - w, ry_l), (tpx - int(w * 0.40), mid_y), (tpx, tpy), (bcx, ry_c)], pal["deep"])
+        surface.draw_polygon([(bcx, ry_c), (tpx, tpy), (tpx + int(w * 0.40), mid_y), (bcx + w, ry_r)], pal["hot"])
+        surface.draw_polygon([(tpx, tpy), (tpx + int(w * 0.18), mid_y), (bcx + int(w * 0.08), ry_c), (tpx + max(1, int(hw4 * 0.004)), tpy + max(2, int(hh4 * 0.006)))], pal["spec"])
+
+    # Rounded lower base & sagittal highlight ridge locked to the 3D forehead spine
+    base_pts: List[Tuple[float, float]] = []
+    for s in range(24):
+        ang = (2.0 * math.pi * s) / 24.0
+        by = float(base_center_y - base_h * 0.05) + math.sin(ang) * (base_h * 0.5)
+        bx = _spine_x(by) + math.cos(ang) * crest_half
+        base_pts.append((bx, by))
+    base_poly_p = skia.Path()
+    base_poly_p.moveTo(float(base_pts[0][0]), float(base_pts[0][1]))
+    for pt in base_pts[1:]:
+        base_poly_p.lineTo(float(pt[0]), float(pt[1]))
+    base_poly_p.close()
+    for is_left, p in ((True, p_l), (False, p_r)):
+        far_x = float(cx4 - hw4 * 2.0) if is_left else float(cx4 + hw4 * 2.0)
+        clip_p = skia.Path()
+        clip_p.moveTo(far_x, float(crest_top_y - hh4 * 0.5))
+        clip_p.lineTo(sp_top, float(crest_top_y - hh4 * 0.25))
+        clip_p.lineTo(sp_mid, float(crest_top_y + crest_h * 0.5))
+        clip_p.lineTo(sp_bot, float(crest_bot_y + hh4 * 0.25))
+        clip_p.lineTo(far_x, float(crest_bot_y + hh4 * 0.5))
+        clip_p.close()
+        canvas.save()
+        canvas.clipPath(clip_p, doAntiAlias=True)
+        canvas.drawPath(base_poly_p, p)
+        canvas.restore()
+
+    y_hl0, y_hl1 = float(crest_top_y + rad * 0.15), float(base_center_y + base_h * 0.22)
+    hl_paint = skia.Paint(
+        Color=skia.ColorSetARGB(pal["spec"][3], *pal["spec"][:3]),
+        Style=skia.Paint.kStroke_Style,
+        StrokeWidth=max(1.0, float(hw4 * 0.012)),
+        AntiAlias=True,
+        StrokeCap=skia.Paint.kRound_Cap,
+    )
+    hl_path = skia.Path()
+    hl_path.moveTo(_spine_x(y_hl0), y_hl0)
+    hl_path.lineTo(_spine_x((y_hl0 + y_hl1) * 0.5), (y_hl0 + y_hl1) * 0.5)
+    hl_path.lineTo(_spine_x(y_hl1), y_hl1)
+    canvas.drawPath(hl_path, hl_paint)
+
+
+def _draw_mohawk_back_view(surface: Surface, cx4: int, hw4: int, hh4: int, head_top4: int, config: CharacterConfig, hair_rgb: Tuple[int, int, int]) -> None:
+    """Renders connected cascading 3D spikes for the punk mohawk in back view."""
+    pal = _mohawk_palette(config, hair_rgb)
+    bottom_root = 0.835
+    tiers = (
+        (bottom_root, 0.200, 0.165, 0.125, 0.082), (bottom_root - 0.135, 0.205, 0.180, 0.140, 0.090),
+        (bottom_root - 0.270, 0.210, 0.195, 0.155, 0.098), (bottom_root - 0.405, 0.205, 0.205, 0.165, 0.105),
+        (bottom_root - 0.540, 0.200, 0.215, 0.172, 0.115), (bottom_root - 0.675, 0.195, 0.222, 0.180, 0.115),
+    )
+    for root_rel, h_rel, span_rel, cw_rel, ww_rel in reversed(tiers):
+        base_y = head_top4 + int(hh4 * root_rel)
+        tip_y = base_y - int(hh4 * h_rel)
+        span_w, cw, ww = int(hw4 * span_rel), int(hw4 * cw_rel), int(hw4 * ww_rel)
+        _draw_single_faceted_spike(surface, hw4, hh4, cx4 - int(span_w * 0.48), tip_y + int(hh4 * 0.025), cx4 - int(span_w * 0.22), base_y, ww, pal)
+        _draw_single_faceted_spike(surface, hw4, hh4, cx4 + int(span_w * 0.48), tip_y + int(hh4 * 0.025), cx4 + int(span_w * 0.22), base_y, ww, pal)
+        _draw_single_faceted_spike(surface, hw4, hh4, cx4, tip_y, cx4, base_y, cw, pal)
+
+    if not config.hat:
+        for u, t_dx, th_r, w_r, root_dy in (
+            (-0.115, -0.025, 0.120, 0.09, 0.025), (0.115, 0.025, 0.120, 0.09, 0.025),
+            (-0.075, -0.018, 0.145, 0.10, 0.040), (0.075, 0.018, 0.145, 0.10, 0.040),
+            (-0.035, -0.008, 0.175, 0.11, 0.055), (0.035, 0.008, 0.175, 0.11, 0.055),
+            (0.000, 0.000, 0.195, 0.12, 0.065),
+        ):
+            _draw_single_faceted_spike(surface, hw4, hh4, cx4 + int((u + t_dx) * hw4), head_top4 - int(th_r * hh4), cx4 + int(u * hw4), head_top4 + int(hh4 * root_dy), int(w_r * hw4 * 0.45), pal)
+
+
+def _spiky_fillet_side(
+    cx4: float, hw4: float, hh4: float, head_top4: float, sign: float,
+    Rx4: float, Ry4: float, cy_cap4: float, base_nape_y: float, droop: float, mid_bottom: Tuple[float, float],
+) -> Tuple[List[Tuple[float, float]], Tuple[float, float]]:
+    """Builds one side contour of the spiky posterior cranium and returns `(contour_pts, join_pt)`."""
+    side_flare, ear_tuck, neck_w = hw4 * 0.510, hw4 * 0.474, hw4 * 0.250
+    temple = (cx4 + sign * side_flare, head_top4 + hh4 * 0.35)
+    join_x = cx4 + sign * 0.35 * hw4
+    join_y = cy_cap4 - math.sqrt(max(0.0, 1.0 - ((join_x - cx4) / Rx4) ** 2)) * Ry4
+    ell_pts = []
+    for s in range(25):
+        ex = join_x + (temple[0] - join_x) * (s / 24.0)
+        ey = cy_cap4 - math.sqrt(max(0.0, 1.0 - ((ex - cx4) / Rx4) ** 2)) * Ry4
+        ell_pts.append((float(ex), float(ey)))
+    cs = (cx4 + sign * neck_w * 1.04, base_nape_y - hh4 * 0.032)
+    ce = (cx4 + sign * neck_w * 0.72, base_nape_y + droop * 0.46)
+    ear = (cx4 + sign * ear_tuck, head_top4 + hh4 * 0.56)
+    fillet_pts = (
+        _bezier_pts(ell_pts[-1], (cx4 + sign * side_flare * 0.99, head_top4 + hh4 * 0.44), (cx4 + sign * ear_tuck * 1.01, head_top4 + hh4 * 0.50), ear, steps=32)[:-1]
+        + _bezier_pts(ear, (cx4 + sign * ear_tuck * 0.94, head_top4 + hh4 * 0.70), (cx4 + sign * max(neck_w * 1.12, ear_tuck * 0.72), base_nape_y - hh4 * 0.055), cs, steps=28)[:-1]
+        + _bezier_pts(cs, (cx4 + sign * neck_w * 0.98, base_nape_y - hh4 * 0.010), (cx4 + sign * neck_w * 0.84, base_nape_y + droop * 0.20), ce, steps=24)[:-1]
+        + _bezier_pts(ce, (cx4 + sign * neck_w * 0.40, base_nape_y + droop), (cx4 + sign * neck_w * 0.16, mid_bottom[1]), mid_bottom, steps=24)
+    )
+    return ell_pts[:-1] + fillet_pts, (join_x, join_y)
+
+
+def _draw_spiky_tufts_back(
+    surface: Surface, cx4: float, hw4: float, hh4: float, root_y4: float,
+    join_l: Tuple[float, float], join_r: Tuple[float, float], back_tufts: List[Tuple[float, ...]],
+    hc: Tuple[int, ...], hc_dark: Tuple[int, ...], hc_light: Tuple[int, ...],
+) -> None:
+    """Draws the 7 overlapping rear spiky crown tufts with inter-spike shadows and highlights."""
+    for idx, (u, t_dx, th, hw_r, sw) in enumerate(back_tufts):
+        ry = root_y4 + int((join_l[1] - root_y4) * (min(1.0, abs(u) / 0.35) ** 1.8))
+        bcx4, tpx4, tpy4 = cx4 + int(u * hw4), cx4 + int((u + t_dx) * hw4), ry - int(th * hh4)
+        w, mid_y4 = int(hw_r * hw4 * 0.52), ry - int(th * hh4 * 0.35)
+        lw, rw = (0 if idx == 0 else w), (0 if idx == len(back_tufts) - 1 else w)
+        if lw > 0 or rw > 0:
+            surface.draw_polygon([
+                (bcx4 - lw, ry + max(1, int(hh4 * 0.02))), (bcx4 - int(lw * 0.7) - int(sw * hw4), mid_y4),
+                (tpx4, tpy4 + max(2, int(hh4 * 0.006))), (bcx4 + int(rw * 0.7), mid_y4), (bcx4 + rw, ry + max(1, int(hh4 * 0.02))),
+            ], hc_dark)
+
+    for idx, (u, t_dx, th, hw_r, sw) in enumerate(back_tufts):
+        ry = root_y4 + int((join_l[1] - root_y4) * (min(1.0, abs(u) / 0.35) ** 1.8))
+        bcx4, tpx4, tpy4 = cx4 + int(u * hw4), cx4 + int((u + t_dx) * hw4), ry - int(th * hh4)
+        w, mid_y4, base_y = int(hw_r * hw4 * 0.46), ry - int(th * hh4 * 0.38), ry + max(4, int(hh4 * 0.04))
+        if idx == 0:
+            pts = [(join_l[0], join_l[1]), (bcx4 - int(w * 0.52), mid_y4), (tpx4, tpy4), (bcx4 + int(w * 0.50), mid_y4), (bcx4 + w, base_y), (join_l[0], base_y)]
+        elif idx == len(back_tufts) - 1:
+            pts = [(bcx4 - w, base_y), (bcx4 - int(w * 0.50), mid_y4), (tpx4, tpy4), (bcx4 + int(w * 0.52), mid_y4), (join_r[0], join_r[1]), (join_r[0], base_y)]
+        else:
+            pts = [(bcx4 - w, base_y), (bcx4 - int(w * 0.55) - int(sw * hw4 * 0.8), mid_y4), (tpx4, tpy4), (bcx4 + int(w * 0.55), mid_y4), (bcx4 + w, base_y)]
+        surface.draw_polygon(pts, hc)
+        rw_hl = int(w * 0.55) if idx != len(back_tufts) - 1 else int(w * 0.35)
+        rl_hl = int(w * 0.15) if idx != len(back_tufts) - 1 else int(w * 0.1)
+        surface.draw_polygon([(tpx4, tpy4), (bcx4 + rw_hl, mid_y4), (bcx4 + rl_hl, mid_y4 + max(2, int(hh4 * 0.006)))], hc_light)
+
+
+def _draw_spiky_back_view(
+    surface: Surface, cx4: float, hw4: float, hh4: float, head_top4: float,
+    config: CharacterConfig, hair_rgb: Tuple[int, int, int], hc: Tuple[int, ...],
+) -> None:
+    """Renders posterior spiky haircut coverage seamlessly anchored to the skull contour."""
+    hc_dark = (*_shade_rgb(hair_rgb, 0.76), 255)
+    hc_light = (*_shade_rgb(hair_rgb, 1.15, 12), 255)
+    cap_pad_x4, cap_lift_y4 = max(2, int(hw4 * 0.011)), max(2, int(hh4 * 0.018))
+    rx4, ry4 = (hw4 + cap_pad_x4 * 2) / 2.0, (hh4 * 0.55) / 2.0
+    cy_cap4, base_nape_y, droop = head_top4 - cap_lift_y4 + ry4, head_top4 + hh4 * 0.910, hh4 * 0.016
+    mid_bottom = (cx4, base_nape_y + droop)
+    left_contour, join_l = _spiky_fillet_side(cx4, hw4, hh4, head_top4, -1.0, rx4, ry4, cy_cap4, base_nape_y, droop, mid_bottom)
+    right_contour, join_r = _spiky_fillet_side(cx4, hw4, hh4, head_top4, 1.0, rx4, ry4, cy_cap4, base_nape_y, droop, mid_bottom)
+    root_y4 = head_top4 + hh4 * 0.03
+    top_bridge = [
+        (float(join_l[0] + (join_r[0] - join_l[0]) * (s / 32.0)),
+         float((join_l[1] * (1.0 - s / 32.0) + join_r[1] * (s / 32.0)) * (1.0 - math.sin((s / 32.0) * math.pi)) + root_y4 * math.sin((s / 32.0) * math.pi)))
+        for s in range(33)
+    ]
+    surface.draw_polygon(left_contour[::-1] + top_bridge + right_contour, hc)
+    if not config.hat:
+        back_tufts = [(-u, -t_dx, th * 0.85, hw_r, -sw) for u, t_dx, th, hw_r, sw in reversed(SPIKY_TUFTS)]
+        _draw_spiky_tufts_back(surface, cx4, hw4, hh4, root_y4, join_l, join_r, back_tufts, hc, hc_dark, hc_light)
+
+
+__all__ = ["SPIKY_TUFTS", "_draw_mohawk_back_view", "_draw_mohawk_spikes", "_draw_spiky_back_view"]
+
+================================================================================
+# FILE: _hands_palm.py
+================================================================================
+"""
+Stylized sculpted vector hand geometry, anatomical thumb sculpting, and palm shading.
+"""
+
+import math
+from typing import Dict, Optional, Tuple
+import skia
+
+from engine.core.surface import _parse_color
+from ._opts import clamp_u8 as _clamp_u8, shade_rgb as _shade_rgb
+from .types import HandPose
+
+
+def _smoothstep01(t: float) -> float:
+    """Hermite smoothstep clamped to [0, 1]."""
+    c = max(0.0, min(1.0, t))
+    return c * c * (3.0 - 2.0 * c)
+
+
+def _resolve_thumb_sign(u1x: float, u1y: float, is_left: bool) -> float:
+    """Determines whether `+n = (-u1y, u1x)` or `-n` points toward the anatomical thumb side without overhead snaps."""
+    nx, ny = -u1y, u1x
+    inward_x = 1.0 if is_left else -1.0
+    cross_torso = (is_left and u1x > 0.15) or ((not is_left) and u1x < -0.15)
+    # Abducted/raised gestures or cross-torso poses keep thumb oriented toward upper edge (-y)
+    if (u1y > -0.35 and (abs(u1x) > 0.40 or abs(u1y) < 0.35)) or (cross_torso and u1y > -0.55):
+        return 1.0 if ny <= 0.0 else -1.0
+    # Resting nearly vertical OR overhead waves: keep thumb continuously medial
+    return 1.0 if (nx * inward_x) >= 0.0 else -1.0
+
+
+def _resolve_thumb_roll(u1x: float, u1y: float, is_left: bool) -> Tuple[float, float]:
+    """Returns `(start_sign, roll_rad)` for continuous 2.5D forearm pronation/supination without 180-deg snaps."""
+    nx, ny = -u1y, u1x
+    inward_x = 1.0 if is_left else -1.0
+    medial_sign = 1.0 if (nx * inward_x) >= 0.0 else -1.0
+    upper_sign = 1.0 if ny <= 0.0 else -1.0
+    if medial_sign == upper_sign:
+        return medial_sign, 0.0
+    # Smoothly roll across edge-on profile without binary jumps at u1y == -0.35 or cross_torso
+    w_raise = _smoothstep01((u1y + 0.45) / 0.20)
+    w_horiz = _smoothstep01((0.40 - abs(u1y)) / 0.16)
+    w_cross = _smoothstep01((inward_x * u1x - 0.02) / 0.18)
+    w_abduct = _smoothstep01((abs(u1x) - 0.18) / 0.36)
+    t_turn = max(w_horiz, w_cross, w_abduct) * w_raise
+    return medial_sign, t_turn * math.pi
+
+
+def _hand_pt(
+    wrist_px: Tuple[float, float], u1: Tuple[float, float], thumb_n: Tuple[float, float],
+    r: float, f: float, s: float, roll_rad: float = 0.0, f_scale: float = 1.0, s_scale: float = 1.0,
+) -> Tuple[float, float]:
+    """Maps hand-local `(forward, thumb_side)` normalized coords to pixel space with monotonic 2.5D roll."""
+    if f > 0.0 and f_scale != 1.0:
+        f = f * f_scale
+    if roll_rad > 1e-4:
+        c = math.cos(roll_rad)
+        s = s * c
+    if s_scale != 1.0:
+        s = s * s_scale
+    return (
+        wrist_px[0] + (f * u1[0] + s * thumb_n[0]) * r,
+        wrist_px[1] + (f * u1[1] + s * thumb_n[1]) * r,
+    )
+
+
+_HAND_CUBICS = {
+    HandPose.POINT: (
+        (-0.34, 0.92),
+        (
+            # Organic thenar flare -> slim thumb shaft -> rounded pad tucked smoothly beside index base
+            ((0.28, 0.95), (0.86, 1.12), (1.36, 1.16)),
+            ((1.78, 1.18), (2.14, 1.10), (2.28, 0.94)),
+            ((2.36, 0.85), (2.30, 0.72), (2.14, 0.68)),
+            ((1.96, 0.65), (1.88, 0.66), (1.82, 0.68)),
+            ((2.50, 0.65), (3.98, 0.50), (5.08, 0.34)),
+            ((5.52, 0.26), (5.50, -0.02), (5.02, -0.08)),
+            ((3.82, -0.14), (2.68, -0.16), (2.24, -0.28)),
+            ((2.06, -0.80), (1.48, -1.04), (0.58, -0.96)),
+            ((-0.04, -0.92), (-0.22, -0.92), (-0.34, -0.92)),
+        ),
+    ),
+    HandPose.OPEN: (
+        (-0.34, 0.89),
+        (
+            # Refined poised open palm: preserved thumb size + proportional longer fingers
+            ((0.29, 0.94), (0.82, 1.13), (1.28, 1.21)),
+            ((1.77, 1.28), (2.29, 1.44), (2.68, 1.34)),
+            ((2.84, 1.26), (2.82, 1.06), (2.62, 0.96)),
+            ((2.32, 0.86), (2.02, 0.76), (1.77, 0.73)),
+            ((2.46, 0.71), (4.00, 0.59), (4.86, 0.34)),
+            ((5.12, 0.22), (5.20, 0.04), (5.06, -0.14)),
+            ((4.96, -0.28), (4.68, -0.48), (4.22, -0.64)),
+            ((3.24, -0.88), (2.12, -0.98), (1.02, -0.94)),
+            ((0.26, -0.91), (-0.11, -0.89), (-0.34, -0.89)),
+        ),
+    ),
+    HandPose.PEACE: (
+        (-0.34, 0.92),
+        (
+            # Folded thumb over curled ulnar fingers + splayed V of index & middle fingers
+            ((0.28, 0.95), (0.86, 1.12), (1.36, 1.16)),
+            ((1.78, 1.18), (2.14, 1.10), (2.28, 0.94)),
+            ((2.36, 0.85), (2.30, 0.72), (2.14, 0.68)),
+            ((1.96, 0.65), (1.88, 0.66), (1.82, 0.68)),
+            ((2.50, 0.68), (3.92, 0.78), (4.94, 0.76)),
+            ((5.36, 0.74), (5.38, 0.44), (4.92, 0.36)),
+            ((3.92, 0.24), (2.92, 0.14), (2.60, 0.12)),
+            ((2.98, 0.04), (4.06, -0.04), (5.10, -0.14)),
+            ((5.54, -0.18), (5.52, -0.46), (5.04, -0.52)),
+            ((3.96, -0.58), (2.78, -0.52), (2.24, -0.56)),
+            ((2.06, -0.84), (1.48, -1.04), (0.58, -0.96)),
+            ((-0.04, -0.92), (-0.22, -0.92), (-0.34, -0.92)),
+        ),
+    ),
+    HandPose.PINCH: (
+        (-0.34, 0.89),
+        (
+            # Opposed thumb & index tips meeting in an O-pinch + softly cascading ulnar fingers
+            ((0.28, 0.93), (0.84, 1.12), (1.34, 1.20)),
+            ((1.88, 1.26), (2.52, 1.22), (3.08, 1.00)),
+            ((3.48, 0.84), (3.76, 0.66), (3.78, 0.48)),
+            ((3.80, 0.34), (3.62, 0.26), (3.44, 0.22)),
+            ((3.72, 0.20), (4.08, 0.10), (4.10, -0.08)),
+            ((4.12, -0.26), (3.86, -0.52), (3.44, -0.68)),
+            ((2.82, -0.88), (1.96, -0.96), (1.08, -0.94)),
+            ((0.28, -0.91), (-0.10, -0.89), (-0.34, -0.89)),
+        ),
+    ),
+    HandPose.GRIP: (
+        (-0.34, 0.88),
+        (
+            # C-shaped opposed grip: arched thumb + half-flexed finger silhouette
+            ((0.28, 0.92), (0.84, 1.10), (1.34, 1.16)),
+            ((1.82, 1.20), (2.26, 1.16), (2.40, 0.98)),
+            ((2.48, 0.88), (2.38, 0.74), (2.18, 0.68)),
+            ((1.96, 0.64), (1.84, 0.64), (1.74, 0.64)),
+            ((2.32, 0.62), (3.14, 0.50), (3.48, 0.28)),
+            ((3.70, 0.12), (3.70, -0.18), (3.44, -0.44)),
+            ((3.10, -0.74), (2.28, -0.94), (1.22, -0.92)),
+            ((0.36, -0.90), (-0.10, -0.88), (-0.34, -0.88)),
+        ),
+    ),
+    HandPose.THUMBS_UP: (
+        (-0.34, 0.90),
+        (
+            # Upright extended thumb + compact curled four-finger fist
+            ((0.32, 0.96), (0.98, 1.30), (1.46, 1.88)),
+            ((1.72, 2.24), (1.84, 2.66), (2.04, 2.70)),
+            ((2.24, 2.72), (2.30, 2.34), (2.22, 1.82)),
+            ((2.16, 1.38), (2.06, 1.02), (1.92, 0.80)),
+            ((2.32, 0.70), (2.68, 0.50), (2.78, 0.14)),
+            ((2.86, -0.18), (2.74, -0.60), (2.38, -0.86)),
+            ((1.86, -1.04), (0.92, -0.98), (0.18, -0.92)),
+            ((-0.06, -0.90), (-0.22, -0.90), (-0.34, -0.90)),
+        ),
+    ),
+    HandPose.RELAXED: (
+        (-0.34, 0.88),
+        (
+            # Exact De Casteljau 9-cubic RELAXED geometry matching OPEN segment-by-segment
+            ((0.28, 0.92), (0.82, 1.10), (1.30, 1.18)),
+            ((1.78, 1.24), (2.28, 1.32), (2.58, 1.18)),
+            ((2.76, 1.10), (2.76, 0.90), (2.54, 0.80)),
+            ((2.26, 0.72), (1.98, 0.68), (1.76, 0.68)),
+            ((2.38, 0.66), (3.88, 0.54), (4.74, 0.30)),
+            ((4.94, 0.24), (5.04, 0.13), (5.00, 0.00)),
+            ((4.96, -0.13), (4.78, -0.28), (4.48, -0.42)),
+            ((3.66, -0.78), (2.52, -0.94), (1.22, -0.92)),
+            ((0.34, -0.90), (-0.10, -0.88), (-0.34, -0.88)),
+        ),
+    ),
+}
+
+_THUMB_VOLUME_ANCHORS: Dict[HandPose, Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]] = {
+    # (thenar_highlight_fs, web_shadow_fs, distal_pad_fs)
+    HandPose.OPEN: ((1.08, 0.63), (1.80, 0.75), (2.52, 1.16)),
+    HandPose.RELAXED: ((1.06, 0.62), (1.78, 0.72), (2.44, 0.98)),
+    HandPose.POINT: ((1.06, 0.64), (1.78, 0.70), (2.06, 0.88)),
+    HandPose.PEACE: ((1.06, 0.64), (1.78, 0.70), (2.06, 0.88)),
+    HandPose.PINCH: ((1.08, 0.64), (1.92, 0.74), (3.32, 0.74)),
+    HandPose.GRIP: ((1.06, 0.62), (1.78, 0.70), (2.16, 0.92)),
+    HandPose.THUMBS_UP: ((1.04, 0.66), (1.74, 0.84), (1.98, 2.38)),
+}
+
+
+def _resolve_open_blend(hand_pose: HandPose, hand_open: Optional[float]) -> Optional[float]:
+    """Returns continuous [0..1] RELAXED->OPEN blend weight when applicable, else None."""
+    if hand_pose not in (HandPose.RELAXED, HandPose.OPEN):
+        return None
+    if hand_open is None:
+        return 1.0 if hand_pose == HandPose.OPEN else 0.0
+    return max(0.0, min(1.0, float(hand_open)))
+
+
+def _lerp_pt2(a: Tuple[float, float], b: Tuple[float, float], t: float) -> Tuple[float, float]:
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
+def _resolve_hand_scales(hand_pose: HandPose) -> Tuple[float, float]:
+    """Returns calibrated `(f_scale, s_scale)` matching slimmer forearm/wrist widths cleanly."""
+    if hand_pose in (
+        HandPose.RELAXED,
+        HandPose.OPEN,
+        HandPose.POINT,
+        HandPose.PINCH,
+        HandPose.GRIP,
+        HandPose.PEACE,
+        HandPose.THUMBS_UP,
+    ):
+        return (0.88, 0.85)
+    return (1.0, 0.90)
+
+
+def _resolve_hand_f_scale(hand_pose: HandPose) -> float:
+    """Returns calibrated forward hand-length multiplier preserving compact curled fists and wrist heels."""
+    return _resolve_hand_scales(hand_pose)[0]
+
+
+def _draw_thumb_shading(
+    canvas: skia.Canvas,
+    hand_path: skia.Path,
+    wrist_px: Tuple[float, float],
+    u1: Tuple[float, float],
+    thumb_n: Tuple[float, float],
+    r: float,
+    hand_pose: HandPose,
+    skin_color: Tuple[int, int, int],
+    eff_a: float,
+    roll_rad: float,
+    hand_open: Optional[float] = None,
+    f_scale: Optional[float] = None,
+    s_scale: Optional[float] = None,
+) -> None:
+    """Sculpts subtle 3D thenar eminence, distal thumb pad highlight, and purlicue web AO inside `hand_path`."""
+    if r < 2.2 or hand_pose not in _THUMB_VOLUME_ANCHORS:
+        return
+    def_f, def_s = _resolve_hand_scales(hand_pose)
+    eff_f_sc = def_f if f_scale is None else float(f_scale)
+    eff_s_sc = def_s if s_scale is None else float(s_scale)
+    abs_c = abs(math.cos(roll_rad)) if roll_rad > 1e-4 else 1.0
+    t_open = _resolve_open_blend(hand_pose, hand_open)
+    if t_open is not None:
+        a0, a1 = _THUMB_VOLUME_ANCHORS[HandPose.RELAXED], _THUMB_VOLUME_ANCHORS[HandPose.OPEN]
+        thenar_fs = _lerp_pt2(a0[0], a1[0], t_open)
+        web_fs = _lerp_pt2(a0[1], a1[1], t_open)
+        pad_fs = _lerp_pt2(a0[2], a1[2], t_open)
+    else:
+        thenar_fs, web_fs, pad_fs = _THUMB_VOLUME_ANCHORS[hand_pose]
+    sh_rgb = _shade_rgb(skin_color, 0.62)
+
+    canvas.save()
+    canvas.clipPath(hand_path, doAntiAlias=True)
+
+    # 1. Soft thenar mound + distal thumb pad studio highlight
+    hi_a = int(round(20 * eff_a * (0.4 + 0.6 * abs_c)))
+    for (f_h, s_h), rad_m in ((thenar_fs, 0.62), (pad_fs, 0.34)):
+        hx, hy = _hand_pt(wrist_px, u1, thumb_n, r, f_h, s_h, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc)
+        hr = max(1.0, r * rad_m)
+        canvas.drawCircle(
+            float(hx), float(hy), float(hr),
+            skia.Paint(
+                Shader=skia.GradientShader.MakeRadial(
+                    center=skia.Point(float(hx), float(hy)),
+                    radius=float(hr),
+                    colors=[_parse_color((255, 250, 244, hi_a)), _parse_color((255, 250, 244, 0))],
+                    positions=[0.0, 1.0],
+                ),
+                AntiAlias=True,
+            ),
+        )
+
+    # 2. Warm purlicue web cavity shadow where thumb meets index base
+    wx_s, wy_s = _hand_pt(wrist_px, u1, thumb_n, r, web_fs[0] - 0.08, web_fs[1] - 0.04, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc)
+    wr = max(1.0, r * 0.34)
+    canvas.drawCircle(
+        float(wx_s), float(wy_s), float(wr),
+        skia.Paint(
+            Shader=skia.GradientShader.MakeRadial(
+                center=skia.Point(float(wx_s), float(wy_s)),
+                radius=float(wr),
+                colors=[_parse_color((*sh_rgb, int(round(28 * eff_a * (0.4 + 0.6 * abs_c))))), _parse_color((*sh_rgb, 0))],
+                positions=[0.0, 1.0],
+            ),
+            AntiAlias=True,
+        ),
+    )
+    canvas.restore()
+
+
+def _draw_fist_thumb(
+    canvas: skia.Canvas,
+    wrist_px: Tuple[float, float],
+    u1: Tuple[float, float],
+    thumb_n: Tuple[float, float],
+    r: float,
+    skin_color: Tuple[int, int, int],
+    stroke_col: Tuple[int, int, int],
+    fade_a: float,
+    roll_rad: float,
+    s_scale: float = 1.0,
+) -> None:
+    """Draws a dimensional fist thumb wrapping smoothly from the thenar pad over curled fingers."""
+    wrap_cubics = (
+        ((1.78, 0.94), (1.88, 0.62), (1.86, 0.14)),
+        ((1.84, -0.06), (1.58, -0.10), (1.44, 0.04)),
+        ((1.34, 0.18), (1.26, 0.48), (1.10, 0.72)),
+    )
+    thumb_fill = skia.Path()
+    thumb_fill.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, 0.96, 1.00, roll_rad=roll_rad, s_scale=s_scale))
+    thumb_fill.cubicTo(
+        *_hand_pt(wrist_px, u1, thumb_n, r, 1.28, 1.03, roll_rad=roll_rad, s_scale=s_scale),
+        *_hand_pt(wrist_px, u1, thumb_n, r, 1.44, 1.02, roll_rad=roll_rad, s_scale=s_scale),
+        *_hand_pt(wrist_px, u1, thumb_n, r, 1.54, 1.01, roll_rad=roll_rad, s_scale=s_scale),
+    )
+    for c1, c2, end in wrap_cubics:
+        thumb_fill.cubicTo(
+            *_hand_pt(wrist_px, u1, thumb_n, r, *c1, roll_rad=roll_rad, s_scale=s_scale),
+            *_hand_pt(wrist_px, u1, thumb_n, r, *c2, roll_rad=roll_rad, s_scale=s_scale),
+            *_hand_pt(wrist_px, u1, thumb_n, r, *end, roll_rad=roll_rad, s_scale=s_scale),
+        )
+    thumb_fill.close()
+
+    # Soft cast shadow beneath the distal thumb edge onto the curled index/middle fingers
+    canvas.save()
+    canvas.translate(float(u1[0] * r * (-0.07)), float(u1[1] * r * (-0.07)))
+    canvas.drawPath(
+        thumb_fill,
+        skia.Paint(
+            Color=_parse_color((42, 18, 6, int(round(34 * fade_a)))),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.5, r * 0.09)),
+            AntiAlias=True,
+        ),
+    )
+    canvas.restore()
+
+    # Seamless skin fill + subtle relief highlight on thumb shaft
+    canvas.drawPath(thumb_fill, skia.Paint(Color=_parse_color(skin_color, fade_a), AntiAlias=True))
+    hx, hy = _hand_pt(wrist_px, u1, thumb_n, r, 1.64, 0.34, roll_rad=roll_rad, s_scale=s_scale)
+    hr = max(1.0, r * 0.38)
+    canvas.save()
+    canvas.clipPath(thumb_fill, doAntiAlias=True)
+    canvas.drawCircle(
+        float(hx), float(hy), float(hr),
+        skia.Paint(
+            Shader=skia.GradientShader.MakeRadial(
+                center=skia.Point(float(hx), float(hy)),
+                radius=float(hr),
+                colors=[_parse_color((255, 250, 244, int(round(20 * fade_a)))), _parse_color((255, 250, 244, 0))],
+                positions=[0.0, 1.0],
+            ),
+            AntiAlias=True,
+        ),
+    )
+    canvas.restore()
+
+    # Crisp open-ended contour around ONLY the wrapping thumb edge (tapered seamlessly at thenar root)
+    p_start = _hand_pt(wrist_px, u1, thumb_n, r, 1.54, 1.01, roll_rad=roll_rad, s_scale=s_scale)
+    p_end = _hand_pt(wrist_px, u1, thumb_n, r, 1.10, 0.72, roll_rad=roll_rad, s_scale=s_scale)
+    thumb_edge = skia.Path()
+    thumb_edge.moveTo(*p_start)
+    for c1, c2, end in wrap_cubics:
+        thumb_edge.cubicTo(
+            *_hand_pt(wrist_px, u1, thumb_n, r, *c1, roll_rad=roll_rad, s_scale=s_scale),
+            *_hand_pt(wrist_px, u1, thumb_n, r, *c2, roll_rad=roll_rad, s_scale=s_scale),
+            *_hand_pt(wrist_px, u1, thumb_n, r, *end, roll_rad=roll_rad, s_scale=s_scale),
+        )
+    p_tip = _hand_pt(wrist_px, u1, thumb_n, r, 1.64, -0.04, roll_rad=roll_rad, s_scale=s_scale)
+    edge_grad = skia.GradientShader.MakeLinear(
+        points=[skia.Point(*p_tip), skia.Point(*p_end)],
+        colors=[_parse_color(stroke_col, fade_a * 0.50), _parse_color(stroke_col, fade_a * 0.14)],
+        positions=[0.35, 1.0],
+    )
+    canvas.drawPath(
+        thumb_edge,
+        skia.Paint(
+            Shader=edge_grad,
+            Style=skia.Paint.kStroke_Style,
+            StrokeWidth=max(0.55, r * 0.078),
+            StrokeCap=skia.Paint.kRound_Cap,
+            AntiAlias=True,
+        ),
+    )
+    if r >= 4.0:
+        ip_p = skia.Path()
+        ip_p.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, 1.76, 0.38, roll_rad=roll_rad, s_scale=s_scale))
+        ip_p.quadTo(
+            *_hand_pt(wrist_px, u1, thumb_n, r, 1.62, 0.34, roll_rad=roll_rad, s_scale=s_scale),
+            *_hand_pt(wrist_px, u1, thumb_n, r, 1.48, 0.38, roll_rad=roll_rad, s_scale=s_scale),
+        )
+        canvas.drawPath(ip_p, skia.Paint(
+            Color=_parse_color(stroke_col, fade_a * 0.24),
+            Style=skia.Paint.kStroke_Style,
+            StrokeWidth=max(0.45, r * 0.052),
+            StrokeCap=skia.Paint.kRound_Cap,
+            AntiAlias=True,
+        ))
+
+
+def _draw_hand_detail_strokes(
+    canvas: skia.Canvas, wrist_px: Tuple[float, float], u1: Tuple[float, float], thumb_n: Tuple[float, float],
+    r: float, hand_pose: HandPose, skin_color: Tuple[int, int, int], stroke_col: Tuple[int, int, int],
+    base_alpha: float, roll_rad: float = 0.0, is_back: bool = False, hand_open: Optional[float] = None,
+    f_scale: Optional[float] = None, s_scale: Optional[float] = None,
+) -> None:
+    """Adds subtle inter-finger separation grooves and fist thumb shading."""
+    palm_vis = abs(math.cos(roll_rad)) if roll_rad > 1e-4 else 1.0
+    if r < 2.5 or hand_pose == HandPose.THINKING or palm_vis < 0.25 or is_back:
+        return
+    def_f, def_s = _resolve_hand_scales(hand_pose)
+    eff_f_sc = def_f if f_scale is None else float(f_scale)
+    eff_s_sc = def_s if s_scale is None else float(s_scale)
+    fade_a = base_alpha * palm_vis
+    detail_paint = skia.Paint(
+        Color=_parse_color(stroke_col, fade_a * 0.48),
+        Style=skia.Paint.kStroke_Style,
+        StrokeWidth=max(0.55, r * 0.082),
+        StrokeCap=skia.Paint.kRound_Cap,
+        AntiAlias=True,
+    )
+    if hand_pose in (HandPose.OPEN, HandPose.RELAXED):
+        t_open = _resolve_open_blend(hand_pose, hand_open) or 0.0
+
+        # Clean inter-finger separation grooves interpolated smoothly across RELAXED -> OPEN
+        g_relax = (((2.92, 0.14), (3.92, 0.14), (4.62, 0.08)), ((2.82, -0.22), (3.76, -0.24), (4.42, -0.30)))
+        g_open = (((2.98, 0.17), (4.06, 0.18), (4.76, 0.14)), ((2.88, -0.19), (3.92, -0.21), (4.58, -0.26)))
+        for ga, gb in zip(g_relax, g_open):
+            pa, pb, pc = _lerp_pt2(ga[0], gb[0], t_open), _lerp_pt2(ga[1], gb[1], t_open), _lerp_pt2(ga[2], gb[2], t_open)
+            gp = skia.Path()
+            gp.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, *pa, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            gp.quadTo(*_hand_pt(wrist_px, u1, thumb_n, r, *pb, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc), *_hand_pt(wrist_px, u1, thumb_n, r, *pc, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            canvas.drawPath(gp, detail_paint)
+        if t_open > 0.03:
+            g3_paint = skia.Paint(
+                Color=_parse_color(stroke_col, fade_a * 0.48 * t_open),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(0.55, r * 0.082),
+                StrokeCap=skia.Paint.kRound_Cap,
+                AntiAlias=True,
+            )
+            g3 = skia.Path()
+            g3.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, 2.74, -0.49, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            g3.quadTo(*_hand_pt(wrist_px, u1, thumb_n, r, 3.54, -0.53, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc), *_hand_pt(wrist_px, u1, thumb_n, r, 4.12, -0.57, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            canvas.drawPath(g3, g3_paint)
+    elif hand_pose == HandPose.POINT:
+        for p_a, p_b in (((2.05, -0.34), (1.35, -0.32)), ((1.92, -0.62), (1.28, -0.60))):
+            gp = skia.Path()
+            gp.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_a, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            gp.lineTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_b, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            canvas.drawPath(gp, detail_paint)
+    elif hand_pose == HandPose.PEACE:
+        for p_a, p_b in (((2.02, -0.58), (1.32, -0.56)), ((1.92, -0.78), (1.30, -0.76))):
+            gp = skia.Path()
+            gp.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_a, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            gp.lineTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_b, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            canvas.drawPath(gp, detail_paint)
+    elif hand_pose == HandPose.PINCH:
+        pinch_arc = skia.Path()
+        pinch_arc.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, 3.44, 0.22, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+        pinch_arc.quadTo(
+            *_hand_pt(wrist_px, u1, thumb_n, r, 2.86, 0.28, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc),
+            *_hand_pt(wrist_px, u1, thumb_n, r, 2.48, 0.46, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc),
+        )
+        canvas.drawPath(pinch_arc, detail_paint)
+        for p_a, p_b in (((3.28, -0.18), (2.46, -0.18)), ((3.02, -0.50), (2.28, -0.50))):
+            gp = skia.Path()
+            gp.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_a, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            gp.lineTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_b, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            canvas.drawPath(gp, detail_paint)
+    elif hand_pose == HandPose.GRIP:
+        for p_a, p_b in (((3.12, 0.14), (2.20, 0.12)), ((3.04, -0.26), (2.14, -0.26)), ((2.74, -0.58), (1.98, -0.58))):
+            gp = skia.Path()
+            gp.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_a, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            gp.lineTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_b, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            canvas.drawPath(gp, detail_paint)
+    elif hand_pose == HandPose.THUMBS_UP:
+        for p_a, p_b in (((2.46, 0.24), (1.76, 0.22)), ((2.44, -0.18), (1.76, -0.18)), ((2.22, -0.54), (1.64, -0.54))):
+            gp = skia.Path()
+            gp.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_a, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            gp.lineTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_b, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+            canvas.drawPath(gp, detail_paint)
+    elif hand_pose == HandPose.FIST:
+        for p_a, p_b in (((2.38, 0.15), (1.72, 0.12)), ((2.32, -0.30), (1.68, -0.30))):
+            gp = skia.Path()
+            gp.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_a, roll_rad=roll_rad, s_scale=eff_s_sc))
+            gp.lineTo(*_hand_pt(wrist_px, u1, thumb_n, r, *p_b, roll_rad=roll_rad, s_scale=eff_s_sc))
+            canvas.drawPath(gp, detail_paint)
+        _draw_fist_thumb(canvas, wrist_px, u1, thumb_n, r, skin_color, stroke_col, fade_a, roll_rad, s_scale=eff_s_sc)
+
+
+def _build_hand_path(
+    wrist_px: Tuple[float, float], u1: Tuple[float, float], thumb_n: Tuple[float, float],
+    r: float, hand_pose: HandPose, roll_rad: float = 0.0, hand_open: Optional[float] = None,
+    f_scale: Optional[float] = None, s_scale: Optional[float] = None,
+) -> Tuple[skia.Path, Optional[skia.Path]]:
+    """Constructs a slender vector hand contour centered at `wrist_px` for `hand_pose`."""
+    def_f, def_s = _resolve_hand_scales(hand_pose)
+    eff_f_sc = def_f if f_scale is None else float(f_scale)
+    eff_s_sc = def_s if s_scale is None else float(s_scale)
+    path = skia.Path()
+    if hand_pose == HandPose.THINKING:
+        start = (-0.30, 0.90)
+        cubics = (
+            # Balanced, natural closed fist: smooth wrist blend -> contoured palm -> clean rounded knuckle crown
+            ((0.28, 0.96), (0.86, 1.24), (1.38, 1.26)),
+            ((1.88, 1.26), (2.26, 1.04), (2.46, 0.62)),
+            ((2.58, 0.24), (2.56, -0.26), (2.36, -0.68)),
+            ((2.10, -1.08), (1.68, -1.26), (1.16, -1.24)),
+            ((0.64, -1.20), (0.12, -1.02), (-0.30, -0.90)),
+        )
+    elif hand_pose == HandPose.FIST:
+        f_tip = 2.50
+        start = (-0.35, 0.90)
+        cubics = (
+            ((0.32, 0.94), (0.98, 1.03), (1.56, 1.02)),
+            ((1.98, 1.00), (2.34, 0.84), (2.62, 0.46)),
+            ((f_tip, 0.10), (f_tip, -0.42), (2.14, -0.84)),
+            ((1.44, -1.06), (0.40, -1.00), (-0.35, -0.90)),
+        )
+    else:
+        t_open = _resolve_open_blend(hand_pose, hand_open)
+        if t_open is not None:
+            s0, c0 = _HAND_CUBICS[HandPose.RELAXED]
+            s1, c1 = _HAND_CUBICS[HandPose.OPEN]
+            start = _lerp_pt2(s0, s1, t_open)
+            cubics = tuple(
+                (_lerp_pt2(a[0], b[0], t_open), _lerp_pt2(a[1], b[1], t_open), _lerp_pt2(a[2], b[2], t_open))
+                for a, b in zip(c0, c1)
+            )
+        else:
+            start, cubics = _HAND_CUBICS.get(hand_pose, _HAND_CUBICS[HandPose.RELAXED])
+
+    path.moveTo(*_hand_pt(wrist_px, u1, thumb_n, r, *start, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc))
+    for c1, c2, end in cubics:
+        path.cubicTo(
+            *_hand_pt(wrist_px, u1, thumb_n, r, *c1, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc),
+            *_hand_pt(wrist_px, u1, thumb_n, r, *c2, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc),
+            *_hand_pt(wrist_px, u1, thumb_n, r, *end, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc),
+        )
+    path.close()
+    return path, None
+
+
+def _draw_sculpted_hand(
+    canvas: skia.Canvas, wrist_px: Tuple[float, float], u1: Tuple[float, float], thumb_n: Tuple[float, float],
+    hand_radius: float, skin_color: Tuple[int, int, int], hand_pose: HandPose, eff_a: float,
+    is_back: bool = False, cast_shadow: bool = False, line_color: Optional[Tuple[int, int, int]] = None,
+    roll_rad: float = 0.0, hand_open: Optional[float] = None, feather_wrist: bool = False,
+) -> None:
+    """Draws the sculpted vector hand in unified skin tone with 2.5D thumb volume and contour."""
+    if eff_a <= 0.0 or hand_radius <= 0.5:
+        return
+    eff_f_sc, eff_s_sc = _resolve_hand_scales(hand_pose)
+    path, _ = _build_hand_path(
+        wrist_px, u1, thumb_n, hand_radius, hand_pose,
+        roll_rad=roll_rad, hand_open=hand_open, f_scale=eff_f_sc, s_scale=eff_s_sc,
+    )
+    edge_sw = 2.0 * hand_radius * eff_s_sc * 0.48 * abs(math.sin(roll_rad)) if roll_rad > 1e-4 else 0.0
+    if cast_shadow and not is_back and hand_pose != HandPose.THINKING:
+        canvas.save()
+        canvas.translate(float(hand_radius * 0.06), float(hand_radius * 0.22))
+        sh_paint = skia.Paint(
+            Color=_parse_color((42, 20, 8, int(round(30 * eff_a)))),
+            Style=skia.Paint.kStrokeAndFill_Style if edge_sw > 0.1 else skia.Paint.kFill_Style,
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.8, hand_radius * 0.26)),
+            AntiAlias=True,
+        )
+        if edge_sw > 0.1:
+            sh_paint.setStrokeWidth(float(edge_sw))
+            sh_paint.setStrokeJoin(skia.Paint.kRound_Join)
+            sh_paint.setStrokeCap(skia.Paint.kRound_Cap)
+        canvas.drawPath(path, sh_paint)
+        canvas.restore()
+
+    fill_style = skia.Paint.kStrokeAndFill_Style if edge_sw > 0.1 else skia.Paint.kFill_Style
+    if feather_wrist:
+        wf0 = _hand_pt(wrist_px, u1, thumb_n, hand_radius, -0.34, 0.0, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc)
+        wf1 = _hand_pt(wrist_px, u1, thumb_n, hand_radius, 0.06, 0.0, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc)
+        fill_paint = skia.Paint(
+            Shader=skia.GradientShader.MakeLinear(
+                points=[skia.Point(float(wf0[0]), float(wf0[1])), skia.Point(float(wf1[0]), float(wf1[1]))],
+                colors=[_parse_color(skin_color, 0.0), _parse_color(skin_color, eff_a)],
+                positions=[0.0, 1.0],
+            ),
+            Style=fill_style,
+            AntiAlias=True,
+        )
+    else:
+        fill_paint = skia.Paint(Color=_parse_color(skin_color, eff_a), Style=fill_style, AntiAlias=True)
+    if edge_sw > 0.1:
+        fill_paint.setStrokeWidth(float(edge_sw))
+        fill_paint.setStrokeJoin(skia.Paint.kRound_Join)
+        fill_paint.setStrokeCap(skia.Paint.kRound_Cap)
+    canvas.drawPath(path, fill_paint)
+    tx, ty = thumb_n
+    u1x, u1y = u1
+    wx, wy = wrist_px
+    palm_shade = skia.GradientShader.MakeLinear(
+        points=[
+            skia.Point(wx + tx * hand_radius * 1.1 * eff_s_sc, wy + ty * hand_radius * 1.1 * eff_s_sc),
+            skia.Point(wx - tx * hand_radius * 1.1 * eff_s_sc + u1x * hand_radius * 0.4, wy - ty * hand_radius * 1.1 * eff_s_sc + u1y * hand_radius * 0.4),
+        ],
+        colors=[_parse_color((255, 248, 240, int(round(10 * eff_a)))), _parse_color((0, 0, 0, 0)), _parse_color((60, 25, 10, int(round(9 * eff_a))))],
+        positions=[0.0, 0.55, 1.0],
+    )
+    canvas.drawPath(path, skia.Paint(Shader=palm_shade, AntiAlias=True))
+    if hand_pose == HandPose.THINKING:
+        # Subtle rounded knuckle-dome highlight so the clean fist reads with natural 3D volume
+        kx, ky = _hand_pt(wrist_px, u1, thumb_n, hand_radius, 1.68, 0.12, roll_rad=roll_rad, s_scale=eff_s_sc)
+        kr = max(1.2, hand_radius * 1.15)
+        canvas.save()
+        canvas.clipPath(path, doAntiAlias=True)
+        canvas.drawCircle(
+            float(kx), float(ky), float(kr),
+            skia.Paint(
+                Shader=skia.GradientShader.MakeRadial(
+                    center=skia.Point(float(kx), float(ky)),
+                    radius=float(kr),
+                    colors=[_parse_color((255, 250, 244, int(round(16 * eff_a)))), _parse_color((255, 250, 244, 0))],
+                    positions=[0.0, 1.0],
+                ),
+                AntiAlias=True,
+            ),
+        )
+        canvas.restore()
+    _draw_thumb_shading(
+        canvas, path, wrist_px, u1, thumb_n, hand_radius, hand_pose, skin_color, eff_a,
+        roll_rad, hand_open=hand_open, f_scale=eff_f_sc, s_scale=eff_s_sc,
+    )
+
+    stroke_col = line_color[:3] if line_color is not None else _shade_rgb(skin_color, 0.78)
+    detail_alpha = eff_a * (0.58 if (cast_shadow and hand_pose != HandPose.THINKING) else 0.50)
+
+    # Lineless studio volume sculpting inside `path` (matches bare 2.5D/3D arms cleanly with zero outer ink border)
+    canvas.save()
+    canvas.clipPath(path, doAntiAlias=True)
+    g_w0 = _hand_pt(wrist_px, u1, thumb_n, hand_radius, 0.05, 0.0, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc)
+    g_w1 = _hand_pt(wrist_px, u1, thumb_n, hand_radius, 1.35, 0.0, roll_rad=roll_rad, f_scale=eff_f_sc, s_scale=eff_s_sc)
+    rim_fade = skia.GradientShader.MakeLinear(
+        points=[skia.Point(float(g_w0[0]), float(g_w0[1])), skia.Point(float(g_w1[0]), float(g_w1[1]))],
+        colors=[_parse_color(stroke_col, 0.0), _parse_color(stroke_col, eff_a * 0.24)],
+        positions=[0.0, 1.0],
+    )
+    canvas.drawPath(
+        path,
+        skia.Paint(
+            Shader=rim_fade,
+            Style=skia.Paint.kStroke_Style,
+            StrokeWidth=max(1.0, hand_radius * 0.22),
+            StrokeJoin=skia.Paint.kRound_Join,
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.55, hand_radius * 0.09)),
+            AntiAlias=True,
+        ),
+    )
+    canvas.restore()
+
+    if hand_pose == HandPose.THINKING:
+        # Soft feather-blurred distal crown separation when fist rests directly against matching chin skin
+        g_t0 = _hand_pt(wrist_px, u1, thumb_n, hand_radius, 0.90, 0.0, roll_rad=roll_rad, s_scale=eff_s_sc)
+        g_t1 = _hand_pt(wrist_px, u1, thumb_n, hand_radius, 2.25, 0.0, roll_rad=roll_rad, s_scale=eff_s_sc)
+        think_rim = skia.GradientShader.MakeLinear(
+            points=[skia.Point(float(g_t0[0]), float(g_t0[1])), skia.Point(float(g_t1[0]), float(g_t1[1]))],
+            colors=[_parse_color(stroke_col, 0.0), _parse_color(stroke_col, eff_a * 0.22)],
+            positions=[0.0, 1.0],
+        )
+        canvas.drawPath(
+            path,
+            skia.Paint(
+                Shader=think_rim,
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(0.70, hand_radius * 0.095),
+                StrokeJoin=skia.Paint.kRound_Join,
+                StrokeCap=skia.Paint.kRound_Cap,
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.35, hand_radius * 0.05)),
+                AntiAlias=True,
+            ),
+        )
+    _draw_hand_detail_strokes(
+        canvas, wrist_px, u1, thumb_n, hand_radius, hand_pose, skin_color, stroke_col,
+        detail_alpha, roll_rad=roll_rad, is_back=is_back, hand_open=hand_open, f_scale=eff_f_sc, s_scale=eff_s_sc,
+    )
+
+
+__all__ = [
+    "_build_hand_path",
+    "_clamp_u8",
+    "_draw_sculpted_hand",
+    "_resolve_hand_scales",
+    "_resolve_thumb_roll",
+    "_resolve_thumb_sign",
+    "_shade_rgb",
+]

@@ -1,0 +1,21 @@
+{
+  "voice_name": "Fenrir",
+  "language_code": "en-US",
+  "style_prompts": {
+    "short": "Studio-mic vertical Short host: crisp, confident, energetic yet grounded, punchy hook, tight natural transitions, and clear articulation.",
+    "explainer": "Studio-mic documentary narrator: warm, authoritative, unhurried educational cadence, deliberate pauses after key concepts, subtle rising curiosity on questions, and crisp phrasing."
+  },
+  "mood_prompts": {
+    "hook": "High-intrigue opening hook: lean in slightly, crisp articulation, confident curiosity that pulls the viewer immediately.",
+    "story": "Warm conversational storytelling: relaxed narrative flow, grounded presence, natural phrasing.",
+    "concept": "Clear unhurried teacher: steady, measured pace around 135 WPM, crisp enunciation on technical terms, brief breathing space after each new idea.",
+    "emphasis": "Deliberate rule or contrast reveal: slow down slightly by 10-15%, weight the key terms clearly, and let the conclusion land.",
+    "payoff": "Insightful Aha payoff: warm rising energy connecting the idea to the bigger picture, memorable closing cadence.",
+    "outro": "Resonant closing thesis: slow down noticeably to ~120-132 WPM, warm deep authority, deliberate gravitas and clean finality on the final clause."
+  },
+  "pronunciation_glossary": {},
+  "target_wpm": {
+    "short": [155, 190],
+    "explainer": [128, 152]
+  }
+}

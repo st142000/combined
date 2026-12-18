@@ -1,0 +1,34 @@
+----------------------Animation 1-----------------------------
+
+Narration: Probability calculates uncertainty, but to design physical systems, we use Applied Mathematics. It integrates every tool covered so far, to model and solve direct physical problems.
+
+Visuals: The scene opens in a dimly lit classroom. A software engineer stands beside a large blackboard. The heading "Probability" is written in chalk along with Bayes' theorem. A dialogue box appears at the bottom explaining the transition to Applied Mathematics.
+
+
+----------------------Animation 2-----------------------------
+
+Narration: Here, we use equations to describe the fundamental principles of the physical world—allowing us to calculate everything from the trajectory of a ball to the precise orbits of planets.
+
+Visuals: The camera executes a smooth scale-zoom into the blackboard. The title "Applied Mathematics" appears on the board, followed by the classic kinematic equation for distance. A live physics simulation then plays out directly on the board: a yellow ball launches in a perfect parabolic trajectory. Glowing red and green vector arrows representing horizontal and vertical velocity continuously update and track the ball's movement through the air.
+
+
+----------------------Animation 3-----------------------------
+
+Narration: By combining calculus and trigonometry, we model how energy moves through space. Information Theory provides the framework to quantify and transmit data, translating analog waves into binary code for optimal compression.
+
+Visuals: The classroom fades away, transitioning back to an infinite mathematical grid. The heading "Applied Mathematics" remains anchored at the top. Two nodes appear: "Source" on the left and "Destination" on the right. Glowing cyan data packets flow smoothly along an undulating, sinusoidal wave path from the source to the destination, visually demonstrating the transmission of continuous data through space.
+
+
+================== HINDI Narration ===========================
+
+----------------------Animation 1-----------------------------
+
+Probability uncertainty को calculate करती है, लेकिन physical systems को design करने के लिए, हम Applied Mathematics का use करते हैं। ये अब तक cover किए गए हर tool को integrate करती है, ताकि direct physical problems को solve किया जा सके।
+
+----------------------Animation 2-----------------------------
+
+यहाँ, हम physical world के fundamental principles को describe करने के लिए equations का use करते हैं—जिससे हम एक ball की trajectory से लेकर planets के precise orbits तक सब कुछ calculate कर सकते हैं।
+
+----------------------Animation 3-----------------------------
+
+Calculus और trigonometry को combine करके, हम space में energy के movement को model करते हैं। Information Theory data को quantify और transmit करने का framework है। इसी के ज़रिए, optimal compression के लिए analog waves को binary code में convert किया जाता है।

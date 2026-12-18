@@ -1,0 +1,288 @@
+
+================================================================================
+# FILE: _opts.py
+================================================================================
+"""
+Shared option validation, color clamping, and bounded caching helpers for `engine.characters`.
+"""
+
+import inspect
+from typing import Any, Callable, Dict, Tuple
+
+
+_MAX_CHAR_CACHE_ENTRIES: int = 256
+
+
+def clamp_u8(val: float) -> int:
+    """Clamps a numeric channel value to an 8-bit integer `[0, 255]`."""
+    return max(0, min(255, int(round(val))))
+
+
+def rgb_luminance(col: Tuple[int, ...]) -> float:
+    """Computes Rec.601 perceived luminance in `[0.0, 255.0]` for an RGB/RGBA tuple."""
+    return 0.299 * col[0] + 0.587 * col[1] + 0.114 * col[2]
+
+
+def shade_rgb(col: Tuple[int, ...], factor: float, lift: float = 0.0) -> Tuple[int, int, int]:
+    """Scales and lifts an RGB tuple linearly within `[0, 255]`."""
+    return (
+        clamp_u8(col[0] * factor + lift),
+        clamp_u8(col[1] * factor + lift),
+        clamp_u8(col[2] * factor + lift),
+    )
+
+
+def shade_rgba(col: Tuple[int, ...], factor: float, lift: float = 0.0, alpha: int = 255) -> Tuple[int, int, int, int]:
+    """Scales and lifts an RGB tuple linearly within `[0, 255]` and appends an alpha channel."""
+    return (*shade_rgb(col, factor, lift), clamp_u8(alpha))
+
+
+def hoodie_rib_palette(col: Tuple[int, ...]) -> Dict[str, Any]:
+    """Returns harmonious luminance-adaptive rib-knit stops, seam, rib stroke, and edge shadow alpha."""
+    rgb = (int(col[0]), int(col[1]), int(col[2]))
+    lum = rgb_luminance(rgb)
+    if lum < 45.0:
+        return {
+            "stops": (shade_rgb(rgb, 1.0, 10), shade_rgb(rgb, 1.0, 22), shade_rgb(rgb, 1.0, 6)),
+            "rib": shade_rgb(rgb, 1.0, -8),
+            "seam": shade_rgb(rgb, 1.0, -14),
+            "hi": shade_rgb(rgb, 1.0, 28),
+            "edge_a": 42,
+        }
+    if lum > 180.0:
+        return {
+            "stops": (shade_rgb(rgb, 0.92), shade_rgb(rgb, 0.975), shade_rgb(rgb, 0.90)),
+            "rib": shade_rgb(rgb, 0.85),
+            "seam": shade_rgb(rgb, 0.74),
+            "hi": (255, 255, 255),
+            "edge_a": 26,
+        }
+    return {
+        "stops": (shade_rgb(rgb, 0.86), shade_rgb(rgb, 0.96), shade_rgb(rgb, 0.81)),
+        "rib": shade_rgb(rgb, 0.72),
+        "seam": shade_rgb(rgb, 0.60),
+        "hi": shade_rgb(rgb, 1.14, 10),
+        "edge_a": 44,
+    }
+
+
+def extract_opts(opts: Dict[str, Any], defaults: Dict[str, Any], fn_name: str) -> Dict[str, Any]:
+    """Extracts known optional keyword arguments with defaults and rejects unknown keys."""
+    unknown = set(opts) - set(defaults)
+    if unknown:
+        raise TypeError(f"{fn_name}() got unexpected keyword argument(s): {', '.join(sorted(unknown))}")
+    return {key: opts.get(key, default) for key, default in defaults.items()}
+
+
+def expose_opts_signature(fn: Callable[..., Any], defaults: Dict[str, Any]) -> None:
+    """Updates `fn.__signature__` to expose `defaults` as keyword-only parameters."""
+    sig = inspect.signature(fn)
+    params = [p for p in sig.parameters.values() if p.kind != inspect.Parameter.VAR_KEYWORD]
+    existing = {p.name for p in params}
+    for key, val in defaults.items():
+        if key not in existing:
+            params.append(inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY, default=val))
+    fn.__signature__ = sig.replace(parameters=params)
+
+
+def store_bounded(cache: Dict[Any, Any], key: Any, value: Any, max_entries: int = _MAX_CHAR_CACHE_ENTRIES) -> Any:
+    """Stores `value` in `cache` with FIFO eviction at `max_entries`."""
+    if len(cache) >= max_entries and key not in cache:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+    return value
+
+
+def tank_trim_palette(cid: str, body: Any, fill_rgb: Tuple[int, ...]) -> Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]]:
+    """Returns `(trim_fill, trim_edge)` RGBA colors for sleeveless tank-top collar and armhole binding."""
+    if cid == "athlete" or str(body).endswith("STOCKY"):
+        return (255, 255, 255, 255), (205, 210, 220, 215)
+    if cid == "punk":
+        return (255, 92, 168, 255), (175, 38, 105, 225)
+    return shade_rgba(fill_rgb, 1.14), shade_rgba(fill_rgb, 0.72, alpha=205)
+
+
+__all__ = [
+    "clamp_u8",
+    "expose_opts_signature",
+    "extract_opts",
+    "hoodie_rib_palette",
+    "rgb_luminance",
+    "shade_rgb",
+    "shade_rgba",
+    "store_bounded",
+    "tank_trim_palette",
+]
+
+================================================================================
+# FILE: _prim_base.py
+================================================================================
+"""
+Foundational articulated pivot and geometric primitive MObjects for characters.
+"""
+
+import math
+from typing import Any, Optional, Tuple
+import skia
+
+from engine.nodes import Node
+from engine.core.surface import Surface, _parse_color
+from ._prim_face import _draw_realistic_eye_canvas
+
+
+WHITE: Tuple[int, int, int] = (255, 255, 255)
+FEATURE_COLOR: Tuple[int, int, int] = (30, 30, 30)
+MOUTH_COLOR: Tuple[int, int, int] = (200, 50, 50)
+
+
+class PivotObject(Node):
+    """Base class for objects that rotate around a specific pivot point."""
+
+    def __init__(self, pivot: Tuple[float, float] = (0, 0), **kwargs):
+        """Initialize instance state."""
+        super().__init__(**kwargs)
+        self.pivot = pivot
+        self._visual_rotation = 0.0
+
+    @property
+    def rotation(self) -> float:
+        """Returns the visual rotation angle in degrees."""
+        return self._visual_rotation
+
+    @rotation.setter
+    def rotation(self, val: float) -> None:
+        """Sets the visual rotation angle in degrees."""
+        self._visual_rotation = val
+
+
+class PuppetSegment(PivotObject):
+    """A body segment (limb) drawn as a rounded line segment with native Skia caps."""
+
+    def __init__(self, length: float, thickness: float = 16, cap_radius: float = 8, pivot_offset: Tuple[float, float] = (0, 0), **kwargs):
+        """Initialize instance state."""
+        super().__init__(**kwargs)
+        self.length = length
+        self.thickness = thickness
+        self.cap_radius = cap_radius
+        self.pivot_offset = pivot_offset
+
+    def draw(self, surface: Surface, camera=None) -> None:
+        """Renders the rounded limb segment onto `surface`."""
+        if not self.visible or self.opacity <= 0:
+            return
+        cx, cy, sc = self.resolve_screen_transform(surface, camera)
+        rot_rad = math.radians(self.rotation)
+        end_x, end_y = cx + self.length * sc * math.cos(rot_rad), cy + self.length * sc * math.sin(rot_rad)
+        canvas = surface.canvas if hasattr(surface, "canvas") else surface
+        paint = skia.Paint(
+            Color=_parse_color(self.color, self.opacity / 255.0),
+            Style=skia.Paint.kStroke_Style,
+            StrokeWidth=max(1.0, float(round(self.thickness * sc))),
+            StrokeCap=skia.Paint.kRound_Cap,
+            AntiAlias=True,
+        )
+        canvas.drawLine(float(cx), float(cy), float(end_x), float(end_y), paint)
+
+
+class PuppetCircle(Node):
+    """A simple circle primitive rendered directly to the Skia canvas."""
+
+    def __init__(self, radius: float, filled: bool = True, stroke_width: int = 0, config: Optional[Any] = None, **kwargs):
+        """Initialize instance state."""
+        self.config = config
+        super().__init__(**kwargs)
+        self.radius = radius
+        self.filled = filled
+        self.stroke_width = stroke_width
+
+    def draw(self, surface: Surface, camera=None) -> None:
+        """Renders the circle primitive onto `surface`."""
+        if not self.visible or self.opacity <= 0:
+            return
+        cx, cy, sc = self.resolve_screen_transform(surface, camera)
+        r = max(1.0, float(self.radius * sc))
+        stroke_w = float(self.stroke_width * sc) if not self.filled and self.stroke_width > 0 else 0.0
+        canvas = surface.canvas if hasattr(surface, "canvas") else surface
+        paint = skia.Paint(
+            Color=_parse_color(self.color, self.opacity / 255.0),
+            Style=skia.Paint.kStroke_Style if stroke_w > 0 else skia.Paint.kFill_Style,
+            StrokeWidth=max(1.0, stroke_w) if stroke_w > 0 else 0.0,
+            AntiAlias=True,
+        )
+        canvas.drawCircle(float(cx), float(cy), r, paint)
+
+
+class PuppetEllipse(Node):
+    """An antialiased ellipse primitive supporting attached eye-pupil rendering."""
+
+    def __init__(self, rx: float, ry: float, filled: bool = True, stroke_width: int = 0, is_left: bool = True, config: Optional[Any] = None, **kwargs):
+        """Initialize instance state."""
+        self.config = config
+        super().__init__(**kwargs)
+        self.rx = rx
+        self.ry = ry
+        self.filled = filled
+        self.stroke_width = stroke_width
+        self.is_left = is_left
+        self.pupil: Optional[Any] = None
+        self.expression = "NEUTRAL"
+
+    @property
+    def radius(self) -> float:
+        """Returns the semi-major axis radius."""
+        return max(self.rx, self.ry)
+
+    @radius.setter
+    def radius(self, val: float) -> None:
+        """Sets both semi-axes uniformly to `val`."""
+        self.rx = val
+        self.ry = val
+
+    def draw(self, surface: Surface, camera=None) -> None:
+        """Renders the ellipse or realistic eye assembly if `self.pupil` is attached."""
+        if not self.visible or self.opacity <= 0:
+            return
+        cx, cy, sc = self.resolve_screen_transform(surface, camera)
+        prx, pry = max(1.0, self.rx * sc), max(1.0, self.ry * sc)
+        if prx <= 0.5 or pry <= 0.5:
+            return
+
+        pupil_obj = getattr(self, "pupil", None)
+        if pupil_obj and getattr(pupil_obj, "opacity", 255) > 0:
+            px, py, pupil_sc = pupil_obj.resolve_screen_transform(surface, camera)
+            cfg = getattr(self, "config", None)
+            val = self.expression or (getattr(cfg, "expression", None) if cfg else None)
+            expr = val.name if hasattr(val, "name") else (str(val).upper() if val else "NEUTRAL")
+            ic = getattr(cfg, "eye_color", None) if cfg else None
+            _draw_realistic_eye_canvas(
+                getattr(surface, "canvas", surface), cx, cy, prx, pry,
+                is_left=self.is_left, pupil_offset=(px - cx, py - cy), pupil_radius=max(0.4, pupil_obj.radius * pupil_sc),
+                iris_color=(60, 42, 30) if ic is None else ic, expr=expr, opacity=int(self.opacity),
+            )
+            return
+
+        w, h = int(round(prx)) * 2, int(round(pry)) * 2
+        stroke_w = int(self.stroke_width * sc) if not self.filled and self.stroke_width > 0 else 0
+        canvas = surface.canvas if hasattr(surface, "canvas") else surface
+        canvas.save()
+        canvas.translate(float(cx), float(cy))
+        if abs(self.rotation) > 0.01:
+            canvas.rotate(self.rotation)
+        canvas.drawOval(skia.Rect.MakeXYWH(-w * 0.5, -h * 0.5, float(w), float(h)), skia.Paint(
+            Color=_parse_color(self.color, self.opacity / 255.0),
+            Style=skia.Paint.kStroke_Style if stroke_w > 0 else skia.Paint.kFill_Style,
+            StrokeWidth=float(stroke_w) if stroke_w > 0 else 0.0,
+            AntiAlias=True,
+        ))
+        canvas.restore()
+
+
+__all__ = [
+    "FEATURE_COLOR",
+    "MOUTH_COLOR",
+    "PivotObject",
+    "PuppetCircle",
+    "PuppetEllipse",
+    "PuppetSegment",
+    "WHITE",
+]

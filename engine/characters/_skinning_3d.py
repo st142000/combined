@@ -1,0 +1,2186 @@
+"""
+Dual-Quaternion Skinning (DQS) & XPBD Soft-Tissue Compression/Stretch Solver.
+
+Evaluates 3D hierarchical skeleton forward kinematics from rig poses (with
+anatomical scapulohumeral shoulder elevation, elbow volume conservation, and
+pose-driven 3D digits), then runs Numba-compiled Dual-Quaternion Skinning +
+Extended Position-Based Dynamics (XPBD) for smooth connected muscle/cloth deformation.
+"""
+
+import math
+from typing import Any, Dict, Optional, Sequence, Tuple
+import numpy as np
+
+from engine.utils.jit import jit_fast
+
+from ._manifold_3d import BONE_INDEX, NUM_BONES, SkeletonRestPose, WatertightHumanoidData, compute_head_center_y
+from .types import HandPose
+
+
+def _quat_mul(q1: np.ndarray, q2: np.ndarray) -> np.ndarray:
+    """Multiplies two `(w, x, y, z)` quaternions."""
+    w1, x1, y1, z1 = q1
+    w2, x2, y2, z2 = q2
+    return np.array([
+        w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+        w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+        w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+        w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+    ], dtype=np.float32)
+
+
+def _quat_from_axis_angle(axis: np.ndarray, rad: float) -> np.ndarray:
+    """Constructs unit quaternion `(w, x, y, z)` rotating `rad` around `axis`."""
+    half = 0.5 * float(rad)
+    n = float(np.linalg.norm(axis))
+    if n < 1e-7 or abs(half) < 1e-7:
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    s = math.sin(half) / n
+    return np.array([math.cos(half), axis[0] * s, axis[1] * s, axis[2] * s], dtype=np.float32)
+
+
+def _quat_from_two_vecs(v_from: np.ndarray, v_to: np.ndarray) -> np.ndarray:
+    """Minimum-arc rotation quaternion aligning unit vector `v_from` to `v_to`."""
+    a = v_from / max(1e-7, float(np.linalg.norm(v_from)))
+    b = v_to / max(1e-7, float(np.linalg.norm(v_to)))
+    dot = float(np.clip(np.dot(a, b), -1.0, 1.0))
+    if dot > 0.99999:
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    if dot < -0.99999:
+        ortho = np.cross(a, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+        if float(np.linalg.norm(ortho)) < 1e-4:
+            ortho = np.cross(a, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+        return _quat_from_axis_angle(ortho, math.pi)
+    c = np.cross(a, b)
+    q = np.array([1.0 + dot, c[0], c[1], c[2]], dtype=np.float32)
+    return q / max(1e-7, float(np.linalg.norm(q)))
+
+
+def _quat_rotate_vec(q: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Rotates 3D vector `v` by unit quaternion `q=(w, x, y, z)`."""
+    u = q[1:4]
+    s = q[0]
+    return (2.0 * float(np.dot(u, v)) * u + (s * s - float(np.dot(u, u))) * v + 2.0 * s * np.cross(u, v)).astype(np.float32)
+
+
+def _rigid_delta_to_dq(rest_p: np.ndarray, posed_p: np.ndarray, q_delta: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Converts rigid transform `x' = R_delta(x - rest_p) + posed_p` into unit dual quaternion `(qr, qd)`."""
+    qr = q_delta / max(1e-7, float(np.linalg.norm(q_delta)))
+    t = posed_p - _quat_rotate_vec(qr, rest_p)
+    tq = np.array([0.0, t[0], t[1], t[2]], dtype=np.float32)
+    qd = 0.5 * _quat_mul(tq, qr)
+    return qr, qd
+
+
+def _quintic_smoothstep(t: float) -> float:
+    """C2-continuous quintic smoothstep `6t^5 - 15t^4 + 10t^3` clamped to `[0, 1]`."""
+    x = max(0.0, min(1.0, float(t)))
+    return x * x * x * (10.0 + x * (-15.0 + 6.0 * x))
+
+
+def _quat_slerp(q1: np.ndarray, q2: np.ndarray, t: float) -> np.ndarray:
+    """Shortest-arc spherical linear interpolation between unit quaternions."""
+    w = max(0.0, min(1.0, float(t)))
+    a = q1 / max(1e-7, float(np.linalg.norm(q1)))
+    b = q2 / max(1e-7, float(np.linalg.norm(q2)))
+    dot = float(np.dot(a, b))
+    if dot < 0.0:
+        b = -b
+        dot = -dot
+    if dot > 0.9995:
+        out = a + (b - a) * w
+        return (out / max(1e-7, float(np.linalg.norm(out)))).astype(np.float32)
+    theta_0 = math.acos(min(1.0, max(-1.0, dot)))
+    sin_0 = max(1e-6, math.sin(theta_0))
+    theta = theta_0 * w
+    s0 = math.cos(theta) - dot * math.sin(theta) / sin_0
+    s1 = math.sin(theta) / sin_0
+    return (s0 * a + s1 * b).astype(np.float32)
+
+
+def _pose_pronate_deg(
+    hp: HandPose,
+    h_open: Optional[float],
+    rest_hang_t: float,
+    comp_v: float,
+    both_cross_w: float,
+    cross_chest_l: float,
+    present_w: float = 0.0,
+) -> float:
+    """Computes canonical 3D forearm pronation angle (degrees) for a given ``HandPose``."""
+    pronate_deg = -86.0 * rest_hang_t * (1.0 - 0.65 * comp_v) - 104.0 * both_cross_w
+    if hp in (HandPose.RELAXED, HandPose.OPEN):
+        t_op_w = (1.0 if hp == HandPose.OPEN else 0.0) if h_open is None else max(0.0, min(1.0, float(h_open)))
+        w_arm_up = max(0.0, min(1.0, (comp_v - 0.12) / 0.25))
+        open_pronate = -22.0 * (1.0 - w_arm_up) - 4.0 * w_arm_up
+        open_pronate = open_pronate * (1.0 - present_w) + 44.0 * present_w
+        return pronate_deg * (1.0 - t_op_w) + open_pronate * t_op_w
+    if hp == HandPose.THINKING:
+        return -18.0
+    if hp in (HandPose.POINT, HandPose.PEACE, HandPose.PINCH):
+        return -28.0
+    if hp == HandPose.THUMBS_UP:
+        return -16.0
+    if hp in (HandPose.FIST, HandPose.GRIP):
+        return -48.0 - 18.0 * max(0.0, min(1.0, cross_chest_l * 1.2))
+    return pronate_deg
+
+
+def _pose_wrist_align_deg(hp_e: HandPose, cross_l: float) -> Tuple[float, float]:
+    """Returns `(dorsal_ext_deg, ulnar_dev_deg)` aligning metacarpals with forearm axis."""
+    if hp_e in (HandPose.FIST, HandPose.THUMBS_UP):
+        return (6.0 + 6.0 * min(1.0, cross_l * 1.4), 5.0 - 3.0 * min(1.0, cross_l * 1.4))
+    if hp_e == HandPose.POINT:
+        return (3.0, 5.0)
+    if hp_e == HandPose.GRIP:
+        return (8.0, 3.0)
+    if hp_e == HandPose.OPEN:
+        return (4.0, 0.0)
+    return (0.0, 0.0)
+
+
+_THUMB_IK_CACHE: Dict[Tuple[int, bool, HandPose, Optional[float]], Tuple[float, float, float, float, float]] = {}
+_MAX_THUMB_IK_CACHE = 256
+
+
+def _clamp_finger_rom(
+    mcp_deg: float,
+    pip_deg: float,
+    dip_deg: float,
+    splay_deg: float,
+) -> Tuple[float, float, float, float]:
+    """Enforces anatomical finger ROM, tendon-coupled DIP cap, and MCP collateral-ligament splay lock."""
+    mcp_c = max(-15.0, min(88.0, float(mcp_deg)))
+    pip_c = max(0.0, min(105.0, float(pip_deg)))
+    dip_cap = min(75.0, max(12.0, pip_c * 0.78))
+    dip_c = max(0.0, min(dip_cap, float(dip_deg)))
+    splay_lim = 15.0 * max(0.0, 1.0 - max(0.0, mcp_c) / 88.0)
+    splay_c = max(-splay_lim, min(splay_lim, float(splay_deg)))
+    return mcp_c, pip_c, dip_c, splay_c
+
+
+def _coupled_cmc_roll_deg(cmc_opp: float, cmc_abd: float) -> float:
+    """Automatic trapeziometacarpal saddle pronation coupled to opposition & palmar abduction."""
+    return 8.0 + 0.65 * max(0.0, float(cmc_opp)) + 0.35 * max(0.0, float(cmc_abd))
+
+
+def _clamp_thumb_rom(
+    cmc_opp: float,
+    cmc_abd: float,
+    cmc_roll: Optional[float],
+    mcp_flex: float,
+    ip_flex: float,
+) -> Tuple[float, float, float, float, float]:
+    """Enforces strict anatomical thumb ROM with 0-deg twist on 1-DOF MCP/IP hinges."""
+    opp = max(-22.0, min(44.0, float(cmc_opp)))
+    abd = max(-6.0, min(50.0, float(cmc_abd)))
+    base_roll = _coupled_cmc_roll_deg(opp, abd)
+    roll = base_roll if cmc_roll is None else max(-5.0, min(54.0, float(cmc_roll)))
+    mcp = max(-5.0, min(55.0, float(mcp_flex)))
+    ip = max(-12.0, min(75.0, float(ip_flex)))
+    return opp, abd, roll, mcp, ip
+
+
+# Canonical Hand-Pose Library (all curls strictly inside human ROM):
+# (mcp_4, pip_4, dip_4, splay_4, ulnar_cup_deg, (cmc_opp, cmc_abd, cmc_roll_or_None, mcp_flex, ip_flex, ik_mode))
+_CANONICAL_HAND_POSES: Dict[HandPose, Tuple[Any, ...]] = {
+    HandPose.RELAXED: (
+        (14.0, 20.0, 27.0, 34.0),
+        (22.0, 30.0, 39.0, 48.0),
+        (14.0, 19.0, 25.0, 31.0),
+        (-1.2, 0.2, 0.8, 1.6),
+        5.0,
+        (6.0, 8.0, None, 12.0, 14.0, "free"),
+    ),
+    HandPose.OPEN: (
+        (3.0, 4.0, 6.0, 9.0),
+        (4.0, 5.0, 8.0, 11.0),
+        (2.5, 3.5, 5.0, 7.0),
+        (-3.5, -0.5, 2.0, 4.5),
+        2.0,
+        (-4.0, 4.0, None, 4.0, 3.0, "free"),
+    ),
+    HandPose.FIST: (
+        (84.0, 85.0, 86.0, 86.0),
+        (100.0, 102.0, 100.0, 96.0),
+        (68.0, 70.0, 68.0, 64.0),
+        (0.0, 0.0, 0.0, 0.0),
+        9.0,
+        (32.0, 34.0, None, 30.0, 36.0, "fist_wrap"),
+    ),
+    HandPose.GRIP: (
+        (58.0, 60.0, 62.0, 66.0),
+        (74.0, 76.0, 78.0, 80.0),
+        (44.0, 46.0, 48.0, 48.0),
+        (0.2, -0.3, 0.5, 1.0),
+        7.5,
+        (22.0, 28.0, None, 22.0, 24.0, "grip_wrap"),
+    ),
+    HandPose.POINT: (
+        (2.0, 82.0, 84.0, 86.0),
+        (3.0, 100.0, 100.0, 96.0),
+        (2.0, 68.0, 68.0, 64.0),
+        (-0.8, 0.0, 0.0, 0.0),
+        8.5,
+        (26.0, 30.0, None, 26.0, 28.0, "point_wrap"),
+    ),
+    HandPose.PINCH: (
+        (64.0, 22.0, 32.0, 44.0),
+        (74.0, 28.0, 42.0, 56.0),
+        (52.0, 18.0, 28.0, 36.0),
+        (1.0, -0.3, 0.8, 1.8),
+        6.5,
+        (24.0, 34.0, None, 24.0, 26.0, "pinch_index"),
+    ),
+    HandPose.THINKING: (
+        (10.0, 82.0, 84.0, 86.0),
+        (14.0, 100.0, 100.0, 96.0),
+        (8.0, 68.0, 68.0, 64.0),
+        (2.8, 0.0, 0.0, 0.0),
+        8.5,
+        (-14.0, 14.0, None, 8.0, 6.0, "free"),
+    ),
+    HandPose.PEACE: (
+        (4.0, 6.0, 84.0, 86.0),
+        (5.0, 7.0, 100.0, 96.0),
+        (3.0, 4.5, 68.0, 64.0),
+        (-5.5, 4.6, 0.0, 0.0),
+        8.5,
+        (32.0, 34.0, None, 28.0, 32.0, "peace_wrap"),
+    ),
+    HandPose.THUMBS_UP: (
+        (82.0, 84.0, 85.0, 86.0),
+        (100.0, 102.0, 100.0, 96.0),
+        (68.0, 70.0, 68.0, 64.0),
+        (0.0, 0.0, 0.0, 0.0),
+        8.5,
+        (-18.0, 6.0, 6.0, 2.0, -6.0, "free"),
+    ),
+}
+
+
+def _resolve_pose_spec(
+    hand_pose: HandPose,
+    hand_open: Optional[float] = None,
+) -> Tuple[Any, ...]:
+    """Resolves a single `HandPose` (including `RELAXED`/`OPEN` continuous `hand_open`) into joint-angle spec."""
+    if hand_pose in (HandPose.RELAXED, HandPose.OPEN):
+        t_op = (1.0 if hand_pose == HandPose.OPEN else 0.0) if hand_open is None else max(0.0, min(1.0, float(hand_open)))
+        return _blend_pose_specs(_CANONICAL_HAND_POSES[HandPose.RELAXED], _CANONICAL_HAND_POSES[HandPose.OPEN], t_op)
+    return _CANONICAL_HAND_POSES.get(hand_pose, _CANONICAL_HAND_POSES[HandPose.RELAXED])
+
+
+def _blend_pose_specs(
+    spec_a: Tuple[Any, ...],
+    spec_b: Tuple[Any, ...],
+    t: float,
+    *,
+    smooth: bool = True,
+) -> Tuple[Any, ...]:
+    """Interpolates two canonical pose specs within anatomical ROM (optionally quintic-eased)."""
+    w = _quintic_smoothstep(t) if smooth else max(0.0, min(1.0, float(t)))
+    if w <= 1e-6:
+        return spec_a
+    if w >= 1.0 - 1e-6:
+        return spec_b
+    mcp = tuple(a + (b - a) * w for a, b in zip(spec_a[0], spec_b[0]))
+    pip = tuple(a + (b - a) * w for a, b in zip(spec_a[1], spec_b[1]))
+    dip = tuple(a + (b - a) * w for a, b in zip(spec_a[2], spec_b[2]))
+    spl = tuple(a + (b - a) * w for a, b in zip(spec_a[3], spec_b[3]))
+    cup = float(spec_a[4]) + (float(spec_b[4]) - float(spec_a[4])) * w
+    ta, tb = spec_a[5], spec_b[5]
+    a_opp, a_abd, a_roll, a_mcp, a_ip = _clamp_thumb_rom(ta[0], ta[1], ta[2], ta[3], ta[4])
+    b_opp, b_abd, b_roll, b_mcp, b_ip = _clamp_thumb_rom(tb[0], tb[1], tb[2], tb[3], tb[4])
+    th = (
+        a_opp + (b_opp - a_opp) * w,
+        a_abd + (b_abd - a_abd) * w,
+        a_roll + (b_roll - a_roll) * w,
+        a_mcp + (b_mcp - a_mcp) * w,
+        a_ip + (b_ip - a_ip) * w,
+        tb[5] if w >= 0.5 else ta[5],
+    )
+    return mcp, pip, dip, spl, cup, th
+
+
+def _clamp_fist_angles_against_palm(
+    mcp_deg: float, pip_deg: float, dip_deg: float, f_len: float,
+    min_tip_z: float, z_mcp_off: float,
+) -> Tuple[float, float, float]:
+    """Allows fingertips to seat flush in the palm crease while preventing dorsal poke-through."""
+    L1, L2, L3 = 0.46 * f_len, 0.31 * f_len, 0.23 * f_len
+    t1, t2, t3 = math.radians(mcp_deg), math.radians(pip_deg), math.radians(dip_deg)
+    if mcp_deg > 45.0:
+        for _ in range(16):
+            z_dip = z_mcp_off + L1 * math.sin(t1) + L2 * math.sin(t1 + t2)
+            z_tip = z_dip + L3 * math.sin(t1 + t2 + t3)
+            if min(z_dip, z_tip) >= min_tip_z:
+                break
+            if t3 > math.radians(40.0):
+                t3 = max(math.radians(40.0), t3 - 0.06)
+            elif t2 > math.radians(92.0):
+                t2 = max(math.radians(92.0), t2 - 0.05)
+            else:
+                t1 = max(math.radians(72.0), t1 - 0.04)
+    return math.degrees(t1), math.degrees(t2), math.degrees(t3)
+
+
+def _hand_digit_curls(
+    hand_pose: HandPose,
+    hand_open: Optional[float] = None,
+    hand_blend: Optional[Tuple[HandPose, Optional[float], HandPose, Optional[float], float]] = None,
+) -> Tuple[Any, ...]:
+    """Returns canonical 3-bone pose spec `(mcp_4, pip_4, dip_4, splay_4, ulnar_cup, thumb_spec)`."""
+    if hand_blend is not None:
+        pa, oa, pb, ob, wb = hand_blend
+        return _blend_pose_specs(_resolve_pose_spec(pa, oa), _resolve_pose_spec(pb, ob), wb, smooth=False)
+    return _resolve_pose_spec(hand_pose, hand_open)
+
+
+@jit_fast(cache=True)
+def skin_dqs_numba(
+    rest_verts: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    dq_r: np.ndarray,
+    dq_d: np.ndarray,
+) -> np.ndarray:
+    """Computes blended 4-bone Dual-Quaternion Skinning (zero candy-wrapper collapse)."""
+    n = rest_verts.shape[0]
+    out = np.empty((n, 3), dtype=np.float32)
+    for i in range(n):
+        b0 = bone_ids[i, 0]
+        r0_w, r0_x, r0_y, r0_z = dq_r[b0, 0], dq_r[b0, 1], dq_r[b0, 2], dq_r[b0, 3]
+        w0 = bone_weights[i, 0]
+
+        br_w = r0_w * w0
+        br_x = r0_x * w0
+        br_y = r0_y * w0
+        br_z = r0_z * w0
+        bd_w = dq_d[b0, 0] * w0
+        bd_x = dq_d[b0, 1] * w0
+        bd_y = dq_d[b0, 2] * w0
+        bd_z = dq_d[b0, 3] * w0
+
+        for k in range(1, 4):
+            wk = bone_weights[i, k]
+            if wk <= 1e-6:
+                continue
+            bk = bone_ids[i, k]
+            rw = dq_r[bk, 0]
+            rx = dq_r[bk, 1]
+            ry = dq_r[bk, 2]
+            rz = dq_r[bk, 3]
+            if (r0_w * rw + r0_x * rx + r0_y * ry + r0_z * rz) < 0.0:
+                wk = -wk
+            br_w += rw * wk
+            br_x += rx * wk
+            br_y += ry * wk
+            br_z += rz * wk
+            bd_w += dq_d[bk, 0] * wk
+            bd_x += dq_d[bk, 1] * wk
+            bd_y += dq_d[bk, 2] * wk
+            bd_z += dq_d[bk, 3] * wk
+
+        inv_n = 1.0 / max(1e-7, math.sqrt(br_w * br_w + br_x * br_x + br_y * br_y + br_z * br_z))
+        br_w *= inv_n
+        br_x *= inv_n
+        br_y *= inv_n
+        br_z *= inv_n
+        bd_w *= inv_n
+        bd_x *= inv_n
+        bd_y *= inv_n
+        bd_z *= inv_n
+
+        # Translation t = 2 * bd * conj(br)
+        tx = 2.0 * (-bd_w * br_x + bd_x * br_w - bd_y * br_z + bd_z * br_y)
+        ty = 2.0 * (-bd_w * br_y + bd_x * br_z + bd_y * br_w - bd_z * br_x)
+        tz = 2.0 * (-bd_w * br_z - bd_x * br_y + bd_y * br_x + bd_z * br_w)
+
+        vx, vy, vz = rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2]
+        # Rotate v by br: v + 2*r x (r x v + w*v)
+        cx1 = br_y * vz - br_z * vy + br_w * vx
+        cy1 = br_z * vx - br_x * vz + br_w * vy
+        cz1 = br_x * vy - br_y * vx + br_w * vz
+        out[i, 0] = vx + 2.0 * (br_y * cz1 - br_z * cy1) + tx
+        out[i, 1] = vy + 2.0 * (br_z * cx1 - br_x * cz1) + ty
+        out[i, 2] = vz + 2.0 * (br_x * cy1 - br_y * cx1) + tz
+    return out
+
+
+@jit_fast(cache=True)
+def compute_normals_numba(verts: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """Computes smooth area-weighted unit vertex normals in Numba."""
+    n = verts.shape[0]
+    t = tris.shape[0]
+    acc = np.zeros((n, 3), dtype=np.float32)
+    for f in range(t):
+        i0, i1, i2 = tris[f, 0], tris[f, 1], tris[f, 2]
+        e1x = verts[i1, 0] - verts[i0, 0]
+        e1y = verts[i1, 1] - verts[i0, 1]
+        e1z = verts[i1, 2] - verts[i0, 2]
+        e2x = verts[i2, 0] - verts[i0, 0]
+        e2y = verts[i2, 1] - verts[i0, 1]
+        e2z = verts[i2, 2] - verts[i0, 2]
+        nx = e1y * e2z - e1z * e2y
+        ny = e1z * e2x - e1x * e2z
+        nz = e1x * e2y - e1y * e2x
+        acc[i0, 0] += nx
+        acc[i0, 1] += ny
+        acc[i0, 2] += nz
+        acc[i1, 0] += nx
+        acc[i1, 1] += ny
+        acc[i1, 2] += nz
+        acc[i2, 0] += nx
+        acc[i2, 1] += ny
+        acc[i2, 2] += nz
+
+    for i in range(n):
+        nx, ny, nz = acc[i, 0], acc[i, 1], acc[i, 2]
+        ln = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if ln > 1e-7:
+            inv = 1.0 / ln
+            acc[i, 0] = nx * inv
+            acc[i, 1] = ny * inv
+            acc[i, 2] = nz * inv
+        else:
+            acc[i, 0] = 0.0
+            acc[i, 1] = 0.0
+            acc[i, 2] = 1.0
+    return acc
+
+
+@jit_fast(cache=True)
+def xpbd_solve_numba(
+    pos_dqs: np.ndarray,
+    sim_tris: np.ndarray,
+    edge_pairs: np.ndarray,
+    edge_rest_len: np.ndarray,
+    edge_compliance: np.ndarray,
+    tether_stiffness: np.ndarray,
+    bulge_weights: np.ndarray,
+    bulge_factors: np.ndarray,
+    bulge_scale: float,
+    chest_p0: np.ndarray,
+    chest_p1: np.ndarray,
+    chest_rx: float,
+    chest_rz: float,
+    chest_right: np.ndarray,
+    chest_fwd: np.ndarray,
+    bone_ids: np.ndarray,
+    n_iters: int = 5,
+) -> np.ndarray:
+    """XPBD Gauss-Seidel soft-tissue solver enforcing edge elasticity, muscle bulge, and chest anti-clipping."""
+    n = pos_dqs.shape[0]
+    e_cnt = edge_pairs.shape[0]
+    n_rough = compute_normals_numba(pos_dqs, sim_tris)
+
+    # Apply anatomical volume-preserving bulge target from shoulder elevation & elbow flexion
+    target = np.empty_like(pos_dqs)
+    inv_m = np.empty(n, dtype=np.float32)
+    for i in range(n):
+        if tether_stiffness[i] >= 0.999:
+            inv_m[i] = 0.0
+        else:
+            inv_m[i] = 1.0 - tether_stiffness[i]
+        b_amt = (
+            bulge_weights[i, 0] * bulge_factors[0] * 0.55
+            + bulge_weights[i, 1] * bulge_factors[1] * 0.55
+            + bulge_weights[i, 2] * bulge_factors[2] * 0.45
+            + bulge_weights[i, 3] * bulge_factors[3] * 0.45
+        ) * bulge_scale
+        target[i, 0] = pos_dqs[i, 0] + n_rough[i, 0] * b_amt
+        target[i, 1] = pos_dqs[i, 1] + n_rough[i, 1] * b_amt
+        target[i, 2] = pos_dqs[i, 2] + n_rough[i, 2] * b_amt
+
+    p = target.copy()
+    lam = np.zeros(e_cnt, dtype=np.float32)
+
+    # Precompute ribcage collision axis
+    ax_x = chest_p1[0] - chest_p0[0]
+    ax_y = chest_p1[1] - chest_p0[1]
+    ax_z = chest_p1[2] - chest_p0[2]
+    ax_len2 = max(1e-5, ax_x * ax_x + ax_y * ax_y + ax_z * ax_z)
+
+    for _it in range(n_iters):
+        # 1. Edge distance constraints with biological compression/stretch asymmetry
+        for e in range(e_cnt):
+            a = edge_pairs[e, 0]
+            b = edge_pairs[e, 1]
+            wa = inv_m[a]
+            wb = inv_m[b]
+            wsum = wa + wb
+            if wsum <= 1e-6:
+                continue
+            dx = p[a, 0] - p[b, 0]
+            dy = p[a, 1] - p[b, 1]
+            dz = p[a, 2] - p[b, 2]
+            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if dist <= 1e-6:
+                continue
+            L0 = edge_rest_len[e]
+            c_err = dist - L0
+            alpha = edge_compliance[e]
+            # Soft tissue bunches naturally under compression without sharp buckling
+            if c_err < 0.0:
+                alpha *= 4.5
+            dlam = (-c_err - alpha * lam[e]) / (wsum + alpha)
+            lam[e] += dlam
+            corr = dlam / dist
+            p[a, 0] += dx * (corr * wa)
+            p[a, 1] += dy * (corr * wa)
+            p[a, 2] += dz * (corr * wa)
+            p[b, 0] -= dx * (corr * wb)
+            p[b, 1] -= dy * (corr * wb)
+            p[b, 2] -= dz * (corr * wb)
+
+        # 2. Soft ribcage anti-clipping only near torso wall (`t < 0.45`), leaving tricep belly undeformed
+        for i in range(n):
+            b0 = bone_ids[i, 0]
+            if b0 in (5, 14):
+                px = p[i, 0] - chest_p0[0]
+                py = p[i, 1] - chest_p0[1]
+                pz = p[i, 2] - chest_p0[2]
+                t = (px * ax_x + py * ax_y + pz * ax_z) / ax_len2
+                if 0.08 < t < 0.94:
+                    cx = chest_p0[0] + ax_x * t
+                    cy = chest_p0[1] + ax_y * t
+                    cz = chest_p0[2] + ax_z * t
+                    rx_e = p[i, 0] - cx
+                    ry_e = p[i, 1] - cy
+                    rz_e = p[i, 2] - cz
+                    u_r = rx_e * chest_right[0] + ry_e * chest_right[1] + rz_e * chest_right[2]
+                    u_f = rx_e * chest_fwd[0] + ry_e * chest_fwd[1] + rz_e * chest_fwd[2]
+                    ell = math.sqrt((u_r / chest_rx) ** 2 + (u_f / chest_rz) ** 2)
+                    if 1e-4 < ell < 1.0:
+                        push = (1.0 - ell) * 0.35
+                        inv_ell = 1.0 / ell
+                        p[i, 0] += (u_r * chest_right[0] + u_f * chest_fwd[0]) * inv_ell * push
+                        p[i, 1] += (u_r * chest_right[1] + u_f * chest_fwd[1]) * inv_ell * push
+                        p[i, 2] += (u_r * chest_right[2] + u_f * chest_fwd[2]) * inv_ell * push
+
+        # 3. Elastic tether back to posed DQS volume target (gated off distal hand vertices)
+        for i in range(n):
+            if inv_m[i] <= 0.0:
+                continue
+            kt = tether_stiffness[i] * 0.38
+            p[i, 0] += kt * (target[i, 0] - p[i, 0])
+            p[i, 1] += kt * (target[i, 1] - p[i, 1])
+            p[i, 2] += kt * (target[i, 2] - p[i, 2])
+
+    return p
+
+
+@jit_fast(cache=True)
+def enforce_arm_volume_numba(
+    verts: np.ndarray,
+    arm_vol_idx: np.ndarray,
+    arm_vol_side: np.ndarray,
+    arm_vol_r: np.ndarray,
+    sh_l: np.ndarray,
+    elb_l: np.ndarray,
+    sh_r: np.ndarray,
+    elb_r: np.ndarray,
+    min_ratio: float = 0.92,
+    t_lo_0: float = 0.02,
+    t_lo_1: float = 0.16,
+    t_hi_0: float = 1.08,
+    t_hi_1: float = 1.08,
+) -> np.ndarray:
+    """Prevents DQS tricep/deltoid hourglass collapse with smooth proximal/distal elbow fade."""
+    out = verts.copy()
+    al_x = elb_l[0] - sh_l[0]
+    al_y = elb_l[1] - sh_l[1]
+    al_z = elb_l[2] - sh_l[2]
+    al_l2 = max(1e-5, al_x * al_x + al_y * al_y + al_z * al_z)
+
+    ar_x = elb_r[0] - sh_r[0]
+    ar_y = elb_r[1] - sh_r[1]
+    ar_z = elb_r[2] - sh_r[2]
+    ar_l2 = max(1e-5, ar_x * ar_x + ar_y * ar_y + ar_z * ar_z)
+
+    n = arm_vol_idx.shape[0]
+    for k in range(n):
+        vi = arm_vol_idx[k]
+        if arm_vol_side[k] == 0:
+            sx, sy, sz = sh_l[0], sh_l[1], sh_l[2]
+            ax, ay, az, l2 = al_x, al_y, al_z, al_l2
+        else:
+            sx, sy, sz = sh_r[0], sh_r[1], sh_r[2]
+            ax, ay, az, l2 = ar_x, ar_y, ar_z, ar_l2
+        px = out[vi, 0] - sx
+        py = out[vi, 1] - sy
+        pz = out[vi, 2] - sz
+        t = (px * ax + py * ay + pz * az) / l2
+        if t < t_lo_0 or t > t_hi_1:
+            continue
+        rx = px - ax * t
+        ry = py - ay * t
+        rz = pz - az * t
+        dist = math.sqrt(rx * rx + ry * ry + rz * rz)
+        w_lo = 1.0
+        if t_lo_1 > t_lo_0 and t < t_lo_1:
+            u_lo = max(0.0, min(1.0, (t - t_lo_0) / (t_lo_1 - t_lo_0)))
+            w_lo = u_lo * u_lo * (3.0 - 2.0 * u_lo)
+        w_hi = 1.0
+        if t_hi_1 > t_hi_0 and t > t_hi_0:
+            u_hi = max(0.0, min(1.0, (t_hi_1 - t) / (t_hi_1 - t_hi_0)))
+            w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
+        blend_w = w_lo * w_hi
+        target_r = arm_vol_r[k] * min_ratio
+        soft_lim = target_r * 1.12
+        if blend_w > 1e-4 and 1e-4 < dist < soft_lim:
+            if dist <= target_r:
+                des_r = target_r
+            else:
+                u_s = (soft_lim - dist) / max(1e-5, soft_lim - target_r)
+                des_r = dist + (target_r * 0.04) * (u_s * u_s * (3.0 - 2.0 * u_s))
+            scale = 1.0 + blend_w * (des_r / dist - 1.0)
+            out[vi, 0] = sx + ax * t + rx * scale
+            out[vi, 1] = sy + ay * t + ry * scale
+            out[vi, 2] = sz + az * t + rz * scale
+    return out
+
+
+@jit_fast(cache=True)
+def sculpt_arm_anatomy_numba(
+    verts: np.ndarray,
+    elb_idx: np.ndarray,
+    elb_side: np.ndarray,
+    elb_s_rel: np.ndarray,
+    elb_r: np.ndarray,
+    mus_idx: np.ndarray,
+    mus_side: np.ndarray,
+    mus_part: np.ndarray,
+    mus_t: np.ndarray,
+    mus_r: np.ndarray,
+    elbow_scale: float,
+    muscle_scale: float,
+    sh_l: np.ndarray,
+    elb_l: np.ndarray,
+    wri_l: np.ndarray,
+    sh_r: np.ndarray,
+    elb_r_p: np.ndarray,
+    wri_r: np.ndarray,
+) -> np.ndarray:
+    """Pose-space arm sculpt: bony olecranon, tucked inner crease, bicep peak, and brachioradialis bulge."""
+    out = verts.copy()
+
+    out_dir = np.zeros((2, 3), dtype=np.float32)
+    ole_dir = np.zeros((2, 3), dtype=np.float32)
+    u_axes = np.zeros((2, 3), dtype=np.float32)
+    l_axes = np.zeros((2, 3), dtype=np.float32)
+    u_lens = np.zeros(2, dtype=np.float32)
+    l_lens = np.zeros(2, dtype=np.float32)
+    eff_exc = np.zeros(2, dtype=np.float32)
+    bend_w = np.zeros(2, dtype=np.float32)
+    flex_sin = np.zeros(2, dtype=np.float32)
+
+    for sd in range(2):
+        if sd == 0:
+            sx, sy, sz = sh_l[0], sh_l[1], sh_l[2]
+            ex, ey, ez = elb_l[0], elb_l[1], elb_l[2]
+            wx, wy, wz = wri_l[0], wri_l[1], wri_l[2]
+        else:
+            sx, sy, sz = sh_r[0], sh_r[1], sh_r[2]
+            ex, ey, ez = elb_r_p[0], elb_r_p[1], elb_r_p[2]
+            wx, wy, wz = wri_r[0], wri_r[1], wri_r[2]
+
+        ux, uy, uz = ex - sx, ey - sy, ez - sz
+        lx, ly, lz = wx - ex, wy - ey, wz - ez
+        ul = max(1e-5, math.sqrt(ux * ux + uy * uy + uz * uz))
+        ll = max(1e-5, math.sqrt(lx * lx + ly * ly + lz * lz))
+        ux, uy, uz = ux / ul, uy / ul, uz / ul
+        lx, ly, lz = lx / ll, ly / ll, lz / ll
+        u_axes[sd, 0], u_axes[sd, 1], u_axes[sd, 2] = ux, uy, uz
+        l_axes[sd, 0], l_axes[sd, 1], l_axes[sd, 2] = lx, ly, lz
+        u_lens[sd], l_lens[sd] = ul, ll
+
+        cos_b = max(-0.92, min(1.0, ux * lx + uy * ly + uz * lz))
+        b_rad = math.acos(cos_b)
+        if b_rad < 0.08:
+            continue
+
+        ox, oy, oz = ux - lx, uy - ly, uz - lz
+        ol = math.sqrt(ox * ox + oy * oy + oz * oz)
+        if ol < 1e-5:
+            continue
+        ox, oy, oz = ox / ol, oy / ol, oz / ol
+        out_dir[sd, 0], out_dir[sd, 1], out_dir[sd, 2] = ox, oy, oz
+
+        # Bias bony olecranon slightly along posterior forearm ulna continuation (-l) at deep flexion
+        qx, qy, qz = ox - 0.22 * lx, oy - 0.22 * ly, oz - 0.22 * lz
+        ql = max(1e-5, math.sqrt(qx * qx + qy * qy + qz * qz))
+        ole_dir[sd, 0], ole_dir[sd, 1], ole_dir[sd, 2] = qx / ql, qy / ql, qz / ql
+
+        ch = max(0.42, math.cos(b_rad * 0.5))
+        eff_exc[sd] = min(0.54, (1.0 / ch) - 1.0)
+        u_b = max(0.0, min(1.0, (b_rad - 0.08) / 0.36))
+        bend_w[sd] = u_b * u_b * (3.0 - 2.0 * u_b)
+        flex_sin[sd] = math.sin(min(math.pi * 0.85, b_rad) * 0.5)
+
+    # 1. Elbow Hinge: Crisp bony olecranon + TUCKED inner antecubital V-crease
+    n_e = elb_idx.shape[0]
+    for k in range(n_e):
+        sd = elb_side[k]
+        bw = bend_w[sd]
+        if bw <= 1e-4:
+            continue
+        vi = elb_idx[k]
+        ex = elb_l[0] if sd == 0 else elb_r_p[0]
+        ey = elb_l[1] if sd == 0 else elb_r_p[1]
+        ez = elb_l[2] if sd == 0 else elb_r_p[2]
+
+        rx = out[vi, 0] - ex
+        ry = out[vi, 1] - ey
+        rz = out[vi, 2] - ez
+        r_len = math.sqrt(rx * rx + ry * ry + rz * rz)
+        if r_len < 1e-5:
+            continue
+
+        ox, oy, oz = out_dir[sd, 0], out_dir[sd, 1], out_dir[sd, 2]
+        s_out = (rx * ox + ry * oy + rz * oz) / r_len
+        c_bell = 0.5 * (1.0 + math.cos(math.pi * max(-1.0, min(1.0, elb_s_rel[k]))))
+        r_rest = elb_r[k]
+
+        if s_out > 0.32:
+            u_a = max(0.0, min(1.0, (s_out - 0.32) / 0.68))
+            ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.55)
+            ax_out = math.pow(c_bell, 2.0)
+            push_out = 0.52 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+            out[vi, 0] += ole_dir[sd, 0] * push_out
+            out[vi, 1] += ole_dir[sd, 1] * push_out
+            out[vi, 2] += ole_dir[sd, 2] * push_out
+        elif s_out < 0.0:
+            # Smooth ramp across the entire inner half so adjacent ring edges never flip
+            u_i = max(0.0, min(1.0, -s_out))
+            ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
+            ax_in = math.pow(c_bell, 2.4)
+            tuck_in = min(0.24 * r_rest, 0.22 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+            out[vi, 0] += ox * tuck_in
+            out[vi, 1] += oy * tuck_in
+            out[vi, 2] += oz * tuck_in
+
+    # 2. Dynamic Muscle PSD: Bicep contraction peak + Brachioradialis flexion swell along active bend plane
+    if muscle_scale > 0.05:
+        n_m = mus_idx.shape[0]
+        for k in range(n_m):
+            sd = mus_side[k]
+            fl = flex_sin[sd] * bend_w[sd]
+            if fl <= 1e-4:
+                continue
+            vi = mus_idx[k]
+            part = mus_part[k]
+            t_v = mus_t[k]
+            r_rest = mus_r[k]
+            ox, oy, oz = out_dir[sd, 0], out_dir[sd, 1], out_dir[sd, 2]
+
+            if part == 0:
+                ax_x, ax_y, ax_z = u_axes[sd, 0], u_axes[sd, 1], u_axes[sd, 2]
+                px0 = (sh_l[0] if sd == 0 else sh_r[0]) + ax_x * (t_v * u_lens[sd])
+                py0 = (sh_l[1] if sd == 0 else sh_r[1]) + ax_y * (t_v * u_lens[sd])
+                pz0 = (sh_l[2] if sd == 0 else sh_r[2]) + ax_z * (t_v * u_lens[sd])
+                # Skewed bell peaking at t = 0.54 (mid-bicep belly), zero at 0.20 and 0.88
+                u_n = max(0.0, min(1.0, (t_v - 0.20) / 0.68))
+                bell = math.pow(math.sin(math.pi * u_n), 1.6)
+                amp = 0.18 * muscle_scale * r_rest * bell * fl
+            else:
+                ax_x, ax_y, ax_z = l_axes[sd, 0], l_axes[sd, 1], l_axes[sd, 2]
+                px0 = (elb_l[0] if sd == 0 else elb_r_p[0]) + ax_x * (t_v * l_lens[sd])
+                py0 = (elb_l[1] if sd == 0 else elb_r_p[1]) + ax_y * (t_v * l_lens[sd])
+                pz0 = (elb_l[2] if sd == 0 else elb_r_p[2]) + ax_z * (t_v * l_lens[sd])
+                # Skewed bell peaking at t = 0.21 (brachioradialis / flexor mass), zero at 0.05 and 0.54
+                u_n = max(0.0, min(1.0, (t_v - 0.05) / 0.49))
+                u_sk = u_n / (u_n + 0.55 * (1.0 - u_n))
+                bell = math.pow(math.sin(math.pi * u_sk), 1.5)
+                amp = 0.10 * muscle_scale * r_rest * bell * fl
+
+            rx = out[vi, 0] - px0
+            ry = out[vi, 1] - py0
+            rz = out[vi, 2] - pz0
+            r_len = math.sqrt(rx * rx + ry * ry + rz * rz)
+            if r_len < 1e-5:
+                continue
+            # Component facing inner bend direction (-out_dir) swells into muscle belly
+            s_in = -(rx * ox + ry * oy + rz * oz) / r_len
+            if s_in > 0.10:
+                u_s = max(0.0, min(1.0, (s_in - 0.10) / 0.90))
+                w_s = u_s * u_s * (3.0 - 2.0 * u_s)
+                push = amp * w_s
+                out[vi, 0] -= ox * push
+                out[vi, 1] -= oy * push
+                out[vi, 2] -= oz * push
+    return out
+
+
+@jit_fast(cache=True)
+def enforce_shoulder_arch_numba(
+    verts: np.ndarray,
+    sh_arch_idx: np.ndarray,
+    sh_arch_side: np.ndarray,
+    sh_arch_t: np.ndarray,
+    col_l: np.ndarray,
+    sh_l: np.ndarray,
+    elb_l: np.ndarray,
+    col_r: np.ndarray,
+    sh_r: np.ndarray,
+    elb_r: np.ndarray,
+    arm_r: float,
+) -> np.ndarray:
+    """Eliminates inward shoulder-arm intersection dips using a C1 pose-aligned trapezius-deltoid fillet."""
+    out = verts.copy()
+
+    # Left (-X) posed arm axes & activation
+    l_ax = elb_l[0] - sh_l[0]
+    l_ay = elb_l[1] - sh_l[1]
+    l_az = elb_l[2] - sh_l[2]
+    l_len = max(1e-5, math.sqrt(l_ax * l_ax + l_ay * l_ay + l_az * l_az))
+    l_xy = max(1e-5, math.sqrt(l_ax * l_ax + l_ay * l_ay))
+    l_ux, l_uy = l_ax / l_xy, l_ay / l_xy
+    # Inward/top medial normal for Left (-X) arm facing neck/trapezius
+    ln_x, ln_y = l_uy, -l_ux
+    l_lift = l_ay / l_len
+    w_l = max(0.0, min(1.0, (l_lift + 0.25) / 0.45))
+
+    # Right (+X) posed arm axes & activation
+    r_ax = elb_r[0] - sh_r[0]
+    r_ay = elb_r[1] - sh_r[1]
+    r_az = elb_r[2] - sh_r[2]
+    r_len = max(1e-5, math.sqrt(r_ax * r_ax + r_ay * r_ay + r_az * r_az))
+    r_xy = max(1e-5, math.sqrt(r_ax * r_ax + r_ay * r_ay))
+    r_ux, r_uy = r_ax / r_xy, r_ay / r_xy
+    # Inward/top medial normal for Right (+X) arm facing neck/trapezius
+    rn_x, rn_y = -r_uy, r_ux
+    r_lift = r_ay / r_len
+    w_r = max(0.0, min(1.0, (r_lift + 0.25) / 0.45))
+
+    if w_l <= 1e-4 and w_r <= 1e-4:
+        return out
+
+    # Precompute 2D Bezier fillet control points (P0=collar, P1=convex roundness, P2=upper-arm medial wall)
+    # Left
+    l_p0x, l_p0y, l_p0z = col_l[0], col_l[1], col_l[2]
+    l_p2x = sh_l[0] + l_ax * 0.42 + ln_x * (arm_r * 0.96)
+    l_p2y = sh_l[1] + l_ay * 0.42 + ln_y * (arm_r * 0.96)
+    l_p2z = sh_l[2] + l_az * 0.42
+    l_cdx, l_cdy = l_p2x - l_p0x, l_p2y - l_p0y
+    l_clen = max(1e-5, math.sqrt(l_cdx * l_cdx + l_cdy * l_cdy))
+    # Outward chord normal pointing away from sh_l (Left side sx=-1 -> (+cdy, -cdx))
+    l_ncx, l_ncy = l_cdy / l_clen, -l_cdx / l_clen
+    l_arch_off = arm_r * (0.06 - 0.04 * max(0.0, l_lift))
+    l_p1x = 0.5 * (l_p0x + l_p2x) + l_ncx * l_arch_off
+    l_p1y = 0.5 * (l_p0y + l_p2y) + l_ncy * l_arch_off
+
+    # Right
+    r_p0x, r_p0y, r_p0z = col_r[0], col_r[1], col_r[2]
+    r_p2x = sh_r[0] + r_ax * 0.42 + rn_x * (arm_r * 0.96)
+    r_p2y = sh_r[1] + r_ay * 0.42 + rn_y * (arm_r * 0.96)
+    r_p2z = sh_r[2] + r_az * 0.42
+    r_cdx, r_cdy = r_p2x - r_p0x, r_p2y - r_p0y
+    r_clen = max(1e-5, math.sqrt(r_cdx * r_cdx + r_cdy * r_cdy))
+    # Outward chord normal pointing away from sh_r (Right side sx=+1 -> (-cdy, +cdx))
+    r_ncx, r_ncy = -r_cdy / r_clen, r_cdx / r_clen
+    r_arch_off = arm_r * (0.06 - 0.04 * max(0.0, r_lift))
+    r_p1x = 0.5 * (r_p0x + r_p2x) + r_ncx * r_arch_off
+    r_p1y = 0.5 * (r_p0y + r_p2y) + r_ncy * r_arch_off
+
+    n = sh_arch_idx.shape[0]
+    for k in range(n):
+        side = sh_arch_side[k]
+        w_act = w_l if side == 0 else w_r
+        if w_act <= 1e-4:
+            continue
+        vi = sh_arch_idx[k]
+        t = sh_arch_t[k]
+        omt = 1.0 - t
+        u_end = max(0.0, min(1.0, (1.0 - t) / 0.333))
+        fade_end = u_end * u_end * (3.0 - 2.0 * u_end)
+        blend = w_act * (math.sin(t * math.pi) ** 1.5) * fade_end
+        blend_c = min(0.92, blend)
+        if side == 0:
+            bx = omt * omt * l_p0x + 2.0 * omt * t * l_p1x + t * t * l_p2x
+            by = omt * omt * l_p0y + 2.0 * omt * t * l_p1y + t * t * l_p2y
+            bz = omt * l_p0z + t * l_p2z
+            # Outward fillet normal along tangent B'(t) facing away from sh_l
+            tx = 2.0 * omt * (l_p1x - l_p0x) + 2.0 * t * (l_p2x - l_p1x)
+            ty = 2.0 * omt * (l_p1y - l_p0y) + 2.0 * t * (l_p2y - l_p1y)
+            tl = max(1e-5, math.sqrt(tx * tx + ty * ty))
+            nx, ny = ty / tl, -tx / tl
+        else:
+            bx = omt * omt * r_p0x + 2.0 * omt * t * r_p1x + t * t * r_p2x
+            by = omt * omt * r_p0y + 2.0 * omt * t * r_p1y + t * t * r_p2y
+            bz = omt * r_p0z + t * r_p2z
+            tx = 2.0 * omt * (r_p1x - r_p0x) + 2.0 * t * (r_p2x - r_p1x)
+            ty = 2.0 * omt * (r_p1y - r_p0y) + 2.0 * t * (r_p2y - r_p1y)
+            tl = max(1e-5, math.sqrt(tx * tx + ty * ty))
+            nx, ny = -ty / tl, tx / tl
+
+        # Only correct vertices that sank inward relative to the smooth fillet curve (preserving cylinder depth in Z)
+        vx, vy = out[vi, 0], out[vi, 1]
+        s_dist = (vx - bx) * nx + (vy - by) * ny
+        if s_dist < 0.0:
+            corr = blend_c * (-s_dist)
+            out[vi, 0] = vx + nx * corr
+            out[vi, 1] = vy + ny * corr
+            if abs(out[vi, 2] - bz) < arm_r * 0.85:
+                out[vi, 2] = out[vi, 2] + 0.30 * blend_c * (bz - out[vi, 2])
+    return out
+
+
+@jit_fast(cache=True)
+def taubin_smooth_numba(
+    verts: np.ndarray,
+    nbr_offsets: np.ndarray,
+    nbr_indices: np.ndarray,
+    anchor_weights: np.ndarray,
+    n_pairs: int = 3,
+    lam: float = 0.34,
+    mu: float = -0.32,
+) -> np.ndarray:
+    """Volume-preserving Taubin surface fairing eliminating polygon ripples/creases after XPBD."""
+    n = verts.shape[0]
+    cur = verts.copy()
+    nxt = np.empty_like(cur)
+    for _ in range(n_pairs):
+        for w_step in (lam, mu):
+            for i in range(n):
+                s = nbr_offsets[i]
+                e = nbr_offsets[i + 1]
+                deg = e - s
+                if deg <= 0:
+                    nxt[i, 0] = cur[i, 0]
+                    nxt[i, 1] = cur[i, 1]
+                    nxt[i, 2] = cur[i, 2]
+                    continue
+                ax = 0.0
+                ay = 0.0
+                az = 0.0
+                for k in range(s, e):
+                    nb = nbr_indices[k]
+                    ax += cur[nb, 0]
+                    ay += cur[nb, 1]
+                    az += cur[nb, 2]
+                inv_d = 1.0 / deg
+                dx = ax * inv_d - cur[i, 0]
+                dy = ay * inv_d - cur[i, 1]
+                dz = az * inv_d - cur[i, 2]
+                alpha = w_step * anchor_weights[i]
+                nxt[i, 0] = cur[i, 0] + alpha * dx
+                nxt[i, 1] = cur[i, 1] + alpha * dy
+                nxt[i, 2] = cur[i, 2] + alpha * dz
+            cur, nxt = nxt, cur
+    return cur
+
+
+@jit_fast(cache=True)
+def _rot_dir_q(qw: float, qx: float, qy: float, qz: float, dx: float, dy: float, dz: float) -> Tuple[float, float, float]:
+    uvx = qy * dz - qz * dy
+    uvy = qz * dx - qx * dz
+    uvz = qx * dy - qy * dx
+    uuvx = qy * uvz - qz * uvy
+    uuvy = qz * uvx - qx * uvz
+    uuvz = qx * uvy - qy * uvx
+    return (
+        dx + 2.0 * (qw * uvx + uuvx),
+        dy + 2.0 * (qw * uvy + uuvy),
+        dz + 2.0 * (qw * uvz + uuvz),
+    )
+
+
+@jit_fast(cache=True)
+def _slerp_mid(q_arr: np.ndarray, ba: int, bb: int) -> Tuple[float, float, float, float]:
+    aw, ax, ay, az = q_arr[ba, 0], q_arr[ba, 1], q_arr[ba, 2], q_arr[ba, 3]
+    bw, bx, by, bz = q_arr[bb, 0], q_arr[bb, 1], q_arr[bb, 2], q_arr[bb, 3]
+    if aw * bw + ax * bx + ay * by + az * bz < 0.0:
+        bw, bx, by, bz = -bw, -bx, -by, -bz
+    mw, mx, my, mz = aw + bw, ax + bx, ay + by, az + bz
+    n = math.sqrt(mw * mw + mx * mx + my * my + mz * mz)
+    if n < 1e-6:
+        return aw, ax, ay, az
+    inv_n = 1.0 / n
+    return mw * inv_n, mx * inv_n, my * inv_n, mz * inv_n
+
+
+@jit_fast(cache=True)
+def apply_hand_psd_numba(
+    verts: np.ndarray,
+    posed_quats: np.ndarray,
+    joint_flex_sin: np.ndarray,
+    knuckle_idx: np.ndarray,
+    knuckle_parent: np.ndarray,
+    knuckle_bone: np.ndarray,
+    knuckle_dir: np.ndarray,
+    knuckle_w: np.ndarray,
+    crease_idx: np.ndarray,
+    crease_parent: np.ndarray,
+    crease_bone: np.ndarray,
+    crease_dir: np.ndarray,
+    crease_w: np.ndarray,
+    thenar_idx: np.ndarray,
+    thenar_side: np.ndarray,
+    thenar_dir: np.ndarray,
+    thenar_w: np.ndarray,
+    thenar_opp: np.ndarray,
+    hand_bone_l: int,
+    hand_bone_r: int,
+) -> np.ndarray:
+    """Applies O(V) pose-space correctives along exact joint bisectors on knuckles, creases & thenar pad."""
+    out = verts.copy()
+
+    nk = knuckle_idx.shape[0]
+    for k in range(nk):
+        vi = knuckle_idx[k]
+        pb = knuckle_parent[k]
+        b = knuckle_bone[k]
+        s_fl = joint_flex_sin[b]
+        if s_fl <= 0.02:
+            continue
+        mw, mx, my, mz = _slerp_mid(posed_quats, pb, b)
+        rx, ry, rz = _rot_dir_q(mw, mx, my, mz, knuckle_dir[k, 0], knuckle_dir[k, 1], knuckle_dir[k, 2])
+        amt = knuckle_w[k] * s_fl
+        out[vi, 0] += rx * amt
+        out[vi, 1] += ry * amt
+        out[vi, 2] += rz * amt
+
+    nc = crease_idx.shape[0]
+    for k in range(nc):
+        vi = crease_idx[k]
+        pb = crease_parent[k]
+        b = crease_bone[k]
+        s_fl = joint_flex_sin[b]
+        if s_fl <= 0.02:
+            continue
+        mw, mx, my, mz = _slerp_mid(posed_quats, pb, b)
+        rx, ry, rz = _rot_dir_q(mw, mx, my, mz, crease_dir[k, 0], crease_dir[k, 1], crease_dir[k, 2])
+        amt = crease_w[k] * s_fl
+        out[vi, 0] += rx * amt
+        out[vi, 1] += ry * amt
+        out[vi, 2] += rz * amt
+
+    nt = thenar_idx.shape[0]
+    for k in range(nt):
+        vi = thenar_idx[k]
+        sd = thenar_side[k]
+        opp = thenar_opp[sd]
+        if opp <= 0.02:
+            continue
+        hb = hand_bone_l if sd == 0 else hand_bone_r
+        rx, ry, rz = _rot_dir_q(
+            posed_quats[hb, 0], posed_quats[hb, 1], posed_quats[hb, 2], posed_quats[hb, 3],
+            thenar_dir[k, 0], thenar_dir[k, 1], thenar_dir[k, 2],
+        )
+        amt = thenar_w[k] * opp
+        out[vi, 0] += rx * amt
+        out[vi, 1] += ry * amt
+        out[vi, 2] += rz * amt
+
+    return out
+
+
+def _thumb_rest_frame(
+    rest: SkeletonRestPose, h_b: int, t_b: int, sx_sign: float,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Returns `(th_pad_rest, th_flex_rest)` with 28-deg anatomical rest pad cant."""
+    rest_fwd = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    rest_up = np.cross(rest_fwd, rest.bone_dirs[h_b]) * sx_sign
+    th_d = rest.bone_dirs[t_b]
+    tf0 = rest_fwd - th_d * float(np.dot(rest_fwd, th_d))
+    tf0 /= max(1e-6, float(np.linalg.norm(tf0)))
+    tu0 = -rest_up + th_d * float(np.dot(rest_up, th_d))
+    tu0 /= max(1e-6, float(np.linalg.norm(tu0)))
+    th_pad = tf0 * math.cos(math.radians(28.0)) + tu0 * math.sin(math.radians(28.0))
+    th_pad /= max(1e-6, float(np.linalg.norm(th_pad)))
+    th_flex = np.cross(th_d, th_pad)
+    th_flex /= max(1e-6, float(np.linalg.norm(th_flex)))
+    return th_pad.astype(np.float32), th_flex.astype(np.float32)
+
+
+def _eval_thumb_fk_quats(
+    q_hand: np.ndarray,
+    p_cmc: np.ndarray,
+    rest: SkeletonRestPose,
+    h_b: int,
+    t_cmc_b: int,
+    t_b: int,
+    t_tb: int,
+    palm_up: np.ndarray,
+    palm_fwd: np.ndarray,
+    sx_sign: float,
+    opp_deg: float,
+    abd_deg: float,
+    roll_deg: Optional[float],
+    mcp_deg: float,
+    ip_deg: float,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Pure anatomical 3-bone thumb FK: 2-DOF+coupled-roll CMC saddle + 1-DOF 0-twist MCP & IP hinges."""
+    opp, abd, roll, mcp, ip = _clamp_thumb_rom(opp_deg, abd_deg, roll_deg, mcp_deg, ip_deg)
+    q_opp = _quat_from_axis_angle(palm_fwd, -sx_sign * math.radians(opp))
+    q_abd = _quat_from_axis_angle(palm_up, -sx_sign * math.radians(abd))
+    q_swing = _quat_mul(q_abd, _quat_mul(q_opp, q_hand))
+
+    # Pronate purely around the thumb's own longitudinal shaft axis (eliminates off-axis CMC coning)
+    th_axis_cur = _quat_rotate_vec(q_swing, rest.bone_dirs[t_b])
+    q_roll = _quat_from_axis_angle(th_axis_cur, +sx_sign * math.radians(roll))
+    q_cmc = _quat_mul(q_roll, q_swing)
+
+    th_pad_rest, rest_th_flex = _thumb_rest_frame(rest, h_b, t_b, sx_sign)
+    p_mcp = p_cmc + _quat_rotate_vec(q_cmc, rest.bone_heads[t_b] - rest.bone_heads[t_cmc_b])
+    mcp_axis = _quat_rotate_vec(q_cmc, rest_th_flex)
+    q_mcp = _quat_mul(_quat_from_axis_angle(mcp_axis, math.radians(mcp)), q_cmc)
+
+    p_ip = p_mcp + _quat_rotate_vec(q_mcp, rest.bone_heads[t_tb] - rest.bone_heads[t_b])
+    ip_axis = _quat_rotate_vec(q_mcp, rest_th_flex)
+    q_ip = _quat_mul(_quat_from_axis_angle(ip_axis, math.radians(ip)), q_mcp)
+
+    l_prox = max(1e-4, float(np.linalg.norm(rest.bone_heads[t_tb] - rest.bone_heads[t_b])))
+    ip_dir = _quat_rotate_vec(q_ip, rest.bone_dirs[t_tb])
+    ip_pad = _quat_rotate_vec(q_ip, th_pad_rest)
+    p_tip = p_ip + ip_dir * (0.86 * l_prox)
+    return q_cmc, q_mcp, q_ip, p_mcp, p_ip, p_tip, ip_pad
+
+
+def _solve_thumb_ik_bounded(
+    q_hand: np.ndarray,
+    p_cmc: np.ndarray,
+    rest: SkeletonRestPose,
+    h_b: int,
+    t_cmc_b: int,
+    t_b: int,
+    t_tb: int,
+    palm_up: np.ndarray,
+    palm_fwd: np.ndarray,
+    sx_sign: float,
+    seed_angles: Tuple[float, float, Optional[float], float, float],
+    p_target: np.ndarray,
+    pad_hint: Optional[np.ndarray] = None,
+    col_segs: Optional[Sequence[Tuple[np.ndarray, np.ndarray, float]]] = None,
+    n_iters: int = 10,
+) -> Tuple[float, float, float, float, float]:
+    """Bounded projected Levenberg-Marquardt IK over (opp, abd, roll_off, mcp, ip) with finger collision avoidance."""
+    s_opp, s_abd, s_roll, s_mcp, s_ip = _clamp_thumb_rom(*seed_angles)
+    s_roll_off = max(-14.0, min(16.0, s_roll - _coupled_cmc_roll_deg(s_opp, s_abd)))
+    seed = np.array([s_opp, s_abd, s_roll_off, s_mcp, s_ip], dtype=np.float64)
+    lo = np.array([-22.0, -6.0, -14.0, -5.0, -12.0], dtype=np.float64)
+    hi = np.array([44.0, 50.0, 16.0, 55.0, 75.0], dtype=np.float64)
+    x = np.clip(seed.copy(), lo, hi)
+
+    l_prox = max(1e-4, float(np.linalg.norm(rest.bone_heads[t_tb] - rest.bone_heads[t_b])))
+    inv_sc = 1.0 / l_prox
+    pad_tgt: Optional[np.ndarray] = None
+    if pad_hint is not None:
+        pn = float(np.linalg.norm(pad_hint))
+        if pn > 1e-5:
+            pad_tgt = (pad_hint / pn).astype(np.float32)
+    segs = list(col_segs) if col_segs else []
+    reg_w = np.array([0.05, 0.05, 0.14, 0.07, 0.07], dtype=np.float64)
+
+    def _residual(xv: np.ndarray) -> np.ndarray:
+        roll_abs = _coupled_cmc_roll_deg(xv[0], xv[1]) + xv[2]
+        _, _, _, p_mcp, p_ip, p_tip, ip_pad = _eval_thumb_fk_quats(
+            q_hand, p_cmc, rest, h_b, t_cmc_b, t_b, t_tb,
+            palm_up, palm_fwd, sx_sign,
+            xv[0], xv[1], roll_abs, xv[3], xv[4],
+        )
+        parts = [((p_tip - p_target).astype(np.float64) * inv_sc)]
+        if pad_tgt is not None:
+            parts.append((ip_pad - pad_tgt).astype(np.float64) * 0.28)
+        if segs:
+            p_dist_end = (0.25 * p_ip + 0.75 * p_tip).astype(np.float32)
+            col_r = np.empty(len(segs) * 2, dtype=np.float64)
+            for idx_s, (sa, sb, need_d) in enumerate(segs):
+                d_prox = _seg_seg_dist(p_mcp, p_ip, sa, sb)
+                d_dist = _seg_seg_dist(p_ip, p_dist_end, sa, sb)
+                col_r[idx_s * 2] = max(0.0, need_d - d_prox) * inv_sc * 3.2
+                col_r[idx_s * 2 + 1] = max(0.0, need_d * 0.80 - d_dist) * inv_sc * 2.4
+            parts.append(col_r)
+        parts.append(reg_w * (xv - seed) / 45.0)
+        return np.concatenate(parts)
+
+    lam = 0.05
+    eps = 0.5
+    eye5 = np.eye(5, dtype=np.float64)
+    r0 = _residual(x)
+    c0 = float(np.dot(r0, r0))
+
+    for _ in range(n_iters):
+        m = r0.shape[0]
+        J = np.empty((m, 5), dtype=np.float64)
+        for j in range(5):
+            xj = x.copy()
+            step_j = eps if (xj[j] + eps <= hi[j]) else -eps
+            xj[j] += step_j
+            J[:, j] = (_residual(xj) - r0) / step_j
+        lhs = J.T @ J + lam * eye5
+        rhs = -(J.T @ r0)
+        dx = np.linalg.solve(lhs, rhs)
+        max_d = float(np.max(np.abs(dx)))
+        if max_d > 18.0:
+            dx *= 18.0 / max_d
+        x_try = np.clip(x + dx, lo, hi)
+        r_try = _residual(x_try)
+        c_try = float(np.dot(r_try, r_try))
+        if c_try < c0:
+            step_moved = float(np.linalg.norm(x_try - x))
+            x, r0, c0 = x_try, r_try, c_try
+            lam = max(1e-3, lam * 0.5)
+            if step_moved < 0.08:
+                break
+        else:
+            lam = min(20.0, lam * 3.0)
+
+    final_roll = _coupled_cmc_roll_deg(x[0], x[1]) + x[2]
+    return _clamp_thumb_rom(x[0], x[1], final_roll, x[3], x[4])
+
+
+def _seg_seg_dist(a0: np.ndarray, a1: np.ndarray, b0: np.ndarray, b1: np.ndarray) -> float:
+    """Shortest Euclidean distance between 3D line segments [a0, a1] and [b0, b1]."""
+    u = a1 - a0
+    v = b1 - b0
+    w = a0 - b0
+    a = float(np.dot(u, u))
+    b = float(np.dot(u, v))
+    c = float(np.dot(v, v))
+    d = float(np.dot(u, w))
+    e = float(np.dot(v, w))
+    denom = a * c - b * b
+    if denom < 1e-8:
+        sN, sD = 0.0, 1.0
+        tN, tD = e, c
+    else:
+        sN = b * e - c * d
+        tN = a * e - b * d
+        sD = denom
+        tD = denom
+        if sN < 0.0:
+            sN = 0.0
+            tN = e
+            tD = c
+        elif sN > sD:
+            sN = sD
+            tN = e + b
+            tD = c
+    if tN < 0.0:
+        tN = 0.0
+        if -d < 0.0:
+            sN = 0.0
+        elif -d > a:
+            sN = sD
+        else:
+            sN = -d
+            sD = a
+    elif tN > tD:
+        tN = tD
+        if (-d + b) < 0.0:
+            sN = 0.0
+        elif (-d + b) > a:
+            sN = sD
+        else:
+            sN = -d + b
+            sD = a
+    sc = 0.0 if abs(sN) < 1e-8 else sN / sD
+    tc = 0.0 if abs(tN) < 1e-8 else tN / tD
+    return float(np.linalg.norm(w + sc * u - tc * v))
+
+
+def evaluate_pose_dq_3d_ex(
+    rig: Any,
+    rest: SkeletonRestPose,
+    tilt_wrist_bone: bool = True,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Computes delta dual quaternions + PSD pose parameters from a `PuppetCharacter`."""
+    posed_heads = np.zeros((NUM_BONES, 3), dtype=np.float32)
+    posed_quats = np.zeros((NUM_BONES, 4), dtype=np.float32)
+    posed_quats[:, 0] = 1.0
+    joint_flex_sin = np.zeros(NUM_BONES, dtype=np.float32)
+    thenar_opp = np.zeros(2, dtype=np.float32)
+
+    # Read rig kinematics cleanly (convert Y-down 2D rig -> Y-up 3D)
+    s_inv = 1.0 / max(1e-5, float(getattr(rig, "scale", 1.0)))
+    parts = getattr(rig, "body_parts", {})
+    rot_deg = float(getattr(rig, "rotation", 0.0))
+    torso = parts.get("torso")
+    t_rot_deg = float(torso.rotation) if torso is not None else rot_deg
+    spine_bend = float(getattr(torso, "spine_bend", 0.0)) if torso is not None else 0.0
+    pelvis_tilt = float(getattr(torso, "pelvis_tilt", 0.0)) if torso is not None else 0.0
+
+    body_yaw = float(rig._effective_body_yaw()) if hasattr(rig, "_effective_body_yaw") else 0.0
+    head_yaw = float(rig._effective_head_yaw()) if hasattr(rig, "_effective_head_yaw") else 0.0
+    is_back = bool(rig._is_back_view()) if hasattr(rig, "_is_back_view") else False
+    yaw_rad = body_yaw * 0.52 + (math.pi if is_back else 0.0)
+    hyaw_rad = head_yaw * 0.56 + (math.pi if is_back else 0.0)
+
+    q_yaw_body = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), yaw_rad)
+    q_rot_2d = _quat_from_axis_angle(np.array([0.0, 0.0, 1.0], dtype=np.float32), -math.radians(rot_deg))
+    q_torso_base = _quat_mul(q_rot_2d, q_yaw_body)
+
+    # Solve in torso-local frame so world character translation stamps crisply via FBO
+    t_pos = np.zeros(3, dtype=np.float32)
+    tx_raw = float(torso.pos[0]) if torso is not None else 0.0
+    ty_raw = float(torso.pos[1]) if torso is not None else 0.0
+
+    # Pelvis & Spine (left-multiply screen-space Z roll onto q_torso_base so front & back views stay aligned)
+    z_axis = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    pel_q = _quat_mul(_quat_from_axis_angle(z_axis, -math.radians(pelvis_tilt)), q_torso_base)
+    sl_q = _quat_mul(_quat_from_axis_angle(z_axis, -math.radians(t_rot_deg - rot_deg) * 0.55 - spine_bend * 0.25), q_torso_base)
+    sc_q = _quat_mul(_quat_from_axis_angle(z_axis, -math.radians(t_rot_deg - rot_deg) - spine_bend * 0.45), q_torso_base)
+
+    for bi, bq in ((BONE_INDEX["pelvis"], pel_q), (BONE_INDEX["spine_lower"], sl_q), (BONE_INDEX["spine_chest"], sc_q)):
+        posed_quats[bi] = bq
+        posed_heads[bi] = t_pos + _quat_rotate_vec(bq, rest.bone_heads[bi])
+
+    # Neck & Head (follow head bone pos relative to torso + 3D head_yaw)
+    head_part = parts.get("head")
+    h_rot_deg = float(head_part.rotation) if head_part is not None else rot_deg
+    q_h_tilt = _quat_from_axis_angle(np.array([0.0, 0.0, 1.0], dtype=np.float32), -math.radians(h_rot_deg))
+    q_h_yaw = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), hyaw_rad)
+    q_head = _quat_mul(q_h_tilt, q_h_yaw)
+    q_neck = _quat_mul(
+        _quat_from_axis_angle(np.array([0.0, 0.0, 1.0], dtype=np.float32), -math.radians(0.5 * (t_rot_deg + h_rot_deg))),
+        _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), 0.5 * (yaw_rad + hyaw_rad)),
+    )
+    posed_quats[BONE_INDEX["neck"]] = q_neck
+    posed_heads[BONE_INDEX["neck"]] = t_pos + _quat_rotate_vec(sc_q, rest.bone_heads[BONE_INDEX["neck"]])
+    posed_quats[BONE_INDEX["head"]] = q_head
+    if head_part is not None:
+        h_ctr = np.array([(float(head_part.pos[0]) - tx_raw) * s_inv, -(float(head_part.pos[1]) - ty_raw) * s_inv, 0.0], dtype=np.float32)
+        posed_heads[BONE_INDEX["head"]] = posed_heads[BONE_INDEX["neck"]] + _quat_rotate_vec(q_neck, rest.bone_heads[BONE_INDEX["head"]] - rest.bone_heads[BONE_INDEX["neck"]])
+        head_piv_dy = compute_head_center_y(rest) - float(rest.bone_heads[BONE_INDEX["head"]][1])
+        # Anchor head smoothly onto neck spine without shear when head tilts
+        offset_xy = h_ctr[:2] - (posed_heads[BONE_INDEX["head"]][:2] + _quat_rotate_vec(q_head, np.array([0.0, head_piv_dy, 0.0], dtype=np.float32))[:2])
+        posed_heads[BONE_INDEX["head"]][0] += offset_xy[0] * 0.12
+        posed_heads[BONE_INDEX["head"]][1] += offset_xy[1] * 0.12
+    else:
+        posed_heads[BONE_INDEX["head"]] = posed_heads[BONE_INDEX["neck"]] + _quat_rotate_vec(q_neck, rest.bone_heads[BONE_INDEX["head"]] - rest.bone_heads[BONE_INDEX["neck"]])
+
+    # Arms + Clavicles + Articulated Hands (true 3D scapular elevation & natural anterior reach)
+    bulge_factors = np.zeros(4, dtype=np.float32)
+    wrist_angs = getattr(rig, "wrist_angles", None) or {}
+    think_w = float(getattr(rig, "_thinking_weight", 0.0))
+    fwd_axis = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    torso_fwd = _quat_rotate_vec(q_torso_base, fwd_axis)
+
+    # Pre-check bilateral chest-crossing (e.g., crossed arms) so L layers smoothly in front of R without clipping
+    cross_l_sides = [0.0, 0.0]
+    tuck_u_sides = [0.0, 0.0]
+    open_sides = [0.0, 0.0]
+    for slot_c, (is_lc, uk_c, lk_c) in enumerate((
+        (True, "upper_arm_L", "lower_arm_L"),
+        (False, "upper_arm_R", "lower_arm_R"),
+    )):
+        up_pc, lo_pc = parts.get(uk_c), parts.get(lk_c)
+        deg_uc, deg_lc = rig._resolve_arm_angles(uk_c, lk_c) if (hasattr(rig, "_resolve_arm_angles") and up_pc and lo_pc) else (90.0 + rot_deg, 90.0 + rot_deg)
+        sx_c = -1.0 if is_lc else 1.0
+        cross_l_sides[slot_c] = max(0.0, -sx_c * math.cos(math.radians(deg_lc - rot_deg)))
+        uy_uc = -math.sin(math.radians(deg_uc - rot_deg))
+        tuck_u_sides[slot_c] = max(0.0, min(1.0, (-uy_uc - 0.84) / 0.10))
+        hp_c = getattr(rig, "hand_pose_L" if is_lc else "hand_pose_R", HandPose.RELAXED)
+        ho_c = getattr(rig, "hand_open_L" if is_lc else "hand_open_R", None)
+        hb_c = getattr(rig, "_hand_blend_L" if is_lc else "_hand_blend_R", None)
+        if hb_c is not None and len(hb_c) >= 5:
+            pa_c, oa_c, pb_c, ob_c, wb_c = hb_c[:5]
+            va_c = (1.0 if pa_c == HandPose.OPEN else 0.0) if oa_c is None else float(oa_c)
+            vb_c = (1.0 if pb_c == HandPose.OPEN else 0.0) if ob_c is None else float(ob_c)
+            open_sides[slot_c] = va_c + (vb_c - va_c) * max(0.0, min(1.0, float(wb_c)))
+        elif hp_c in (HandPose.RELAXED, HandPose.OPEN):
+            open_sides[slot_c] = (1.0 if hp_c == HandPose.OPEN else 0.0) if ho_c is None else max(0.0, min(1.0, float(ho_c)))
+
+    # Gate bilateral chest-crossing to tucked ribs + non-OPEN hands so bent-elbow presenting keeps present_w=1.0
+    both_cross_w = (
+        max(0.0, min(1.0, (min(cross_l_sides) - 0.78) / 0.16))
+        * min(tuck_u_sides)
+        * (1.0 - max(open_sides))
+        * max(0.0, 1.0 - think_w * 3.0)
+    )
+
+    for slot_i, (is_l, side_k, c_k, u_k, l_k, h_k) in enumerate((
+        (True, "L", "clavicle_L", "upper_arm_L", "lower_arm_L", "hand_L"),
+        (False, "R", "clavicle_R", "upper_arm_R", "lower_arm_R", "hand_R"),
+    )):
+        c_b, u_b, l_b, h_b = BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[h_k]
+        tw_b = BONE_INDEX["forearm_twist_L" if is_l else "forearm_twist_R"]
+        uln_b = BONE_INDEX["metacarpal_ulnar_L" if is_l else "metacarpal_ulnar_R"]
+        up_p = parts.get(u_k)
+        lo_p = parts.get(l_k)
+        deg_up, deg_low = rig._resolve_arm_angles(u_k, l_k) if (hasattr(rig, "_resolve_arm_angles") and up_p and lo_p) else (
+            90.0 if is_l else 90.0, 90.0
+        )
+
+        # Torso-local 2D arm directions converted to Y-UP (rotated by q_torso_base for 3D yaw + character roll)
+        rad_u = math.radians(deg_up - rot_deg)
+        rad_l = math.radians(deg_low - rot_deg)
+        u_vec_plane = np.array([math.cos(rad_u), -math.sin(rad_u), 0.0], dtype=np.float32)
+        l_vec_plane = np.array([math.cos(rad_l), -math.sin(rad_l), 0.0], dtype=np.float32)
+
+        # Smooth anatomical muscle response: slight deltoid/axilla adjustment on shoulder, no bloated tricep lump
+        local_rad = rad_u
+        uy_local = -math.sin(local_rad)  # +1 overhead, 0 horizontal, -1 hanging
+        comp_v = max(0.0, min(1.0, (uy_local + 0.58) / 1.58))
+        over_v = max(0.0, uy_local)
+        bulge_factors[slot_i] = min(0.24, 0.14 * (comp_v ** 1.3) + 0.10 * over_v)
+
+        # Rig L is screen-left (-X, sx_sign=-1), Rig R is screen-right (+X, sx_sign=+1)
+        sx_sign = -1.0 if is_l else 1.0
+        cross_chest = max(0.0, -sx_sign * float(u_vec_plane[0]))
+        clav_elev = (19.0 * comp_v + 12.0 * over_v) * sx_sign
+        clav_prot = (-12.0 * cross_chest) * sx_sign  # Gentle protraction during cross-body reach without crushing armpit
+        q_clav_elev = _quat_from_axis_angle(fwd_axis, math.radians(clav_elev))
+        q_clav_prot = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), math.radians(clav_prot))
+        q_clav_world = _quat_mul(sc_q, _quat_mul(q_clav_prot, q_clav_elev))
+
+        posed_quats[c_b] = q_clav_world
+        posed_heads[c_b] = t_pos + _quat_rotate_vec(sc_q, rest.bone_heads[c_b])
+
+        sh_offset = rest.bone_heads[u_b] - rest.bone_heads[c_b]
+        posed_sh = posed_heads[c_b] + _quat_rotate_vec(q_clav_world, sh_offset)
+        posed_heads[u_b] = posed_sh
+
+        hp = getattr(rig, "hand_pose_L" if is_l else "hand_pose_R", HandPose.RELAXED)
+        h_open = getattr(rig, "hand_open_L" if is_l else "hand_open_R", None)
+        hand_blend = getattr(rig, "_hand_blend_L" if is_l else "_hand_blend_R", None)
+        tw_eff = max(0.0, min(1.0, think_w)) if is_l else 0.0
+
+        # Smooth forward-presenting weight for bent-elbow OPEN gestures below shoulder height (zero impact on Waving/Idle)
+        open_amt = open_sides[slot_i]
+
+        # Gentle continuous 3D depth (+Z forward) for studio S-curve idle (relaxed elbow back -> soft forward forearm) + active gestures
+        elb_bend_rad = abs(((deg_low - deg_up + 180.0) % 360.0) - 180.0) * (math.pi / 180.0)
+        present_w = (
+            open_amt
+            * _quintic_smoothstep((elb_bend_rad - 0.35) / 0.85)
+            * _quintic_smoothstep((-0.20 - uy_local) / 0.35)
+            * (1.0 - both_cross_w)
+            * (1.0 - tw_eff)
+        )
+        rest_hang_t = max(0.0, min(1.0, (-uy_local - 0.55) / 0.40)) * max(0.0, min(1.0, 1.0 - max(0.0, elb_bend_rad - 0.68) * 1.6))
+        rest_poise_u = -0.025 * rest_hang_t + 0.025 * max(0.0, 1.0 - comp_v) * (1.0 - rest_hang_t)
+        z_arm_fwd = (
+            rest_poise_u
+            + 0.14 * max(0.0, over_v)
+            + 0.24 * cross_chest
+            + 0.22 * both_cross_w
+            + (0.44 * think_w if is_l else 0.0)
+            + 0.06 * math.sin(elb_bend_rad * 0.5)
+        )
+        u_dir = _quat_rotate_vec(q_torso_base, np.array([u_vec_plane[0], u_vec_plane[1], z_arm_fwd], dtype=np.float32))
+        u_dir /= max(1e-6, float(np.linalg.norm(u_dir)))
+
+        # Chain rotation cleanly from clavicle -> upper_arm -> lower_arm (zero axial twist shear at large angles!)
+        u_clav_dir = _quat_rotate_vec(q_clav_world, rest.bone_dirs[u_b])
+        q_u_delta = _quat_mul(_quat_from_two_vecs(u_clav_dir, u_dir), q_clav_world)
+        posed_quats[u_b] = q_u_delta
+        posed_elb = posed_sh + u_dir * rest.uarm_len
+        posed_heads[l_b] = posed_elb
+
+        cross_chest_l = max(0.0, -sx_sign * float(l_vec_plane[0]))
+        cross_z_sep = (0.26 if is_l else -0.12) * both_cross_w
+        z_fore_base = (
+            max(z_arm_fwd, 0.26 * cross_chest_l)
+            + 0.16 * rest_hang_t
+            + 0.18 * math.sin(elb_bend_rad * 0.5)
+            + cross_z_sep
+            + 0.95 * present_w
+        )
+        z_fore_fwd = (z_fore_base * (1.0 - think_w) + 0.46 * think_w) if is_l else z_fore_base
+        l_dir = _quat_rotate_vec(q_torso_base, np.array([l_vec_plane[0], l_vec_plane[1], z_fore_fwd], dtype=np.float32))
+        l_dir /= max(1e-6, float(np.linalg.norm(l_dir)))
+
+        l_parent_dir = _quat_rotate_vec(q_u_delta, rest.bone_dirs[l_b])
+        q_l_delta = _quat_mul(_quat_from_two_vecs(l_parent_dir, l_dir), q_u_delta)
+        posed_quats[l_b] = q_l_delta
+        bulge_factors[2 + slot_i] = max(0.0, min(1.0, (elb_bend_rad - 0.15) / 2.0))
+
+        posed_wri = posed_elb + _quat_rotate_vec(q_l_delta, rest.bone_heads[h_b] - rest.bone_heads[l_b])
+        posed_heads[h_b] = posed_wri
+        w_ang_deg = float((getattr(rig, "_talk_wrist_offsets", None) or {}).get(h_k, wrist_angs.get(side_k, 0.0)))
+        w_ik_world = 0.0
+        delta_w = 0.0
+        aik = (getattr(rig, "_arm_ik", None) or {}).get(side_k, {})
+        if aik and aik.get("target") is not None and aik.get("wrist_mode") == "world" and float(aik.get("weight", 0.0)) > 1e-4:
+            forearm_deg = math.degrees(math.atan2(-float(l_dir[1]), float(l_dir[0])))
+            target_w = aik["wrist_deg"] if aik.get("wrist_deg") is not None else (180.0 if is_l else 0.0)
+            delta_w = ((float(target_w) - forearm_deg + 180.0) % 360.0) - 180.0
+            delta_w = max(-65.0, min(65.0, delta_w))
+            w_ik_world = max(0.0, min(1.0, float(aik["weight"])))
+
+        # Studio pose-specific wrist orientation with smooth interpolation across hand_blend and think_w
+        base_hp = HandPose.RELAXED if (is_l and tw_eff > 1e-4 and hp == HandPose.THINKING and hand_blend is None) else hp
+        if hand_blend is not None and len(hand_blend) >= 5:
+            pa, oa, pb, ob, wb = hand_blend[:5]
+            p_a = _pose_pronate_deg(pa, oa, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
+            p_b = _pose_pronate_deg(pb, ob, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
+            pronate_deg = p_a + (p_b - p_a) * max(0.0, min(1.0, float(wb)))
+        else:
+            pronate_deg = _pose_pronate_deg(base_hp, h_open, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
+
+        if tw_eff > 1e-4 and hand_blend is None:
+            th_pronate = _pose_pronate_deg(HandPose.THINKING, None, rest_hang_t, comp_v, both_cross_w, cross_chest_l, present_w=present_w)
+            pronate_deg = pronate_deg * (1.0 - tw_eff) + th_pronate * tw_eff
+
+        # Distribute pronation along forearm_twist_L/R (0% elbow -> 100% wrist); wrist has 0 deg axial twist!
+        q_pronate = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(pronate_deg))
+        posed_heads[tw_b] = posed_elb
+        q_tw = _quat_mul(q_pronate, q_l_delta)
+        posed_quats[tw_b] = q_tw
+        if tilt_wrist_bone:
+            q_wri_tilt = _quat_from_axis_angle(torso_fwd, -math.radians(w_ang_deg * (1.0 - w_ik_world)))
+            if w_ik_world > 1e-4:
+                q_wri_tilt = _quat_mul(_quat_from_axis_angle(fwd_axis, -math.radians(delta_w * w_ik_world)), q_wri_tilt)
+            posed_quats[h_b] = _quat_mul(q_wri_tilt, q_tw)
+        else:
+            posed_quats[h_b] = q_tw
+
+        if hand_blend is not None and len(hand_blend) >= 5:
+            pa, _, pb, _, wb = hand_blend[:5]
+            e_a, u_a = _pose_wrist_align_deg(pa, cross_chest_l)
+            e_b, u_b = _pose_wrist_align_deg(pb, cross_chest_l)
+            w_b = max(0.0, min(1.0, float(wb)))
+            wri_ext_deg = e_a + (e_b - e_a) * w_b
+            wri_uln_deg = u_a + (u_b - u_a) * w_b
+        else:
+            wri_ext_deg, wri_uln_deg = _pose_wrist_align_deg(base_hp, cross_chest_l)
+            if tw_eff > 1e-4:
+                wri_ext_deg *= (1.0 - tw_eff)
+                wri_uln_deg *= (1.0 - tw_eff)
+
+        if abs(wri_ext_deg) > 1e-3 or abs(wri_uln_deg) > 1e-3:
+            rest_up_w0 = np.cross(np.array([0.0, 0.0, 1.0], dtype=np.float32), rest.bone_dirs[h_b]) * sx_sign
+            w_up = _quat_rotate_vec(posed_quats[h_b], rest_up_w0)
+            w_fwd = _quat_rotate_vec(posed_quats[h_b], fwd_axis)
+            q_ext = _quat_from_axis_angle(w_up, +sx_sign * math.radians(wri_ext_deg))
+            q_dev = _quat_from_axis_angle(w_fwd, -sx_sign * math.radians(wri_uln_deg))
+            posed_quats[h_b] = _quat_mul(q_dev, _quat_mul(q_ext, posed_quats[h_b]))
+
+        if hand_blend is not None and len(hand_blend) >= 5:
+            pa, _, pb, _, wb = hand_blend[:5]
+            w_b = max(0.0, min(1.0, float(wb)))
+            cradle_w = (1.0 if pa == HandPose.THINKING else 0.0) * (1.0 - w_b) + (
+                1.0 if pb == HandPose.THINKING else 0.0
+            ) * w_b
+        elif is_l and tw_eff > 1e-4:
+            cradle_w = tw_eff
+        else:
+            cradle_w = 1.0 if hp == HandPose.THINKING else 0.0
+
+        if cradle_w > 1e-4:
+            # Open V-cradle chin rest: upright thumb on chin, angled index along jawline
+            rest_up_w = np.cross(np.array([0.0, 0.0, 1.0], dtype=np.float32), rest.bone_dirs[h_b]) * sx_sign
+            q_th_flex = _quat_from_axis_angle(_quat_rotate_vec(posed_quats[h_b], rest_up_w), -sx_sign * math.radians(4.0 * cradle_w))
+            q_th_roll = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(4.0 * cradle_w))
+            q_th_tilt = _quat_from_axis_angle(torso_fwd, math.radians(sx_sign * 32.0 * cradle_w))
+            posed_quats[h_b] = _quat_mul(q_th_tilt, _quat_mul(q_th_roll, _quat_mul(q_th_flex, posed_quats[h_b])))
+
+        base_spec = _hand_digit_curls(base_hp, h_open, hand_blend=hand_blend)
+        if tw_eff > 1e-4 and hand_blend is None:
+            think_spec = _hand_digit_curls(HandPose.THINKING, None)
+            mcp_curls, pip_curls, dip_curls, splays, ulnar_cup_deg, th_spec = _blend_pose_specs(base_spec, think_spec, tw_eff)
+        else:
+            mcp_curls, pip_curls, dip_curls, splays, ulnar_cup_deg, th_spec = base_spec
+        if present_w > 0.01 and hp in (HandPose.OPEN, HandPose.RELAXED):
+            pw_c = _quintic_smoothstep(present_w)
+            mcp_curls = tuple(a + (b - a) * pw_c for a, b in zip(mcp_curls, (6.0, 10.0, 15.0, 21.0)))
+            pip_curls = tuple(a + (b - a) * pw_c for a, b in zip(pip_curls, (8.0, 13.0, 19.0, 26.0)))
+            dip_curls = tuple(0.65 * p for p in pip_curls)
+            splays = tuple(a + (b - a) * pw_c for a, b in zip(splays, (-4.2, -0.8, 2.4, 5.2)))
+        if both_cross_w > 0.01 and hp == HandPose.RELAXED:
+            cross_t = _quintic_smoothstep(both_cross_w)
+            if is_l:
+                mcp_curls = tuple(a + (b - a) * cross_t for a, b in zip(mcp_curls, (28.0, 32.0, 36.0, 40.0)))
+                pip_curls = tuple(a + (b - a) * cross_t for a, b in zip(pip_curls, (36.0, 40.0, 44.0, 48.0)))
+                dip_curls = tuple(0.65 * p for p in pip_curls)
+                splays = tuple(a + (b - a) * cross_t for a, b in zip(splays, (1.6, 0.4, -0.8, -2.0)))
+                ulnar_cup_deg = ulnar_cup_deg * (1.0 - cross_t) + 10.0 * cross_t
+            else:
+                mcp_curls = tuple(a + (b - a) * cross_t for a, b in zip(mcp_curls, (54.0, 58.0, 62.0, 66.0)))
+                pip_curls = tuple(a + (b - a) * cross_t for a, b in zip(pip_curls, (68.0, 72.0, 76.0, 80.0)))
+                dip_curls = tuple(0.65 * p for p in pip_curls)
+                splays = tuple(a + (b - a) * cross_t for a, b in zip(splays, (1.8, 0.5, -0.8, -2.0)))
+                ulnar_cup_deg = ulnar_cup_deg * (1.0 - cross_t) + 12.0 * cross_t
+
+        rest_up_palm = np.cross(np.array([0.0, 0.0, 1.0], dtype=np.float32), rest.bone_dirs[h_b]) * sx_sign
+        palm_ax_axis = _quat_rotate_vec(posed_quats[h_b], rest.bone_dirs[h_b])
+        palm_up_axis = _quat_rotate_vec(posed_quats[h_b], rest_up_palm)
+        palm_fwd_axis = _quat_rotate_vec(posed_quats[h_b], fwd_axis)
+
+        # Ulnar metacarpal palm cup + 3-bone articulated fingers (reused per target pose during thumb-IK blends)
+        d_keys = ("index_L", "middle_L", "ring_L", "pinky_L") if is_l else ("index_R", "middle_R", "ring_R", "pinky_R")
+        p_keys = ("index_pip_L", "middle_pip_L", "ring_pip_L", "pinky_pip_L") if is_l else ("index_pip_R", "middle_pip_R", "ring_pip_R", "pinky_pip_R")
+        t_keys = ("index_tip_L", "middle_tip_L", "ring_tip_L", "pinky_tip_L") if is_l else ("index_tip_R", "middle_tip_R", "ring_tip_R", "pinky_tip_R")
+        conv_alphas = (1.8, 0.0, -0.6, -2.2)
+        palm_len_est = max(1e-4, float(np.dot(rest.bone_heads[BONE_INDEX[d_keys[1]]] - rest.bone_heads[h_b], rest.bone_dirs[h_b])) / 0.90)
+        W_p_est = palm_len_est / 1.03
+        r_finger_ren = 0.122 * W_p_est
+        r_thumb_ren = 0.130 * W_p_est
+        min_tip_z = 0.04 * W_p_est
+        z_mcp_off = 0.22 * r_finger_ren
+
+        t_cmc_b = BONE_INDEX["thumb_cmc_L" if is_l else "thumb_cmc_R"]
+        th_db = BONE_INDEX["thumb_L" if is_l else "thumb_R"]
+        th_tb = BONE_INDEX["thumb_tip_L" if is_l else "thumb_tip_R"]
+        posed_heads[t_cmc_b] = posed_wri + _quat_rotate_vec(posed_quats[h_b], rest.bone_heads[t_cmc_b] - rest.bone_heads[h_b])
+
+        def _solve_fingers_kinematics(
+            f_mcp_c: Tuple[float, ...],
+            f_pip_c: Tuple[float, ...],
+            f_dip_c: Tuple[float, ...],
+            f_splays: Tuple[float, ...],
+            f_uln_deg: float,
+            write_pose: bool = False,
+            q_hand_ref: Optional[np.ndarray] = None,
+            wri_ref: Optional[np.ndarray] = None,
+        ) -> Tuple[Any, Any]:
+            qh = posed_quats[h_b] if q_hand_ref is None else q_hand_ref
+            pw = posed_wri if wri_ref is None else wri_ref
+            ax_h = _quat_rotate_vec(qh, rest.bone_dirs[h_b])
+            uln_c = max(0.0, min(18.0, float(f_uln_deg)))
+            uln_head_v = pw + _quat_rotate_vec(qh, rest.bone_heads[uln_b] - rest.bone_heads[h_b])
+            q_ulnar_c = _quat_from_axis_angle(ax_h, -sx_sign * math.radians(uln_c))
+            q_uln_w = _quat_mul(q_ulnar_c, qh)
+            if write_pose:
+                posed_heads[uln_b] = uln_head_v
+                posed_quats[uln_b] = q_uln_w
+                f_heads: Any = posed_heads
+                f_quats: Any = posed_quats
+            else:
+                f_heads = {t_cmc_b: pw + _quat_rotate_vec(qh, rest.bone_heads[t_cmc_b] - rest.bone_heads[h_b])}
+                f_quats = {h_b: qh}
+
+            for f_idx, (d_k, p_k, tp_k, mcp_deg, pip_deg, dip_deg, sp_deg, alpha_c) in enumerate(
+                zip(d_keys, p_keys, t_keys, f_mcp_c, f_pip_c, f_dip_c, f_splays, conv_alphas)
+            ):
+                db = BONE_INDEX[d_k]
+                pb = BONE_INDEX[p_k]
+                tb = BONE_INDEX[tp_k]
+                f_len_d = max(1e-4, abs(float(np.dot(rest.bone_heads[pb] - rest.bone_heads[db], rest.bone_dirs[db]))) / 0.46)
+                mcp_r, pip_r, dip_r, sp_r = _clamp_finger_rom(mcp_deg, pip_deg, dip_deg, sp_deg)
+                mcp_c, pip_c, dip_c = _clamp_fist_angles_against_palm(mcp_r, pip_r, dip_r, f_len_d, min_tip_z, z_mcp_off)
+                mcp_c, pip_c, dip_c, sp_c = _clamp_finger_rom(mcp_c, pip_c, dip_c, sp_r)
+
+                q_base_f = q_uln_w if f_idx >= 2 else qh
+                f_fwd = _quat_rotate_vec(q_base_f, fwd_axis)
+
+                if f_idx >= 2:
+                    f_heads[db] = uln_head_v + _quat_rotate_vec(q_uln_w, rest.bone_heads[db] - rest.bone_heads[uln_b])
+                else:
+                    f_heads[db] = pw + _quat_rotate_vec(qh, rest.bone_heads[db] - rest.bone_heads[h_b])
+                conv_yaw = alpha_c * math.sin(math.radians(mcp_c))
+                q_splay = _quat_from_axis_angle(f_fwd, -sx_sign * math.radians(sp_c + conv_yaw))
+                q_mcp_splay = _quat_mul(q_splay, q_base_f)
+                mcp_curl_axis = _quat_rotate_vec(q_mcp_splay, rest_up_palm)
+                q_curl = _quat_from_axis_angle(mcp_curl_axis, -sx_sign * math.radians(mcp_c))
+                q_mcp = _quat_mul(q_curl, q_mcp_splay)
+                f_quats[db] = q_mcp
+                if write_pose:
+                    joint_flex_sin[db] = max(0.0, math.sin(math.radians(mcp_c)))
+
+                f_heads[pb] = f_heads[db] + _quat_rotate_vec(q_mcp, rest.bone_heads[pb] - rest.bone_heads[db])
+                q_pip = _quat_from_axis_angle(_quat_rotate_vec(q_mcp, rest_up_palm), -sx_sign * math.radians(pip_c))
+                q_pip_w = _quat_mul(q_pip, q_mcp)
+                f_quats[pb] = q_pip_w
+                if write_pose:
+                    joint_flex_sin[pb] = max(0.0, math.sin(math.radians(pip_c)))
+
+                f_heads[tb] = f_heads[pb] + _quat_rotate_vec(q_pip_w, rest.bone_heads[tb] - rest.bone_heads[pb])
+                q_dip = _quat_from_axis_angle(_quat_rotate_vec(q_pip_w, rest_up_palm), -sx_sign * math.radians(dip_c))
+                f_quats[tb] = _quat_mul(q_dip, q_pip_w)
+                if write_pose:
+                    joint_flex_sin[tb] = max(0.0, math.sin(math.radians(dip_c)))
+            return f_heads, f_quats
+
+        _solve_fingers_kinematics(mcp_curls, pip_curls, dip_curls, splays, ulnar_cup_deg, write_pose=True)
+
+        # 3-bone Thumb: cached hand-local bounded IK + local-angle blending (guaranteed ROM & 0-deg MCP/IP twist)
+        def _resolve_thumb_angles_for_pose(
+            pose_e: HandPose, open_v: Optional[float],
+        ) -> Tuple[float, float, float, float, float]:
+            sp_e = _resolve_pose_spec(pose_e, open_v)
+            th_s = sp_e[5]
+            ik_m = th_s[5]
+            if ik_m == "free":
+                return _clamp_thumb_rom(th_s[0], th_s[1], th_s[2], th_s[3], th_s[4])
+
+            open_key = None if open_v is None else round(float(open_v), 3)
+            cache_k = (id(rest), is_l, pose_e, open_key)
+            cached = _THUMB_IK_CACHE.get(cache_k)
+            if cached is not None:
+                return cached
+
+            # Solve once in invariant hand-local rest space (independent of arm angle, pronation, or yaw)
+            q_id = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+            wri_r = rest.bone_heads[h_b]
+            p_cmc_r = rest.bone_heads[t_cmc_b]
+            ax_r = rest.bone_dirs[h_b]
+            up_r = rest_up_palm
+            fwd_r = fwd_axis
+            f_heads, f_quats = _solve_fingers_kinematics(
+                sp_e[0], sp_e[1], sp_e[2], sp_e[3], float(sp_e[4]),
+                write_pose=False, q_hand_ref=q_id, wri_ref=wri_r,
+            )
+
+            i_mcp_b, i_pip_b, i_dip_b = BONE_INDEX[d_keys[0]], BONE_INDEX[p_keys[0]], BONE_INDEX[t_keys[0]]
+            m_mcp_b, m_pip_b, m_dip_b = BONE_INDEX[d_keys[1]], BONE_INDEX[p_keys[1]], BONE_INDEX[t_keys[1]]
+            r_mcp_b, r_pip_b, r_dip_b = BONE_INDEX[d_keys[2]], BONE_INDEX[p_keys[2]], BONE_INDEX[t_keys[2]]
+
+            if ik_m == "fist_wrap":
+                # Rest thumb pad cleanly across middle finger's middle phalanx, clear of index & middle shafts
+                p_mid_c = 0.30 * f_heads[m_pip_b] + 0.70 * f_heads[m_dip_b]
+                t_mid = f_heads[m_dip_b] - f_heads[m_pip_b]
+                t_mid /= max(1e-6, float(np.linalg.norm(t_mid)))
+                n_mid = fwd_r - t_mid * float(np.dot(fwd_r, t_mid))
+                n_mid /= max(1e-6, float(np.linalg.norm(n_mid)))
+                p_tgt = p_mid_c + n_mid * (r_finger_ren * 0.92 + r_thumb_ren * 0.86) + up_r * (r_finger_ren * 0.20)
+                pad_h = (-0.88 * fwd_r - 0.48 * up_r).astype(np.float32)
+                col_s = [
+                    (f_heads[i_pip_b], f_heads[i_dip_b], r_finger_ren * 0.92 + r_thumb_ren * 0.90),
+                    (f_heads[m_pip_b], f_heads[m_dip_b], r_finger_ren * 0.92 + r_thumb_ren * 0.86),
+                    (f_heads[r_pip_b], f_heads[r_dip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.84),
+                ]
+            elif ik_m == "point_wrap":
+                shelf_n = (-0.14 * ax_r + 0.99 * fwd_r).astype(np.float32)
+                p_tgt = (
+                    (0.32 * f_heads[m_pip_b] + 0.68 * f_heads[m_dip_b])
+                    + shelf_n * (r_finger_ren * 1.05 + r_thumb_ren * 0.92)
+                )
+                pad_h = (-0.86 * fwd_r - 0.51 * up_r).astype(np.float32)
+                col_s = [
+                    (f_heads[i_mcp_b], f_heads[i_pip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.88),
+                    (f_heads[m_pip_b], f_heads[m_dip_b], r_finger_ren * 0.90 + r_thumb_ren * 0.86),
+                    (f_heads[r_pip_b], f_heads[r_dip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.84),
+                ]
+            elif ik_m == "peace_wrap":
+                shelf_n = (-0.14 * ax_r + 0.99 * fwd_r).astype(np.float32)
+                p_tgt = (
+                    (0.30 * f_heads[r_pip_b] + 0.70 * f_heads[r_dip_b])
+                    + shelf_n * (r_finger_ren * 1.05 + r_thumb_ren * 0.94)
+                )
+                pad_h = (-0.82 * fwd_r - 0.57 * up_r).astype(np.float32)
+                col_s = [
+                    (f_heads[m_mcp_b], f_heads[m_pip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.86),
+                    (f_heads[r_pip_b], f_heads[r_dip_b], r_finger_ren * 0.90 + r_thumb_ren * 0.86),
+                ]
+            elif ik_m == "pinch_index":
+                idx_len_f = max(1e-4, abs(float(np.dot(rest.bone_heads[i_dip_b] - rest.bone_heads[i_pip_b], rest.bone_dirs[i_pip_b]))) / 0.31)
+                idx_dist_dir = _quat_rotate_vec(f_quats[i_dip_b], rest.bone_dirs[i_dip_b])
+                p_idx_tip = f_heads[i_dip_b] + idx_dist_dir * (0.135 * idx_len_f)
+                idx_pad_n = _quat_rotate_vec(f_quats[i_dip_b], fwd_r)
+                p_tgt = p_idx_tip + idx_pad_n * (r_finger_ren * 0.80 + r_thumb_ren * 0.80)
+                pad_h = (-idx_pad_n).astype(np.float32)
+                col_s = [
+                    (f_heads[i_mcp_b], f_heads[i_pip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.88),
+                    (f_heads[m_pip_b], f_heads[m_dip_b], r_finger_ren * 0.84 + r_thumb_ren * 0.84),
+                ]
+            else:  # grip_wrap
+                p_tgt = (
+                    (0.25 * f_heads[i_pip_b] + 0.75 * f_heads[i_dip_b])
+                    - ax_r * (r_finger_ren * 1.15)
+                    + up_r * (r_finger_ren * 1.15)
+                    + fwd_r * (r_finger_ren * 0.45 + r_thumb_ren * 0.45)
+                )
+                pad_h = (-0.68 * up_r - 0.73 * fwd_r).astype(np.float32)
+                col_s = [
+                    (f_heads[i_mcp_b], f_heads[i_pip_b], r_finger_ren * 0.86 + r_thumb_ren * 0.86),
+                    (f_heads[m_pip_b], f_heads[m_dip_b], r_finger_ren * 0.85 + r_thumb_ren * 0.85),
+                ]
+
+            solved = _solve_thumb_ik_bounded(
+                q_id, p_cmc_r, rest, h_b, t_cmc_b, th_db, th_tb,
+                up_r, fwd_r, sx_sign,
+                (th_s[0], th_s[1], th_s[2], th_s[3], th_s[4]),
+                p_tgt, pad_hint=pad_h, col_segs=col_s,
+            )
+            if len(_THUMB_IK_CACHE) >= _MAX_THUMB_IK_CACHE:
+                _THUMB_IK_CACHE.pop(next(iter(_THUMB_IK_CACHE)))
+            _THUMB_IK_CACHE[cache_k] = solved
+            return solved
+
+        def _lerp_thumb_5(
+            a5: Tuple[float, float, float, float, float],
+            b5: Tuple[float, float, float, float, float],
+            w: float,
+        ) -> Tuple[float, float, float, float, float]:
+            wc = max(0.0, min(1.0, float(w)))
+            return (
+                a5[0] + (b5[0] - a5[0]) * wc,
+                a5[1] + (b5[1] - a5[1]) * wc,
+                a5[2] + (b5[2] - a5[2]) * wc,
+                a5[3] + (b5[3] - a5[3]) * wc,
+                a5[4] + (b5[4] - a5[4]) * wc,
+            )
+
+        if hand_blend is not None and len(hand_blend) >= 5:
+            pa, oa, pb, ob, wb = hand_blend[:5]
+            th_ang = _lerp_thumb_5(
+                _resolve_thumb_angles_for_pose(pa, oa),
+                _resolve_thumb_angles_for_pose(pb, ob),
+                wb,
+            )
+        else:
+            th_ang = _resolve_thumb_angles_for_pose(base_hp, h_open)
+            if tw_eff > 1e-4:
+                th_ang = _lerp_thumb_5(
+                    th_ang,
+                    _resolve_thumb_angles_for_pose(HandPose.THINKING, None),
+                    _quintic_smoothstep(tw_eff),
+                )
+            if both_cross_w > 0.01 and hp == HandPose.RELAXED:
+                th_cross_5 = (
+                    _clamp_thumb_rom(14.0, 10.0, None, 18.0, 16.0)
+                    if is_l else _clamp_thumb_rom(20.0, 14.0, None, 24.0, 20.0)
+                )
+                th_ang = _lerp_thumb_5(th_ang, th_cross_5, _quintic_smoothstep(both_cross_w))
+
+        th_ang = _clamp_thumb_rom(*th_ang)
+        q_cmc, q_th_mcp, q_th_ip, p_th_mcp, p_th_ip, _, _ = _eval_thumb_fk_quats(
+            posed_quats[h_b], posed_heads[t_cmc_b], rest, h_b, t_cmc_b, th_db, th_tb,
+            palm_up_axis, palm_fwd_axis, sx_sign, *th_ang,
+        )
+        posed_quats[t_cmc_b] = q_cmc
+        posed_heads[th_db] = p_th_mcp
+        posed_quats[th_db] = q_th_mcp
+        posed_heads[th_tb] = p_th_ip
+        posed_quats[th_tb] = q_th_ip
+        thenar_opp[slot_i] = float(max(0.0, min(1.0, (th_ang[0] + 10.0) / 40.0)))
+
+    # Legs & Feet
+    resolved_feet = getattr(rig, "_resolved_foot_angles", None) or {}
+    for is_l, side_k, t_k, s_k, f_k, ul_key, ll_key in (
+        (True, "L", "thigh_L", "shin_L", "foot_L", "upper_leg_L", "lower_leg_L"),
+        (False, "R", "thigh_R", "shin_R", "foot_R", "upper_leg_R", "lower_leg_R"),
+    ):
+        tb, sb, fb = BONE_INDEX[t_k], BONE_INDEX[s_k], BONE_INDEX[f_k]
+        ul_p, ll_p = parts.get(ul_key), parts.get(ll_key)
+        deg_t = float(ul_p.rotation) if ul_p is not None else 90.0
+        deg_s = float(ll_p.rotation) if ll_p is not None else 90.0
+
+        hip_p = t_pos + _quat_rotate_vec(pel_q, rest.bone_heads[tb])
+        posed_heads[tb] = hip_p
+
+        rad_t = math.radians(deg_t - rot_deg)
+        rad_s = math.radians(deg_s - rot_deg)
+        t_plane = np.array([math.cos(rad_t), -math.sin(rad_t), 0.0], dtype=np.float32)
+        s_plane = np.array([math.cos(rad_s), -math.sin(rad_s), 0.0], dtype=np.float32)
+
+        t_fwd = 0.24 * max(0.0, 1.0 - math.sin(rad_t))
+        t_dir = _quat_rotate_vec(q_torso_base, np.array([t_plane[0], t_plane[1], t_fwd], dtype=np.float32))
+        t_dir /= max(1e-6, float(np.linalg.norm(t_dir)))
+
+        t_rest_y = _quat_rotate_vec(q_torso_base, rest.bone_dirs[tb])
+        q_t = _quat_mul(_quat_from_two_vecs(t_rest_y, t_dir), q_torso_base)
+        posed_quats[tb] = q_t
+        knee_p = hip_p + t_dir * rest.uleg_len
+        posed_heads[sb] = knee_p
+
+        s_dir = _quat_rotate_vec(q_torso_base, np.array([s_plane[0], s_plane[1], t_fwd * 0.35], dtype=np.float32))
+        s_dir /= max(1e-6, float(np.linalg.norm(s_dir)))
+        s_rest_y = _quat_rotate_vec(q_torso_base, rest.bone_dirs[sb])
+        q_s = _quat_mul(_quat_from_two_vecs(s_rest_y, s_dir), q_torso_base)
+        posed_quats[sb] = q_s
+
+        ankle_p = knee_p + s_dir * rest.lleg_len
+        posed_heads[fb] = ankle_p
+        shoe_deg = resolved_feet.get(side_k)
+        splay_deg = -2.5 if is_l else 2.5
+        if shoe_deg is not None:
+            f_yaw = math.radians((float(shoe_deg) - 90.0 - rot_deg) * 0.25 + splay_deg)
+            q_foot_base = q_torso_base
+        else:
+            f_yaw = math.radians(splay_deg)
+            q_foot_base = q_s
+        posed_quats[fb] = _quat_mul(
+            _quat_from_axis_angle(_quat_rotate_vec(q_foot_base, np.array([0.0, 1.0, 0.0], dtype=np.float32)), f_yaw),
+            q_foot_base,
+        )
+
+    # Convert (posed_heads, posed_quats) -> delta dual quaternions from rest pose!
+    dq_r = np.zeros((NUM_BONES, 4), dtype=np.float32)
+    dq_d = np.zeros((NUM_BONES, 4), dtype=np.float32)
+    for b in range(NUM_BONES):
+        qr, qd = _rigid_delta_to_dq(rest.bone_heads[b], posed_heads[b], posed_quats[b])
+        dq_r[b] = qr
+        dq_d[b] = qd
+
+    # Ribcage capsule endpoints in posed space
+    chest_p0 = t_pos + _quat_rotate_vec(sc_q, np.array([0.0, -rest.torso_h * 0.10, 0.0], dtype=np.float32))
+    chest_p1 = t_pos + _quat_rotate_vec(sc_q, np.array([0.0, rest.torso_h * 0.44, 0.0], dtype=np.float32))
+    return dq_r, dq_d, bulge_factors, chest_p0, chest_p1, posed_quats, joint_flex_sin, thenar_opp
+
+
+def evaluate_pose_dq_3d(
+    rig: Any,
+    rest: SkeletonRestPose,
+    tilt_wrist_bone: bool = True,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Computes delta dual quaternions `(dq_r, dq_d)` + XPBD bulge factors + ribcage capsule from a `PuppetCharacter`."""
+    dq_r, dq_d, bulge_factors, chest_p0, chest_p1, _, _, _ = evaluate_pose_dq_3d_ex(
+        rig, rest, tilt_wrist_bone=tilt_wrist_bone,
+    )
+    return dq_r, dq_d, bulge_factors, chest_p0, chest_p1
+
+
+def deform_watertight_body(
+    mesh_data: WatertightHumanoidData,
+    rig: Any,
+    n_xpbd_iters: int = 5,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Runs DQS + XPBD soft-tissue deformation and returns `(render_verts, render_normals)`."""
+    dq_r, dq_d, bulge_factors, c_p0, c_p1, posed_quats, _, _ = evaluate_pose_dq_3d_ex(rig, mesh_data.rest_pose)
+    dqs_verts = skin_dqs_numba(
+        mesh_data.sim_verts, mesh_data.bone_ids, mesh_data.bone_weights, dq_r, dq_d,
+    )
+    bulge_scale = max(2.0, mesh_data.rest_pose.arm_r * 0.45)
+    c_rx = max(2.0, mesh_data.rest_pose.torso_w * 0.32)
+    c_rz = max(2.0, mesh_data.rest_pose.torso_h * 0.12)
+    sc_q = posed_quats[BONE_INDEX["spine_chest"]]
+    chest_right = _quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+    chest_fwd = _quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    solved_verts = xpbd_solve_numba(
+        dqs_verts,
+        mesh_data.sim_tris,
+        mesh_data.edge_pairs,
+        mesh_data.edge_rest_len,
+        mesh_data.edge_compliance,
+        mesh_data.tether_stiffness,
+        mesh_data.bulge_weights,
+        bulge_factors,
+        float(bulge_scale),
+        c_p0,
+        c_p1,
+        float(c_rx),
+        float(c_rz),
+        chest_right,
+        chest_fwd,
+        mesh_data.bone_ids,
+        int(n_xpbd_iters),
+    )
+    solved_normals = compute_normals_numba(solved_verts, mesh_data.sim_tris)
+    ren_idx = mesh_data.render_sim_idx
+    return solved_verts[ren_idx], solved_normals[ren_idx]
+
+
+def _dq_transform_point(qr: np.ndarray, qd: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """Transforms 3D rest point `p` by unit dual quaternion `(qr, qd)`."""
+    rw, rx, ry, rz = float(qr[0]), float(qr[1]), float(qr[2]), float(qr[3])
+    dw, dx, dy, dz = float(qd[0]), float(qd[1]), float(qd[2]), float(qd[3])
+    tx = 2.0 * (-dw * rx + dx * rw - dy * rz + dz * ry)
+    ty = 2.0 * (-dw * ry + dx * rz + dy * rw - dz * rx)
+    tz = 2.0 * (-dw * rz - dx * ry + dy * rx + dz * rw)
+    rp = _quat_rotate_vec(qr, p)
+    return np.array([rp[0] + tx, rp[1] + ty, rp[2] + tz], dtype=np.float32)
+
+
+def build_hand_ao_capsules(
+    rest: SkeletonRestPose,
+    dq_r: np.ndarray,
+    dq_d: np.ndarray,
+    posed_quats: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Builds posed 3-segment digit capsules (5 digits x 3 segs) & palm frames for both hands."""
+    cap_a = np.zeros((2, 15, 3), dtype=np.float32)
+    cap_b = np.zeros((2, 15, 3), dtype=np.float32)
+    cap_r = np.zeros((2, 15), dtype=np.float32)
+    palm_orig = np.zeros((2, 3), dtype=np.float32)
+    palm_ax = np.zeros((2, 3), dtype=np.float32)
+    palm_up = np.zeros((2, 3), dtype=np.float32)
+    palm_fwd = np.zeros((2, 3), dtype=np.float32)
+    palm_dims = np.zeros((2, 3), dtype=np.float32)
+    fwd_w = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+
+    for side_i, (is_l, sfx) in enumerate(((True, "L"), (False, "R"))):
+        sx_s = -1.0 if is_l else 1.0
+        h_b = BONE_INDEX[f"hand_{sfx}"]
+        m_b = BONE_INDEX[f"middle_{sfx}"]
+        t_cmc = BONE_INDEX[f"thumb_cmc_{sfx}"]
+        t_mcp = BONE_INDEX[f"thumb_{sfx}"]
+        t_ip = BONE_INDEX[f"thumb_tip_{sfx}"]
+
+        palm_len_est = max(1e-4, float(np.dot(rest.bone_heads[m_b] - rest.bone_heads[h_b], rest.bone_dirs[h_b])) / 0.90)
+        W_p = palm_len_est / 1.03
+        palm_len = 0.84 * 1.030 * W_p
+        palm_w = 0.540 * W_p
+        palm_t = 0.205 * W_p
+
+        wri_p = _dq_transform_point(dq_r[h_b], dq_d[h_b], rest.bone_heads[h_b])
+        rest_up = np.cross(fwd_w, rest.bone_dirs[h_b]) * sx_s
+        pax = _quat_rotate_vec(posed_quats[h_b], rest.bone_dirs[h_b])
+        pup = _quat_rotate_vec(posed_quats[h_b], rest_up)
+        pfw = _quat_rotate_vec(posed_quats[h_b], fwd_w)
+        palm_orig[side_i] = wri_p
+        palm_ax[side_i] = pax
+        palm_up[side_i] = pup
+        palm_fwd[side_i] = pfw
+        palm_dims[side_i] = (palm_len, palm_w, palm_t)
+
+        # Digit 1: Thumb (slots 0, 1, 2)
+        p_cmc = _dq_transform_point(dq_r[t_cmc], dq_d[t_cmc], rest.bone_heads[t_cmc])
+        p_tm = _dq_transform_point(dq_r[t_mcp], dq_d[t_mcp], rest.bone_heads[t_mcp])
+        p_ti = _dq_transform_point(dq_r[t_ip], dq_d[t_ip], rest.bone_heads[t_ip])
+        l_t_prox = max(1e-4, float(np.linalg.norm(rest.bone_heads[t_ip] - rest.bone_heads[t_mcp])))
+        p_tt = p_ti + _quat_rotate_vec(posed_quats[t_ip], rest.bone_dirs[t_ip]) * (0.90 * l_t_prox)
+        r_th = 0.132 * W_p
+        cap_a[side_i, 0], cap_b[side_i, 0], cap_r[side_i, 0] = p_cmc, p_tm, r_th * 1.15
+        cap_a[side_i, 1], cap_b[side_i, 1], cap_r[side_i, 1] = p_tm, p_ti, r_th * 1.05
+        cap_a[side_i, 2], cap_b[side_i, 2], cap_r[side_i, 2] = p_ti, p_tt, r_th * 0.88
+
+        # Digits 2..5: Index, Middle, Ring, Pinky (slots 3..14)
+        for f_k, (dname, r_frac) in enumerate((("index", 0.224), ("middle", 0.232), ("ring", 0.220), ("pinky", 0.192))):
+            bm = BONE_INDEX[f"{dname}_{sfx}"]
+            bp = BONE_INDEX[f"{dname}_pip_{sfx}"]
+            bd = BONE_INDEX[f"{dname}_tip_{sfx}"]
+            pm = _dq_transform_point(dq_r[bm], dq_d[bm], rest.bone_heads[bm])
+            pp = _dq_transform_point(dq_r[bp], dq_d[bp], rest.bone_heads[bp])
+            pd = _dq_transform_point(dq_r[bd], dq_d[bd], rest.bone_heads[bd])
+            f_len = max(1e-4, float(np.linalg.norm(rest.bone_heads[bp] - rest.bone_heads[bm])) / 0.46)
+            pt = pd + _quat_rotate_vec(posed_quats[bd], rest.bone_dirs[bd]) * (0.23 * f_len)
+            rf = r_frac * palm_w
+            s0 = (f_k + 1) * 3
+            cap_a[side_i, s0], cap_b[side_i, s0], cap_r[side_i, s0] = pm, pp, rf * 0.96
+            cap_a[side_i, s0 + 1], cap_b[side_i, s0 + 1], cap_r[side_i, s0 + 1] = pp, pd, rf * 0.86
+            cap_a[side_i, s0 + 2], cap_b[side_i, s0 + 2], cap_r[side_i, s0 + 2] = pd, pt, rf * 0.74
+
+    return cap_a, cap_b, cap_r, palm_orig, palm_ax, palm_up, palm_fwd, palm_dims
+
+
+@jit_fast(cache=True)
+def compute_hand_contact_ao_numba(
+    sim_verts: np.ndarray,
+    sim_normals: np.ndarray,
+    base_colors: np.ndarray,
+    render_sim_idx: np.ndarray,
+    hand_ao_vert_idx: np.ndarray,
+    hand_ao_side: np.ndarray,
+    hand_ao_digit: np.ndarray,
+    hand_ao_base: np.ndarray,
+    hand_ao_flex_bone: np.ndarray,
+    hand_ao_flex_w: np.ndarray,
+    joint_flex_sin: np.ndarray,
+    cap_a: np.ndarray,
+    cap_b: np.ndarray,
+    cap_r: np.ndarray,
+    palm_orig: np.ndarray,
+    palm_ax: np.ndarray,
+    palm_up: np.ndarray,
+    palm_fwd: np.ndarray,
+    palm_dims: np.ndarray,
+) -> np.ndarray:
+    """Computes live pose-space inter-finger proximity, palm-pocket, and flexion-crease skin AO."""
+    n_sim = sim_verts.shape[0]
+    sim_ao = np.full(n_sim, -1.0, dtype=np.float32)
+
+    n_h = hand_ao_vert_idx.shape[0]
+    for k in range(n_h):
+        vi = hand_ao_vert_idx[k]
+        sd = hand_ao_side[k]
+        my_d = hand_ao_digit[k]
+        px, py, pz = sim_verts[vi, 0], sim_verts[vi, 1], sim_verts[vi, 2]
+        nx, ny, nz = sim_normals[vi, 0], sim_normals[vi, 1], sim_normals[vi, 2]
+
+        # 1. Inter-digit capsule contact occlusion (separates curled fingers & casts thumb shadow)
+        occ_digit = 0.0
+        for d_other in range(1, 6):
+            if d_other == my_d:
+                continue
+            if my_d >= 2 and d_other >= 2 and abs(d_other - my_d) > 1:
+                continue
+            s_base = (d_other - 1) * 3
+            for seg_i in range(3):
+                si = s_base + seg_i
+                ax = cap_a[sd, si, 0]
+                ay = cap_a[sd, si, 1]
+                az = cap_a[sd, si, 2]
+                abx = cap_b[sd, si, 0] - ax
+                aby = cap_b[sd, si, 1] - ay
+                abz = cap_b[sd, si, 2] - az
+                ab2 = abx * abx + aby * aby + abz * abz
+                t = 0.0
+                if ab2 > 1e-7:
+                    t = ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / ab2
+                    if t < 0.0:
+                        t = 0.0
+                    elif t > 1.0:
+                        t = 1.0
+                dx = (ax + abx * t) - px
+                dy = (ay + aby * t) - py
+                dz = (az + abz * t) - pz
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                rc = cap_r[sd, si]
+                r_far = rc * 2.35
+                if dist < r_far:
+                    t_d = (r_far - dist) / max(1e-5, rc * 1.35)
+                    if t_d > 1.0:
+                        t_d = 1.0
+                    facing = 1.0
+                    if dist > 1e-5:
+                        nd = (nx * dx + ny * dy + nz * dz) / dist
+                        facing = nd * 0.72 + 0.28
+                        if facing < 0.0:
+                            facing = 0.0
+                    c_val = 0.36 * t_d * t_d * facing
+                    if c_val > occ_digit:
+                        occ_digit = c_val
+
+        # 2. Curled finger-to-palm pocket occlusion
+        occ_palm = 0.0
+        if my_d >= 2:
+            rx = px - palm_orig[sd, 0]
+            ry = py - palm_orig[sd, 1]
+            rz = pz - palm_orig[sd, 2]
+            lx = rx * palm_ax[sd, 0] + ry * palm_ax[sd, 1] + rz * palm_ax[sd, 2]
+            lu = rx * palm_up[sd, 0] + ry * palm_up[sd, 1] + rz * palm_up[sd, 2]
+            lz = rx * palm_fwd[sd, 0] + ry * palm_fwd[sd, 1] + rz * palm_fwd[sd, 2]
+            plen = palm_dims[sd, 0]
+            pw = palm_dims[sd, 1]
+            pt = palm_dims[sd, 2]
+            if 0.05 * plen < lx < 0.98 * plen and abs(lu) < 1.15 * pw and lz < pt * 3.0:
+                tz = (pt * 3.0 - lz) / max(1e-5, pt * 2.0)
+                if tz > 1.0:
+                    tz = 1.0
+                if tz > 0.0:
+                    nd_p = -(nx * palm_fwd[sd, 0] + ny * palm_fwd[sd, 1] + nz * palm_fwd[sd, 2])
+                    fp = nd_p * 0.70 + 0.30
+                    if fp > 0.0:
+                        occ_palm = 0.26 * tz * tz * fp
+
+        # 3. Pose-driven palmar flexion crease darkening (0 when open, crisp when curled)
+        occ_crease = 0.0
+        fb = hand_ao_flex_bone[k]
+        if fb >= 0:
+            s_fl = joint_flex_sin[fb]
+            if s_fl > 0.02:
+                occ_crease = 0.22 * hand_ao_flex_w[k] * s_fl
+
+        extra = occ_digit + occ_palm + occ_crease
+        if extra > 0.44:
+            extra = 0.44
+        ao_v = hand_ao_base[k] * (1.0 - extra)
+        if ao_v < 0.54:
+            ao_v = 0.54
+        sim_ao[vi] = ao_v
+
+    out_cols = base_colors.copy()
+    n_ren = render_sim_idx.shape[0]
+    for r_i in range(n_ren):
+        ao_v = sim_ao[render_sim_idx[r_i]]
+        if ao_v >= 0.0:
+            occ = 1.0 - ao_v
+            if occ < 0.0:
+                occ = 0.0
+            out_cols[r_i, 0] = 1.0 - occ * 0.62
+            out_cols[r_i, 1] = 1.0 - occ * 0.86
+            out_cols[r_i, 2] = 1.0 - occ * 0.96
+            out_cols[r_i, 3] = 1.0
+    return out_cols
+
+
+__all__ = [
+    "apply_hand_psd_numba",
+    "build_hand_ao_capsules",
+    "compute_hand_contact_ao_numba",
+    "compute_normals_numba",
+    "deform_watertight_body",
+    "enforce_arm_volume_numba",
+    "enforce_shoulder_arch_numba",
+    "evaluate_pose_dq_3d",
+    "evaluate_pose_dq_3d_ex",
+    "sculpt_arm_anatomy_numba",
+    "skin_dqs_numba",
+    "taubin_smooth_numba",
+    "xpbd_solve_numba",
+]

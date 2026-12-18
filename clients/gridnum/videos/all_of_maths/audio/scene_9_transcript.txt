@@ -1,0 +1,9 @@
+जहाँ Topology हमें ये दिखाती है कि shape बदलने के बाद भी spaces आपस में कैसे जुड़े रहते हैं, वहीं हमारी physical world से हमें बहुत सारा बिखरा हुआ raw data मिलता है। इस data को process करने और उसे reliable models में बदलने के लिए हम Statistics का use करते हैं।
+
+इसकी शुरुआत descriptive statistics से होती है। इसमें Mean हमें overall average बताता है, जबकि median sorted data की ठीक बीच की value दिखाता है। Data अपने average से कितना फैला हुआ है, ये नापने के लिए हम standard deviation का use करते हैं। अगर standard deviation high है, तो इसका मतलब है कि values काफी बिखरी हुई हैं—और कई systems में यही ज़्यादा unpredictability या risk दिखाता है।
+
+Descriptive statistics पुराने data को summarize करती है, लेकिन uncertain future को predict करने के लिए हम इन summaries को Probability के साथ जोड़ देते हैं। Probability किसी चीज़ के होने के chance को 0 से 1 तक के एक number में दिखाती है। इसमें 0 का मतलब है कि वो चीज़ बिल्कुल impossible है, और 1 का मतलब है कि उसका होना पक्का है।
+
+Example के तौर पर, अगर तुम एक fair coin को toss करो, तो उसमें heads आने की probability 0.5 होती है और tails आने की भी 0.5—यानी दोनों का बराबर, 50-50% chance होता है।
+
+जब हम किसी random experiment को बार-बार करते हैं, तो ये सारे अलग-अलग और messy results भी मिलकर एक stable और predictable pattern बना लेते हैं। और फिर Binomial या Normal distribution जैसे mathematical models का use करके, हम complex events की probability भी काफी accurately calculate कर सकते हैं।

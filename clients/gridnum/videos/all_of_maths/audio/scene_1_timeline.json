@@ -1,0 +1,979 @@
+{
+  "words": [
+    {
+      "word": "Maths",
+      "start": 0.0,
+      "end": 0.375,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "सिर्फ",
+      "start": 0.385,
+      "end": 0.76,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "formulas",
+      "start": 0.77,
+      "end": 1.376,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 1.386,
+      "end": 1.53,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "कोई",
+      "start": 1.54,
+      "end": 1.761,
+      "viseme": "H",
+      "confidence": 0.92
+    },
+    {
+      "word": "random",
+      "start": 1.771,
+      "end": 2.223,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "list",
+      "start": 2.233,
+      "end": 2.531,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "नहीं",
+      "start": 2.541,
+      "end": 2.839,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 2.849,
+      "end": 3.08,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "ये",
+      "start": 3.62,
+      "end": 3.785,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 3.795,
+      "end": 3.959,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "structured",
+      "start": 3.969,
+      "end": 4.832,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "system",
+      "start": 4.842,
+      "end": 5.355,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है,",
+      "start": 5.365,
+      "end": 5.54,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "जो",
+      "start": 5.9,
+      "end": 6.028,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "हमारी",
+      "start": 6.038,
+      "end": 6.374,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "दुनिया",
+      "start": 6.384,
+      "end": 6.788,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 6.798,
+      "end": 6.926,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "hidden",
+      "start": 6.936,
+      "end": 7.341,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "patterns",
+      "start": 7.351,
+      "end": 7.894,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 7.904,
+      "end": 8.032,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "decode",
+      "start": 8.042,
+      "end": 8.446,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "करता",
+      "start": 8.456,
+      "end": 8.723,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 8.733,
+      "end": 8.94,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "Maths",
+      "start": 9.48,
+      "end": 9.896,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "की",
+      "start": 9.906,
+      "end": 10.066,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "लगभग",
+      "start": 10.076,
+      "end": 10.407,
+      "viseme": "H",
+      "confidence": 0.92
+    },
+    {
+      "word": "हर",
+      "start": 10.417,
+      "end": 10.577,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "branch",
+      "start": 10.587,
+      "end": 11.088,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 11.098,
+      "end": 11.258,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पीछे",
+      "start": 11.268,
+      "end": 11.599,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 11.609,
+      "end": 11.769,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "ही",
+      "start": 11.779,
+      "end": 11.939,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "वजह",
+      "start": 11.949,
+      "end": 12.195,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 12.205,
+      "end": 12.46,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "जब",
+      "start": 13.3,
+      "end": 13.451,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "भी",
+      "start": 13.461,
+      "end": 13.611,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हमारे",
+      "start": 13.621,
+      "end": 14.013,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "पुराने",
+      "start": 14.023,
+      "end": 14.496,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "tools",
+      "start": 14.506,
+      "end": 14.897,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "किसी",
+      "start": 14.907,
+      "end": 15.219,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "नई",
+      "start": 15.229,
+      "end": 15.38,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "problem",
+      "start": 15.39,
+      "end": 15.942,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 15.952,
+      "end": 16.103,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "solve",
+      "start": 16.113,
+      "end": 16.505,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "करने",
+      "start": 16.515,
+      "end": 16.826,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "में",
+      "start": 16.836,
+      "end": 17.067,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "fail",
+      "start": 17.077,
+      "end": 17.389,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हुए,",
+      "start": 17.399,
+      "end": 17.64,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "तब",
+      "start": 18.16,
+      "end": 18.31,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 18.32,
+      "end": 18.47,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "नई",
+      "start": 18.48,
+      "end": 18.63,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "branch",
+      "start": 18.64,
+      "end": 19.11,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "बनी।",
+      "start": 19.12,
+      "end": 19.44,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "यहाँ",
+      "start": 19.96,
+      "end": 20.412,
+      "viseme": "D",
+      "confidence": 0.92
+    },
+    {
+      "word": "हर",
+      "start": 20.422,
+      "end": 20.642,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "नया",
+      "start": 20.652,
+      "end": 20.988,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "step",
+      "start": 20.998,
+      "end": 21.46,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पिछले",
+      "start": 21.68,
+      "end": 21.97,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "वाले",
+      "start": 21.98,
+      "end": 22.21,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "से",
+      "start": 22.22,
+      "end": 22.33,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "जुड़ा",
+      "start": 22.34,
+      "end": 22.63,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "है।",
+      "start": 22.64,
+      "end": 22.82,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "इसलिए",
+      "start": 23.4,
+      "end": 23.84,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पूरी",
+      "start": 24.06,
+      "end": 24.407,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "picture",
+      "start": 24.417,
+      "end": 25.032,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "समझने",
+      "start": 25.042,
+      "end": 25.478,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 25.488,
+      "end": 25.656,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "लिए,",
+      "start": 25.666,
+      "end": 25.924,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "हमें",
+      "start": 25.934,
+      "end": 26.281,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "इसके",
+      "start": 26.291,
+      "end": 26.638,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "पूरे",
+      "start": 26.648,
+      "end": 26.995,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "map",
+      "start": 27.005,
+      "end": 27.262,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "को",
+      "start": 27.272,
+      "end": 27.441,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "एक",
+      "start": 27.451,
+      "end": 27.619,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "logical",
+      "start": 27.629,
+      "end": 28.244,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "order",
+      "start": 28.254,
+      "end": 28.69,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "में",
+      "start": 28.7,
+      "end": 28.958,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "देखना",
+      "start": 28.968,
+      "end": 29.404,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "होगा।",
+      "start": 29.414,
+      "end": 29.86,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "तो",
+      "start": 30.56,
+      "end": 30.679,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "चलो,",
+      "start": 30.689,
+      "end": 30.872,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "बिल्कुल",
+      "start": 30.882,
+      "end": 31.322,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "शुरुआत",
+      "start": 31.332,
+      "end": 31.708,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "से",
+      "start": 31.718,
+      "end": 31.836,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "शुरू",
+      "start": 31.846,
+      "end": 32.094,
+      "viseme": "E",
+      "confidence": 0.92
+    },
+    {
+      "word": "करते",
+      "start": 32.104,
+      "end": 32.351,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "हैं—shapes",
+      "start": 32.361,
+      "end": 32.94,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "और",
+      "start": 33.48,
+      "end": 33.655,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "curves",
+      "start": 33.665,
+      "end": 34.209,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 34.219,
+      "end": 34.394,
+      "viseme": "F",
+      "confidence": 0.92
+    },
+    {
+      "word": "आने",
+      "start": 34.404,
+      "end": 34.671,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "से",
+      "start": 34.681,
+      "end": 34.856,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "भी",
+      "start": 34.866,
+      "end": 35.04,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "पहले,",
+      "start": 35.05,
+      "end": 35.42,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "इंसान",
+      "start": 35.9,
+      "end": 36.428,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 36.438,
+      "end": 36.642,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "बनाए",
+      "start": 36.653,
+      "end": 37.073,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "सबसे",
+      "start": 37.083,
+      "end": 37.503,
+      "viseme": "A",
+      "confidence": 0.92
+    },
+    {
+      "word": "पहले",
+      "start": 37.513,
+      "end": 37.933,
+      "viseme": "C",
+      "confidence": 0.92
+    },
+    {
+      "word": "और",
+      "start": 37.943,
+      "end": 38.148,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "सबसे",
+      "start": 38.158,
+      "end": 38.578,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "basic",
+      "start": 38.588,
+      "end": 39.115,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "tool",
+      "start": 39.125,
+      "end": 39.545,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "के",
+      "start": 39.555,
+      "end": 39.76,
+      "viseme": "B",
+      "confidence": 0.92
+    },
+    {
+      "word": "साथ।",
+      "start": 39.77,
+      "end": 40.2,
+      "viseme": "C",
+      "confidence": 0.92
+    }
+  ],
+  "phrases": [
+    {
+      "text": "Maths सिर्फ formulas की कोई random list नहीं है।",
+      "start": 0.0,
+      "end": 3.08,
+      "word_indices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    },
+    {
+      "text": "ये एक structured system है,",
+      "start": 3.62,
+      "end": 5.54,
+      "word_indices": [
+        9,
+        10,
+        11,
+        12,
+        13
+      ]
+    },
+    {
+      "text": "जो हमारी दुनिया के hidden patterns को decode करता है।",
+      "start": 5.9,
+      "end": 8.94,
+      "word_indices": [
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ]
+    },
+    {
+      "text": "Maths की लगभग हर branch के पीछे एक ही वजह है।",
+      "start": 9.48,
+      "end": 12.46,
+      "word_indices": [
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34
+      ]
+    },
+    {
+      "text": "जब भी हमारे पुराने tools किसी नई problem को solve करने में fail हुए,",
+      "start": 13.3,
+      "end": 17.64,
+      "word_indices": [
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48
+      ]
+    },
+    {
+      "text": "तब एक नई branch बनी।",
+      "start": 18.16,
+      "end": 19.44,
+      "word_indices": [
+        49,
+        50,
+        51,
+        52,
+        53
+      ]
+    },
+    {
+      "text": "यहाँ हर नया step पिछले वाले से जुड़ा है।",
+      "start": 19.96,
+      "end": 22.82,
+      "word_indices": [
+        54,
+        55,
+        56,
+        57,
+        58,
+        59,
+        60,
+        61,
+        62
+      ]
+    },
+    {
+      "text": "इसलिए पूरी picture समझने के लिए, हमें इसके पूरे map को एक logical order में देखना होगा।",
+      "start": 23.4,
+      "end": 29.86,
+      "word_indices": [
+        63,
+        64,
+        65,
+        66,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79
+      ]
+    },
+    {
+      "text": "तो चलो, बिल्कुल शुरुआत से शुरू करते हैं—shapes",
+      "start": 30.56,
+      "end": 32.94,
+      "word_indices": [
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87
+      ]
+    },
+    {
+      "text": "और curves के आने से भी पहले,",
+      "start": 33.48,
+      "end": 35.42,
+      "word_indices": [
+        88,
+        89,
+        90,
+        91,
+        92,
+        93,
+        94
+      ]
+    },
+    {
+      "text": "इंसान के बनाए सबसे पहले और सबसे basic tool के साथ।",
+      "start": 35.9,
+      "end": 40.2,
+      "word_indices": [
+        95,
+        96,
+        97,
+        98,
+        99,
+        100,
+        101,
+        102,
+        103,
+        104,
+        105
+      ]
+    }
+  ],
+  "silence_gaps": [
+    {
+      "start": 3.08,
+      "end": 3.62
+    },
+    {
+      "start": 8.94,
+      "end": 9.48
+    },
+    {
+      "start": 12.46,
+      "end": 13.3
+    },
+    {
+      "start": 17.64,
+      "end": 18.16
+    },
+    {
+      "start": 19.44,
+      "end": 19.96
+    },
+    {
+      "start": 22.82,
+      "end": 23.4
+    },
+    {
+      "start": 29.86,
+      "end": 30.56
+    },
+    {
+      "start": 32.94,
+      "end": 33.48
+    },
+    {
+      "start": 35.42,
+      "end": 35.9
+    }
+  ],
+  "meta": {
+    "duration_s": 40.4705,
+    "provider": "client_audio",
+    "voice_id": "client_voiceover",
+    "audio_path": "C:\\Users\\priyanshu\\OneDrive\\Documents\\Programming Stuffs\\combined\\clients\\gridnum\\videos\\all_of_maths\\audio\\scene_1_clean.wav",
+    "created_at": "2026-12-13T14:27:57.385933+00:00",
+    "model": "",
+    "sample_rate": 48000,
+    "alignment_method": "gemini_acoustic"
+  }
+}

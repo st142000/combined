@@ -1,0 +1,112 @@
+[
+  {
+    "scene": 1,
+    "wav": "scene_1_clean.wav",
+    "timeline": "scene_1_timeline.json",
+    "transcript": "scene_1_transcript.txt",
+    "start_s": 0.0,
+    "duration_s": 40.4705,
+    "end_s": 40.4705,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 2,
+    "wav": "scene_2_clean.wav",
+    "timeline": "scene_2_timeline.json",
+    "transcript": "scene_2_transcript.txt",
+    "start_s": 41.0205,
+    "duration_s": 131.8223,
+    "end_s": 172.8428,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 3,
+    "wav": "scene_3_clean.wav",
+    "timeline": "scene_3_timeline.json",
+    "transcript": "scene_3_transcript.txt",
+    "start_s": 173.3928,
+    "duration_s": 93.18,
+    "end_s": 266.5728,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 4,
+    "wav": "scene_4_clean.wav",
+    "timeline": "scene_4_timeline.json",
+    "transcript": "scene_4_transcript.txt",
+    "start_s": 267.1228,
+    "duration_s": 100.0253,
+    "end_s": 367.1481,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 5,
+    "wav": "scene_5_clean.wav",
+    "timeline": "scene_5_timeline.json",
+    "transcript": "scene_5_transcript.txt",
+    "start_s": 367.6981,
+    "duration_s": 119.097,
+    "end_s": 486.7951,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 6,
+    "wav": "scene_6_clean.wav",
+    "timeline": "scene_6_timeline.json",
+    "transcript": "scene_6_transcript.txt",
+    "start_s": 487.3451,
+    "duration_s": 97.7651,
+    "end_s": 585.1101,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 7,
+    "wav": "scene_7_clean.wav",
+    "timeline": "scene_7_timeline.json",
+    "transcript": "scene_7_transcript.txt",
+    "start_s": 585.6601,
+    "duration_s": 54.5352,
+    "end_s": 640.1953,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 8,
+    "wav": "scene_8_clean.wav",
+    "timeline": "scene_8_timeline.json",
+    "transcript": "scene_8_transcript.txt",
+    "start_s": 640.7453,
+    "duration_s": 71.1752,
+    "end_s": 711.9205,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 9,
+    "wav": "scene_9_clean.wav",
+    "timeline": "scene_9_timeline.json",
+    "transcript": "scene_9_transcript.txt",
+    "start_s": 712.4705,
+    "duration_s": 108.6751,
+    "end_s": 821.1456,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 10,
+    "wav": "scene_10_clean.wav",
+    "timeline": "scene_10_timeline.json",
+    "transcript": "scene_10_transcript.txt",
+    "start_s": 821.6956,
+    "duration_s": 53.8201,
+    "end_s": 875.5157,
+    "pad_after_s": 0.55
+  },
+  {
+    "scene": 11,
+    "wav": "scene_11_clean.wav",
+    "timeline": "scene_11_timeline.json",
+    "transcript": "scene_11_transcript.txt",
+    "start_s": 876.0657,
+    "duration_s": 61.1853,
+    "end_s": 937.251,
+    "pad_after_s": 0.0
+  }
+]

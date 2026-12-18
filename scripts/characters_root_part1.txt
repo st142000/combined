@@ -1,0 +1,1530 @@
+
+================================================================================
+# FILE: __init__.py
+================================================================================
+"""
+Engine Characters Package
+Modular, production-grade 2D rigged puppet characters with Forward Kinematics (FK),
+procedural facial expressions, customizable hair, clothing, and accessories.
+"""
+
+from .types import (
+    FaceShape,
+    BodyType,
+    HairStyle,
+    ShirtStyle,
+    Expression,
+    HandPose,
+)
+
+from .palettes import (
+    SKIN_TONES,
+    SKIN_TRIADS,
+    HAIR_COLORS,
+    derive_skin_triad,
+)
+
+from .config import (
+    CharacterConfig,
+)
+
+from .presets import (
+    CharacterPresets,
+)
+
+from .registry import (
+    STUDIO_GLASSES_PEWTER,
+    CharacterLayerContext,
+    CharacterLayerFn,
+    apply_video_wardrobe,
+    clamp_wardrobe_chroma,
+    derive_wardrobe_accent,
+    get_character_layer,
+    list_character_layers,
+    list_client_characters,
+    load_client_characters,
+    register_character_layer,
+    resolve_character_config,
+    validate_client_characters,
+)
+
+from ._geom_math import (
+    get_face_points,
+    get_cap_crown_width,
+    EAR_CREST_RATIO,
+    _bezier_pts,
+    _draw_smooth_line,
+    _px,
+    _eff_sc,
+    _draw_circle_alpha,
+    _draw_ellipse_alpha,
+)
+
+from ._prim_base import (
+    WHITE,
+    FEATURE_COLOR,
+    MOUTH_COLOR,
+    PivotObject,
+    PuppetSegment,
+    PuppetCircle,
+    PuppetEllipse,
+)
+from ._prim_face import PuppetEye, PuppetEyebrow, PuppetHead, PuppetNose
+from ._prim_torso import (
+    PuppetNeck,
+    get_neck_specs,
+    get_torso_path,
+    get_shoulder_slope_y,
+    get_arm_clearance_mask,
+    PuppetTorso,
+)
+from ._prim_mouths import (
+    PuppetSmile,
+    PuppetFrown,
+    PuppetPill,
+    PuppetOpenMouth,
+    PuppetSmirk,
+    PuppetTalkingMouth,
+)
+
+from .hair import (
+    _draw_head_mask,
+    _draw_hair_back_drape,
+    _draw_hair,
+)
+
+from .accessories import (
+    _draw_accessories,
+)
+
+from .clothing import (
+    _draw_bowtie,
+    _make_ribbon_polygon,
+    _draw_shirt_and_neckwear,
+    _get_shirt_mods,
+)
+
+from .hands import (
+    render_character_arm_and_hand,
+)
+from .feet import (
+    render_character_leg_and_foot,
+)
+
+from .rig import PuppetCharacter
+from .studio_comp import draw_studio_composited_character
+from .mocap import (
+    DEFAULT_MEDIAPIPE_MODELS_DIR,
+    MocapClip,
+    MocapSample,
+    extract_mocap_from_video,
+    record_mocap_from_webcam,
+)
+
+from .archetypes import (
+    ManCharacter,
+    WomanCharacter,
+)
+
+__all__ = [
+    # Enums
+    "FaceShape",
+    "BodyType",
+    "HairStyle",
+    "ShirtStyle",
+    "Expression",
+    "HandPose",
+    # Palettes
+    "SKIN_TONES",
+    "SKIN_TRIADS",
+    "HAIR_COLORS",
+    "derive_skin_triad",
+    "WHITE",
+    "FEATURE_COLOR",
+    "MOUTH_COLOR",
+    # Config & Presets
+    "CharacterConfig",
+    "CharacterPresets",
+    # Client Registry & Custom Layers
+    "STUDIO_GLASSES_PEWTER",
+    "CharacterLayerContext",
+    "CharacterLayerFn",
+    "apply_video_wardrobe",
+    "clamp_wardrobe_chroma",
+    "derive_wardrobe_accent",
+    "register_character_layer",
+    "get_character_layer",
+    "list_character_layers",
+    "load_client_characters",
+    "list_client_characters",
+    "resolve_character_config",
+    "validate_client_characters",
+    # Geometry
+    "get_face_points",
+    "get_cap_crown_width",
+    "EAR_CREST_RATIO",
+    "_bezier_pts",
+    "_draw_smooth_line",
+    "_px",
+    "_eff_sc",
+    "_draw_circle_alpha",
+    "_draw_ellipse_alpha",
+    # Primitives
+    "PivotObject",
+    "PuppetSegment",
+    "PuppetCircle",
+    "PuppetEllipse",
+    "PuppetEye",
+    "PuppetEyebrow",
+    "PuppetHead",
+    "PuppetNose",
+    "PuppetNeck",
+    "get_neck_specs",
+    "get_torso_path",
+    "get_shoulder_slope_y",
+    "get_arm_clearance_mask",
+    "PuppetTorso",
+    "PuppetSmile",
+    "PuppetFrown",
+    "PuppetPill",
+    "PuppetOpenMouth",
+    "PuppetSmirk",
+    "PuppetTalkingMouth",
+    # Renderers & Caches
+    "draw_studio_composited_character",
+    "_draw_head_mask",
+    "_draw_hair_back_drape",
+    "_draw_hair",
+    "_draw_accessories",
+    "_draw_bowtie",
+    "_make_ribbon_polygon",
+    "_draw_shirt_and_neckwear",
+    "_get_shirt_mods",
+    "render_character_arm_and_hand",
+    "render_character_leg_and_foot",
+    # Rig, Mocap & Archetypes
+    "PuppetCharacter",
+    "DEFAULT_MEDIAPIPE_MODELS_DIR",
+    "MocapClip",
+    "MocapSample",
+    "extract_mocap_from_video",
+    "record_mocap_from_webcam",
+    "ManCharacter",
+    "WomanCharacter",
+]
+
+================================================================================
+# FILE: _acc_glasses.py
+================================================================================
+"""
+Optical eyewear geometry, glass sheen, and frame rim rendering for rigged 2D characters.
+"""
+
+import math
+from typing import Any, Dict, Tuple
+import skia
+
+from engine.core.rect import Rect
+from engine.core.surface import Surface, _parse_color
+from ._geom_math import get_face_points
+from ._hair_front import _get_hair_front_path
+from .config import CharacterConfig
+from .types import HairStyle
+
+
+def _draw_lens_glass_effect(canvas: skia.Canvas, lens_openings: skia.Path) -> None:
+    """Applies translucent glass tint and diagonal optical sheen inside all lens openings."""
+    bounds = lens_openings.getBounds()
+    if bounds.isEmpty():
+        return
+    cx, top_g, bot_g = float(bounds.centerX()), float(bounds.top()), float(bounds.bottom())
+    lens_tint = skia.GradientShader.MakeLinear(
+        points=[skia.Point(cx, top_g), skia.Point(cx, bot_g)],
+        colors=[_parse_color((24, 44, 52, 74)), _parse_color((38, 62, 68, 48)), _parse_color((56, 78, 84, 24))],
+        positions=[0.0, 0.55, 1.0],
+    )
+    canvas.drawPath(lens_openings, skia.Paint(Shader=lens_tint, AntiAlias=True))
+    sheen_grad = skia.GradientShader.MakeLinear(
+        points=[skia.Point(float(bounds.left()), top_g), skia.Point(float(bounds.right()), bot_g)],
+        colors=[_parse_color((255, 255, 255, 0)), _parse_color((255, 255, 255, 36)), _parse_color((220, 240, 255, 14)), _parse_color((255, 255, 255, 0))],
+        positions=[0.12, 0.34, 0.56, 0.85],
+    )
+    canvas.drawPath(lens_openings, skia.Paint(Shader=sheen_grad, AntiAlias=True))
+
+
+def _build_aviator_lens_path(cx: float, cy: float, rx: float, ry: float, is_right: bool) -> skia.Path:
+    """Builds the anatomical teardrop aviator lens contour."""
+    path = skia.Path()
+    sign = 1.0 if not is_right else -1.0
+    p_top_in, p_top_out = (cx + sign * rx * 0.84, cy - ry * 0.88), (cx - sign * rx * 0.60, cy - ry * 0.88)
+    p_outer, p_bot_out = (cx - sign * rx * 0.94, cy - ry * 0.18), (cx - sign * rx * 0.70, cy + ry * 0.82)
+    p_bot_tip, p_in_mid = (cx - sign * rx * 0.10, cy + ry * 0.95), (cx + sign * rx * 0.92, cy + ry * 0.12)
+
+    path.moveTo(float(p_top_in[0]), float(p_top_in[1]))
+    path.lineTo(float(p_top_out[0]), float(p_top_out[1]))
+    path.cubicTo(float(cx - sign * rx * 0.82), float(cy - ry * 0.88), float(cx - sign * rx * 0.94), float(cy - ry * 0.52), float(p_outer[0]), float(p_outer[1]))
+    path.cubicTo(float(cx - sign * rx * 0.94), float(cy + ry * 0.25), float(cx - sign * rx * 0.82), float(cy + ry * 0.68), float(p_bot_out[0]), float(p_bot_out[1]))
+    path.cubicTo(float(cx - sign * rx * 0.52), float(cy + ry * 0.95), float(cx - sign * rx * 0.28), float(cy + ry * 0.95), float(p_bot_tip[0]), float(p_bot_tip[1]))
+    path.cubicTo(float(cx + sign * rx * 0.22), float(cy + ry * 0.85), float(cx + sign * rx * 0.90), float(cy + ry * 0.52), float(p_in_mid[0]), float(p_in_mid[1]))
+    path.cubicTo(float(cx + sign * rx * 0.92), float(cy - ry * 0.35), float(cx + sign * rx * 0.88), float(cy - ry * 0.80), float(p_top_in[0]), float(p_top_in[1]))
+    path.close()
+    return path
+
+
+def _round_lens_geom(
+    left_cx: float, right_cx: float, lens_cy: float, lens_r: float, sw: float,
+    gw_scale: float, gh_scale: float, lens_openings: skia.Path,
+) -> Dict[str, Any]:
+    """Computes bridge/temple anchors and clear apertures for round/oval glasses."""
+    rx_lens = max(float(lens_r * gw_scale), 2.0)
+    ry_lens = max(float(lens_r * gh_scale), 2.0)
+    hinge_y = lens_cy - ry_lens * 0.22
+    dx_h = rx_lens * math.sqrt(max(0.0, 1.0 - min(1.0, abs(hinge_y - lens_cy) / max(1.0, ry_lens)) ** 2))
+    rim_l_x, rim_r_x = left_cx - dx_h, right_cx + dx_h
+    br_y = lens_cy - ry_lens * 0.10
+    dx_br = rx_lens * math.sqrt(max(0.0, 1.0 - min(1.0, abs(br_y - lens_cy) / max(1.0, ry_lens)) ** 2))
+    if gw_scale == 1.0 and gh_scale == 1.0:
+        r_clear = max(1.0, float(lens_r) - float(sw) * 0.45)
+        lens_openings.addCircle(float(left_cx), float(lens_cy), r_clear)
+        lens_openings.addCircle(float(right_cx), float(lens_cy), r_clear)
+    else:
+        rx_clear, ry_clear = max(1.0, rx_lens - float(sw) * 0.45), max(1.0, ry_lens - float(sw) * 0.45)
+        lens_openings.addOval(skia.Rect.MakeXYWH(float(left_cx - rx_clear), float(lens_cy - ry_clear), float(rx_clear * 2.0), float(ry_clear * 2.0)))
+        lens_openings.addOval(skia.Rect.MakeXYWH(float(right_cx - rx_clear), float(lens_cy - ry_clear), float(rx_clear * 2.0), float(ry_clear * 2.0)))
+    return {
+        "hinge_y": hinge_y, "rim_l_x": rim_l_x, "rim_r_x": rim_r_x,
+        "start_l_x": rim_l_x + sw * 0.5, "start_r_x": rim_r_x - sw * 0.5,
+        "br_y": br_y, "br_x0": left_cx + dx_br, "br_x1": right_cx - dx_br,
+        "br_apex_y": br_y - max(2.0, ry_lens * 0.32),
+        "rx_lens": rx_lens, "ry_lens": ry_lens, "gw_scale": gw_scale, "gh_scale": gh_scale,
+    }
+
+
+def _square_lens_geom(
+    left_cx: float, right_cx: float, lens_cy: float, hw: float, lens_r: float, sw: float, config: CharacterConfig,
+    lens_openings: skia.Path,
+) -> Dict[str, Any]:
+    """Computes frame geometry and apertures for square and rounded-square frames."""
+    lw = float(lens_r * 2.12 * getattr(config, "glasses_width_scale", 1.0))
+    lh = float(lens_r * 1.67 * getattr(config, "glasses_height_scale", 1.0))
+    in_w, in_h = max(1.0, lw - sw * 0.90), max(1.0, lh - sw * 0.90)
+    max_rad = float(min(lw, lh) * 0.5)
+    std_r, bot_r = (0.090, 0.160) if config.glasses_style == "rounded_square" else (0.072, 0.130)
+    b_std, b_bot = min(max(1.5, float(hw * std_r)), max_rad), min(max(1.5, float(hw * bot_r)), max_rad)
+    in_std, in_bot = max(0.5, b_std - sw * 0.45), max(0.5, b_bot - sw * 0.45)
+    for is_r, ocx in enumerate((left_cx, right_cx)):
+        rr = skia.RRect()
+        radii = (
+            [skia.Point(in_std, in_std), skia.Point(in_std, in_std), skia.Point(in_std, in_std), skia.Point(in_bot, in_bot)]
+            if is_r else [skia.Point(in_std, in_std), skia.Point(in_std, in_std), skia.Point(in_bot, in_bot), skia.Point(in_std, in_std)]
+        )
+        rr.setRectRadii(skia.Rect.MakeXYWH(float(ocx - in_w * 0.5), float(lens_cy - in_h * 0.5), in_w, in_h), radii)
+        lens_openings.addRRect(rr)
+    hinge_y = lens_cy - lh * 0.22
+    lens_rx, lens_ry = lw * 0.5, lh * 0.5
+    dy_rel = abs(hinge_y - lens_cy)
+    if dy_rel > (lens_ry - b_std):
+        dy_c = dy_rel - (lens_ry - b_std)
+        dx_corner = math.sqrt(max(0.0, b_std * b_std - dy_c * dy_c))
+        rim_off_x = (lens_rx - b_std) + dx_corner
+    else:
+        rim_off_x = lens_rx
+    rim_l_x, rim_r_x = left_cx - rim_off_x, right_cx + rim_off_x
+    br_y = lens_cy - lh * 0.14
+    return {
+        "hinge_y": hinge_y, "rim_l_x": rim_l_x, "rim_r_x": rim_r_x,
+        "start_l_x": rim_l_x + sw * 0.5, "start_r_x": rim_r_x - sw * 0.5,
+        "br_y": br_y, "br_x0": left_cx + lw * 0.5, "br_x1": right_cx - lw * 0.5,
+        "br_apex_y": br_y - max(2.0, lh * 0.10),
+        "lens_w": lw, "lens_h": lh, "b_std": b_std, "b_bot": b_bot,
+    }
+
+
+def _aviator_lens_geom(
+    left_cx: float, right_cx: float, lens_cy: float, lens_r: float, sw: float, config: CharacterConfig,
+    lens_openings: skia.Path,
+) -> Dict[str, Any]:
+    """Computes teardrop paths and bridge anchors for aviator sunglasses."""
+    rx4 = float(lens_r * 1.14 * getattr(config, "glasses_width_scale", 1.0))
+    ry4 = float(lens_r * 1.16 * getattr(config, "glasses_height_scale", 1.0))
+    path_l = _build_aviator_lens_path(left_cx, lens_cy, rx4, ry4, is_right=False)
+    path_r = _build_aviator_lens_path(right_cx, lens_cy, rx4, ry4, is_right=True)
+    lens_openings.addPath(path_l)
+    lens_openings.addPath(path_r)
+    br_y = lens_cy - ry4 * 0.28
+    rim_l_x, rim_r_x = left_cx - rx4 * 0.94, right_cx + rx4 * 0.94
+    return {
+        "hinge_y": lens_cy - ry4 * 0.18, "rim_l_x": rim_l_x, "rim_r_x": rim_r_x,
+        "start_l_x": rim_l_x + sw * 0.5, "start_r_x": rim_r_x - sw * 0.5,
+        "br_y": br_y, "br_x0": left_cx + rx4 * 0.86, "br_x1": right_cx - rx4 * 0.86,
+        "br_apex_y": br_y - max(2.0, ry4 * 0.12),
+        "path_l": path_l, "path_r": path_r, "rx4": rx4, "top_y4": lens_cy - ry4 * 0.88,
+    }
+
+
+def _build_cranial_mask(cx: float, cy: float, hw: float, hh: float, config: CharacterConfig, head_yaw: float = 0.0) -> skia.Path:
+    """Builds the exact union cranial + front-hair clip mask matching `hair.py` yaw parallax so temples stop flush at the hairline."""
+    pts_head = get_face_points(config.face_shape, cx, cy, hw, hh, yaw=head_yaw, config=config)
+    head_path = skia.Path()
+    head_path.moveTo(float(pts_head[0][0]), float(pts_head[0][1]))
+    for p in pts_head[1:]:
+        head_path.lineTo(float(p[0]), float(p[1]))
+    head_path.close()
+    mask = skia.Path()
+    mask.addPath(head_path)
+    if not getattr(config, "suppress_base_hair", False) and getattr(config, "hair_style", None) not in (HairStyle.BALD, HairStyle.MOHAWK):
+        # Single source of truth: reuse yaw-deformed hair silhouette directly at unshifted `(cx, hw)`
+        hair_path = _get_hair_front_path(float(cx), float(hw), hh, float(cy) - hh * 0.5, config.hair_style, head_yaw=head_yaw)
+        if hair_path:
+            mask.addPath(hair_path)
+    return mask
+
+
+def _draw_glasses_rims(
+    surface: Surface, canvas: skia.Canvas, left_cx: float, right_cx: float, lens_cy: float,
+    gc: Tuple[int, ...], sw: float, style: str, g: Dict[str, Any], p_conn: skia.Paint,
+) -> None:
+    """Draws the frame rims and brow bar on top of the optical lens fill."""
+    sh_dy = max(0.8, sw * 0.35)
+    if style in ("square", "rounded_square"):
+        b_std_f, b_bot_f = max(1.0, float(g["b_std"])), max(1.0, float(g["b_bot"]))
+        lw, lh = float(g["lens_w"]), float(g["lens_h"])
+        for is_r, ocx in enumerate((left_cx, right_cx)):
+            r4 = Rect(ocx - lw * 0.5, lens_cy - lh * 0.5, lw, lh)
+            r_sh = Rect(r4.x, r4.y + sh_dy, r4.width, r4.height)
+            bl, br = (b_bot_f, b_std_f) if is_r else (b_std_f, b_bot_f)
+            surface.draw_rect(r_sh, (25, 15, 12, 34), width=sw, border_top_left_radius=b_std_f, border_top_right_radius=b_std_f, border_bottom_left_radius=bl, border_bottom_right_radius=br)
+            surface.draw_rect(r4, gc, width=sw, border_top_left_radius=b_std_f, border_top_right_radius=b_std_f, border_bottom_left_radius=bl, border_bottom_right_radius=br)
+        return
+    if style == "aviator":
+        p_rim = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+        p_sh = skia.Paint(Color=_parse_color((20, 22, 28, 32)), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+        canvas.save()
+        canvas.translate(0.0, sh_dy)
+        canvas.drawPath(g["path_l"], p_sh)
+        canvas.drawPath(g["path_r"], p_sh)
+        canvas.restore()
+        canvas.drawPath(g["path_l"], p_rim)
+        canvas.drawPath(g["path_r"], p_rim)
+        canvas.drawLine(float(left_cx + g["rx4"] * 0.84), float(g["top_y4"]), float(right_cx - g["rx4"] * 0.84), float(g["top_y4"]), p_conn)
+        return
+    sh_col = (20, 22, 28, 30)
+    if g["gw_scale"] == 1.0 and g["gh_scale"] == 1.0:
+        lens_r = max(float(g["rx_lens"]), 1.0)
+        surface.draw_circle((left_cx, lens_cy + sh_dy), lens_r, sh_col, width=sw)
+        surface.draw_circle((right_cx, lens_cy + sh_dy), lens_r, sh_col, width=sw)
+        surface.draw_circle((left_cx, lens_cy), lens_r, gc, width=sw)
+        surface.draw_circle((right_cx, lens_cy), lens_r, gc, width=sw)
+    else:
+        r_l = Rect(left_cx - g["rx_lens"], lens_cy - g["ry_lens"], g["rx_lens"] * 2.0, g["ry_lens"] * 2.0)
+        r_r = Rect(right_cx - g["rx_lens"], lens_cy - g["ry_lens"], g["rx_lens"] * 2.0, g["ry_lens"] * 2.0)
+        surface.draw_ellipse(Rect(r_l.x, r_l.y + sh_dy, r_l.width, r_l.height), sh_col, width=sw)
+        surface.draw_ellipse(Rect(r_r.x, r_r.y + sh_dy, r_r.width, r_r.height), sh_col, width=sw)
+        surface.draw_ellipse(r_l, gc, width=sw)
+        surface.draw_ellipse(r_r, gc, width=sw)
+
+
+def _draw_glasses(
+    surface: Surface, cx: float, cy: float, head_w: float, head_h: float, sc: float,
+    config: CharacterConfig, head_yaw: float = 0.0, gx_shift: float = 0.0, g_scale_x: float = 1.0,
+    ear_pitch_dy: float = 0.0,
+) -> None:
+    """Renders 2.5D yaw-aware eyeglasses (bridge, temples, optical glass tint, and rims)."""
+    hw, hh = float(head_w * sc), float(head_h * sc)
+    gc = (*config.glasses_color[:3], 255)
+    exact_ex = 0.218 * hw * config.eye_spacing
+    left_cx, right_cx, lens_cy = float(cx - exact_ex), float(cx + exact_ex), float(cy + hh * 0.04)
+    sw_map = {"aviator": 0.028 * hw, "square": 0.031 * hw, "rounded_square": 0.031 * hw}
+    lens_r = max(float(hw * 0.17 * config.eye_size * config.glasses_scale), 1.5)
+    sw = min(max(0.5, sw_map.get(config.glasses_style, 0.036 * hw)), max(0.5, float(lens_r * 0.40)))
+
+    lens_openings = skia.Path()
+    if config.glasses_style in ("square", "rounded_square"):
+        g = _square_lens_geom(left_cx, right_cx, lens_cy, hw, lens_r, sw, config, lens_openings)
+    elif config.glasses_style == "aviator":
+        g = _aviator_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, config, lens_openings)
+    else:
+        g = _round_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, getattr(config, "glasses_width_scale", 1.0), getattr(config, "glasses_height_scale", 1.0), lens_openings)
+
+    canvas = getattr(surface, "canvas", surface)
+    p_conn = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+    p_temple = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+
+    br_span = g["br_x1"] - g["br_x0"]
+    bridge = skia.Path()
+    bridge.moveTo(float(g["br_x0"]), float(g["br_y"]))
+    bridge.cubicTo(float(g["br_x0"] + br_span * 0.28), float(g["br_apex_y"]), float(g["br_x1"] - br_span * 0.28), float(g["br_apex_y"]), float(g["br_x1"]), float(g["br_y"]))
+
+    hw_f, hh_f = float(head_w * sc), float(head_h * sc)
+    cranial_mask = _build_cranial_mask(float(cx), float(cy), hw_f, hh_f, config, head_yaw=head_yaw)
+    if abs(gx_shift) > 0.01 or abs(g_scale_x - 1.0) > 0.001:
+        # Map true cranial+hair silhouette back into the locally yaw-shifted glasses canvas space
+        inv_sx = 1.0 / max(0.25, float(g_scale_x))
+        mat = skia.Matrix()
+        mat.preTranslate(float(cx), float(cy))
+        mat.preScale(float(inv_sx), 1.0)
+        mat.preTranslate(float(-(cx + gx_shift)), float(-cy))
+        cranial_mask.transform(mat)
+
+    canvas.save()
+    canvas.clipPath(lens_openings, skia.ClipOp.kDifference, doAntiAlias=True)
+    canvas.clipPath(cranial_mask, skia.ClipOp.kIntersect, doAntiAlias=True)
+    canvas.drawPath(bridge, p_conn)
+    reach_l, reach_r = float(cx - hw_f * 0.85), float(cx + hw_f * 0.85)
+    ear_y = float(g["hinge_y"]) + float(ear_pitch_dy)
+    if g["start_l_x"] > reach_l:
+        canvas.drawLine(float(g["start_l_x"]), float(g["hinge_y"]), reach_l, ear_y, p_temple)
+    if g["start_r_x"] < reach_r:
+        canvas.drawLine(float(g["start_r_x"]), float(g["hinge_y"]), reach_r, ear_y, p_temple)
+    canvas.restore()
+
+    _draw_lens_glass_effect(canvas, lens_openings)
+    _draw_glasses_rims(surface, canvas, left_cx, right_cx, lens_cy, gc, sw, config.glasses_style, g, p_conn)
+    # Filled endpiece lugs anchoring each temple arm cleanly onto the outer lens rim contour
+    lug_w, lug_h = float(sw * 1.10), float(sw * 1.30)
+    lug_r = float(min(lug_w, lug_h) * 0.35)
+    p_lug = skia.Paint(Color=_parse_color(gc), AntiAlias=True)
+    for rim_x in (float(g["rim_l_x"]), float(g["rim_r_x"])):
+        rr_lug = skia.RRect.MakeRectXY(
+            skia.Rect.MakeXYWH(rim_x - lug_w * 0.5, float(g["hinge_y"]) - lug_h * 0.5, lug_w, lug_h),
+            lug_r, lug_r,
+        )
+        canvas.drawRRect(rr_lug, p_lug)
+
+
+__all__ = ["_build_aviator_lens_path", "_draw_glasses", "_draw_lens_glass_effect"]
+
+================================================================================
+# FILE: _acc_hats.py
+================================================================================
+"""
+Structured vector hat renderers (baseball cap, knit beanie, top hat) for rigged 2D characters.
+"""
+
+import math
+from typing import Dict, List, Tuple
+
+from engine.core.rect import Rect
+from engine.core.surface import Surface
+from ._geom_math import _bezier_pts, get_cap_crown_width
+from ._opts import shade_rgb as _shade_rgb
+from .config import CharacterConfig
+
+
+def _cap_palette(c_base: Tuple[int, ...]) -> Dict[str, Tuple[int, int, int, int]]:
+    """Derives solid opaque shading tones for a baseball cap."""
+    r, g, b = c_base[:3]
+    return {
+        "body": (r, g, b, 255),
+        "panel": (*_shade_rgb((r, g, b), 0.90), 255),
+        "dark": (*_shade_rgb((r, g, b), 0.75), 255),
+        "deep": (*_shade_rgb((r, g, b), 0.50), 255),
+        "light": (*_shade_rgb((r, g, b), 1.20, 20), 255),
+        "bill_top": (*_shade_rgb((r, g, b), 1.15, 15), 255),
+        "bill_rim": (*_shade_rgb((r, g, b), 0.65), 255),
+        "bill_hi": (*_shade_rgb((r, g, b), 1.35, 35), 255),
+        "stitch": (*_shade_rgb((r, g, b), 1.35, 35), 255),
+    }
+
+
+def _draw_cap_squatchee(surf: Surface, apex_pt: Tuple[float, float], hw4: float, pal: Dict[str, Tuple[int, int, int, int]]) -> None:
+    """Draws the top crown button on a baseball cap."""
+    btn_r = max(2.0, float(hw4) * 0.038)
+    surf.draw_circle(apex_pt, btn_r + 1.0, pal["deep"])
+    surf.draw_circle(apex_pt, btn_r, pal["dark"])
+    surf.draw_circle((apex_pt[0], apex_pt[1] - max(1.0, btn_r * 0.30)), max(1.0, btn_r * 0.45), pal["light"])
+
+
+def _draw_cap_front(
+    surf: Surface, cx4: float, hw4: float, hh4: float, apex_y4: float, base_y4: float, crown_w4: float,
+    left_dome: List[Tuple[float, float]], dome_outer: List[Tuple[float, float]], pal: Dict[str, Tuple[int, int, int, int]], r_rgb: Tuple[int, int, int],
+) -> None:
+    """Renders the front-view baseball cap crown, side panels, seams, cantilevered bill, and stitch tracks."""
+    half_w = crown_w4 * 0.5
+    corner_l = (cx4 - half_w, base_y4)
+    brow_arch_y = base_y4 - max(2.0, hh4 * 0.020)
+    top_bill_l = _bezier_pts(corner_l, (cx4 - half_w * 0.55, brow_arch_y), (cx4 - half_w * 0.20, brow_arch_y), (cx4, brow_arch_y), steps=16)
+    top_bill = top_bill_l[:-1] + [(cx4 + (cx4 - pt[0]), pt[1]) for pt in top_bill_l[::-1]]
+    mid_mount = top_bill[len(top_bill) // 2]
+
+    surf.draw_polygon(dome_outer + top_bill[::-1][1:-1], pal["body"])
+    seam_l = min(top_bill, key=lambda pt: abs(pt[0] - (cx4 - crown_w4 * 0.26)))
+    seam_r = (cx4 + (cx4 - seam_l[0]), seam_l[1])
+    left_panel = left_dome + [seam_l]
+    surf.draw_polygon(left_panel, pal["panel"])
+    surf.draw_polygon([(cx4 + (cx4 - pt[0]), pt[1]) for pt in left_panel], pal["panel"])
+
+    surf.draw_line((cx4 - 1.0, apex_y4), (cx4 - 1.0, mid_mount[1]), color=pal["deep"], width=2)
+    surf.draw_line((cx4, apex_y4), (cx4, mid_mount[1]), color=pal["stitch"], width=1)
+    surf.draw_line((cx4, apex_y4), seam_l, color=pal["deep"], width=2)
+    surf.draw_line((cx4, apex_y4), seam_r, color=pal["deep"], width=2)
+
+    bill_proj = hh4 * 0.14
+    center_lip_y, wing_y, wing_x = base_y4 + bill_proj, base_y4 + bill_proj * 0.60, half_w * 0.92
+    edge_l = _bezier_pts(corner_l, (cx4 - half_w, base_y4 + bill_proj * 0.20), (cx4 - half_w * 0.96, wing_y - bill_proj * 0.15), (cx4 - wing_x, wing_y), steps=16)
+    edge_r = [(cx4 + (cx4 - pt[0]), pt[1]) for pt in edge_l[::-1]]
+    lip_l = _bezier_pts((cx4 - wing_x, wing_y), (cx4 - half_w * 0.54, center_lip_y), (cx4 - half_w * 0.20, center_lip_y), (cx4, center_lip_y), steps=16)
+    front_lip = lip_l[:-1] + [(cx4 + (cx4 - pt[0]), pt[1]) for pt in lip_l[::-1]]
+
+    surf.draw_polygon(top_bill + edge_r[::-1] + front_lip[::-1] + edge_l[::-1], pal["bill_top"])
+    surf.draw_lines(top_bill, color=pal["dark"], closed=False, width=1)
+
+    outer_rim = edge_l + front_lip[1:-1] + edge_r
+    rim_th_max, n_rim = max(2.0, hh4 * 0.024), len(outer_rim)
+    lower_rim = [(pt[0], pt[1] + rim_th_max * math.pow(math.sin((i / max(1, n_rim - 1)) * math.pi), 1.2)) for i, pt in enumerate(outer_rim)]
+    surf.draw_polygon(outer_rim + lower_rim[::-1], pal["bill_rim"])
+    surf.draw_lines(front_lip, color=pal["bill_hi"], closed=False, width=1)
+    for st_i, st_inset in enumerate((0.010, 0.024, 0.038)):
+        dy_in = max(2.0 + st_i * 2.0, hh4 * st_inset)
+        surf.draw_lines([(pt[0], pt[1] - dy_in) for pt in front_lip], color=(*_shade_rgb(r_rgb, 1.30, 30 - st_i * 6), 255), closed=False, width=1)
+    _draw_cap_squatchee(surf, (cx4, apex_y4), hw4, pal)
+
+
+def _draw_cap_back(
+    surf: Surface, cx4: float, hw4: float, hh4: float, apex_y4: float, base_y4: float, crown_w4: float,
+    left_dome: List[Tuple[float, float]], dome_outer: List[Tuple[float, float]], pal: Dict[str, Tuple[int, int, int, int]], r_rgb: Tuple[int, int, int],
+) -> None:
+    """Renders the rear-view baseball cap panels, closure strap, and snapback holes."""
+    half_w, nape_dip = crown_w4 * 0.5, max(2.0, hh4 * 0.022)
+    nape_r = _bezier_pts((cx4 + half_w, base_y4), (cx4 + crown_w4 * 0.25, base_y4 + nape_dip), (cx4 + crown_w4 * 0.10, base_y4 + nape_dip), (cx4, base_y4 + nape_dip), steps=16)
+    nape_arc = nape_r[:-1] + [(cx4 + (cx4 - pt[0]), pt[1]) for pt in nape_r[::-1]]
+    surf.draw_polygon(dome_outer + nape_arc[1:-1], pal["body"])
+
+    top_l = min(left_dome, key=lambda pt: abs(pt[1] - (base_y4 - max(2.0, hh4 * 0.048))))
+    top_strip_r = _bezier_pts((cx4 + (cx4 - top_l[0]), top_l[1]), (cx4 + crown_w4 * 0.25, top_l[1] + nape_dip), (cx4 + crown_w4 * 0.10, top_l[1] + nape_dip), (cx4, top_l[1] + nape_dip), steps=16)
+    top_strip = top_strip_r[:-1] + [(cx4 + (cx4 - pt[0]), pt[1]) for pt in top_strip_r[::-1]]
+    seam_l = min(top_strip, key=lambda pt: abs(pt[0] - (cx4 - crown_w4 * 0.26)))
+    seam_r = (cx4 + (cx4 - seam_l[0]), seam_l[1])
+
+    left_side = [(cx4, apex_y4), seam_l] + left_dome
+    surf.draw_polygon(left_side, pal["panel"])
+    surf.draw_polygon([(cx4 + (cx4 - pt[0]), pt[1]) for pt in left_side], pal["panel"])
+
+    strip_poly = top_strip[::-1] + nape_arc
+    surf.draw_polygon(strip_poly, (max(18, int(r_rgb[0] * 0.45)), max(18, int(r_rgb[1] * 0.45)), max(24, int(r_rgb[2] * 0.45)), 255))
+    surf.draw_lines(strip_poly, color=pal["deep"], closed=True, width=1)
+    surf.draw_lines(top_strip, color=pal["stitch"], closed=False, width=1)
+    surf.draw_lines(nape_arc, color=pal["stitch"], closed=False, width=1)
+
+    span = crown_w4 * 0.50
+    hy = (top_l[1] + base_y4 + nape_dip) * 0.5
+    for h_i in range(9):
+        hx = cx4 + ((h_i - 4.0) / 4.0) * (span * 0.5)
+        surf.draw_circle((hx, hy), 2, (80, 92, 110, 255))
+        surf.draw_circle((hx, hy), 1, (14, 16, 22, 255))
+
+    surf.draw_line((cx4, apex_y4), (cx4, top_l[1] + nape_dip + 1.0), color=pal["deep"], width=2)
+    surf.draw_line((cx4, apex_y4), (seam_l[0], seam_l[1] + 1.0), color=pal["deep"], width=2)
+    surf.draw_line((cx4, apex_y4), (seam_r[0], seam_r[1] + 1.0), color=pal["deep"], width=2)
+    _draw_cap_squatchee(surf, (cx4, apex_y4), hw4, pal)
+
+
+def _draw_baseball_cap(hi_surf: Surface, cx4: float, hw4: float, hh4: float, head_top4: float, config: CharacterConfig, back_view: bool = False) -> None:
+    """Renders an athletic 6-panel baseball cap in front or rear orientation."""
+    cx4, hw4, hh4, head_top4 = float(cx4), float(hw4), float(hh4), float(head_top4)
+    c_base = config.hat_color[:3]
+    pal = _cap_palette(c_base)
+    crown_w4 = float(get_cap_crown_width(hw4, config.hair_style))
+    apex_y4, base_y4 = head_top4 - hh4 * 0.08, head_top4 + hh4 * 0.19
+    crown_h4, half_w = base_y4 - apex_y4, crown_w4 * 0.5
+    left_dome = _bezier_pts((cx4 - half_w, base_y4), (cx4 - half_w - max(1.0, hw4 * 0.008), base_y4 - crown_h4 * 0.45), (cx4 - crown_w4 * 0.26, apex_y4), (cx4, apex_y4), steps=16)
+    dome_outer = left_dome[:-1] + [(cx4 + (cx4 - pt[0]), pt[1]) for pt in left_dome[::-1]]
+    if not back_view:
+        _draw_cap_front(hi_surf, cx4, hw4, hh4, apex_y4, base_y4, crown_w4, left_dome, dome_outer, pal, c_base)
+    else:
+        _draw_cap_back(hi_surf, cx4, hw4, hh4, apex_y4, base_y4, crown_w4, left_dome, dome_outer, pal, c_base)
+
+
+def _draw_knit_beanie(hi_surf: Surface, cx4: float, hw4: float, hh4: float, head_top4: float, config: CharacterConfig, back_view: bool = False) -> None:
+    """Renders a ribbed knit fisherman beanie with folded cuff and woven patch."""
+    cx4, hw4, hh4, head_top4 = float(cx4), float(hw4), float(hh4), float(head_top4)
+    r, g, b = config.hat_color[:3]
+    c_body, c_dark, c_deep = (r, g, b, 255), (*_shade_rgb((r, g, b), 0.74), 255), (*_shade_rgb((r, g, b), 0.50), 255)
+    c_light, c_spec = (*_shade_rgb((r, g, b), 1.25, 20), 255), (*_shade_rgb((r, g, b), 1.40, 35), 255)
+    crown_w4, apex_y4 = hw4 * 1.10, head_top4 - hh4 * 0.14
+    cuff_top_y4, cuff_h4 = head_top4 + hh4 * 0.08, hh4 * 0.14
+
+    hi_surf.draw_ellipse(Rect(cx4 - crown_w4 * 0.52, cuff_top_y4 + cuff_h4 - max(2.0, hh4 * 0.01), crown_w4 * 1.04, hh4 * 0.10), (0, 0, 0, 100))
+    half_cw = crown_w4 * 0.5
+    crown_pts = [
+        (cx4 - half_cw, cuff_top_y4 + max(2.0, hh4 * 0.02)),
+        (cx4 - half_cw - max(1.0, hw4 * 0.01), head_top4 + hh4 * 0.02),
+        (cx4 - crown_w4 * 0.42, apex_y4 + hh4 * 0.04), (cx4 - crown_w4 * 0.20, apex_y4),
+        (cx4, apex_y4 - max(1.0, hh4 * 0.005)), (cx4 + crown_w4 * 0.20, apex_y4),
+        (cx4 + crown_w4 * 0.42, apex_y4 + hh4 * 0.04),
+        (cx4 + half_cw + max(1.0, hw4 * 0.01), head_top4 + hh4 * 0.02),
+        (cx4 + half_cw, cuff_top_y4 + max(2.0, hh4 * 0.02)),
+    ]
+    hi_surf.draw_polygon(crown_pts, c_body)
+    hi_surf.draw_polygon([crown_pts[0], crown_pts[1], crown_pts[2], crown_pts[3], (cx4, apex_y4), (cx4 - crown_w4 * 0.20, cuff_top_y4)], c_dark)
+    hi_surf.draw_polygon([crown_pts[8], crown_pts[7], crown_pts[6], crown_pts[5], (cx4, apex_y4), (cx4 + crown_w4 * 0.20, cuff_top_y4)], (*_shade_rgb((r, g, b), 0.65), 255))
+    for dx in (0.0, -crown_w4 * 0.30, crown_w4 * 0.30):
+        hi_surf.draw_line((cx4, apex_y4), (cx4 + dx, cuff_top_y4), color=c_deep, width=1)
+
+    cuff_w4 = hw4 * 1.14
+    cuff_rect = Rect(cx4 - cuff_w4 * 0.5, cuff_top_y4, cuff_w4, cuff_h4)
+    cuff_rad = max(2.0, hw4 * 0.05)
+    hi_surf.draw_rect(cuff_rect, c_body, border_radius=cuff_rad)
+    hi_surf.draw_line((cuff_rect.x + cuff_rad, cuff_rect.y + 1.0), (cuff_rect.right - cuff_rad, cuff_rect.y + 1.0), color=c_spec, width=1)
+    hi_surf.draw_line((cuff_rect.x + cuff_rad, cuff_rect.bottom - 1.0), (cuff_rect.right - cuff_rad, cuff_rect.bottom - 1.0), color=c_deep, width=1)
+    for i in range(1, 20):
+        rx = cuff_rect.x + i * (cuff_w4 / 20.0)
+        if cuff_rect.x + 2.0 <= rx <= cuff_rect.right - 2.0:
+            hi_surf.draw_line((rx, cuff_rect.y + 2.0), (rx, cuff_rect.bottom - 2.0), color=c_deep, width=1)
+            hi_surf.draw_line((rx + 1.0, cuff_rect.y + 2.0), (rx + 1.0, cuff_rect.bottom - 2.0), color=c_light, width=1)
+
+    if not back_view:
+        pw, ph = hw4 * 0.16, cuff_h4 * 0.65
+        pr = Rect(cx4 - cuff_w4 * 0.32, cuff_rect.y + (cuff_h4 - ph) * 0.5, pw, ph)
+        bg, fg = ((245, 240, 230, 255), (30, 35, 45, 255)) if (r + g + b) < 380 else ((25, 28, 35, 255), (220, 215, 205, 255))
+        hi_surf.draw_rect(pr.move(1, 2), (0, 0, 0, 100), border_radius=1)
+        hi_surf.draw_rect(pr, bg, border_radius=1)
+        hi_surf.draw_rect(pr, fg, width=1, border_radius=1)
+        hi_surf.draw_line((pr.x + 2.0, pr.y + ph * 0.5), (pr.right - 2.0, pr.y + ph * 0.5), color=fg, width=1)
+
+
+def _draw_top_hat_crown(
+    surf: Surface, cx4: float, hw4: float, hh4: float, brim_cy4: float, brim_w4: float, brim_h4: float,
+    c_silk: Tuple[int, int, int, int], c_rim_light: Tuple[int, int, int, int], rgb: Tuple[int, int, int],
+) -> Tuple[float, float, float]:
+    """Draws the Victorian top hat rear brim, flared hourglass crown, silk sheen, and lid."""
+    crown_h4 = hh4 * 0.62
+    bot_y, top_y = brim_cy4, brim_cy4 - crown_h4
+    waist_y = bot_y - crown_h4 * 0.48
+    cw_bot, cw_waist, cw_top = hw4 * 0.72, hw4 * 0.69, hw4 * 0.78
+
+    back_brim = Rect(cx4 - brim_w4 * 0.5, brim_cy4 - brim_h4 * 0.5, brim_w4, brim_h4)
+    surf.draw_ellipse(back_brim, (4, 4, 8, 255))
+    ix, iy = max(1.0, hw4 * 0.008), max(1.0, hh4 * 0.008)
+    surf.draw_ellipse(Rect(back_brim.x + ix, back_brim.y + iy, max(1.0, back_brim.width - ix * 2.0), max(1.0, back_brim.height - iy * 2.0)), c_silk)
+
+    surf.draw_polygon([
+        (cx4 - cw_bot * 0.5, bot_y), (cx4 - cw_waist * 0.5, waist_y), (cx4 - cw_top * 0.5, top_y),
+        (cx4 + cw_top * 0.5, top_y), (cx4 + cw_waist * 0.5, waist_y), (cx4 + cw_bot * 0.5, bot_y),
+    ], c_silk)
+    for x_off, w_scale, col in (
+        (cx4 - cw_top * 0.15, cw_top * 0.15, (*_shade_rgb(rgb, 1.0, 75), 125)),
+        (cx4 - cw_top * 0.15 + cw_top * 0.06, cw_top * 0.06, (*_shade_rgb(rgb, 1.0, 135), 160)),
+    ):
+        surf.draw_polygon([
+            (x_off, bot_y), (x_off - max(1.0, hw4 * 0.01), waist_y), (x_off - max(1.0, hw4 * 0.015), top_y),
+            (x_off + w_scale - max(1.0, hw4 * 0.015), top_y), (x_off + w_scale - max(1.0, hw4 * 0.01), waist_y), (x_off + w_scale, bot_y),
+        ], col)
+    r_sh_w = cw_top * 0.18
+    surf.draw_polygon([
+        (cx4 + cw_bot * 0.5 - r_sh_w, bot_y), (cx4 + cw_waist * 0.5 - r_sh_w, waist_y), (cx4 + cw_top * 0.5 - r_sh_w, top_y),
+        (cx4 + cw_top * 0.5, top_y), (cx4 + cw_waist * 0.5, waist_y), (cx4 + cw_bot * 0.5, bot_y),
+    ], (0, 0, 0, 110))
+
+    lid_h = max(2.0, hh4 * 0.12)
+    lid_rect = Rect(cx4 - cw_top * 0.5, top_y - lid_h * 0.5, cw_top, lid_h)
+    surf.draw_ellipse(lid_rect, c_silk)
+    surf.draw_arc(lid_rect, c_rim_light, 0.0, math.pi, width=1)
+    return cw_bot, bot_y, brim_h4
+
+
+def _draw_top_hat(hi_surf: Surface, cx4: float, hw4: float, hh4: float, head_top4: float, config: CharacterConfig, back_view: bool = False) -> None:
+    """Renders a Victorian silk plush top hat with ribbon band, buckle, and curled d'Orsay brim."""
+    cx4, hw4, hh4, head_top4 = float(cx4), float(hw4), float(hh4), float(head_top4)
+    r, g, b = config.hat_color[:3]
+    c_silk = (max(8, r - 6), max(8, g - 6), max(12, b - 4), 255)
+    c_rim_light = (*_shade_rgb((r, g, b), 1.0, 50), 200)
+    brim_cy4, brim_w4, brim_h4 = head_top4 + hh4 * 0.11, hw4 * 1.25, max(2.0, hh4 * 0.18)
+    cw_bot, bot_y, _ = _draw_top_hat_crown(hi_surf, cx4, hw4, hh4, brim_cy4, brim_w4, brim_h4, c_silk, c_rim_light, (r, g, b))
+
+    band_h4 = max(2.0, hh4 * 0.12)
+    band_y4 = bot_y - band_h4 + max(1.0, hh4 * 0.015)
+    band_w4 = cw_bot + max(1.0, hw4 * 0.015)
+    band_rect = Rect(cx4 - band_w4 * 0.5, band_y4, band_w4, band_h4)
+    hi_surf.draw_rect(band_rect, (14, 18, 26, 255))
+    ribbon_pad = max(1.0, hh4 * 0.012)
+    if band_rect.height > ribbon_pad * 2.0:
+        hi_surf.draw_rect(Rect(band_rect.x, band_rect.y + ribbon_pad, band_rect.width, band_rect.height - ribbon_pad * 2.0), (28, 38, 54, 255))
+        for g_i in (1, 2):
+            gy = band_rect.y + ribbon_pad + g_i * ((band_rect.height - ribbon_pad * 2.0) / 3.0)
+            hi_surf.draw_line((band_rect.x, gy), (band_rect.right, gy), color=(*_shade_rgb((r, g, b), 1.0, 55), 180), width=1)
+
+    if not back_view:
+        bk_h = band_h4 + max(1.0, hh4 * 0.015)
+        bk_rect = Rect(cx4 - cw_bot * 0.20, band_y4 - max(1.0, hh4 * 0.015) * 0.5, band_h4 * 0.85, bk_h)
+        bk_rad = max(1.0, band_h4 * 0.15)
+        hi_surf.draw_rect(bk_rect.move(1, 1), (0, 0, 0, 140), border_radius=bk_rad)
+        hi_surf.draw_rect(bk_rect, (235, 195, 65, 255), border_radius=bk_rad)
+        inner_bk = bk_rect.inflate(-max(2.0, band_h4 * 0.22), -max(2.0, band_h4 * 0.22))
+        if inner_bk.width > 0.0 and inner_bk.height > 0.0:
+            hi_surf.draw_rect(inner_bk, (14, 18, 26, 255), border_radius=max(1.0, bk_rad - 1.0))
+            hi_surf.draw_line((inner_bk.centerx, inner_bk.y), (inner_bk.centerx, inner_bk.bottom), color=(255, 245, 160, 255), width=1)
+
+    hi_surf.draw_ellipse(Rect(cx4 - brim_w4 * 0.44, brim_cy4, brim_w4 * 0.88, hh4 * 0.08), (0, 0, 0, 110))
+    rim_mids = (0.50, 0.35, 0.32, 0.20) if not back_view else (0.35, 0.25, 0.20, 0.12)
+    rim_pts = [
+        (cx4 - brim_w4 * 0.5, brim_cy4), (cx4 - brim_w4 * 0.38, brim_cy4 + brim_h4 * rim_mids[1]),
+        (cx4, brim_cy4 + brim_h4 * rim_mids[0]), (cx4 + brim_w4 * 0.38, brim_cy4 + brim_h4 * rim_mids[1]),
+        (cx4 + brim_w4 * 0.5, brim_cy4), (cx4 + brim_w4 * 0.38, brim_cy4 + brim_h4 * rim_mids[3]),
+        (cx4, brim_cy4 + brim_h4 * rim_mids[2]), (cx4 - brim_w4 * 0.38, brim_cy4 + brim_h4 * rim_mids[3]),
+    ]
+    hi_surf.draw_polygon(rim_pts, c_silk)
+    if not back_view:
+        hi_surf.draw_lines(rim_pts[:5], color=c_rim_light, closed=False, width=1)
+
+
+__all__ = ["_draw_baseball_cap", "_draw_knit_beanie", "_draw_top_hat"]
+
+================================================================================
+# FILE: _clothing_casual.py
+================================================================================
+"""
+Casual apparel renderers (hoodie, t-shirt, tank top) and standalone neckwear for characters.
+"""
+
+import math
+from typing import Any, Dict, Optional, Tuple
+import skia
+
+from engine.core.rect import Rect
+from engine.core.surface import Surface, _parse_color
+from ._clothing_neckwear import _draw_bowtie, _draw_hoodie_grommet_and_aglet, _draw_rounded_neck_collar
+from ._opts import hoodie_rib_palette, rgb_luminance, shade_rgb, shade_rgba, tank_trim_palette
+from ._prim_torso import _get_shoulder_specs, get_shoulder_slope_y
+from .types import BodyType, ShirtStyle
+
+
+def _hoodie_seam_y(x_val: float, itx: int, hip_half_w: float, band_top_y: int, seam_mid_drop: float) -> float:
+    """Evaluates vertical drop of the curved hoodie waistband top seam at horizontal offset `x_val`."""
+    u = max(-1.0, min(1.0, (x_val - itx) / hip_half_w))
+    return band_top_y + seam_mid_drop * (1.0 - u * u)
+
+
+def _draw_hoodie_waistband(
+    canvas: Optional[skia.Canvas], p: Dict[str, Any], hip_half_w: float,
+    hem_ctrl_drop: float, seam_mid_drop: float, band_top_y: int,
+) -> None:
+    """Draws the plush cotton-ribbed hoodie waistband flush to the bottom hem."""
+    if canvas is None:
+        return
+    itx, tw, th, bot_y, r, g, b = p["itx"], p["tw"], p["th"], p["bot_y"], p["r"], p["g"], p["b"]
+    is_3d = bool(p.get("is_3d_atlas"))
+    span_w = max(hip_half_w + 4.0, float(tw) * 0.90) if is_3d else (hip_half_w + 4.0)
+    bot_pad = float(bot_y) + (max(hem_ctrl_drop + 14.0, float(th) * 0.25) if is_3d else max(hem_ctrl_drop + 14.0, float(th) * 0.08))
+
+    path_seam = skia.Path()
+    path_seam.moveTo(float(itx - span_w), float(band_top_y))
+    path_seam.quadTo(float(itx), float(band_top_y + hem_ctrl_drop), float(itx + span_w), float(band_top_y))
+    path_band = skia.Path()
+    path_band.moveTo(float(itx - span_w), float(band_top_y))
+    path_band.quadTo(float(itx), float(band_top_y + hem_ctrl_drop), float(itx + span_w), float(band_top_y))
+    path_band.lineTo(float(itx + span_w), bot_pad)
+    path_band.lineTo(float(itx - span_w), bot_pad)
+    path_band.close()
+
+    rgb = (r, g, b)
+    rib_pal = hoodie_rib_palette(rgb)
+    edge_a = int(rib_pal["edge_a"])
+
+    canvas.save()
+    canvas.clipPath(path_band, doAntiAlias=True)
+    rect_b = skia.Rect.MakeLTRB(float(itx - tw * (1.2 if is_3d else 1.0)), float(band_top_y - 2.0), float(itx + tw * (1.2 if is_3d else 1.0)), bot_pad)
+    # 3D plush cushioned bevel gradient (tuck crease -> illuminated crown -> underside roll shadow)
+    canvas.drawRect(rect_b, skia.Paint(Shader=skia.GradientShader.MakeLinear(
+        points=[skia.Point(0.0, float(band_top_y)), skia.Point(0.0, float(bot_y + hem_ctrl_drop))],
+        colors=[_parse_color((*c, 255)) for c in rib_pal["stops"]],
+        positions=[0.0, 0.38, 1.0],
+    ), Style=skia.Paint.kFill_Style, AntiAlias=True))
+
+    if not is_3d:
+        # Cylindrical torso wrap shadow & subtle center sheen
+        canvas.drawRect(rect_b, skia.Paint(Shader=skia.GradientShader.MakeLinear(
+            points=[skia.Point(float(itx - hip_half_w), 0.0), skia.Point(float(itx + hip_half_w), 0.0)],
+            colors=[_parse_color(c) for c in ((8, 12, 26, edge_a), (8, 12, 26, int(edge_a * 0.28)), (255, 255, 255, 22), (8, 12, 26, int(edge_a * 0.28)), (8, 12, 26, edge_a))],
+            positions=[0.0, 0.24, 0.50, 0.76, 1.0],
+        ), AntiAlias=True))
+
+    # Soft tucked fleece overhang shadow along the upper waistband seam
+    canvas.save()
+    canvas.translate(0.0, max(0.8, tw * 0.0065))
+    canvas.drawPath(path_seam, skia.Paint(
+        Color=_parse_color((8, 12, 26, 30)),
+        Style=skia.Paint.kStroke_Style,
+        StrokeWidth=max(1.0, tw * 0.011),
+        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(max(1.1, tw * 0.015))),
+        AntiAlias=True,
+    ))
+    canvas.restore()
+
+    if not is_3d:
+        canvas.save()
+        canvas.clipRect(skia.Rect.MakeLTRB(float(itx - tw), float(band_top_y + 2.0), float(itx + tw), bot_pad), doAntiAlias=False)
+        canvas.drawPath(p["torso_path"], skia.Paint(Color=_parse_color((10, 15, 28, int(edge_a * 0.62))), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.3, tw * 0.012), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(max(0.7, tw * 0.008))), AntiAlias=True))
+        canvas.drawPath(p["torso_path"], skia.Paint(Color=_parse_color((*rib_pal["seam"], 86)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.75, round(tw * 0.0055, 1)), AntiAlias=True))
+        canvas.restore()
+    canvas.restore()
+
+    # Crisp waistband top seam stitch + soft fold highlight
+    canvas.drawPath(path_seam, skia.Paint(Color=_parse_color((*rib_pal["seam"], 128)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.65, tw * 0.005), AntiAlias=True))
+    fold_hi = skia.Path()
+    fold_hi.moveTo(float(itx - span_w), float(band_top_y + 0.9))
+    fold_hi.quadTo(float(itx), float(band_top_y + hem_ctrl_drop + 0.9), float(itx + span_w), float(band_top_y + 0.9))
+    canvas.drawPath(fold_hi, skia.Paint(Color=_parse_color((*rib_pal["hi"], 44)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.55, tw * 0.0045), AntiAlias=True))
+
+
+def _draw_pocket_cavities_and_fill(
+    canvas: skia.Canvas, p: Dict[str, Any], path_pock: skia.Path,
+    pts: Tuple[Tuple[float, float], ...], ctrls: Tuple[float, float, float, float],
+    geom: Tuple[float, float, int],
+) -> None:
+    """Draws soft recessed hoodie pocket cavities, 3D drop shadow, and contoured fleece volume."""
+    itx, tw, th, r, g, b = p["itx"], p["tw"], p["th"], p["r"], p["g"], p["b"]
+    w_top_l, w_top_r, w_bot_l, w_bot_r = pts
+    ctrl_l_x, ctrl_l_y, ctrl_r_x, ctrl_r_y = ctrls
+    pock_top_y, seam_center_y, half_bot = geom
+    rgb = (r, g, b)
+    lum = rgb_luminance(rgb)
+    cav_rgb = shade_rgb(rgb, 0.62 if lum > 180.0 else (0.38 if lum > 60.0 else 0.18))
+
+    # Soft blurred ambient occlusion inside side hand openings (no hard crescent outline)
+    cav_w = max(2.2, tw * 0.022)
+    cav_blur = max(1.2, tw * 0.014)
+    cav_a = 68 if lum > 180.0 else (92 if lum > 60.0 else 80)
+    for sign, wt, wb, cx_c, cy_c in ((1, w_top_r, w_bot_r, ctrl_r_x, ctrl_r_y), (-1, w_top_l, w_bot_l, ctrl_l_x, ctrl_l_y)):
+        pc = skia.Path()
+        pc.moveTo(float(wt[0] - sign * cav_w * 0.2), float(wt[1] + 0.5))
+        pc.quadTo(float(cx_c + sign * cav_w * 0.85), float(cy_c), float(wb[0] - sign * cav_w * 0.1), float(wb[1] - 0.6))
+        pc.quadTo(float(cx_c - sign * cav_w * 0.35), float(cy_c), float(wt[0] - sign * cav_w * 0.2), float(wt[1] + 0.5))
+        pc.close()
+        canvas.drawPath(
+            pc,
+            skia.Paint(
+                Color=_parse_color((*cav_rgb, cav_a)),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(cav_blur)),
+                AntiAlias=True,
+            ),
+        )
+        # Subtle inner crevice shadow hugging the curved entry opening
+        crev = skia.Path()
+        crev.moveTo(float(wt[0]), float(wt[1] + 0.6))
+        crev.quadTo(float(cx_c + sign * cav_w * 0.18), float(cy_c), float(wb[0]), float(wb[1] - 0.5))
+        canvas.drawPath(
+            crev,
+            skia.Paint(
+                Color=_parse_color((*cav_rgb, int(cav_a * 0.58))),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(0.8, tw * 0.010),
+                StrokeCap=skia.Paint.kRound_Cap,
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(max(0.5, tw * 0.005))),
+                AntiAlias=True,
+            ),
+        )
+
+    # Soft multi-pass 3D pouch elevation shadow onto underlying hoodie fleece
+    sh_a1 = 22 if lum > 180.0 else 36
+    sh_a2 = 14 if lum > 180.0 else 22
+    for dy_s, alpha_s, blur_s in ((max(0.9, th * 0.005), sh_a1, max(2.0, tw * 0.018)), (0.5, sh_a2, max(0.8, tw * 0.007))):
+        canvas.save()
+        canvas.translate(0.0, float(dy_s))
+        canvas.drawPath(path_pock, skia.Paint(Color=_parse_color((10, 15, 28, alpha_s)), Style=skia.Paint.kFill_Style, MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(blur_s)), AntiAlias=True))
+        canvas.restore()
+
+    # Contoured fleece pocket fill: gentle top catchlight -> natural body -> soft lower hem shade
+    top_hi = 1.045 if lum < 180.0 else 1.02
+    bot_shade = 0.94 if lum > 180.0 else (0.90 if lum > 45.0 else 0.94)
+    canvas.drawPath(path_pock, skia.Paint(Shader=skia.GradientShader.MakeLinear(
+        points=[skia.Point(0.0, float(pock_top_y)), skia.Point(0.0, float(seam_center_y))],
+        colors=[_parse_color(shade_rgba(rgb, top_hi, 3 if lum < 180.0 else 1)), _parse_color(shade_rgba(rgb, 1.00)), _parse_color(shade_rgba(rgb, bot_shade))],
+        positions=[0.0, 0.45, 1.0],
+    ), Style=skia.Paint.kFill_Style, AntiAlias=True))
+
+    canvas.save()
+    canvas.clipPath(path_pock, doAntiAlias=True)
+    # Subtle horizontal cylindrical wrap sheen matching torso volume
+    canvas.drawPath(path_pock, skia.Paint(Shader=skia.GradientShader.MakeLinear(
+        points=[skia.Point(float(itx - half_bot), 0.0), skia.Point(float(itx + half_bot), 0.0)],
+        colors=[_parse_color((0, 0, 0, 10 if lum > 180.0 else 15)), _parse_color((255, 255, 255, 10 if lum < 180.0 else 6)), _parse_color((0, 0, 0, 10 if lum > 180.0 else 15))],
+        positions=[0.0, 0.5, 1.0],
+    ), AntiAlias=True))
+    # Soft studio highlight lip along upper edge and pocket entry curves
+    hi_col = (255, 255, 255, 42 if lum < 180.0 else 55) if lum < 60.0 else shade_rgba(rgb, 1.16, 14, alpha=58)
+    p_lip = skia.Paint(Color=_parse_color(hi_col), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.75, tw * 0.008), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True)
+    canvas.drawLine(float(w_top_l[0] + tw * 0.015), float(pock_top_y + 0.8), float(w_top_r[0] - tw * 0.015), float(pock_top_y + 0.8), p_lip)
+    for sign, wt, wb, cx_c, cy_c in ((1, w_top_r, w_bot_r, ctrl_r_x, ctrl_r_y), (-1, w_top_l, w_bot_l, ctrl_l_x, ctrl_l_y)):
+        po = skia.Path()
+        po.moveTo(float(wt[0] - sign * 0.7), float(wt[1] + 0.6))
+        po.quadTo(float(cx_c - sign * 0.7), float(cy_c), float(wb[0] - sign * 0.7), float(wb[1]))
+        canvas.drawPath(po, p_lip)
+    canvas.restore()
+
+
+def _draw_hoodie_pocket_and_stitch(
+    canvas: skia.Canvas, p: Dict[str, Any],
+    pocket_pts: Tuple[Tuple[float, float], ...],
+    geom: Tuple[float, float, float, int, int],
+) -> None:
+    """Draws a smoothly rounded 3D kangaroo pouch with natural studio shadow depth and clean seams."""
+    w_top_l, w_top_r, w_bot_l, w_bot_r, p_bot_l, p_bot_r = pocket_pts
+    pock_top_y, seam_center_y, pock_bot_ctrl_y, half_bot, hand_h = geom
+    itx, tw, r, g, b = p["itx"], p["tw"], p["r"], p["g"], p["b"]
+    ctrl_r_x = w_top_r[0] + (w_bot_r[0] - w_top_r[0]) * 0.36 - (tw * 0.010)
+    ctrl_r_y = pock_top_y + hand_h * 0.50
+    ctrl_l_x = w_top_l[0] + (w_bot_l[0] - w_top_l[0]) * 0.36 + (tw * 0.010)
+    ctrl_l_y = pock_top_y + hand_h * 0.50
+
+    # Smoothly rounded top corners and gently tapered side tabs
+    r_top = max(1.8, tw * 0.018)
+    path_pock = skia.Path()
+    path_pock.moveTo(float(w_top_l[0] + r_top), float(pock_top_y))
+    path_pock.lineTo(float(w_top_r[0] - r_top), float(pock_top_y))
+    path_pock.quadTo(float(w_top_r[0]), float(pock_top_y), float(w_top_r[0] + (w_bot_r[0] - w_top_r[0]) * 0.04), float(pock_top_y + r_top * 0.85))
+    path_pock.quadTo(float(ctrl_r_x), float(ctrl_r_y), float(w_bot_r[0]), float(w_bot_r[1]))
+    path_pock.lineTo(*map(float, p_bot_r))
+    path_pock.quadTo(float(itx), float(pock_bot_ctrl_y), float(p_bot_l[0]), float(p_bot_l[1]))
+    path_pock.lineTo(*map(float, w_bot_l))
+    path_pock.quadTo(float(ctrl_l_x), float(ctrl_l_y), float(w_top_l[0] - (w_top_l[0] - w_bot_l[0]) * 0.04), float(pock_top_y + r_top * 0.85))
+    path_pock.quadTo(float(w_top_l[0]), float(pock_top_y), float(w_top_l[0] + r_top), float(pock_top_y))
+    path_pock.close()
+
+    _draw_pocket_cavities_and_fill(
+        canvas, p, path_pock, (w_top_l, w_top_r, w_bot_l, w_bot_r),
+        (ctrl_l_x, ctrl_l_y, ctrl_r_x, ctrl_r_y), (pock_top_y, seam_center_y, half_bot),
+    )
+
+    # Subtle ambient perimeter definition (no harsh black outlines or boxy inner loops)
+    rgb = (r, g, b)
+    lum = rgb_luminance(rgb)
+    seam_col = shade_rgba(rgb, 0.78 if lum > 180.0 else (0.68 if lum > 55.0 else 0.45), alpha=88 if lum > 55.0 else 110)
+    canvas.drawPath(
+        path_pock,
+        skia.Paint(
+            Color=_parse_color(seam_col),
+            Style=skia.Paint.kStroke_Style,
+            StrokeWidth=max(0.55, tw * 0.0052),
+            StrokeJoin=skia.Paint.kRound_Join,
+            StrokeCap=skia.Paint.kRound_Cap,
+            AntiAlias=True,
+        ),
+    )
+
+
+def _draw_hoodie_neckline_and_cords(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[str, Any]) -> None:
+    """Draws the aligned symmetric hood cowl neckline, metal grommets, cords, and aglets."""
+    itx, tw, th, top_y, r, g, b, cfg, sf_est = p["itx"], p["tw"], p["th"], p["top_y"], p["r"], p["g"], p["b"], p["cfg"], p["sf_est"]
+    rgb = (r, g, b)
+    lum = rgb_luminance(rgb)
+    c_flap_hi = shade_rgba(rgb, 1.02, 4)
+    c_flap_lo = shade_rgba(rgb, 0.94 if lum > 180.0 else 0.92)
+    c_seam = shade_rgba(rgb, 0.72 if lum > 180.0 else 0.58, alpha=165)
+    c_hi = shade_rgba(rgb, 1.15, 10, alpha=50)
+    tw_n, th_n = max(4, int(round(0.58 * 0.84 * sf_est))), max(4, int(round(0.76 * 1.03 * sf_est)))
+    col_w = int(round(tw_n * 0.54)) + (1 if int(round(tw_n * 0.54)) % 2 else 0)
+    col_h = int(th_n * 0.150)
+
+    is_3d = bool(p.get("is_3d_atlas"))
+    top_pad = max(2, int(round(th * 0.018))) if is_3d else 0
+    y_3d_off = float(th) * 0.0025 if is_3d else 0.0
+    if canvas is not None:
+        # Build one perfectly symmetric cowl silhouette meeting cleanly at center seam `itx`
+        hw_col = col_w * 0.46
+        y_outer = float(top_y + y_3d_off + get_shoulder_slope_y(hw_col, float(tw), float(th), cfg))
+        y_center_bot = float(top_y + y_3d_off + col_h * 0.88)
+        y_base = float(top_y + y_3d_off + col_h * 0.98)
+
+        if top_pad > 0:
+            canvas.drawRect(
+                skia.Rect.MakeLTRB(float(itx - hw_col), float(top_y - top_pad), float(itx + hw_col), y_outer + 2.0),
+                skia.Paint(Color=_parse_color(c_flap_lo), Style=skia.Paint.kFill_Style, AntiAlias=True),
+            )
+
+        cowl = skia.Path()
+        cowl.moveTo(float(itx - hw_col), y_outer)
+        cowl.lineTo(float(itx + hw_col), y_outer)
+        cowl.cubicTo(
+            float(itx + col_w * 0.44), float(top_y + y_3d_off + col_h * 0.60),
+            float(itx + col_w * 0.38), float(top_y + y_3d_off + col_h * 0.95),
+            float(itx + col_w * 0.26), y_base,
+        )
+        cowl.quadTo(float(itx + col_w * 0.11), float(top_y + y_3d_off + col_h * 1.01), float(itx), y_center_bot)
+        cowl.quadTo(float(itx - col_w * 0.11), float(top_y + y_3d_off + col_h * 1.01), float(itx - col_w * 0.26), y_base)
+        cowl.cubicTo(
+            float(itx - col_w * 0.38), float(top_y + y_3d_off + col_h * 0.95),
+            float(itx - col_w * 0.44), float(top_y + y_3d_off + col_h * 0.60),
+            float(itx - hw_col), y_outer,
+        )
+        cowl.close()
+
+        sh_a = 26 if lum > 180.0 else 42
+        canvas.save()
+        canvas.translate(0.0, float(max(1.0, th * 0.008)))
+        canvas.drawPath(cowl, skia.Paint(Color=_parse_color((10, 14, 24, sh_a)), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(max(1.0, tw * 0.012))), AntiAlias=True))
+        canvas.restore()
+
+        flap_sh = skia.GradientShader.MakeLinear(
+            points=[skia.Point(0.0, y_outer), skia.Point(0.0, float(top_y + y_3d_off + col_h))],
+            colors=[_parse_color(c_flap_lo), _parse_color(c_flap_hi)],
+            positions=[0.0, 1.0],
+        )
+        canvas.drawPath(cowl, skia.Paint(Shader=flap_sh, Style=skia.Paint.kFill_Style, AntiAlias=True))
+
+        # Crisp aligned outer cowl edge & highlight
+        outer_edge = skia.Path()
+        outer_edge.moveTo(float(itx - hw_col), y_outer)
+        outer_edge.cubicTo(
+            float(itx - col_w * 0.44), float(top_y + y_3d_off + col_h * 0.60),
+            float(itx - col_w * 0.38), float(top_y + y_3d_off + col_h * 0.95),
+            float(itx - col_w * 0.26), y_base,
+        )
+        outer_edge.quadTo(float(itx - col_w * 0.11), float(top_y + y_3d_off + col_h * 1.01), float(itx), y_center_bot)
+        outer_edge.quadTo(float(itx + col_w * 0.11), float(top_y + y_3d_off + col_h * 1.01), float(itx + col_w * 0.26), y_base)
+        outer_edge.cubicTo(
+            float(itx + col_w * 0.38), float(top_y + y_3d_off + col_h * 0.95),
+            float(itx + col_w * 0.44), float(top_y + y_3d_off + col_h * 0.60),
+            float(itx + hw_col), y_outer,
+        )
+        # Subtle collar piping extending smoothly along the upper neck opening outside cowl flaps
+        wing_w = max(hw_col * 1.45, tw * 0.24)
+        wing_y = float(top_y + y_3d_off + max(0.8, th * 0.004))
+        piping = skia.Path()
+        piping.moveTo(float(itx - wing_w), wing_y + max(0.5, th * 0.008))
+        piping.quadTo(float(itx - hw_col * 1.15), wing_y, float(itx - hw_col), y_outer)
+        piping.moveTo(float(itx + hw_col), y_outer)
+        piping.quadTo(float(itx + hw_col * 1.15), wing_y, float(itx + wing_w), wing_y + max(0.5, th * 0.008))
+        canvas.drawPath(piping, skia.Paint(Color=_parse_color(c_seam), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.75, tw * 0.005), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+
+        sw_seam = max(0.75, tw * 0.0055)
+        canvas.drawPath(outer_edge, skia.Paint(Color=_parse_color(c_seam), Style=skia.Paint.kStroke_Style, StrokeWidth=sw_seam, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join, AntiAlias=True))
+        canvas.drawPath(outer_edge, skia.Paint(Color=_parse_color(c_hi), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.45, tw * 0.003), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+        # Exact aligned vertical center seam joining left & right cowl halves
+        canvas.drawLine(float(itx), float(top_y - top_pad), float(itx), y_center_bot, skia.Paint(Color=_parse_color(c_seam), Style=skia.Paint.kStroke_Style, StrokeWidth=sw_seam, StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+    else:
+        for sign in (1, -1):
+            t_pts = [(itx + sign * int(round((s / 8.0) * col_w * 0.46)), top_y - top_pad + int(get_shoulder_slope_y(float(int(round((s / 8.0) * col_w * 0.46))), float(tw), float(th), cfg))) for s in range(9)]
+            out_bot = (itx + sign * int(col_w * 0.36), top_y + col_h)
+            in_bot = (itx, top_y + int(col_h * 0.88))
+            poly = t_pts + [out_bot, in_bot]
+            surface.draw_polygon([(pt[0], pt[1] + 2) for pt in poly], (20, 25, 35, 45))
+            surface.draw_polygon(poly, c_flap_hi)
+            surface.draw_line(t_pts[-1], out_bot, c_seam, width=1)
+            surface.draw_line(out_bot, in_bot, c_seam, width=1)
+        surface.draw_line((itx, top_y - top_pad), (itx, top_y + int(col_h * 0.88)), c_seam, width=1)
+
+    spacing, collar_y = int(round(tw_n * 0.118)), top_y + int(round(y_3d_off)) + int(col_h * 0.42)
+    eyelet_r = max(2, int(round(tw_n * 0.046)))
+    cord_w = max(1, int(round(tw_n * 0.026))) | 1
+    aglet_w = max(cord_w + 2, int(round(tw_n * 0.038))) | 1
+    geom = {
+        "eyelet_r": eyelet_r, "R": eyelet_r, "BW": max(1, max(2, int(round(tw_n * 0.018)))),
+        "IN_R": max(1, eyelet_r - max(2, int(round(tw_n * 0.018)))), "SH_R": eyelet_r + max(1, int(round(tw_n * 0.006))),
+        "cord_len": int(th_n * 0.22), "cord_w": cord_w, "aglet_h": max(2, int(round(th_n * 0.072))), "aglet_w": aglet_w,
+        "aglet_rad": max(0, int(round(tw_n * 0.012))), "crimp_y_off": max(1, int(round(th_n * 0.014))), "spec_w": max(1, int(round(tw_n * 0.009))),
+    }
+    for dx in (-spacing, spacing):
+        _draw_hoodie_grommet_and_aglet(surface, itx + dx, collar_y, geom)
+
+
+def _draw_hoodie_back_drape(
+    canvas: Optional[skia.Canvas],
+    itx: int,
+    tw: int,
+    th: int,
+    top_y: int,
+    rgb: Tuple[int, int, int],
+    is_3d_atlas: bool = False,
+) -> None:
+    """Renders a realistic resting back-view hoodie hood drape and folded rim over the upper back."""
+    if canvas is None or tw <= 0 or th <= 0:
+        return
+    lum = rgb_luminance(rgb)
+    c_hi = shade_rgba(rgb, 1.07 if lum < 170.0 else 1.02)
+    c_mid = shade_rgba(rgb, 0.94 if lum < 170.0 else 0.92)
+    c_seam = shade_rgba(rgb, 0.64)
+    c_rim = shade_rgba(rgb, 1.15 if lum < 180.0 else 1.04, alpha=95)
+
+    hw_top = float(tw) * 0.205
+    hw_mid = float(tw) * 0.260
+    hw_bot = float(tw) * 0.175
+    y_top = float(top_y) - (float(tw) * 0.04 if is_3d_atlas else max(1.5, float(th) * 0.015))
+    drape_h = float(th) * 0.195
+    y_mid = float(top_y) + drape_h * 0.56
+    y_bot = float(top_y) + drape_h
+
+    hood = skia.Path()
+    hood.moveTo(float(itx) - hw_top, y_top)
+    hood.cubicTo(
+        float(itx) - hw_mid * 0.96, float(top_y) + drape_h * 0.22,
+        float(itx) - hw_mid, y_mid,
+        float(itx) - hw_bot, y_bot - drape_h * 0.12,
+    )
+    hood.quadTo(float(itx), y_bot + drape_h * 0.18, float(itx) + hw_bot, y_bot - drape_h * 0.12)
+    hood.cubicTo(
+        float(itx) + hw_mid, y_mid,
+        float(itx) + hw_mid * 0.96, float(top_y) + drape_h * 0.22,
+        float(itx) + hw_top, y_top,
+    )
+    hood.close()
+
+    # Soft drop shadow cast onto the upper back below the resting hood fold
+    canvas.save()
+    canvas.translate(0.0, float(max(1.2, float(th) * 0.010)))
+    canvas.drawPath(
+        hood,
+        skia.Paint(
+            Color=_parse_color((8, 12, 24, 34 if lum > 180.0 else 50)),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(max(1.2, float(tw) * 0.014))),
+            AntiAlias=True,
+        ),
+    )
+    canvas.restore()
+
+    hood_grad = skia.GradientShader.MakeLinear(
+        points=[skia.Point(0.0, y_top), skia.Point(0.0, y_bot)],
+        colors=[_parse_color(c_mid), _parse_color(c_hi)],
+        positions=[0.0, 1.0],
+    )
+    canvas.drawPath(hood, skia.Paint(Shader=hood_grad, Style=skia.Paint.kFill_Style, AntiAlias=True))
+
+    # Folded bottom cuff contour & center seam fold line
+    fold_rim = skia.Path()
+    fold_rim.moveTo(float(itx) - hw_top, y_top)
+    fold_rim.cubicTo(
+        float(itx) - hw_mid * 0.96, float(top_y) + drape_h * 0.22,
+        float(itx) - hw_mid, y_mid,
+        float(itx) - hw_bot, y_bot - drape_h * 0.12,
+    )
+    fold_rim.quadTo(float(itx), y_bot + drape_h * 0.18, float(itx) + hw_bot, y_bot - drape_h * 0.12)
+    fold_rim.cubicTo(
+        float(itx) + hw_mid, y_mid,
+        float(itx) + hw_mid * 0.96, float(top_y) + drape_h * 0.22,
+        float(itx) + hw_top, y_top,
+    )
+    sw = max(0.75, float(tw) * 0.0055)
+    canvas.drawPath(fold_rim, skia.Paint(Color=_parse_color(c_seam), Style=skia.Paint.kStroke_Style, StrokeWidth=sw, StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+    canvas.drawPath(fold_rim, skia.Paint(Color=_parse_color(c_rim), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.45, float(tw) * 0.003), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+    canvas.drawLine(
+        float(itx), float(top_y) + drape_h * 0.06, float(itx), y_bot + drape_h * 0.04,
+        skia.Paint(Color=_parse_color((*c_seam[:3], 95)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.65, float(tw) * 0.0045), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True),
+    )
+
+
+def _draw_hoodie_torso(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[str, Any]) -> None:
+    """Renders the fleece hoodie waistband, kangaroo pocket, crossover collar, and drawstrings."""
+    itx, tw, th, bot_y, c_br, cfg = p["itx"], p["tw"], p["th"], p["bot_y"], p["c_br"], p["cfg"]
+    is_3d = bool(p.get("is_3d_atlas"))
+    is_back = bool(p.get("is_back"))
+    _, _, sh_x_spec, _, hem_r_spec, _, _, hem_arc_spec = _get_shoulder_specs(float(tw), float(th), float(c_br), cfg)
+    hip_half_w = max(float(tw) * 0.25, float(sh_x_spec * max(hem_r_spec, 0.90)))
+    hem_ctrl_drop = float(hem_arc_spec) if hem_arc_spec > 0.5 else float(th) * 0.024
+    seam_mid_drop = hem_ctrl_drop * 0.5
+    band_top_y = bot_y - max(4, int(th * 0.095))
+    seam_center_y = _hoodie_seam_y(itx, itx, hip_half_w, band_top_y, seam_mid_drop)
+
+    if is_back:
+        if canvas is not None:
+            canvas.save()
+            canvas.clipPath(p["torso_path"], doAntiAlias=True)
+            _draw_hoodie_waistband(canvas, p, hip_half_w, hem_ctrl_drop, seam_mid_drop, band_top_y)
+            _draw_hoodie_back_drape(canvas, itx, tw, th, p["top_y"], (p["r"], p["g"], p["b"]), is_3d_atlas=is_3d)
+            canvas.restore()
+        return
+
+    p_bot_w = int(round(tw * 0.56))
+    half_bot, half_top = int(round(p_bot_w * 0.5)), int(round(p_bot_w * 0.30))
+    pock_h = int(round(th * 0.298))
+    pock_top_y, hand_h = seam_center_y - pock_h, int(round(pock_h * 0.74))
+    w_top_l, w_top_r = (itx - half_top, pock_top_y), (itx + half_top, pock_top_y)
+    w_bot_l, w_bot_r = (itx - half_bot, pock_top_y + hand_h), (itx + half_bot, pock_top_y + hand_h)
+    y_sl, y_sr = _hoodie_seam_y(itx - half_bot, itx, hip_half_w, band_top_y, seam_mid_drop), _hoodie_seam_y(itx + half_bot, itx, hip_half_w, band_top_y, seam_mid_drop)
+    p_bot_l, p_bot_r = (itx - half_bot, y_sl), (itx + half_bot, y_sr)
+
+    if is_3d:
+        _draw_hoodie_waistband(canvas, p, hip_half_w, hem_ctrl_drop, seam_mid_drop, band_top_y)
+    if canvas is not None:
+        canvas.save()
+        canvas.clipPath(p["torso_path"], doAntiAlias=True)
+    if not is_3d:
+        _draw_hoodie_waistband(canvas, p, hip_half_w, hem_ctrl_drop, seam_mid_drop, band_top_y)
+    if canvas is not None:
+        _draw_hoodie_pocket_and_stitch(
+            canvas, p, (w_top_l, w_top_r, w_bot_l, w_bot_r, p_bot_l, p_bot_r),
+            (pock_top_y, seam_center_y, 2.0 * seam_center_y - 0.5 * (y_sl + y_sr), half_bot, hand_h),
+        )
+    else:
+        p_pts = [w_top_l, w_top_r, w_bot_r, p_bot_r, p_bot_l, w_bot_l]
+        rgb = (p["r"], p["g"], p["b"])
+        surface.draw_polygon([(pt[0], pt[1] + 2) for pt in p_pts], (15, 20, 30, 45))
+        surface.draw_polygon(p_pts, shade_rgba(rgb, 1.02))
+        surface.draw_polygon(p_pts, shade_rgba(rgb, 0.60), width=1)
+    if is_3d and canvas is not None:
+        canvas.restore()
+    _draw_hoodie_neckline_and_cords(surface, canvas, p)
+    if not is_3d and canvas is not None:
+        canvas.restore()
+
+
+def _draw_tshirt_torso(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[str, Any]) -> None:
+    """Renders a crew-neck t-shirt collar, casual pocket or child emblem."""
+    itx, tw, th, top_y, r, g, b, cfg, cid, body = p["itx"], p["tw"], p["th"], p["top_y"], p["r"], p["g"], p["b"], p["cfg"], p["cid"], p["body"]
+    rgb = (r, g, b)
+    is_child, is_casual = (cid == "child" or body == BodyType.CHILD), (cid == "casual")
+    c_dark = shade_rgba(rgb, 0.72)
+    rib_thick = max(2.0, tw * (0.040 if is_child else 0.038))
+    collar_in_ry = max(rib_thick * 1.25, p["neck_cur_w"] * (0.38 if is_child else 0.34), th * (0.044 if is_child else 0.046))
+    rib_base = (235, 68, 48, 255) if is_child else shade_rgba(rgb, 0.84)
+
+    _draw_rounded_neck_collar(surface, (p["cx"], p["cy"]), p["torso_w"], p["torso_h"], p["sc"], p["neck_cur_w"], rib_thick, collar_in_ry, (rib_base, c_dark), cfg, shadow_alpha=46, is_3d_atlas=bool(p.get("is_3d_atlas")), torso_clip=(None if p.get("is_3d_atlas") else p.get("torso_path")))
+    if canvas is not None:
+        canvas.save()
+        canvas.clipPath(p["torso_path"], doAntiAlias=True)
+
+    if is_casual:
+        pw = float(tw) * 0.212
+        ph = pw * 1.14
+        px = float(itx) + float(tw) * 0.072
+        py = float(top_y) + float(th) * 0.228
+        fold_h = ph * 0.23
+        tip_drop = ph * 0.15
+        c_pock_hi = shade_rgba(rgb, 1.08, 6)
+        c_pock_lo = shade_rgba(rgb, 1.01, 2)
+        c_hem = shade_rgba(rgb, 0.90)
+        c_ink = shade_rgba(rgb, 0.50, alpha=235)
+        sw_ink = max(0.85, float(tw) * 0.0085)
+
+        pock_pts = [
+            (px, py),
+            (px + pw, py),
+            (px + pw, py + ph - tip_drop),
+            (px + pw * 0.5, py + ph),
+            (px, py + ph - tip_drop),
+        ]
+        if canvas is not None:
+            pp = skia.Path()
+            pp.moveTo(float(pock_pts[0][0]), float(pock_pts[0][1]))
+            for pt in pock_pts[1:]:
+                pp.lineTo(float(pt[0]), float(pt[1]))
+            pp.close()
+
+            # Soft downward fabric shadow under pocket
+            canvas.save()
+            canvas.translate(0.0, max(0.9, ph * 0.045))
+            canvas.drawPath(
+                pp,
+                skia.Paint(
+                    Color=_parse_color((8, 12, 20, 52)),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.7, pw * 0.032)),
+                    AntiAlias=True,
+                ),
+            )
+            canvas.restore()
+
+            pock_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(0.0, float(py)), skia.Point(0.0, float(py + ph))],
+                colors=[_parse_color(c_pock_hi), _parse_color(c_pock_lo)],
+                positions=[0.0, 1.0],
+            )
+            canvas.drawPath(pp, skia.Paint(Shader=pock_grad, Style=skia.Paint.kFill_Style, AntiAlias=True))
+
+            # Clean straight folded top hem band
+            canvas.drawRect(
+                skia.Rect.MakeXYWH(float(px), float(py), float(pw), float(fold_h)),
+                skia.Paint(Color=_parse_color(c_hem), Style=skia.Paint.kFill_Style, AntiAlias=True),
+            )
+            # Crisp subtle highlight hairline along the top fold edge
+            canvas.drawLine(
+                float(px + sw_ink), float(py + sw_ink * 1.1), float(px + pw - sw_ink), float(py + sw_ink * 1.1),
+                skia.Paint(Color=_parse_color((255, 255, 255, 42)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.5, sw_ink * 0.6), AntiAlias=True),
+            )
+
+            ink_paint = skia.Paint(
+                Color=_parse_color(c_ink),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=sw_ink,
+                StrokeJoin=skia.Paint.kMiter_Join,
+                StrokeCap=skia.Paint.kSquare_Cap,
+                AntiAlias=True,
+            )
+            canvas.drawLine(float(px), float(py + fold_h), float(px + pw), float(py + fold_h), ink_paint)
+            canvas.drawPath(pp, ink_paint)
+        else:
+            surface.draw_polygon(pock_pts, c_pock_hi)
+            surface.draw_rect((px, py, pw, fold_h), c_hem)
+            surface.draw_line((px, py + fold_h), (px + pw, py + fold_h), c_ink, width=1)
+            surface.draw_polygon(pock_pts, c_ink, width=1)
+    elif is_child:
+        star_cx, star_cy, star_r = itx, top_y + int(th * 0.36), max(2, int(round(tw * 0.20)))
+        star_pts = [(star_cx + math.cos(-math.pi / 2.0 + k * math.pi / 5.0) * (star_r if k % 2 == 0 else star_r * 0.382), star_cy + math.sin(-math.pi / 2.0 + k * math.pi / 5.0) * (star_r if k % 2 == 0 else star_r * 0.382)) for k in range(10)]
+        surface.draw_polygon([(pt[0] + max(1.0, star_r * 0.04), pt[1] + max(1.0, star_r * 0.06)) for pt in star_pts], (20, 15, 10, 80))
+        for k in range(10):
+            surface.draw_polygon([(star_cx, star_cy), star_pts[k], star_pts[(k + 1) % 10]], (255, 218, 48, 255) if k % 2 == 0 else (235, 168, 16, 255))
+        surface.draw_polygon(star_pts, (195, 135, 12, 255), width=1)
+        surface.draw_circle((star_cx, star_cy), max(1, int(star_r * 0.12)), (255, 245, 180, 255))
+
+    if canvas:
+        canvas.restore()
+
+
+def _draw_tank_armhole_trim(
+    surface: Surface, canvas: Optional[skia.Canvas], p: Dict[str, Any], trim_w: float,
+    rib_col: Optional[Tuple[int, ...]] = None, rib_edge: Optional[Tuple[int, ...]] = None,
+) -> None:
+    """Draws curved ribbed armhole binding trim wrapping around to tuck cleanly behind both arms."""
+    itx, tw, th, top_y, r, g, b, cfg = p["itx"], p["tw"], p["th"], p["top_y"], p["r"], p["g"], p["b"], p["cfg"]
+    fill_c = rib_col if rib_col is not None else shade_rgba((r, g, b), 1.14)
+    edge_c = rib_edge
+    arm_trim_w, scoop_w = max(2.0, tw * 0.032), int(round(p["neck_cur_w"] + trim_w * 2))
+    for side in (-1, 1):
+        if p["cid"] == "punk" or p["body"] == BodyType.SLIM:
+            sh_frac = 0.175
+        elif p["cid"] == "athlete" or p["body"] == BodyType.STOCKY:
+            sh_frac = 0.105
+        else:
+            sh_frac = 0.070
+        sh_off = max(6, int(tw * sh_frac))
+        x0 = itx + side * (scoop_w / 2.0 + sh_off)
+        p0 = (x0, top_y + get_shoulder_slope_y(float(abs(x0 - itx)), float(tw), float(th), cfg))
+        p1 = (itx + side * max(abs(x0 - itx) * 1.04, tw * 0.28), top_y + th * 0.25)
+        p2 = (itx + side * tw * 0.54, top_y + th * 0.30)
+        if canvas is not None:
+            pa = skia.Path()
+            pa.moveTo(float(p0[0]), float(p0[1]))
+            pa.quadTo(float(p1[0]), float(p1[1]), float(p2[0]), float(p2[1]))
+            canvas.drawPath(pa, skia.Paint(Color=_parse_color(fill_c), Style=skia.Paint.kStroke_Style, StrokeWidth=float(arm_trim_w), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+            if edge_c is not None:
+                canvas.drawPath(pa, skia.Paint(Color=_parse_color(edge_c), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.8, float(arm_trim_w * 0.25)), StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True))
+        else:
+            arm_pts = [(((1 - s / 16.0) ** 2) * p0[0] + 2 * (1 - s / 16.0) * (s / 16.0) * p1[0] + ((s / 16.0) ** 2) * p2[0], ((1 - s / 16.0) ** 2) * p0[1] + 2 * (1 - s / 16.0) * (s / 16.0) * p1[1] + ((s / 16.0) ** 2) * p2[1]) for s in range(17)]
+            for i in range(len(arm_pts) - 1):
+                surface.draw_line(arm_pts[i], arm_pts[i + 1], fill_c, width=int(arm_trim_w))
+
+
+def _draw_tank_v_chevrons(
+    surface: Surface,
+    canvas: Optional[skia.Canvas],
+    p: Dict[str, Any],
+    bands: Tuple[Tuple[Tuple[int, ...], Tuple[int, ...], Tuple[int, ...]], ...],
+) -> None:
+    """Draws straight-inked athletic chest V-chevrons uniformly across tank-top presets."""
+    itx, tw, th, top_y = p["itx"], p["tw"], p["th"], p["top_y"]
+    ch_w = float(tw) * 0.38
+    ch_h = float(th) * 0.072
+    ch_thick = max(1.8, float(tw) * 0.032)
+    ch_gap = max(1.2, float(th) * 0.014)
+    y_start = float(top_y) + float(th) * 0.245
+    sw_ink = max(0.65, float(tw) * 0.0068)
+    sh_dy = max(0.8, float(th) * 0.009)
+    for idx, (fill_hi, fill_lo, ink_c) in enumerate(bands):
+        y0 = y_start + idx * (ch_thick + ch_gap)
+        poly = [
+            (float(itx) - ch_w * 0.5, y0),
+            (float(itx), y0 + ch_h),
+            (float(itx) + ch_w * 0.5, y0),
+            (float(itx) + ch_w * 0.5, y0 + ch_thick),
+            (float(itx), y0 + ch_h + ch_thick),
+            (float(itx) - ch_w * 0.5, y0 + ch_thick),
+        ]
+        if canvas is not None:
+            vp = skia.Path()
+            vp.moveTo(poly[0][0], poly[0][1])
+            for pt in poly[1:]:
+                vp.lineTo(pt[0], pt[1])
+            vp.close()
+
+            canvas.save()
+            canvas.translate(0.0, sh_dy)
+            canvas.drawPath(
+                vp,
+                skia.Paint(
+                    Color=_parse_color((14, 16, 24, 72)),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.7, tw * 0.008)),
+                    AntiAlias=True,
+                ),
+            )
+            canvas.restore()
+
+            v_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(float(itx) - ch_w * 0.5, y0), skia.Point(float(itx) + ch_w * 0.5, y0)],
+                colors=[_parse_color(fill_lo), _parse_color(fill_hi), _parse_color(fill_lo)],
+                positions=[0.0, 0.5, 1.0],
+            )
+            canvas.drawPath(vp, skia.Paint(Shader=v_grad, Style=skia.Paint.kFill_Style, AntiAlias=True))
+            canvas.drawPath(
+                vp,
+                skia.Paint(
+                    Color=_parse_color(ink_c),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=sw_ink,
+                    StrokeJoin=skia.Paint.kMiter_Join,
+                    AntiAlias=True,
+                ),
+            )
+        else:
+            surface.draw_polygon([(pt[0], pt[1] + sh_dy) for pt in poly], (15, 20, 30, 80))
+            surface.draw_polygon(poly, fill_hi)
+            surface.draw_polygon(poly, ink_c, width=1)
+
+
+def _draw_tank_top_torso(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[str, Any]) -> None:
+    """Renders coordinated athletic-cut tank top trim and twin chest V-chevrons."""
+    itx, tw, th, top_y, r, g, b, cfg, cid, body = p["itx"], p["tw"], p["th"], p["top_y"], p["r"], p["g"], p["b"], p["cfg"], p["cid"], p["body"]
+    is_athlete, is_punk = (cid == "athlete" or body == BodyType.STOCKY), (cid == "punk")
+    trim_w = max(2.0, tw * 0.036)
+    scoop_ry = max(trim_w * 1.25, p["neck_cur_w"] * 0.34, th * 0.044)
+    trim_fill, trim_edge = tank_trim_palette(cid, body, (r, g, b))
+    _draw_rounded_neck_collar(surface, (p["cx"], p["cy"]), p["torso_w"], p["torso_h"], p["sc"], p["neck_cur_w"], trim_w, scoop_ry, (trim_fill, trim_edge), cfg, shadow_alpha=46, is_3d_atlas=bool(p.get("is_3d_atlas")), torso_clip=(None if p.get("is_3d_atlas") else p.get("torso_path")))
+
+    if canvas:
+        canvas.save()
+        canvas.clipPath(p["torso_path"], doAntiAlias=True)
+
+    if is_athlete:
+        _draw_tank_v_chevrons(
+            surface, canvas, p,
+            (
+                ((255, 255, 255, 255), (236, 240, 246, 255), (170, 178, 192, 235)),
+                ((255, 224, 72, 255), (242, 188, 28, 255), (178, 132, 14, 235)),
+            ),
+        )
+        if not p.get("is_3d_atlas"):
+            _draw_tank_armhole_trim(surface, canvas, p, trim_w, trim_fill, trim_edge)
+    elif is_punk:
+        lt_cx, lt_cy, lt_w, lt_h = itx, top_y + int(th * 0.36), int(tw * 0.25), int(th * 0.28)
+        l_pts = [
+            (lt_cx + int(lt_w * 0.22), lt_cy - lt_h * 0.5), (lt_cx - int(lt_w * 0.46), lt_cy - int(lt_h * 0.02)),
+            (lt_cx - int(lt_w * 0.06), lt_cy - int(lt_h * 0.02)), (lt_cx - int(lt_w * 0.22), lt_cy + lt_h * 0.5),
+            (lt_cx + int(lt_w * 0.46), lt_cy + int(lt_h * 0.02)), (lt_cx + int(lt_w * 0.06), lt_cy + int(lt_h * 0.02)),
+        ]
+        surface.draw_polygon([(pt[0] + max(1.0, 2.2 * tw / 370.0), pt[1] + max(1.0, 2.8 * th / 520.0)) for pt in l_pts], (10, 10, 15, 180))
+        surface.draw_polygon(l_pts, (255, 30, 140, 255))
+        surface.draw_polygon(l_pts, (200, 20, 110, 255), width=1)
+        for s_in, col in ((0.78, (255, 115, 195, 255)), (0.52, (255, 235, 250, 255)), (0.28, (255, 255, 255, 255))):
+            surface.draw_polygon([(lt_cx + int((pt[0] - lt_cx) * s_in), lt_cy + int((pt[1] - lt_cy) * s_in)) for pt in l_pts], col)
+        if not p.get("is_3d_atlas"):
+            _draw_tank_armhole_trim(surface, canvas, p, trim_w, trim_fill, trim_edge)
+    else:
+        if not p.get("is_3d_atlas"):
+            _draw_tank_armhole_trim(surface, canvas, p, trim_w, trim_fill, trim_edge)
+    if canvas:
+        canvas.restore()
+
+
+def _draw_standalone_neckwear(surface: Surface, p: Dict[str, Any]) -> None:
+    """Draws standalone necktie or bowtie accessories when worn over non-suit shirts."""
+    itx, tw, th, top_y, cfg = p["itx"], p["tw"], p["th"], p["top_y"], p["cfg"]
+    tr, tg, tb = p["tie_col"][:3]
+    if p["is_necktie"] and p["style"] not in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
+        t_base, t_dark = (tr, tg, tb, 255), shade_rgba((tr, tg, tb), 1.0, -45)
+        kt_w, kb_w, k_h, ky = max(2, int(round(tw * 0.13))), max(2, int(round(tw * 0.09))), max(2, int(round(th * 0.10))), top_y + int(th * 0.02)
+        k_pts = [(itx - kt_w * 0.5, ky), (itx + kt_w * 0.5, ky), (itx + kb_w * 0.5, ky + k_h), (itx - kb_w * 0.5, ky + k_h)]
+        surface.draw_polygon([(pt[0], pt[1] + max(1, int(th * 0.007))) for pt in k_pts], t_dark)
+        surface.draw_polygon(k_pts, t_base)
+        surface.draw_polygon(k_pts, t_dark, width=1)
+        tm_w, t_len, tip_h, blade_y = max(3, int(round(tw * 0.14))), int(th * 0.54), max(2, int(round(th * 0.08))), ky + k_h
+        b_pts = [(itx - kb_w * 0.5, blade_y), (itx + kb_w * 0.5, blade_y), (itx + tm_w * 0.5, top_y + t_len - tip_h), (itx, top_y + t_len), (itx - tm_w * 0.5, top_y + t_len - tip_h)]
+        surface.draw_polygon([(pt[0] + max(1, int(round(tw * 0.010))), pt[1] + max(1, int(round(th * 0.013)))) for pt in b_pts], (180, 185, 195, 255))
+        surface.draw_polygon(b_pts, t_base)
+    elif p["is_bowtie"] and not p.get("is_3d_atlas"):
+        _draw_bowtie(surface, float(itx), float(top_y + th * 0.5), float(p["torso_w"]), float(p["torso_h"]), float(p["sc"]), cfg)
+
+
+__all__ = [
+    "_draw_hoodie_back_drape",
+    "_draw_hoodie_torso",
+    "_draw_standalone_neckwear",
+    "_draw_tank_top_torso",
+    "_draw_tshirt_torso",
+]

@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "video-engine"
+version = "0.1.0"
+description = "Custom Google Skia & ModernGL Video & Animation Engine"
+readme = "API_REFERENCE.md"
+requires-python = ">=3.10"
+dependencies = [
+    "skia-python",
+    "moderngl",
+    "glfw",
+    "numpy",
+    "opencv-python",
+    "pydub",
+    "numba",
+    "typst",
+    "python-pptx",
+    "elevenlabs",
+    "python-dotenv",
+]
+
+[project.optional-dependencies]
+audio_clean = ["pyrnnoise>=0.4.0", "nara-wpe>=0.0.10", "noisereduce>=3.0.0", "soundfile>=0.12.0", "pedalboard>=0.9.20", "soxr>=1.0.0"]
+audio_sync = ["librosa>=0.10.0", "pyloudnorm>=0.1.1", "faster-whisper>=1.1.0", "edge-tts>=7.0.0"]
+mocap = ["mediapipe>=0.10.0", "scipy>=1.14.0"]
+full = [
+    "pyrnnoise>=0.4.0",
+    "nara-wpe>=0.0.10",
+    "noisereduce>=3.0.0",
+    "soundfile>=0.12.0",
+    "pedalboard>=0.9.20",
+    "soxr>=1.0.0",
+    "librosa>=0.10.0",
+    "pyloudnorm>=0.1.1",
+    "faster-whisper>=1.1.0",
+    "edge-tts>=7.0.0",
+    "mediapipe>=0.10.0",
+    "scipy>=1.14.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["engine*"]
