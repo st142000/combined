@@ -705,12 +705,20 @@ def enforce_arm_volume_numba(
             w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
         blend_w = w_lo * w_hi
         target_r = arm_vol_r[k] * min_ratio
-        # Pure C1 lower-bound volume floor (zero artificial inflation bump above target_r!)
-        if blend_w > 1e-4 and 1e-4 < dist < target_r:
-            scale = 1.0 + blend_w * (target_r / dist - 1.0)
-            out[vi, 0] = sx + ax * t + rx * scale
-            out[vi, 1] = sy + ay * t + ry * scale
-            out[vi, 2] = sz + az * t + rz * scale
+        max_r = arm_vol_r[k] * 1.018
+        # C1 lower-bound volume floor + upper-bound DQS lag-bloat cap (keeps shoulder/upper-arm dead smooth!)
+        if blend_w > 1e-4 and dist > 1e-4:
+            if dist < target_r:
+                scale = 1.0 + blend_w * (target_r / dist - 1.0)
+                out[vi, 0] = sx + ax * t + rx * scale
+                out[vi, 1] = sy + ay * t + ry * scale
+                out[vi, 2] = sz + az * t + rz * scale
+            elif dist > max_r:
+                # Smoothly clamp DQS deltoid/upper-arm lag bulge back to tailored sleeve radius
+                scale = 1.0 + (0.85 * blend_w) * (max_r / dist - 1.0)
+                out[vi, 0] = sx + ax * t + rx * scale
+                out[vi, 1] = sy + ay * t + ry * scale
+                out[vi, 2] = sz + az * t + rz * scale
     return out
 
 
@@ -740,6 +748,8 @@ def sculpt_arm_anatomy_numba(
 
     out_dir = np.zeros((2, 3), dtype=np.float32)
     ole_dir = np.zeros((2, 3), dtype=np.float32)
+    bis_norm = np.zeros((2, 3), dtype=np.float32)
+    lat_axis = np.zeros((2, 3), dtype=np.float32)
     u_axes = np.zeros((2, 3), dtype=np.float32)
     l_axes = np.zeros((2, 3), dtype=np.float32)
     u_lens = np.zeros(2, dtype=np.float32)
@@ -779,6 +789,18 @@ def sculpt_arm_anatomy_numba(
             continue
         ox, oy, oz = ox / ol, oy / ol, oz / ol
         out_dir[sd, 0], out_dir[sd, 1], out_dir[sd, 2] = ox, oy, oz
+
+        # Elbow bisector-plane normal (points from upper-arm half-space into forearm half-space) & lateral binormal
+        bx_v, by_v, bz_v = ux + lx, uy + ly, uz + lz
+        bl_v = math.sqrt(bx_v * bx_v + by_v * by_v + bz_v * bz_v)
+        if bl_v > 1e-5:
+            bis_norm[sd, 0], bis_norm[sd, 1], bis_norm[sd, 2] = bx_v / bl_v, by_v / bl_v, bz_v / bl_v
+        cx_v = uy * lz - uz * ly
+        cy_v = uz * lx - ux * lz
+        cz_v = ux * ly - uy * lx
+        cl_v = math.sqrt(cx_v * cx_v + cy_v * cy_v + cz_v * cz_v)
+        if cl_v > 1e-5:
+            lat_axis[sd, 0], lat_axis[sd, 1], lat_axis[sd, 2] = cx_v / cl_v, cy_v / cl_v, cz_v / cl_v
 
         # Bias bony olecranon slightly along posterior forearm ulna continuation (-l) at deep flexion
         qx, qy, qz = ox - 0.22 * lx, oy - 0.22 * ly, oz - 0.22 * lz
@@ -831,24 +853,27 @@ def sculpt_arm_anatomy_numba(
             continue
 
         s_out = (rpx * opx + rpy * opy + rpz * opz) / (rp_len * op_len)
-        c_bell = 0.5 * (1.0 + math.cos(math.pi * max(-1.0, min(1.0, elb_s_rel[k]))))
+        s_rel = elb_s_rel[k]
+        # Tight bell centered strictly at the elbow hinge (|s_rel| <= 0.48 of elb_band -> straight cylinders!)
+        s_sc = max(-1.0, min(1.0, s_rel / 0.48))
+        c_bell = 0.5 * (1.0 + math.cos(math.pi * s_sc))
         r_rest = elb_r[k]
 
         if elbow_scale < 0.60:
-            # Broad rounded cloth-sleeve elbow curve (no sharp bony point or pinched V-notch on suits/shirts/hoodies)
-            if s_out > 0.12:
-                u_a = max(0.0, min(1.0, (s_out - 0.12) / 0.88))
-                ang_w = u_a * u_a * (3.0 - 2.0 * u_a)
-                ax_out = math.pow(c_bell, 1.35)
-                push_out = 0.56 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
-                out[vi, 0] += out_dir[sd, 0] * push_out
-                out[vi, 1] += out_dir[sd, 1] * push_out
-                out[vi, 2] += out_dir[sd, 2] * push_out
-            elif s_out < -0.10:
-                u_i = max(0.0, min(1.0, (-s_out - 0.10) / 0.90))
+            # Crisp, realistic tailored cloth elbow: true two-cylinder miter corner on outside + sharp V-fold on inside!
+            if s_out > 0.24:
+                u_a = max(0.0, min(1.0, (s_out - 0.24) / 0.76))
+                ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.35)
+                ax_out = math.pow(c_bell, 2.20)
+                push_out = 1.48 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+                out[vi, 0] += ole_dir[sd, 0] * push_out
+                out[vi, 1] += ole_dir[sd, 1] * push_out
+                out[vi, 2] += ole_dir[sd, 2] * push_out
+            elif s_out < -0.08:
+                u_i = max(0.0, min(1.0, (-s_out - 0.08) / 0.92))
                 ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
-                ax_in = math.pow(c_bell, 1.60)
-                tuck_in = min(0.14 * r_rest, 0.16 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+                ax_in = math.pow(c_bell, 2.60)
+                tuck_in = min(0.26 * r_rest, 0.46 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
                 out[vi, 0] += ox * tuck_in
                 out[vi, 1] += oy * tuck_in
                 out[vi, 2] += oz * tuck_in
@@ -856,19 +881,46 @@ def sculpt_arm_anatomy_numba(
             u_a = max(0.0, min(1.0, (s_out - 0.30) / 0.70))
             ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.50)
             ax_out = math.pow(c_bell, 2.0)
-            push_out = 0.48 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+            push_out = 0.54 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
             out[vi, 0] += ole_dir[sd, 0] * push_out
             out[vi, 1] += ole_dir[sd, 1] * push_out
             out[vi, 2] += ole_dir[sd, 2] * push_out
         elif s_out < -0.05:
-            # Smooth ramp across inner antecubital half so outer flanks & adjacent rings never flip
             u_i = max(0.0, min(1.0, (-s_out - 0.05) / 0.95))
             ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
             ax_in = math.pow(c_bell, 2.4)
-            tuck_in = min(0.22 * r_rest, 0.19 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+            tuck_in = min(0.22 * r_rest, 0.21 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
             out[vi, 0] += ox * tuck_in
             out[vi, 1] += oy * tuck_in
             out[vi, 2] += oz * tuck_in
+
+        # Razor-tight bisector-plane non-inversion crease barrier: prevents proximal/distal inner rings from
+        # crossing at deep bends (90..145 deg) while preserving a crisp V-fold (never inflating into a curved hose!)
+        bnx, bny, bnz = bis_norm[sd, 0], bis_norm[sd, 1], bis_norm[sd, 2]
+        if (bnx * bnx + bny * bny + bnz * bnz) > 0.5 and abs(s_rel) > 0.015:
+            dvx, dvy, dvz = out[vi, 0] - ex, out[vi, 1] - ey, out[vi, 2] - ez
+            s_bis = dvx * bnx + dvy * bny + dvz * bnz
+            # Tight monotonic crease separation (~0.015..0.065 * r) keeps the V-fold razor-crisp with 0 inverted tris!
+            min_clear = r_rest * (0.055 * abs(s_rel) + 0.014) * bw
+            viol = 0.0
+            corr_s = 0.0
+            if s_rel < 0.0 and s_bis > -min_clear:
+                viol = s_bis + min_clear
+                corr_s = -viol
+            elif s_rel > 0.0 and s_bis < min_clear:
+                viol = min_clear - s_bis
+                corr_s = viol
+            if viol > 0.0:
+                out[vi, 0] += bnx * corr_s
+                out[vi, 1] += bny * corr_s
+                out[vi, 2] += bnz * corr_s
+                lnx, lny, lnz = lat_axis[sd, 0], lat_axis[sd, 1], lat_axis[sd, 2]
+                s_lat = dvx * lnx + dvy * lny + dvz * lnz
+                lat_sgn = 1.0 if s_lat >= 0.0 else -1.0
+                lat_push = min(0.10 * r_rest, 0.12 * viol) * (abs(s_lat) / max(1e-4, r_rest))
+                out[vi, 0] += lnx * (lat_sgn * lat_push)
+                out[vi, 1] += lny * (lat_sgn * lat_push)
+                out[vi, 2] += lnz * (lat_sgn * lat_push)
 
     # 2. Dynamic Muscle PSD: Bicep contraction peak + Brachioradialis flexion swell along active bend plane
     if muscle_scale > 0.05:
@@ -892,7 +944,7 @@ def sculpt_arm_anatomy_numba(
                 # Skewed bell peaking at t = 0.54 (mid-bicep belly), zero at 0.20 and 0.88
                 u_n = max(0.0, min(1.0, (t_v - 0.20) / 0.68))
                 bell = math.pow(math.sin(math.pi * u_n), 1.6)
-                amp = 0.18 * muscle_scale * r_rest * bell * fl
+                amp = 0.08 * muscle_scale * r_rest * bell * fl
             else:
                 ax_x, ax_y, ax_z = l_axes[sd, 0], l_axes[sd, 1], l_axes[sd, 2]
                 px0 = (elb_l[0] if sd == 0 else elb_r_p[0]) + ax_x * (t_v * l_lens[sd])
@@ -902,7 +954,7 @@ def sculpt_arm_anatomy_numba(
                 u_n = max(0.0, min(1.0, (t_v - 0.05) / 0.49))
                 u_sk = u_n / (u_n + 0.55 * (1.0 - u_n))
                 bell = math.pow(math.sin(math.pi * u_sk), 1.5)
-                amp = 0.10 * muscle_scale * r_rest * bell * fl
+                amp = 0.05 * muscle_scale * r_rest * bell * fl
 
             rx = out[vi, 0] - px0
             ry = out[vi, 1] - py0
@@ -982,32 +1034,25 @@ def enforce_shoulder_arch_numba(
     # Left
     dc_lx, dc_ly, dc_lz = col_l[0] - sh_l[0], col_l[1] - sh_l[1], col_l[2] - sh_l[2]
     l_p0x = dc_lx * crx + dc_ly * cry + dc_lz * crz
-    l_p0y = dc_lx * cux + dc_ly * cuy + dc_lz * cuz
+    l_p0y = (dc_lx * cux + dc_ly * cuy + dc_lz * cuz) - arm_r * 0.05
     l_p0z = dc_lx * cfx + dc_ly * cfy + dc_lz * cfz
-    l_p2x = l_ax * 0.42 + ln_x * (arm_r * 0.96)
-    l_p2y = l_ay * 0.42 + ln_y * (arm_r * 0.96)
+    # Match actual post-subdiv upper-arm top radius (0.855*arm_r) with zero upward bubble so Pointing/Waving never hump!
+    l_p2x = l_ax * 0.42 + ln_x * (arm_r * 0.855)
+    l_p2y = l_ay * 0.42 + ln_y * (arm_r * 0.855)
     l_p2z = l_az * 0.42
-    l_cdx, l_cdy = l_p2x - l_p0x, l_p2y - l_p0y
-    l_clen = max(1e-5, math.sqrt(l_cdx * l_cdx + l_cdy * l_cdy))
-    l_ncx, l_ncy = l_cdy / l_clen, -l_cdx / l_clen
-    l_arch_off = arm_r * (0.06 - 0.04 * max(0.0, l_lift))
-    l_p1x = 0.5 * (l_p0x + l_p2x) + l_ncx * l_arch_off
-    l_p1y = 0.5 * (l_p0y + l_p2y) + l_ncy * l_arch_off
+    l_p1x = 0.5 * (l_p0x + l_p2x)
+    l_p1y = 0.5 * (l_p0y + l_p2y)
 
     # Right
     dc_rx, dc_ry, dc_rz = col_r[0] - sh_r[0], col_r[1] - sh_r[1], col_r[2] - sh_r[2]
     r_p0x = dc_rx * crx + dc_ry * cry + dc_rz * crz
-    r_p0y = dc_rx * cux + dc_ry * cuy + dc_rz * cuz
+    r_p0y = (dc_rx * cux + dc_ry * cuy + dc_rz * cuz) - arm_r * 0.05
     r_p0z = dc_rx * cfx + dc_ry * cfy + dc_rz * cfz
-    r_p2x = r_ax * 0.42 + rn_x * (arm_r * 0.96)
-    r_p2y = r_ay * 0.42 + rn_y * (arm_r * 0.96)
+    r_p2x = r_ax * 0.42 + rn_x * (arm_r * 0.855)
+    r_p2y = r_ay * 0.42 + rn_y * (arm_r * 0.855)
     r_p2z = r_az * 0.42
-    r_cdx, r_cdy = r_p2x - r_p0x, r_p2y - r_p0y
-    r_clen = max(1e-5, math.sqrt(r_cdx * r_cdx + r_cdy * r_cdy))
-    r_ncx, r_ncy = -r_cdy / r_clen, r_cdx / r_clen
-    r_arch_off = arm_r * (0.06 - 0.04 * max(0.0, r_lift))
-    r_p1x = 0.5 * (r_p0x + r_p2x) + r_ncx * r_arch_off
-    r_p1y = 0.5 * (r_p0y + r_p2y) + r_ncy * r_arch_off
+    r_p1x = 0.5 * (r_p0x + r_p2x)
+    r_p1y = 0.5 * (r_p0y + r_p2y)
 
     n = sh_arch_idx.shape[0]
     for k in range(n):
@@ -1018,10 +1063,10 @@ def enforce_shoulder_arch_numba(
         vi = sh_arch_idx[k]
         t = sh_arch_t[k]
         omt = 1.0 - t
-        u_end = max(0.0, min(1.0, (1.0 - t) / 0.333))
+        u_end = max(0.0, min(1.0, (1.0 - t) / 0.48))
         fade_end = u_end * u_end * (3.0 - 2.0 * u_end)
-        blend = w_act * sh_arch_w[k] * (math.sin(t * math.pi) ** 1.5) * fade_end
-        blend_c = min(0.88, blend)
+        blend = w_act * sh_arch_w[k] * (math.sin(t * math.pi) ** 1.6) * fade_end
+        blend_c = min(0.85, blend)
         if side == 0:
             shx, shy, shz = sh_l[0], sh_l[1], sh_l[2]
             bx = omt * omt * l_p0x + 2.0 * omt * t * l_p1x + t * t * l_p2x
@@ -1557,7 +1602,8 @@ def evaluate_pose_dq_3d_ex(
         # Rig L is screen-left (-X, sx_sign=-1), Rig R is screen-right (+X, sx_sign=+1)
         sx_sign = -1.0 if is_l else 1.0
         cross_chest = max(0.0, -sx_sign * float(u_vec_plane[0]))
-        clav_elev = (19.0 * comp_v + 12.0 * over_v) * sx_sign
+        dep_v = max(0.0, min(1.0, (-uy_local - 0.45) / 0.55))
+        clav_elev = (19.0 * comp_v + 12.0 * over_v - 7.0 * dep_v) * sx_sign
         clav_prot = (-12.0 * cross_chest) * sx_sign  # Gentle protraction during cross-body reach without crushing armpit
         q_clav_elev = _quat_from_axis_angle(fwd_axis, math.radians(clav_elev))
         q_clav_prot = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), math.radians(clav_prot))

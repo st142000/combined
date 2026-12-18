@@ -1,0 +1,204 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2067,13 +2067,13 @@
+     ss = s * s * (3.0 - 2.0 * s)
+ 
+     if shirt_style == ShirtStyle.SUIT:
+-        r_top0, r_bot0, r_z0 = 0.960, 0.910, 0.915
++        r_top0, r_bot0, r_z0 = 0.935, 0.900, 0.905
+         r_end, z_end = 0.695, 0.640
+     elif shirt_style == ShirtStyle.DRESS_SHIRT:
+-        r_top0, r_bot0, r_z0 = 0.935, 0.885, 0.890
++        r_top0, r_bot0, r_z0 = 0.915, 0.880, 0.885
+         r_end, z_end = 0.610, 0.560
+     else:  # HOODIE
+-        r_top0, r_bot0, r_z0 = 0.965, 0.915, 0.920
++        r_top0, r_bot0, r_z0 = 0.940, 0.905, 0.910
+         r_end, z_end = 0.630, 0.575
+ 
+     # Clean straight tailored cloth taper (zero bicep/tricep bumps, zero deltoid dent, zero elbow pinch)
+@@ -2264,7 +2264,7 @@
+                         if c_i in (4, 5, 6):
+                             ua_w = (0.34 if c_i == 5 else 0.28) if r_i == 7 else (0.20 if r_i == 6 else 0.12)
+                             w_v[BONE_INDEX["upper_arm_R"]] = w_v.get(BONE_INDEX["upper_arm_R"], 0.0) + ua_w
+-                            b_vec[1] = 0.14 if (r_i == 7 and c_i in (4, 6)) else 0.0
++                            b_vec[1] = 0.0 if long_sleeve else (0.14 if (r_i == 7 and c_i in (4, 6)) else 0.0)
+                 if c_i in (9, 10, 11, 0, 1):
+                     if is_tank and r_i == 7 and c_i in (10, 11, 0):
+                         w_v = {BONE_INDEX["spine_chest"]: 0.56, BONE_INDEX["clavicle_L"]: 0.34, BONE_INDEX["upper_arm_L"]: 0.10}
+@@ -2278,9 +2278,12 @@
+                         if c_i in (10, 11, 0):
+                             ua_w = (0.34 if c_i == 11 else 0.28) if r_i == 7 else (0.20 if r_i == 6 else 0.12)
+                             w_v[BONE_INDEX["upper_arm_L"]] = w_v.get(BONE_INDEX["upper_arm_L"], 0.0) + ua_w
+-                            b_vec[0] = 0.14 if (r_i == 7 and c_i in (10, 0)) else 0.0
++                            b_vec[0] = 0.0 if long_sleeve else (0.14 if (r_i == 7 and c_i in (10, 0)) else 0.0)
+                 if r_i >= 5 and c_i in (4, 5, 6, 10, 11, 0):
+-                    teth = 0.68 if r_i == 7 else (0.64 if r_i == 6 else 0.72)
++                    if long_sleeve:
++                        teth = 0.98 if r_i == 7 else (0.96 if r_i == 6 else 0.92)
++                    else:
++                        teth = 0.68 if r_i == 7 else (0.64 if r_i == 6 else 0.72)
+             ring.append(builder.add_vert(pt, w_v, tether=teth, bulge=tuple(b_vec), ao=1.0))
+         rings.append(ring)
+ 
+@@ -2324,9 +2327,11 @@
+     w_sh_r = {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_R"]: 0.40, BONE_INDEX["neck"]: 0.15}
+     nx_inner = neck_half * 0.68
+     sh_y_top = th * 0.495 if shirt_style in (ShirtStyle.HOODIE, ShirtStyle.SUIT) else th * 0.508
+-    n7_in = builder.add_vert((-nx_inner, sh_y_top, -tw_2d * 0.02), {**w_sh_l, **sc_w}, tether=0.84, bulge=(0.45, 0.0, 0.0, 0.0))
+-    nc_in = builder.add_vert((0.0, sh_y_top, -tw_2d * 0.02), sc_w, tether=0.84, bulge=(0.0, 0.0, 0.0, 0.0))
+-    n3_in = builder.add_vert((nx_inner, sh_y_top, -tw_2d * 0.02), {**w_sh_r, **sc_w}, tether=0.84, bulge=(0.0, 0.45, 0.0, 0.0))
++    col_bdg = 0.0 if long_sleeve else 0.45
++    col_teth = 0.98 if long_sleeve else 0.84
++    n7_in = builder.add_vert((-nx_inner, sh_y_top, -tw_2d * 0.02), {**w_sh_l, **sc_w}, tether=col_teth, bulge=(col_bdg, 0.0, 0.0, 0.0))
++    nc_in = builder.add_vert((0.0, sh_y_top, -tw_2d * 0.02), sc_w, tether=col_teth, bulge=(0.0, 0.0, 0.0, 0.0))
++    n3_in = builder.add_vert((nx_inner, sh_y_top, -tw_2d * 0.02), {**w_sh_r, **sc_w}, tether=col_teth, bulge=(0.0, col_bdg, 0.0, 0.0))
+     for qa in (
+         (r_top[11], r_top[0], r_top[1], n7_in),
+         (n7_in, r_top[1], r_top[2], nc_in),
+@@ -2532,9 +2537,9 @@
+             L_slv = max(1e-4, ul + ll_eff)
+             arm_stations = []
+             u_specs = (
+-                (0.10, {uarm_b: 0.78, clav_b: 0.22}, 0.88),
+-                (0.21, {uarm_b: 0.94, clav_b: 0.06}, 0.95),
+-                (0.38, {uarm_b: 1.00},               0.99),
++                (0.10, {uarm_b: 0.80, clav_b: 0.20}, 0.98),
++                (0.21, {uarm_b: 0.95, clav_b: 0.05}, 0.99),
++                (0.38, {uarm_b: 1.00},               1.00),
+                 (0.58, {uarm_b: 1.00},               1.00),
+                 (0.81, {uarm_b: 0.96, larm_b: 0.04}, 1.00),
+                 (0.91, {uarm_b: 0.78, larm_b: 0.22}, 1.00),
+@@ -3058,11 +3063,14 @@
+         u_len_f = max(1e-4, float(np.linalg.norm(el_p_f - sh_p_f)))
+         end_lim = float(arm_end_dist - rest.arm_r * (0.28 if long_sleeve else 0.18))
+ 
++        cap_lo = -u_len_f * (0.18 if long_sleeve else 0.06)
++        cap_hi = u_len_f * (0.36 if long_sleeve else 0.24)
+         on_cap = (
+-            np.isin(mesh.bone_ids[:, 0], (u_b_f, cl_b_f))
+-            & (mesh.sim_verts[:, 1] < th * 0.43)
+-            & (d_al >= -u_len_f * 0.06)
+-            & (d_al <= u_len_f * 0.24)
++            np.isin(mesh.bone_ids[:, 0], (u_b_f, cl_b_f, BONE_INDEX["spine_chest"]))
++            & (mesh.sim_verts[:, 1] < th * 0.475)
++            & (np.abs(mesh.sim_verts[:, 0]) > neck_half * 1.05)
++            & (d_al >= cap_lo)
++            & (d_al <= cap_hi)
+         )
+         if np.any(on_cap):
+             dc = d_al[on_cap]
+@@ -3071,13 +3079,13 @@
+             if np.any(keep_c):
+                 sel_c = np.nonzero(on_cap)[0][keep_c]
+                 dsc = dc[keep_c]
+-                wc_in = np.clip((dsc + u_len_f * 0.06) / max(1e-4, u_len_f * 0.12), 0.0, 1.0)
+-                wc_out = np.clip((u_len_f * 0.24 - dsc) / max(1e-4, u_len_f * 0.10), 0.0, 1.0)
++                wc_in = np.clip((dsc - cap_lo) / max(1e-4, u_len_f * 0.14), 0.0, 1.0)
++                wc_out = np.clip((cap_hi - dsc) / max(1e-4, u_len_f * 0.12), 0.0, 1.0)
+                 wc_in = wc_in * wc_in * (3.0 - 2.0 * wc_in)
+                 wc_out = wc_out * wc_out * (3.0 - 2.0 * wc_out)
+                 arm_fair_weights[sel_c] = np.maximum(
+                     arm_fair_weights[sel_c],
+-                    ((0.68 if long_sleeve else 0.45) * wc_in * wc_out).astype(np.float32),
++                    ((0.82 if long_sleeve else 0.45) * wc_in * wc_out).astype(np.float32),
+                 )
+ 
+         on_arm = np.isin(mesh.bone_ids[:, 0], (u_b_f, l_b_f, tw_b_f))
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -705,12 +705,20 @@
+             w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
+         blend_w = w_lo * w_hi
+         target_r = arm_vol_r[k] * min_ratio
+-        # Pure C1 lower-bound volume floor (zero artificial inflation bump above target_r!)
+-        if blend_w > 1e-4 and 1e-4 < dist < target_r:
+-            scale = 1.0 + blend_w * (target_r / dist - 1.0)
+-            out[vi, 0] = sx + ax * t + rx * scale
+-            out[vi, 1] = sy + ay * t + ry * scale
+-            out[vi, 2] = sz + az * t + rz * scale
++        max_r = arm_vol_r[k] * 1.018
++        # C1 lower-bound volume floor + upper-bound DQS lag-bloat cap (keeps shoulder/upper-arm dead smooth!)
++        if blend_w > 1e-4 and dist > 1e-4:
++            if dist < target_r:
++                scale = 1.0 + blend_w * (target_r / dist - 1.0)
++                out[vi, 0] = sx + ax * t + rx * scale
++                out[vi, 1] = sy + ay * t + ry * scale
++                out[vi, 2] = sz + az * t + rz * scale
++            elif dist > max_r:
++                # Smoothly clamp DQS deltoid/upper-arm lag bulge back to tailored sleeve radius
++                scale = 1.0 + (0.85 * blend_w) * (max_r / dist - 1.0)
++                out[vi, 0] = sx + ax * t + rx * scale
++                out[vi, 1] = sy + ay * t + ry * scale
++                out[vi, 2] = sz + az * t + rz * scale
+     return out
+ 
+ 
+@@ -1026,32 +1034,25 @@
+     # Left
+     dc_lx, dc_ly, dc_lz = col_l[0] - sh_l[0], col_l[1] - sh_l[1], col_l[2] - sh_l[2]
+     l_p0x = dc_lx * crx + dc_ly * cry + dc_lz * crz
+-    l_p0y = dc_lx * cux + dc_ly * cuy + dc_lz * cuz
++    l_p0y = (dc_lx * cux + dc_ly * cuy + dc_lz * cuz) - arm_r * 0.05
+     l_p0z = dc_lx * cfx + dc_ly * cfy + dc_lz * cfz
+-    l_p2x = l_ax * 0.42 + ln_x * (arm_r * 0.96)
+-    l_p2y = l_ay * 0.42 + ln_y * (arm_r * 0.96)
++    # Match actual post-subdiv upper-arm top radius (0.855*arm_r) with zero upward bubble so Pointing/Waving never hump!
++    l_p2x = l_ax * 0.42 + ln_x * (arm_r * 0.855)
++    l_p2y = l_ay * 0.42 + ln_y * (arm_r * 0.855)
+     l_p2z = l_az * 0.42
+-    l_cdx, l_cdy = l_p2x - l_p0x, l_p2y - l_p0y
+-    l_clen = max(1e-5, math.sqrt(l_cdx * l_cdx + l_cdy * l_cdy))
+-    l_ncx, l_ncy = l_cdy / l_clen, -l_cdx / l_clen
+-    l_arch_off = arm_r * (0.06 - 0.04 * max(0.0, l_lift))
+-    l_p1x = 0.5 * (l_p0x + l_p2x) + l_ncx * l_arch_off
+-    l_p1y = 0.5 * (l_p0y + l_p2y) + l_ncy * l_arch_off
++    l_p1x = 0.5 * (l_p0x + l_p2x)
++    l_p1y = 0.5 * (l_p0y + l_p2y)
+ 
+     # Right
+     dc_rx, dc_ry, dc_rz = col_r[0] - sh_r[0], col_r[1] - sh_r[1], col_r[2] - sh_r[2]
+     r_p0x = dc_rx * crx + dc_ry * cry + dc_rz * crz
+-    r_p0y = dc_rx * cux + dc_ry * cuy + dc_rz * cuz
++    r_p0y = (dc_rx * cux + dc_ry * cuy + dc_rz * cuz) - arm_r * 0.05
+     r_p0z = dc_rx * cfx + dc_ry * cfy + dc_rz * cfz
+-    r_p2x = r_ax * 0.42 + rn_x * (arm_r * 0.96)
+-    r_p2y = r_ay * 0.42 + rn_y * (arm_r * 0.96)
++    r_p2x = r_ax * 0.42 + rn_x * (arm_r * 0.855)
++    r_p2y = r_ay * 0.42 + rn_y * (arm_r * 0.855)
+     r_p2z = r_az * 0.42
+-    r_cdx, r_cdy = r_p2x - r_p0x, r_p2y - r_p0y
+-    r_clen = max(1e-5, math.sqrt(r_cdx * r_cdx + r_cdy * r_cdy))
+-    r_ncx, r_ncy = -r_cdy / r_clen, r_cdx / r_clen
+-    r_arch_off = arm_r * (0.06 - 0.04 * max(0.0, r_lift))
+-    r_p1x = 0.5 * (r_p0x + r_p2x) + r_ncx * r_arch_off
+-    r_p1y = 0.5 * (r_p0y + r_p2y) + r_ncy * r_arch_off
++    r_p1x = 0.5 * (r_p0x + r_p2x)
++    r_p1y = 0.5 * (r_p0y + r_p2y)
+ 
+     n = sh_arch_idx.shape[0]
+     for k in range(n):
+@@ -1062,10 +1063,10 @@
+         vi = sh_arch_idx[k]
+         t = sh_arch_t[k]
+         omt = 1.0 - t
+-        u_end = max(0.0, min(1.0, (1.0 - t) / 0.333))
++        u_end = max(0.0, min(1.0, (1.0 - t) / 0.48))
+         fade_end = u_end * u_end * (3.0 - 2.0 * u_end)
+-        blend = w_act * sh_arch_w[k] * (math.sin(t * math.pi) ** 1.5) * fade_end
+-        blend_c = min(0.88, blend)
++        blend = w_act * sh_arch_w[k] * (math.sin(t * math.pi) ** 1.6) * fade_end
++        blend_c = min(0.85, blend)
+         if side == 0:
+             shx, shy, shz = sh_l[0], sh_l[1], sh_l[2]
+             bx = omt * omt * l_p0x + 2.0 * omt * t * l_p1x + t * t * l_p2x
+@@ -1601,7 +1602,8 @@
+         # Rig L is screen-left (-X, sx_sign=-1), Rig R is screen-right (+X, sx_sign=+1)
+         sx_sign = -1.0 if is_l else 1.0
+         cross_chest = max(0.0, -sx_sign * float(u_vec_plane[0]))
+-        clav_elev = (19.0 * comp_v + 12.0 * over_v) * sx_sign
++        dep_v = max(0.0, min(1.0, (-uy_local - 0.45) / 0.55))
++        clav_elev = (19.0 * comp_v + 12.0 * over_v - 7.0 * dep_v) * sx_sign
+         clav_prot = (-12.0 * cross_chest) * sx_sign  # Gentle protraction during cross-body reach without crushing armpit
+         q_clav_elev = _quat_from_axis_angle(fwd_axis, math.radians(clav_elev))
+         q_clav_prot = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), math.radians(clav_prot))

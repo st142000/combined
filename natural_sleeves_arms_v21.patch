@@ -1,0 +1,238 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -513,16 +513,16 @@
+     btype = getattr(config, "body_type", BodyType.AVERAGE)
+     arm_mul = float(getattr(config, "arm_thickness", 1.0))
+     if cid == "child" or btype == BodyType.CHILD:
++        base = 0.20
++    elif cid == "athlete" or btype == BodyType.STOCKY:
++        base = 0.56
++    elif cid == "woman_leader" or btype == BodyType.SLIM:
++        base = 0.30
++    elif btype == BodyType.TALL:
++        base = 0.38
++    else:
+         base = 0.42
+-    elif cid == "athlete" or btype == BodyType.STOCKY:
+-        base = 1.15
+-    elif cid == "woman_leader" or btype == BodyType.SLIM:
+-        base = 0.62
+-    elif btype == BodyType.TALL:
+-        base = 0.82
+-    else:
+-        base = 0.88
+-    return max(0.38, min(1.25, base * (0.75 + 0.25 * arm_mul)))
++    return max(0.18, min(0.70, base * (0.75 + 0.25 * arm_mul)))
+ 
+ 
+ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> SkeletonRestPose:
+@@ -2067,51 +2067,21 @@
+     ss = s * s * (3.0 - 2.0 * s)
+ 
+     if shirt_style == ShirtStyle.SUIT:
+-        r_top0, r_bot0, r_z0 = 0.985, 0.915, 0.930
++        r_top0, r_bot0, r_z0 = 0.960, 0.910, 0.915
+         r_end, z_end = 0.695, 0.640
+-        anat_k = 0.85
+     elif shirt_style == ShirtStyle.DRESS_SHIRT:
+-        r_top0, r_bot0, r_z0 = 0.950, 0.890, 0.900
++        r_top0, r_bot0, r_z0 = 0.935, 0.885, 0.890
+         r_end, z_end = 0.610, 0.560
+-        anat_k = 0.95
+     else:  # HOODIE
+-        r_top0, r_bot0, r_z0 = 0.985, 0.915, 0.930
++        r_top0, r_bot0, r_z0 = 0.965, 0.915, 0.920
+         r_end, z_end = 0.630, 0.575
+-        anat_k = 0.78
+-
+-    tc = 0.62 * s + 0.38 * ss
++
++    # Clean straight tailored cloth taper (zero bicep/tricep bumps, zero deltoid dent, zero elbow pinch)
++    tc = 0.72 * s + 0.28 * ss
+     r_top = r_top0 - (r_top0 - r_end) * tc
+     r_bot = r_bot0 - (r_bot0 - r_end) * tc
+     r_z = r_z0 - (r_z0 - z_end) * tc
+-
+-    # Boundary window: strictly 0 at s=0 (shoulder portal seam) and s=1 (cuff rim)
+-    u0 = min(1.0, s / 0.055)
+-    w0 = u0 * u0 * (3.0 - 2.0 * u0)
+-    u1 = min(1.0, (1.0 - s) / 0.13)
+-    w1 = u1 * u1 * (3.0 - 2.0 * u1)
+-    win = w0 * w1
+-
+-    m = max(0.38, min(1.25, float(m_arm)))
+-    k = anat_k * (0.48 + 0.55 * m)
+-
+-    def _gauss(mu: float, sig: float) -> float:
+-        z = (s - mu) / sig
+-        return math.exp(-0.5 * z * z)
+-
+-    # Clean monotonic tailored sleeve drape (zero deltoid dent, zero elbow pinch, zero forearm balloon)
+-    if shirt_style == ShirtStyle.SUIT:
+-        cap_amp, body_amp, z_amp = 0.020, 0.012, 0.016
+-    elif shirt_style == ShirtStyle.DRESS_SHIRT:
+-        cap_amp, body_amp, z_amp = 0.014, 0.010, 0.012
+-    else:  # HOODIE
+-        cap_amp, body_amp, z_amp = 0.018, 0.018, 0.018
+-
+-    lobe_cap = _gauss(0.085, 0.072)      # smooth tailored shoulder-head rounding
+-    lobe_drape = _gauss(0.360, 0.240)    # broad gentle cylindrical fullness across upper-arm/elbow
+-    r_top += win * (cap_amp * lobe_cap + body_amp * lobe_drape)
+-    r_bot += win * (0.35 * cap_amp * lobe_cap + body_amp * lobe_drape)
+-    r_z += win * (0.70 * cap_amp * lobe_cap + z_amp * lobe_drape)
+-    z_shift = win * k * (0.010 * lobe_cap + 0.014 * lobe_drape)
++    z_shift = 0.0
+ 
+     if shirt_style == ShirtStyle.HOODIE and s > 0.78:
+         u_g = (s - 0.78) / 0.22
+@@ -2557,59 +2527,18 @@
+         if short_sleeve:
+             arm_stations = _bare_arm_stations(sh_pos + ax * (ul * 0.11), True)
+         elif long_sleeve:
++            # Clean tailored full-sleeve stations: tight shoulder-ball rotation transfer (eliminates DQS deltoid
++            # ballooning in Idle/Crossed AND shoulder notches in Pointing/Waving) + non-inverting elbow hinge.
+             L_slv = max(1e-4, ul + ll_eff)
+-            # Tailor's set-in sleeve-head cap ring: blends the tilted torso armhole portal smoothly into
+-            # the perpendicular arm axis so EVERY vertex (top AND armpit!) maintains >= 0.32*ar axial spacing
+-            # with spacing-proportional bone weights across Idle, Explaining, Pointing, Hips, Waving, Crossed & Overhead.
+-            p_pts_ls = np.asarray([builder.verts[v] for v in portal_ring], dtype=np.float64)
+-            p_ax_d = [float(np.dot(pt - sh_pos, ax)) for pt in p_pts_ls]
+-            p_up_d = [float(np.dot(pt - sh_pos, up_v)) for pt in p_pts_ls]
+-            p_z_d = [float(np.dot(pt - sh_pos, fwd_z)) for pt in p_pts_ls]
+-            cap_step = ar * 0.32
+-            d_cap_target = max(ul * 0.14, max(p_ax_d) + ar * 0.24)
+-            s_cap_ref = max(0.04, min(0.20, d_cap_target / L_slv))
+-            rt_c, rb_c, rz_c, zsh_c = _eval_long_sleeve_radii(s_cap_ref, shirt_style, m_arm)
+-            cap_ring: List[int] = []
+-            max_cap_ax = -1e9
+-            for ls_p_vid, (ku, kz), ls_pd, ls_pu, ls_pz in zip(portal_ring, oct_angles, p_ax_d, p_up_d, p_z_d):
+-                d_new = max(ls_pd + cap_step, 0.48 * ls_pd + 0.52 * d_cap_target)
+-                max_cap_ax = max(max_cap_ax, d_new)
+-                r_u_tgt = ar * (rt_c if ku >= 0.0 else rb_c)
+-                u_new = 0.42 * ls_pu + 0.58 * (ku * r_u_tgt)
+-                z_new = 0.42 * ls_pz + 0.58 * (kz * ar * rz_c + ar * zsh_c * max(0.0, ku + 0.4) * 0.5)
+-                c_xyz = sh_pos + ax * d_new + up_v * u_new + fwd_z * z_new
+-                ls_w_p = dict(builder.weights[ls_p_vid])
+-                ls_under_t = max(0.0, min(1.0, -ku))
+-                w_cap = _blend_weight_dicts([
+-                    ls_w_p,
+-                    {
+-                        uarm_b: 0.44 - 0.14 * ls_under_t,
+-                        clav_b: 0.34 - 0.04 * ls_under_t,
+-                        BONE_INDEX["spine_chest"]: 0.22 + 0.18 * ls_under_t,
+-                    },
+-                ])
+-                cap_ring.append(builder.add_vert(c_xyz, w_cap, tether=0.78, ao=1.0))
+-
+-            for i in range(8):
+-                j = (i + 1) % 8
+-                uvs_q = [_arm_uv_sleeve(portal_ring[i]), _arm_uv_sleeve(portal_ring[j]), _arm_uv_sleeve(cap_ring[j]), _arm_uv_sleeve(cap_ring[i])]
+-                builder.add_quad(portal_ring[i], portal_ring[j], cap_ring[j], cap_ring[i], zone="hyb_arm", uvs=uvs_q)
+-            prev_ring = cap_ring
+-
+-            # Place ring 0 strictly past cap_ring outermost projection with smooth shoulder-to-elbow ramp
+-            ls_uf0 = max(0.24, min(0.32, (max_cap_ax + ar * 0.28) / ul))
+-            ls_uf1 = max(ls_uf0 + 0.12, 0.38)
+-            ls_uf2 = max(ls_uf1 + 0.13, 0.53)
+-            ls_uf3 = 0.69
+-            ls_uf4 = 0.85
+             arm_stations = []
+             u_specs = (
+-                (ls_uf0, {uarm_b: 0.64, clav_b: 0.28, BONE_INDEX["spine_chest"]: 0.08}, 0.86),
+-                (ls_uf1, {uarm_b: 0.88, clav_b: 0.12}, 0.94),
+-                (ls_uf2, {uarm_b: 0.99, clav_b: 0.01}, 0.99),
+-                (ls_uf3, {uarm_b: 0.96, larm_b: 0.04}, 1.00),
+-                (ls_uf4, {uarm_b: 0.76, larm_b: 0.24}, 1.00),
+-                (1.00,   {uarm_b: 0.50, larm_b: 0.50}, 1.00),
++                (0.10, {uarm_b: 0.78, clav_b: 0.22}, 0.88),
++                (0.21, {uarm_b: 0.94, clav_b: 0.06}, 0.95),
++                (0.36, {uarm_b: 1.00},               0.99),
++                (0.55, {uarm_b: 1.00},               1.00),
++                (0.73, {uarm_b: 0.95, larm_b: 0.05}, 1.00),
++                (0.87, {uarm_b: 0.75, larm_b: 0.25}, 1.00),
++                (1.00, {uarm_b: 0.50, larm_b: 0.50}, 1.00),
+             )
+             for uf, w_u, teth_u in u_specs:
+                 rt, rb, rz, zsh = _eval_long_sleeve_radii((uf * ul) / L_slv, shirt_style, m_arm)
+@@ -2618,12 +2547,12 @@
+                     w_u, teth_u, 0.00, 0.00, ar * zsh, (uf >= 0.999),
+                 ))
+             f_specs = (
+-                (0.13, {uarm_b: 0.24, larm_b: 0.76}),
+-                (0.26, {uarm_b: 0.05, larm_b: 0.86, twist_b: 0.09}),
+-                (0.41, _fore_mix(0.32)),
+-                (0.57, _fore_mix(0.55)),
+-                (0.73, _fore_mix(0.78)),
+-                (0.87, {twist_b: 1.00}),
++                (0.11, {uarm_b: 0.24, larm_b: 0.76}),
++                (0.23, {uarm_b: 0.05, larm_b: 0.87, twist_b: 0.08}),
++                (0.38, _fore_mix(0.32)),
++                (0.55, _fore_mix(0.55)),
++                (0.72, _fore_mix(0.78)),
++                (0.86, {twist_b: 1.00}),
+                 (1.00, {twist_b: 1.00}),
+             )
+             for ff, w_f in f_specs:
+@@ -3172,9 +3101,7 @@
+     vol_side_list: List[np.ndarray] = []
+     vol_r_list: List[np.ndarray] = []
+     b0_arr = mesh.bone_ids[:, 0]
+-    # Full sleeves rely on DQS + tailored monotonic radii + post-sculpt fairing (radial clamp creates shoulder/elbow crease cliffs)
+-    uarm_vol_pairs = () if long_sleeve else ((0, (BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"])), (1, (BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"])))
+-    for s_id, (u_b, c_b) in uarm_vol_pairs:
++    for s_id, (u_b, c_b) in ((0, (BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"])), (1, (BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"]))):
+         sh_p = rest.bone_heads[u_b]
+         el_p = rest.bone_heads[BONE_INDEX["lower_arm_L" if s_id == 0 else "lower_arm_R"]]
+         ax_b = el_p - sh_p
+@@ -3194,11 +3121,10 @@
+                 vol_r_list.append(rads)
+     n_uarm_vol = sum(len(x) for x in vol_idx_list)
+ 
+-    farm_vol_pairs = () if long_sleeve else (
++    for s_id, (l_b, tw_b, h_b) in (
+         (0, (BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["hand_L"])),
+         (1, (BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["hand_R"])),
+-    )
+-    for s_id, (l_b, tw_b, h_b) in farm_vol_pairs:
++    ):
+         el_p = rest.bone_heads[l_b]
+         wr_p = rest.bone_heads[h_b]
+         ax_b = wr_p - el_p
+@@ -3246,14 +3172,11 @@
+                     mus_part_l.append(np.full(sel.shape[0], part_id, dtype=np.int32))
+                     mus_t_l.append(ts[keep].astype(np.float32))
+                     mus_r_l.append(rads[keep].astype(np.float32))
+-    cloth_damp = (
+-        0.00 if shirt_style == ShirtStyle.SUIT
+-        else (0.06 if shirt_style == ShirtStyle.DRESS_SHIRT else (0.08 if shirt_style == ShirtStyle.HOODIE else 1.0))
+-    )
++    cloth_damp = 0.00 if long_sleeve else 1.0
+     arm_muscle_scale = float(_resolve_3d_arm_muscle(config) * cloth_damp)
+     arm_elbow_scale = (
+-        0.34 if shirt_style == ShirtStyle.SUIT
+-        else (0.38 if shirt_style == ShirtStyle.DRESS_SHIRT else (0.42 if shirt_style == ShirtStyle.HOODIE else 1.0))
++        0.26 if shirt_style == ShirtStyle.SUIT
++        else (0.28 if shirt_style == ShirtStyle.DRESS_SHIRT else (0.32 if shirt_style == ShirtStyle.HOODIE else 1.0))
+     )
+ 
+     # Precompute upper shoulder-to-deltoid bridge vertices with C2 vertical & Z falloff (zero lateral crease cliffs!)
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -892,7 +892,7 @@
+                 # Skewed bell peaking at t = 0.54 (mid-bicep belly), zero at 0.20 and 0.88
+                 u_n = max(0.0, min(1.0, (t_v - 0.20) / 0.68))
+                 bell = math.pow(math.sin(math.pi * u_n), 1.6)
+-                amp = 0.18 * muscle_scale * r_rest * bell * fl
++                amp = 0.08 * muscle_scale * r_rest * bell * fl
+             else:
+                 ax_x, ax_y, ax_z = l_axes[sd, 0], l_axes[sd, 1], l_axes[sd, 2]
+                 px0 = (elb_l[0] if sd == 0 else elb_r_p[0]) + ax_x * (t_v * l_lens[sd])
+@@ -902,7 +902,7 @@
+                 u_n = max(0.0, min(1.0, (t_v - 0.05) / 0.49))
+                 u_sk = u_n / (u_n + 0.55 * (1.0 - u_n))
+                 bell = math.pow(math.sin(math.pi * u_sk), 1.5)
+-                amp = 0.10 * muscle_scale * r_rest * bell * fl
++                amp = 0.05 * muscle_scale * r_rest * bell * fl
+ 
+             rx = out[vi, 0] - px0
+             ry = out[vi, 1] - py0

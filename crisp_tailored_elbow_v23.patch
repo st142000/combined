@@ -1,0 +1,236 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2534,10 +2534,10 @@
+             u_specs = (
+                 (0.10, {uarm_b: 0.78, clav_b: 0.22}, 0.88),
+                 (0.21, {uarm_b: 0.94, clav_b: 0.06}, 0.95),
+-                (0.36, {uarm_b: 1.00},               0.99),
+-                (0.52, {uarm_b: 1.00},               1.00),
+-                (0.67, {uarm_b: 0.94, larm_b: 0.06}, 1.00),
+-                (0.83, {uarm_b: 0.74, larm_b: 0.26}, 1.00),
++                (0.38, {uarm_b: 1.00},               0.99),
++                (0.58, {uarm_b: 1.00},               1.00),
++                (0.81, {uarm_b: 0.96, larm_b: 0.04}, 1.00),
++                (0.91, {uarm_b: 0.78, larm_b: 0.22}, 1.00),
+                 (1.00, {uarm_b: 0.50, larm_b: 0.50}, 1.00),
+             )
+             for uf, w_u, teth_u in u_specs:
+@@ -2547,12 +2547,12 @@
+                     w_u, teth_u, 0.00, 0.00, ar * zsh, (uf >= 0.999),
+                 ))
+             f_specs = (
+-                (0.14, {uarm_b: 0.24, larm_b: 0.76}),
+-                (0.28, {uarm_b: 0.05, larm_b: 0.85, twist_b: 0.10}),
+-                (0.43, _fore_mix(0.36)),
+-                (0.58, _fore_mix(0.58)),
+-                (0.73, _fore_mix(0.80)),
+-                (0.87, {twist_b: 1.00}),
++                (0.09, {uarm_b: 0.22, larm_b: 0.78}),
++                (0.18, {uarm_b: 0.04, larm_b: 0.90, twist_b: 0.06}),
++                (0.33, _fore_mix(0.28)),
++                (0.50, _fore_mix(0.50)),
++                (0.68, _fore_mix(0.74)),
++                (0.85, {twist_b: 1.00}),
+                 (1.00, {twist_b: 1.00}),
+             )
+             for ff, w_f in f_specs:
+@@ -3088,9 +3088,10 @@
+             w_out = np.clip((end_lim - ds) / max(1e-4, rest.arm_r * 0.55), 0.0, 1.0)
+             w_in = w_in * w_in * (3.0 - 2.0 * w_in)
+             w_out = w_out * w_out * (3.0 - 2.0 * w_out)
+-            d_elb = np.abs(ds - u_len_f) / max(1e-4, u_len_f * 0.24)
+-            elb_mod = (0.90 + 0.10 * np.clip(d_elb, 0.0, 1.0)) if long_sleeve else (0.65 + 0.35 * np.clip(d_elb, 0.0, 1.0))
+-            fair_amp = 0.85 if long_sleeve else 0.75
++            # Keep elbow corner & inner crease crisp (never Taubin-blur bent elbows into rubbery arcs!)
++            d_elb = np.abs(ds - u_len_f) / max(1e-4, u_len_f * 0.22)
++            elb_mod = (0.22 + 0.78 * np.clip(d_elb, 0.0, 1.0)) if long_sleeve else (0.55 + 0.45 * np.clip(d_elb, 0.0, 1.0))
++            fair_amp = 0.65 if long_sleeve else 0.75
+             arm_fair_weights[in_shaft] = np.maximum(
+                 arm_fair_weights[in_shaft],
+                 (fair_amp * w_in * w_out * elb_mod).astype(np.float32),
+@@ -3174,9 +3175,10 @@
+                     mus_r_l.append(rads[keep].astype(np.float32))
+     cloth_damp = 0.00 if long_sleeve else 1.0
+     arm_muscle_scale = float(_resolve_3d_arm_muscle(config) * cloth_damp)
++    # Crisp tailored cylindrical elbow corner (0.52..0.58 enters tailored cloth branch < 0.60 with full miter corner)
+     arm_elbow_scale = (
+-        0.26 if shirt_style == ShirtStyle.SUIT
+-        else (0.28 if shirt_style == ShirtStyle.DRESS_SHIRT else (0.32 if shirt_style == ShirtStyle.HOODIE else 1.0))
++        0.54 if shirt_style == ShirtStyle.SUIT
++        else (0.52 if shirt_style == ShirtStyle.DRESS_SHIRT else (0.56 if shirt_style == ShirtStyle.HOODIE else 1.0))
+     )
+ 
+     # Precompute upper shoulder-to-deltoid bridge vertices with C2 vertical & Z falloff (zero lateral crease cliffs!)
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -846,26 +846,26 @@
+ 
+         s_out = (rpx * opx + rpy * opy + rpz * opz) / (rp_len * op_len)
+         s_rel = elb_s_rel[k]
+-        # Keep sculpting bell centered tightly around elbow (|s_rel| <= 0.65 of expanded elb_band)
+-        s_sc = max(-1.0, min(1.0, s_rel / 0.65))
++        # Tight bell centered strictly at the elbow hinge (|s_rel| <= 0.48 of elb_band -> straight cylinders!)
++        s_sc = max(-1.0, min(1.0, s_rel / 0.48))
+         c_bell = 0.5 * (1.0 + math.cos(math.pi * s_sc))
+         r_rest = elb_r[k]
+ 
+         if elbow_scale < 0.60:
+-            # Broad rounded cloth-sleeve elbow curve (no sharp bony point or pinched V-notch on suits/shirts/hoodies)
+-            if s_out > 0.12:
+-                u_a = max(0.0, min(1.0, (s_out - 0.12) / 0.88))
+-                ang_w = u_a * u_a * (3.0 - 2.0 * u_a)
+-                ax_out = math.pow(c_bell, 1.35)
+-                push_out = 0.56 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+-                out[vi, 0] += out_dir[sd, 0] * push_out
+-                out[vi, 1] += out_dir[sd, 1] * push_out
+-                out[vi, 2] += out_dir[sd, 2] * push_out
+-            elif s_out < -0.10:
+-                u_i = max(0.0, min(1.0, (-s_out - 0.10) / 0.90))
++            # Crisp, realistic tailored cloth elbow: true two-cylinder miter corner on outside + sharp V-fold on inside!
++            if s_out > 0.24:
++                u_a = max(0.0, min(1.0, (s_out - 0.24) / 0.76))
++                ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.35)
++                ax_out = math.pow(c_bell, 2.20)
++                push_out = 1.48 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
++                out[vi, 0] += ole_dir[sd, 0] * push_out
++                out[vi, 1] += ole_dir[sd, 1] * push_out
++                out[vi, 2] += ole_dir[sd, 2] * push_out
++            elif s_out < -0.08:
++                u_i = max(0.0, min(1.0, (-s_out - 0.08) / 0.92))
+                 ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
+-                ax_in = math.pow(c_bell, 1.60)
+-                tuck_in = min(0.12 * r_rest, 0.14 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
++                ax_in = math.pow(c_bell, 2.60)
++                tuck_in = min(0.26 * r_rest, 0.46 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+                 out[vi, 0] += ox * tuck_in
+                 out[vi, 1] += oy * tuck_in
+                 out[vi, 2] += oz * tuck_in
+@@ -873,28 +873,27 @@
+             u_a = max(0.0, min(1.0, (s_out - 0.30) / 0.70))
+             ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.50)
+             ax_out = math.pow(c_bell, 2.0)
+-            push_out = 0.48 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
++            push_out = 0.54 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+             out[vi, 0] += ole_dir[sd, 0] * push_out
+             out[vi, 1] += ole_dir[sd, 1] * push_out
+             out[vi, 2] += ole_dir[sd, 2] * push_out
+         elif s_out < -0.05:
+-            # Smooth ramp across inner antecubital half so outer flanks & adjacent rings never flip
+             u_i = max(0.0, min(1.0, (-s_out - 0.05) / 0.95))
+             ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
+             ax_in = math.pow(c_bell, 2.4)
+-            tuck_in = min(0.18 * r_rest, 0.17 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
++            tuck_in = min(0.22 * r_rest, 0.21 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+             out[vi, 0] += ox * tuck_in
+             out[vi, 1] += oy * tuck_in
+             out[vi, 2] += oz * tuck_in
+ 
+-        # Studio bisector-plane anti-collapse resolver: strictly prevents inner-bend upper-arm & forearm
+-        # rings from crossing each other at deep bends (90..145 deg), eliminating inverted triangles & normal flips!
++        # Razor-tight bisector-plane non-inversion crease barrier: prevents proximal/distal inner rings from
++        # crossing at deep bends (90..145 deg) while preserving a crisp V-fold (never inflating into a curved hose!)
+         bnx, bny, bnz = bis_norm[sd, 0], bis_norm[sd, 1], bis_norm[sd, 2]
+         if (bnx * bnx + bny * bny + bnz * bnz) > 0.5 and abs(s_rel) > 0.015:
+             dvx, dvy, dvz = out[vi, 0] - ex, out[vi, 1] - ey, out[vi, 2] - ez
+             s_bis = dvx * bnx + dvy * bny + dvz * bnz
+-            # Monotonic minimum clearance on each vertex's own half-space (proportional to rest axial offset)
+-            min_clear = r_rest * (0.28 * abs(s_rel) + 0.035) * bw
++            # Tight monotonic crease separation (~0.015..0.065 * r) keeps the V-fold razor-crisp with 0 inverted tris!
++            min_clear = r_rest * (0.055 * abs(s_rel) + 0.014) * bw
+             viol = 0.0
+             corr_s = 0.0
+             if s_rel < 0.0 and s_bis > -min_clear:
+@@ -904,14 +903,13 @@
+                 viol = min_clear - s_bis
+                 corr_s = viol
+             if viol > 0.0:
+-                # Smoothly resolve along bisector normal + slight lateral volume-preserving slide
+                 out[vi, 0] += bnx * corr_s
+                 out[vi, 1] += bny * corr_s
+                 out[vi, 2] += bnz * corr_s
+                 lnx, lny, lnz = lat_axis[sd, 0], lat_axis[sd, 1], lat_axis[sd, 2]
+                 s_lat = dvx * lnx + dvy * lny + dvz * lnz
+                 lat_sgn = 1.0 if s_lat >= 0.0 else -1.0
+-                lat_push = min(0.16 * r_rest, 0.18 * viol) * (abs(s_lat) / max(1e-4, r_rest))
++                lat_push = min(0.10 * r_rest, 0.12 * viol) * (abs(s_lat) / max(1e-4, r_rest))
+                 out[vi, 0] += lnx * (lat_sgn * lat_push)
+                 out[vi, 1] += lny * (lat_sgn * lat_push)
+                 out[vi, 2] += lnz * (lat_sgn * lat_push)
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -2270,7 +2270,7 @@
+         posed_arm_pts[1],
+         posed_arm_pts[2],
+         posed_arm_pts[3],
+-        0.98, 0.04, 0.14, 0.58, 0.74,
++        0.98, 0.04, 0.14, 0.72, 0.84,
+     )
+     if len(hyb.arm_vol_idx) > n_uarm_vol:
+         s_verts = enforce_arm_volume_numba(
+@@ -2282,7 +2282,7 @@
+             posed_arm_pts[6],
+             posed_arm_pts[3],
+             posed_arm_pts[7],
+-            0.96, 0.22, 0.36, 0.74, 0.88,
++            0.96, 0.16, 0.28, 0.74, 0.88,
+         )
+     # 3. Crisp pose-space elbow & muscle anatomy (AFTER Taubin so olecranon/crease/bicep stay sharp!)
+     if len(hyb.elb_idx) > 0:
+@@ -2376,6 +2376,57 @@
+             hyb, s_verts, s_norms, m_data.render_colors, dyn_skin_cols,
+             cap_a, cap_b, p_orig, p_ax, p_dims, l_rad,
+         )
++    # Subtle studio cloth-crease AO inside bent elbows (matches tailored wool/fabric fold depth on full sleeves)
++    if len(hyb.elb_idx) > 0 and float(getattr(hyb, "arm_elbow_scale", 1.0)) < 0.60:
++        if dyn_cloth_cols is None:
++            dyn_cloth_cols = m_data.render_colors.copy()
++        sim_occ = np.zeros(len(s_verts), dtype=np.float32)
++        for sd_e, (p_sh_e, p_el_e, p_wr_e) in (
++            (0, (posed_arm_pts[0], posed_arm_pts[1], posed_arm_pts[6])),
++            (1, (posed_arm_pts[2], posed_arm_pts[3], posed_arm_pts[7])),
++        ):
++            u_e = p_el_e - p_sh_e
++            l_e = p_wr_e - p_el_e
++            u_n = float(np.linalg.norm(u_e))
++            l_n = float(np.linalg.norm(l_e))
++            if u_n < 1e-4 or l_n < 1e-4:
++                continue
++            u_e = u_e / u_n
++            l_e = l_e / l_n
++            b_e = math.acos(max(-0.92, min(1.0, float(np.dot(u_e, l_e)))))
++            if b_e < 0.28:
++                continue
++            out_e = u_e - l_e
++            o_n = float(np.linalg.norm(out_e))
++            if o_n < 1e-4:
++                continue
++            out_e = out_e / o_n
++            bend_s = max(0.0, min(1.0, (b_e - 0.28) / 1.35))
++            bend_s = bend_s * bend_s * (3.0 - 2.0 * bend_s)
++            m_sd = hyb.elb_side == sd_e
++            if not np.any(m_sd):
++                continue
++            v_sd = hyb.elb_idx[m_sd]
++            sr_sd = hyb.elb_s_rel[m_sd]
++            s_sc_e = np.clip(sr_sd / 0.45, -1.0, 1.0)
++            bell_e = 0.5 * (1.0 + np.cos(np.pi * s_sc_e))
++            rel_e = s_verts[v_sd] - p_el_e
++            # Project perpendicular to local arm axis
++            loc_ax = np.where((sr_sd < 0.0)[:, None], u_e[None, :], l_e[None, :])
++            r_perp = rel_e - np.sum(rel_e * loc_ax, axis=1, keepdims=True) * loc_ax
++            o_perp = out_e[None, :] - np.sum(out_e[None, :] * loc_ax, axis=1, keepdims=True) * loc_ax
++            rp_l = np.maximum(1e-5, np.linalg.norm(r_perp, axis=1))
++            op_l = np.maximum(1e-5, np.linalg.norm(o_perp, axis=1))
++            s_in_e = -np.sum(r_perp * o_perp, axis=1) / (rp_l * op_l)
++            in_w = np.clip((s_in_e - 0.12) / 0.88, 0.0, 1.0)
++            in_w = in_w * in_w * (3.0 - 2.0 * in_w)
++            occ_e = 0.20 * bend_s * (bell_e ** 2.0) * in_w
++            sim_occ[v_sd] = np.maximum(sim_occ[v_sd], occ_e.astype(np.float32))
++        ren_occ_e = sim_occ[m_data.render_sim_idx]
++        if float(np.max(ren_occ_e)) > 1e-4:
++            dyn_cloth_cols[:, 0] *= (1.0 - ren_occ_e * 0.96)
++            dyn_cloth_cols[:, 1] *= (1.0 - ren_occ_e * 0.98)
++            dyn_cloth_cols[:, 2] *= (1.0 - ren_occ_e * 1.00)
+ 
+     ren_v = s_verts[m_data.render_sim_idx]
+     ren_n = s_norms[m_data.render_sim_idx]

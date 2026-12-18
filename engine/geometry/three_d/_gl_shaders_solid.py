@@ -67,7 +67,9 @@ void main() {
     vec4 world_p = u_model * vec4(in_position, 1.0);
     v_world_pos = world_p.xyz;
     v_local_pos = in_position;
-    v_normal = normalize(u_normal_mat * in_normal);
+    vec3 n_tr = u_normal_mat * in_normal;
+    float n_tr_len = length(n_tr);
+    v_normal = (n_tr_len > 1e-5) ? (n_tr / n_tr_len) : vec3(0.0, 0.0, 1.0);
     v_color = in_color;
     v_uv = in_uv;
     v_shadow_coord = u_light_vp * world_p;
@@ -310,17 +312,21 @@ void main() {
         if (u_alpha_pass == 0 && alpha <= 0.004) {
             discard;
         }
-        vec3 N_2d = normalize(v_normal);
-        vec3 V_2d = normalize(u_camera_pos - v_world_pos);
-        if (dot(N_2d, V_2d) < 0.0) {
-            N_2d = -N_2d;
-        }
+        float n_len_2d = length(v_normal);
+        vec3 N_raw = (n_len_2d > 1e-4) ? (v_normal / n_len_2d) : vec3(0.0, 0.0, 1.0);
+        vec3 v_vec_2d = u_camera_pos - v_world_pos;
+        float v_len_2d = length(v_vec_2d);
+        vec3 V_2d = (v_len_2d > 1e-5) ? (v_vec_2d / v_len_2d) : vec3(0.0, 0.0, 1.0);
+        float raw_ndv = dot(N_raw, V_2d);
+        vec3 N_2d = (raw_ndv < 0.0) ? -N_raw : N_raw;
         vec3 L_k = normalize((u_light_count >= 1) ? u_light_dirs[0] : u_light_dir);
         vec3 L_fill = normalize((u_light_count >= 2) ? u_light_dirs[1] : vec3(-0.45, -0.35, 0.84));
-        float front_f = clamp(dot(N_2d, V_2d), 0.0, 1.0);
+        float front_f = clamp(abs(raw_ndv), 0.0, 1.0);
         float dir_lit = clamp(dot(N_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
         float form_f = mix(0.82, 1.04, pow(dir_lit, 0.90)) * mix(0.86, 1.00, pow(front_f, 0.46));
-        float rim_25d = pow(1.0 - front_f, 2.5) * u_rim_strength;
+        // Only rim-light true front-facing, key-lit outer silhouettes (never folded backfaces or bent inner creases)
+        float front_vis = smoothstep(0.03, 0.26, raw_ndv) * smoothstep(0.22, 0.68, dir_lit);
+        float rim_25d = pow(1.0 - front_f, 2.8) * u_rim_strength * front_vis;
 
         // High-budget studio matte skin shading: matches face/neck complexion (~98% lit) with soft warm valley separation
         float skin_sss = clamp((u_sss_strength - 0.14) / 0.12, 0.0, 1.0);
@@ -363,8 +369,11 @@ void main() {
         discard;
     }
 
-    vec3 N = normalize(v_normal);
-    vec3 V = normalize(u_camera_pos - v_world_pos);
+    float n_len_pbr = length(v_normal);
+    vec3 N = (n_len_pbr > 1e-4) ? (v_normal / n_len_pbr) : vec3(0.0, 0.0, 1.0);
+    vec3 v_vec_pbr = u_camera_pos - v_world_pos;
+    float v_len_pbr = length(v_vec_pbr);
+    vec3 V = (v_len_pbr > 1e-5) ? (v_vec_pbr / v_len_pbr) : vec3(0.0, 0.0, 1.0);
     if (dot(N, V) < 0.0) {
         N = -N;
     }

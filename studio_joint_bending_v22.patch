@@ -1,0 +1,220 @@
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -67,7 +67,9 @@
+     vec4 world_p = u_model * vec4(in_position, 1.0);
+     v_world_pos = world_p.xyz;
+     v_local_pos = in_position;
+-    v_normal = normalize(u_normal_mat * in_normal);
++    vec3 n_tr = u_normal_mat * in_normal;
++    float n_tr_len = length(n_tr);
++    v_normal = (n_tr_len > 1e-5) ? (n_tr / n_tr_len) : vec3(0.0, 0.0, 1.0);
+     v_color = in_color;
+     v_uv = in_uv;
+     v_shadow_coord = u_light_vp * world_p;
+@@ -310,17 +312,21 @@
+         if (u_alpha_pass == 0 && alpha <= 0.004) {
+             discard;
+         }
+-        vec3 N_2d = normalize(v_normal);
+-        vec3 V_2d = normalize(u_camera_pos - v_world_pos);
+-        if (dot(N_2d, V_2d) < 0.0) {
+-            N_2d = -N_2d;
+-        }
++        float n_len_2d = length(v_normal);
++        vec3 N_raw = (n_len_2d > 1e-4) ? (v_normal / n_len_2d) : vec3(0.0, 0.0, 1.0);
++        vec3 v_vec_2d = u_camera_pos - v_world_pos;
++        float v_len_2d = length(v_vec_2d);
++        vec3 V_2d = (v_len_2d > 1e-5) ? (v_vec_2d / v_len_2d) : vec3(0.0, 0.0, 1.0);
++        float raw_ndv = dot(N_raw, V_2d);
++        vec3 N_2d = (raw_ndv < 0.0) ? -N_raw : N_raw;
+         vec3 L_k = normalize((u_light_count >= 1) ? u_light_dirs[0] : u_light_dir);
+         vec3 L_fill = normalize((u_light_count >= 2) ? u_light_dirs[1] : vec3(-0.45, -0.35, 0.84));
+-        float front_f = clamp(dot(N_2d, V_2d), 0.0, 1.0);
++        float front_f = clamp(abs(raw_ndv), 0.0, 1.0);
+         float dir_lit = clamp(dot(N_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
+         float form_f = mix(0.82, 1.04, pow(dir_lit, 0.90)) * mix(0.86, 1.00, pow(front_f, 0.46));
+-        float rim_25d = pow(1.0 - front_f, 2.5) * u_rim_strength;
++        // Only rim-light true front-facing, key-lit outer silhouettes (never folded backfaces or bent inner creases)
++        float front_vis = smoothstep(0.03, 0.26, raw_ndv) * smoothstep(0.22, 0.68, dir_lit);
++        float rim_25d = pow(1.0 - front_f, 2.8) * u_rim_strength * front_vis;
+ 
+         // High-budget studio matte skin shading: matches face/neck complexion (~98% lit) with soft warm valley separation
+         float skin_sss = clamp((u_sss_strength - 0.14) / 0.12, 0.0, 1.0);
+@@ -363,8 +369,11 @@
+         discard;
+     }
+ 
+-    vec3 N = normalize(v_normal);
+-    vec3 V = normalize(u_camera_pos - v_world_pos);
++    float n_len_pbr = length(v_normal);
++    vec3 N = (n_len_pbr > 1e-4) ? (v_normal / n_len_pbr) : vec3(0.0, 0.0, 1.0);
++    vec3 v_vec_pbr = u_camera_pos - v_world_pos;
++    float v_len_pbr = length(v_vec_pbr);
++    vec3 V = (v_len_pbr > 1e-5) ? (v_vec_pbr / v_len_pbr) : vec3(0.0, 0.0, 1.0);
+     if (dot(N, V) < 0.0) {
+         N = -N;
+     }
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2535,9 +2535,9 @@
+                 (0.10, {uarm_b: 0.78, clav_b: 0.22}, 0.88),
+                 (0.21, {uarm_b: 0.94, clav_b: 0.06}, 0.95),
+                 (0.36, {uarm_b: 1.00},               0.99),
+-                (0.55, {uarm_b: 1.00},               1.00),
+-                (0.73, {uarm_b: 0.95, larm_b: 0.05}, 1.00),
+-                (0.87, {uarm_b: 0.75, larm_b: 0.25}, 1.00),
++                (0.52, {uarm_b: 1.00},               1.00),
++                (0.67, {uarm_b: 0.94, larm_b: 0.06}, 1.00),
++                (0.83, {uarm_b: 0.74, larm_b: 0.26}, 1.00),
+                 (1.00, {uarm_b: 0.50, larm_b: 0.50}, 1.00),
+             )
+             for uf, w_u, teth_u in u_specs:
+@@ -2547,12 +2547,12 @@
+                     w_u, teth_u, 0.00, 0.00, ar * zsh, (uf >= 0.999),
+                 ))
+             f_specs = (
+-                (0.11, {uarm_b: 0.24, larm_b: 0.76}),
+-                (0.23, {uarm_b: 0.05, larm_b: 0.87, twist_b: 0.08}),
+-                (0.38, _fore_mix(0.32)),
+-                (0.55, _fore_mix(0.55)),
+-                (0.72, _fore_mix(0.78)),
+-                (0.86, {twist_b: 1.00}),
++                (0.14, {uarm_b: 0.24, larm_b: 0.76}),
++                (0.28, {uarm_b: 0.05, larm_b: 0.85, twist_b: 0.10}),
++                (0.43, _fore_mix(0.36)),
++                (0.58, _fore_mix(0.58)),
++                (0.73, _fore_mix(0.80)),
++                (0.87, {twist_b: 1.00}),
+                 (1.00, {twist_b: 1.00}),
+             )
+             for ff, w_f in f_specs:
+@@ -2964,7 +2964,7 @@
+     inner_collar = (ax_abs < neck_half * 0.92) & (mesh.sim_verts[:, 1] > th * 0.485)
+     hem_lock = mesh.sim_verts[:, 1] <= (-th * 0.42)
+     smooth_weights[inner_collar | hem_lock] = 0.0
+-    elb_band = float(rest.uarm_len) * 0.24
++    elb_band = float(rest.uarm_len) * 0.38
+     elb_idx_l: List[np.ndarray] = []
+     elb_side_l: List[np.ndarray] = []
+     elb_srel_l: List[np.ndarray] = []
+@@ -3088,7 +3088,7 @@
+             w_out = np.clip((end_lim - ds) / max(1e-4, rest.arm_r * 0.55), 0.0, 1.0)
+             w_in = w_in * w_in * (3.0 - 2.0 * w_in)
+             w_out = w_out * w_out * (3.0 - 2.0 * w_out)
+-            d_elb = np.abs(ds - u_len_f) / max(1e-4, u_len_f * 0.18)
++            d_elb = np.abs(ds - u_len_f) / max(1e-4, u_len_f * 0.24)
+             elb_mod = (0.90 + 0.10 * np.clip(d_elb, 0.0, 1.0)) if long_sleeve else (0.65 + 0.35 * np.clip(d_elb, 0.0, 1.0))
+             fair_amp = 0.85 if long_sleeve else 0.75
+             arm_fair_weights[in_shaft] = np.maximum(
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -740,6 +740,8 @@
+ 
+     out_dir = np.zeros((2, 3), dtype=np.float32)
+     ole_dir = np.zeros((2, 3), dtype=np.float32)
++    bis_norm = np.zeros((2, 3), dtype=np.float32)
++    lat_axis = np.zeros((2, 3), dtype=np.float32)
+     u_axes = np.zeros((2, 3), dtype=np.float32)
+     l_axes = np.zeros((2, 3), dtype=np.float32)
+     u_lens = np.zeros(2, dtype=np.float32)
+@@ -779,6 +781,18 @@
+             continue
+         ox, oy, oz = ox / ol, oy / ol, oz / ol
+         out_dir[sd, 0], out_dir[sd, 1], out_dir[sd, 2] = ox, oy, oz
++
++        # Elbow bisector-plane normal (points from upper-arm half-space into forearm half-space) & lateral binormal
++        bx_v, by_v, bz_v = ux + lx, uy + ly, uz + lz
++        bl_v = math.sqrt(bx_v * bx_v + by_v * by_v + bz_v * bz_v)
++        if bl_v > 1e-5:
++            bis_norm[sd, 0], bis_norm[sd, 1], bis_norm[sd, 2] = bx_v / bl_v, by_v / bl_v, bz_v / bl_v
++        cx_v = uy * lz - uz * ly
++        cy_v = uz * lx - ux * lz
++        cz_v = ux * ly - uy * lx
++        cl_v = math.sqrt(cx_v * cx_v + cy_v * cy_v + cz_v * cz_v)
++        if cl_v > 1e-5:
++            lat_axis[sd, 0], lat_axis[sd, 1], lat_axis[sd, 2] = cx_v / cl_v, cy_v / cl_v, cz_v / cl_v
+ 
+         # Bias bony olecranon slightly along posterior forearm ulna continuation (-l) at deep flexion
+         qx, qy, qz = ox - 0.22 * lx, oy - 0.22 * ly, oz - 0.22 * lz
+@@ -831,7 +845,10 @@
+             continue
+ 
+         s_out = (rpx * opx + rpy * opy + rpz * opz) / (rp_len * op_len)
+-        c_bell = 0.5 * (1.0 + math.cos(math.pi * max(-1.0, min(1.0, elb_s_rel[k]))))
++        s_rel = elb_s_rel[k]
++        # Keep sculpting bell centered tightly around elbow (|s_rel| <= 0.65 of expanded elb_band)
++        s_sc = max(-1.0, min(1.0, s_rel / 0.65))
++        c_bell = 0.5 * (1.0 + math.cos(math.pi * s_sc))
+         r_rest = elb_r[k]
+ 
+         if elbow_scale < 0.60:
+@@ -848,7 +865,7 @@
+                 u_i = max(0.0, min(1.0, (-s_out - 0.10) / 0.90))
+                 ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
+                 ax_in = math.pow(c_bell, 1.60)
+-                tuck_in = min(0.14 * r_rest, 0.16 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
++                tuck_in = min(0.12 * r_rest, 0.14 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+                 out[vi, 0] += ox * tuck_in
+                 out[vi, 1] += oy * tuck_in
+                 out[vi, 2] += oz * tuck_in
+@@ -865,10 +882,39 @@
+             u_i = max(0.0, min(1.0, (-s_out - 0.05) / 0.95))
+             ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
+             ax_in = math.pow(c_bell, 2.4)
+-            tuck_in = min(0.22 * r_rest, 0.19 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
++            tuck_in = min(0.18 * r_rest, 0.17 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+             out[vi, 0] += ox * tuck_in
+             out[vi, 1] += oy * tuck_in
+             out[vi, 2] += oz * tuck_in
++
++        # Studio bisector-plane anti-collapse resolver: strictly prevents inner-bend upper-arm & forearm
++        # rings from crossing each other at deep bends (90..145 deg), eliminating inverted triangles & normal flips!
++        bnx, bny, bnz = bis_norm[sd, 0], bis_norm[sd, 1], bis_norm[sd, 2]
++        if (bnx * bnx + bny * bny + bnz * bnz) > 0.5 and abs(s_rel) > 0.015:
++            dvx, dvy, dvz = out[vi, 0] - ex, out[vi, 1] - ey, out[vi, 2] - ez
++            s_bis = dvx * bnx + dvy * bny + dvz * bnz
++            # Monotonic minimum clearance on each vertex's own half-space (proportional to rest axial offset)
++            min_clear = r_rest * (0.28 * abs(s_rel) + 0.035) * bw
++            viol = 0.0
++            corr_s = 0.0
++            if s_rel < 0.0 and s_bis > -min_clear:
++                viol = s_bis + min_clear
++                corr_s = -viol
++            elif s_rel > 0.0 and s_bis < min_clear:
++                viol = min_clear - s_bis
++                corr_s = viol
++            if viol > 0.0:
++                # Smoothly resolve along bisector normal + slight lateral volume-preserving slide
++                out[vi, 0] += bnx * corr_s
++                out[vi, 1] += bny * corr_s
++                out[vi, 2] += bnz * corr_s
++                lnx, lny, lnz = lat_axis[sd, 0], lat_axis[sd, 1], lat_axis[sd, 2]
++                s_lat = dvx * lnx + dvy * lny + dvz * lnz
++                lat_sgn = 1.0 if s_lat >= 0.0 else -1.0
++                lat_push = min(0.16 * r_rest, 0.18 * viol) * (abs(s_lat) / max(1e-4, r_rest))
++                out[vi, 0] += lnx * (lat_sgn * lat_push)
++                out[vi, 1] += lny * (lat_sgn * lat_push)
++                out[vi, 2] += lnz * (lat_sgn * lat_push)
+ 
+     # 2. Dynamic Muscle PSD: Bicep contraction peak + Brachioradialis flexion swell along active bend plane
+     if muscle_scale > 0.05:
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -2270,7 +2270,7 @@
+         posed_arm_pts[1],
+         posed_arm_pts[2],
+         posed_arm_pts[3],
+-        0.98, 0.04, 0.14, 0.72, 0.88,
++        0.98, 0.04, 0.14, 0.58, 0.74,
+     )
+     if len(hyb.arm_vol_idx) > n_uarm_vol:
+         s_verts = enforce_arm_volume_numba(
+@@ -2282,7 +2282,7 @@
+             posed_arm_pts[6],
+             posed_arm_pts[3],
+             posed_arm_pts[7],
+-            0.96, 0.155, 0.315, 0.74, 0.88,
++            0.96, 0.22, 0.36, 0.74, 0.88,
+         )
+     # 3. Crisp pose-space elbow & muscle anatomy (AFTER Taubin so olecranon/crease/bicep stay sharp!)
+     if len(hyb.elb_idx) > 0:

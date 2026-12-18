@@ -2270,7 +2270,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         posed_arm_pts[1],
         posed_arm_pts[2],
         posed_arm_pts[3],
-        0.98, 0.04, 0.14, 0.72, 0.88,
+        0.98, 0.04, 0.14, 0.72, 0.84,
     )
     if len(hyb.arm_vol_idx) > n_uarm_vol:
         s_verts = enforce_arm_volume_numba(
@@ -2282,7 +2282,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             posed_arm_pts[6],
             posed_arm_pts[3],
             posed_arm_pts[7],
-            0.96, 0.155, 0.315, 0.74, 0.88,
+            0.96, 0.16, 0.28, 0.74, 0.88,
         )
     # 3. Crisp pose-space elbow & muscle anatomy (AFTER Taubin so olecranon/crease/bicep stay sharp!)
     if len(hyb.elb_idx) > 0:
@@ -2376,6 +2376,57 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             hyb, s_verts, s_norms, m_data.render_colors, dyn_skin_cols,
             cap_a, cap_b, p_orig, p_ax, p_dims, l_rad,
         )
+    # Subtle studio cloth-crease AO inside bent elbows (matches tailored wool/fabric fold depth on full sleeves)
+    if len(hyb.elb_idx) > 0 and float(getattr(hyb, "arm_elbow_scale", 1.0)) < 0.60:
+        if dyn_cloth_cols is None:
+            dyn_cloth_cols = m_data.render_colors.copy()
+        sim_occ = np.zeros(len(s_verts), dtype=np.float32)
+        for sd_e, (p_sh_e, p_el_e, p_wr_e) in (
+            (0, (posed_arm_pts[0], posed_arm_pts[1], posed_arm_pts[6])),
+            (1, (posed_arm_pts[2], posed_arm_pts[3], posed_arm_pts[7])),
+        ):
+            u_e = p_el_e - p_sh_e
+            l_e = p_wr_e - p_el_e
+            u_n = float(np.linalg.norm(u_e))
+            l_n = float(np.linalg.norm(l_e))
+            if u_n < 1e-4 or l_n < 1e-4:
+                continue
+            u_e = u_e / u_n
+            l_e = l_e / l_n
+            b_e = math.acos(max(-0.92, min(1.0, float(np.dot(u_e, l_e)))))
+            if b_e < 0.28:
+                continue
+            out_e = u_e - l_e
+            o_n = float(np.linalg.norm(out_e))
+            if o_n < 1e-4:
+                continue
+            out_e = out_e / o_n
+            bend_s = max(0.0, min(1.0, (b_e - 0.28) / 1.35))
+            bend_s = bend_s * bend_s * (3.0 - 2.0 * bend_s)
+            m_sd = hyb.elb_side == sd_e
+            if not np.any(m_sd):
+                continue
+            v_sd = hyb.elb_idx[m_sd]
+            sr_sd = hyb.elb_s_rel[m_sd]
+            s_sc_e = np.clip(sr_sd / 0.45, -1.0, 1.0)
+            bell_e = 0.5 * (1.0 + np.cos(np.pi * s_sc_e))
+            rel_e = s_verts[v_sd] - p_el_e
+            # Project perpendicular to local arm axis
+            loc_ax = np.where((sr_sd < 0.0)[:, None], u_e[None, :], l_e[None, :])
+            r_perp = rel_e - np.sum(rel_e * loc_ax, axis=1, keepdims=True) * loc_ax
+            o_perp = out_e[None, :] - np.sum(out_e[None, :] * loc_ax, axis=1, keepdims=True) * loc_ax
+            rp_l = np.maximum(1e-5, np.linalg.norm(r_perp, axis=1))
+            op_l = np.maximum(1e-5, np.linalg.norm(o_perp, axis=1))
+            s_in_e = -np.sum(r_perp * o_perp, axis=1) / (rp_l * op_l)
+            in_w = np.clip((s_in_e - 0.12) / 0.88, 0.0, 1.0)
+            in_w = in_w * in_w * (3.0 - 2.0 * in_w)
+            occ_e = 0.20 * bend_s * (bell_e ** 2.0) * in_w
+            sim_occ[v_sd] = np.maximum(sim_occ[v_sd], occ_e.astype(np.float32))
+        ren_occ_e = sim_occ[m_data.render_sim_idx]
+        if float(np.max(ren_occ_e)) > 1e-4:
+            dyn_cloth_cols[:, 0] *= (1.0 - ren_occ_e * 0.96)
+            dyn_cloth_cols[:, 1] *= (1.0 - ren_occ_e * 0.98)
+            dyn_cloth_cols[:, 2] *= (1.0 - ren_occ_e * 1.00)
 
     ren_v = s_verts[m_data.render_sim_idx]
     ren_n = s_norms[m_data.render_sim_idx]
