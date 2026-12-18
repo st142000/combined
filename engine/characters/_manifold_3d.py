@@ -211,6 +211,7 @@ class ConnectedTorsoArmsData:
     hand_ao_base: Optional[np.ndarray] = None
     hand_ao_flex_bone: Optional[np.ndarray] = None
     hand_ao_flex_w: Optional[np.ndarray] = None
+    sh_arch_w: Optional[np.ndarray] = None
 
 
 class _QuadCageBuilder:
@@ -2097,25 +2098,20 @@ def _eval_long_sleeve_radii(
         z = (s - mu) / sig
         return math.exp(-0.5 * z * z)
 
-    lobe_delt = _gauss(0.088, 0.048)     # rounded deltoid / tailored sleeve-head cap (u ≈ 0.18)
-    lobe_d_dip = _gauss(0.168, 0.036)    # subtle deltoid-insertion waist (u ≈ 0.35)
-    lobe_bicep = _gauss(0.275, 0.068)    # mid-humerus bicep / tricep fullness (u ≈ 0.57)
-    lobe_elb_dip = _gauss(0.455, 0.046)  # gentle supracondylar narrowing into elbow (u ≈ 0.95)
-    lobe_brach = _gauss(0.585, 0.068)    # proximal forearm brachioradialis / flexor swell (f ≈ 0.20)
+    # Clean monotonic tailored sleeve drape (zero deltoid dent, zero elbow pinch, zero forearm balloon)
+    if shirt_style == ShirtStyle.SUIT:
+        cap_amp, body_amp, z_amp = 0.020, 0.012, 0.016
+    elif shirt_style == ShirtStyle.DRESS_SHIRT:
+        cap_amp, body_amp, z_amp = 0.014, 0.010, 0.012
+    else:  # HOODIE
+        cap_amp, body_amp, z_amp = 0.018, 0.018, 0.018
 
-    r_top += win * k * (
-        0.044 * lobe_delt - 0.016 * lobe_d_dip + 0.048 * lobe_bicep
-        - 0.030 * lobe_elb_dip + 0.068 * lobe_brach
-    )
-    r_bot += win * k * (
-        0.008 * lobe_delt - 0.008 * lobe_d_dip + 0.034 * lobe_bicep
-        - 0.020 * lobe_elb_dip + 0.038 * lobe_brach
-    )
-    r_z += win * k * (
-        0.026 * lobe_delt - 0.010 * lobe_d_dip + 0.042 * lobe_bicep
-        - 0.022 * lobe_elb_dip + 0.040 * lobe_brach
-    )
-    z_shift = win * k * (0.016 * lobe_delt + 0.030 * lobe_bicep + 0.020 * lobe_brach)
+    lobe_cap = _gauss(0.085, 0.072)      # smooth tailored shoulder-head rounding
+    lobe_drape = _gauss(0.360, 0.240)    # broad gentle cylindrical fullness across upper-arm/elbow
+    r_top += win * (cap_amp * lobe_cap + body_amp * lobe_drape)
+    r_bot += win * (0.35 * cap_amp * lobe_cap + body_amp * lobe_drape)
+    r_z += win * (0.70 * cap_amp * lobe_cap + z_amp * lobe_drape)
+    z_shift = win * k * (0.010 * lobe_cap + 0.014 * lobe_drape)
 
     if shirt_style == ShirtStyle.HOODIE and s > 0.78:
         u_g = (s - 0.78) / 0.22
@@ -2227,9 +2223,10 @@ def build_connected_torso_arms(
             tank_y5_side = min(y_v, th * 0.226)
             tank_y5_fb = min(y_v, th * 0.240)
             tank_x5_fb = sh_x_2d * (0.74 if is_slim_tank else 0.72) * cc_t
+            tank_x5_side = sh_x_2d * (0.78 if is_slim_tank else 0.76) * cc_t
             coords = [
                 (
-                    (math.copysign(tank_x5_fb, px) if ci in (4, 6, 10, 0) else px * 0.98)
+                    (math.copysign(tank_x5_side, px) if ci in (5, 11) else math.copysign(tank_x5_fb, px))
                     if (is_tank and ci in (4, 5, 6, 10, 11, 0))
                     else px,
                     (tank_y5_side if ci in (5, 11) else tank_y5_fb)
@@ -2285,9 +2282,9 @@ def build_connected_torso_arms(
             if r_i >= 5:
                 if c_i in (3, 4, 5, 6, 7):
                     if is_tank and r_i == 7 and c_i in (4, 5, 6):
-                        w_v = {BONE_INDEX["spine_chest"]: 0.62, BONE_INDEX["clavicle_R"]: 0.30, BONE_INDEX["upper_arm_R"]: 0.08}
+                        w_v = {BONE_INDEX["spine_chest"]: 0.56, BONE_INDEX["clavicle_R"]: 0.34, BONE_INDEX["upper_arm_R"]: 0.10}
                     elif is_tank and r_i == 5 and c_i in (4, 5, 6):
-                        w_v = {BONE_INDEX["spine_chest"]: 0.92, BONE_INDEX["clavicle_R"]: 0.08}
+                        w_v = {BONE_INDEX["spine_chest"]: 0.86, BONE_INDEX["clavicle_R"]: 0.11, BONE_INDEX["upper_arm_R"]: 0.03}
                     else:
                         if r_i == 7 and c_i in (4, 5, 6):
                             # Soften spine_chest anchor on acromion cap so sh_posed never crashes upward into collar skin
@@ -2300,9 +2297,9 @@ def build_connected_torso_arms(
                             b_vec[1] = 0.14 if (r_i == 7 and c_i in (4, 6)) else 0.0
                 if c_i in (9, 10, 11, 0, 1):
                     if is_tank and r_i == 7 and c_i in (10, 11, 0):
-                        w_v = {BONE_INDEX["spine_chest"]: 0.62, BONE_INDEX["clavicle_L"]: 0.30, BONE_INDEX["upper_arm_L"]: 0.08}
+                        w_v = {BONE_INDEX["spine_chest"]: 0.56, BONE_INDEX["clavicle_L"]: 0.34, BONE_INDEX["upper_arm_L"]: 0.10}
                     elif is_tank and r_i == 5 and c_i in (10, 11, 0):
-                        w_v = {BONE_INDEX["spine_chest"]: 0.92, BONE_INDEX["clavicle_L"]: 0.08}
+                        w_v = {BONE_INDEX["spine_chest"]: 0.86, BONE_INDEX["clavicle_L"]: 0.11, BONE_INDEX["upper_arm_L"]: 0.03}
                     else:
                         if r_i == 7 and c_i in (10, 11, 0):
                             w_v = {k: v * 0.45 for k, v in w_v.items()}
@@ -2543,11 +2540,11 @@ def build_connected_torso_arms(
             return top_stations + [
                 # Smooth deltoid-to-bicep sweep -> gradual supracondylar taper -> seamless elbow -> clean brachioradialis taper
                 (sh_pos + ax * (ul * 0.58),        ar * (0.91 + 0.03 * m_arm),  ar * (0.84 + 0.015 * m_arm), ar * (0.85 + 0.03 * m_arm),  {uarm_b: 0.98, larm_b: 0.02},  0.96, 0.00, 0.00, ar * 0.03 * m_arm,  False),
-                (sh_pos + ax * (ul * 0.84),        ar * (0.83 + 0.02 * m_arm),  ar * (0.79 + 0.01 * m_arm),  ar * (0.77 + 0.01 * m_arm),  {uarm_b: 0.90, larm_b: 0.10},  1.00, 0.00, 0.00, ar * 0.01 * m_arm,  False),
-                (sh_pos + ax * (ul * 0.93),        ar * (0.81 + 0.015 * m_arm), ar * (0.775 + 0.008 * m_arm), ar * 0.745,                 {uarm_b: 0.72, larm_b: 0.28},  1.00, 0.00, 0.00, 0.00,               False),
-                (elb_pos,                          ar * (0.805 + 0.015 * m_arm), ar * (0.770 + 0.008 * m_arm), ar * 0.735,                {uarm_b: 0.46, larm_b: 0.54},  1.00, 0.00, 0.00, -ar * 0.01,         True),
-                (elb_pos + ax * (ll_eff * 0.080),  ar * (0.810 + 0.020 * m_arm), ar * (0.766 + 0.010 * m_arm), ar * (0.73 + 0.015 * m_arm), {uarm_b: 0.14, larm_b: 0.86},  1.00, 0.00, 0.00, ar * 0.015 * m_arm, True),
-                (elb_pos + ax * (ll_eff * 0.220),  ar * (0.805 + 0.025 * m_arm), ar * (0.752 + 0.012 * m_arm), ar * (0.72 + 0.02 * m_arm),  {larm_b: 0.86, twist_b: 0.14}, 1.00, 0.00, 0.00, ar * 0.02 * m_arm,  True),
+                (sh_pos + ax * (ul * 0.78),        ar * (0.85 + 0.02 * m_arm),  ar * (0.80 + 0.01 * m_arm),  ar * (0.78 + 0.01 * m_arm),  {uarm_b: 0.92, larm_b: 0.08},  1.00, 0.00, 0.00, ar * 0.01 * m_arm,  False),
+                (sh_pos + ax * (ul * 0.89),        ar * (0.82 + 0.015 * m_arm), ar * (0.780 + 0.008 * m_arm), ar * 0.750,                 {uarm_b: 0.74, larm_b: 0.26},  1.00, 0.00, 0.00, 0.00,               False),
+                (elb_pos,                          ar * (0.805 + 0.015 * m_arm), ar * (0.770 + 0.008 * m_arm), ar * 0.735,                {uarm_b: 0.50, larm_b: 0.50},  1.00, 0.00, 0.00, -ar * 0.01,         True),
+                (elb_pos + ax * (ll_eff * 0.105),  ar * (0.810 + 0.020 * m_arm), ar * (0.766 + 0.010 * m_arm), ar * (0.73 + 0.015 * m_arm), {uarm_b: 0.22, larm_b: 0.78},  1.00, 0.00, 0.00, ar * 0.015 * m_arm, True),
+                (elb_pos + ax * (ll_eff * 0.220),  ar * (0.805 + 0.025 * m_arm), ar * (0.752 + 0.012 * m_arm), ar * (0.72 + 0.02 * m_arm),  {uarm_b: 0.04, larm_b: 0.84, twist_b: 0.12}, 1.00, 0.00, 0.00, ar * 0.02 * m_arm, True),
                 (elb_pos + ax * (ll_eff * 0.420),  ar * (0.715 + 0.018 * m_arm), ar * (0.672 + 0.012 * m_arm), ar * (0.62 + 0.015 * m_arm), _fore_mix(0.42),               1.00, 0.00, 0.00, ar * 0.01 * m_arm,  True),
                 (elb_pos + ax * (ll_eff * 0.640),  ar * (0.59 + 0.01 * m_arm),  ar * (0.57 + 0.01 * m_arm),  ar * 0.49,                   _fore_mix(0.66),               1.00, 0.00, 0.00, 0.00,               True),
                 (elb_pos + ax * (ll_eff * 0.785),  max(ar * 0.535, wri_ru * 1.02), max(ar * 0.530, wri_ru * 1.01), ar * 0.415,            _fore_mix(0.84),               1.00, 0.00, 0.00, 0.00,               True),
@@ -2561,15 +2558,57 @@ def build_connected_torso_arms(
             arm_stations = _bare_arm_stations(sh_pos + ax * (ul * 0.11), True)
         elif long_sleeve:
             L_slv = max(1e-4, ul + ll_eff)
+            # Tailor's set-in sleeve-head cap ring: blends the tilted torso armhole portal smoothly into
+            # the perpendicular arm axis so EVERY vertex (top AND armpit!) maintains >= 0.32*ar axial spacing
+            # with spacing-proportional bone weights across Idle, Explaining, Pointing, Hips, Waving, Crossed & Overhead.
+            p_pts_ls = np.asarray([builder.verts[v] for v in portal_ring], dtype=np.float64)
+            p_ax_d = [float(np.dot(pt - sh_pos, ax)) for pt in p_pts_ls]
+            p_up_d = [float(np.dot(pt - sh_pos, up_v)) for pt in p_pts_ls]
+            p_z_d = [float(np.dot(pt - sh_pos, fwd_z)) for pt in p_pts_ls]
+            cap_step = ar * 0.32
+            d_cap_target = max(ul * 0.14, max(p_ax_d) + ar * 0.24)
+            s_cap_ref = max(0.04, min(0.20, d_cap_target / L_slv))
+            rt_c, rb_c, rz_c, zsh_c = _eval_long_sleeve_radii(s_cap_ref, shirt_style, m_arm)
+            cap_ring: List[int] = []
+            max_cap_ax = -1e9
+            for p_vid, (ku, kz), pd, pu, pz in zip(portal_ring, oct_angles, p_ax_d, p_up_d, p_z_d):
+                d_new = max(pd + cap_step, 0.48 * pd + 0.52 * d_cap_target)
+                max_cap_ax = max(max_cap_ax, d_new)
+                r_u_tgt = ar * (rt_c if ku >= 0.0 else rb_c)
+                u_new = 0.42 * pu + 0.58 * (ku * r_u_tgt)
+                z_new = 0.42 * pz + 0.58 * (kz * ar * rz_c + ar * zsh_c * max(0.0, ku + 0.4) * 0.5)
+                c_xyz = sh_pos + ax * d_new + up_v * u_new + fwd_z * z_new
+                w_p = dict(builder.weights[p_vid])
+                under_t = max(0.0, min(1.0, -ku))
+                w_cap = _blend_weight_dicts([
+                    w_p,
+                    {
+                        uarm_b: 0.44 - 0.14 * under_t,
+                        clav_b: 0.34 - 0.04 * under_t,
+                        BONE_INDEX["spine_chest"]: 0.22 + 0.18 * under_t,
+                    },
+                ])
+                cap_ring.append(builder.add_vert(c_xyz, w_cap, tether=0.78, ao=1.0))
+
+            for i in range(8):
+                j = (i + 1) % 8
+                uvs_q = [_arm_uv_sleeve(portal_ring[i]), _arm_uv_sleeve(portal_ring[j]), _arm_uv_sleeve(cap_ring[j]), _arm_uv_sleeve(cap_ring[i])]
+                builder.add_quad(portal_ring[i], portal_ring[j], cap_ring[j], cap_ring[i], zone="hyb_arm", uvs=uvs_q)
+            prev_ring = cap_ring
+
+            # Place ring 0 strictly past cap_ring outermost projection with smooth shoulder-to-elbow ramp
+            uf0 = max(0.24, min(0.32, (max_cap_ax + ar * 0.28) / ul))
+            uf1 = max(uf0 + 0.12, 0.38)
+            uf2 = max(uf1 + 0.13, 0.53)
+            uf3 = 0.69
+            uf4 = 0.85
             arm_stations = []
             u_specs = (
-                (0.09, {uarm_b: 0.78, clav_b: 0.22}, 0.88),
-                (0.19, {uarm_b: 0.92, clav_b: 0.08}, 0.94),
-                (0.35, {uarm_b: 0.99, clav_b: 0.01}, 0.98),
-                (0.56, {uarm_b: 1.00},               1.00),
-                (0.74, {uarm_b: 1.00},               1.00),
-                (0.88, {uarm_b: 0.94, larm_b: 0.06}, 1.00),
-                (0.95, {uarm_b: 0.76, larm_b: 0.24}, 1.00),
+                (uf0,  {uarm_b: 0.64, clav_b: 0.28, BONE_INDEX["spine_chest"]: 0.08}, 0.86),
+                (uf1,  {uarm_b: 0.88, clav_b: 0.12}, 0.94),
+                (uf2,  {uarm_b: 0.99, clav_b: 0.01}, 0.99),
+                (uf3,  {uarm_b: 0.96, larm_b: 0.04}, 1.00),
+                (uf4,  {uarm_b: 0.76, larm_b: 0.24}, 1.00),
                 (1.00, {uarm_b: 0.50, larm_b: 0.50}, 1.00),
             )
             for uf, w_u, teth_u in u_specs:
@@ -2579,13 +2618,12 @@ def build_connected_torso_arms(
                     w_u, teth_u, 0.00, 0.00, ar * zsh, (uf >= 0.999),
                 ))
             f_specs = (
-                (0.06, {uarm_b: 0.24, larm_b: 0.76}),
-                (0.13, {uarm_b: 0.06, larm_b: 0.94}),
-                (0.22, _fore_mix(0.20)),
-                (0.38, _fore_mix(0.38)),
-                (0.56, _fore_mix(0.60)),
-                (0.75, _fore_mix(0.82)),
-                (0.88, {twist_b: 1.00}),
+                (0.13, {uarm_b: 0.24, larm_b: 0.76}),
+                (0.26, {uarm_b: 0.05, larm_b: 0.86, twist_b: 0.09}),
+                (0.41, _fore_mix(0.32)),
+                (0.57, _fore_mix(0.55)),
+                (0.73, _fore_mix(0.78)),
+                (0.87, {twist_b: 1.00}),
                 (1.00, {twist_b: 1.00}),
             )
             for ff, w_f in f_specs:
@@ -2623,26 +2661,27 @@ def build_connected_torso_arms(
                 trim_dir /= max(1e-5, float(np.linalg.norm(trim_dir)))
                 under_t = max(0.0, min(1.0, (float(c_hole[1]) - float(p_xyz[1])) / max(1e-5, float(ar))))
                 w_p = dict(builder.weights[p_vid])
+                # Weight steps strictly proportional to ring spacing (delta_d > R*theta*delta_w -> 0% fold on overhead lift!)
                 w_trim = _blend_weight_dicts([
                     w_p,
                     {
-                        BONE_INDEX["spine_chest"]: 0.52 + 0.36 * under_t,
-                        clav_b: 0.34 - 0.22 * under_t,
-                        uarm_b: 0.14 * (1.0 - under_t),
+                        BONE_INDEX["spine_chest"]: 0.52 + 0.30 * under_t,
+                        clav_b: 0.34 - 0.18 * under_t,
+                        uarm_b: 0.14 - 0.10 * under_t,
                     },
                 ])
                 w_skin = _blend_weight_dicts([
-                    w_p,
+                    w_trim,
                     {
-                        uarm_b: 0.66 - 0.30 * under_t,
-                        clav_b: 0.24 - 0.04 * under_t,
-                        BONE_INDEX["spine_chest"]: 0.10 + 0.34 * under_t,
+                        BONE_INDEX["spine_chest"]: 0.44 + 0.26 * under_t,
+                        clav_b: 0.34 - 0.14 * under_t,
+                        uarm_b: 0.22 - 0.12 * under_t,
                     },
                 ])
-                t_xyz = p_xyz + trim_dir * (ar * 0.068)
-                s_xyz = p_xyz + trim_dir * (ar * 0.125)
-                trim_outer_ring.append(builder.add_vert(t_xyz, w_trim, tether=0.66, ao=1.0))
-                skin_tuck_ring.append(builder.add_vert(s_xyz, w_skin, tether=0.68, ao=1.0))
+                t_xyz = p_xyz + trim_dir * (ar * 0.085)
+                s_xyz = p_xyz + trim_dir * (ar * 0.200)
+                trim_outer_ring.append(builder.add_vert(t_xyz, w_trim, tether=0.72, ao=1.0))
+                skin_tuck_ring.append(builder.add_vert(s_xyz, w_skin, tether=0.78, ao=1.0))
 
             for i in range(8):
                 j = (i + 1) % 8
@@ -2668,8 +2707,25 @@ def build_connected_torso_arms(
                     is_skin=True,
                 )
 
-            delt_pt = 0.25 * (c_hole + out_dir * (ar * 0.12)) + 0.75 * (sh_pos + ax * (ul * 0.06))
+            # Place delt_pt strictly past outermost skin_tuck_ring along arm axis `ax` with smooth multi-ring weight ramp
+            s_tuck_pts = np.asarray([builder.verts[v] for v in skin_tuck_ring], dtype=np.float64)
+            max_tuck_proj = max(float(np.dot(pt - sh_pos, ax)) for pt in s_tuck_pts)
+            delt_ax_d = max(ul * 0.12, max_tuck_proj + ar * 0.30)
+            delt_pt = sh_pos + ax * delt_ax_d
             arm_stations = _bare_arm_stations(delt_pt, False)
+            # Smooth shoulder-cap weight ramp on first 3 stations so deltoid rolls cleanly from 0.22 -> 0.56 -> 0.84 -> 0.96
+            st0 = list(arm_stations[0])
+            st0[4] = {uarm_b: 0.56, clav_b: 0.32, BONE_INDEX["spine_chest"]: 0.12}
+            st0[5] = 0.86
+            arm_stations[0] = tuple(st0)
+            st1 = list(arm_stations[1])
+            st1[0] = sh_pos + ax * max(ul * 0.24, delt_ax_d + ar * 0.38)
+            st1[4] = {uarm_b: 0.84, clav_b: 0.16}
+            arm_stations[1] = tuple(st1)
+            st2 = list(arm_stations[2])
+            st2[0] = sh_pos + ax * max(ul * 0.38, delt_ax_d + ar * 0.76)
+            st2[4] = {uarm_b: 0.96, clav_b: 0.04}
+            arm_stations[2] = tuple(st2)
             prev_ring = skin_tuck_ring
         else:
             arm_stations = _bare_arm_stations(sh_pos + ax * (ul * 0.08), False)
@@ -3092,7 +3148,7 @@ def build_connected_torso_arms(
                 wc_out = wc_out * wc_out * (3.0 - 2.0 * wc_out)
                 arm_fair_weights[sel_c] = np.maximum(
                     arm_fair_weights[sel_c],
-                    (0.45 * wc_in * wc_out).astype(np.float32),
+                    ((0.68 if long_sleeve else 0.45) * wc_in * wc_out).astype(np.float32),
                 )
 
         on_arm = np.isin(mesh.bone_ids[:, 0], (u_b_f, l_b_f, tw_b_f))
@@ -3104,10 +3160,11 @@ def build_connected_torso_arms(
             w_in = w_in * w_in * (3.0 - 2.0 * w_in)
             w_out = w_out * w_out * (3.0 - 2.0 * w_out)
             d_elb = np.abs(ds - u_len_f) / max(1e-4, u_len_f * 0.18)
-            elb_mod = 0.65 + 0.35 * np.clip(d_elb, 0.0, 1.0)
+            elb_mod = (0.90 + 0.10 * np.clip(d_elb, 0.0, 1.0)) if long_sleeve else (0.65 + 0.35 * np.clip(d_elb, 0.0, 1.0))
+            fair_amp = 0.85 if long_sleeve else 0.75
             arm_fair_weights[in_shaft] = np.maximum(
                 arm_fair_weights[in_shaft],
-                (0.75 * w_in * w_out * elb_mod).astype(np.float32),
+                (fair_amp * w_in * w_out * elb_mod).astype(np.float32),
             )
 
     # Precompute upper-arm AND forearm rest radial thickness around bone axes for full-arm volume guard
@@ -3115,7 +3172,9 @@ def build_connected_torso_arms(
     vol_side_list: List[np.ndarray] = []
     vol_r_list: List[np.ndarray] = []
     b0_arr = mesh.bone_ids[:, 0]
-    for s_id, (u_b, c_b) in ((0, (BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"])), (1, (BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"]))):
+    # Full sleeves rely on DQS + tailored monotonic radii + post-sculpt fairing (radial clamp creates shoulder/elbow crease cliffs)
+    uarm_vol_pairs = () if long_sleeve else ((0, (BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"])), (1, (BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"])))
+    for s_id, (u_b, c_b) in uarm_vol_pairs:
         sh_p = rest.bone_heads[u_b]
         el_p = rest.bone_heads[BONE_INDEX["lower_arm_L" if s_id == 0 else "lower_arm_R"]]
         ax_b = el_p - sh_p
@@ -3135,10 +3194,11 @@ def build_connected_torso_arms(
                 vol_r_list.append(rads)
     n_uarm_vol = sum(len(x) for x in vol_idx_list)
 
-    for s_id, (l_b, tw_b, h_b) in (
+    farm_vol_pairs = () if long_sleeve else (
         (0, (BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["hand_L"])),
         (1, (BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["hand_R"])),
-    ):
+    )
+    for s_id, (l_b, tw_b, h_b) in farm_vol_pairs:
         el_p = rest.bone_heads[l_b]
         wr_p = rest.bone_heads[h_b]
         ax_b = wr_p - el_p
@@ -3187,39 +3247,55 @@ def build_connected_torso_arms(
                     mus_t_l.append(ts[keep].astype(np.float32))
                     mus_r_l.append(rads[keep].astype(np.float32))
     cloth_damp = (
-        0.55 if shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
-        else (0.68 if shirt_style == ShirtStyle.HOODIE else 1.0)
+        0.00 if shirt_style == ShirtStyle.SUIT
+        else (0.06 if shirt_style == ShirtStyle.DRESS_SHIRT else (0.08 if shirt_style == ShirtStyle.HOODIE else 1.0))
     )
     arm_muscle_scale = float(_resolve_3d_arm_muscle(config) * cloth_damp)
-    arm_elbow_scale = 0.68 if shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT) else (0.82 if shirt_style == ShirtStyle.HOODIE else 1.0)
+    arm_elbow_scale = (
+        0.34 if shirt_style == ShirtStyle.SUIT
+        else (0.38 if shirt_style == ShirtStyle.DRESS_SHIRT else (0.42 if shirt_style == ShirtStyle.HOODIE else 1.0))
+    )
 
-    # Precompute upper shoulder-to-deltoid bridge vertices for pose-space smooth arch envelope
+    # Precompute upper shoulder-to-deltoid bridge vertices with C2 vertical & Z falloff (zero lateral crease cliffs!)
     arch_idx_l: List[np.ndarray] = []
     arch_side_l: List[np.ndarray] = []
     arch_t_l: List[np.ndarray] = []
+    arch_w_l: List[np.ndarray] = []
     x_in_a = float(neck_half) * 0.92
     x_out_a = float(sh_x_hyb) + float(rest.uarm_len) * 0.42
     x_span_a = max(1e-4, x_out_a - x_in_a)
     sv = mesh.sim_verts
+    ar_f = max(1e-4, float(rest.arm_r))
     for s_id, sx_s, u_b_k, valid_b in (
         (0, -1.0, BONE_INDEX["upper_arm_L"], (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"])),
         (1, 1.0, BONE_INDEX["upper_arm_R"], (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"])),
     ):
         ax_side = rest.bone_dirs[u_b_k]
         slope_y = float(ax_side[1] / max(1e-4, abs(float(ax_side[0]))))
-        # Restrict strictly to TOP shoulder/deltoid ridge above arm centerline (never capture armpit underside!)
         dx_arm = np.maximum(0.0, (sv[:, 0] * sx_s) - float(sh_x_hyb))
-        arm_top_floor = float(sh_y_hyb) + dx_arm * slope_y + float(rest.arm_r) * 0.25
-        on_side = np.isin(b0_arr, valid_b) & ((sv[:, 0] * sx_s) >= x_in_a) & ((sv[:, 0] * sx_s) <= x_out_a) & (sv[:, 1] >= arm_top_floor)
+        arm_cl_y = float(sh_y_hyb) + dx_arm * slope_y
+        y_lo_f = arm_cl_y + ar_f * 0.08
+        on_side = np.isin(b0_arr, valid_b) & ((sv[:, 0] * sx_s) >= x_in_a) & ((sv[:, 0] * sx_s) <= x_out_a) & (sv[:, 1] > y_lo_f)
         sel = np.nonzero(on_side)[0].astype(np.int32)
         if sel.size > 0:
             t_vals = np.clip(((sv[sel, 0] * sx_s) - x_in_a) / x_span_a, 0.0, 1.0).astype(np.float32)
-            arch_idx_l.append(sel)
-            arch_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
-            arch_t_l.append(t_vals)
+            uy = np.clip((sv[sel, 1] - y_lo_f[sel]) / max(1e-4, ar_f * 0.60), 0.0, 1.0)
+            wy = uy * uy * (3.0 - 2.0 * uy)
+            uz = np.clip((ar_f * 1.10 - np.abs(sv[sel, 2])) / max(1e-4, ar_f * 0.72), 0.0, 1.0)
+            wz = uz * uz * (3.0 - 2.0 * uz)
+            w_vals = (wy * wz).astype(np.float32)
+            keep_w = w_vals > 1e-3
+            if np.any(keep_w):
+                sel_k = sel[keep_w]
+                arch_idx_l.append(sel_k)
+                arch_side_l.append(np.full(sel_k.shape[0], s_id, dtype=np.int32))
+                arch_t_l.append(t_vals[keep_w])
+                arch_w_l.append(w_vals[keep_w])
+                arm_fair_weights[sel_k] = np.maximum(arm_fair_weights[sel_k], (0.52 * w_vals[keep_w]).astype(np.float32))
     sh_arch_idx = np.concatenate(arch_idx_l) if arch_idx_l else np.zeros(0, dtype=np.int32)
     sh_arch_side = np.concatenate(arch_side_l) if arch_side_l else np.zeros(0, dtype=np.int32)
     sh_arch_t = np.concatenate(arch_t_l) if arch_t_l else np.zeros(0, dtype=np.float32)
+    sh_arch_w = np.concatenate(arch_w_l) if arch_w_l else np.zeros(0, dtype=np.float32)
 
     # Precompute lightweight Pose-Space Deformation (PSD) vertex masks on knuckles, palmar creases & thenar pad
     psd_kn_idx_l: List[int] = []
@@ -3516,6 +3592,7 @@ def build_connected_torso_arms(
         hand_ao_base=np.asarray(hand_ao_base_l, dtype=np.float32),
         hand_ao_flex_bone=np.asarray(hand_ao_fb_l, dtype=np.int32),
         hand_ao_flex_w=np.asarray(hand_ao_fw_l, dtype=np.float32),
+        sh_arch_w=sh_arch_w,
     )
 
 

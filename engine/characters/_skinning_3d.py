@@ -596,10 +596,11 @@ def xpbd_solve_numba(
                 continue
             L0 = edge_rest_len[e]
             c_err = dist - L0
+            # Tension-only soft-tissue/cloth edge elasticity: resists stretching while allowing
+            # compressed shoulder/armpit zones to fold smoothly without accordion buckling!
+            if c_err <= 0.0:
+                continue
             alpha = edge_compliance[e]
-            # Soft tissue bunches naturally under compression without sharp buckling
-            if c_err < 0.0:
-                alpha *= 4.5
             dlam = (-c_err - alpha * lam[e]) / (wsum + alpha)
             lam[e] += dlam
             corr = dlam / dist
@@ -704,14 +705,9 @@ def enforce_arm_volume_numba(
             w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
         blend_w = w_lo * w_hi
         target_r = arm_vol_r[k] * min_ratio
-        soft_lim = target_r * 1.12
-        if blend_w > 1e-4 and 1e-4 < dist < soft_lim:
-            if dist <= target_r:
-                des_r = target_r
-            else:
-                u_s = (soft_lim - dist) / max(1e-5, soft_lim - target_r)
-                des_r = dist + (target_r * 0.04) * (u_s * u_s * (3.0 - 2.0 * u_s))
-            scale = 1.0 + blend_w * (des_r / dist - 1.0)
+        # Pure C1 lower-bound volume floor (zero artificial inflation bump above target_r!)
+        if blend_w > 1e-4 and 1e-4 < dist < target_r:
+            scale = 1.0 + blend_w * (target_r / dist - 1.0)
             out[vi, 0] = sx + ax * t + rx * scale
             out[vi, 1] = sy + ay * t + ry * scale
             out[vi, 2] = sz + az * t + rz * scale
@@ -838,7 +834,25 @@ def sculpt_arm_anatomy_numba(
         c_bell = 0.5 * (1.0 + math.cos(math.pi * max(-1.0, min(1.0, elb_s_rel[k]))))
         r_rest = elb_r[k]
 
-        if s_out > 0.30:
+        if elbow_scale < 0.60:
+            # Broad rounded cloth-sleeve elbow curve (no sharp bony point or pinched V-notch on suits/shirts/hoodies)
+            if s_out > 0.12:
+                u_a = max(0.0, min(1.0, (s_out - 0.12) / 0.88))
+                ang_w = u_a * u_a * (3.0 - 2.0 * u_a)
+                ax_out = math.pow(c_bell, 1.35)
+                push_out = 0.56 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+                out[vi, 0] += out_dir[sd, 0] * push_out
+                out[vi, 1] += out_dir[sd, 1] * push_out
+                out[vi, 2] += out_dir[sd, 2] * push_out
+            elif s_out < -0.10:
+                u_i = max(0.0, min(1.0, (-s_out - 0.10) / 0.90))
+                ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
+                ax_in = math.pow(c_bell, 1.60)
+                tuck_in = min(0.14 * r_rest, 0.16 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+                out[vi, 0] += ox * tuck_in
+                out[vi, 1] += oy * tuck_in
+                out[vi, 2] += oz * tuck_in
+        elif s_out > 0.30:
             u_a = max(0.0, min(1.0, (s_out - 0.30) / 0.70))
             ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.50)
             ax_out = math.pow(c_bell, 2.0)
@@ -914,6 +928,7 @@ def enforce_shoulder_arch_numba(
     sh_arch_idx: np.ndarray,
     sh_arch_side: np.ndarray,
     sh_arch_t: np.ndarray,
+    sh_arch_w: np.ndarray,
     col_l: np.ndarray,
     sh_l: np.ndarray,
     elb_l: np.ndarray,
@@ -1005,8 +1020,8 @@ def enforce_shoulder_arch_numba(
         omt = 1.0 - t
         u_end = max(0.0, min(1.0, (1.0 - t) / 0.333))
         fade_end = u_end * u_end * (3.0 - 2.0 * u_end)
-        blend = w_act * (math.sin(t * math.pi) ** 1.5) * fade_end
-        blend_c = min(0.92, blend)
+        blend = w_act * sh_arch_w[k] * (math.sin(t * math.pi) ** 1.5) * fade_end
+        blend_c = min(0.88, blend)
         if side == 0:
             shx, shy, shz = sh_l[0], sh_l[1], sh_l[2]
             bx = omt * omt * l_p0x + 2.0 * omt * t * l_p1x + t * t * l_p2x

@@ -2242,11 +2242,13 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         -0.315,
     )
     # 2. Shoulder arch & cylindrical shaft volume guards
+    sh_arch_w = hyb.sh_arch_w if getattr(hyb, "sh_arch_w", None) is not None else np.ones_like(hyb.sh_arch_t)
     s_verts = enforce_shoulder_arch_numba(
         s_verts,
         hyb.sh_arch_idx,
         hyb.sh_arch_side,
         hyb.sh_arch_t,
+        sh_arch_w,
         posed_arm_pts[4],
         posed_arm_pts[0],
         posed_arm_pts[1],

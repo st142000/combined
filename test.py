@@ -27,7 +27,7 @@ from engine import Surface
 from engine.characters import CharacterConfig, CharacterPresets, HandPose, PuppetCharacter
 
 
-DEFAULT_CHARACTER = "athlete"
+DEFAULT_CHARACTER = "gridnum"
 
 # (label, setup_fn, scale, x_frac, y_frac)
 PanelSpec = Tuple[str, Callable[[PuppetCharacter], None], float, float, float]
