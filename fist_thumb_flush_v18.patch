@@ -1,0 +1,37 @@
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -279,7 +279,7 @@
+         (68.0, 70.0, 68.0, 64.0),
+         (0.0, 0.0, 0.0, 0.0),
+         6.0,
+-        (18.0, 36.0, None, 44.0, 58.0, "fist_wrap"),
++        (28.0, 30.0, None, 28.0, 34.0, "fist_wrap"),
+     ),
+     HandPose.GRIP: (
+         (58.0, 60.0, 62.0, 66.0),
+@@ -1912,19 +1912,19 @@
+                 )
+ 
+             if ik_m == "fist_wrap":
+-                # Wrap thumb snugly across curled index & middle middle-phalanges (flush contact, zero spike!)
+-                p_mid_c = 0.08 * f_heads[m_pip_b] + 0.92 * f_heads[m_dip_b]
++                # Seat thumb pad flush across the front of curled index & middle phalanges (closed tight, zero C-hook gap!)
++                p_mid_c = 0.28 * f_heads[m_pip_b] + 0.72 * f_heads[m_dip_b]
+                 t_mid = f_heads[m_dip_b] - f_heads[m_pip_b]
+                 t_mid /= max(1e-6, float(np.linalg.norm(t_mid)))
+                 n_mid = fwd_r - t_mid * float(np.dot(fwd_r, t_mid))
+                 n_mid /= max(1e-6, float(np.linalg.norm(n_mid)))
+                 p_tgt = (
+                     p_mid_c
+-                    + n_mid * ((r_m_m + th_dist_r) * 0.94)
+-                    - ax_r * (r_finger_ren * 2.25)
+-                    - up_r * (r_finger_ren * 0.95)
++                    + n_mid * ((r_m_m + th_dist_r) * 1.01)
++                    - ax_r * (r_finger_ren * 0.45)
++                    - up_r * (r_finger_ren * 0.35)
+                 )
+-                pad_h = (-0.78 * ax_r - 0.14 * up_r - 0.61 * fwd_r).astype(np.float32)
++                pad_h = (-0.30 * ax_r - 0.35 * up_r - 0.89 * fwd_r).astype(np.float32)
+                 col_s = [
+                     _cs(f_heads[i_mcp_b], f_heads[i_pip_b], r_i_p),
+                     _cs(f_heads[i_pip_b], f_heads[i_dip_b], r_i_m),

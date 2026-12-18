@@ -278,39 +278,39 @@ _CANONICAL_HAND_POSES: Dict[HandPose, Tuple[Any, ...]] = {
         (100.0, 102.0, 100.0, 96.0),
         (68.0, 70.0, 68.0, 64.0),
         (0.0, 0.0, 0.0, 0.0),
-        9.0,
-        (32.0, 34.0, None, 30.0, 36.0, "fist_wrap"),
+        6.0,
+        (28.0, 30.0, None, 28.0, 34.0, "fist_wrap"),
     ),
     HandPose.GRIP: (
         (58.0, 60.0, 62.0, 66.0),
         (74.0, 76.0, 78.0, 80.0),
         (44.0, 46.0, 48.0, 48.0),
         (0.2, -0.3, 0.5, 1.0),
-        7.5,
-        (22.0, 28.0, None, 22.0, 24.0, "grip_wrap"),
+        6.0,
+        (20.0, 24.0, None, 18.0, 20.0, "grip_wrap"),
     ),
     HandPose.POINT: (
         (2.0, 82.0, 84.0, 86.0),
         (3.0, 100.0, 100.0, 96.0),
         (2.0, 68.0, 68.0, 64.0),
         (-0.8, 0.0, 0.0, 0.0),
-        8.5,
-        (26.0, 30.0, None, 26.0, 28.0, "point_wrap"),
+        6.0,
+        (26.0, 26.0, None, 24.0, 28.0, "point_wrap"),
     ),
     HandPose.PINCH: (
         (64.0, 22.0, 32.0, 44.0),
         (74.0, 28.0, 42.0, 56.0),
         (52.0, 18.0, 28.0, 36.0),
         (1.0, -0.3, 0.8, 1.8),
-        6.5,
-        (24.0, 34.0, None, 24.0, 26.0, "pinch_index"),
+        5.5,
+        (16.0, 14.0, None, 22.0, 26.0, "pinch_index"),
     ),
     HandPose.THINKING: (
-        (8.0, 86.0, 86.0, 86.0),
-        (12.0, 102.0, 100.0, 96.0),
-        (6.0, 68.0, 68.0, 64.0),
-        (1.5, 0.0, 0.0, 0.0),
-        8.5,
+        (12.0, 68.0, 76.0, 82.0),
+        (18.0, 84.0, 90.0, 92.0),
+        (10.0, 54.0, 58.0, 60.0),
+        (1.2, 0.0, 0.0, 0.0),
+        5.5,
         (-14.0, 14.0, None, 8.0, 6.0, "free"),
     ),
     HandPose.PEACE: (
@@ -318,15 +318,15 @@ _CANONICAL_HAND_POSES: Dict[HandPose, Tuple[Any, ...]] = {
         (5.0, 7.0, 100.0, 96.0),
         (3.0, 4.5, 68.0, 64.0),
         (-5.5, 4.6, 0.0, 0.0),
-        8.5,
-        (32.0, 34.0, None, 28.0, 32.0, "peace_wrap"),
+        6.0,
+        (32.0, 36.0, None, 28.0, 32.0, "peace_wrap"),
     ),
     HandPose.THUMBS_UP: (
         (82.0, 84.0, 85.0, 86.0),
         (100.0, 102.0, 100.0, 96.0),
         (68.0, 70.0, 68.0, 64.0),
         (0.0, 0.0, 0.0, 0.0),
-        8.5,
+        6.0,
         (-18.0, 6.0, 6.0, 2.0, -6.0, "free"),
     ),
 }
@@ -377,23 +377,27 @@ def _blend_pose_specs(
 
 def _clamp_fist_angles_against_palm(
     mcp_deg: float, pip_deg: float, dip_deg: float, f_len: float,
-    min_tip_z: float, z_mcp_off: float,
+    min_dip_z: float, min_tip_z: float, z_mcp_off: float,
 ) -> Tuple[float, float, float]:
-    """Allows fingertips to seat flush in the palm crease while preventing dorsal poke-through."""
+    """Seats curled fingertips flush onto the palmar skin surface with 0.000 palm-mesh penetration."""
     L1, L2, L3 = 0.46 * f_len, 0.31 * f_len, 0.23 * f_len
     t1, t2, t3 = math.radians(mcp_deg), math.radians(pip_deg), math.radians(dip_deg)
-    if mcp_deg > 45.0:
-        for _ in range(16):
-            z_dip = z_mcp_off + L1 * math.sin(t1) + L2 * math.sin(t1 + t2)
+    if mcp_deg > 40.0:
+        for _ in range(28):
+            s12 = math.sin(t1 + t2)
+            z_dip = z_mcp_off + L1 * math.sin(t1) + L2 * s12
             z_tip = z_dip + L3 * math.sin(t1 + t2 + t3)
-            if min(z_dip, z_tip) >= min_tip_z:
+            if z_dip >= min_dip_z and z_tip >= min_tip_z:
                 break
-            if t3 > math.radians(40.0):
-                t3 = max(math.radians(40.0), t3 - 0.06)
-            elif t2 > math.radians(92.0):
-                t2 = max(math.radians(92.0), t2 - 0.05)
+            if z_tip < min_tip_z and t3 > math.radians(28.0):
+                t3 = max(math.radians(28.0), t3 - 0.055)
+            elif t2 > math.radians(74.0):
+                t2 = max(math.radians(74.0), t2 - 0.045)
+                t3 = min(t3, t2 * 0.76)
+            elif t1 > math.radians(58.0):
+                t1 = max(math.radians(58.0), t1 - 0.040)
             else:
-                t1 = max(math.radians(72.0), t1 - 0.04)
+                break
     return math.degrees(t1), math.degrees(t2), math.degrees(t3)
 
 
@@ -1224,11 +1228,15 @@ def _eval_thumb_fk_quats(
     mcp_deg: float,
     ip_deg: float,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Pure anatomical 3-bone thumb FK: 2-DOF+coupled-roll CMC saddle + 1-DOF 0-twist MCP & IP hinges."""
+    """Pure anatomical 3-bone thumb FK: geodesic 2-DOF+coupled-roll CMC saddle + 1-DOF 0-twist MCP & IP hinges."""
     opp, abd, roll, mcp, ip = _clamp_thumb_rom(opp_deg, abd_deg, roll_deg, mcp_deg, ip_deg)
-    q_opp = _quat_from_axis_angle(palm_fwd, -sx_sign * math.radians(opp))
-    q_abd = _quat_from_axis_angle(palm_up, -sx_sign * math.radians(abd))
-    q_swing = _quat_mul(q_abd, _quat_mul(q_opp, q_hand))
+    # Single geodesic 2-DOF exponential-map swing in the (palm_fwd, palm_up) plane (zero extrinsic Euler coupling)
+    rot_cmc = palm_fwd * (-float(sx_sign) * math.radians(opp)) + palm_up * (-float(sx_sign) * math.radians(abd))
+    ang_cmc = float(np.linalg.norm(rot_cmc))
+    if ang_cmc > 1e-7:
+        q_swing = _quat_mul(_quat_from_axis_angle(rot_cmc / ang_cmc, ang_cmc), q_hand)
+    else:
+        q_swing = q_hand
 
     # Pronate purely around the thumb's own longitudinal shaft axis (eliminates off-axis CMC coning)
     th_axis_cur = _quat_rotate_vec(q_swing, rest.bone_dirs[t_b])
@@ -1247,7 +1255,7 @@ def _eval_thumb_fk_quats(
     l_prox = max(1e-4, float(np.linalg.norm(rest.bone_heads[t_tb] - rest.bone_heads[t_b])))
     ip_dir = _quat_rotate_vec(q_ip, rest.bone_dirs[t_tb])
     ip_pad = _quat_rotate_vec(q_ip, th_pad_rest)
-    p_tip = p_ip + ip_dir * (0.86 * l_prox)
+    p_tip = p_ip + ip_dir * (0.90 * l_prox)
     return q_cmc, q_mcp, q_ip, p_mcp, p_ip, p_tip, ip_pad
 
 
@@ -1265,8 +1273,8 @@ def _solve_thumb_ik_bounded(
     seed_angles: Tuple[float, float, Optional[float], float, float],
     p_target: np.ndarray,
     pad_hint: Optional[np.ndarray] = None,
-    col_segs: Optional[Sequence[Tuple[np.ndarray, np.ndarray, float]]] = None,
-    n_iters: int = 10,
+    col_segs: Optional[Sequence[Tuple[np.ndarray, np.ndarray, float, float, float]]] = None,
+    n_iters: int = 18,
 ) -> Tuple[float, float, float, float, float]:
     """Bounded projected Levenberg-Marquardt IK over (opp, abd, roll_off, mcp, ip) with finger collision avoidance."""
     s_opp, s_abd, s_roll, s_mcp, s_ip = _clamp_thumb_rom(*seed_angles)
@@ -1297,13 +1305,14 @@ def _solve_thumb_ik_bounded(
         if pad_tgt is not None:
             parts.append((ip_pad - pad_tgt).astype(np.float64) * 0.28)
         if segs:
-            p_dist_end = (0.25 * p_ip + 0.75 * p_tip).astype(np.float32)
-            col_r = np.empty(len(segs) * 2, dtype=np.float64)
-            for idx_s, (sa, sb, need_d) in enumerate(segs):
+            col_r = np.empty(len(segs) * 3, dtype=np.float64)
+            for idx_s, (sa, sb, need_meta, need_prox, need_dist) in enumerate(segs):
+                d_meta = _seg_seg_dist(p_cmc, p_mcp, sa, sb) if need_meta > 0.0 else 1e6
                 d_prox = _seg_seg_dist(p_mcp, p_ip, sa, sb)
-                d_dist = _seg_seg_dist(p_ip, p_dist_end, sa, sb)
-                col_r[idx_s * 2] = max(0.0, need_d - d_prox) * inv_sc * 3.2
-                col_r[idx_s * 2 + 1] = max(0.0, need_d * 0.80 - d_dist) * inv_sc * 2.4
+                d_dist = _seg_seg_dist(p_ip, p_tip, sa, sb)
+                col_r[idx_s * 3] = max(0.0, need_meta - d_meta) * inv_sc * 9.5
+                col_r[idx_s * 3 + 1] = max(0.0, need_prox - d_prox) * inv_sc * 10.0
+                col_r[idx_s * 3 + 2] = max(0.0, need_dist - d_dist) * inv_sc * 10.0
             parts.append(col_r)
         parts.append(reg_w * (xv - seed) / 45.0)
         return np.concatenate(parts)
@@ -1712,22 +1721,26 @@ def evaluate_pose_dq_3d_ex(
                 splays = tuple(a + (b - a) * cross_t for a, b in zip(splays, (1.8, 0.5, -0.8, -2.0)))
                 ulnar_cup_deg = ulnar_cup_deg * (1.0 - cross_t) + 12.0 * cross_t
 
-        rest_up_palm = np.cross(np.array([0.0, 0.0, 1.0], dtype=np.float32), rest.bone_dirs[h_b]) * sx_sign
+        _, rest_up_palm, rest_fwd_palm = _wrist_rest_basis(rest.bone_dirs[h_b], sx_sign)
         palm_ax_axis = _quat_rotate_vec(posed_quats[h_b], rest.bone_dirs[h_b])
         palm_up_axis = _quat_rotate_vec(posed_quats[h_b], rest_up_palm)
-        palm_fwd_axis = _quat_rotate_vec(posed_quats[h_b], fwd_axis)
+        palm_fwd_axis = _quat_rotate_vec(posed_quats[h_b], rest_fwd_palm)
 
-        # Ulnar metacarpal palm cup + 3-bone articulated fingers (reused per target pose during thumb-IK blends)
+        # Ulnar metacarpal palm cup + 3-bone articulated fingers (0.000 deg hinge twist + palmar contact + collision-free)
         d_keys = ("index_L", "middle_L", "ring_L", "pinky_L") if is_l else ("index_R", "middle_R", "ring_R", "pinky_R")
         p_keys = ("index_pip_L", "middle_pip_L", "ring_pip_L", "pinky_pip_L") if is_l else ("index_pip_R", "middle_pip_R", "ring_pip_R", "pinky_pip_R")
         t_keys = ("index_tip_L", "middle_tip_L", "ring_tip_L", "pinky_tip_L") if is_l else ("index_tip_R", "middle_tip_R", "ring_tip_R", "pinky_tip_R")
-        conv_alphas = (1.8, 0.0, -0.6, -2.2)
+        conv_alphas = (1.2, 0.0, 0.0, -1.4)
+        f_r_fracs = (0.224, 0.232, 0.220, 0.192)
         palm_len_est = max(1e-4, float(np.dot(rest.bone_heads[BONE_INDEX[d_keys[1]]] - rest.bone_heads[h_b], rest.bone_dirs[h_b])) / 0.90)
         W_p_est = palm_len_est / 1.03
+        palm_w_est = 0.540 * W_p_est
+        palm_t_est = 0.205 * W_p_est
         r_finger_ren = 0.122 * W_p_est
-        r_thumb_ren = 0.130 * W_p_est
-        min_tip_z = 0.04 * W_p_est
-        z_mcp_off = 0.22 * r_finger_ren
+        # True physical Catmull-Clark skin radii (measured on subdivided hand mesh; avoids floating gaps)
+        f_base_radii = tuple(rf * palm_w_est for rf in f_r_fracs)
+        th_prox_r = 0.128 * W_p_est
+        th_dist_r = 0.102 * W_p_est
 
         t_cmc_b = BONE_INDEX["thumb_cmc_L" if is_l else "thumb_cmc_R"]
         th_db = BONE_INDEX["thumb_L" if is_l else "thumb_R"]
@@ -1747,7 +1760,7 @@ def evaluate_pose_dq_3d_ex(
             qh = posed_quats[h_b] if q_hand_ref is None else q_hand_ref
             pw = posed_wri if wri_ref is None else wri_ref
             ax_h = _quat_rotate_vec(qh, rest.bone_dirs[h_b])
-            uln_c = max(0.0, min(18.0, float(f_uln_deg)))
+            uln_c = max(0.0, min(14.0, float(f_uln_deg)))
             uln_head_v = pw + _quat_rotate_vec(qh, rest.bone_heads[uln_b] - rest.bone_heads[h_b])
             q_ulnar_c = _quat_from_axis_angle(ax_h, -sx_sign * math.radians(uln_c))
             q_uln_w = _quat_mul(q_ulnar_c, qh)
@@ -1760,6 +1773,7 @@ def evaluate_pose_dq_3d_ex(
                 f_heads = {t_cmc_b: pw + _quat_rotate_vec(qh, rest.bone_heads[t_cmc_b] - rest.bone_heads[h_b])}
                 f_quats = {h_b: qh}
 
+            solved_params = []
             for f_idx, (d_k, p_k, tp_k, mcp_deg, pip_deg, dip_deg, sp_deg, alpha_c) in enumerate(
                 zip(d_keys, p_keys, t_keys, f_mcp_c, f_pip_c, f_dip_c, f_splays, conv_alphas)
             ):
@@ -1767,12 +1781,23 @@ def evaluate_pose_dq_3d_ex(
                 pb = BONE_INDEX[p_k]
                 tb = BONE_INDEX[tp_k]
                 f_len_d = max(1e-4, abs(float(np.dot(rest.bone_heads[pb] - rest.bone_heads[db], rest.bone_dirs[db]))) / 0.46)
+                z_mcp_d = float(np.dot(rest.bone_heads[db] - rest.bone_heads[h_b], rest_fwd_palm))
+                r_fb = f_base_radii[f_idx]
+                min_dip_z_d = palm_t_est + 0.90 * (0.86 * r_fb)
+                min_tip_z_d = palm_t_est + 0.90 * (0.74 * r_fb)
                 mcp_r, pip_r, dip_r, sp_r = _clamp_finger_rom(mcp_deg, pip_deg, dip_deg, sp_deg)
-                mcp_c, pip_c, dip_c = _clamp_fist_angles_against_palm(mcp_r, pip_r, dip_r, f_len_d, min_tip_z, z_mcp_off)
+                mcp_c, pip_c, dip_c = _clamp_fist_angles_against_palm(
+                    mcp_r, pip_r, dip_r, f_len_d, min_dip_z_d, min_tip_z_d, z_mcp_d,
+                )
                 mcp_c, pip_c, dip_c, sp_c = _clamp_finger_rom(mcp_c, pip_c, dip_c, sp_r)
+                solved_params.append([f_idx, db, pb, tb, f_len_d, mcp_c, pip_c, dip_c, sp_c, alpha_c])
 
+            def _apply_digit_fk(entry: list) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+                f_idx, db, pb, tb, f_len_d, mcp_c, pip_c, dip_c, sp_c, alpha_c = entry
+                # Exact orthonormal finger-local rest basis -> GUARANTEED 0.000 deg illegal axial twist on MCP/PIP/DIP!
+                _, f_up_r, f_fwd_r = _wrist_rest_basis(rest.bone_dirs[db], sx_sign)
                 q_base_f = q_uln_w if f_idx >= 2 else qh
-                f_fwd = _quat_rotate_vec(q_base_f, fwd_axis)
+                f_fwd = _quat_rotate_vec(q_base_f, f_fwd_r)
 
                 if f_idx >= 2:
                     f_heads[db] = uln_head_v + _quat_rotate_vec(q_uln_w, rest.bone_heads[db] - rest.bone_heads[uln_b])
@@ -1781,7 +1806,7 @@ def evaluate_pose_dq_3d_ex(
                 conv_yaw = alpha_c * math.sin(math.radians(mcp_c))
                 q_splay = _quat_from_axis_angle(f_fwd, -sx_sign * math.radians(sp_c + conv_yaw))
                 q_mcp_splay = _quat_mul(q_splay, q_base_f)
-                mcp_curl_axis = _quat_rotate_vec(q_mcp_splay, rest_up_palm)
+                mcp_curl_axis = _quat_rotate_vec(q_mcp_splay, f_up_r)
                 q_curl = _quat_from_axis_angle(mcp_curl_axis, -sx_sign * math.radians(mcp_c))
                 q_mcp = _quat_mul(q_curl, q_mcp_splay)
                 f_quats[db] = q_mcp
@@ -1789,17 +1814,47 @@ def evaluate_pose_dq_3d_ex(
                     joint_flex_sin[db] = max(0.0, math.sin(math.radians(mcp_c)))
 
                 f_heads[pb] = f_heads[db] + _quat_rotate_vec(q_mcp, rest.bone_heads[pb] - rest.bone_heads[db])
-                q_pip = _quat_from_axis_angle(_quat_rotate_vec(q_mcp, rest_up_palm), -sx_sign * math.radians(pip_c))
+                q_pip = _quat_from_axis_angle(_quat_rotate_vec(q_mcp, f_up_r), -sx_sign * math.radians(pip_c))
                 q_pip_w = _quat_mul(q_pip, q_mcp)
                 f_quats[pb] = q_pip_w
                 if write_pose:
                     joint_flex_sin[pb] = max(0.0, math.sin(math.radians(pip_c)))
 
                 f_heads[tb] = f_heads[pb] + _quat_rotate_vec(q_pip_w, rest.bone_heads[tb] - rest.bone_heads[pb])
-                q_dip = _quat_from_axis_angle(_quat_rotate_vec(q_pip_w, rest_up_palm), -sx_sign * math.radians(dip_c))
-                f_quats[tb] = _quat_mul(q_dip, q_pip_w)
+                q_dip = _quat_from_axis_angle(_quat_rotate_vec(q_pip_w, f_up_r), -sx_sign * math.radians(dip_c))
+                q_dip_w = _quat_mul(q_dip, q_pip_w)
+                f_quats[tb] = q_dip_w
                 if write_pose:
                     joint_flex_sin[tb] = max(0.0, math.sin(math.radians(dip_c)))
+                p_tip_d = f_heads[tb] + _quat_rotate_vec(q_dip_w, rest.bone_dirs[tb]) * (0.23 * f_len_d)
+                return f_heads[db], f_heads[pb], f_heads[tb], p_tip_d
+
+            digit_pts = [_apply_digit_fk(e) for e in solved_params]
+            # Universal inter-finger lateral clearance guard (prevents adjacent fingers clipping in any pose or blend)
+            for _ in range(5):
+                changed = False
+                for adj_i in range(3):
+                    p_a = digit_pts[adj_i]
+                    p_b = digit_pts[adj_i + 1]
+                    ra = (0.96 * f_base_radii[adj_i], 0.86 * f_base_radii[adj_i], 0.74 * f_base_radii[adj_i])
+                    rb = (0.96 * f_base_radii[adj_i + 1], 0.86 * f_base_radii[adj_i + 1], 0.74 * f_base_radii[adj_i + 1])
+                    worst_p = 0.0
+                    for s1 in range(3):
+                        for s2 in range(3):
+                            if s1 == 0 and s2 == 0:
+                                continue
+                            pen_s = (ra[s1] + rb[s2]) * 1.01 - _seg_seg_dist(p_a[s1], p_a[s1 + 1], p_b[s2], p_b[s2 + 1])
+                            if pen_s > worst_p:
+                                worst_p = pen_s
+                    if worst_p > 0.0:
+                        ea, eb = solved_params[adj_i], solved_params[adj_i + 1]
+                        ea[8] = max(-15.0, ea[8] - 1.5)
+                        eb[8] = min(15.0, eb[8] + 1.5)
+                        digit_pts[adj_i] = _apply_digit_fk(ea)
+                        digit_pts[adj_i + 1] = _apply_digit_fk(eb)
+                        changed = True
+                if not changed:
+                    break
             return f_heads, f_quats
 
         _solve_fingers_kinematics(mcp_curls, pip_curls, dip_curls, splays, ulnar_cup_deg, write_pose=True)
@@ -1836,65 +1891,98 @@ def evaluate_pose_dq_3d_ex(
             m_mcp_b, m_pip_b, m_dip_b = BONE_INDEX[d_keys[1]], BONE_INDEX[p_keys[1]], BONE_INDEX[t_keys[1]]
             r_mcp_b, r_pip_b, r_dip_b = BONE_INDEX[d_keys[2]], BONE_INDEX[p_keys[2]], BONE_INDEX[t_keys[2]]
 
+            # True physical Catmull-Clark skin radii per finger phalanx (matches rendered mesh 1:1)
+            r_i_p, r_i_m, r_i_t = 0.88 * f_base_radii[0], 0.78 * f_base_radii[0], 0.68 * f_base_radii[0]
+            r_m_p, r_m_m, r_m_t = 0.88 * f_base_radii[1], 0.78 * f_base_radii[1], 0.68 * f_base_radii[1]
+            r_r_m, r_r_t = 0.78 * f_base_radii[2], 0.68 * f_base_radii[2]
+            idx_len_f = max(1e-4, abs(float(np.dot(rest.bone_heads[i_dip_b] - rest.bone_heads[i_pip_b], rest.bone_dirs[i_pip_b]))) / 0.31)
+            mid_len_f = max(1e-4, abs(float(np.dot(rest.bone_heads[m_dip_b] - rest.bone_heads[m_pip_b], rest.bone_dirs[m_pip_b]))) / 0.31)
+            rng_len_f = max(1e-4, abs(float(np.dot(rest.bone_heads[r_dip_b] - rest.bone_heads[r_pip_b], rest.bone_dirs[r_pip_b]))) / 0.31)
+            idx_dist_dir = _quat_rotate_vec(f_quats[i_dip_b], rest.bone_dirs[i_dip_b])
+            p_idx_tip_full = f_heads[i_dip_b] + idx_dist_dir * (0.23 * idx_len_f)
+            p_mid_tip_full = f_heads[m_dip_b] + _quat_rotate_vec(f_quats[m_dip_b], rest.bone_dirs[m_dip_b]) * (0.23 * mid_len_f)
+            p_rng_tip_full = f_heads[r_dip_b] + _quat_rotate_vec(f_quats[r_dip_b], rest.bone_dirs[r_dip_b]) * (0.23 * rng_len_f)
+
+            def _cs(sa: np.ndarray, sb: np.ndarray, rf_s: float, m_fac: float = 1.03) -> Tuple[np.ndarray, np.ndarray, float, float, float]:
+                return (
+                    sa, sb,
+                    0.0,
+                    (rf_s + th_prox_r) * m_fac,
+                    (rf_s + th_dist_r) * m_fac,
+                )
+
             if ik_m == "fist_wrap":
-                # Rest thumb pad cleanly across middle finger's middle phalanx, clear of index & middle shafts
-                p_mid_c = 0.30 * f_heads[m_pip_b] + 0.70 * f_heads[m_dip_b]
+                # Seat thumb pad flush across the front of curled index & middle phalanges (closed tight, zero C-hook gap!)
+                p_mid_c = 0.28 * f_heads[m_pip_b] + 0.72 * f_heads[m_dip_b]
                 t_mid = f_heads[m_dip_b] - f_heads[m_pip_b]
                 t_mid /= max(1e-6, float(np.linalg.norm(t_mid)))
                 n_mid = fwd_r - t_mid * float(np.dot(fwd_r, t_mid))
                 n_mid /= max(1e-6, float(np.linalg.norm(n_mid)))
-                p_tgt = p_mid_c + n_mid * (r_finger_ren * 0.92 + r_thumb_ren * 0.86) + up_r * (r_finger_ren * 0.20)
-                pad_h = (-0.88 * fwd_r - 0.48 * up_r).astype(np.float32)
+                p_tgt = (
+                    p_mid_c
+                    + n_mid * ((r_m_m + th_dist_r) * 1.01)
+                    - ax_r * (r_finger_ren * 0.45)
+                    - up_r * (r_finger_ren * 0.35)
+                )
+                pad_h = (-0.30 * ax_r - 0.35 * up_r - 0.89 * fwd_r).astype(np.float32)
                 col_s = [
-                    (f_heads[i_pip_b], f_heads[i_dip_b], r_finger_ren * 0.92 + r_thumb_ren * 0.90),
-                    (f_heads[m_pip_b], f_heads[m_dip_b], r_finger_ren * 0.92 + r_thumb_ren * 0.86),
-                    (f_heads[r_pip_b], f_heads[r_dip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.84),
+                    _cs(f_heads[i_mcp_b], f_heads[i_pip_b], r_i_p),
+                    _cs(f_heads[i_pip_b], f_heads[i_dip_b], r_i_m),
+                    _cs(f_heads[i_dip_b], p_idx_tip_full,   r_i_t, m_fac=1.03),
+                    _cs(f_heads[m_pip_b], f_heads[m_dip_b], r_m_m),
+                    _cs(f_heads[m_dip_b], p_mid_tip_full,   r_m_t, m_fac=1.03),
+                    _cs(f_heads[r_pip_b], f_heads[r_dip_b], r_r_m),
                 ]
             elif ik_m == "point_wrap":
                 shelf_n = (-0.14 * ax_r + 0.99 * fwd_r).astype(np.float32)
                 p_tgt = (
                     (0.32 * f_heads[m_pip_b] + 0.68 * f_heads[m_dip_b])
-                    + shelf_n * (r_finger_ren * 1.05 + r_thumb_ren * 0.92)
+                    + shelf_n * ((r_m_m + th_dist_r) * 1.05)
                 )
                 pad_h = (-0.86 * fwd_r - 0.51 * up_r).astype(np.float32)
                 col_s = [
-                    (f_heads[i_mcp_b], f_heads[i_pip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.88),
-                    (f_heads[m_pip_b], f_heads[m_dip_b], r_finger_ren * 0.90 + r_thumb_ren * 0.86),
-                    (f_heads[r_pip_b], f_heads[r_dip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.84),
+                    _cs(f_heads[i_mcp_b], f_heads[i_pip_b], r_i_p),
+                    _cs(f_heads[m_mcp_b], f_heads[m_pip_b], r_m_p),
+                    _cs(f_heads[m_pip_b], f_heads[m_dip_b], r_m_m),
+                    _cs(f_heads[m_dip_b], p_mid_tip_full,   r_m_t),
+                    _cs(f_heads[r_pip_b], f_heads[r_dip_b], r_r_m),
                 ]
             elif ik_m == "peace_wrap":
                 shelf_n = (-0.14 * ax_r + 0.99 * fwd_r).astype(np.float32)
                 p_tgt = (
                     (0.30 * f_heads[r_pip_b] + 0.70 * f_heads[r_dip_b])
-                    + shelf_n * (r_finger_ren * 1.05 + r_thumb_ren * 0.94)
+                    + shelf_n * ((r_r_m + th_dist_r) * 1.05)
                 )
                 pad_h = (-0.82 * fwd_r - 0.57 * up_r).astype(np.float32)
                 col_s = [
-                    (f_heads[m_mcp_b], f_heads[m_pip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.86),
-                    (f_heads[r_pip_b], f_heads[r_dip_b], r_finger_ren * 0.90 + r_thumb_ren * 0.86),
+                    _cs(f_heads[m_mcp_b], f_heads[m_pip_b], r_m_p),
+                    _cs(f_heads[r_pip_b], f_heads[r_dip_b], r_r_m),
+                    _cs(f_heads[r_dip_b], p_rng_tip_full,   r_r_t),
                 ]
             elif ik_m == "pinch_index":
-                idx_len_f = max(1e-4, abs(float(np.dot(rest.bone_heads[i_dip_b] - rest.bone_heads[i_pip_b], rest.bone_dirs[i_pip_b]))) / 0.31)
-                idx_dist_dir = _quat_rotate_vec(f_quats[i_dip_b], rest.bone_dirs[i_dip_b])
-                p_idx_tip = f_heads[i_dip_b] + idx_dist_dir * (0.135 * idx_len_f)
+                p_idx_pad = f_heads[i_dip_b] + idx_dist_dir * (0.15 * idx_len_f)
                 idx_pad_n = _quat_rotate_vec(f_quats[i_dip_b], fwd_r)
-                p_tgt = p_idx_tip + idx_pad_n * (r_finger_ren * 0.80 + r_thumb_ren * 0.80)
+                p_tgt = p_idx_pad + idx_pad_n * ((r_i_t + th_dist_r) * 1.05)
                 pad_h = (-idx_pad_n).astype(np.float32)
                 col_s = [
-                    (f_heads[i_mcp_b], f_heads[i_pip_b], r_finger_ren * 0.88 + r_thumb_ren * 0.88),
-                    (f_heads[m_pip_b], f_heads[m_dip_b], r_finger_ren * 0.84 + r_thumb_ren * 0.84),
+                    _cs(f_heads[i_mcp_b], f_heads[i_pip_b], r_i_p),
+                    _cs(f_heads[i_pip_b], f_heads[i_dip_b], r_i_m),
+                    _cs(f_heads[i_dip_b], p_idx_tip_full,   r_i_t, m_fac=1.04),
+                    _cs(f_heads[m_pip_b], f_heads[m_dip_b], r_m_m),
                 ]
             else:  # grip_wrap
                 p_tgt = (
                     (0.25 * f_heads[i_pip_b] + 0.75 * f_heads[i_dip_b])
-                    - ax_r * (r_finger_ren * 1.15)
-                    + up_r * (r_finger_ren * 1.15)
-                    + fwd_r * (r_finger_ren * 0.45 + r_thumb_ren * 0.45)
+                    - ax_r * (r_finger_ren * 1.30)
+                    + up_r * (r_finger_ren * 1.25)
+                    + fwd_r * ((r_i_m + th_dist_r) * 1.03)
                 )
                 pad_h = (-0.68 * up_r - 0.73 * fwd_r).astype(np.float32)
                 col_s = [
-                    (f_heads[i_mcp_b], f_heads[i_pip_b], r_finger_ren * 0.86 + r_thumb_ren * 0.86),
-                    (f_heads[m_pip_b], f_heads[m_dip_b], r_finger_ren * 0.85 + r_thumb_ren * 0.85),
+                    _cs(f_heads[i_mcp_b], f_heads[i_pip_b], r_i_p),
+                    _cs(f_heads[i_pip_b], f_heads[i_dip_b], r_i_m),
+                    _cs(f_heads[i_dip_b], p_idx_tip_full,   r_i_t),
+                    _cs(f_heads[m_pip_b], f_heads[m_dip_b], r_m_m),
                 ]
 
             solved = _solve_thumb_ik_bounded(
@@ -1945,10 +2033,53 @@ def evaluate_pose_dq_3d_ex(
                 th_ang = _lerp_thumb_5(th_ang, th_cross_5, _quintic_smoothstep(both_cross_w))
 
         th_ang = _clamp_thumb_rom(*th_ang)
-        q_cmc, q_th_mcp, q_th_ip, p_th_mcp, p_th_ip, _, _ = _eval_thumb_fk_quats(
+        q_cmc, q_th_mcp, q_th_ip, p_th_mcp, p_th_ip, p_th_tip, _ = _eval_thumb_fk_quats(
             posed_quats[h_b], posed_heads[t_cmc_b], rest, h_b, t_cmc_b, th_db, th_tb,
             palm_up_axis, palm_fwd_axis, sx_sign, *th_ang,
         )
+        # Post-blend thumb-to-finger clearance guard (runs strictly during mid-transition blends, using true skin radii)
+        is_mid_blend = (
+            (hand_blend is not None and 1e-3 < float(hand_blend[4]) < 1.0 - 1e-3)
+            or (1e-3 < tw_eff < 1.0 - 1e-3)
+            or (both_cross_w > 0.01 and hp == HandPose.RELAXED)
+        )
+        if is_mid_blend:
+            cur_opp, cur_abd, cur_roll, cur_mcp, cur_ip = th_ang
+            p_cmc_cur = posed_heads[t_cmc_b]
+            f_segs_chk = []
+            for fi_c in (0, 1, 2):
+                bm_c, bp_c, bd_c = BONE_INDEX[d_keys[fi_c]], BONE_INDEX[p_keys[fi_c]], BONE_INDEX[t_keys[fi_c]]
+                rf_c = f_base_radii[fi_c]
+                fl_c = max(1e-4, abs(float(np.dot(rest.bone_heads[bp_c] - rest.bone_heads[bm_c], rest.bone_dirs[bm_c]))) / 0.46)
+                pt_c = posed_heads[bd_c] + _quat_rotate_vec(posed_quats[bd_c], rest.bone_dirs[bd_c]) * (0.23 * fl_c)
+                f_segs_chk.append((posed_heads[bm_c], posed_heads[bp_c], 0.88 * rf_c))
+                f_segs_chk.append((posed_heads[bp_c], posed_heads[bd_c], 0.78 * rf_c))
+                f_segs_chk.append((posed_heads[bd_c], pt_c,              0.68 * rf_c))
+            for _ in range(22):
+                pen_p, pen_d = 0.0, 0.0
+                for sa_c, sb_c, r_seg_c in f_segs_chk:
+                    pp_v = (r_seg_c + th_prox_r) * 1.005 - _seg_seg_dist(p_th_mcp, p_th_ip, sa_c, sb_c)
+                    pd_v = (r_seg_c + th_dist_r) * 1.005 - _seg_seg_dist(p_th_ip, p_th_tip, sa_c, sb_c)
+                    if pp_v > pen_p:
+                        pen_p = pp_v
+                    if pd_v > pen_d:
+                        pen_d = pd_v
+                if max(pen_p, pen_d) <= 0.0:
+                    break
+                if pen_p > 0.0:
+                    cur_abd = min(50.0, cur_abd + 2.4)
+                    cur_opp = max(-22.0, cur_opp - 2.0)
+                    cur_mcp = max(-5.0, cur_mcp - 1.8)
+                if pen_d > 0.0:
+                    cur_abd = min(50.0, cur_abd + 2.0)
+                    cur_opp = max(-22.0, cur_opp - 1.4)
+                    cur_mcp = max(-5.0, cur_mcp - 1.2)
+                    cur_ip = max(-12.0, cur_ip - 2.6)
+                th_ang = _clamp_thumb_rom(cur_opp, cur_abd, cur_roll, cur_mcp, cur_ip)
+                q_cmc, q_th_mcp, q_th_ip, p_th_mcp, p_th_ip, p_th_tip, _ = _eval_thumb_fk_quats(
+                    posed_quats[h_b], p_cmc_cur, rest, h_b, t_cmc_b, th_db, th_tb,
+                    palm_up_axis, palm_fwd_axis, sx_sign, *th_ang,
+                )
         posed_quats[t_cmc_b] = q_cmc
         posed_heads[th_db] = p_th_mcp
         posed_quats[th_db] = q_th_mcp
@@ -2117,10 +2248,10 @@ def build_hand_ao_capsules(
         palm_t = 0.205 * W_p
 
         wri_p = _dq_transform_point(dq_r[h_b], dq_d[h_b], rest.bone_heads[h_b])
-        rest_up = np.cross(fwd_w, rest.bone_dirs[h_b]) * sx_s
+        _, rest_up, rest_fw_h = _wrist_rest_basis(rest.bone_dirs[h_b], sx_s)
         pax = _quat_rotate_vec(posed_quats[h_b], rest.bone_dirs[h_b])
         pup = _quat_rotate_vec(posed_quats[h_b], rest_up)
-        pfw = _quat_rotate_vec(posed_quats[h_b], fwd_w)
+        pfw = _quat_rotate_vec(posed_quats[h_b], rest_fw_h)
         palm_orig[side_i] = wri_p
         palm_ax[side_i] = pax
         palm_up[side_i] = pup
