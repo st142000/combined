@@ -473,8 +473,12 @@ def _draw_hybrid_atlas(
                 )
                 sc_grad = skia.GradientShader.MakeLinear(
                     points=[skia.Point(float(cuff_x), float(sh_py)), skia.Point(float(cuff_x + sgn * shirt_cuff_w), float(sh_py))],
-                    colors=[skia.ColorSetARGB(255, 224, 230, 240), skia.ColorSetARGB(255, 247, 249, 253)],
-                    positions=[0.0, 1.0],
+                    colors=[
+                        skia.ColorSetARGB(255, 184, 192, 208),
+                        skia.ColorSetARGB(255, 236, 240, 247),
+                        skia.ColorSetARGB(255, 249, 251, 254),
+                    ],
+                    positions=[0.0, 0.24, 1.0],
                 )
                 canvas.drawRect(sc_rect, skia.Paint(Shader=sc_grad, AntiAlias=True))
         else:

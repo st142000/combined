@@ -279,7 +279,7 @@ _CANONICAL_HAND_POSES: Dict[HandPose, Tuple[Any, ...]] = {
         (68.0, 70.0, 68.0, 64.0),
         (0.0, 0.0, 0.0, 0.0),
         6.0,
-        (28.0, 30.0, None, 28.0, 34.0, "fist_wrap"),
+        (36.0, 40.0, None, 24.0, 30.0, "fist_wrap"),
     ),
     HandPose.GRIP: (
         (58.0, 60.0, 62.0, 66.0),
@@ -306,11 +306,11 @@ _CANONICAL_HAND_POSES: Dict[HandPose, Tuple[Any, ...]] = {
         (16.0, 14.0, None, 22.0, 26.0, "pinch_index"),
     ),
     HandPose.THINKING: (
-        (12.0, 68.0, 76.0, 82.0),
-        (18.0, 84.0, 90.0, 92.0),
-        (10.0, 54.0, 58.0, 60.0),
-        (1.2, 0.0, 0.0, 0.0),
-        5.5,
+        (18.0, 69.0, 73.0, 75.0),
+        (22.0, 86.0, 89.0, 90.0),
+        (13.0, 56.0, 58.0, 59.0),
+        (4.2, 0.4, -0.2, 2.2),
+        6.8,
         (-14.0, 14.0, None, 8.0, 6.0, "free"),
     ),
     HandPose.PEACE: (
@@ -676,15 +676,22 @@ def enforce_arm_volume_numba(
     ar_z = elb_r[2] - sh_r[2]
     ar_l2 = max(1e-5, ar_x * ar_x + ar_y * ar_y + ar_z * ar_z)
 
+    al_lift = al_y / math.sqrt(al_l2)
+    ar_lift = ar_y / math.sqrt(ar_l2)
+    al_lift_w = max(0.0, min(1.0, (al_lift + 0.30) / 0.55))
+    ar_lift_w = max(0.0, min(1.0, (ar_lift + 0.30) / 0.55))
+
     n = arm_vol_idx.shape[0]
     for k in range(n):
         vi = arm_vol_idx[k]
         if arm_vol_side[k] == 0:
             sx, sy, sz = sh_l[0], sh_l[1], sh_l[2]
             ax, ay, az, l2 = al_x, al_y, al_z, al_l2
+            side_lift_w = al_lift_w
         else:
             sx, sy, sz = sh_r[0], sh_r[1], sh_r[2]
             ax, ay, az, l2 = ar_x, ar_y, ar_z, ar_l2
+            side_lift_w = ar_lift_w
         px = out[vi, 0] - sx
         py = out[vi, 1] - sy
         pz = out[vi, 2] - sz
@@ -714,11 +721,17 @@ def enforce_arm_volume_numba(
                 out[vi, 1] = sy + ay * t + ry * scale
                 out[vi, 2] = sz + az * t + rz * scale
             elif dist > max_r:
-                # Smoothly clamp DQS deltoid/upper-arm lag bulge back to tailored sleeve radius
-                scale = 1.0 + (0.85 * blend_w) * (max_r / dist - 1.0)
-                out[vi, 0] = sx + ax * t + rx * scale
-                out[vi, 1] = sy + ay * t + ry * scale
-                out[vi, 2] = sz + az * t + rz * scale
+                # Smoothly clamp DQS deltoid/upper-arm lag bulge on lowered arms while fading out of
+                # raised shoulder fillets (never chops a flat shelf out of Waving/Overhead shoulders!)
+                cap_t0 = 0.08 + 0.38 * side_lift_w
+                cap_t1 = 0.24 + 0.38 * side_lift_w
+                u_cap = max(0.0, min(1.0, (t - cap_t0) / max(1e-4, cap_t1 - cap_t0)))
+                w_cap = u_cap * u_cap * (3.0 - 2.0 * u_cap)
+                if w_cap > 1e-4:
+                    scale = 1.0 + (0.85 * blend_w * w_cap) * (max_r / dist - 1.0)
+                    out[vi, 0] = sx + ax * t + rx * scale
+                    out[vi, 1] = sy + ay * t + ry * scale
+                    out[vi, 2] = sz + az * t + rz * scale
     return out
 
 
@@ -1030,29 +1043,55 @@ def enforce_shoulder_arch_numba(
     if w_l <= 1e-4 and w_r <= 1e-4:
         return out
 
-    # Precompute Bezier fillet control points in chest-local frame (origin = sh_l / sh_r)
-    # Left
+    # Precompute TRUE tangent-continuous Bezier fillets in chest-local frame (origin = sh_l / sh_r):
+    # Control point p1 lies at the intersection of the collar tangent ray and the upper-arm top tangent line
+    # so the fillet leaves the collar tangentially AND merges into the upper arm tangentially (ZERO hump/shelf!).
+    # Left (-X_chest)
     dc_lx, dc_ly, dc_lz = col_l[0] - sh_l[0], col_l[1] - sh_l[1], col_l[2] - sh_l[2]
     l_p0x = dc_lx * crx + dc_ly * cry + dc_lz * crz
-    l_p0y = (dc_lx * cux + dc_ly * cuy + dc_lz * cuz) - arm_r * 0.05
+    l_p0y = (dc_lx * cux + dc_ly * cuy + dc_lz * cuz) - arm_r * 0.06
     l_p0z = dc_lx * cfx + dc_ly * cfy + dc_lz * cfz
-    # Match actual post-subdiv upper-arm top radius (0.855*arm_r) with zero upward bubble so Pointing/Waving never hump!
-    l_p2x = l_ax * 0.42 + ln_x * (arm_r * 0.855)
-    l_p2y = l_ay * 0.42 + ln_y * (arm_r * 0.855)
-    l_p2z = l_az * 0.42
-    l_p1x = 0.5 * (l_p0x + l_p2x)
-    l_p1y = 0.5 * (l_p0y + l_p2y)
+    l_p2x = l_ax * 0.48 + ln_x * (arm_r * 0.850)
+    l_p2y = l_ay * 0.48 + ln_y * (arm_r * 0.850)
+    l_p2z = l_az * 0.48
+    l_d0x, l_d0y = -0.996, -0.085  # gentle outward trapezius tangent (-X)
+    l_chx, l_chy = l_p2x - l_p0x, l_p2y - l_p0y
+    l_chlen = max(1e-4, math.sqrt(l_chx * l_chx + l_chy * l_chy))
+    # Solve alpha * d0 + beta * u = p2 - p0 (negative det for Left concave lift since d0 points -X and u points +Y)
+    l_det = l_d0x * l_uy - l_d0y * l_ux
+    l_mid_x, l_mid_y = 0.5 * (l_p0x + l_p2x), 0.5 * (l_p0y + l_p2y)
+    if l_det < -0.06:
+        l_alpha = (l_chx * l_uy - l_chy * l_ux) / l_det
+        l_alpha = max(0.18 * l_chlen, min(0.76 * l_chlen, l_alpha))
+        l_tan_w = max(0.0, min(1.0, (-l_det - 0.06) / 0.24))
+        l_tan_w = l_tan_w * l_tan_w * (3.0 - 2.0 * l_tan_w)
+        l_p1x = l_mid_x + l_tan_w * ((l_p0x + l_alpha * l_d0x) - l_mid_x)
+        l_p1y = l_mid_y + l_tan_w * ((l_p0y + l_alpha * l_d0y) - l_mid_y)
+    else:
+        l_p1x, l_p1y = l_mid_x, l_mid_y
 
-    # Right
+    # Right (+X_chest)
     dc_rx, dc_ry, dc_rz = col_r[0] - sh_r[0], col_r[1] - sh_r[1], col_r[2] - sh_r[2]
     r_p0x = dc_rx * crx + dc_ry * cry + dc_rz * crz
-    r_p0y = (dc_rx * cux + dc_ry * cuy + dc_rz * cuz) - arm_r * 0.05
+    r_p0y = (dc_rx * cux + dc_ry * cuy + dc_rz * cuz) - arm_r * 0.06
     r_p0z = dc_rx * cfx + dc_ry * cfy + dc_rz * cfz
-    r_p2x = r_ax * 0.42 + rn_x * (arm_r * 0.855)
-    r_p2y = r_ay * 0.42 + rn_y * (arm_r * 0.855)
-    r_p2z = r_az * 0.42
-    r_p1x = 0.5 * (r_p0x + r_p2x)
-    r_p1y = 0.5 * (r_p0y + r_p2y)
+    r_p2x = r_ax * 0.48 + rn_x * (arm_r * 0.850)
+    r_p2y = r_ay * 0.48 + rn_y * (arm_r * 0.850)
+    r_p2z = r_az * 0.48
+    r_d0x, r_d0y = 0.996, -0.085  # gentle outward trapezius tangent (+X)
+    r_chx, r_chy = r_p2x - r_p0x, r_p2y - r_p0y
+    r_chlen = max(1e-4, math.sqrt(r_chx * r_chx + r_chy * r_chy))
+    r_det = r_d0x * r_uy - r_d0y * r_ux
+    r_mid_x, r_mid_y = 0.5 * (r_p0x + r_p2x), 0.5 * (r_p0y + r_p2y)
+    if r_det > 0.06:
+        r_alpha = (r_chx * r_uy - r_chy * r_ux) / r_det
+        r_alpha = max(0.18 * r_chlen, min(0.76 * r_chlen, r_alpha))
+        r_tan_w = max(0.0, min(1.0, (r_det - 0.06) / 0.24))
+        r_tan_w = r_tan_w * r_tan_w * (3.0 - 2.0 * r_tan_w)
+        r_p1x = r_mid_x + r_tan_w * ((r_p0x + r_alpha * r_d0x) - r_mid_x)
+        r_p1y = r_mid_y + r_tan_w * ((r_p0y + r_alpha * r_d0y) - r_mid_y)
+    else:
+        r_p1x, r_p1y = r_mid_x, r_mid_y
 
     n = sh_arch_idx.shape[0]
     for k in range(n):
@@ -1063,10 +1102,13 @@ def enforce_shoulder_arch_numba(
         vi = sh_arch_idx[k]
         t = sh_arch_t[k]
         omt = 1.0 - t
-        u_end = max(0.0, min(1.0, (1.0 - t) / 0.48))
-        fade_end = u_end * u_end * (3.0 - 2.0 * u_end)
-        blend = w_act * sh_arch_w[k] * (math.sin(t * math.pi) ** 1.6) * fade_end
-        blend_c = min(0.85, blend)
+        # C2 quintic flat-top window: uniform across concave fillet valley, zero 1st & 2nd deriv at both ends!
+        u_in = max(0.0, min(1.0, t / 0.16))
+        w_in = u_in * u_in * u_in * (10.0 + u_in * (-15.0 + 6.0 * u_in))
+        u_out = max(0.0, min(1.0, (1.0 - t) / 0.22))
+        w_out = u_out * u_out * u_out * (10.0 + u_out * (-15.0 + 6.0 * u_out))
+        blend = w_act * sh_arch_w[k] * w_in * w_out
+        blend_c = min(0.92, blend)
         if side == 0:
             shx, shy, shz = sh_l[0], sh_l[1], sh_l[2]
             bx = omt * omt * l_p0x + 2.0 * omt * t * l_p1x + t * t * l_p2x
@@ -1792,7 +1834,7 @@ def evaluate_pose_dq_3d_ex(
         p_keys = ("index_pip_L", "middle_pip_L", "ring_pip_L", "pinky_pip_L") if is_l else ("index_pip_R", "middle_pip_R", "ring_pip_R", "pinky_pip_R")
         t_keys = ("index_tip_L", "middle_tip_L", "ring_tip_L", "pinky_tip_L") if is_l else ("index_tip_R", "middle_tip_R", "ring_tip_R", "pinky_tip_R")
         conv_alphas = (1.2, 0.0, 0.0, -1.4)
-        f_r_fracs = (0.224, 0.232, 0.220, 0.192)
+        f_r_fracs = (0.224, 0.232, 0.220, 0.198)
         palm_len_est = max(1e-4, float(np.dot(rest.bone_heads[BONE_INDEX[d_keys[1]]] - rest.bone_heads[h_b], rest.bone_dirs[h_b])) / 0.90)
         W_p_est = palm_len_est / 1.03
         palm_w_est = 0.540 * W_p_est
@@ -1973,19 +2015,19 @@ def evaluate_pose_dq_3d_ex(
                 )
 
             if ik_m == "fist_wrap":
-                # Seat thumb pad flush across the front of curled index & middle phalanges (closed tight, zero C-hook gap!)
-                p_mid_c = 0.28 * f_heads[m_pip_b] + 0.72 * f_heads[m_dip_b]
+                # Seat thumb pad flush across curled index/middle phalanges with balanced 3-joint CMC/MCP/IP arc!
+                p_mid_c = 0.22 * f_heads[m_pip_b] + 0.78 * f_heads[m_dip_b]
                 t_mid = f_heads[m_dip_b] - f_heads[m_pip_b]
                 t_mid /= max(1e-6, float(np.linalg.norm(t_mid)))
                 n_mid = fwd_r - t_mid * float(np.dot(fwd_r, t_mid))
                 n_mid /= max(1e-6, float(np.linalg.norm(n_mid)))
                 p_tgt = (
                     p_mid_c
-                    + n_mid * ((r_m_m + th_dist_r) * 1.01)
-                    - ax_r * (r_finger_ren * 0.45)
-                    - up_r * (r_finger_ren * 0.35)
+                    + n_mid * ((r_m_m + th_dist_r) * 1.04)
+                    - ax_r * (r_finger_ren * 1.45)
+                    - up_r * (r_finger_ren * 0.45)
                 )
-                pad_h = (-0.30 * ax_r - 0.35 * up_r - 0.89 * fwd_r).astype(np.float32)
+                pad_h = (-0.42 * ax_r - 0.30 * up_r - 0.86 * fwd_r).astype(np.float32)
                 col_s = [
                     _cs(f_heads[i_mcp_b], f_heads[i_pip_b], r_i_p),
                     _cs(f_heads[i_pip_b], f_heads[i_dip_b], r_i_m),

@@ -1,0 +1,49 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2235,7 +2235,7 @@
+             flat_collar = shirt_style in (ShirtStyle.HOODIE, ShirtStyle.SUIT)
+             top_c_y = th * 0.494 if flat_collar else th * 0.502
+             tank_x7 = sh_x_2d * (0.64 if is_slim_tank else 0.62) * cc_t
+-            tank_x7_side = sh_x_2d * (0.72 if is_slim_tank else 0.70) * cc_t
++            tank_x7_side = sh_x_2d * (0.67 if is_slim_tank else 0.65) * cc_t
+             coords = [
+                 (
+                     (math.copysign(tank_x7_side, px) if ci in (5, 11) else math.copysign(tank_x7, px))
+@@ -2243,7 +2243,7 @@
+                     else px,
+                     top_c_y if ci in (2, 8)
+                     else (th * 0.488 if ci in (1, 3, 7, 9)
+-                          else ((th * 0.452 if ci in (5, 11) else th * 0.478) if (is_tank and ci in (4, 5, 6, 10, 11, 0))
++                          else ((th * 0.476 if ci in (5, 11) else th * 0.478) if (is_tank and ci in (4, 5, 6, 10, 11, 0))
+                                 else (max(py, sh_cap_y) if ci in (5, 11)
+                                       else (max(py, sh_fb_y) if ci in (4, 6, 10, 0) else py)))),
+                     (z_top_diag if pz >= 0.0 else -z_top_diag) if ci in (4, 6, 10, 0) and abs(pz) < z_top_diag else pz,
+@@ -2623,10 +2623,12 @@
+                         uarm_b: 0.22 - 0.12 * under_t,
+                     },
+                 ])
+-                t_xyz = p_xyz + trim_dir * (ar * 0.085)
+-                s_xyz = p_xyz + trim_dir * (ar * 0.200)
+-                trim_outer_ring.append(builder.add_vert(t_xyz, w_trim, tether=0.72, ao=1.0))
+-                skin_tuck_ring.append(builder.add_vert(s_xyz, w_skin, tether=0.78, ao=1.0))
++                trim_ext = ar * (0.080 - 0.020 * under_t)
++                skin_ext = ar * (0.190 - 0.025 * under_t)
++                t_xyz = p_xyz + trim_dir * trim_ext
++                s_xyz = p_xyz + trim_dir * skin_ext
++                trim_outer_ring.append(builder.add_vert(t_xyz, w_trim, tether=0.84, ao=1.0))
++                skin_tuck_ring.append(builder.add_vert(s_xyz, w_skin, tether=0.88, ao=1.0))
+ 
+             for i in range(8):
+                 j = (i + 1) % 8
+@@ -3196,6 +3198,11 @@
+             proj_all = sh_p + np.outer(ts, ax_b)
+             rads_all = np.linalg.norm(mesh.sim_verts[cand] - proj_all, axis=1)
+             keep = (ts >= 0.06) & (ts <= 0.84) & (rads_all <= float(rest.arm_r) * 1.28)
++            if is_tank:
++                _, up_v_vol, _ = _arm_ring_frame(rest.bone_dirs[u_b], is_left=(s_id == 0))
++                up_dot_vol = (mesh.sim_verts[cand] - proj_all) @ up_v_vol
++                # Never radially inflate bare armpit skin outward against the tank armhole trim!
++                keep = keep & ~((ts < 0.24) & (up_dot_vol < 0.0))
+             sel = cand[keep].astype(np.int32)
+             if sel.size > 0:
+                 rads = rads_all[keep].astype(np.float32)

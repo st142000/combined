@@ -1,0 +1,202 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -977,7 +977,10 @@
+                 v_ao = min(v_ao, float(ao_rad_web))
+             w_vert = dict(w_d)
+             if thenar_cmc_blend > 0.0 and is_thenar:
+-                w_th_eff = thenar_cmc_blend * palmar_bias * (0.55 if kz < -0.2 else (0.82 if abs(kz) <= 0.2 else 1.0))
++                # Couple dorsal-radial portal smoothly to thumb_cmc so opposing the thumb rolls gradually without a root bump
++                dorsal_fac = 0.80 if r_idx in (5, 6, 7) else (0.64 if kz < -0.2 else 0.85)
++                bias_eff = max(dorsal_fac, palmar_bias) if r_idx in (5, 6, 7) else (palmar_bias * dorsal_fac)
++                w_th_eff = min(0.62, thenar_cmc_blend * bias_eff)
+                 w_scale = 1.0 - w_th_eff
+                 w_vert = {k: v * w_scale for k, v in w_vert.items()}
+                 w_vert[t_cmc_b] = w_vert.get(t_cmc_b, 0.0) + w_th_eff
+@@ -997,13 +1000,13 @@
+     base_sz = max(1.06, min(1.28, heel_rz_est / max(1e-5, palm_t)))
+     base_ring = _make_palm_ring(
+         palm_base_p, base_su, base_sz, w_hand,
+-        thenar_flare=0.09, thenar_cmc_blend=0.28, ulnar_cup_blend=0.12,
++        thenar_flare=0.055, thenar_cmc_blend=0.40, ulnar_cup_blend=0.12,
+         ao_palmar=0.95, dorsal_arch=0.06, hollow_cup=0.05,
+-        rad_boost=1.05, pull_thumb_proximal=False,
++        rad_boost=1.00, pull_thumb_proximal=False,
+     )
+     mid_ring = _make_palm_ring(
+         palm_mid_p, 1.00, 1.00, w_hand,
+-        thenar_flare=0.07, thenar_cmc_blend=0.38, ulnar_cup_blend=0.46,
++        thenar_flare=0.045, thenar_cmc_blend=0.48, ulnar_cup_blend=0.46,
+         ao_palmar=0.96, dorsal_arch=0.10, hollow_cup=0.16,
+         rad_dorsal_su=0.97, ao_rad_web=0.96,
+     )
+@@ -1106,41 +1109,48 @@
+             jj = (ii + 1) % n
+             _add_thumb_q(ra[ii], ra[jj], rb[jj], rb[ii])
+ 
+-    # Monotonic blend from thumb portal loop into canonical 6-gon thumb shaft (CMC stays buried in web; exposed shaft is MCP-driven)
++    # Strictly monotonic, non-bulging blend from thumb portal into canonical 6-gon thumb shaft
++    # with smooth hierarchical bone weights (hand -> thumb_cmc -> thumb_mcp -> thumb_ip; zero base lump or flat cliff!)
+     th_loop_ws = [dict(builder.weights[v]) for v in th_loop]
+-    th_ref_pts = [_th_pt(c_s, c_f, 0.22, 0.22, 1.26, 1.16, 0.90, 0.016) for (c_s, c_f) in th_hex_dirs]
++    th_ref_pts = [_th_pt(c_s, c_f, 0.24, 0.24, 1.12, 1.05, 0.90, 0.015) for (c_s, c_f) in th_hex_dirs]
+     prev_th = th_loop
+-    for s_m, belly_m, w_tgt, ao_base_m, ao_web_m in (
+-        (0.42, 0.07, {t_cmc_b: 0.60, t_b: 0.40}, 0.98, 0.95),
+-        (0.78, 0.03, {t_cmc_b: 0.16, t_b: 0.84}, 0.99, 0.97),
++    prev_th_pts = list(p_th0)
++    for s_m, w_hand_keep, w_tgt, ao_base_m, ao_web_m in (
++        (0.38, 0.36, {t_cmc_b: 0.88, t_b: 0.12}, 0.98, 0.95),
++        (0.72, 0.06, {t_cmc_b: 0.52, t_b: 0.48}, 0.99, 0.97),
+     ):
+-        c_m = th_portal_c + (th_base_c + th_dir * (0.24 * th_len) - th_portal_c) * s_m
+         r_m_t: List[int] = []
+-        for idx_h, (pv, rp_t, pw) in enumerate(zip(p_th0, th_ref_pts, th_loop_ws)):
++        next_th_pts: List[np.ndarray] = []
++        for idx_h, (pv, prev_p, rp_t, pw) in enumerate(zip(p_th0, prev_th_pts, th_ref_pts, th_loop_ws)):
+             pt = pv + (rp_t - pv) * s_m
+-            rv = pt - c_m
+-            rp_perp = rv - th_dir * float(np.dot(rv, th_dir))
+-            pt = pt + rp_perp * belly_m
++            # Enforce monotonic forward advancement along th_dir so root quads never fold backward
++            d_prev = float(np.dot(prev_p - th_base_c, th_dir))
++            d_cur = float(np.dot(pt - th_base_c, th_dir))
++            min_step = 0.045 * th_len
++            if d_cur < d_prev + min_step:
++                pt = pt + th_dir * ((d_prev + min_step) - d_cur)
+             ao_v = ao_web_m if idx_h == 5 else ao_base_m
+             w_m: Dict[int, float] = {}
+             for kb, vb in pw.items():
+-                w_m[kb] = w_m.get(kb, 0.0) + vb * (1.0 - s_m)
++                w_m[kb] = w_m.get(kb, 0.0) + vb * w_hand_keep
+             for kb, vb in w_tgt.items():
+-                w_m[kb] = w_m.get(kb, 0.0) + vb * s_m
++                w_m[kb] = w_m.get(kb, 0.0) + vb * (1.0 - w_hand_keep)
+             r_m_t.append(builder.add_vert(pt, w_m, tether=1.0, ao=ao_v))
++            next_th_pts.append(pt)
+         _bridge_uv_thumb(prev_th, r_m_t)
+         prev_th = r_m_t
++        prev_th_pts = next_th_pts
+ 
+     for frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad, w_th, ao_t in (
+-        (0.22, 0.22, 1.24, 1.15, 0.90, 0.018, {t_cmc_b: 0.08, t_b: 0.92}, 0.98),
+-        (0.34, 0.34, 1.14, 1.06, 0.90, 0.018, {t_b: 1.00}, 0.99),
+-        (0.44, 0.45, 1.06, 0.98, 0.90, 0.014, {t_b: 0.84, t_tip_b: 0.16}, 0.99),
+-        (0.50, 0.52, 1.04, 0.95, 0.87, 0.014, {t_b: 0.50, t_tip_b: 0.50}, 0.99),
+-        (0.56, 0.56, 0.99, 0.91, 0.87, 0.018, {t_b: 0.22, t_tip_b: 0.78}, 0.99),
+-        (0.64, 0.63, 0.95, 0.86, 0.84, 0.026, {t_b: 0.05, t_tip_b: 0.95}, 1.00),
+-        (0.77, 0.77, 0.91, 0.80, 0.75, 0.040, {t_tip_b: 1.0}, 1.00),
+-        (0.87, 0.87, 0.84, 0.72, 0.73, 0.036, {t_tip_b: 1.0}, 1.00),
+-        (0.96, 0.96, 0.67, 0.56, 0.80, 0.018, {t_tip_b: 1.0}, 1.00),
++        (0.24, 0.24, 1.12, 1.05, 0.90, 0.015, {t_cmc_b: 0.22, t_b: 0.78}, 0.98),
++        (0.34, 0.34, 1.07, 1.00, 0.89, 0.015, {t_cmc_b: 0.05, t_b: 0.95}, 0.99),
++        (0.44, 0.44, 1.03, 0.96, 0.88, 0.014, {t_b: 0.82, t_tip_b: 0.18}, 0.99),
++        (0.51, 0.52, 1.00, 0.92, 0.86, 0.014, {t_b: 0.50, t_tip_b: 0.50}, 0.99),
++        (0.58, 0.58, 0.96, 0.88, 0.85, 0.018, {t_b: 0.20, t_tip_b: 0.80}, 0.99),
++        (0.66, 0.66, 0.92, 0.84, 0.82, 0.025, {t_b: 0.04, t_tip_b: 0.96}, 1.00),
++        (0.77, 0.77, 0.88, 0.78, 0.77, 0.036, {t_tip_b: 1.0}, 1.00),
++        (0.87, 0.87, 0.81, 0.70, 0.75, 0.032, {t_tip_b: 1.0}, 1.00),
++        (0.96, 0.96, 0.65, 0.55, 0.80, 0.016, {t_tip_b: 1.0}, 1.00),
+         (1.015, 1.015, 0.38, 0.31, 0.88, 0.005, {t_tip_b: 1.0}, 1.00),
+     ):
+         ring_t: List[int] = []
+@@ -3101,18 +3111,18 @@
+                 t_w = (d_ax_w[in_w] - float(rest.arm_r) * 0.02) / max(1e-4, wri_skin_band - float(rest.arm_r) * 0.02)
+                 w_wri = 0.38 * np.sin(np.pi * t_w)
+                 smooth_weights[in_w] = np.maximum(smooth_weights[in_w], w_wri.astype(np.float32))
+-    # Gentle Taubin fairing on thumb CMC/thenar saddle so bent poses avoid sharp root creases
+-    saddle_band = float(rest.arm_r) * 0.30
++    # Smooth Taubin fairing across thumb CMC/MCP saddle so opposing thumb rolls gradually without a root crease
++    saddle_band = float(rest.arm_r) * 0.44
+     for sfx_th in ("L", "R"):
+         h_th = BONE_INDEX[f"hand_{sfx_th}"]
+         tc_th = BONE_INDEX[f"thumb_cmc_{sfx_th}"]
+         tm_th = BONE_INDEX[f"thumb_{sfx_th}"]
+-        saddle_c = 0.45 * rest.bone_heads[tc_th] + 0.55 * rest.bone_heads[tm_th]
++        saddle_c = 0.35 * rest.bone_heads[tc_th] + 0.65 * rest.bone_heads[tm_th]
+         on_th = np.isin(mesh.bone_ids[:, 0], (h_th, tc_th, tm_th))
+         d_sad = np.linalg.norm(mesh.sim_verts - saddle_c, axis=1)
+         in_sad = on_th & (d_sad < saddle_band)
+         if np.any(in_sad):
+-            w_sad = 0.22 * 0.5 * (1.0 + np.cos(np.pi * d_sad[in_sad] / saddle_band))
++            w_sad = 0.38 * 0.5 * (1.0 + np.cos(np.pi * d_sad[in_sad] / saddle_band))
+             smooth_weights[in_sad] = np.maximum(smooth_weights[in_sad], w_sad.astype(np.float32))
+ 
+     # Dedicated post-sculpt shaft & shoulder-cap fairing weights (0 on collar/cuff/hand)
+@@ -3372,7 +3382,7 @@
+                     z_norm = float(d_z[ci]) / max(1e-5, float(d_perp[ci]))
+                     # Light joint-band fairing irons out faceted DQS bends while keeping tips/nails crisp
+                     if mesh.bone_ids[vi, 0] != b_dip:
+-                        hand_fair_weights[vi] = max(hand_fair_weights[vi], float(0.24 * bell))
++                        hand_fair_weights[vi] = max(hand_fair_weights[vi], float(0.30 * bell))
+                     if is_knuckle_joint and z_norm < -0.15:
+                         w_d = min(1.0, (-z_norm - 0.15) / 0.70)
+                         psd_kn_idx_l.append(vi)
+@@ -3476,6 +3486,13 @@
+         th_cand_v = np.nonzero(np.isin(mesh.bone_ids[:, 0], (t_cmc_p_b, th_mcp_p_b, th_ip_p_b)))[0]
+         r_th_est = 0.138 * float(hand_ar_ref)
+         if th_cand_v.size > 0:
++            d_th_shaft = ((sv[th_cand_v] - th_mcp_r) @ th_dir_u) / max(1e-5, th_len_r)
++            in_th_sh = (d_th_shaft >= -0.30) & (d_th_shaft <= 0.66)
++            for ci_th_sh in np.nonzero(in_th_sh)[0]:
++                vi_th_sh = int(th_cand_v[ci_th_sh])
++                u_th_sh = (float(d_th_shaft[ci_th_sh]) + 0.30) / 0.96
++                w_th_sh = 0.34 * math.sin(math.pi * max(0.0, min(1.0, u_th_sh)))
++                hand_fair_weights[vi_th_sh] = max(hand_fair_weights[vi_th_sh], float(w_th_sh))
+             for par_tb, j_tb, band_tl, is_kn_tb in (
+                 (t_cmc_p_b, th_mcp_p_b, th_len_r * 0.16, True),
+                 (th_mcp_p_b, th_ip_p_b, th_len_r * 0.14, False),
+@@ -3489,6 +3506,8 @@
+                 for ci in np.nonzero(near_t)[0]:
+                     vi = int(th_cand_v[ci])
+                     bell_t = 0.5 * (1.0 + math.cos(math.pi * float(d_ax_t[ci]) / max(1e-5, band_tl)))
++                    # Smooth post-PSD fairing along thumb CMC/MCP/IP bends (keeps nail/tip dome crisp)
++                    hand_fair_weights[vi] = max(hand_fair_weights[vi], float((0.40 if is_kn_tb else 0.28) * bell_t))
+                     z_norm_t = float(d_z_t[ci]) / max(1e-5, float(d_perp_t[ci]))
+                     if is_kn_tb and z_norm_t < -0.20:
+                         w_dt = min(1.0, (-z_norm_t - 0.20) / 0.65)
+@@ -3496,7 +3515,7 @@
+                         psd_kn_par_l.append(par_tb)
+                         psd_kn_bone_l.append(j_tb)
+                         psd_kn_dir_l.append((float(-th_fwd_p[0]), float(-th_fwd_p[1]), float(-th_fwd_p[2])))
+-                        psd_kn_w_l.append(0.055 * r_th_est * bell_t * w_dt)
++                        psd_kn_w_l.append(0.024 * r_th_est * bell_t * w_dt)
+                     elif z_norm_t > 0.25:
+                         w_pt = min(1.0, (z_norm_t - 0.25) / 0.55)
+                         psd_cr_idx_l.append(vi)
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -279,7 +279,7 @@
+         (68.0, 70.0, 68.0, 64.0),
+         (0.0, 0.0, 0.0, 0.0),
+         6.0,
+-        (28.0, 30.0, None, 28.0, 34.0, "fist_wrap"),
++        (36.0, 40.0, None, 24.0, 30.0, "fist_wrap"),
+     ),
+     HandPose.GRIP: (
+         (58.0, 60.0, 62.0, 66.0),
+@@ -2015,19 +2015,19 @@
+                 )
+ 
+             if ik_m == "fist_wrap":
+-                # Seat thumb pad flush across the front of curled index & middle phalanges (closed tight, zero C-hook gap!)
+-                p_mid_c = 0.28 * f_heads[m_pip_b] + 0.72 * f_heads[m_dip_b]
++                # Seat thumb pad flush across curled index/middle phalanges with balanced 3-joint CMC/MCP/IP arc!
++                p_mid_c = 0.22 * f_heads[m_pip_b] + 0.78 * f_heads[m_dip_b]
+                 t_mid = f_heads[m_dip_b] - f_heads[m_pip_b]
+                 t_mid /= max(1e-6, float(np.linalg.norm(t_mid)))
+                 n_mid = fwd_r - t_mid * float(np.dot(fwd_r, t_mid))
+                 n_mid /= max(1e-6, float(np.linalg.norm(n_mid)))
+                 p_tgt = (
+                     p_mid_c
+-                    + n_mid * ((r_m_m + th_dist_r) * 1.01)
+-                    - ax_r * (r_finger_ren * 0.45)
+-                    - up_r * (r_finger_ren * 0.35)
++                    + n_mid * ((r_m_m + th_dist_r) * 1.04)
++                    - ax_r * (r_finger_ren * 1.45)
++                    - up_r * (r_finger_ren * 0.45)
+                 )
+-                pad_h = (-0.30 * ax_r - 0.35 * up_r - 0.89 * fwd_r).astype(np.float32)
++                pad_h = (-0.42 * ax_r - 0.30 * up_r - 0.86 * fwd_r).astype(np.float32)
+                 col_s = [
+                     _cs(f_heads[i_mcp_b], f_heads[i_pip_b], r_i_p),
+                     _cs(f_heads[i_pip_b], f_heads[i_dip_b], r_i_m),
