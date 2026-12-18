@@ -1065,8 +1065,8 @@ def _draw_hybrid_atlas(
         _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.048, u_px_span * 0.125, (warm_r, warm_g, warm_b, 11))
         _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.036, u_px_span * 0.10, (lit_r, lit_g, lit_b, 12))
         for is_p_th, ca_th, va_th, w_th, surf_k, hw_k in (
-            (True, 56, 22, 0.0042, (r_th_ip - 0.20 * r_th_base), 0.68),
-            (False, 28, 10, 0.0034, (-r_th_ip * 0.88 - 0.20 * r_th_base), 0.54),
+            (True, 54, 22, 0.0042, (r_th_ip - 0.20 * r_th_base), 0.68),
+            (False, 10, 4, 0.0026, (-r_th_ip * 0.88 - 0.20 * r_th_base), 0.48),
         ):
             p_ctr_3d = p_ip_3d + th_fwd_h * surf_k
             _skin_crease_px(
@@ -1118,48 +1118,40 @@ def _draw_hybrid_atlas(
                 ((fu_d, uf_d - half_u_f * 0.72), (fu_d + 0.003, uf_d), (fu_d, uf_d + half_u_f * 0.72)),
                 width_mul=0.0036, core_alpha=44, valley_alpha=16,
             )
-            # Subtle warm living subsurface blush over dorsal PIP knuckle dome before delicate knuckle folds
-            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.028, u_px_span * (half_u_f * 0.86), (warm_r, warm_g, warm_b, 8))
-            # Whisper-subtle curved dorsal PIP & DIP knuckle skin folds (dissolved into skin)
+            # Taut dorsal PIP & DIP knuckle domes (warm subsurface glow + soft crown highlight so curled knuckles never look scratched)
+            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 8))
+            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.64), (lit_r, lit_g, lit_b, 11))
+            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.54), (lit_r, lit_g, lit_b, 9))
+            # Ultra-delicate dorsal joint skin texture (stays natural on open hands, never leaves dark bands across curled fists/thinking)
             _skin_crease_px(
                 (
-                    (_hx(fu_p), _hy(dorsal_cy, uf_p - half_u_f * 0.70)),
-                    (_hx(fu_p + 0.004), _hy(dorsal_cy, uf_p)),
-                    (_hx(fu_p), _hy(dorsal_cy, uf_p + half_u_f * 0.70)),
+                    (_hx(fu_p), _hy(dorsal_cy, uf_p - half_u_f * 0.56)),
+                    (_hx(fu_p + 0.003), _hy(dorsal_cy, uf_p)),
+                    (_hx(fu_p), _hy(dorsal_cy, uf_p + half_u_f * 0.56)),
                 ),
-                width_mul=0.0034, core_alpha=28, valley_alpha=10,
+                width_mul=0.0024, core_alpha=7, valley_alpha=3,
             )
             _skin_crease_px(
                 (
-                    (_hx(fu_p - 0.010), _hy(dorsal_cy, uf_p - half_u_f * 0.52)),
-                    (_hx(fu_p - 0.007), _hy(dorsal_cy, uf_p)),
-                    (_hx(fu_p - 0.010), _hy(dorsal_cy, uf_p + half_u_f * 0.52)),
+                    (_hx(fu_d), _hy(dorsal_cy, uf_d - half_u_f * 0.48)),
+                    (_hx(fu_d + 0.002), _hy(dorsal_cy, uf_d)),
+                    (_hx(fu_d), _hy(dorsal_cy, uf_d + half_u_f * 0.48)),
                 ),
-                width_mul=0.0028, core_alpha=14, valley_alpha=5,
-            )
-            _skin_crease_px(
-                (
-                    (_hx(fu_d), _hy(dorsal_cy, uf_d - half_u_f * 0.58)),
-                    (_hx(fu_d + 0.003), _hy(dorsal_cy, uf_d)),
-                    (_hx(fu_d), _hy(dorsal_cy, uf_d + half_u_f * 0.58)),
-                ),
-                width_mul=0.0030, core_alpha=20, valley_alpha=8,
+                width_mul=0.0020, core_alpha=5, valley_alpha=2,
             )
 
-        # ── B. Soft Web Clefts Only (Real 3D Contact AO Separates Fingers Dynamically) ──
-        sep_r = min(255, int(skin_col[0] * 0.88 + 6))
-        sep_g = max(0, int(skin_col[1] * 0.68))
-        sep_b = max(0, int(skin_col[2] * 0.58))
+        # ── B. Complexion-Matched Soft Web Clefts (Real 3D Contact AO Separates Fingers Dynamically) ──
         mcp_pairs = (
             ((idx_mcp_fu, idx_mcp_uf), (mid_mcp_fu, mid_mcp_uf)),
             ((mid_mcp_fu, mid_mcp_uf), (rng_mcp_fu, rng_mcp_uf)),
             ((rng_mcp_fu, rng_mcp_uf), (pnk_mcp_fu, pnk_mcp_uf)),
         )
         for cy_side, is_palmar_side in ((palmar_cy, True), (dorsal_cy, False)):
+            wb_a = max(0, min(255, int(round((12 if is_palmar_side else 8) * crease_a_mul))))
             for (fa, ua), (fb, ub) in mcp_pairs:
                 fu_wb = 0.5 * (fa + fb) - 0.025
                 uf_wb = 0.5 * (ua + ub)
-                _soft_oval(_hx(fu_wb), _hy(cy_side, uf_wb), h_span_abs * 0.026, u_px_span * 0.038, (sep_r, sep_g, sep_b, 10 if is_palmar_side else 6))
+                _soft_oval(_hx(fu_wb), _hy(cy_side, uf_wb), h_span_abs * 0.026, u_px_span * 0.042, (sh_cr_r, sh_cr_g, sh_cr_b, wb_a))
 
         # ── C. Subtle Dorsal Extensor Tendons, Inter-Metacarpal Shadows & Knuckle Highlights ──
         for (fa_d, ua_d), (fb_d, ub_d) in mcp_pairs:
@@ -2078,24 +2070,24 @@ def _draw_hand_head_contact_shadow(
                 AntiAlias=True,
             ),
         )
-        # Thumb & index/middle finger shadow capsules (primary jawline contact points in Thinking pose)
-        for d_idx in (0, 1, 2):
+        # Thumb & extended index cast primary jawline contact shadow; curled middle finger casts softer secondary fill
+        for d_idx, d_w in ((0, 0.85), (1, 0.85), (2, 0.42)):
             s0 = d_idx * 3
             a_s = _to_scr(cap_a[sd, s0])
             m_s = _to_scr(cap_b[sd, s0 + 1])
             b_s = _to_scr(cap_b[sd, s0 + 2])
-            f_sw = max(1.8, float(cap_r[sd, s0 + 1]) * 1.95 * px_per_unit)
+            f_sw = max(1.8, float(cap_r[sd, s0 + 1]) * 1.90 * px_per_unit)
             p_dig = skia.Path()
             p_dig.moveTo(a_s[0], a_s[1])
             p_dig.quadTo(m_s[0], m_s[1], b_s[0], b_s[1])
             canvas.drawPath(
                 p_dig,
                 skia.Paint(
-                    Color=skia.ColorSetARGB(int(round(sh_alpha * 0.88)), sh_r, sh_g, sh_b),
+                    Color=skia.ColorSetARGB(int(round(sh_alpha * d_w)), sh_r, sh_g, sh_b),
                     Style=skia.Paint.kStroke_Style,
                     StrokeWidth=float(f_sw),
                     StrokeCap=skia.Paint.kRound_Cap,
-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(blur_sig * 0.82)),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, float(blur_sig * 0.84)),
                     AntiAlias=True,
                 ),
             )
@@ -2184,6 +2176,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     rp = m_data.rest_pose
     sc_q = posed_quats[BONE_INDEX["spine_chest"]]
     chest_right = _quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+    chest_up = _quat_rotate_vec(sc_q, np.array([0.0, 1.0, 0.0], dtype=np.float32))
     chest_fwd = _quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
     s_verts = xpbd_solve_numba(
         dqs_verts,
@@ -2261,6 +2254,9 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         posed_arm_pts[2],
         posed_arm_pts[3],
         float(rp.arm_r),
+        chest_right,
+        chest_up,
+        chest_fwd,
     )
     n_uarm_vol = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
     s_verts = enforce_arm_volume_numba(

@@ -1,0 +1,44 @@
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -116,7 +116,7 @@
+         open_pronate = open_pronate * (1.0 - present_w) + 44.0 * present_w
+         return pronate_deg * (1.0 - t_op_w) + open_pronate * t_op_w
+     if hp == HandPose.THINKING:
+-        return -18.0
++        return -60.0
+     if hp in (HandPose.POINT, HandPose.PEACE, HandPose.PINCH):
+         return -28.0
+     if hp == HandPose.THUMBS_UP:
+@@ -306,10 +306,10 @@
+         (24.0, 34.0, None, 24.0, 26.0, "pinch_index"),
+     ),
+     HandPose.THINKING: (
+-        (10.0, 82.0, 84.0, 86.0),
+-        (14.0, 100.0, 100.0, 96.0),
+-        (8.0, 68.0, 68.0, 64.0),
+-        (2.8, 0.0, 0.0, 0.0),
++        (8.0, 86.0, 86.0, 86.0),
++        (12.0, 102.0, 100.0, 96.0),
++        (6.0, 68.0, 68.0, 64.0),
++        (1.5, 0.0, 0.0, 0.0),
+         8.5,
+         (-14.0, 14.0, None, 8.0, 6.0, "free"),
+     ),
+@@ -1650,7 +1650,7 @@
+         if user_pron_override is not None:
+             eff_pronate_deg = float(user_pron_override)
+         else:
+-            eff_pronate_deg = pronate_deg + 4.0 * cradle_w
++            eff_pronate_deg = pronate_deg
+         eff_pronate_deg = max(-160.0, min(60.0, eff_pronate_deg))
+ 
+         q_pronate = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(eff_pronate_deg))
+@@ -1667,7 +1667,7 @@
+             if w_ik_world > 1e-4 and abs(delta_w) > 1e-4:
+                 q_cand = _quat_mul(_quat_from_axis_angle(fwd_axis, -math.radians(delta_w * w_ik_world)), q_cand)
+         if cradle_w > 1e-4:
+-            q_cand = _quat_mul(_quat_from_axis_angle(torso_fwd, math.radians(sx_sign * 32.0 * cradle_w)), q_cand)
++            q_cand = _quat_mul(_quat_from_axis_angle(torso_fwd, math.radians(sx_sign * 26.0 * cradle_w)), q_cand)
+ 
+         ext_tilt, uln_tilt = _extract_wrist_swing_deg(q_tw, q_cand, rest.bone_dirs[h_b], sx_sign)
+ 

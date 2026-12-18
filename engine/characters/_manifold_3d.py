@@ -2531,7 +2531,7 @@ def build_connected_torso_arms(
             if has_short_sleeve:
                 top_stations = [
                     (sh_pos + ax * (ul * 0.11), ar * (1.01 + 0.03 * m_arm), ar * 0.99, ar * 0.98, {uarm_b: 0.78, clav_b: 0.22}, 0.88, 0.00, 0.00, 0.00, False),
-                    (sh_pos + ax * (ul * 0.34), ar * (1.07 + 0.02 * m_arm), ar * 1.06, ar * 1.02, {uarm_b: 0.96, clav_b: 0.04}, 0.94, 0.00, 0.00, ar * 0.02, False),
+                    (sh_pos + ax * (ul * 0.35), ar * (1.07 + 0.02 * m_arm), ar * 1.06, ar * 1.02, {uarm_b: 0.96, clav_b: 0.04}, 0.94, 0.00, 0.00, ar * 0.02, False),
                     (sh_pos + ax * (ul * 0.38), ar * (0.91 + 0.02 * m_arm), ar * (0.86 + 0.02 * m_arm), ar * (0.86 + 0.02 * m_arm), {uarm_b: 0.97, clav_b: 0.03}, 0.96, 0.00, 0.00, ar * 0.02 * m_arm, False),
                 ]
             else:
@@ -2665,6 +2665,7 @@ def build_connected_torso_arms(
                         _arm_uv_band(skin_tuck_ring[j], u_skin_in),
                         _arm_uv_band(skin_tuck_ring[i], u_skin_in),
                     ],
+                    is_skin=True,
                 )
 
             delt_pt = 0.25 * (c_hole + out_dir * (ar * 0.12)) + 0.75 * (sh_pos + ax * (ul * 0.06))

@@ -116,7 +116,7 @@ def _pose_pronate_deg(
         open_pronate = open_pronate * (1.0 - present_w) + 44.0 * present_w
         return pronate_deg * (1.0 - t_op_w) + open_pronate * t_op_w
     if hp == HandPose.THINKING:
-        return -18.0
+        return -60.0
     if hp in (HandPose.POINT, HandPose.PEACE, HandPose.PINCH):
         return -28.0
     if hp == HandPose.THUMBS_UP:
@@ -306,10 +306,10 @@ _CANONICAL_HAND_POSES: Dict[HandPose, Tuple[Any, ...]] = {
         (24.0, 34.0, None, 24.0, 26.0, "pinch_index"),
     ),
     HandPose.THINKING: (
-        (10.0, 82.0, 84.0, 86.0),
-        (14.0, 100.0, 100.0, 96.0),
-        (8.0, 68.0, 68.0, 64.0),
-        (2.8, 0.0, 0.0, 0.0),
+        (8.0, 86.0, 86.0, 86.0),
+        (12.0, 102.0, 100.0, 96.0),
+        (6.0, 68.0, 68.0, 64.0),
+        (1.5, 0.0, 0.0, 0.0),
         8.5,
         (-14.0, 14.0, None, 8.0, 6.0, "free"),
     ),
@@ -806,29 +806,48 @@ def sculpt_arm_anatomy_numba(
         rx = out[vi, 0] - ex
         ry = out[vi, 1] - ey
         rz = out[vi, 2] - ez
-        r_len = math.sqrt(rx * rx + ry * ry + rz * rz)
-        if r_len < 1e-5:
+
+        # Project both radial offset and bend-bisector strictly perpendicular to local bone axis so
+        # axial distance along upper arm / forearm never contaminates s_out at deep bends (>90 deg)!
+        if elb_s_rel[k] < 0.0:
+            lax, lay, laz = u_axes[sd, 0], u_axes[sd, 1], u_axes[sd, 2]
+        else:
+            lax, lay, laz = l_axes[sd, 0], l_axes[sd, 1], l_axes[sd, 2]
+        r_dot_a = rx * lax + ry * lay + rz * laz
+        rpx = rx - lax * r_dot_a
+        rpy = ry - lay * r_dot_a
+        rpz = rz - laz * r_dot_a
+        rp_len = math.sqrt(rpx * rpx + rpy * rpy + rpz * rpz)
+        if rp_len < 1e-5:
             continue
 
         ox, oy, oz = out_dir[sd, 0], out_dir[sd, 1], out_dir[sd, 2]
-        s_out = (rx * ox + ry * oy + rz * oz) / r_len
+        o_dot_a = ox * lax + oy * lay + oz * laz
+        opx = ox - lax * o_dot_a
+        opy = oy - lay * o_dot_a
+        opz = oz - laz * o_dot_a
+        op_len = math.sqrt(opx * opx + opy * opy + opz * opz)
+        if op_len < 1e-5:
+            continue
+
+        s_out = (rpx * opx + rpy * opy + rpz * opz) / (rp_len * op_len)
         c_bell = 0.5 * (1.0 + math.cos(math.pi * max(-1.0, min(1.0, elb_s_rel[k]))))
         r_rest = elb_r[k]
 
-        if s_out > 0.32:
-            u_a = max(0.0, min(1.0, (s_out - 0.32) / 0.68))
-            ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.55)
+        if s_out > 0.30:
+            u_a = max(0.0, min(1.0, (s_out - 0.30) / 0.70))
+            ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.50)
             ax_out = math.pow(c_bell, 2.0)
-            push_out = 0.52 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+            push_out = 0.48 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
             out[vi, 0] += ole_dir[sd, 0] * push_out
             out[vi, 1] += ole_dir[sd, 1] * push_out
             out[vi, 2] += ole_dir[sd, 2] * push_out
-        elif s_out < 0.0:
-            # Smooth ramp across the entire inner half so adjacent ring edges never flip
-            u_i = max(0.0, min(1.0, -s_out))
+        elif s_out < -0.05:
+            # Smooth ramp across inner antecubital half so outer flanks & adjacent rings never flip
+            u_i = max(0.0, min(1.0, (-s_out - 0.05) / 0.95))
             ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
             ax_in = math.pow(c_bell, 2.4)
-            tuck_in = min(0.24 * r_rest, 0.22 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+            tuck_in = min(0.22 * r_rest, 0.19 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
             out[vi, 0] += ox * tuck_in
             out[vi, 1] += oy * tuck_in
             out[vi, 2] += oz * tuck_in
@@ -898,59 +917,74 @@ def enforce_shoulder_arch_numba(
     sh_r: np.ndarray,
     elb_r: np.ndarray,
     arm_r: float,
+    chest_right: np.ndarray,
+    chest_up: np.ndarray,
+    chest_fwd: np.ndarray,
 ) -> np.ndarray:
-    """Eliminates inward shoulder-arm intersection dips using a C1 pose-aligned trapezius-deltoid fillet."""
+    """Eliminates inward shoulder-arm dips in chest-local 3D coordinates (100% yaw, back-view & roll invariant)."""
     out = verts.copy()
 
-    # Left (-X) posed arm axes & activation
-    l_ax = elb_l[0] - sh_l[0]
-    l_ay = elb_l[1] - sh_l[1]
-    l_az = elb_l[2] - sh_l[2]
+    crx, cry, crz = chest_right[0], chest_right[1], chest_right[2]
+    cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
+    cfx, cfy, cfz = chest_fwd[0], chest_fwd[1], chest_fwd[2]
+
+    # Left (-chest_right) arm axis in posed chest-local frame
+    lw_x, lw_y, lw_z = elb_l[0] - sh_l[0], elb_l[1] - sh_l[1], elb_l[2] - sh_l[2]
+    l_ax = lw_x * crx + lw_y * cry + lw_z * crz
+    l_ay = lw_x * cux + lw_y * cuy + lw_z * cuz
+    l_az = lw_x * cfx + lw_y * cfy + lw_z * cfz
     l_len = max(1e-5, math.sqrt(l_ax * l_ax + l_ay * l_ay + l_az * l_az))
     l_xy = max(1e-5, math.sqrt(l_ax * l_ax + l_ay * l_ay))
     l_ux, l_uy = l_ax / l_xy, l_ay / l_xy
-    # Inward/top medial normal for Left (-X) arm facing neck/trapezius
+    # Inward/top medial normal for Left (-X_chest) arm facing neck/trapezius
     ln_x, ln_y = l_uy, -l_ux
     l_lift = l_ay / l_len
-    w_l = max(0.0, min(1.0, (l_lift + 0.25) / 0.45))
+    l_cross_damp = max(0.0, min(1.0, (0.35 - (l_ax / l_len)) / 0.35))
+    w_l = max(0.0, min(1.0, (l_lift + 0.25) / 0.45)) * l_cross_damp
 
-    # Right (+X) posed arm axes & activation
-    r_ax = elb_r[0] - sh_r[0]
-    r_ay = elb_r[1] - sh_r[1]
-    r_az = elb_r[2] - sh_r[2]
+    # Right (+chest_right) arm axis in posed chest-local frame
+    rw_x, rw_y, rw_z = elb_r[0] - sh_r[0], elb_r[1] - sh_r[1], elb_r[2] - sh_r[2]
+    r_ax = rw_x * crx + rw_y * cry + rw_z * crz
+    r_ay = rw_x * cux + rw_y * cuy + rw_z * cuz
+    r_az = rw_x * cfx + rw_y * cfy + rw_z * cfz
     r_len = max(1e-5, math.sqrt(r_ax * r_ax + r_ay * r_ay + r_az * r_az))
     r_xy = max(1e-5, math.sqrt(r_ax * r_ax + r_ay * r_ay))
     r_ux, r_uy = r_ax / r_xy, r_ay / r_xy
-    # Inward/top medial normal for Right (+X) arm facing neck/trapezius
+    # Inward/top medial normal for Right (+X_chest) arm facing neck/trapezius
     rn_x, rn_y = -r_uy, r_ux
     r_lift = r_ay / r_len
-    w_r = max(0.0, min(1.0, (r_lift + 0.25) / 0.45))
+    r_cross_damp = max(0.0, min(1.0, (0.35 + (r_ax / r_len)) / 0.35))
+    w_r = max(0.0, min(1.0, (r_lift + 0.25) / 0.45)) * r_cross_damp
 
     if w_l <= 1e-4 and w_r <= 1e-4:
         return out
 
-    # Precompute 2D Bezier fillet control points (P0=collar, P1=convex roundness, P2=upper-arm medial wall)
+    # Precompute Bezier fillet control points in chest-local frame (origin = sh_l / sh_r)
     # Left
-    l_p0x, l_p0y, l_p0z = col_l[0], col_l[1], col_l[2]
-    l_p2x = sh_l[0] + l_ax * 0.42 + ln_x * (arm_r * 0.96)
-    l_p2y = sh_l[1] + l_ay * 0.42 + ln_y * (arm_r * 0.96)
-    l_p2z = sh_l[2] + l_az * 0.42
+    dc_lx, dc_ly, dc_lz = col_l[0] - sh_l[0], col_l[1] - sh_l[1], col_l[2] - sh_l[2]
+    l_p0x = dc_lx * crx + dc_ly * cry + dc_lz * crz
+    l_p0y = dc_lx * cux + dc_ly * cuy + dc_lz * cuz
+    l_p0z = dc_lx * cfx + dc_ly * cfy + dc_lz * cfz
+    l_p2x = l_ax * 0.42 + ln_x * (arm_r * 0.96)
+    l_p2y = l_ay * 0.42 + ln_y * (arm_r * 0.96)
+    l_p2z = l_az * 0.42
     l_cdx, l_cdy = l_p2x - l_p0x, l_p2y - l_p0y
     l_clen = max(1e-5, math.sqrt(l_cdx * l_cdx + l_cdy * l_cdy))
-    # Outward chord normal pointing away from sh_l (Left side sx=-1 -> (+cdy, -cdx))
     l_ncx, l_ncy = l_cdy / l_clen, -l_cdx / l_clen
     l_arch_off = arm_r * (0.06 - 0.04 * max(0.0, l_lift))
     l_p1x = 0.5 * (l_p0x + l_p2x) + l_ncx * l_arch_off
     l_p1y = 0.5 * (l_p0y + l_p2y) + l_ncy * l_arch_off
 
     # Right
-    r_p0x, r_p0y, r_p0z = col_r[0], col_r[1], col_r[2]
-    r_p2x = sh_r[0] + r_ax * 0.42 + rn_x * (arm_r * 0.96)
-    r_p2y = sh_r[1] + r_ay * 0.42 + rn_y * (arm_r * 0.96)
-    r_p2z = sh_r[2] + r_az * 0.42
+    dc_rx, dc_ry, dc_rz = col_r[0] - sh_r[0], col_r[1] - sh_r[1], col_r[2] - sh_r[2]
+    r_p0x = dc_rx * crx + dc_ry * cry + dc_rz * crz
+    r_p0y = dc_rx * cux + dc_ry * cuy + dc_rz * cuz
+    r_p0z = dc_rx * cfx + dc_ry * cfy + dc_rz * cfz
+    r_p2x = r_ax * 0.42 + rn_x * (arm_r * 0.96)
+    r_p2y = r_ay * 0.42 + rn_y * (arm_r * 0.96)
+    r_p2z = r_az * 0.42
     r_cdx, r_cdy = r_p2x - r_p0x, r_p2y - r_p0y
     r_clen = max(1e-5, math.sqrt(r_cdx * r_cdx + r_cdy * r_cdy))
-    # Outward chord normal pointing away from sh_r (Right side sx=+1 -> (-cdy, +cdx))
     r_ncx, r_ncy = -r_cdy / r_clen, r_cdx / r_clen
     r_arch_off = arm_r * (0.06 - 0.04 * max(0.0, r_lift))
     r_p1x = 0.5 * (r_p0x + r_p2x) + r_ncx * r_arch_off
@@ -970,15 +1004,16 @@ def enforce_shoulder_arch_numba(
         blend = w_act * (math.sin(t * math.pi) ** 1.5) * fade_end
         blend_c = min(0.92, blend)
         if side == 0:
+            shx, shy, shz = sh_l[0], sh_l[1], sh_l[2]
             bx = omt * omt * l_p0x + 2.0 * omt * t * l_p1x + t * t * l_p2x
             by = omt * omt * l_p0y + 2.0 * omt * t * l_p1y + t * t * l_p2y
             bz = omt * l_p0z + t * l_p2z
-            # Outward fillet normal along tangent B'(t) facing away from sh_l
             tx = 2.0 * omt * (l_p1x - l_p0x) + 2.0 * t * (l_p2x - l_p1x)
             ty = 2.0 * omt * (l_p1y - l_p0y) + 2.0 * t * (l_p2y - l_p1y)
             tl = max(1e-5, math.sqrt(tx * tx + ty * ty))
             nx, ny = ty / tl, -tx / tl
         else:
+            shx, shy, shz = sh_r[0], sh_r[1], sh_r[2]
             bx = omt * omt * r_p0x + 2.0 * omt * t * r_p1x + t * t * r_p2x
             by = omt * omt * r_p0y + 2.0 * omt * t * r_p1y + t * t * r_p2y
             bz = omt * r_p0z + t * r_p2z
@@ -987,15 +1022,20 @@ def enforce_shoulder_arch_numba(
             tl = max(1e-5, math.sqrt(tx * tx + ty * ty))
             nx, ny = -ty / tl, tx / tl
 
-        # Only correct vertices that sank inward relative to the smooth fillet curve (preserving cylinder depth in Z)
-        vx, vy = out[vi, 0], out[vi, 1]
+        dvx, dvy, dvz = out[vi, 0] - shx, out[vi, 1] - shy, out[vi, 2] - shz
+        vx = dvx * crx + dvy * cry + dvz * crz
+        vy = dvx * cux + dvy * cuy + dvz * cuz
+        vz = dvx * cfx + dvy * cfy + dvz * cfz
+
         s_dist = (vx - bx) * nx + (vy - by) * ny
         if s_dist < 0.0:
             corr = blend_c * (-s_dist)
-            out[vi, 0] = vx + nx * corr
-            out[vi, 1] = vy + ny * corr
-            if abs(out[vi, 2] - bz) < arm_r * 0.85:
-                out[vi, 2] = out[vi, 2] + 0.30 * blend_c * (bz - out[vi, 2])
+            dx_c = nx * corr
+            dy_c = ny * corr
+            dz_c = 0.30 * blend_c * (bz - vz) if abs(vz - bz) < arm_r * 0.85 else 0.0
+            out[vi, 0] += dx_c * crx + dy_c * cux + dz_c * cfx
+            out[vi, 1] += dx_c * cry + dy_c * cuy + dz_c * cfy
+            out[vi, 2] += dx_c * crz + dy_c * cuz + dz_c * cfz
     return out
 
 
@@ -1610,7 +1650,7 @@ def evaluate_pose_dq_3d_ex(
         if user_pron_override is not None:
             eff_pronate_deg = float(user_pron_override)
         else:
-            eff_pronate_deg = pronate_deg + 4.0 * cradle_w
+            eff_pronate_deg = pronate_deg
         eff_pronate_deg = max(-160.0, min(60.0, eff_pronate_deg))
 
         q_pronate = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(eff_pronate_deg))
@@ -1627,7 +1667,7 @@ def evaluate_pose_dq_3d_ex(
             if w_ik_world > 1e-4 and abs(delta_w) > 1e-4:
                 q_cand = _quat_mul(_quat_from_axis_angle(fwd_axis, -math.radians(delta_w * w_ik_world)), q_cand)
         if cradle_w > 1e-4:
-            q_cand = _quat_mul(_quat_from_axis_angle(torso_fwd, math.radians(sx_sign * 32.0 * cradle_w)), q_cand)
+            q_cand = _quat_mul(_quat_from_axis_angle(torso_fwd, math.radians(sx_sign * 26.0 * cradle_w)), q_cand)
 
         ext_tilt, uln_tilt = _extract_wrist_swing_deg(q_tw, q_cand, rest.bone_dirs[h_b], sx_sign)
 
@@ -2182,22 +2222,30 @@ def compute_hand_contact_ao_numba(
                 dz = (az + abz * t) - pz
                 dist = math.sqrt(dx * dx + dy * dy + dz * dz)
                 rc = cap_r[sd, si]
-                r_far = rc * 1.95
+                if my_d == 0:
+                    r_far = rc * 1.95
+                    r_den = rc * 0.95
+                    w_cap = 0.28
+                else:
+                    r_far = rc * 2.45
+                    r_den = rc * 1.45
+                    w_cap = 0.34
                 if dist < r_far:
-                    t_d = (r_far - dist) / max(1e-5, rc * 0.95)
+                    t_d = (r_far - dist) / max(1e-5, r_den)
                     if t_d > 1.0:
                         t_d = 1.0
-                    facing = 1.0
+                    facing = 0.0
                     if dist > 1e-5:
                         nd = (nx * dx + ny * dy + nz * dz) / dist
-                        facing = nd * 0.74 + 0.26
-                        if facing < 0.0:
-                            facing = 0.0
-                    c_val = 0.32 * t_d * t_d * facing
+                        if nd > 0.0:
+                            facing = math.pow(nd, 1.30)
+                    else:
+                        facing = 1.0
+                    c_val = w_cap * t_d * t_d * facing
                     if c_val > occ_digit:
                         occ_digit = c_val
 
-        # 2. Curled finger-to-palm pocket occlusion (strictly gated to palmar half-space lz > 0.25*pt)
+        # 2. Curled finger-to-palm pocket occlusion (strictly palmar half-space & inward palm-facing normals only)
         occ_palm = 0.0
         if my_d >= 2:
             rx = px - palm_orig[sd, 0]
@@ -2218,9 +2266,8 @@ def compute_hand_contact_ao_numba(
                     tx = 1.0
                 if tz > 0.0 and tx > 0.0:
                     nd_p = -(nx * palm_fwd[sd, 0] + ny * palm_fwd[sd, 1] + nz * palm_fwd[sd, 2])
-                    fp = nd_p * 0.70 + 0.30
-                    if fp > 0.0:
-                        occ_palm = 0.24 * tz * tz * tx * fp
+                    if nd_p > 0.0:
+                        occ_palm = 0.24 * tz * tz * tx * math.pow(nd_p, 1.25)
 
         # 3. Pose-driven palmar flexion crease darkening (0 when open, crisp when curled)
         occ_crease = 0.0
