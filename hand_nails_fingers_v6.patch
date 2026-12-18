@@ -1,0 +1,340 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -656,8 +656,8 @@
+         rest_f_specs = (
+             (i_key, t_pip_keys[0], "index_tip_L" if is_l else "index_tip_R", 0.758, 0.03, 0.95 * W_p, 0.224),
+             (m_key, t_pip_keys[1], "middle_tip_L" if is_l else "middle_tip_R", 0.223, 0.06, 1.04 * W_p, 0.232),
+-            (r_key, t_pip_keys[2], "ring_tip_L" if is_l else "ring_tip_R", -0.308, -0.02, 0.97 * W_p, 0.220),
+-            (p_key, t_pip_keys[3], "pinky_tip_L" if is_l else "pinky_tip_R", -0.794, -0.12, 0.78 * W_p, 0.192),
++            (r_key, t_pip_keys[2], "ring_tip_L" if is_l else "ring_tip_R", -0.308, -0.015, 0.985 * W_p, 0.220),
++            (p_key, t_pip_keys[3], "pinky_tip_L" if is_l else "pinky_tip_R", -0.794, -0.105, 0.835 * W_p, 0.192),
+         )
+         t_tip_k = "thumb_tip_L" if is_l else "thumb_tip_R"
+         bone_heads[BONE_INDEX[t_tip_k]] = t_ip_pos
+@@ -1130,16 +1130,16 @@
+         prev_th = r_m_t
+ 
+     for frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad, w_th, ao_t in (
+-        (0.22, 0.22, 1.26, 1.16, 0.90, 0.016, {t_cmc_b: 0.08, t_b: 0.92}, 0.98),
+-        (0.34, 0.34, 1.16, 1.08, 0.90, 0.014, {t_b: 1.00}, 0.99),
+-        (0.44, 0.45, 1.06, 0.99, 0.90, 0.013, {t_b: 0.84, t_tip_b: 0.16}, 0.99),
+-        (0.50, 0.52, 1.01, 0.95, 0.88, 0.015, {t_b: 0.50, t_tip_b: 0.50}, 0.99),
+-        (0.56, 0.56, 0.97, 0.92, 0.88, 0.018, {t_b: 0.22, t_tip_b: 0.78}, 0.99),
+-        (0.64, 0.63, 0.92, 0.86, 0.86, 0.024, {t_b: 0.05, t_tip_b: 0.95}, 1.00),
+-        (0.77, 0.77, 0.85, 0.79, 0.80, 0.032, {t_tip_b: 1.0}, 1.00),
+-        (0.87, 0.87, 0.76, 0.70, 0.76, 0.028, {t_tip_b: 1.0}, 1.00),
+-        (0.96, 0.96, 0.60, 0.54, 0.82, 0.014, {t_tip_b: 1.0}, 1.00),
+-        (1.02, 1.02, 0.34, 0.30, 0.88, 0.004, {t_tip_b: 1.0}, 1.00),
++        (0.22, 0.22, 1.24, 1.15, 0.90, 0.018, {t_cmc_b: 0.08, t_b: 0.92}, 0.98),
++        (0.34, 0.34, 1.14, 1.06, 0.90, 0.018, {t_b: 1.00}, 0.99),
++        (0.44, 0.45, 1.06, 0.98, 0.90, 0.014, {t_b: 0.84, t_tip_b: 0.16}, 0.99),
++        (0.50, 0.52, 1.04, 0.95, 0.87, 0.014, {t_b: 0.50, t_tip_b: 0.50}, 0.99),
++        (0.56, 0.56, 0.99, 0.91, 0.87, 0.018, {t_b: 0.22, t_tip_b: 0.78}, 0.99),
++        (0.64, 0.63, 0.95, 0.86, 0.84, 0.026, {t_b: 0.05, t_tip_b: 0.95}, 1.00),
++        (0.77, 0.77, 0.91, 0.80, 0.75, 0.040, {t_tip_b: 1.0}, 1.00),
++        (0.87, 0.87, 0.84, 0.72, 0.73, 0.036, {t_tip_b: 1.0}, 1.00),
++        (0.96, 0.96, 0.67, 0.56, 0.80, 0.018, {t_tip_b: 1.0}, 1.00),
++        (1.015, 1.015, 0.38, 0.31, 0.88, 0.005, {t_tip_b: 1.0}, 1.00),
+     ):
+         ring_t: List[int] = []
+         for idx_h, (c_s, c_f) in enumerate(th_hex_dirs):
+@@ -1153,8 +1153,8 @@
+     # Non-crossing 6-gon finger placement: balanced lengths & realistic palmar distal crease offset
+     u_centers = (0.758, 0.223, -0.308, -0.794)
+     r_u_fracs = (0.224, 0.232, 0.220, 0.192)
+-    knu_ax_offs = (0.03, 0.06, -0.02, -0.12)
+-    f_lens = (0.95 * W_p, 1.04 * W_p, 0.97 * W_p, 0.78 * W_p)
++    knu_ax_offs = (0.03, 0.06, -0.015, -0.105)
++    f_lens = (0.95 * W_p, 1.04 * W_p, 0.985 * W_p, 0.835 * W_p)
+     u_cols = tuple(
+         uf
+         for uc, ruf in zip(u_centers, r_u_fracs)
+@@ -1332,22 +1332,22 @@
+             prev_f = r_m
+ 
+         for frac_d, frac_p, r_um, r_zm, z_arc, d_flat, p_pad, w_f, ao_f in (
+-            (0.160, 0.160, 0.98, 0.98, 0.003, 0.96, 0.002, {palm_parent_b: 0.05, f_bone: 0.95}, 0.98),
+-            # Smooth proximal phalanx belly -> uniform non-inverting PIP hinge band (0.385 / 0.460 / 0.535)
+-            (0.280, 0.280, 0.94, 0.94, 0.006, 0.95, 0.006, {f_bone: 0.98, f_pip_bone: 0.02}, 0.99),
+-            (0.385, 0.385, 0.91, 0.90, 0.010, 0.94, 0.003, {f_bone: 0.84, f_pip_bone: 0.16}, 0.99),
+-            (0.460, 0.460, 0.89, 0.88, 0.012, 0.93, 0.000, {f_bone: 0.50, f_pip_bone: 0.50}, 0.99),
+-            (0.535, 0.535, 0.87, 0.86, 0.014, 0.93, 0.003, {f_bone: 0.16, f_pip_bone: 0.84}, 0.99),
+-            # Smooth middle phalanx -> uniform non-inverting DIP hinge band (0.715 / 0.770 / 0.825)
+-            (0.625, 0.625, 0.84, 0.84, 0.017, 0.91, 0.005, {f_pip_bone: 0.96, f_tip_bone: 0.04}, 0.99),
+-            (0.715, 0.715, 0.81, 0.80, 0.020, 0.89, 0.002, {f_pip_bone: 0.82, f_tip_bone: 0.18}, 0.99),
+-            (0.770, 0.770, 0.79, 0.78, 0.022, 0.88, 0.000, {f_pip_bone: 0.50, f_tip_bone: 0.50}, 1.00),
+-            (0.825, 0.825, 0.76, 0.75, 0.024, 0.85, 0.005, {f_pip_bone: 0.18, f_tip_bone: 0.82}, 1.00),
+-            # Smooth dorsal nail bed & tactile fingertip pad
+-            (0.880, 0.880, 0.73, 0.72, 0.025, 0.74, 0.018, {f_tip_bone: 1.0}, 1.00),
+-            (0.940, 0.940, 0.65, 0.64, 0.022, 0.77, 0.014, {f_tip_bone: 1.0}, 1.00),
+-            (0.985, 0.985, 0.47, 0.45, 0.016, 0.84, 0.006, {f_tip_bone: 1.0}, 1.00),
+-            (1.015, 1.015, 0.24, 0.22, 0.009, 0.90, 0.002, {f_tip_bone: 1.0}, 1.00),
++            (0.160, 0.160, 0.98, 0.96, 0.003, 0.96, 0.004, {palm_parent_b: 0.05, f_bone: 0.95}, 0.98),
++            # Fleshy proximal phalanx pad -> gentle waist -> subtle PIP condyle (non-inverting hinge 0.385/0.460/0.535)
++            (0.280, 0.280, 0.95, 0.92, 0.006, 0.95, 0.011, {f_bone: 0.98, f_pip_bone: 0.02}, 0.99),
++            (0.385, 0.385, 0.91, 0.88, 0.010, 0.94, 0.004, {f_bone: 0.84, f_pip_bone: 0.16}, 0.99),
++            (0.460, 0.460, 0.92, 0.88, 0.012, 0.92, 0.000, {f_bone: 0.50, f_pip_bone: 0.50}, 0.99),
++            (0.535, 0.535, 0.87, 0.84, 0.014, 0.92, 0.004, {f_bone: 0.16, f_pip_bone: 0.84}, 0.99),
++            # Fleshy middle phalanx pad -> gentle waist -> subtle DIP condyle (0.715/0.770/0.825)
++            (0.625, 0.625, 0.85, 0.82, 0.017, 0.90, 0.010, {f_pip_bone: 0.96, f_tip_bone: 0.04}, 0.99),
++            (0.715, 0.715, 0.82, 0.78, 0.020, 0.88, 0.003, {f_pip_bone: 0.82, f_tip_bone: 0.18}, 0.99),
++            (0.770, 0.770, 0.82, 0.77, 0.022, 0.87, 0.000, {f_pip_bone: 0.50, f_tip_bone: 0.50}, 1.00),
++            (0.825, 0.825, 0.78, 0.73, 0.024, 0.83, 0.008, {f_pip_bone: 0.18, f_tip_bone: 0.82}, 1.00),
++            # Broad sculpted dorsal nail bed, plump tactile fingertip pulp & rounded anatomical tip dome
++            (0.880, 0.880, 0.77, 0.71, 0.025, 0.73, 0.024, {f_tip_bone: 1.0}, 1.00),
++            (0.942, 0.942, 0.72, 0.65, 0.021, 0.76, 0.019, {f_tip_bone: 1.0}, 1.00),
++            (0.985, 0.985, 0.54, 0.47, 0.014, 0.83, 0.008, {f_tip_bone: 1.0}, 1.00),
++            (1.012, 1.012, 0.28, 0.23, 0.007, 0.90, 0.002, {f_tip_bone: 1.0}, 1.00),
+         ):
+             r_out: List[int] = []
+             for (ku, kz) in hex_coords:
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -1019,10 +1019,13 @@
+         lun_g = max(0, min(255, int(round(nail_g * 0.42 + tip_tgt_g * 0.58))))
+         lun_b = max(0, min(255, int(round(nail_b * 0.42 + tip_tgt_b * 0.58))))
+ 
+-        # Warm complexion-matched recessed cuticle & lateral sulcus shadow derived from `line_col` (never cold black)
+-        sulc_r = max(14, min(185, int(round(line_col[0] * 0.72))))
+-        sulc_g = max(10, min(145, int(round(line_col[1] * 0.65))))
+-        sulc_b = max(8,  min(125, int(round(line_col[2] * 0.60))))
++        # Warm complexion-matched nail pocket shadow & deep cuticle recess tone (anchored to `line_col`, never cold black)
++        sulc_r = max(16, min(188, int(round(line_col[0] * 0.76))))
++        sulc_g = max(12, min(148, int(round(line_col[1] * 0.69))))
++        sulc_b = max(9,  min(128, int(round(line_col[2] * 0.64))))
++        sulc_deep_r = max(12, min(160, int(round(line_col[0] * 0.60))))
++        sulc_deep_g = max(9,  min(124, int(round(line_col[1] * 0.53))))
++        sulc_deep_b = max(7,  min(108, int(round(line_col[2] * 0.48))))
+ 
+         v_c_arm_px = (av0 + 0.50 * (av1 - av0)) * _ATLAS_SIZE
+         # Realistic broad anatomical nail beds (~62-68% dorsal finger width, strictly distal to DIP joint & inside tip dome)
+@@ -1062,11 +1065,17 @@
+ 
+         # Raised outer eponychium & lateral skin-fold catchlight outside the recessed shadow pocket
+         unit_eponychium = skia.Path()
+-        unit_eponychium.moveTo(0.64, -1.02)
+-        unit_eponychium.cubicTo(0.32, -1.12, -0.06, -1.12, -0.38, -1.12)
+-        unit_eponychium.cubicTo(-0.90, -1.08, -1.16, -0.66, -1.16, 0.00)
+-        unit_eponychium.cubicTo(-1.16, 0.66, -0.90, 1.08, -0.38, 1.12)
+-        unit_eponychium.cubicTo(-0.06, 1.12, 0.32, 1.12, 0.64, 1.02)
++        unit_eponychium.moveTo(0.64, -1.04)
++        unit_eponychium.cubicTo(0.32, -1.14, -0.06, -1.14, -0.38, -1.14)
++        unit_eponychium.cubicTo(-0.90, -1.10, -1.18, -0.66, -1.18, 0.00)
++        unit_eponychium.cubicTo(-1.18, 0.66, -0.90, 1.10, -0.38, 1.14)
++        unit_eponychium.cubicTo(-0.06, 1.14, 0.32, 1.14, 0.64, 1.04)
++
++        # Delicate distal free-edge underside cast-shadow arc (sits just beyond the overhanging nail tip)
++        unit_tip_shadow = skia.Path()
++        unit_tip_shadow.moveTo(0.76, -0.82)
++        unit_tip_shadow.cubicTo(0.96, -0.62, 1.06, -0.30, 1.06, 0.00)
++        unit_tip_shadow.cubicTo(1.06, 0.30, 0.96, 0.62, 0.76, 0.82)
+ 
+         for dname, base_f, tip_f, w_f in digit_nail_beds:
+             frame = _fit_digit_nail_uv_frame(
+@@ -1096,19 +1105,43 @@
+             fold_path.transform(m_uv)
+             lip_path = skia.Path(unit_eponychium)
+             lip_path.transform(m_uv)
++            tip_sh_path = skia.Path(unit_tip_shadow)
++            tip_sh_path.transform(m_uv)
+ 
+             px_ax = math.hypot(vax_x, vax_y)
+             px_sd = math.hypot(vsd_x, vsd_y)
+             min_half = max(2.5, min(px_ax, px_sd))
+ 
+-            # 0. Warm fingertip blush + outer recessed cuticle/lateral pocket shadow + raised skin-fold catchlight
++            # 0. Warm fingertip blush + outer recessed skin-pocket AO + subtle distal overhang shadow + raised cuticle catchlight
+             _soft_blob(nx, ny, max(px_ax, px_sd) * 1.32, (warm_r, warm_g, warm_b, 14))
++            # 0a. Soft hyponychium cast shadow directly beneath the overhanging distal free edge
++            tip_sh_grad = skia.GradientShader.MakeLinear(
++                points=[_uv_pt(0.74, 0.0), _uv_pt(1.08, 0.0)],
++                colors=[
++                    skia.ColorSetARGB(0, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(46, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(58, sulc_r, sulc_g, sulc_b),
++                ],
++                positions=[0.0, 0.55, 1.0],
++            )
++            canvas.drawPath(
++                tip_sh_path,
++                skia.Paint(
++                    Shader=tip_sh_grad,
++                    Style=skia.Paint.kStroke_Style,
++                    StrokeWidth=max(1.25, min_half * 0.16),
++                    StrokeCap=skia.Paint.kRound_Cap,
++                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.45, min_half * 0.13)),
++                    AntiAlias=True,
++                ),
++            )
++            # 0b. Broad feathered outer ambient depression where skin curves down into the nail pocket
+             outer_shadow_grad = skia.GradientShader.MakeLinear(
+-                points=[_uv_pt(-1.08, 0.0), _uv_pt(0.84, 0.0)],
++                points=[_uv_pt(-1.10, 0.0), _uv_pt(0.78, 0.0)],
+                 colors=[
+-                    skia.ColorSetARGB(76, sulc_r, sulc_g, sulc_b),
+-                    skia.ColorSetARGB(48, sulc_r, sulc_g, sulc_b),
+-                    skia.ColorSetARGB(10, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(92, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(54, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(0, sulc_r, sulc_g, sulc_b),
+                 ],
+                 positions=[0.0, 0.62, 1.0],
+             )
+@@ -1117,29 +1150,30 @@
+                 skia.Paint(
+                     Shader=outer_shadow_grad,
+                     Style=skia.Paint.kStroke_Style,
+-                    StrokeWidth=max(1.40, min_half * 0.19),
++                    StrokeWidth=max(1.65, min_half * 0.25),
+                     StrokeCap=skia.Paint.kRound_Cap,
+-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.40, min_half * 0.11)),
++                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.55, min_half * 0.15)),
+                     AntiAlias=True,
+                 ),
+             )
++            # 0c. Raised outer eponychium & paronychium skin-fold catchlight (3D pillowed cuticle lip)
+             lip_grad = skia.GradientShader.MakeLinear(
+-                points=[_uv_pt(-1.16, 0.0), _uv_pt(0.68, 0.0)],
++                points=[_uv_pt(-1.18, 0.0), _uv_pt(0.66, 0.0)],
+                 colors=[
+-                    skia.ColorSetARGB(48, lit_r, lit_g, lit_b),
+-                    skia.ColorSetARGB(24, lit_r, lit_g, lit_b),
++                    skia.ColorSetARGB(56, lit_r, lit_g, lit_b),
++                    skia.ColorSetARGB(28, lit_r, lit_g, lit_b),
+                     skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+                 ],
+-                positions=[0.0, 0.55, 1.0],
++                positions=[0.0, 0.56, 1.0],
+             )
+             canvas.drawPath(
+                 lip_path,
+                 skia.Paint(
+                     Shader=lip_grad,
+                     Style=skia.Paint.kStroke_Style,
+-                    StrokeWidth=max(1.0, min_half * 0.14),
++                    StrokeWidth=max(1.05, min_half * 0.15),
+                     StrokeCap=skia.Paint.kRound_Cap,
+-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.28, min_half * 0.05)),
++                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.32, min_half * 0.06)),
+                     AntiAlias=True,
+                 ),
+             )
+@@ -1156,28 +1190,54 @@
+             )
+             canvas.drawPath(nail_path, skia.Paint(Shader=plate_grad, AntiAlias=True))
+ 
+-            # 2. Clipped recessed sulcus depth, milky lunula, natural ivory free-edge crescent & glossy keratin sheen
++            # 2. Clipped 3D plate curvature, proximal cuticle overhang shadow, lunula, free-edge crescent & glossy sheen
+             canvas.save()
+             canvas.clipPath(nail_path, doAntiAlias=True)
+ 
+-            # Internal recessed skin-fold bevel casting warm depth under the cuticle & lateral walls
+-            pocket_grad = skia.GradientShader.MakeLinear(
+-                points=[_uv_pt(-1.0, 0.0), _uv_pt(0.78, 0.0)],
++            # 2a. Transverse cylindrical curvature roll-off across the convex keratin nail shell
++            cyl_grad = skia.GradientShader.MakeLinear(
++                points=[_uv_pt(0.0, -1.00), _uv_pt(0.0, 1.00)],
+                 colors=[
+-                    skia.ColorSetARGB(64, sulc_r, sulc_g, sulc_b),
+-                    skia.ColorSetARGB(34, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(58, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(14, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(0, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(14, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(58, sulc_r, sulc_g, sulc_b),
++                ],
++                positions=[0.0, 0.22, 0.50, 0.78, 1.0],
++            )
++            canvas.drawPath(nail_path, skia.Paint(Shader=cyl_grad, AntiAlias=True))
++
++            # 2b. Proximal cuticle hood overhang cast shadow falling onto the emerging nail base
++            hood_grad = skia.GradientShader.MakeLinear(
++                points=[_uv_pt(-1.02, 0.0), _uv_pt(-0.48, 0.0)],
++                colors=[
++                    skia.ColorSetARGB(104, sulc_deep_r, sulc_deep_g, sulc_deep_b),
++                    skia.ColorSetARGB(38, sulc_r, sulc_g, sulc_b),
+                     skia.ColorSetARGB(0, sulc_r, sulc_g, sulc_b),
+                 ],
+-                positions=[0.0, 0.60, 1.0],
++                positions=[0.0, 0.44, 1.0],
++            )
++            canvas.drawPath(nail_path, skia.Paint(Shader=hood_grad, AntiAlias=True))
++
++            # 2c. Internal recessed skin-fold bevel casting warm depth along cuticle & lateral nail walls
++            pocket_grad = skia.GradientShader.MakeLinear(
++                points=[_uv_pt(-1.0, 0.0), _uv_pt(0.76, 0.0)],
++                colors=[
++                    skia.ColorSetARGB(96, sulc_deep_r, sulc_deep_g, sulc_deep_b),
++                    skia.ColorSetARGB(52, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(0, sulc_r, sulc_g, sulc_b),
++                ],
++                positions=[0.0, 0.58, 1.0],
+             )
+             canvas.drawPath(
+                 fold_path,
+                 skia.Paint(
+                     Shader=pocket_grad,
+                     Style=skia.Paint.kStroke_Style,
+-                    StrokeWidth=max(1.25, min_half * 0.22),
++                    StrokeWidth=max(1.35, min_half * 0.24),
+                     StrokeCap=skia.Paint.kRound_Cap,
+-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.36, min_half * 0.08)),
++                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.42, min_half * 0.10)),
+                     AntiAlias=True,
+                 ),
+             )
+@@ -1287,16 +1347,16 @@
+             canvas.restore()
+             canvas.restore()
+ 
+-            # 3. Warm complexion-matched recessed cuticle & lateral nail-fold groove framing the nail cleanly
+-            sw_fold = max(0.95, min_half * 0.095)
++            # 3. Crisp warm-deep recessed cuticle U-groove & lateral nail folds (fades cleanly to 0 before free tip)
++            sw_fold = max(0.95, min_half * 0.092)
+             sulcus_grad = skia.GradientShader.MakeLinear(
+-                points=[_uv_pt(-1.04, 0.0), _uv_pt(0.80, 0.0)],
++                points=[_uv_pt(-1.04, 0.0), _uv_pt(0.76, 0.0)],
+                 colors=[
+-                    skia.ColorSetARGB(148, sulc_r, sulc_g, sulc_b),
+-                    skia.ColorSetARGB(110, sulc_r, sulc_g, sulc_b),
+-                    skia.ColorSetARGB(24, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(172, sulc_deep_r, sulc_deep_g, sulc_deep_b),
++                    skia.ColorSetARGB(116, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(0, sulc_r, sulc_g, sulc_b),
+                 ],
+-                positions=[0.0, 0.68, 1.0],
++                positions=[0.0, 0.64, 1.0],
+             )
+             canvas.drawPath(
+                 fold_path,
+@@ -1305,17 +1365,26 @@
+                     Style=skia.Paint.kStroke_Style,
+                     StrokeWidth=sw_fold,
+                     StrokeCap=skia.Paint.kRound_Cap,
+-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.16, sw_fold * 0.15)),
++                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.18, sw_fold * 0.16)),
+                     AntiAlias=True,
+                 ),
+             )
+-            # Subtle complexion-matched contact contour around the nail perimeter
++            # Whisper-soft feathered contact seam fading toward tip (avoids harsh outline around free ivory edge)
++            rim_grad = skia.GradientShader.MakeLinear(
++                points=[_uv_pt(-1.00, 0.0), _uv_pt(1.00, 0.0)],
++                colors=[
++                    skia.ColorSetARGB(34, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(24, sulc_r, sulc_g, sulc_b),
++                    skia.ColorSetARGB(14, sulc_r, sulc_g, sulc_b),
++                ],
++                positions=[0.0, 0.62, 1.0],
++            )
+             canvas.drawPath(
+                 nail_path,
+                 skia.Paint(
+-                    Color=skia.ColorSetARGB(54, sulc_r, sulc_g, sulc_b),
++                    Shader=rim_grad,
+                     Style=skia.Paint.kStroke_Style,
+-                    StrokeWidth=max(0.70, min_half * 0.058),
++                    StrokeWidth=max(0.60, min_half * 0.048),
+                     AntiAlias=True,
+                 ),
+             )
