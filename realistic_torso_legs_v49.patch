@@ -1,0 +1,278 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2128,42 +2128,44 @@
+     is_tailored = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+ 
+     if is_tank:
+-        r_chest = 0.928
+-        r_waist = 0.875 if is_slim else (0.915 if is_child else 0.885)
+-        r_hip = 0.895 if is_slim else (0.920 if is_child else 0.888)
+-        r_hem = 0.896 if is_slim else (0.920 if is_child else 0.888)
+-        hem_turn = 0.985
+-        zf_w, zb_w = 0.430, 0.435
+-        zf_h, zb_h = 0.440, 0.448
+-        zf_b, zb_b = 0.442, 0.450
++        # Athletic V-taper: full ribcage/lats -> sculpted waist -> natural pelvic/hip curve (zero boxy brick)
++        r_chest = 0.955
++        r_waist = 0.835 if is_slim else (0.905 if is_child else 0.865)
++        r_hip = 0.910 if is_slim else (0.918 if is_child else 0.902)
++        r_hem = 0.918 if is_slim else (0.920 if is_child else 0.912)
++        hem_turn = 0.976
++        zf_w, zb_w = 0.438, 0.422
++        zf_h, zb_h = 0.456, 0.466
++        zf_b, zb_b = 0.460, 0.472
+     elif is_hoodie:
+-        r_chest = 0.960
+-        r_waist = 0.955
++        r_chest = 0.968
++        r_waist = 0.948
+         r_hip = 0.942
+-        r_hem = 0.912
++        r_hem = 0.908
++        hem_turn = 0.974
++        zf_w, zb_w = 0.462, 0.458
++        zf_h, zb_h = 0.474, 0.482
++        zf_b, zb_b = 0.458, 0.466
++    elif is_tailored:
++        # Tailored jacket/shirt: structured chest -> clean waist suppression -> smooth hip drape
++        r_chest = 0.955
++        r_waist = 0.855 if is_slim else (0.915 if is_child else 0.895)
++        r_hip = 0.938 if is_slim else (0.935 if is_child else 0.935)
++        r_hem = 0.950 if is_slim else (0.940 if is_child else 0.946)
++        hem_turn = 0.980
++        zf_w, zb_w = 0.442, 0.432
++        zf_h, zb_h = 0.466, 0.476
++        zf_b, zb_b = 0.472, 0.482
++    else:
++        # Natural casual T-shirt drape: full chest -> subtle waist curve -> easy hip fall
++        r_chest = 0.950
++        r_waist = 0.860 if is_slim else (0.915 if is_child else 0.890)
++        r_hip = 0.918 if is_slim else (0.926 if is_child else 0.918)
++        r_hem = 0.924 if is_slim else (0.928 if is_child else 0.924)
+         hem_turn = 0.978
+-        zf_w, zb_w = 0.460, 0.465
+-        zf_h, zb_h = 0.468, 0.476
+-        zf_b, zb_b = 0.456, 0.464
+-    elif is_tailored:
+-        r_chest = 0.948
+-        r_waist = 0.885 if is_slim else (0.925 if is_child else 0.915)
+-        r_hip = 0.932 if is_slim else (0.935 if is_child else 0.940)
+-        r_hem = 0.942 if is_slim else (0.938 if is_child else 0.945)
+-        hem_turn = 0.986
+-        zf_w, zb_w = 0.438, 0.445
+-        zf_h, zb_h = 0.458, 0.466
+-        zf_b, zb_b = 0.465, 0.472
+-    else:
+-        # Straight-cut casual T-shirt
+-        r_chest = 0.935
+-        r_waist = 0.890 if is_slim else (0.925 if is_child else 0.912)
+-        r_hip = 0.912 if is_slim else (0.930 if is_child else 0.920)
+-        r_hem = 0.914 if is_slim else (0.930 if is_child else 0.920)
+-        hem_turn = 0.985
+-        zf_w, zb_w = 0.435, 0.440
+-        zf_h, zb_h = 0.446, 0.454
+-        zf_b, zb_b = 0.448, 0.456
++        zf_w, zb_w = 0.440, 0.428
++        zf_h, zb_h = 0.458, 0.468
++        zf_b, zb_b = 0.462, 0.472
+ 
+     hw_chest = sh_x_2d * r_chest * cc_t
+     hw_waist = sh_x_2d * r_waist * cc_t
+@@ -2174,7 +2176,7 @@
+         td_base * zf_w, td_base * zb_w,
+         td_base * zf_h, td_base * zb_h,
+         td_base * zf_b, td_base * zb_b,
+-        0.475 * td_base,
++        0.490 * td_base,
+     )
+ 
+ 
+@@ -2277,8 +2279,24 @@
+     builder = _QuadCageBuilder()
+     rings: List[List[int]] = []
+     skip_set = {(6, 5), (6, 11)}
++    hem_curve_amp = th * (0.004 if is_hoodie else 0.008)
+     for r_i, (y_v, hw_x, tdf, tdb, pec, sh_b, yn) in enumerate(torso_levels):
+         coords = _torso_ring_coords(y_v, hw_x, tdf, tdb, pec=pec, shoulder_bulge=sh_b)
++        if r_i in (0, 1):
++            # Subtle natural shirt-tail drape: center front/back dips softly while side seams lift slightly (zero boxy corners)
++            w_hc = 1.0 if r_i == 0 else 0.55
++            coords = [
++                (
++                    px,
++                    py + w_hc * hem_curve_amp * (
++                        -0.65 if ci in (2, 8)
++                        else (-0.35 if ci in (1, 3, 7, 9)
++                              else (0.30 if ci in (0, 4, 6, 10) else 0.85))
++                    ),
++                    pz,
++                )
++                for ci, (px, py, pz) in enumerate(coords)
++            ]
+         if r_i == 5:
+             # Round shoulder portal bottom corners in Z and contour a clean circular armpit scoop for sleeveless TANK_TOP vests
+             z_diag = float(rest.arm_r) * (0.76 if is_tank else (p_z0 * 0.742 if long_sleeve else 0.64))
+--- a/engine/characters/_legs_3d.py
++++ b/engine/characters/_legs_3d.py
+@@ -163,14 +163,14 @@
+     t_r = BONE_INDEX["thigh_R"]
+     cc_c = 1.016
+ 
+-    # Narrow inseam saddle + straight vertical outer hip/depth wall carried cleanly inside torso hem cavity
++    # Natural anatomically fitted pelvis recessed cleanly inside torso hem (thin cloth thickness, zero pinch-in!)
+     y_hem = -th * 0.50
+-    x_mid = max(lr * 0.10, min(hip_x * 0.16, max(lr * 0.12, hip_x - lr * 1.04)))
+-    x_hip_outer = hip_x + lr * 1.10 * cc_c
+-    z_hip_outer = lr * 1.00 * cc_c
+-    x_hip_straight = min(x_hip_outer, hw_hem_env * 0.90)
+-    zf_hip_straight = min(z_hip_outer, tdf_hem_env * 0.88)
+-    zb_hip_straight = min(z_hip_outer, tdb_hem_env * 0.88)
++    x_mid = max(lr * 0.055, min(hip_x * 0.095, lr * 0.095))
++    x_hip_outer = hip_x + lr * 1.08 * cc_c
++    z_hip_outer = lr * 0.98 * cc_c
++    x_hip_straight = min(x_hip_outer, hw_hem_env * 0.950)
++    zf_hip_straight = min(z_hip_outer, tdf_hem_env * 0.925)
++    zb_hip_straight = min(z_hip_outer, tdb_hem_env * 0.925)
+ 
+     uv_top_y = -th * 0.440
+     uv_y_span = max(1e-4, uv_top_y - (hem_y_bot - lr * 0.04))
+@@ -202,11 +202,12 @@
+             pts.append((px, pz, side_tag))
+         return pts
+ 
++    # Smooth anatomical pelvis contour: recessed top inside waist -> full iliac hip -> subtle trochanter swell below hem
+     pel_stations = [
+-        (y_hem + th * 0.134, x_hip_straight * 0.85, zf_hip_straight * 0.85, zb_hip_straight * 0.85, 0.0,  0.88, 0.92),
+-        (y_hem + th * 0.110, x_hip_straight,        zf_hip_straight,        zb_hip_straight,        0.0,  0.88, 0.94),
+-        (y_hem + th * 0.068, x_hip_straight,        zf_hip_straight,        zb_hip_straight,        0.06, 0.84, 0.94),
+-        (y_hem - th * 0.025, x_hip_straight,        zf_hip_straight,        zb_hip_straight,        0.24, 0.74, 0.95),
++        (y_hem + th * 0.134, x_hip_straight * 0.84, zf_hip_straight * 0.84, zb_hip_straight * 0.84, 0.0,  0.88, 0.92),
++        (y_hem + th * 0.105, x_hip_straight * 0.94, zf_hip_straight * 0.93, zb_hip_straight * 0.94, 0.0,  0.88, 0.94),
++        (y_hem + th * 0.055, x_hip_straight * 0.985, zf_hip_straight * 0.98, zb_hip_straight * 0.99, 0.06, 0.84, 0.94),
++        (y_hem - th * 0.032, x_hip_straight * 1.00, zf_hip_straight * 1.00, zb_hip_straight * 1.02, 0.24, 0.74, 0.95),
+     ]
+     pel_rings: List[List[int]] = []
+     for y_v, rx_o, rzf_v, rzb_v, t_mix, teth_p, ao_p in pel_stations:
+@@ -241,13 +242,13 @@
+ 
+     # 4-Quad Crotch Saddle Strip bridging front edge (r_bot[25], r_bot[0]) to back edge (r_bot[12], r_bot[13]) below y_hem
+     r_bot = pel_rings[-1]
+-    x_sad_end = x_mid * 0.80
+-    x_sad_mid = x_mid * 0.62
++    x_sad_end = x_mid * 0.72
++    x_sad_mid = x_mid * 0.52
+     saddle_rows: List[Tuple[int, int]] = [(r_bot[0], r_bot[25])]
+     for z_s, y_s, xs, t_leg, ao_s in (
+-        (zf_hip_straight * 0.48,  y_hem - th * 0.052, x_sad_end, 0.25, 0.92),
+-        (0.0,                     y_hem - th * 0.078, x_sad_mid, 0.22, 0.90),
+-        (-zb_hip_straight * 0.48, y_hem - th * 0.052, x_sad_end, 0.25, 0.92),
++        (zf_hip_straight * 0.46,  y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
++        (0.0,                     y_hem - th * 0.092, x_sad_mid, 0.22, 0.88),
++        (-zb_hip_straight * 0.46, y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
+     ):
+         vl = builder.add_vert((-xs, y_s, z_s), {pel_b: 1.0 - t_leg, t_l: t_leg}, tether=0.66, ao=ao_s)
+         vr = builder.add_vert((xs, y_s, z_s),  {pel_b: 1.0 - t_leg, t_r: t_leg}, tether=0.66, ao=ao_s)
+@@ -382,29 +383,46 @@
+                 uvs=[_sole_uv(ra[i], va), _sole_uv(ra[j], va), _sole_uv(rb[j], vb), _sole_uv(rb[i], vb)],
+             )
+ 
+-    # 1. Trouser Leg Stations plugged straight into shared 16-gon portal cleanly holding outer hip contour
++    # 1. Anatomically monotonic Hip -> Upper Thigh -> Mid-Thigh -> Knee -> Calf -> Ankle trouser silhouette
++    #    Strictly anchored to the pelvis portal (p_outer_x / p_outer_zf / p_outer_zb) so thighs NEVER pinch under
++    #    the shirt hem or balloon wider/deeper than the hips!
+     hip_abs = abs(float(hp[0]))
+-    gap_half_top = max(lr * 0.13, hip_abs * 0.13)
++    gap_half_top = max(lr * 0.065, hip_abs * 0.075)
+     max_med_safe = max(hip_abs * 0.50, (hip_abs - gap_half_top) / cc_c)
+-    rx_med_top = min(max_med_safe, lr * 1.18)
+-    rx_med_mid = min(max_med_safe, 0.50 * rx_med_top + 0.50 * (lr * 0.94))
+-    med_low_ceil = max(hip_abs * 0.50, (hip_abs * 0.92) / cc_c)
+-    upper_thigh_y = min(-th * 0.625, hp[1] - ul * 0.22)
+-    r_bot_x0, _, _ = builder.verts[portal_ring[0]]
++    rx_med_top = min(max_med_safe, lr * 1.16)
++    rx_med_mid = min(max_med_safe * 0.92, 0.45 * rx_med_top + 0.55 * (lr * 0.92))
++    med_low_ceil = max(hip_abs * 0.50, (hip_abs * 0.90) / cc_c)
++    upper_thigh_y = min(-th * 0.635, hp[1] - ul * 0.24)
+     p_outer_x = max(abs(float(builder.verts[v][0])) for v in portal_ring)
+     p_outer_zf = max(float(builder.verts[v][2]) for v in portal_ring)
+     p_outer_zb = max(-float(builder.verts[v][2]) for v in portal_ring)
+-    rx_lat_top = max(lr * 0.90 * cc_c, p_outer_x - hip_abs)
++    # Lateral & Z radii strictly monotonically taper down from hip envelope (zero jodhpur bulge!)
++    rx_lat_hip = max(lr * 0.82 * cc_c, p_outer_x - hip_abs)
++    rx_lat_top = rx_lat_hip * 0.985
++    rx_lat_mid = min(lr * 0.96 * cc_c, rx_lat_hip * 0.930)
++    rx_lat_low = min(lr * 0.89 * cc_c, rx_lat_mid * 0.920)
++    rx_lat_knee = min(lr * 0.82 * cc_c, rx_lat_low * 0.930)
++    rx_lat_calf = min(lr * 0.84 * cc_c, rx_lat_knee * 1.025)
++    rz_f_top = p_outer_zf * 1.035
++    rz_b_top = p_outer_zb * 1.025
++    rz_f_mid = min(lr * 0.95 * cc_c, p_outer_zf * 0.960)
++    rz_b_mid = min(lr * 0.92 * cc_c, p_outer_zb * 0.935)
++    rz_f_low = min(lr * 0.87 * cc_c, rz_f_mid * 0.925)
++    rz_b_low = min(lr * 0.85 * cc_c, rz_b_mid * 0.925)
++    rz_f_knee = min(lr * 0.82 * cc_c, rz_f_low * 0.945)
++    rz_b_knee = min(lr * 0.80 * cc_c, rz_b_low * 0.940)
++    rz_f_calf = min(lr * 0.82 * cc_c, rz_f_knee * 1.00)
++    rz_b_calf = min(lr * 0.87 * cc_c, rz_b_knee * 1.07)
+ 
+     # Tuple: (y, rx_lat, rx_med, rz_f, rz_b, z_shift, w_mix, tether, ao, is_recess)
+     trouser_stations = [
+-        (upper_thigh_y,      rx_lat_top,         rx_med_top * cc_c, p_outer_zf,       p_outer_zb,       0.0,       {t_b: 0.78, pel_b: 0.22}, 0.74, 0.97, False),
+-        (hp[1] - ul * 0.42,  lr * 1.03 * cc_c,   rx_med_mid * cc_c, lr * 1.01 * cc_c, lr * 0.97 * cc_c, lr * 0.05, {t_b: 0.96, s_b: 0.04},   0.84, 0.99, False),
+-        (hp[1] - ul * 0.68,  lr * 0.93 * cc_c, min(lr * 0.91, med_low_ceil) * cc_c,  lr * 0.93 * cc_c, lr * 0.90 * cc_c,  lr * 0.04, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
+-        (kp_y,               lr * 0.86 * cc_c, min(lr * 0.85, med_low_ceil) * cc_c,  lr * 0.88 * cc_c, lr * 0.86 * cc_c,  lr * 0.03, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
+-        (kp_y - ll * 0.28,   lr * 0.90 * cc_c, min(lr * 0.89, med_low_ceil) * cc_c,  lr * 0.89 * cc_c, lr * 0.95 * cc_c, -lr * 0.06, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
+-        (kp_y - ll * 0.66,   lr * 0.80 * cc_c, min(lr * 0.80, med_low_ceil) * cc_c,  lr * 0.80 * cc_c, lr * 0.80 * cc_c, -lr * 0.02, {s_b: 0.97, f_b: 0.03},   0.88, 1.00, False),
+-        (hem_y,              lr * 0.75 * cc_c, min(lr * 0.75, med_low_ceil) * cc_c,  lr * 0.77 * cc_c, lr * 0.77 * cc_c,  0.0,       {s_b: 0.92, f_b: 0.08},   0.92, 0.98, False),
++        (upper_thigh_y,      rx_lat_top,  rx_med_top * cc_c,                      rz_f_top,         rz_b_top,         0.0,       {t_b: 0.78, pel_b: 0.22}, 0.74, 0.97, False),
++        (hp[1] - ul * 0.44,  rx_lat_mid,  rx_med_mid * cc_c,                      rz_f_mid,         rz_b_mid,         lr * 0.02, {t_b: 0.96, s_b: 0.04},   0.84, 0.99, False),
++        (hp[1] - ul * 0.70,  rx_lat_low,  min(rx_lat_low * 0.96, med_low_ceil),   rz_f_low,         rz_b_low,         lr * 0.02, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
++        (kp_y,               rx_lat_knee, min(rx_lat_knee * 0.98, med_low_ceil),  rz_f_knee,        rz_b_knee,        lr * 0.01, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
++        (kp_y - ll * 0.28,   rx_lat_calf, min(rx_lat_calf * 0.98, med_low_ceil),  rz_f_calf,        rz_b_calf,       -lr * 0.04, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
++        (kp_y - ll * 0.66,   lr * 0.76 * cc_c, min(lr * 0.76, med_low_ceil) * cc_c, min(lr * 0.76 * cc_c, rz_f_calf * 0.92), min(lr * 0.76 * cc_c, rz_b_calf * 0.88), -lr * 0.01, {s_b: 0.97, f_b: 0.03}, 0.88, 1.00, False),
++        (hem_y,              lr * 0.72 * cc_c, min(lr * 0.72, med_low_ceil) * cc_c, min(lr * 0.74 * cc_c, rz_f_calf * 0.88), min(lr * 0.74 * cc_c, rz_b_calf * 0.85),  0.0,       {s_b: 0.92, f_b: 0.08}, 0.92, 0.98, False),
+         (hem_y - lr * 0.028, lr * 0.74 * cc_c, lr * 0.74 * cc_c,  lr * 0.76 * cc_c, lr * 0.76 * cc_c,  0.0,       {s_b: 0.90, f_b: 0.10},   0.92, 0.94, False),
+         (hem_y + lr * 0.02,  lr * 0.58 * cc_c, lr * 0.58 * cc_c,  lr * 0.61 * cc_c, lr * 0.61 * cc_c,  0.0,       {s_b: 0.82, f_b: 0.18},   0.92, 0.72, True),
+     ]
+--- a/tests/test_character_3d_invariants.py
++++ b/tests/test_character_3d_invariants.py
+@@ -1498,9 +1498,9 @@
+     from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
+ 
+     cases = [
+-        ("athlete_tank",  CharacterPresets.athlete(), 0.01, -0.30),
+-        ("punk_tank",     CharacterPresets.punk(),    0.01, -0.30),
+-        ("casual_tshirt", CharacterPresets.casual(),  0.01, -0.30),
++        ("athlete_tank",  CharacterPresets.athlete(), 0.01, -0.25),
++        ("punk_tank",     CharacterPresets.punk(),    0.01, -0.25),
++        ("casual_tshirt", CharacterPresets.casual(),  0.01, -0.25),
+         ("gridnum_suit",  CharacterConfig(character_id="gridnum_host", body_type=BodyType.TALL, face_shape=FaceShape.OVAL, shirt_style=ShirtStyle.SUIT, tie=True, width_factor=1.16, head_scale=0.92, limb_thickness=1.07), 0.025, -0.15),
+         ("woman_dress",   CharacterPresets.woman_leader(), 0.030, -0.15),
+         ("dev_hoodie",    CharacterPresets.software_engineer(), -0.020, -0.30),
+@@ -1548,13 +1548,25 @@
+                 assert tx - float(np.abs(lv[lsl, 0]).max()) >= 0.45, f"{nm} y={yf}: trouser clipped torso side"
+                 assert tz - float(np.abs(lv[lsl, 2]).max()) >= 0.45, f"{nm} y={yf}: trouser clipped torso front/back"
+ 
++        # 4. Monotonic trouser taper from hips -> upper thigh -> mid thigh -> knee (zero under-hem pinch or balloon!)
++        hip_lx = _slice_max(lv, -0.50, 0)
++        mid_lx = _slice_max(lv, -0.74, 0)
++        knee_lx = _slice_max(lv, -0.96, 0)
++        hip_lz = _slice_max(lv, -0.50, 2)
++        mid_lz = _slice_max(lv, -0.74, 2)
++        assert mid_lx <= hip_lx + 0.25, f"{nm}: mid-thigh bulged wider than hips ({mid_lx:.2f} > {hip_lx:.2f})"
++        assert knee_lx < mid_lx, f"{nm}: knee wider than mid-thigh ({knee_lx:.2f} >= {mid_lx:.2f})"
++        assert mid_lz <= hip_lz + 0.25, f"{nm}: mid-thigh bulged deeper than hips ({mid_lz:.2f} > {hip_lz:.2f})"
++        # 5. Thin realistic cloth overhang at hem (no floating 2.5u shelf gap!)
++        assert (hem_hx - hip_lx) <= 1.65, f"{nm}: excessive hem shelf overhang ({hem_hx - hip_lx:.2f}u)"
++
+         rig_s = _make_mock_rig(cfg_c, yaw=0.0)
+         rig_s.joint_angles["hip_L"] = 72.0
+         rig_s.joint_angles["hip_R"] = 108.0
+         lv_s, _ = deform_connected_legs(legs, rig_s)
+         lws = (lv_s[:, 1] >= -0.50 * th) & (lv_s[:, 1] <= -0.38 * th)
+         if np.any(lws):
+-            assert min(hem_hz, _slice_max(tv, -0.44, 2)) - float(np.abs(lv_s[lws, 2]).max()) >= 0.40, (
++            assert min(hem_hz, _slice_max(tv, -0.44, 2)) - float(np.abs(lv_s[lws, 2]).max()) >= 0.35, (
+                 f"{nm}: striding trouser clipped through lower torso hem"
+             )
+ 

@@ -1491,6 +1491,86 @@ def test_plain_wrist_contour_no_pinch() -> None:
             )
 
 
+
+
+def test_torso_silhouette_and_hem_clearance_all_garments() -> None:
+    """Verifies natural lower-torso taper (zero A-line skirt flare, hem Z <= chest Z) and trouser clearance across garments."""
+    from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
+
+    cases = [
+        ("athlete_tank",  CharacterPresets.athlete(), 0.01, -0.25),
+        ("punk_tank",     CharacterPresets.punk(),    0.01, -0.25),
+        ("casual_tshirt", CharacterPresets.casual(),  0.01, -0.25),
+        ("gridnum_suit",  CharacterConfig(character_id="gridnum_host", body_type=BodyType.TALL, face_shape=FaceShape.OVAL, shirt_style=ShirtStyle.SUIT, tie=True, width_factor=1.16, head_scale=0.92, limb_thickness=1.07), 0.025, -0.15),
+        ("woman_dress",   CharacterPresets.woman_leader(), 0.030, -0.15),
+        ("dev_hoodie",    CharacterPresets.software_engineer(), -0.020, -0.30),
+        ("child_tshirt",  CharacterPresets.child(),   0.015, -0.25),
+    ]
+
+    for nm, cfg_c, max_hem_vs_chest, max_hem_z_diff in cases:
+        hyb = build_connected_torso_arms(cfg_c, scale_factor=100.0, subdiv_levels=2)
+        legs = build_connected_legs(cfg_c, scale_factor=100.0, subdiv_levels=2)
+        m = hyb.mesh
+        rp = m.rest_pose
+        th = float(rp.torso_h)
+        assert m.boundary_edges == 0 and m.non_manifold_edges == 0, f"{nm}: non-manifold torso"
+        assert legs.mesh.boundary_edges == 0 and legs.mesh.non_manifold_edges == 0, f"{nm}: non-manifold legs"
+
+        rig_f = _make_mock_rig(cfg_c, yaw=0.0)
+        sv, _ = _eval_posed_mesh(hyb, rig_f)
+        lv, _ = deform_connected_legs(legs, rig_f)
+        b0 = m.bone_ids[:, 0]
+        tv = sv[np.isin(b0, [BONE_INDEX["pelvis"], BONE_INDEX["spine_lower"], BONE_INDEX["spine_chest"]])]
+
+        def _slice_max(arr: np.ndarray, yf: float, axis: int) -> float:
+            yc = yf * th
+            sl = (arr[:, 1] >= yc - th * 0.025) & (arr[:, 1] <= yc + th * 0.025)
+            return float(np.abs(arr[sl, axis]).max())
+
+        chest_hx = _slice_max(tv, +0.08, 0)
+        hem_hx = _slice_max(tv, -0.495, 0)
+        chest_hz = _slice_max(tv, +0.08, 2)
+        hem_hz = _slice_max(tv, -0.495, 2)
+
+        hem_ratio_vs_chest = (hem_hx / max(1e-4, chest_hx)) - 1.0
+        assert hem_ratio_vs_chest <= max_hem_vs_chest, (
+            f"{nm}: lower torso flared outward ({hem_ratio_vs_chest*100:+.1f}% > {max_hem_vs_chest*100:+.1f}%)"
+        )
+        assert (hem_hz - chest_hz) <= max_hem_z_diff, (
+            f"{nm}: lower hem protruded in Z (hemZ-chestZ={hem_hz - chest_hz:+.2f}u > {max_hem_z_diff:+.2f}u)"
+        )
+        for yf in (-0.49, -0.45, -0.40, -0.36):
+            tx = _slice_max(tv, yf, 0)
+            tz = _slice_max(tv, yf, 2)
+            yc = yf * th
+            lsl = (lv[:, 1] >= yc - th * 0.025) & (lv[:, 1] <= yc + th * 0.025)
+            if np.any(lsl):
+                assert tx - float(np.abs(lv[lsl, 0]).max()) >= 0.45, f"{nm} y={yf}: trouser clipped torso side"
+                assert tz - float(np.abs(lv[lsl, 2]).max()) >= 0.45, f"{nm} y={yf}: trouser clipped torso front/back"
+
+        # 4. Monotonic trouser taper from hips -> upper thigh -> mid thigh -> knee (zero under-hem pinch or balloon!)
+        hip_lx = _slice_max(lv, -0.50, 0)
+        mid_lx = _slice_max(lv, -0.74, 0)
+        knee_lx = _slice_max(lv, -0.96, 0)
+        hip_lz = _slice_max(lv, -0.50, 2)
+        mid_lz = _slice_max(lv, -0.74, 2)
+        assert mid_lx <= hip_lx + 0.25, f"{nm}: mid-thigh bulged wider than hips ({mid_lx:.2f} > {hip_lx:.2f})"
+        assert knee_lx < mid_lx, f"{nm}: knee wider than mid-thigh ({knee_lx:.2f} >= {mid_lx:.2f})"
+        assert mid_lz <= hip_lz + 0.25, f"{nm}: mid-thigh bulged deeper than hips ({mid_lz:.2f} > {hip_lz:.2f})"
+        # 5. Thin realistic cloth overhang at hem (no floating 2.5u shelf gap!)
+        assert (hem_hx - hip_lx) <= 1.65, f"{nm}: excessive hem shelf overhang ({hem_hx - hip_lx:.2f}u)"
+
+        rig_s = _make_mock_rig(cfg_c, yaw=0.0)
+        rig_s.joint_angles["hip_L"] = 72.0
+        rig_s.joint_angles["hip_R"] = 108.0
+        lv_s, _ = deform_connected_legs(legs, rig_s)
+        lws = (lv_s[:, 1] >= -0.50 * th) & (lv_s[:, 1] <= -0.38 * th)
+        if np.any(lws):
+            assert min(hem_hz, _slice_max(tv, -0.44, 2)) - float(np.abs(lv_s[lws, 2]).max()) >= 0.35, (
+                f"{nm}: striding trouser clipped through lower torso hem"
+            )
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -1508,6 +1588,7 @@ if __name__ == "__main__":
         test_crossed_arms_zero_interpenetration_all_archetypes,
         test_armpit_and_shoulder_smooth_all_poses_garments,
         test_plain_wrist_contour_no_pinch,
+        test_torso_silhouette_and_hem_clearance_all_garments,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")

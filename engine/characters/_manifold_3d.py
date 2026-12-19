@@ -2107,6 +2107,79 @@ def _eval_long_sleeve_radii(
     return r_top, r_bot, r_z, z_shift
 
 
+def _compute_torso_profile_envelope(
+    config: Any,
+    sh_x_2d: float,
+    td_base: float,
+    cc_t: float = 1.055,
+) -> Tuple[float, float, float, float, float, float, float, float, float, float, float, float]:
+    """Computes garment- and body-aware 3D torso half-widths and Z-depths (chest, waist, hip, hem, bottom-turn).
+
+    Shared between `build_connected_torso_arms` and `build_connected_legs` so trousers always nest
+    cleanly inside the garment hem without flared skirt silhouettes or cloth-through-trouser clipping.
+    """
+    shirt_style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+    body_type = getattr(config, "body_type", None)
+    cid = getattr(config, "character_id", "")
+    is_slim = (body_type == BodyType.SLIM and cid != "punk")
+    is_child = (body_type == BodyType.CHILD or cid == "child")
+    is_hoodie = (shirt_style == ShirtStyle.HOODIE)
+    is_tank = (shirt_style == ShirtStyle.TANK_TOP)
+    is_tailored = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+
+    if is_tank:
+        # Athletic V-taper: full ribcage/lats -> sculpted waist -> natural pelvic/hip curve (zero boxy brick)
+        r_chest = 0.955
+        r_waist = 0.835 if is_slim else (0.905 if is_child else 0.865)
+        r_hip = 0.910 if is_slim else (0.918 if is_child else 0.902)
+        r_hem = 0.918 if is_slim else (0.920 if is_child else 0.912)
+        hem_turn = 0.976
+        zf_w, zb_w = 0.438, 0.422
+        zf_h, zb_h = 0.456, 0.466
+        zf_b, zb_b = 0.460, 0.472
+    elif is_hoodie:
+        r_chest = 0.968
+        r_waist = 0.948
+        r_hip = 0.942
+        r_hem = 0.908
+        hem_turn = 0.974
+        zf_w, zb_w = 0.462, 0.458
+        zf_h, zb_h = 0.474, 0.482
+        zf_b, zb_b = 0.458, 0.466
+    elif is_tailored:
+        # Tailored jacket/shirt: structured chest -> clean waist suppression -> smooth hip drape
+        r_chest = 0.955
+        r_waist = 0.855 if is_slim else (0.915 if is_child else 0.895)
+        r_hip = 0.938 if is_slim else (0.935 if is_child else 0.935)
+        r_hem = 0.950 if is_slim else (0.940 if is_child else 0.946)
+        hem_turn = 0.980
+        zf_w, zb_w = 0.442, 0.432
+        zf_h, zb_h = 0.466, 0.476
+        zf_b, zb_b = 0.472, 0.482
+    else:
+        # Natural casual T-shirt drape: full chest -> subtle waist curve -> easy hip fall
+        r_chest = 0.950
+        r_waist = 0.860 if is_slim else (0.915 if is_child else 0.890)
+        r_hip = 0.918 if is_slim else (0.926 if is_child else 0.918)
+        r_hem = 0.924 if is_slim else (0.928 if is_child else 0.924)
+        hem_turn = 0.978
+        zf_w, zb_w = 0.440, 0.428
+        zf_h, zb_h = 0.458, 0.468
+        zf_b, zb_b = 0.462, 0.472
+
+    hw_chest = sh_x_2d * r_chest * cc_t
+    hw_waist = sh_x_2d * r_waist * cc_t
+    hw_hip = sh_x_2d * r_hip * cc_t
+    hw_hem = sh_x_2d * r_hem * cc_t
+    return (
+        hw_chest, hw_waist, hw_hip, hw_hem, hem_turn,
+        td_base * zf_w, td_base * zb_w,
+        td_base * zf_h, td_base * zb_h,
+        td_base * zf_b, td_base * zb_b,
+        0.490 * td_base,
+    )
+
+
 def build_connected_torso_arms(
     config: Any, scale_factor: float = 100.0, subdiv_levels: int = 2,
 ) -> ConnectedTorsoArmsData:
@@ -2171,27 +2244,24 @@ def build_connected_torso_arms(
         max(th * 0.415, sh_y_hyb + float(rest.arm_r) * (p_top0 * 0.96 if long_sleeve else 0.86)),
     )
     axilla_y = max(th * 0.12, sh_y_hyb - float(rest.arm_r) * p_bot0)
-    # Crisp lower hem with flared lower-torso overhang (3D clearance over pelvis & upper thighs)
-    crisp_hem = (not is_hoodie)
-    is_outer_skirt = shirt_style in (ShirtStyle.SUIT, ShirtStyle.HOODIE)
-    hem_x_flare = 1.038 if is_outer_skirt else 1.024
-    hem_zf_mul = 0.530 if is_outer_skirt else 0.505
-    hem_zb_mul = 0.540 if is_outer_skirt else 0.510
-    hem_bevel_y = th * (0.026 if is_hoodie else 0.018)
+    # Anatomically proportioned garment-aware lower torso (clean athletic/straight drape, zero A-line flare)
+    hem_bevel_y = th * (0.028 if is_hoodie else 0.020)
     y_hem = -th * 0.50
-    hw_base = hem_x * (0.99 if is_hoodie else 1.00) * cc_t
-    hw_hem = hw_base * hem_x_flare
-    hem_td_f = td_base * hem_zf_mul
-    hem_td_b = td_base * hem_zb_mul
-    hw_hip = (0.65 * hem_x + 0.35 * waist_x) * (1.0 + 0.55 * (hem_x_flare - 1.0)) * cc_t
+    (
+        hw_chest, hw_waist, hw_hip, hw_hem, hem_turn,
+        waist_td_f, waist_td_b,
+        hip_td_f, hip_td_b,
+        hem_td_f, hem_td_b,
+        chest_td_f,
+    ) = _compute_torso_profile_envelope(config, sh_x_2d, td_base, cc_t=cc_t)
     torso_levels = [
-        (y_hem,               hw_hem,                                 hem_td_f,                                        hem_td_b,                                        0.0, 0.00, 0.00),
-        (y_hem + hem_bevel_y, hw_hem,                                 hem_td_f,                                        hem_td_b,                                        0.0, 0.00, 0.04),
-        (-th * 0.34,          hw_hip,                                 td_base * (0.505 if is_outer_skirt else 0.488),  td_base * (0.512 if is_outer_skirt else 0.492),  0.0, 0.00, 0.20),
-        (-th * 0.16,          waist_x * 1.005 * cc_t,                 td_base * (0.455 if is_outer_skirt else 0.445),  td_base * (0.460 if is_outer_skirt else 0.450),  0.0, 0.00, 0.42),
-        (th * 0.08,   (0.45 * waist_x + 0.55 * sh_x_2d) * 0.94 * cc_t, td_base * 0.47, td_base * 0.46, 0.36, 0.00, 0.64),
-        (axilla_y,    sh_x_2d * 0.88 * cc_t,                        td_base * 0.48, td_base * 0.48, 0.42, 0.01, 0.79),
-        (sh_y_hyb,    sh_x_2d * 0.91 * cc_t,                        td_base * 0.46, td_base * 0.46, 0.28, 0.01, 0.90),
+        (y_hem,               hw_hem * hem_turn,  hem_td_f * hem_turn,  hem_td_b * hem_turn,  0.0, 0.00, 0.00),
+        (y_hem + hem_bevel_y, hw_hem,             hem_td_f,             hem_td_b,             0.0, 0.00, 0.04),
+        (-th * 0.34,          hw_hip,             hip_td_f,             hip_td_b,             0.0, 0.00, 0.20),
+        (-th * 0.16,          hw_waist,           waist_td_f,           waist_td_b,           0.0, 0.00, 0.42),
+        (th * 0.08,           hw_chest,           chest_td_f,           td_base * 0.465,      0.36, 0.00, 0.64),
+        (axilla_y,            sh_x_2d * 0.88 * cc_t, td_base * 0.48,    td_base * 0.48,       0.42, 0.01, 0.79),
+        (sh_y_hyb,            sh_x_2d * 0.91 * cc_t, td_base * 0.46,    td_base * 0.46,       0.28, 0.01, 0.90),
         (
             y_sh_2d,
             sh_x_2d * 0.91 * cc_t,
@@ -2209,8 +2279,24 @@ def build_connected_torso_arms(
     builder = _QuadCageBuilder()
     rings: List[List[int]] = []
     skip_set = {(6, 5), (6, 11)}
+    hem_curve_amp = th * (0.004 if is_hoodie else 0.008)
     for r_i, (y_v, hw_x, tdf, tdb, pec, sh_b, yn) in enumerate(torso_levels):
         coords = _torso_ring_coords(y_v, hw_x, tdf, tdb, pec=pec, shoulder_bulge=sh_b)
+        if r_i in (0, 1):
+            # Subtle natural shirt-tail drape: center front/back dips softly while side seams lift slightly (zero boxy corners)
+            w_hc = 1.0 if r_i == 0 else 0.55
+            coords = [
+                (
+                    px,
+                    py + w_hc * hem_curve_amp * (
+                        -0.65 if ci in (2, 8)
+                        else (-0.35 if ci in (1, 3, 7, 9)
+                              else (0.30 if ci in (0, 4, 6, 10) else 0.85))
+                    ),
+                    pz,
+                )
+                for ci, (px, py, pz) in enumerate(coords)
+            ]
         if r_i == 5:
             # Round shoulder portal bottom corners in Z and contour a clean circular armpit scoop for sleeveless TANK_TOP vests
             z_diag = float(rest.arm_r) * (0.76 if is_tank else (p_z0 * 0.742 if long_sleeve else 0.64))
@@ -3108,8 +3194,10 @@ def build_connected_torso_arms(
     t_arm = np.clip((ax_abs - x_s0) / max(1e-4, x_s1 - x_s0), 0.0, 1.0)
     smooth_weights *= (1.0 - t_arm * t_arm * (3.0 - 2.0 * t_arm)).astype(np.float32)
     inner_collar = (ax_abs < neck_half * 0.92) & (mesh.sim_verts[:, 1] > th * 0.485)
-    hem_lock = mesh.sim_verts[:, 1] <= (-th * 0.42)
-    smooth_weights[inner_collar | hem_lock] = 0.0
+    smooth_weights[inner_collar] = 0.0
+    # Smooth C1 hem lock ramp from -0.34*th -> -0.465*th (eliminates abrupt Taubin skirt kink near hem!)
+    t_hem = np.clip((mesh.sim_verts[:, 1] - (-th * 0.465)) / max(1e-4, th * 0.125), 0.0, 1.0)
+    smooth_weights *= (t_hem * t_hem * (3.0 - 2.0 * t_hem)).astype(np.float32)
     elb_band = float(rest.uarm_len) * 0.38
     elb_idx_l: List[np.ndarray] = []
     elb_side_l: List[np.ndarray] = []

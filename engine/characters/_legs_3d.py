@@ -19,6 +19,7 @@ from ._manifold_3d import (
     WatertightHumanoidData,
     _QuadCageBuilder,
     _compile_quad_manifold_data,
+    _compute_torso_profile_envelope,
     _compute_rest_skeleton,
 )
 from ._opts import clamp_u8, rgb_luminance, shade_rgb
@@ -145,11 +146,11 @@ def _build_pelvis_and_leg_portals(
     builder: _QuadCageBuilder,
     rest: SkeletonRestPose,
     hip_x: float,
-    hem_x: float,
-    td_base: float,
+    hw_hem_env: float,
+    tdf_hem_env: float,
+    tdb_hem_env: float,
     hem_y_bot: float,
     ap_y: float,
-    is_outer_skirt: bool = False,
 ) -> Tuple[List[int], List[int], List[Tuple[float, float]], List[Tuple[float, float]]]:
     """
     Builds a single closed 26-gon trouser pelvis recessed cleanly inside the torso hem
@@ -162,21 +163,14 @@ def _build_pelvis_and_leg_portals(
     t_r = BONE_INDEX["thigh_R"]
     cc_c = 1.016
 
-    hem_x_flare = 1.038 if is_outer_skirt else 1.024
-    hem_zf_mul = 0.530 if is_outer_skirt else 0.505
-    hem_zb_mul = 0.540 if is_outer_skirt else 0.510
-    hw_hem_env = hem_x * hem_x_flare
-    tdf_hem_env = td_base * hem_zf_mul
-    tdb_hem_env = td_base * hem_zb_mul
-
-    # Narrow inseam saddle + straight vertical outer hip/depth wall carried cleanly inside torso hem cavity
+    # Natural anatomically fitted pelvis recessed cleanly inside torso hem (thin cloth thickness, zero pinch-in!)
     y_hem = -th * 0.50
-    x_mid = max(lr * 0.10, min(hip_x * 0.16, max(lr * 0.12, hip_x - lr * 1.04)))
-    x_hip_outer = hip_x + lr * 1.10 * cc_c
-    z_hip_outer = lr * 1.00 * cc_c
-    x_hip_straight = min(x_hip_outer, hw_hem_env * 0.88)
-    zf_hip_straight = min(z_hip_outer, tdf_hem_env * 0.86)
-    zb_hip_straight = min(z_hip_outer, tdb_hem_env * 0.86)
+    x_mid = max(lr * 0.055, min(hip_x * 0.095, lr * 0.095))
+    x_hip_outer = hip_x + lr * 1.08 * cc_c
+    z_hip_outer = lr * 0.98 * cc_c
+    x_hip_straight = min(x_hip_outer, hw_hem_env * 0.950)
+    zf_hip_straight = min(z_hip_outer, tdf_hem_env * 0.925)
+    zb_hip_straight = min(z_hip_outer, tdb_hem_env * 0.925)
 
     uv_top_y = -th * 0.440
     uv_y_span = max(1e-4, uv_top_y - (hem_y_bot - lr * 0.04))
@@ -208,11 +202,12 @@ def _build_pelvis_and_leg_portals(
             pts.append((px, pz, side_tag))
         return pts
 
+    # Smooth anatomical pelvis contour: recessed top inside waist -> full iliac hip -> subtle trochanter swell below hem
     pel_stations = [
-        (y_hem + th * 0.134, x_hip_straight * 0.85, zf_hip_straight * 0.85, zb_hip_straight * 0.85, 0.0,  0.88, 0.92),
-        (y_hem + th * 0.110, x_hip_straight,        zf_hip_straight,        zb_hip_straight,        0.0,  0.88, 0.94),
-        (y_hem + th * 0.068, x_hip_straight,        zf_hip_straight,        zb_hip_straight,        0.06, 0.84, 0.94),
-        (y_hem - th * 0.025, x_hip_straight,        zf_hip_straight,        zb_hip_straight,        0.24, 0.74, 0.95),
+        (y_hem + th * 0.134, x_hip_straight * 0.84, zf_hip_straight * 0.84, zb_hip_straight * 0.84, 0.0,  0.88, 0.92),
+        (y_hem + th * 0.105, x_hip_straight * 0.94, zf_hip_straight * 0.93, zb_hip_straight * 0.94, 0.0,  0.88, 0.94),
+        (y_hem + th * 0.055, x_hip_straight * 0.985, zf_hip_straight * 0.98, zb_hip_straight * 0.99, 0.06, 0.84, 0.94),
+        (y_hem - th * 0.032, x_hip_straight * 1.00, zf_hip_straight * 1.00, zb_hip_straight * 1.02, 0.24, 0.74, 0.95),
     ]
     pel_rings: List[List[int]] = []
     for y_v, rx_o, rzf_v, rzb_v, t_mix, teth_p, ao_p in pel_stations:
@@ -247,13 +242,13 @@ def _build_pelvis_and_leg_portals(
 
     # 4-Quad Crotch Saddle Strip bridging front edge (r_bot[25], r_bot[0]) to back edge (r_bot[12], r_bot[13]) below y_hem
     r_bot = pel_rings[-1]
-    x_sad_end = x_mid * 0.80
-    x_sad_mid = x_mid * 0.62
+    x_sad_end = x_mid * 0.72
+    x_sad_mid = x_mid * 0.52
     saddle_rows: List[Tuple[int, int]] = [(r_bot[0], r_bot[25])]
     for z_s, y_s, xs, t_leg, ao_s in (
-        (zf_hip_straight * 0.48,  y_hem - th * 0.052, x_sad_end, 0.25, 0.92),
-        (0.0,                     y_hem - th * 0.078, x_sad_mid, 0.22, 0.90),
-        (-zb_hip_straight * 0.48, y_hem - th * 0.052, x_sad_end, 0.25, 0.92),
+        (zf_hip_straight * 0.46,  y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
+        (0.0,                     y_hem - th * 0.092, x_sad_mid, 0.22, 0.88),
+        (-zb_hip_straight * 0.46, y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
     ):
         vl = builder.add_vert((-xs, y_s, z_s), {pel_b: 1.0 - t_leg, t_l: t_leg}, tether=0.66, ao=ao_s)
         vr = builder.add_vert((xs, y_s, z_s),  {pel_b: 1.0 - t_leg, t_r: t_leg}, tether=0.66, ao=ao_s)
@@ -388,29 +383,46 @@ def _build_single_leg_and_shoe(
                 uvs=[_sole_uv(ra[i], va), _sole_uv(ra[j], va), _sole_uv(rb[j], vb), _sole_uv(rb[i], vb)],
             )
 
-    # 1. Trouser Leg Stations plugged straight into shared 16-gon portal cleanly holding outer hip contour
+    # 1. Anatomically monotonic Hip -> Upper Thigh -> Mid-Thigh -> Knee -> Calf -> Ankle trouser silhouette
+    #    Strictly anchored to the pelvis portal (p_outer_x / p_outer_zf / p_outer_zb) so thighs NEVER pinch under
+    #    the shirt hem or balloon wider/deeper than the hips!
     hip_abs = abs(float(hp[0]))
-    gap_half_top = max(lr * 0.13, hip_abs * 0.13)
+    gap_half_top = max(lr * 0.065, hip_abs * 0.075)
     max_med_safe = max(hip_abs * 0.50, (hip_abs - gap_half_top) / cc_c)
-    rx_med_top = min(max_med_safe, lr * 1.18)
-    rx_med_mid = min(max_med_safe, 0.50 * rx_med_top + 0.50 * (lr * 0.94))
-    med_low_ceil = max(hip_abs * 0.50, (hip_abs * 0.92) / cc_c)
-    upper_thigh_y = min(-th * 0.625, hp[1] - ul * 0.22)
-    r_bot_x0, _, _ = builder.verts[portal_ring[0]]
+    rx_med_top = min(max_med_safe, lr * 1.16)
+    rx_med_mid = min(max_med_safe * 0.92, 0.45 * rx_med_top + 0.55 * (lr * 0.92))
+    med_low_ceil = max(hip_abs * 0.50, (hip_abs * 0.90) / cc_c)
+    upper_thigh_y = min(-th * 0.635, hp[1] - ul * 0.24)
     p_outer_x = max(abs(float(builder.verts[v][0])) for v in portal_ring)
     p_outer_zf = max(float(builder.verts[v][2]) for v in portal_ring)
     p_outer_zb = max(-float(builder.verts[v][2]) for v in portal_ring)
-    rx_lat_top = max(lr * 0.90 * cc_c, p_outer_x - hip_abs)
+    # Lateral & Z radii strictly monotonically taper down from hip envelope (zero jodhpur bulge!)
+    rx_lat_hip = max(lr * 0.82 * cc_c, p_outer_x - hip_abs)
+    rx_lat_top = rx_lat_hip * 0.985
+    rx_lat_mid = min(lr * 0.96 * cc_c, rx_lat_hip * 0.930)
+    rx_lat_low = min(lr * 0.89 * cc_c, rx_lat_mid * 0.920)
+    rx_lat_knee = min(lr * 0.82 * cc_c, rx_lat_low * 0.930)
+    rx_lat_calf = min(lr * 0.84 * cc_c, rx_lat_knee * 1.025)
+    rz_f_top = p_outer_zf * 1.035
+    rz_b_top = p_outer_zb * 1.025
+    rz_f_mid = min(lr * 0.95 * cc_c, p_outer_zf * 0.960)
+    rz_b_mid = min(lr * 0.92 * cc_c, p_outer_zb * 0.935)
+    rz_f_low = min(lr * 0.87 * cc_c, rz_f_mid * 0.925)
+    rz_b_low = min(lr * 0.85 * cc_c, rz_b_mid * 0.925)
+    rz_f_knee = min(lr * 0.82 * cc_c, rz_f_low * 0.945)
+    rz_b_knee = min(lr * 0.80 * cc_c, rz_b_low * 0.940)
+    rz_f_calf = min(lr * 0.82 * cc_c, rz_f_knee * 1.00)
+    rz_b_calf = min(lr * 0.87 * cc_c, rz_b_knee * 1.07)
 
     # Tuple: (y, rx_lat, rx_med, rz_f, rz_b, z_shift, w_mix, tether, ao, is_recess)
     trouser_stations = [
-        (upper_thigh_y,      rx_lat_top,         rx_med_top * cc_c, p_outer_zf,       p_outer_zb,       0.0,       {t_b: 0.78, pel_b: 0.22}, 0.74, 0.97, False),
-        (hp[1] - ul * 0.42,  lr * 1.03 * cc_c,   rx_med_mid * cc_c, lr * 1.01 * cc_c, lr * 0.97 * cc_c, lr * 0.05, {t_b: 0.96, s_b: 0.04},   0.84, 0.99, False),
-        (hp[1] - ul * 0.68,  lr * 0.93 * cc_c, min(lr * 0.91, med_low_ceil) * cc_c,  lr * 0.93 * cc_c, lr * 0.90 * cc_c,  lr * 0.04, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
-        (kp_y,               lr * 0.86 * cc_c, min(lr * 0.85, med_low_ceil) * cc_c,  lr * 0.88 * cc_c, lr * 0.86 * cc_c,  lr * 0.03, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
-        (kp_y - ll * 0.28,   lr * 0.90 * cc_c, min(lr * 0.89, med_low_ceil) * cc_c,  lr * 0.89 * cc_c, lr * 0.95 * cc_c, -lr * 0.06, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
-        (kp_y - ll * 0.66,   lr * 0.80 * cc_c, min(lr * 0.80, med_low_ceil) * cc_c,  lr * 0.80 * cc_c, lr * 0.80 * cc_c, -lr * 0.02, {s_b: 0.97, f_b: 0.03},   0.88, 1.00, False),
-        (hem_y,              lr * 0.75 * cc_c, min(lr * 0.75, med_low_ceil) * cc_c,  lr * 0.77 * cc_c, lr * 0.77 * cc_c,  0.0,       {s_b: 0.92, f_b: 0.08},   0.92, 0.98, False),
+        (upper_thigh_y,      rx_lat_top,  rx_med_top * cc_c,                      rz_f_top,         rz_b_top,         0.0,       {t_b: 0.78, pel_b: 0.22}, 0.74, 0.97, False),
+        (hp[1] - ul * 0.44,  rx_lat_mid,  rx_med_mid * cc_c,                      rz_f_mid,         rz_b_mid,         lr * 0.02, {t_b: 0.96, s_b: 0.04},   0.84, 0.99, False),
+        (hp[1] - ul * 0.70,  rx_lat_low,  min(rx_lat_low * 0.96, med_low_ceil),   rz_f_low,         rz_b_low,         lr * 0.02, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
+        (kp_y,               rx_lat_knee, min(rx_lat_knee * 0.98, med_low_ceil),  rz_f_knee,        rz_b_knee,        lr * 0.01, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
+        (kp_y - ll * 0.28,   rx_lat_calf, min(rx_lat_calf * 0.98, med_low_ceil),  rz_f_calf,        rz_b_calf,       -lr * 0.04, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
+        (kp_y - ll * 0.66,   lr * 0.76 * cc_c, min(lr * 0.76, med_low_ceil) * cc_c, min(lr * 0.76 * cc_c, rz_f_calf * 0.92), min(lr * 0.76 * cc_c, rz_b_calf * 0.88), -lr * 0.01, {s_b: 0.97, f_b: 0.03}, 0.88, 1.00, False),
+        (hem_y,              lr * 0.72 * cc_c, min(lr * 0.72, med_low_ceil) * cc_c, min(lr * 0.74 * cc_c, rz_f_calf * 0.88), min(lr * 0.74 * cc_c, rz_b_calf * 0.85),  0.0,       {s_b: 0.92, f_b: 0.08}, 0.92, 0.98, False),
         (hem_y - lr * 0.028, lr * 0.74 * cc_c, lr * 0.74 * cc_c,  lr * 0.76 * cc_c, lr * 0.76 * cc_c,  0.0,       {s_b: 0.90, f_b: 0.10},   0.92, 0.94, False),
         (hem_y + lr * 0.02,  lr * 0.58 * cc_c, lr * 0.58 * cc_c,  lr * 0.61 * cc_c, lr * 0.61 * cc_c,  0.0,       {s_b: 0.82, f_b: 0.18},   0.92, 0.72, True),
     ]
@@ -881,18 +893,21 @@ def build_connected_legs(
         rest.bone_dirs[BONE_INDEX[f_k]] = (0.0, 0.0, 1.0)
 
     builder = _QuadCageBuilder()
-    is_hoodie = (shirt_style == ShirtStyle.HOODIE)
-    is_outer_skirt = shirt_style in (ShirtStyle.SUIT, ShirtStyle.HOODIE)
-    _, _, sh_x_2d, _, hem_ratio, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
-    hem_x = sh_x_2d * (max(hem_ratio, 0.96) * 0.984 if is_hoodie else hem_ratio) * (0.99 if is_hoodie else 1.00) * 1.055
+    _, _, sh_x_2d, _, _, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
     td_base = max(tw_2d * 0.34, th * 0.23)
+    _, _, _, hw_hem_e, hem_turn_e, _, _, _, _, tdf_hem_e, tdb_hem_e, _ = _compute_torso_profile_envelope(
+        config, sh_x_2d, td_base, cc_t=1.055,
+    )
     hem_raise = min(float(rest.lleg_len) * 0.15, float(rest.leg_r) * 0.38)
     ap_y_l = float(rest.bone_heads[BONE_INDEX["foot_L"]][1])
     hem_y_bot = ap_y_l + hem_raise
 
     portal_l, portal_r, ang_l, ang_r = _build_pelvis_and_leg_portals(
-        builder, rest, hip_x=hip_x, hem_x=hem_x, td_base=td_base, hem_y_bot=hem_y_bot, ap_y=ap_y_l,
-        is_outer_skirt=is_outer_skirt,
+        builder, rest, hip_x=hip_x,
+        hw_hem_env=hw_hem_e * hem_turn_e,
+        tdf_hem_env=tdf_hem_e * hem_turn_e,
+        tdb_hem_env=tdb_hem_e * hem_turn_e,
+        hem_y_bot=hem_y_bot, ap_y=ap_y_l,
     )
     _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l)
     _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r)
