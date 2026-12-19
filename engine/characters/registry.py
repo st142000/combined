@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import skia
 
 from .config import CharacterConfig, _coerce_rgb, _coerce_str_tuple
+from .dna import CharacterDNA
 from .presets import CharacterPresets
 from .types import ShirtStyle
 
@@ -140,16 +141,22 @@ def load_client_characters(
 
 
 def _materialize_entry(entry: Any) -> CharacterConfig:
-    """Converts a registry entry (factory, CharacterConfig, or dict) into a fresh CharacterConfig."""
+    """Converts a registry entry (factory, CharacterConfig, CharacterDNA, or dict) into a fresh CharacterConfig."""
     if callable(entry):
         res = entry()
         if isinstance(res, CharacterConfig):
             return replace(res)
+        if isinstance(res, CharacterDNA):
+            return res.to_config()
         if isinstance(res, Mapping):
             return CharacterConfig.from_dict(res)
-        raise TypeError(f"Character factory must return CharacterConfig or mapping, got {type(res).__name__}")
+        raise TypeError(
+            f"Character factory must return CharacterConfig, CharacterDNA, or mapping, got {type(res).__name__}"
+        )
     if isinstance(entry, CharacterConfig):
         return replace(entry)
+    if isinstance(entry, CharacterDNA):
+        return entry.to_config()
     if isinstance(entry, Mapping):
         return CharacterConfig.from_dict(entry)
     raise TypeError(f"Unsupported character registry entry type: {type(entry).__name__}")

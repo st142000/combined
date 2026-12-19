@@ -232,12 +232,40 @@ class CharacterConfig:
                 raw[key] = list(val)
         return raw
 
+    def to_dna(self, *, display_name: str = "", notes: str = "") -> Any:
+        """Converts this flat `CharacterConfig` into a composable `CharacterDNA`."""
+        from .dna import CharacterDNA
+
+        return CharacterDNA.from_config(self, display_name=display_name, notes=notes)
+
+    @classmethod
+    def from_dna(
+        cls,
+        dna: Any,
+        base: Optional["CharacterConfig"] = None,
+        *,
+        clamp: bool = True,
+    ) -> "CharacterConfig":
+        """Compiles a `CharacterDNA` (or nested DNA dict) into a `CharacterConfig`."""
+        from .dna import CharacterDNA
+
+        if isinstance(dna, CharacterDNA):
+            return dna.to_config(base=base, clamp=clamp)
+        if isinstance(dna, Mapping):
+            base_dna = CharacterDNA.from_config(base) if base is not None else None
+            return CharacterDNA.from_dict(dna, base=base_dna, clamp=clamp).to_config(base=base, clamp=clamp)
+        raise TypeError(f"Expected CharacterDNA or mapping, got {type(dna).__name__}")
+
     @classmethod
     def from_dict(cls, data: Optional[Mapping[str, Any]], base: Optional["CharacterConfig"] = None) -> "CharacterConfig":
-        """Constructs a `CharacterConfig` from a dictionary, optionally starting from a preset or base config."""
+        """Constructs a `CharacterConfig` from a flat dict or nested `CharacterDNA` dict."""
         if not data and base is None:
             return cls()
         payload = dict(data or {})
+        from .dna import is_dna_mapping
+
+        if is_dna_mapping(payload):
+            return cls.from_dna(payload, base=base, clamp=False)
         preset_name = payload.pop("preset", None)
         if base is not None:
             cfg_dict = asdict(base)

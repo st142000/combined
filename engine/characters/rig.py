@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional, Tuple
 from engine.core.surface import Surface
 from engine.nodes import NodeGroup
 from .config import CharacterConfig
+from .dna import CharacterDNA
 from ._render_3d import _release_hybrid_state
 from ._rig_builder import _RigBuilderMixin
 from ._rig_fk import _RigFKMixin
@@ -25,7 +26,7 @@ class PuppetCharacter(_RigFKMixin, _RigBuilderMixin, _RigRenderMixin, _RigStampM
     def __init__(
         self,
         scale_factor: float = 100,
-        config: Optional[CharacterConfig] = None,
+        config: Optional[Any] = None,
         use_gl: bool = True,
         **kwargs,
     ):
@@ -33,7 +34,14 @@ class PuppetCharacter(_RigFKMixin, _RigBuilderMixin, _RigRenderMixin, _RigStampM
         super().__init__(**kwargs)
         self.scale_factor = scale_factor
         self._use_gl = bool(use_gl)
-        self.config = replace(config) if config is not None else CharacterConfig()
+        self.dna: Optional[CharacterDNA] = None
+        if isinstance(config, CharacterDNA):
+            self.dna = config
+            self.config = config.to_config()
+        elif config is not None:
+            self.config = replace(config)
+        else:
+            self.config = CharacterConfig()
         self.config.use_gl = (self._use_gl and self.config.use_gl) if hasattr(self.config, "use_gl") else self._use_gl
         self._body_params = self.config.get_body_params()
 
@@ -112,9 +120,13 @@ class PuppetCharacter(_RigFKMixin, _RigBuilderMixin, _RigRenderMixin, _RigStampM
             _release_hybrid_state(st_hyb)
             self._state_hybrid_3d = None
 
-    def rebuild(self, new_config: Optional[CharacterConfig] = None) -> None:
-        """Rebuilds the puppet hierarchy after changes to config or scale_factor."""
-        if new_config is not None:
+    def rebuild(self, new_config: Optional[Any] = None) -> None:
+        """Rebuilds the puppet hierarchy after changes to config/DNA or scale_factor."""
+        if isinstance(new_config, CharacterDNA):
+            self.dna = new_config
+            self.config = new_config.to_config(base=self.config)
+        elif new_config is not None:
+            self.dna = None
             self.config = replace(new_config)
         use_gl_pref = getattr(self, "_use_gl", True)
         if hasattr(self.config, "use_gl"):

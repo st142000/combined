@@ -24,6 +24,26 @@ from .config import (
     CharacterConfig,
 )
 
+from .dna import (
+    AccessoriesDNA,
+    BodyDNA,
+    CharacterDNA,
+    CustomLayersDNA,
+    DNAValidationIssue,
+    DNAValidationReport,
+    DNA_ENUM_CHOICES,
+    DNA_FLOAT_BOUNDS,
+    DNA_SCHEMA_VERSION,
+    FaceDNA,
+    HairDNA,
+    SkinDNA,
+    WardrobeDNA,
+    clamp_dna,
+    dna_json_schema,
+    is_dna_mapping,
+    validate_dna,
+)
+
 from .presets import (
     CharacterPresets,
 )
@@ -138,8 +158,25 @@ __all__ = [
     "WHITE",
     "FEATURE_COLOR",
     "MOUTH_COLOR",
-    # Config & Presets
+    # Config, DNA & Presets
     "CharacterConfig",
+    "CharacterDNA",
+    "BodyDNA",
+    "FaceDNA",
+    "SkinDNA",
+    "HairDNA",
+    "WardrobeDNA",
+    "AccessoriesDNA",
+    "CustomLayersDNA",
+    "DNA_SCHEMA_VERSION",
+    "DNA_FLOAT_BOUNDS",
+    "DNA_ENUM_CHOICES",
+    "DNAValidationIssue",
+    "DNAValidationReport",
+    "validate_dna",
+    "clamp_dna",
+    "dna_json_schema",
+    "is_dna_mapping",
     "CharacterPresets",
     # Client Registry & Custom Layers
     "STUDIO_GLASSES_PEWTER",
