@@ -44,6 +44,21 @@ from .dna import (
     validate_dna,
 )
 
+from .from_reference import (
+    ReferenceFitResult,
+    ReferencePriors,
+    VLMCallable,
+    build_critique_delta_prompt,
+    build_initial_dna_prompt,
+    create_character_from_reference,
+    extract_json_object,
+    extract_reference_priors,
+    gray_world_white_balance,
+    make_gemini_vlm_callable,
+    priors_from_landmarks,
+    render_dna_verification_sheet,
+)
+
 from .presets import (
     CharacterPresets,
 )
@@ -177,6 +192,19 @@ __all__ = [
     "clamp_dna",
     "dna_json_schema",
     "is_dna_mapping",
+    # Reference Image -> CharacterDNA Pipeline
+    "ReferencePriors",
+    "ReferenceFitResult",
+    "VLMCallable",
+    "gray_world_white_balance",
+    "priors_from_landmarks",
+    "extract_reference_priors",
+    "extract_json_object",
+    "build_initial_dna_prompt",
+    "build_critique_delta_prompt",
+    "make_gemini_vlm_callable",
+    "render_dna_verification_sheet",
+    "create_character_from_reference",
     "CharacterPresets",
     # Client Registry & Custom Layers
     "STUDIO_GLASSES_PEWTER",

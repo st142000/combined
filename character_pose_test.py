@@ -98,7 +98,14 @@ def resolve_any_character(spec: str) -> Tuple[str, CharacterConfig]:
     if not raw:
         raw = "flavia"
 
-    if ":" in raw:
+    if raw.lower().endswith(".json") and os.path.isfile(raw):
+        from engine.characters.dna import CharacterDNA
+
+        dna = CharacterDNA.load_json(raw)
+        lbl = dna.display_name or dna.character_id or os.path.basename(raw)
+        return lbl, dna.to_config(clamp=True)
+
+    if ":" in raw and not os.path.isfile(raw):
         cl_name, ch_name = raw.split(":", 1)
         return raw, resolve_character_config(client_name=cl_name.strip(), character_name=ch_name.strip())
 

@@ -127,12 +127,22 @@ def load_client_characters(
     """
     if not client_name:
         return {}, None
-    mod = _import_client_characters_module(str(client_name).strip())
-    if mod is None:
-        return {}, None
-    raw_map = getattr(mod, "CLIENT_CHARACTERS", None)
+    clean_name = str(client_name).strip()
+    mod = _import_client_characters_module(clean_name)
+    raw_map = getattr(mod, "CLIENT_CHARACTERS", None) if mod is not None else None
     char_map = dict(raw_map) if isinstance(raw_map, Mapping) else {}
-    default_key = getattr(mod, "DEFAULT_CHARACTER", None)
+    default_key = getattr(mod, "DEFAULT_CHARACTER", None) if mod is not None else None
+
+    # Auto-discover saved `*.dna.json` files inside `clients/<client>/_brand/`
+    brand_dir = (_repo_root() / "clients" / clean_name / "_brand").resolve()
+    if brand_dir.is_dir():
+        for dna_file in sorted(brand_dir.glob("*.dna.json")):
+            key = dna_file.name[:-len(".dna.json")]
+            if key and _resolve_key_insensitive(char_map, key) is None:
+                char_map[key] = lambda p=dna_file: CharacterDNA.load_json(p)
+
+    if not char_map:
+        return {}, None
     if default_key is not None:
         default_key = str(default_key)
     elif char_map:
