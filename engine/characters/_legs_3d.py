@@ -877,7 +877,7 @@ def build_connected_legs(
     config: Any, scale_factor: float = 100.0, subdiv_levels: int = 2,
 ) -> ConnectedLegsData:
     """Builds closed watertight 3D legs + sculpted shoes aligned to 2.5D rig hip & ankle coords."""
-    rest = _compute_rest_skeleton(scale_factor, config, a_pose_deg=22.0)
+    rest = _compute_rest_skeleton(scale_factor, config, a_pose_deg=42.0)
     bp = config.get_body_params() if hasattr(config, "get_body_params") else {
         "torso_w": 1.0, "torso_h": 1.0, "head_scale": 1.0, "arm_len": 1.0, "leg_len": 1.0, "limb_thick": 1.0,
     }

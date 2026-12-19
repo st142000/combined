@@ -260,7 +260,7 @@ def _eval_posed_mesh(hyb: Any, rig: Any) -> Tuple[np.ndarray, np.ndarray]:
         sv = sk.enforce_armpit_smooth_numba(
             sv, hyb.nbr_offsets, hyb.nbr_indices,
             pit_idx, hyb.armpit_fair_side, hyb.armpit_fair_pit_w, hyb.armpit_fair_top_w,
-            pp[0], pp[1], pp[2], pp[3], cu, 10, 0.45,
+            pp[0], pp[1], pp[2], pp[3], cu, 16, 0.45,
         )
     return sv, pp
 
@@ -1330,12 +1330,12 @@ def test_crossed_arms_zero_interpenetration_all_archetypes() -> None:
 def test_armpit_and_shoulder_smooth_all_poses_garments() -> None:
     """Guarantees fold-free, smooth armpit geometry across every garment style, archetype, bending angle, and yaw."""
     cfgs = [
-        ("gridnum_suit",  CharacterConfig(character_id="gridnum_host", body_type=BodyType.TALL, face_shape=FaceShape.OVAL, shirt_style=ShirtStyle.SUIT, tie=True, width_factor=1.16, head_scale=0.92, limb_thickness=1.07), 65.0),
-        ("athlete_tank",  CharacterPresets.athlete(), 62.0),
-        ("casual_tshirt", CharacterPresets.casual(), 68.0),
-        ("dev_hoodie",    CharacterPresets.software_engineer(), 65.0),
-        ("woman_dress",   CharacterPresets.woman_leader(), 66.0),
-        ("child_tshirt",  CharacterPresets.child(), 74.0),
+        ("gridnum_suit",  CharacterConfig(character_id="gridnum_host", body_type=BodyType.TALL, face_shape=FaceShape.OVAL, shirt_style=ShirtStyle.SUIT, tie=True, width_factor=1.16, head_scale=0.92, limb_thickness=1.07), 102.0),
+        ("athlete_tank",  CharacterPresets.athlete(), 95.0),
+        ("casual_tshirt", CharacterPresets.casual(), 95.0),
+        ("dev_hoodie",    CharacterPresets.software_engineer(), 102.0),
+        ("woman_dress",   CharacterPresets.woman_leader(), 105.0),
+        ("child_tshirt",  CharacterPresets.child(), 85.0),
     ]
     poses = [
         ("Idle",     dict(sl=98.0, el=92.0, sr=82.0, er=88.0)),
@@ -1415,7 +1415,7 @@ def test_armpit_and_shoulder_smooth_all_poses_garments() -> None:
             sv = sk.enforce_armpit_smooth_numba(
                 sv, hyb.nbr_offsets, hyb.nbr_indices,
                 hyb.armpit_fair_idx, hyb.armpit_fair_side, hyb.armpit_fair_pit_w, hyb.armpit_fair_top_w,
-                ap[0], ap[1], ap[2], ap[3], c_up, 10, 0.45,
+                ap[0], ap[1], ap[2], ap[3], c_up, 16, 0.45,
             )
             assert np.all(np.isfinite(sv)), f"{nm} {pnm}: non-finite vertices"
             v0, v1, v2 = sv[tris[:, 0]], sv[tris[:, 1]], sv[tris[:, 2]]
@@ -1424,6 +1424,81 @@ def test_armpit_and_shoulder_smooth_all_poses_garments() -> None:
             angs = np.degrees(np.arccos(np.clip(np.sum(fn[pe_pit[:, 2]] * fn[pe_pit[:, 3]], axis=1), -1.0, 1.0)))
             max_a = float(angs.max())
             assert max_a <= max_deg, f"{nm} {pnm}: sharp armpit crease detected ({max_a:.1f} deg > {max_deg:.1f} deg)"
+            vis_m = ((fn[pe_pit[:, 2]] @ c_fwd) > 0.25) & ((fn[pe_pit[:, 3]] @ c_fwd) > 0.25)
+            if np.any(vis_m):
+                vis_a = float(angs[vis_m].max())
+                assert vis_a <= 74.0, f"{nm} {pnm}: sharp visible front armpit edge ({vis_a:.1f} deg > 74.0 deg)"
+
+    # Verify ZERO enclosed armpit holes across ALL 13 canonical presets (Idle 100/80 & 98/82)
+    preset_cfgs = [
+        ("software_engineer", CharacterPresets.software_engineer()),
+        ("businessman",       CharacterPresets.businessman()),
+        ("scientist",         CharacterPresets.scientist()),
+        ("woman_leader",      CharacterPresets.woman_leader()),
+        ("gentleman",         CharacterPresets.gentleman()),
+        ("student",           CharacterPresets.student()),
+        ("aviator",           CharacterPresets.aviator()),
+        ("casual",            CharacterPresets.casual()),
+        ("classic_man",       CharacterPresets.classic_man()),
+        ("athlete",           CharacterPresets.athlete()),
+        ("punk",              CharacterPresets.punk()),
+        ("child",             CharacterPresets.child()),
+        ("default",           CharacterPresets.default()),
+    ]
+    for p_nm, cfg_p in preset_cfgs:
+        hyb_p = build_connected_torso_arms(cfg_p, scale_factor=100.0, subdiv_levels=2)
+        m_p = hyb_p.mesh
+        rp_p = m_p.rest_pose
+        rtris_p = m_p.render_tris
+        for sr_v, er_v, sl_v, el_v in ((80.0, 87.0, 100.0, 93.0), (82.0, 88.0, 98.0, 92.0)):
+            sv_p, _ = _eval_posed_mesh(hyb_p, _make_mock_rig(cfg_p, sr=sr_v, er=er_v, sl=sl_v, el=el_v, yaw=0.0))
+            rv_p = sv_p[m_p.render_sim_idx]
+            y_hi_p = float(rp_p.torso_h * 0.56)
+            y_lo_p = float(rp_p.torso_h * 0.04)
+            x_sp_p = float(rp_p.torso_w * 0.82)
+            for s_lbl, (x0_p, x1_p) in (("L", (-x_sp_p, -rp_p.torso_w * 0.04)), ("R", (rp_p.torso_w * 0.04, x_sp_p))):
+                W_p = 90
+                sx_p = W_p / (x1_p - x0_p)
+                H_p = max(20, int(round((y_hi_p - y_lo_p) * sx_p)))
+                mb_p = np.zeros((H_p, W_p), dtype=np.int8)
+                px_p = (rv_p[:, 0] - x0_p) * sx_p
+                py_p = (y_hi_p - rv_p[:, 1]) * sx_p
+                tin_p = (
+                    (np.maximum(np.maximum(px_p[rtris_p[:, 0]], px_p[rtris_p[:, 1]]), px_p[rtris_p[:, 2]]) >= 0)
+                    & (np.minimum(np.minimum(px_p[rtris_p[:, 0]], px_p[rtris_p[:, 1]]), px_p[rtris_p[:, 2]]) < W_p)
+                    & (np.maximum(np.maximum(py_p[rtris_p[:, 0]], py_p[rtris_p[:, 1]]), py_p[rtris_p[:, 2]]) >= 0)
+                    & (np.minimum(np.minimum(py_p[rtris_p[:, 0]], py_p[rtris_p[:, 1]]), py_p[rtris_p[:, 2]]) < H_p)
+                )
+                for ti_p in np.nonzero(tin_p)[0]:
+                    a_p, b_p, c_p = rtris_p[ti_p]
+                    xa_p, ya_p = px_p[a_p], py_p[a_p]
+                    xb_p, yb_p = px_p[b_p], py_p[b_p]
+                    xc_p, yc_p = px_p[c_p], py_p[c_p]
+                    ix0_p = max(0, int(math.floor(min(xa_p, xb_p, xc_p))))
+                    ix1_p = min(W_p - 1, int(math.ceil(max(xa_p, xb_p, xc_p))))
+                    iy0_p = max(0, int(math.floor(min(ya_p, yb_p, yc_p))))
+                    iy1_p = min(H_p - 1, int(math.ceil(max(ya_p, yb_p, yc_p))))
+                    det_p = (yb_p - yc_p) * (xa_p - xc_p) + (xc_p - xb_p) * (ya_p - yc_p)
+                    if abs(det_p) < 1e-8:
+                        continue
+                    inv_p = 1.0 / det_p
+                    xs_p = np.arange(ix0_p, ix1_p + 1, dtype=np.float32) + 0.5
+                    ys_p = np.arange(iy0_p, iy1_p + 1, dtype=np.float32) + 0.5
+                    XX_p, YY_p = np.meshgrid(xs_p, ys_p)
+                    w0_p = ((yb_p - yc_p) * (XX_p - xc_p) + (xc_p - xb_p) * (YY_p - yc_p)) * inv_p
+                    w1_p = ((yc_p - ya_p) * (XX_p - xc_p) + (xa_p - xc_p) * (YY_p - yc_p)) * inv_p
+                    w2_p = 1.0 - w0_p - w1_p
+                    ins_p = (w0_p >= -1e-4) & (w1_p >= -1e-4) & (w2_p >= -1e-4)
+                    if np.any(ins_p):
+                        mb_p[iy0_p:iy1_p + 1, ix0_p:ix1_p + 1][ins_p] = 1
+                for r_i in range(H_p):
+                    row_p = mb_p[r_i]
+                    nz_p = np.nonzero(row_p > 0)[0]
+                    if len(nz_p) >= 2:
+                        zs_p = np.nonzero(row_p[nz_p[0]:nz_p[-1] + 1] == 0)[0] + nz_p[0]
+                        if len(zs_p) > 0:
+                            is_enc = any(np.any(mb_p[:r_i, cz] > 0) and np.any(mb_p[r_i + 1:, cz] > 0) for cz in zs_p)
+                            assert not is_enc, f"{p_nm} ({sl_v}/{sr_v}) {s_lbl}: enclosed armpit hole detected"
 
 
 

@@ -2331,7 +2331,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             posed_arm_pts[2],
             posed_arm_pts[3],
             chest_up,
-            10,
+            16,
             0.45,
         )
     s_verts = apply_hand_psd_numba(
