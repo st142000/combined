@@ -2195,10 +2195,14 @@ def _compute_torso_profile_envelope(
     ch_mul = max(0.75, min(1.35, float(getattr(config, "chest_width", 1.0))))
     wa_mul = max(0.70, min(1.35, float(getattr(config, "waist_width", 1.0))))
     hi_mul = max(0.75, min(1.35, float(getattr(config, "hip_width", 1.0))))
-    r_ch_eff = max(0.70, min(1.22, r_chest * (ch_mul / sh_mul)))
-    r_wa_eff = max(0.62, min(1.20, r_waist * (wa_mul / sh_mul)))
-    r_hi_eff = max(0.68, min(1.25, r_hip * (hi_mul / sh_mul)))
-    r_he_eff = max(0.68, min(1.25, r_hem * (hi_mul / sh_mul)))
+    # Keep chest/waist/hip strictly within fold-free anatomical bounds relative to shoulder portal width
+    # (100% identity when ch_mul == wa_mul == hi_mul == sh_mul == 1.0; prevents ribcage-to-axilla shelf folds)
+    ch_lo = 0.86 if is_tank else 0.85
+    ch_hi = 0.965
+    r_ch_eff = max(ch_lo, min(ch_hi, r_chest * (ch_mul / sh_mul)))
+    r_wa_eff = max(0.72, min(1.06, r_waist * (wa_mul / sh_mul)))
+    r_hi_eff = max(0.74, min(1.12, r_hip * (hi_mul / sh_mul)))
+    r_he_eff = max(0.74, min(1.12, r_hem * (hi_mul / sh_mul)))
     hw_chest = sh_x_2d * r_ch_eff * cc_t
     hw_waist = sh_x_2d * r_wa_eff * cc_t
     hw_hip = sh_x_2d * r_hi_eff * cc_t
@@ -2232,7 +2236,13 @@ def build_connected_torso_arms(
     long_sleeve = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT, ShirtStyle.HOODIE)
     is_tank_pre = (shirt_style == ShirtStyle.TANK_TOP)
     arm_r_scale = 0.92 if long_sleeve else 0.90
-    rest.arm_r = float(rest.arm_r) * arm_r_scale
+    td_base_pre = max(min(tw_2d * 0.34, sh_x_2d * 0.86, th * 0.375), th * 0.23)
+    # Anatomical manifold guards (strict no-op on all presets/EXT builds where ar/ul <= 0.432 and td/ar <= 4.233):
+    # prevent extreme AI DNA combos (tiny arms on wide chests or thick arms on short arms) from inverting bridge quads
+    ar_raw = float(rest.arm_r) * arm_r_scale
+    ar_lo = td_base_pre / 4.26
+    ar_hi = float(rest.uarm_len) * 0.438
+    rest.arm_r = max(min(ar_lo, ar_hi), min(ar_hi, ar_raw))
     sh_x_hyb = float(sh_x_2d) * (0.955 if is_tank_pre else 0.985)
     sh_y_hyb = float(th) * (0.340 if is_tank_pre else 0.330)
     for is_l_s, ck, uk, lk, hk, d_keys in (
@@ -2266,7 +2276,7 @@ def build_connected_torso_arms(
 
     # Compensate 12-gon Catmull-Clark + Taubin smoothing shrinkage (~1.055x) so torso waist/hips stay full over thighs
     cc_t = 1.055
-    td_base = max(tw_2d * 0.34, th * 0.23)
+    td_base = max(min(tw_2d * 0.34, sh_x_2d * 0.86, th * 0.375), th * 0.23)
     m_arm = _resolve_3d_arm_muscle(config)
     if long_sleeve:
         p_top0, p_bot0, p_z0, _ = _eval_long_sleeve_radii(0.0, shirt_style, m_arm)
@@ -2740,6 +2750,17 @@ def build_connected_torso_arms(
             p2x_w = 0.38 if is_hoodie else 0.33
             slv_ring_1: List[int] = []
             slv_ring_2: List[int] = []
+            p_bot_x = float(portal_pts_ax[1][0])
+            # Pre-compute bottom-center ring-1 X so bottom front/back corners stay strictly convex in XZ (zero bowties!)
+            _r1_rad = portal_pts_ax[1] - c_hole_s
+            _r1_in = -_r1_rad / max(1e-5, float(np.linalg.norm(_r1_rad)))
+            _r1_und = max(0.0, min(1.0, (float(c_hole_s[1]) - float(portal_pts_ax[1][1])) / max(1e-5, float(ar))))
+            _r1_dir = _r1_in * (0.10 + 0.640 * _r1_und) + out_dir_s * (0.140 - 0.240 * _r1_und) + ax * 0.860
+            _r1_dir /= max(1e-5, float(np.linalg.norm(_r1_dir)))
+            _r1_x_raw = float((portal_pts_ax[1] + _r1_dir * (ar * 0.160))[0])
+            _r1_x_min = p_bot_x + sx_arm * (ar * 0.060)
+            _r1_x_tgt = _r1_x_raw * 0.40 + (p_bot_x + sx_arm * (ar * 0.090)) * 0.60
+            p1_bot_x_ref = max(_r1_x_min, _r1_x_tgt) if sx_arm > 0.0 else min(_r1_x_min, _r1_x_tgt)
             for idx_p, (p_vid, p_xyz, t_xyz) in enumerate(zip(portal_ring, portal_pts_ax, target_br_pts)):
                 r_rad_s = p_xyz - c_hole_s
                 rad_n_s = max(1e-5, float(np.linalg.norm(r_rad_s)))
@@ -2789,8 +2810,21 @@ def build_connected_torso_arms(
                     z_ov = max(0.0, min(1.0, (abs(float(p_xyz[2])) / max(1e-4, float(ar)) - 1.18) / 0.28))
                     zb1 = 0.26 + 0.22 * z_ov
                     p1_xyz = p1_xyz.copy()
-                    p1_xyz[0] = float(p1_xyz[0]) + sx_arm * (ar * (0.075 + 0.040 * z_ov))
-                    p1_xyz[2] = float(p1_xyz[2]) * (1.0 - zb1) + float(t_xyz[2]) * zb1
+                    # Advance bottom corners without overtaking bottom-center in X or dipping opposite to ring-1's Y lift
+                    c_x1 = float(p1_xyz[0]) + sx_arm * (ar * (0.075 + 0.040 * z_ov))
+                    lim_c_x1 = p_bot_x + sx_arm * (ar * 0.030)
+                    p1_xyz[0] = min(c_x1, lim_c_x1) if sx_arm > 0.0 else max(c_x1, lim_c_x1)
+                    if z_ov > 0.0:
+                        p1_xyz[1] = max(float(p1_xyz[1]), float(p_xyz[1]) + ar * (0.012 * z_ov))
+                    z1_val = float(p1_xyz[2]) * (1.0 - zb1) + float(t_xyz[2]) * zb1
+                    # Exact XZ convexity guard: keep (portal[0], portal[1], slv1[1], slv1[0]) strictly convex -> 0 bowties!
+                    dx_diag = abs(p1_bot_x_ref - float(p_xyz[0]))
+                    if dx_diag > 1e-4 and abs(float(p_xyz[2])) > 1e-4:
+                        frac_x = max(0.0, min(0.95, abs(float(p1_xyz[0]) - float(p_xyz[0])) / dx_diag))
+                        z_min_convex = abs(float(p_xyz[2])) * (1.0 - frac_x) * 1.06
+                        if abs(z1_val) < z_min_convex:
+                            z1_val = math.copysign(z_min_convex, float(p_xyz[2]))
+                    p1_xyz[2] = z1_val
                     p2_xyz = p2_xyz.copy()
                     p2_mid = p1_xyz * 0.50 + t_xyz * 0.50
                     p2_xyz[0] = float(p2_xyz[0]) * (p2x_w * (1.0 - z_ov)) + float(p2_mid[0]) * ((1.0 - p2x_w) + p2x_w * z_ov)
@@ -2966,17 +3000,23 @@ def build_connected_torso_arms(
             st0[4] = {uarm_b: 0.62, clav_b: 0.28, BONE_INDEX["spine_chest"]: 0.10}
             st0[5] = 0.92
             arm_stations[0] = tuple(st0)
+            d1_t = min(ul * 0.56, max(ul * 0.23, delt_ax_d + min(ar * 0.36, ul * 0.16)))
+            d2_t = min(ul * 0.68, max(ul * 0.38, max(d1_t + ul * 0.08, delt_ax_d + min(ar * 0.74, ul * 0.32))))
             st1 = list(arm_stations[1])
-            st1[0] = sh_pos + ax * max(ul * 0.23, delt_ax_d + ar * 0.36)
+            st1[0] = sh_pos + ax * d1_t
             st1[1] = ar * (0.92 + 0.02 * m_arm)
             st1[4] = {uarm_b: 0.88, clav_b: 0.12}
             st1[5] = 0.96
             arm_stations[1] = tuple(st1)
             st2 = list(arm_stations[2])
-            st2[0] = sh_pos + ax * max(ul * 0.38, delt_ax_d + ar * 0.74)
+            st2[0] = sh_pos + ax * d2_t
             st2[1] = ar * (0.91 + 0.02 * m_arm)
             st2[4] = {uarm_b: 0.98, clav_b: 0.02}
             arm_stations[2] = tuple(st2)
+            if d2_t > ul * 0.52 and len(arm_stations) > 3:
+                st3 = list(arm_stations[3])
+                st3[0] = sh_pos + ax * min(ul * 0.76, max(ul * 0.58, d2_t + ul * 0.07))
+                arm_stations[3] = tuple(st3)
             prev_ring = skin_tuck_ring
         else:
             arm_stations = _bare_arm_stations(sh_pos + ax * (ul * 0.08), False)

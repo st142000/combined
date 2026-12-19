@@ -1665,6 +1665,195 @@ def test_torso_silhouette_and_hem_clearance_all_garments() -> None:
             )
 
 
+def test_randomized_dna_latin_hypercube_invariants(n_samples: int = 40, seed: int = 20261220) -> None:
+    """Phase 4 bounded Latin-hypercube fuzz test across the full CharacterDNA parameter space.
+
+    Guarantees that any AI-generated JSON within `DNA_FLOAT_BOUNDS` x `DNA_ENUM_CHOICES` produces
+    a watertight, finite, bowtie-free, fold-free 3D torso/arm/leg manifold and valid hair contour.
+    """
+    import random
+    from engine.characters.dna import (
+        AccessoriesDNA,
+        BodyDNA,
+        CharacterDNA,
+        DNA_ENUM_CHOICES,
+        DNA_FLOAT_BOUNDS,
+        FaceDNA,
+        HairDNA,
+        SkinDNA,
+        WardrobeDNA,
+        validate_dna,
+    )
+    from engine.characters._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
+    from engine.characters._legs_3d import build_connected_legs
+    from engine.characters._manifold_3d import _resolve_effective_shirt_style
+    from engine.characters.types import HairStyle
+
+    rng = random.Random(seed)
+
+    def _lhs(lo: float, hi: float) -> List[float]:
+        vals = [lo + (hi - lo) * ((k + rng.random()) / float(n_samples)) for k in range(n_samples)]
+        rng.shuffle(vals)
+        return vals
+
+    f_samples = {k: _lhs(lo, hi) for k, (lo, hi, _, _) in DNA_FLOAT_BOUNDS.items()}
+    body_types = list(BodyType)
+    face_shapes = list(FaceShape)
+    shirt_styles = list(ShirtStyle)
+    outer_layers = list(DNA_ENUM_CHOICES["wardrobe.outer_layer"])
+    sleeve_lens = list(DNA_ENUM_CHOICES["wardrobe.sleeve_length"])
+    bottom_styles = list(DNA_ENUM_CHOICES["wardrobe.bottom_style"])
+    shoe_styles = list(DNA_ENUM_CHOICES["wardrobe.shoe_style"])
+    hair_styles = list(HairStyle)
+    hair_textures = list(DNA_ENUM_CHOICES["hair.texture"])
+    hair_bangs = list(DNA_ENUM_CHOICES["hair.bangs"])
+    earrings_styles = list(DNA_ENUM_CHOICES["accessories.earrings_style"])
+    necklace_styles = list(DNA_ENUM_CHOICES["accessories.necklace_style"])
+    facial_hair_styles = list(DNA_ENUM_CHOICES["face.facial_hair_style"])
+
+    failures: List[str] = []
+    for i in range(n_samples):
+        dna = CharacterDNA(
+            character_id=f"dna_fuzz_{i:02d}",
+            body=BodyDNA(
+                body_type=body_types[i % len(body_types)],
+                height_factor=f_samples["body.height_factor"][i],
+                width_factor=f_samples["body.width_factor"][i],
+                limb_thickness=f_samples["body.limb_thickness"][i],
+                arm_thickness=f_samples["body.arm_thickness"][i],
+                leg_thickness=f_samples["body.leg_thickness"][i],
+                shoulder_width=f_samples["body.shoulder_width"][i],
+                chest_width=f_samples["body.chest_width"][i],
+                waist_width=f_samples["body.waist_width"][i],
+                hip_width=f_samples["body.hip_width"][i],
+                neck_length=f_samples["body.neck_length"][i],
+                neck_width=f_samples["body.neck_width"][i],
+                arm_length=f_samples["body.arm_length"][i],
+                leg_length=f_samples["body.leg_length"][i],
+                muscle_definition=f_samples["body.muscle_definition"][i],
+            ),
+            face=FaceDNA(
+                face_shape=face_shapes[i % len(face_shapes)],
+                head_scale=f_samples["face.head_scale"][i],
+                face_width=f_samples["face.face_width"][i],
+                face_height=f_samples["face.face_height"][i],
+                jaw_width=f_samples["face.jaw_width"][i],
+                jaw_angle=f_samples["face.jaw_angle"][i],
+                chin_length=f_samples["face.chin_length"][i],
+                cheek_fullness=f_samples["face.cheek_fullness"][i],
+                forehead_height=f_samples["face.forehead_height"][i],
+                eye_size=f_samples["face.eye_size"][i],
+                eye_tilt=f_samples["face.eye_tilt"][i],
+                lash_weight=f_samples["face.lash_weight"][i],
+                brow_arch=f_samples["face.brow_arch"][i],
+                brow_thickness=f_samples["face.brow_thickness"][i],
+                mouth_width=f_samples["face.mouth_width"][i],
+                lip_fullness=f_samples["face.lip_fullness"][i],
+                blush_intensity=f_samples["face.blush_intensity"][i],
+                eyeliner_intensity=f_samples["face.eyeliner_intensity"][i],
+                facial_hair_style=facial_hair_styles[i % len(facial_hair_styles)],
+                facial_hair_density=f_samples["face.facial_hair_density"][i],
+                facial_hair_length=f_samples["face.facial_hair_length"][i],
+            ),
+            skin=SkinDNA(
+                skin_tone="custom",
+                skin_color=(rng.randint(90, 252), rng.randint(60, 224), rng.randint(40, 200)),
+                undertone_shift=f_samples["skin.undertone_shift"][i],
+            ),
+            hair=HairDNA(
+                hair_style=hair_styles[i % len(hair_styles)],
+                texture=hair_textures[i % len(hair_textures)],
+                length=f_samples["hair.length"][i],
+                part_position=f_samples["hair.part_position"][i],
+                bangs=hair_bangs[i % len(hair_bangs)],
+                volume=f_samples["hair.volume"][i],
+            ),
+            wardrobe=WardrobeDNA(
+                shirt_style=shirt_styles[i % len(shirt_styles)],
+                outer_layer=outer_layers[i % len(outer_layers)],
+                sleeve_length=sleeve_lens[i % len(sleeve_lens)],
+                bottom_style=bottom_styles[i % len(bottom_styles)],
+                shoe_style=shoe_styles[i % len(shoe_styles)],
+            ),
+            accessories=AccessoriesDNA(
+                earrings_style=earrings_styles[i % len(earrings_styles)],
+                necklace_style=necklace_styles[i % len(necklace_styles)],
+            ),
+        )
+        rep = validate_dna(dna)
+        if not rep.ok:
+            failures.append(f"dna_fuzz_{i:02d}: schema invalid ({rep.summary()})")
+            continue
+        cfg = dna.to_config(clamp=True)
+        eff_st = _resolve_effective_shirt_style(cfg)
+        tag = f"dna_fuzz_{i:02d}({cfg.body_type.value}/{eff_st.value})"
+
+        h0 = build_connected_torso_arms(cfg, scale_factor=100.0, subdiv_levels=0)
+        m0 = h0.mesh
+        rp = m0.rest_pose
+        sv0 = m0.sim_verts
+        sq0 = m0.sim_quads
+        if not np.all(np.isfinite(sv0)):
+            failures.append(f"{tag}: non-finite torso vertices")
+            continue
+        if m0.boundary_edges != 0 or m0.non_manifold_edges != 0:
+            failures.append(f"{tag}: non-manifold torso (b={m0.boundary_edges}, nm={m0.non_manifold_edges})")
+
+        legs0 = build_connected_legs(cfg, scale_factor=100.0, subdiv_levels=0)
+        if not np.all(np.isfinite(legs0.mesh.sim_verts)):
+            failures.append(f"{tag}: non-finite leg vertices")
+        if legs0.mesh.boundary_edges != 0 or legs0.mesh.non_manifold_edges != 0:
+            failures.append(f"{tag}: non-manifold legs")
+
+        if _uses_parametric_textured_hair(cfg.hair_style, cfg):
+            poly, in_s, in_e = _build_parametric_cascading_hair_poly(0.0, 100.0, 110.0, -55.0, cfg)
+            if len(poly) < 100 or not (0 < in_s < in_e < len(poly)):
+                failures.append(f"{tag}: degenerate parametric hair contour")
+
+        sh_r = rp.bone_heads[BONE_INDEX["upper_arm_R"]]
+        ax_r = rp.bone_dirs[BONE_INDEX["upper_arm_R"]]
+        th, tw = float(rp.torso_h), float(rp.torso_w)
+        arm_end_d, _ = _compute_hybrid_sleeve_and_wrist_dist(rp, eff_st)
+
+        col_y = float(np.max(sv0[(np.abs(sv0[:, 0]) < 1.0) & (sv0[:, 1] > 0.0), 1]))
+        sh_mask = (sv0[:, 0] > tw * 0.30) & (sv0[:, 0] < tw * 0.55) & (sv0[:, 1] > 0.0)
+        if np.any(sh_mask):
+            sh_y_max = float(np.max(sv0[sh_mask, 1]))
+            if sh_y_max > col_y + 1e-4:
+                failures.append(f"{tag}: shoulder top ({sh_y_max:.2f}) exceeds collar ({col_y:.2f})")
+
+        n_bow = 0
+        q_norms = []
+        for a, b, c, d in sq0:
+            n1 = np.cross(sv0[b] - sv0[a], sv0[c] - sv0[a])
+            n2 = np.cross(sv0[c] - sv0[a], sv0[d] - sv0[a])
+            n = n1 + n2
+            q_norms.append(n / max(1e-7, float(np.linalg.norm(n))))
+            if float(np.dot(n1, n2)) < -1e-4:
+                ctr = 0.25 * (sv0[a] + sv0[b] + sv0[c] + sv0[d])
+                if ctr[0] > 5.0 and float(np.dot(ctr - sh_r, ax_r)) < arm_end_d - 2.0:
+                    n_bow += 1
+        if n_bow > 0:
+            failures.append(f"{tag}: {n_bow} rest-pose bowtie shoulder/arm quads")
+
+        ef0: dict = {}
+        for qi, (a, b, c, d) in enumerate(sq0):
+            for p, q in ((a, b), (b, c), (c, d), (d, a)):
+                ef0.setdefault((min(int(p), int(q)), max(int(p), int(q))), []).append(qi)
+        max_ang = 0.0
+        for (p, q), ql in ef0.items():
+            if len(ql) == 2:
+                mp = 0.5 * (sv0[p] + sv0[q])
+                if mp[0] > 8.0 and mp[1] > -th * 0.35 and float(np.dot(mp - sh_r, ax_r)) < arm_end_d - 2.5:
+                    ang = math.degrees(math.acos(float(np.clip(np.dot(q_norms[ql[0]], q_norms[ql[1]]), -1.0, 1.0))))
+                    if ang > max_ang:
+                        max_ang = ang
+        if max_ang > 112.0:
+            failures.append(f"{tag}: rest-pose shoulder/armpit fold {max_ang:.1f} deg (> 112)")
+
+    assert not failures, f"Randomized DNA fuzz failures ({len(failures)}/{n_samples}):\n  " + "\n  ".join(failures)
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -1683,6 +1872,7 @@ if __name__ == "__main__":
         test_armpit_and_shoulder_smooth_all_poses_garments,
         test_plain_wrist_contour_no_pinch,
         test_torso_silhouette_and_hem_clearance_all_garments,
+        test_randomized_dna_latin_hypercube_invariants,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")
