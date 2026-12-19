@@ -2188,7 +2188,13 @@ def build_connected_torso_arms(
         (th * 0.08,   (0.45 * waist_x + 0.55 * sh_x_2d) * 0.94 * cc_t, td_base * 0.47, td_base * 0.46, 0.36, 0.00, 0.64),
         (axilla_y,    sh_x_2d * 0.88 * cc_t,                        td_base * 0.48, td_base * 0.48, 0.42, 0.01, 0.79),
         (sh_y_hyb,    sh_x_2d * 0.91 * cc_t,                        td_base * 0.46, td_base * 0.46, 0.28, 0.01, 0.90),
-        (y_sh_2d,     sh_x_2d * 0.91 * cc_t,                        td_base * 0.35, td_base * 0.38, 0.0, 0.00, 1.00),
+        (
+            y_sh_2d,
+            sh_x_2d * 0.91 * cc_t,
+            td_base * (0.45 if shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT) else 0.35),
+            td_base * (0.42 if shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT) else 0.38),
+            0.0, 0.00, 1.00,
+        ),
     ]
 
     is_tank = (shirt_style == ShirtStyle.TANK_TOP)
@@ -2336,16 +2342,26 @@ def build_connected_torso_arms(
 
     # Top Collar Symmetric 8-Quad Cap -> Watertight Closed Trapezius Collar preserving mirror-symmetric collar/lapel UVs
     r_top = rings[-1]
-    sc_w = {BONE_INDEX["spine_chest"]: 0.72, BONE_INDEX["neck"]: 0.28}
-    w_sh_l = {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_L"]: 0.40, BONE_INDEX["neck"]: 0.15}
-    w_sh_r = {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_R"]: 0.40, BONE_INDEX["neck"]: 0.15}
+    is_collared_shirt = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+    # Keep SUIT / DRESS_SHIRT front collar rigidly locked to spine_chest so the shirt collar rotates 1:1 with the torso
+    # under body_yaw even when head_follow_body_yaw=False (zero neck-bone counter-pull!)
+    sc_w = {BONE_INDEX["spine_chest"]: 1.00} if is_collared_shirt else {BONE_INDEX["spine_chest"]: 0.72, BONE_INDEX["neck"]: 0.28}
+    w_sh_l = (
+        {BONE_INDEX["spine_chest"]: 0.64, BONE_INDEX["clavicle_L"]: 0.36}
+        if is_collared_shirt else {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_L"]: 0.40, BONE_INDEX["neck"]: 0.15}
+    )
+    w_sh_r = (
+        {BONE_INDEX["spine_chest"]: 0.64, BONE_INDEX["clavicle_R"]: 0.36}
+        if is_collared_shirt else {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_R"]: 0.40, BONE_INDEX["neck"]: 0.15}
+    )
     nx_inner = neck_half * 0.68
     sh_y_top = th * 0.495 if shirt_style in (ShirtStyle.HOODIE, ShirtStyle.SUIT) else th * 0.508
+    col_cap_z = (td_base * 0.10) if is_collared_shirt else (-tw_2d * 0.02)
     col_bdg = 0.0 if long_sleeve else 0.45
     col_teth = 0.98 if long_sleeve else 0.84
-    n7_in = builder.add_vert((-nx_inner, sh_y_top, -tw_2d * 0.02), {**w_sh_l, **sc_w}, tether=col_teth, bulge=(col_bdg, 0.0, 0.0, 0.0))
-    nc_in = builder.add_vert((0.0, sh_y_top, -tw_2d * 0.02), sc_w, tether=col_teth, bulge=(0.0, 0.0, 0.0, 0.0))
-    n3_in = builder.add_vert((nx_inner, sh_y_top, -tw_2d * 0.02), {**w_sh_r, **sc_w}, tether=col_teth, bulge=(0.0, col_bdg, 0.0, 0.0))
+    n7_in = builder.add_vert((-nx_inner, sh_y_top, col_cap_z), w_sh_l if is_collared_shirt else {**w_sh_l, **sc_w}, tether=col_teth, bulge=(col_bdg, 0.0, 0.0, 0.0))
+    nc_in = builder.add_vert((0.0, sh_y_top, col_cap_z), sc_w, tether=col_teth, bulge=(0.0, 0.0, 0.0, 0.0))
+    n3_in = builder.add_vert((nx_inner, sh_y_top, col_cap_z), w_sh_r if is_collared_shirt else {**w_sh_r, **sc_w}, tether=col_teth, bulge=(0.0, col_bdg, 0.0, 0.0))
     for qa in (
         (r_top[11], r_top[0], r_top[1], n7_in),
         (n7_in, r_top[1], r_top[2], nc_in),

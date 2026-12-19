@@ -144,6 +144,7 @@ class CharacterConfig:
     enable_3d_body: bool = True       # Procedural watertight 3D DQS + XPBD body via ModernGL
     head_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
     body_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
+    head_follow_body_yaw: bool = True # True: body_yaw turns head & neck with body; False: head & neck yaw independently
     eye_contact_camera: bool = True   # Keep pupils locked onto camera lens (VOR) while talking/anchoring; non-talking yawing looks in the turned direction
     light_angle: float = -42.0        # studio key light direction in degrees (-42 = upper-left)
     depth_intensity: float = 1.0      # multiplier for 2.5D shading, rim light & cast shadows

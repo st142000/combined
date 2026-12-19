@@ -58,8 +58,13 @@ class PuppetCharacter(_RigFKMixin, _RigBuilderMixin, _RigRenderMixin, _RigStampM
         self._pointing_surface: Any = None
         self._pose_override_joints: set = set()
         self._last_gaze_time: Optional[float] = None
-        self._head_yaw: float = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
+        self._head_follow_body_yaw: bool = bool(getattr(self.config, "head_follow_body_yaw", True))
         self._body_yaw: float = max(-1.0, min(1.0, float(getattr(self.config, "body_yaw", 0.0))))
+        _cfg_hy = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
+        self._head_yaw: float = (
+            self._body_yaw if (self._head_follow_body_yaw and abs(_cfg_hy) < 1e-6 and abs(self._body_yaw) > 1e-6)
+            else _cfg_hy
+        )
         self.mouth_open: Optional[float] = None
         self.mouth_width: float = 1.0
         self.mouth_lip_tuck: float = 0.0
@@ -115,8 +120,13 @@ class PuppetCharacter(_RigFKMixin, _RigBuilderMixin, _RigRenderMixin, _RigStampM
         self.release()
         self.children.clear()
         self._body_params = self.config.get_body_params()
-        self._head_yaw = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
+        self._head_follow_body_yaw = bool(getattr(self.config, "head_follow_body_yaw", True))
         self._body_yaw = max(-1.0, min(1.0, float(getattr(self.config, "body_yaw", 0.0))))
+        _rb_hy = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
+        self._head_yaw = (
+            self._body_yaw if (self._head_follow_body_yaw and abs(_rb_hy) < 1e-6 and abs(self._body_yaw) > 1e-6)
+            else _rb_hy
+        )
         self.mouth_open = None
         self.mouth_width = 1.0
         self.mouth_lip_tuck = 0.0

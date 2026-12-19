@@ -165,14 +165,31 @@ class _RigFKMixin:
         self._continuous_smile_bias = None
 
     @property
+    def head_follow_body_yaw(self) -> bool:
+        """If True, changing ``body_yaw`` automatically yaws head and neck with the body."""
+        return bool(getattr(self, "_head_follow_body_yaw", getattr(self.config, "head_follow_body_yaw", True)))
+
+    @head_follow_body_yaw.setter
+    def head_follow_body_yaw(self, val: bool) -> None:
+        """Toggles whether head & neck automatically follow ``body_yaw``."""
+        follow = bool(val)
+        self._head_follow_body_yaw = follow
+        if follow:
+            self._head_yaw = float(getattr(self, "_body_yaw", 0.0))
+        if getattr(self, "body_parts", None):
+            self.update_pose()
+
+    @property
     def head_yaw(self) -> float:
         """Normalized 2.5D head yaw in ``[-1.0, 1.0]`` (negative = left, positive = right)."""
         return float(getattr(self, "_head_yaw", 0.0))
 
     @head_yaw.setter
     def head_yaw(self, val: float) -> None:
-        """Sets clamped 2.5D head yaw in ``[-1.0, 1.0]``."""
+        """Sets clamped 2.5D head yaw in ``[-1.0, 1.0]`` and refreshes pose transforms."""
         self._head_yaw = max(-1.0, min(1.0, float(val)))
+        if getattr(self, "body_parts", None):
+            self.update_pose()
 
     @property
     def body_yaw(self) -> float:
@@ -181,15 +198,36 @@ class _RigFKMixin:
 
     @body_yaw.setter
     def body_yaw(self, val: float) -> None:
-        """Sets clamped 2.5D torso yaw in ``[-1.0, 1.0]``."""
-        self._body_yaw = max(-1.0, min(1.0, float(val)))
+        """Sets clamped 2.5D torso yaw in ``[-1.0, 1.0]``, syncing head/neck if ``head_follow_body_yaw`` is True."""
+        clamped = max(-1.0, min(1.0, float(val)))
+        self._body_yaw = clamped
+        if self.head_follow_body_yaw:
+            self._head_yaw = clamped
+        if getattr(self, "body_parts", None):
+            self.update_pose()
 
-    def set_yaw(self, head_yaw: Optional[float] = None, body_yaw: Optional[float] = None) -> "_RigFKMixin":
-        """Sets 2.5D head and/or torso yaw angles in ``[-1.0, 1.0]`` and updates transforms."""
-        if head_yaw is not None:
-            self.head_yaw = head_yaw
+    def set_yaw(
+        self,
+        head_yaw: Optional[float] = None,
+        body_yaw: Optional[float] = None,
+        *,
+        follow_head: Optional[bool] = None,
+    ) -> "_RigFKMixin":
+        """Sets 2.5D head and/or torso yaw angles in ``[-1.0, 1.0]`` and updates transforms.
+
+        When ``body_yaw`` is given without an explicit ``head_yaw``, the head and neck follow
+        ``body_yaw`` whenever ``follow_head`` (or ``self.head_follow_body_yaw``) is True.
+        Pass ``follow_head=False`` (or an explicit ``head_yaw=0.0``) to keep the head fixed
+        while rotating the body.
+        """
+        if follow_head is not None:
+            self._head_follow_body_yaw = bool(follow_head)
         if body_yaw is not None:
-            self.body_yaw = body_yaw
+            self._body_yaw = max(-1.0, min(1.0, float(body_yaw)))
+            if head_yaw is None and self.head_follow_body_yaw:
+                self._head_yaw = self._body_yaw
+        if head_yaw is not None:
+            self._head_yaw = max(-1.0, min(1.0, float(head_yaw)))
         self.update_pose()
         return self
 
@@ -624,8 +662,13 @@ class _RigFKMixin:
         self.hand_pose_R = HandPose.RELAXED
         self.hand_open_L = None
         self.hand_open_R = None
-        self._head_yaw = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
+        self._head_follow_body_yaw = bool(getattr(self.config, "head_follow_body_yaw", True))
         self._body_yaw = max(-1.0, min(1.0, float(getattr(self.config, "body_yaw", 0.0))))
+        _rst_hy = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
+        self._head_yaw = (
+            self._body_yaw if (self._head_follow_body_yaw and abs(_rst_hy) < 1e-6 and abs(self._body_yaw) > 1e-6)
+            else _rst_hy
+        )
         self.mouth_open = None
         self.mouth_width = 1.0
         self.mouth_lip_tuck = 0.0
@@ -670,6 +713,8 @@ class _RigFKMixin:
         self._rig_pelvis_tilt = max(-25.0, min(25.0, float(tilt)))
         if yaw is not None:
             self._body_yaw = max(-1.0, min(1.0, float(yaw)))
+            if self.head_follow_body_yaw:
+                self._head_yaw = self._body_yaw
         self.update_pose()
         return self
 
@@ -1239,7 +1284,8 @@ class _RigFKMixin:
                 vb = float(pb.get(j_name, idle.get(j_name, 0.0)))
                 blend_dict[j_name] = self._lerp_angle_deg(va, vb, w)
 
-        if "head_yaw" in pa or "head_yaw" in pb:
+        has_hy_blend = ("head_yaw" in pa or "head_yaw" in pb)
+        if has_hy_blend:
             ya = float(pa.get("head_yaw", self.head_yaw))
             yb = float(pb.get("head_yaw", ya))
             self._head_yaw = max(-1.0, min(1.0, ya + (yb - ya) * w))
@@ -1247,6 +1293,8 @@ class _RigFKMixin:
             ba = float(pa.get("body_yaw", self.body_yaw))
             bb = float(pb.get("body_yaw", ba))
             self._body_yaw = max(-1.0, min(1.0, ba + (bb - ba) * w))
+            if not has_hy_blend and self.head_follow_body_yaw:
+                self._head_yaw = self._body_yaw
 
         self.set_pose(blend_dict, lock_overrides=lock_overrides)
         self._pointing_active = False

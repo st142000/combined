@@ -1,0 +1,387 @@
+--- a/engine/characters/config.py
++++ b/engine/characters/config.py
+@@ -144,6 +144,7 @@
+     enable_3d_body: bool = True       # Procedural watertight 3D DQS + XPBD body via ModernGL
+     head_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
+     body_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
++    head_follow_body_yaw: bool = True # True: body_yaw turns head & neck with body; False: head & neck yaw independently
+     eye_contact_camera: bool = True   # Keep pupils locked onto camera lens (VOR) while talking/anchoring; non-talking yawing looks in the turned direction
+     light_angle: float = -42.0        # studio key light direction in degrees (-42 = upper-left)
+     depth_intensity: float = 1.0      # multiplier for 2.5D shading, rim light & cast shadows
+--- a/engine/characters/rig.py
++++ b/engine/characters/rig.py
+@@ -58,8 +58,13 @@
+         self._pointing_surface: Any = None
+         self._pose_override_joints: set = set()
+         self._last_gaze_time: Optional[float] = None
+-        self._head_yaw: float = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
++        self._head_follow_body_yaw: bool = bool(getattr(self.config, "head_follow_body_yaw", True))
+         self._body_yaw: float = max(-1.0, min(1.0, float(getattr(self.config, "body_yaw", 0.0))))
++        _cfg_hy = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
++        self._head_yaw: float = (
++            self._body_yaw if (self._head_follow_body_yaw and abs(_cfg_hy) < 1e-6 and abs(self._body_yaw) > 1e-6)
++            else _cfg_hy
++        )
+         self.mouth_open: Optional[float] = None
+         self.mouth_width: float = 1.0
+         self.mouth_lip_tuck: float = 0.0
+@@ -115,8 +120,13 @@
+         self.release()
+         self.children.clear()
+         self._body_params = self.config.get_body_params()
+-        self._head_yaw = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
++        self._head_follow_body_yaw = bool(getattr(self.config, "head_follow_body_yaw", True))
+         self._body_yaw = max(-1.0, min(1.0, float(getattr(self.config, "body_yaw", 0.0))))
++        _rb_hy = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
++        self._head_yaw = (
++            self._body_yaw if (self._head_follow_body_yaw and abs(_rb_hy) < 1e-6 and abs(self._body_yaw) > 1e-6)
++            else _rb_hy
++        )
+         self.mouth_open = None
+         self.mouth_width = 1.0
+         self.mouth_lip_tuck = 0.0
+--- a/engine/characters/_rig_fk.py
++++ b/engine/characters/_rig_fk.py
+@@ -165,14 +165,31 @@
+         self._continuous_smile_bias = None
+ 
+     @property
++    def head_follow_body_yaw(self) -> bool:
++        """If True, changing ``body_yaw`` automatically yaws head and neck with the body."""
++        return bool(getattr(self, "_head_follow_body_yaw", getattr(self.config, "head_follow_body_yaw", True)))
++
++    @head_follow_body_yaw.setter
++    def head_follow_body_yaw(self, val: bool) -> None:
++        """Toggles whether head & neck automatically follow ``body_yaw``."""
++        follow = bool(val)
++        self._head_follow_body_yaw = follow
++        if follow:
++            self._head_yaw = float(getattr(self, "_body_yaw", 0.0))
++        if getattr(self, "body_parts", None):
++            self.update_pose()
++
++    @property
+     def head_yaw(self) -> float:
+         """Normalized 2.5D head yaw in ``[-1.0, 1.0]`` (negative = left, positive = right)."""
+         return float(getattr(self, "_head_yaw", 0.0))
+ 
+     @head_yaw.setter
+     def head_yaw(self, val: float) -> None:
+-        """Sets clamped 2.5D head yaw in ``[-1.0, 1.0]``."""
++        """Sets clamped 2.5D head yaw in ``[-1.0, 1.0]`` and refreshes pose transforms."""
+         self._head_yaw = max(-1.0, min(1.0, float(val)))
++        if getattr(self, "body_parts", None):
++            self.update_pose()
+ 
+     @property
+     def body_yaw(self) -> float:
+@@ -181,15 +198,36 @@
+ 
+     @body_yaw.setter
+     def body_yaw(self, val: float) -> None:
+-        """Sets clamped 2.5D torso yaw in ``[-1.0, 1.0]``."""
+-        self._body_yaw = max(-1.0, min(1.0, float(val)))
+-
+-    def set_yaw(self, head_yaw: Optional[float] = None, body_yaw: Optional[float] = None) -> "_RigFKMixin":
+-        """Sets 2.5D head and/or torso yaw angles in ``[-1.0, 1.0]`` and updates transforms."""
++        """Sets clamped 2.5D torso yaw in ``[-1.0, 1.0]``, syncing head/neck if ``head_follow_body_yaw`` is True."""
++        clamped = max(-1.0, min(1.0, float(val)))
++        self._body_yaw = clamped
++        if self.head_follow_body_yaw:
++            self._head_yaw = clamped
++        if getattr(self, "body_parts", None):
++            self.update_pose()
++
++    def set_yaw(
++        self,
++        head_yaw: Optional[float] = None,
++        body_yaw: Optional[float] = None,
++        *,
++        follow_head: Optional[bool] = None,
++    ) -> "_RigFKMixin":
++        """Sets 2.5D head and/or torso yaw angles in ``[-1.0, 1.0]`` and updates transforms.
++
++        When ``body_yaw`` is given without an explicit ``head_yaw``, the head and neck follow
++        ``body_yaw`` whenever ``follow_head`` (or ``self.head_follow_body_yaw``) is True.
++        Pass ``follow_head=False`` (or an explicit ``head_yaw=0.0``) to keep the head fixed
++        while rotating the body.
++        """
++        if follow_head is not None:
++            self._head_follow_body_yaw = bool(follow_head)
++        if body_yaw is not None:
++            self._body_yaw = max(-1.0, min(1.0, float(body_yaw)))
++            if head_yaw is None and self.head_follow_body_yaw:
++                self._head_yaw = self._body_yaw
+         if head_yaw is not None:
+-            self.head_yaw = head_yaw
+-        if body_yaw is not None:
+-            self.body_yaw = body_yaw
++            self._head_yaw = max(-1.0, min(1.0, float(head_yaw)))
+         self.update_pose()
+         return self
+ 
+@@ -624,8 +662,13 @@
+         self.hand_pose_R = HandPose.RELAXED
+         self.hand_open_L = None
+         self.hand_open_R = None
+-        self._head_yaw = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
++        self._head_follow_body_yaw = bool(getattr(self.config, "head_follow_body_yaw", True))
+         self._body_yaw = max(-1.0, min(1.0, float(getattr(self.config, "body_yaw", 0.0))))
++        _rst_hy = max(-1.0, min(1.0, float(getattr(self.config, "head_yaw", 0.0))))
++        self._head_yaw = (
++            self._body_yaw if (self._head_follow_body_yaw and abs(_rst_hy) < 1e-6 and abs(self._body_yaw) > 1e-6)
++            else _rst_hy
++        )
+         self.mouth_open = None
+         self.mouth_width = 1.0
+         self.mouth_lip_tuck = 0.0
+@@ -670,6 +713,8 @@
+         self._rig_pelvis_tilt = max(-25.0, min(25.0, float(tilt)))
+         if yaw is not None:
+             self._body_yaw = max(-1.0, min(1.0, float(yaw)))
++            if self.head_follow_body_yaw:
++                self._head_yaw = self._body_yaw
+         self.update_pose()
+         return self
+ 
+@@ -1239,7 +1284,8 @@
+                 vb = float(pb.get(j_name, idle.get(j_name, 0.0)))
+                 blend_dict[j_name] = self._lerp_angle_deg(va, vb, w)
+ 
+-        if "head_yaw" in pa or "head_yaw" in pb:
++        has_hy_blend = ("head_yaw" in pa or "head_yaw" in pb)
++        if has_hy_blend:
+             ya = float(pa.get("head_yaw", self.head_yaw))
+             yb = float(pb.get("head_yaw", ya))
+             self._head_yaw = max(-1.0, min(1.0, ya + (yb - ya) * w))
+@@ -1247,6 +1293,8 @@
+             ba = float(pa.get("body_yaw", self.body_yaw))
+             bb = float(pb.get("body_yaw", ba))
+             self._body_yaw = max(-1.0, min(1.0, ba + (bb - ba) * w))
++            if not has_hy_blend and self.head_follow_body_yaw:
++                self._head_yaw = self._body_yaw
+ 
+         self.set_pose(blend_dict, lock_overrides=lock_overrides)
+         self._pointing_active = False
+--- a/engine/characters/_prim_torso.py
++++ b/engine/characters/_prim_torso.py
+@@ -139,13 +139,18 @@
+         extend_up, extend_down = 0.13 * sf, 0.12 * sf
+         total_h = extend_up + extend_down
+         head_yaw = max(-1.0, min(1.0, float(getattr(self, "head_yaw", getattr(cfg, "head_yaw", 0.0) if cfg else 0.0))))
++        body_yaw = max(-1.0, min(1.0, float(getattr(self, "body_yaw", getattr(cfg, "body_yaw", 0.0) if cfg else 0.0))))
+         jaw_drop = max(0.0, min(1.0, float(getattr(self, "jaw_drop", 0.0))))
++        # Anatomical cervical twist: collarbone base follows body_yaw while upper jaw/occiput follows head_yaw
++        neck_yaw_mid = 0.55 * head_yaw + 0.45 * body_yaw
+         yaw_rad = head_yaw * 0.48
+         y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
+-        # Anatomical 3D neck pivot: collarbone stays anchored at torso center; upper mastoid/SCM contour
+-        # subtly shifts toward the visible occiput (-head_yaw) while keeping the cervical spine upright (no banana S-bend)
++        body_y_sin = math.sin(body_yaw * 0.48)
++        # Anatomical 3D neck pivot: collarbone follows body_yaw subtly; upper mastoid/SCM contour shifts toward occiput
++        neck_base_shift_x = body_y_sin * w_mid * 0.045
+         neck_occ_shift_x = -y_sin * w_mid * 0.065
+-        yaw_foreshorten = 1.0 - 0.030 * (head_yaw ** 2)
++        yaw_foreshorten_top = 1.0 - 0.030 * (head_yaw ** 2)
++        yaw_foreshorten_bot = 1.0 - 0.030 * (body_yaw ** 2)
+ 
+         is_back = getattr(self, "is_back_view", False)
+         skin_base = cfg.get_skin() if (cfg and hasattr(cfg, "get_skin")) else (255, 224, 189)
+@@ -171,8 +176,9 @@
+ 
+         def _neck_center_x(ly_val: float) -> float:
+             if ly_val >= y_twist_bot:
+-                return 0.0
+-            return neck_occ_shift_x * _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top))
++                return neck_base_shift_x
++            t_u = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top))
++            return neck_base_shift_x * (1.0 - t_u) + neck_occ_shift_x * t_u
+ 
+         is_scoop = (not is_back) and (getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) if cfg else ShirtStyle.T_SHIRT) in (
+             ShirtStyle.T_SHIRT, ShirtStyle.TANK_TOP,
+@@ -184,7 +190,7 @@
+ 
+         def _neck_half_w(ly_val: float) -> float:
+             twist_t = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top)) if ly_val < y_twist_bot else 0.0
+-            hw_scale = 1.0 - (1.0 - yaw_foreshorten) * twist_t
++            hw_scale = yaw_foreshorten_bot * (1.0 - twist_t) + yaw_foreshorten_top * twist_t
+             if ly_val >= y_comp_top:
+                 s_c = _smootherstep((ly_val - y_comp_top) / max(1e-4, y_comp_bot - y_comp_top))
+                 return 0.5 * (w_mid * hw_scale + (w_bot - w_mid * hw_scale) * s_c)
+@@ -192,13 +198,15 @@
+ 
+         def _neck_edge_offsets(ly_val: float) -> Tuple[float, float]:
+             """Returns `(dx_left, dx_right)` asymmetric 3D SCM/throat edge modulation under yaw."""
+-            if ly_val >= y_twist_bot or abs(y_sin) <= 1e-4:
++            t_up = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top)) if ly_val < y_twist_bot else 0.0
++            eff_sin = body_y_sin * (1.0 - t_up) + y_sin * t_up
++            if abs(eff_sin) <= 1e-4:
+                 return 0.0, 0.0
+-            t_up = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top))
+             # Near (occipital/SCM) side flares smoothly toward mastoid; far throat tucks subtly toward spine
+-            far_tuck = -y_sin * w_mid * 0.028 * t_up
+-            near_scm = -y_sin * w_mid * 0.014 * t_up
+-            if y_sin < 0.0:
++            blend_e = 0.35 + 0.65 * t_up
++            far_tuck = -eff_sin * w_mid * 0.028 * blend_e
++            near_scm = -eff_sin * w_mid * 0.014 * blend_e
++            if eff_sin < 0.0:
+                 return far_tuck, near_scm
+             return near_scm, far_tuck
+ 
+@@ -232,11 +240,12 @@
+             canvas.clipPath(path, doAntiAlias=True)
+             sh_side = tuple(max(0, int(round(line_col[k] * 0.80))) for k in range(3))
+             kx = math.cos(math.radians(float(getattr(cfg, "light_angle", -42.0) if cfg else -42.0)))
+-            hi_pos = max(0.30, min(0.70, 0.50 + kx * (0.10 if is_back else 0.14) - head_yaw * 0.10))
++            hi_pos = max(0.30, min(0.70, 0.50 + kx * (0.10 if is_back else 0.14) - neck_yaw_mid * 0.10))
+             side_a1 = int(round((14 if is_back else 28) * eff_a))
+             side_a2 = int(round((18 if is_back else 34) * eff_a))
++            mid_shift_x = 0.5 * (neck_base_shift_x + neck_occ_shift_x)
+             cyl_neck = skia.GradientShader.MakeLinear(
+-                points=[skia.Point(float(neck_occ_shift_x * 0.5 - w_col * 0.54), 0.0), skia.Point(float(neck_occ_shift_x * 0.5 + w_col * 0.54), 0.0)],
++                points=[skia.Point(float(mid_shift_x - w_col * 0.54), 0.0), skia.Point(float(mid_shift_x + w_col * 0.54), 0.0)],
+                 colors=[
+                     _parse_color((*sh_side, side_a1)),
+                     _parse_color((255, 248, 240, int(round((16 if is_back else 24) * eff_a)))),
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2188,7 +2188,13 @@
+         (th * 0.08,   (0.45 * waist_x + 0.55 * sh_x_2d) * 0.94 * cc_t, td_base * 0.47, td_base * 0.46, 0.36, 0.00, 0.64),
+         (axilla_y,    sh_x_2d * 0.88 * cc_t,                        td_base * 0.48, td_base * 0.48, 0.42, 0.01, 0.79),
+         (sh_y_hyb,    sh_x_2d * 0.91 * cc_t,                        td_base * 0.46, td_base * 0.46, 0.28, 0.01, 0.90),
+-        (y_sh_2d,     sh_x_2d * 0.91 * cc_t,                        td_base * 0.35, td_base * 0.38, 0.0, 0.00, 1.00),
++        (
++            y_sh_2d,
++            sh_x_2d * 0.91 * cc_t,
++            td_base * (0.45 if shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT) else 0.35),
++            td_base * (0.42 if shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT) else 0.38),
++            0.0, 0.00, 1.00,
++        ),
+     ]
+ 
+     is_tank = (shirt_style == ShirtStyle.TANK_TOP)
+@@ -2336,16 +2342,26 @@
+ 
+     # Top Collar Symmetric 8-Quad Cap -> Watertight Closed Trapezius Collar preserving mirror-symmetric collar/lapel UVs
+     r_top = rings[-1]
+-    sc_w = {BONE_INDEX["spine_chest"]: 0.72, BONE_INDEX["neck"]: 0.28}
+-    w_sh_l = {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_L"]: 0.40, BONE_INDEX["neck"]: 0.15}
+-    w_sh_r = {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_R"]: 0.40, BONE_INDEX["neck"]: 0.15}
++    is_collared_shirt = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
++    # Keep SUIT / DRESS_SHIRT front collar rigidly locked to spine_chest so the shirt collar rotates 1:1 with the torso
++    # under body_yaw even when head_follow_body_yaw=False (zero neck-bone counter-pull!)
++    sc_w = {BONE_INDEX["spine_chest"]: 1.00} if is_collared_shirt else {BONE_INDEX["spine_chest"]: 0.72, BONE_INDEX["neck"]: 0.28}
++    w_sh_l = (
++        {BONE_INDEX["spine_chest"]: 0.64, BONE_INDEX["clavicle_L"]: 0.36}
++        if is_collared_shirt else {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_L"]: 0.40, BONE_INDEX["neck"]: 0.15}
++    )
++    w_sh_r = (
++        {BONE_INDEX["spine_chest"]: 0.64, BONE_INDEX["clavicle_R"]: 0.36}
++        if is_collared_shirt else {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_R"]: 0.40, BONE_INDEX["neck"]: 0.15}
++    )
+     nx_inner = neck_half * 0.68
+     sh_y_top = th * 0.495 if shirt_style in (ShirtStyle.HOODIE, ShirtStyle.SUIT) else th * 0.508
++    col_cap_z = (td_base * 0.10) if is_collared_shirt else (-tw_2d * 0.02)
+     col_bdg = 0.0 if long_sleeve else 0.45
+     col_teth = 0.98 if long_sleeve else 0.84
+-    n7_in = builder.add_vert((-nx_inner, sh_y_top, -tw_2d * 0.02), {**w_sh_l, **sc_w}, tether=col_teth, bulge=(col_bdg, 0.0, 0.0, 0.0))
+-    nc_in = builder.add_vert((0.0, sh_y_top, -tw_2d * 0.02), sc_w, tether=col_teth, bulge=(0.0, 0.0, 0.0, 0.0))
+-    n3_in = builder.add_vert((nx_inner, sh_y_top, -tw_2d * 0.02), {**w_sh_r, **sc_w}, tether=col_teth, bulge=(0.0, col_bdg, 0.0, 0.0))
++    n7_in = builder.add_vert((-nx_inner, sh_y_top, col_cap_z), w_sh_l if is_collared_shirt else {**w_sh_l, **sc_w}, tether=col_teth, bulge=(col_bdg, 0.0, 0.0, 0.0))
++    nc_in = builder.add_vert((0.0, sh_y_top, col_cap_z), sc_w, tether=col_teth, bulge=(0.0, 0.0, 0.0, 0.0))
++    n3_in = builder.add_vert((nx_inner, sh_y_top, col_cap_z), w_sh_r if is_collared_shirt else {**w_sh_r, **sc_w}, tether=col_teth, bulge=(0.0, col_bdg, 0.0, 0.0))
+     for qa in (
+         (r_top[11], r_top[0], r_top[1], n7_in),
+         (n7_in, r_top[1], r_top[2], nc_in),
+--- a/tests/test_character_3d_invariants.py
++++ b/tests/test_character_3d_invariants.py
+@@ -561,6 +561,80 @@
+             assert e_inv == 0, f"{cfg.shirt_style.name} ({sr}, {er}): {e_inv} inverted elbow edges (>120 deg)"
+ 
+ 
++
++
++def test_unified_yaw_and_collar_tracking() -> None:
++    """Verifies head_follow_body_yaw toggle and 1:1 3D shirt-collar yaw tracking on SUIT & DRESS_SHIRT."""
++    from engine.characters._manifold_3d import UV_HYB_TORSO_F
++    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen
++    from engine.characters._rig_fk import _RigFKMixin
++    from engine.characters._rig_builder import _RigBuilderMixin
++
++    class _YawRig(_RigFKMixin, _RigBuilderMixin):
++        def __init__(self, cfg: CharacterConfig) -> None:
++            self.config = cfg
++            self._head_follow_body_yaw = bool(getattr(cfg, "head_follow_body_yaw", True))
++            self._body_yaw = max(-1.0, min(1.0, float(getattr(cfg, "body_yaw", 0.0))))
++            hy = max(-1.0, min(1.0, float(getattr(cfg, "head_yaw", 0.0))))
++            self._head_yaw = self._body_yaw if (self._head_follow_body_yaw and abs(hy) < 1e-6 and abs(self._body_yaw) > 1e-6) else hy
++            self._talk_yaw_offset = 0.0
++            self.body_parts = {"head": object(), "neck": object()}
++            self.updates = 0
++
++        def update_pose(self) -> None:
++            self.updates += 1
++
++    r_def = _YawRig(CharacterConfig())
++    r_def.body_yaw = 0.60
++    assert math.isclose(r_def.head_yaw, 0.60) and math.isclose(r_def._effective_head_yaw(), 0.60)
++    assert r_def.updates >= 1
++
++    r_lock = _YawRig(CharacterConfig())
++    r_lock.set_yaw(body_yaw=0.60, follow_head=False)
++    assert math.isclose(r_lock.body_yaw, 0.60) and math.isclose(r_lock.head_yaw, 0.0)
++    r_lock.head_follow_body_yaw = True
++    assert math.isclose(r_lock.head_yaw, 0.60)
++    r_lock.set_yaw(head_yaw=0.45, body_yaw=0.25)
++    assert math.isclose(r_lock.head_yaw, 0.45) and math.isclose(r_lock.body_yaw, 0.25)
++
++    for st_e in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
++        cfg_c = CharacterConfig(
++            character_id="yaw_col_test", body_type=BodyType.AVERAGE,
++            face_shape=FaceShape.OVAL, shirt_style=st_e, tie=(st_e == ShirtStyle.SUIT),
++        )
++        hyb = build_connected_torso_arms(cfg_c, scale_factor=100.0, subdiv_levels=2)
++        m = hyb.mesh
++        rp = m.rest_pose
++        u0, v0, u1, v1 = UV_HYB_TORSO_F
++        ox_a = 0.5 * (u0 + u1) * 2048.0
++        oy_a = 0.5 * (v0 + v1) * 2048.0
++        tw_2d, th_2d = float(hyb.torso_w_2d), float(hyb.torso_h_2d)
++        sc_a = ((u1 - u0) * 2048.0 * 0.84) / max(tw_2d, th_2d)
++        th_a = th_2d * sc_a
++        top_y_a = oy_a - th_a * 0.5
++        inv_as = 1.0 / 2048.0
++        uv_q = [
++            (ox_a * inv_as, (top_y_a + th_a * 0.02) * inv_as),
++            (ox_a * inv_as, (top_y_a + th_a * 0.28) * inv_as),
++        ]
++
++        xs_col = []
++        for hy_v in (0.0, 1.0):
++            rig_m = _make_mock_rig(cfg_c, yaw=1.0)
++            rig_m._effective_head_yaw = (lambda v=hy_v: v)
++            qr, qd, _, _, _, _, _, _ = sk.evaluate_pose_dq_3d_ex(rig_m, rp)
++            sv = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr, qd)
++            pts = _project_atlas_uvs_to_screen(
++                uv_q, sv[m.render_sim_idx], m.render_uvs,
++                m.render_tris[hyb.tri_mask_base], UV_HYB_TORSO_F, 0.0, 0.0, 1.0,
++            )
++            assert len(pts) == 2
++            ratio = pts[0][0] / max(1e-4, pts[1][0])
++            assert ratio >= 0.70, f"{st_e.name} hy={hy_v}: collar yaw ratio {ratio:.2f} < 0.70"
++            xs_col.append(pts[0][0])
++        assert abs(xs_col[0] - xs_col[1]) < 0.05, f"{st_e.name}: neck bone pulled shirt collar ({xs_col})"
++
++
+ if __name__ == "__main__":
+     for _fn in (
+         test_all_presets_and_body_shirt_matrix_level0_invariants,
+@@ -568,6 +642,7 @@
+         test_tank_top_oblique_yaw_trim_continuity,
+         test_hand_kinematics_zero_twist_and_zero_collision,
+         test_bent_arm_non_inversion_and_finite_vertices,
++        test_unified_yaw_and_collar_tracking,
+     ):
+         _fn()
+         print(f"  [PASS] {_fn.__name__}")

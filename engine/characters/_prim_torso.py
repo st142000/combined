@@ -139,13 +139,18 @@ class PuppetNeck(Node):
         extend_up, extend_down = 0.13 * sf, 0.12 * sf
         total_h = extend_up + extend_down
         head_yaw = max(-1.0, min(1.0, float(getattr(self, "head_yaw", getattr(cfg, "head_yaw", 0.0) if cfg else 0.0))))
+        body_yaw = max(-1.0, min(1.0, float(getattr(self, "body_yaw", getattr(cfg, "body_yaw", 0.0) if cfg else 0.0))))
         jaw_drop = max(0.0, min(1.0, float(getattr(self, "jaw_drop", 0.0))))
+        # Anatomical cervical twist: collarbone base follows body_yaw while upper jaw/occiput follows head_yaw
+        neck_yaw_mid = 0.55 * head_yaw + 0.45 * body_yaw
         yaw_rad = head_yaw * 0.48
         y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
-        # Anatomical 3D neck pivot: collarbone stays anchored at torso center; upper mastoid/SCM contour
-        # subtly shifts toward the visible occiput (-head_yaw) while keeping the cervical spine upright (no banana S-bend)
+        body_y_sin = math.sin(body_yaw * 0.48)
+        # Anatomical 3D neck pivot: collarbone follows body_yaw subtly; upper mastoid/SCM contour shifts toward occiput
+        neck_base_shift_x = body_y_sin * w_mid * 0.045
         neck_occ_shift_x = -y_sin * w_mid * 0.065
-        yaw_foreshorten = 1.0 - 0.030 * (head_yaw ** 2)
+        yaw_foreshorten_top = 1.0 - 0.030 * (head_yaw ** 2)
+        yaw_foreshorten_bot = 1.0 - 0.030 * (body_yaw ** 2)
 
         is_back = getattr(self, "is_back_view", False)
         skin_base = cfg.get_skin() if (cfg and hasattr(cfg, "get_skin")) else (255, 224, 189)
@@ -171,8 +176,9 @@ class PuppetNeck(Node):
 
         def _neck_center_x(ly_val: float) -> float:
             if ly_val >= y_twist_bot:
-                return 0.0
-            return neck_occ_shift_x * _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top))
+                return neck_base_shift_x
+            t_u = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top))
+            return neck_base_shift_x * (1.0 - t_u) + neck_occ_shift_x * t_u
 
         is_scoop = (not is_back) and (getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) if cfg else ShirtStyle.T_SHIRT) in (
             ShirtStyle.T_SHIRT, ShirtStyle.TANK_TOP,
@@ -184,7 +190,7 @@ class PuppetNeck(Node):
 
         def _neck_half_w(ly_val: float) -> float:
             twist_t = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top)) if ly_val < y_twist_bot else 0.0
-            hw_scale = 1.0 - (1.0 - yaw_foreshorten) * twist_t
+            hw_scale = yaw_foreshorten_bot * (1.0 - twist_t) + yaw_foreshorten_top * twist_t
             if ly_val >= y_comp_top:
                 s_c = _smootherstep((ly_val - y_comp_top) / max(1e-4, y_comp_bot - y_comp_top))
                 return 0.5 * (w_mid * hw_scale + (w_bot - w_mid * hw_scale) * s_c)
@@ -192,13 +198,15 @@ class PuppetNeck(Node):
 
         def _neck_edge_offsets(ly_val: float) -> Tuple[float, float]:
             """Returns `(dx_left, dx_right)` asymmetric 3D SCM/throat edge modulation under yaw."""
-            if ly_val >= y_twist_bot or abs(y_sin) <= 1e-4:
+            t_up = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top)) if ly_val < y_twist_bot else 0.0
+            eff_sin = body_y_sin * (1.0 - t_up) + y_sin * t_up
+            if abs(eff_sin) <= 1e-4:
                 return 0.0, 0.0
-            t_up = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top))
             # Near (occipital/SCM) side flares smoothly toward mastoid; far throat tucks subtly toward spine
-            far_tuck = -y_sin * w_mid * 0.028 * t_up
-            near_scm = -y_sin * w_mid * 0.014 * t_up
-            if y_sin < 0.0:
+            blend_e = 0.35 + 0.65 * t_up
+            far_tuck = -eff_sin * w_mid * 0.028 * blend_e
+            near_scm = -eff_sin * w_mid * 0.014 * blend_e
+            if eff_sin < 0.0:
                 return far_tuck, near_scm
             return near_scm, far_tuck
 
@@ -232,11 +240,12 @@ class PuppetNeck(Node):
             canvas.clipPath(path, doAntiAlias=True)
             sh_side = tuple(max(0, int(round(line_col[k] * 0.80))) for k in range(3))
             kx = math.cos(math.radians(float(getattr(cfg, "light_angle", -42.0) if cfg else -42.0)))
-            hi_pos = max(0.30, min(0.70, 0.50 + kx * (0.10 if is_back else 0.14) - head_yaw * 0.10))
+            hi_pos = max(0.30, min(0.70, 0.50 + kx * (0.10 if is_back else 0.14) - neck_yaw_mid * 0.10))
             side_a1 = int(round((14 if is_back else 28) * eff_a))
             side_a2 = int(round((18 if is_back else 34) * eff_a))
+            mid_shift_x = 0.5 * (neck_base_shift_x + neck_occ_shift_x)
             cyl_neck = skia.GradientShader.MakeLinear(
-                points=[skia.Point(float(neck_occ_shift_x * 0.5 - w_col * 0.54), 0.0), skia.Point(float(neck_occ_shift_x * 0.5 + w_col * 0.54), 0.0)],
+                points=[skia.Point(float(mid_shift_x - w_col * 0.54), 0.0), skia.Point(float(mid_shift_x + w_col * 0.54), 0.0)],
                 colors=[
                     _parse_color((*sh_side, side_a1)),
                     _parse_color((255, 248, 240, int(round((16 if is_back else 24) * eff_a)))),

@@ -561,6 +561,80 @@ def test_bent_arm_non_inversion_and_finite_vertices() -> None:
             assert e_inv == 0, f"{cfg.shirt_style.name} ({sr}, {er}): {e_inv} inverted elbow edges (>120 deg)"
 
 
+
+
+def test_unified_yaw_and_collar_tracking() -> None:
+    """Verifies head_follow_body_yaw toggle and 1:1 3D shirt-collar yaw tracking on SUIT & DRESS_SHIRT."""
+    from engine.characters._manifold_3d import UV_HYB_TORSO_F
+    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen
+    from engine.characters._rig_fk import _RigFKMixin
+    from engine.characters._rig_builder import _RigBuilderMixin
+
+    class _YawRig(_RigFKMixin, _RigBuilderMixin):
+        def __init__(self, cfg: CharacterConfig) -> None:
+            self.config = cfg
+            self._head_follow_body_yaw = bool(getattr(cfg, "head_follow_body_yaw", True))
+            self._body_yaw = max(-1.0, min(1.0, float(getattr(cfg, "body_yaw", 0.0))))
+            hy = max(-1.0, min(1.0, float(getattr(cfg, "head_yaw", 0.0))))
+            self._head_yaw = self._body_yaw if (self._head_follow_body_yaw and abs(hy) < 1e-6 and abs(self._body_yaw) > 1e-6) else hy
+            self._talk_yaw_offset = 0.0
+            self.body_parts = {"head": object(), "neck": object()}
+            self.updates = 0
+
+        def update_pose(self) -> None:
+            self.updates += 1
+
+    r_def = _YawRig(CharacterConfig())
+    r_def.body_yaw = 0.60
+    assert math.isclose(r_def.head_yaw, 0.60) and math.isclose(r_def._effective_head_yaw(), 0.60)
+    assert r_def.updates >= 1
+
+    r_lock = _YawRig(CharacterConfig())
+    r_lock.set_yaw(body_yaw=0.60, follow_head=False)
+    assert math.isclose(r_lock.body_yaw, 0.60) and math.isclose(r_lock.head_yaw, 0.0)
+    r_lock.head_follow_body_yaw = True
+    assert math.isclose(r_lock.head_yaw, 0.60)
+    r_lock.set_yaw(head_yaw=0.45, body_yaw=0.25)
+    assert math.isclose(r_lock.head_yaw, 0.45) and math.isclose(r_lock.body_yaw, 0.25)
+
+    for st_e in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
+        cfg_c = CharacterConfig(
+            character_id="yaw_col_test", body_type=BodyType.AVERAGE,
+            face_shape=FaceShape.OVAL, shirt_style=st_e, tie=(st_e == ShirtStyle.SUIT),
+        )
+        hyb = build_connected_torso_arms(cfg_c, scale_factor=100.0, subdiv_levels=2)
+        m = hyb.mesh
+        rp = m.rest_pose
+        u0, v0, u1, v1 = UV_HYB_TORSO_F
+        ox_a = 0.5 * (u0 + u1) * 2048.0
+        oy_a = 0.5 * (v0 + v1) * 2048.0
+        tw_2d, th_2d = float(hyb.torso_w_2d), float(hyb.torso_h_2d)
+        sc_a = ((u1 - u0) * 2048.0 * 0.84) / max(tw_2d, th_2d)
+        th_a = th_2d * sc_a
+        top_y_a = oy_a - th_a * 0.5
+        inv_as = 1.0 / 2048.0
+        uv_q = [
+            (ox_a * inv_as, (top_y_a + th_a * 0.02) * inv_as),
+            (ox_a * inv_as, (top_y_a + th_a * 0.28) * inv_as),
+        ]
+
+        xs_col = []
+        for hy_v in (0.0, 1.0):
+            rig_m = _make_mock_rig(cfg_c, yaw=1.0)
+            rig_m._effective_head_yaw = (lambda v=hy_v: v)
+            qr, qd, _, _, _, _, _, _ = sk.evaluate_pose_dq_3d_ex(rig_m, rp)
+            sv = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr, qd)
+            pts = _project_atlas_uvs_to_screen(
+                uv_q, sv[m.render_sim_idx], m.render_uvs,
+                m.render_tris[hyb.tri_mask_base], UV_HYB_TORSO_F, 0.0, 0.0, 1.0,
+            )
+            assert len(pts) == 2
+            ratio = pts[0][0] / max(1e-4, pts[1][0])
+            assert ratio >= 0.70, f"{st_e.name} hy={hy_v}: collar yaw ratio {ratio:.2f} < 0.70"
+            xs_col.append(pts[0][0])
+        assert abs(xs_col[0] - xs_col[1]) < 0.05, f"{st_e.name}: neck bone pulled shirt collar ({xs_col})"
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -568,6 +642,7 @@ if __name__ == "__main__":
         test_tank_top_oblique_yaw_trim_continuity,
         test_hand_kinematics_zero_twist_and_zero_collision,
         test_bent_arm_non_inversion_and_finite_vertices,
+        test_unified_yaw_and_collar_tracking,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")
