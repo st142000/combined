@@ -1810,7 +1810,7 @@ def build_watertight_humanoid(config: Any, scale_factor: float = 100.0, subdiv_l
     """Legacy single-manifold cage builder (deprecated in favor of `build_connected_torso_arms`, which uses 3-joint sculpted digits)."""
     rest = _compute_rest_skeleton(scale_factor, config, a_pose_deg=16.0)
     tw, th = rest.torso_w, rest.torso_h
-    shirt_style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+    shirt_style = _resolve_effective_shirt_style(config)
 
     # Tailored torso cross-section stack compensating 12-gon Catmull-Clark inset to match 2D torso breadth/taper
     hem_x_mul = 0.435 if shirt_style == ShirtStyle.HOODIE else 0.455
@@ -2050,6 +2050,23 @@ def _compile_quad_manifold_data(
     )
 
 
+def _resolve_effective_shirt_style(config: Any) -> ShirtStyle:
+    """Resolves compositional `outer_layer` / `sleeve_length` into an effective `ShirtStyle` for 3D topology."""
+    if config is None:
+        return ShirtStyle.T_SHIRT
+    base = config.effective_shirt_style() if hasattr(config, "effective_shirt_style") else getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+    slv = str(getattr(config, "sleeve_length", "auto") or "auto").strip().lower()
+    if slv == "auto":
+        return base
+    if slv == "sleeveless":
+        return ShirtStyle.TANK_TOP
+    if slv in ("cap", "short"):
+        return ShirtStyle.T_SHIRT
+    if slv in ("three_quarter", "long", "rolled"):
+        return base if base in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT, ShirtStyle.HOODIE) else ShirtStyle.DRESS_SHIRT
+    return base
+
+
 def _compute_hybrid_sleeve_and_wrist_dist(rest: SkeletonRestPose, shirt_style: ShirtStyle) -> Tuple[float, float]:
     """Computes `(sleeve_end_dist, wrist_dist)` using the exact bare-arm wrist pivot so hands/IK match 1:1."""
     ul, ll, ar = rest.uarm_len, rest.larm_len, rest.arm_r
@@ -2205,7 +2222,7 @@ def build_connected_torso_arms(
     }
     tw_2d = 0.58 * float(scale_factor) * float(bp.get("torso_w", 1.0))
     th = rest.torso_h
-    shirt_style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+    shirt_style = _resolve_effective_shirt_style(config)
     is_hoodie = (shirt_style == ShirtStyle.HOODIE)
     slope_drop, neck_half, sh_x_2d, waist_ratio, hem_ratio, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
     hem_x = sh_x_2d * (max(hem_ratio, 0.96) * 0.984 if is_hoodie else hem_ratio)
@@ -2837,7 +2854,7 @@ def build_connected_torso_arms(
             for uf, w_u, teth_u in u_specs:
                 rt, rb, rz, zsh = _eval_long_sleeve_radii((uf * ul) / L_slv, shirt_style, m_arm)
                 arm_stations.append((
-                    sh_pos + ax * (ul * uf), ar * rt, ar * rb, ar * rz,
+                    sh_pos + ax * (ul * uf), ar * rt, ar * rb * ((1.06 if uf == u_br_safe else (1.03 if uf == u0_safe else 1.0)) if (is_hoodie or dress_sleeve) else 1.0), ar * rz,
                     w_u, teth_u, 0.00, 0.00, ar * zsh, (uf >= 0.999),
                 ))
             f_specs = (

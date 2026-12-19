@@ -371,6 +371,172 @@ def _yaw_deform_hair_poly(
     return out
 
 
+def _uses_parametric_textured_hair(style: Optional[HairStyle], config: Optional[CharacterConfig]) -> bool:
+    """Returns True when Phase 3 parametric hair texture/length/volume/part overrides are active."""
+    if config is None or style in (HairStyle.BALD, HairStyle.MOHAWK, None):
+        return False
+    tex = str(getattr(config, "hair_texture", "straight") or "straight").strip().lower()
+    hlen = getattr(config, "hair_length", None)
+    if tex in ("wavy", "curly", "coily") and (style in (HairStyle.LONG, HairStyle.MEDIUM) or (hlen is not None and float(hlen) >= 0.42)):
+        return True
+    if style == HairStyle.LONG and (
+        hlen is not None
+        or abs(float(getattr(config, "hair_part_position", 0.0))) > 0.02
+        or abs(float(getattr(config, "hair_volume", 1.0)) - 1.0) > 0.02
+    ):
+        return True
+    return False
+
+
+def _build_parametric_cascading_hair_poly(
+    cx: float, hw: float, hh: float, ht: float, config: CharacterConfig,
+) -> Tuple[List[Tuple[float, float]], int, int]:
+    """Builds a generalized C1-smooth cascading hair silhouette parameterized by texture, length, volume, and part."""
+    tex = str(getattr(config, "hair_texture", "straight") or "straight").strip().lower()
+    raw_len = getattr(config, "hair_length", None)
+    length_norm = 0.75 if raw_len is None else max(0.25, min(1.0, float(raw_len)))
+    vol = max(0.65, min(1.55, float(getattr(config, "hair_volume", 1.0))))
+    part = max(-1.0, min(1.0, float(getattr(config, "hair_part_position", 0.0))))
+
+    # Vertical span: 0.25 (bob/jaw ~0.92*hh) .. 0.75 (Flávia collarbone-chest ~1.49*hh) .. 1.00 (waist ~1.82*hh)
+    tip_y_frac = 0.62 + length_norm * 1.16
+    # Wave amplitude & frequency by hair texture
+    wave_amp_map = {"straight": 0.008, "wavy": 0.032, "curly": 0.052, "coily": 0.044}
+    wave_cycles_map = {"straight": 1.0, "wavy": 3.5, "curly": 5.5, "coily": 8.0}
+    w_amp = wave_amp_map.get(tex, 0.030) * hw * (0.70 + 0.30 * vol)
+    w_cyc = wave_cycles_map.get(tex, 3.5) * (0.65 + 0.50 * length_norm)
+    width_scale = 0.52 + 0.088 * vol + (0.022 if tex == "curly" else (0.045 if tex == "coily" else 0.0))
+
+    apex = (cx - part * 0.08 * hw, ht - max(2.2, hh * (0.022 + 0.016 * (vol - 1.0))))
+    ear_l = (cx - width_scale * hw, ht + hh * 0.48)
+    ear_r = (cx + (width_scale + 0.006) * hw, ht + hh * 0.48)
+
+    def _side_cascade(sign: float) -> List[Tuple[float, float]]:
+        ear_pt = ear_r if sign > 0 else ear_l
+        ctrl_a = (cx + sign * (0.32 + 0.03 * (1.0 if sign > 0 else 0.0)) * hw, apex[1] + hh * 0.006)
+        ctrl_b = (cx + sign * (width_scale * 0.96) * hw, ht + hh * 0.21)
+        crown = _bezier_pts(apex, ctrl_a, ctrl_b, ear_pt, steps=28)[:-1]
+        n_steps = 72
+        cascade: List[Tuple[float, float]] = []
+        y0 = ht + hh * 0.48
+        y1 = ht + hh * tip_y_frac
+        for k in range(n_steps + 1):
+            t = k / float(n_steps)
+            py = y0 + (y1 - y0) * t
+            # Smooth taper toward curl tips with rhythmic wave crests along the outer contour
+            base_w = (width_scale * (1.0 - 0.14 * (t ** 1.35)) - 0.12 * (t ** 3.2)) * hw
+            wave_env = math.sin(math.pi * min(1.0, t * 1.08))
+            wave = w_amp * wave_env * math.sin(2.0 * math.pi * w_cyc * t)
+            px = cx + sign * (base_w + wave)
+            cascade.append((float(px), float(py)))
+        return crown + cascade
+
+    outer_l = _side_cascade(-1.0)
+    outer_r = _side_cascade(1.0)
+    tip_l = outer_l[-1]
+    tip_r = outer_r[-1]
+    tip_in_l = (cx - 0.308 * hw, ht + hh * (tip_y_frac - 0.09))
+    tip_in_r = (cx + 0.308 * hw, ht + hh * (tip_y_frac - 0.09))
+    tip_l_rnd = _bezier_pts(tip_l, (tip_l[0] + 0.038 * hw, tip_l[1] + hh * 0.006), (tip_in_l[0] - 0.020 * hw, tip_in_l[1] + hh * 0.055), tip_in_l, steps=18)
+    tip_r_rnd = _bezier_pts(tip_in_r, (tip_in_r[0] + 0.020 * hw, tip_in_r[1] + hh * 0.055), (tip_r[0] - 0.038 * hw, tip_r[1] + hh * 0.006), tip_r, steps=18)
+
+    # Parting point shifts continuously with `hair_part_position` (-1..+1)
+    p_part = (cx + part * 0.32 * hw, ht + hh * 0.205)
+    cheek_l = (cx - 0.396 * hw, ht + hh * 0.44)
+    cheek_r = (cx + 0.402 * hw, ht + hh * 0.44)
+    jaw_l = (cx - 0.372 * hw, ht + hh * 0.76)
+    jaw_r = (cx + 0.372 * hw, ht + hh * 0.76)
+    neck_l = (cx - 0.328 * hw, ht + hh * min(1.08, tip_y_frac - 0.22))
+    neck_r = (cx + 0.328 * hw, ht + hh * min(1.08, tip_y_frac - 0.22))
+    chest_y = ht + hh * min(1.26, tip_y_frac - 0.12)
+    chest_l = (cx - 0.354 * hw, chest_y)
+    chest_r = (cx + 0.354 * hw, chest_y)
+
+    inner = (
+        _bezier_pts(tip_in_l, (cx - 0.304 * hw, 0.5 * (tip_in_l[1] + chest_y)), (cx - 0.348 * hw, chest_y + hh * 0.04), chest_l, steps=14)[:-1]
+        + _bezier_pts(chest_l, (cx - 0.358 * hw, 0.5 * (chest_y + neck_l[1])), (cx - 0.326 * hw, neck_l[1] + hh * 0.05), neck_l, steps=14)[:-1]
+        + _bezier_pts(neck_l, (cx - 0.336 * hw, 0.5 * (neck_l[1] + jaw_l[1])), (cx - 0.362 * hw, jaw_l[1] + hh * 0.08), jaw_l, steps=16)[:-1]
+        + _bezier_pts(jaw_l, (cx - 0.388 * hw, ht + hh * 0.65), (cx - 0.398 * hw, ht + hh * 0.54), cheek_l, steps=18)[:-1]
+        + _bezier_pts(cheek_l, (cx - 0.365 * hw, ht + hh * 0.29), (p_part[0] - 0.13 * hw, ht + hh * 0.212), p_part, steps=22)[:-1]
+        + _bezier_pts(p_part, (p_part[0] + 0.18 * hw, ht + hh * 0.202), (cx + 0.33 * hw, ht + hh * 0.236), cheek_r, steps=26)[:-1]
+        + _bezier_pts(cheek_r, (cx + 0.398 * hw, ht + hh * 0.54), (cx + 0.388 * hw, ht + hh * 0.65), jaw_r, steps=18)[:-1]
+        + _bezier_pts(jaw_r, (cx + 0.362 * hw, jaw_r[1] + hh * 0.08), (cx + 0.336 * hw, 0.5 * (neck_r[1] + jaw_r[1])), neck_r, steps=16)[:-1]
+        + _bezier_pts(neck_r, (cx + 0.326 * hw, neck_r[1] + hh * 0.05), (cx + 0.358 * hw, 0.5 * (chest_y + neck_r[1])), chest_r, steps=14)[:-1]
+        + _bezier_pts(chest_r, (cx + 0.348 * hw, chest_y + hh * 0.04), (cx + 0.304 * hw, 0.5 * (tip_in_r[1] + chest_y)), tip_in_r, steps=14)
+    )
+    full_poly = outer_l + tip_l_rnd[1:] + inner[1:] + tip_r_rnd[1:] + outer_r[::-1]
+    in_s = len(outer_l) + len(tip_l_rnd) - 1
+    in_e = len(full_poly) - (len(outer_r) + len(tip_r_rnd) - 1)
+    return full_poly, in_s, in_e
+
+
+def _draw_parametric_bangs(
+    canvas: Optional[skia.Canvas],
+    cx: float, hw: float, hh: float, ht: float,
+    config: Optional[CharacterConfig],
+    hair_rgb: Tuple[int, int, int],
+    head_yaw: float = 0.0,
+) -> None:
+    """Draws optional parametric bangs (side_sweep, curtain, straight, spiky) anchored to the forehead hairline."""
+    if canvas is None or config is None:
+        return
+    bangs = str(getattr(config, "hair_bangs", "none") or "none").strip().lower()
+    if bangs in ("", "none"):
+        return
+    yaw = max(-1.0, min(1.0, float(head_yaw)))
+    yaw_r = yaw * 0.48
+    yc, ys = math.cos(yaw_r), math.sin(yaw_r)
+    part = max(-1.0, min(1.0, float(getattr(config, "hair_part_position", 0.0))))
+    bx = cx + hw * 0.24 * ys
+    bw = hw * 0.44 * max(0.72, yc)
+    top_y = ht + hh * 0.14
+    bot_y = ht + hh * 0.35
+    c_main, c_shadow, _ = _get_hair_shades(hair_rgb, 255)
+
+    p = skia.Path()
+    if bangs == "straight":
+        p.moveTo(float(bx - bw), float(top_y))
+        p.lineTo(float(bx + bw), float(top_y))
+        p.lineTo(float(bx + bw * 0.96), float(bot_y))
+        p.quadTo(float(bx), float(bot_y + hh * 0.025), float(bx - bw * 0.96), float(bot_y))
+        p.close()
+    elif bangs == "side_sweep":
+        sgn = 1.0 if part <= 0.0 else -1.0
+        px_origin = bx - sgn * bw * 0.55
+        p.moveTo(float(px_origin), float(top_y))
+        p.quadTo(float(bx + sgn * bw * 0.35), float(top_y - hh * 0.02), float(bx + sgn * bw), float(top_y + hh * 0.10))
+        p.quadTo(float(bx + sgn * bw * 0.55), float(bot_y + hh * 0.04), float(bx - sgn * bw * 0.25), float(bot_y - hh * 0.02))
+        p.quadTo(float(px_origin), float(top_y + hh * 0.10), float(px_origin), float(top_y))
+        p.close()
+    elif bangs == "curtain":
+        part_x = bx + part * bw * 0.45
+        for side in (-1.0, 1.0):
+            cp = skia.Path()
+            cp.moveTo(float(part_x), float(top_y))
+            cp.quadTo(float(part_x + side * bw * 0.45), float(top_y + hh * 0.02), float(bx + side * bw), float(bot_y + hh * 0.06))
+            cp.quadTo(float(part_x + side * bw * 0.55), float(bot_y + hh * 0.02), float(part_x + side * bw * 0.12), float(top_y + hh * 0.14))
+            cp.close()
+            p.addPath(cp)
+    elif bangs == "spiky":
+        p.moveTo(float(bx - bw), float(top_y))
+        p.lineTo(float(bx + bw), float(top_y))
+        n_spikes = 5
+        for k in range(n_spikes):
+            t0 = 1.0 - (k / float(n_spikes))
+            t1 = 1.0 - ((k + 1) / float(n_spikes))
+            tm = 0.5 * (t0 + t1)
+            x_tip = bx - bw + 2.0 * bw * tm
+            x_val = bx - bw + 2.0 * bw * t1
+            p.lineTo(float(x_tip), float(bot_y + hh * (0.04 if k % 2 == 0 else 0.01)))
+            p.lineTo(float(x_val), float(top_y + hh * 0.11))
+        p.close()
+    else:
+        return
+
+    canvas.drawPath(p, skia.Paint(Color=c_main, Style=skia.Paint.kFill_Style, AntiAlias=True))
+    canvas.drawPath(p, skia.Paint(Color=c_shadow, Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.6, hh * 0.004), AntiAlias=True))
+
+
 def _get_hair_front_path(
     cx4: float, hw4: float, hh4: float, head_top4: float, style: HairStyle, head_yaw: float = 0.0,
     face_shape: Optional[FaceShape] = None, config: Optional[CharacterConfig] = None,
@@ -390,7 +556,13 @@ def _get_hair_front_path(
         "bot_r": [(cx + ear_root_x, bot_y_start), (cx + (ear_root_x + burn_inner_bot_x) * 0.5, burn_y), (cx + burn_inner_bot_x, bot_y_start)],
         "bot_l": [(cx - burn_inner_bot_x, bot_y_start), (cx - (ear_root_x + burn_inner_bot_x) * 0.5, burn_y), (cx - ear_root_x, bot_y_start)],
     }
-    if style in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
+    if _uses_parametric_textured_hair(style, config):
+        full_poly, in_s, in_e = _build_parametric_cascading_hair_poly(cx, hw, hh, ht, config)  # type: ignore[arg-type]
+        full_poly = _yaw_deform_hair_poly(
+            full_poly, cx, hw, head_yaw, inner_start=in_s, inner_end=in_e, z_depth_scale=0.35,
+            head_top=ht, hh=hh, is_long=True, face_shape=face_shape, config=config,
+        )
+    elif style in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
         full_poly, n_outer = _front_poly_short_side_medium(style, b)
         full_poly = _yaw_deform_hair_poly(
             full_poly, cx, hw, head_yaw, outer_count=n_outer, head_top=ht, hh=hh,
@@ -453,7 +625,11 @@ def _draw_hair_25d_volume(
     hi_x = cx4 + lx_h * hw4 * 0.28 + yaw_x
     hi_y = head_top4 + hh4 * (0.28 if is_back else 0.14)
     rad = max(4.0, max(hw4, hh4) * (0.68 if is_back else 0.62))
-    hi_col = tuple(min(255, int(round(c + (255 - c) * 0.18))) for c in hair_rgb[:3])
+    custom_hi = getattr(config, "hair_highlight_color", None) if config is not None else None
+    if custom_hi is not None:
+        hi_col = (int(custom_hi[0]), int(custom_hi[1]), int(custom_hi[2]))
+    else:
+        hi_col = tuple(min(255, int(round(c + (255 - c) * 0.18))) for c in hair_rgb[:3])
     sh_col = shade_rgb(hair_rgb, 0.56)
 
     canvas.save()
@@ -527,6 +703,7 @@ def _draw_hair_front_view(
             canvas.restore()
         canvas.drawPath(path, skia.Paint(Color=c_main, Style=skia.Paint.kFill_Style, AntiAlias=True))
         _draw_hair_25d_volume(canvas, path, cx4, hw4, hh4, head_top4, hair_rgb, config, is_back=False, head_yaw=head_yaw)
+    _draw_parametric_bangs(canvas, float(cx4), float(hw4), float(hh4), float(head_top4), config, hair_rgb, head_yaw=head_yaw)
     if style == HairStyle.BUN:
         _draw_bun_chignon(canvas, float(cx4), float(hw4), float(hh4), float(head_top4), c_main, c_shadow, head_yaw=head_yaw)
 

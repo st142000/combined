@@ -408,6 +408,18 @@ class CharacterDNA:
                 hair_color=str(cfg.hair_color),
                 hair_color_rgb=tuple(cfg.hair_color_rgb[:3]),  # type: ignore[arg-type]
                 suppress_base_hair=bool(cfg.suppress_base_hair),
+                texture=str(getattr(cfg, "hair_texture", "straight")),
+                length=(
+                    None if getattr(cfg, "hair_length", None) is None else float(getattr(cfg, "hair_length"))
+                ),
+                part_position=float(getattr(cfg, "hair_part_position", 0.0)),
+                bangs=str(getattr(cfg, "hair_bangs", "none")),
+                volume=float(getattr(cfg, "hair_volume", 1.0)),
+                highlight_color=(
+                    tuple(cfg.hair_highlight_color[:3])
+                    if getattr(cfg, "hair_highlight_color", None) is not None
+                    else None  # type: ignore[arg-type]
+                ),
             ),
             wardrobe=WardrobeDNA(
                 shirt_style=cfg.shirt_style,
@@ -418,6 +430,22 @@ class CharacterDNA:
                 chest_logo_path=cfg.chest_logo_path,
                 chest_logo_scale=float(cfg.chest_logo_scale),
                 chest_logo_offset=(float(cfg.chest_logo_offset[0]), float(cfg.chest_logo_offset[1])),
+                inner_top_neckline=str(getattr(cfg, "inner_top_neckline", "auto")),
+                inner_top_color=(
+                    tuple(cfg.inner_top_color[:3])
+                    if getattr(cfg, "inner_top_color", None) is not None
+                    else None  # type: ignore[arg-type]
+                ),
+                inner_top_pattern=str(getattr(cfg, "inner_top_pattern", "solid")),
+                outer_layer=str(getattr(cfg, "outer_layer", "auto")),
+                outer_layer_color=(
+                    tuple(cfg.outer_layer_color[:3])
+                    if getattr(cfg, "outer_layer_color", None) is not None
+                    else None  # type: ignore[arg-type]
+                ),
+                sleeve_length=str(getattr(cfg, "sleeve_length", "auto")),
+                bottom_style=str(getattr(cfg, "bottom_style", "trousers")),
+                shoe_style=str(getattr(cfg, "shoe_style", "default")),
             ),
             accessories=AccessoriesDNA(
                 glasses=bool(cfg.glasses),
@@ -434,6 +462,18 @@ class CharacterDNA:
                 tie=bool(cfg.tie),
                 tie_style=str(cfg.tie_style),
                 tie_color=tuple(cfg.tie_color[:3]),  # type: ignore[arg-type]
+                earrings_style=str(getattr(cfg, "earrings_style", "none")),
+                earrings_color=(
+                    tuple(cfg.earrings_color[:3])
+                    if getattr(cfg, "earrings_color", None) is not None
+                    else None  # type: ignore[arg-type]
+                ),
+                necklace_style=str(getattr(cfg, "necklace_style", "none")),
+                necklace_color=(
+                    tuple(cfg.necklace_color[:3])
+                    if getattr(cfg, "necklace_color", None) is not None
+                    else None  # type: ignore[arg-type]
+                ),
             ),
             custom_layers=CustomLayersDNA(
                 face=tuple(cfg.custom_face_layers),
@@ -525,6 +565,12 @@ class CharacterDNA:
             hair_color=src.hair.hair_color,
             hair_color_rgb=src.hair.hair_color_rgb,
             suppress_base_hair=src.hair.suppress_base_hair,
+            hair_texture=src.hair.texture,
+            hair_length=src.hair.length,
+            hair_part_position=src.hair.part_position,
+            hair_bangs=src.hair.bangs,
+            hair_volume=src.hair.volume,
+            hair_highlight_color=src.hair.highlight_color,
             # Wardrobe
             shirt_style=src.wardrobe.shirt_style,
             shirt_color=src.wardrobe.shirt_color,
@@ -534,6 +580,14 @@ class CharacterDNA:
             chest_logo_path=src.wardrobe.chest_logo_path,
             chest_logo_scale=src.wardrobe.chest_logo_scale,
             chest_logo_offset=src.wardrobe.chest_logo_offset,
+            inner_top_neckline=src.wardrobe.inner_top_neckline,
+            inner_top_color=src.wardrobe.inner_top_color,
+            inner_top_pattern=src.wardrobe.inner_top_pattern,
+            outer_layer=src.wardrobe.outer_layer,
+            outer_layer_color=src.wardrobe.outer_layer_color,
+            sleeve_length=src.wardrobe.sleeve_length,
+            bottom_style=src.wardrobe.bottom_style,
+            shoe_style=src.wardrobe.shoe_style,
             # Accessories
             glasses=src.accessories.glasses,
             glasses_style=src.accessories.glasses_style,
@@ -549,6 +603,10 @@ class CharacterDNA:
             tie=src.accessories.tie,
             tie_style=src.accessories.tie_style,
             tie_color=src.accessories.tie_color,
+            earrings_style=src.accessories.earrings_style,
+            earrings_color=src.accessories.earrings_color,
+            necklace_style=src.accessories.necklace_style,
+            necklace_color=src.accessories.necklace_color,
             # Legacy custom Skia hooks
             custom_face_layers=src.custom_layers.face,
             custom_head_layers=src.custom_layers.head,

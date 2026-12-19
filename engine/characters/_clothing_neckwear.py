@@ -693,9 +693,11 @@ def should_bridge_open_vneck(config: Any, is_back: bool, surface: Surface) -> bo
     """Returns True when an open custom-torso suit V-neck needs a 3D neck-to-chest seam bridge."""
     if is_back or config is None or getattr(surface, "canvas", None) is None:
         return False
+    eff_style = config.effective_shirt_style() if hasattr(config, "effective_shirt_style") else getattr(config, "shirt_style", None)
+    is_open = config.is_open_blazer() if hasattr(config, "is_open_blazer") else bool(getattr(config, "open_suit_front", False))
     return (
-        getattr(config, "shirt_style", None) == ShirtStyle.SUIT
-        and bool(getattr(config, "open_suit_front", False))
+        eff_style == ShirtStyle.SUIT
+        and is_open
         and not bool(getattr(config, "tie", False))
         and not bool(getattr(config, "bowtie", False))
     )
@@ -884,10 +886,10 @@ def should_bridge_dress_neck(config: Any, is_back: bool, surface: Surface) -> bo
     """Returns True when `PuppetNeck` should fill the top U/V separation between dress-shirt collar wings."""
     if is_back or config is None or getattr(surface, "canvas", None) is None:
         return False
-    style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+    style = config.effective_shirt_style() if hasattr(config, "effective_shirt_style") else getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
     if style not in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
         return False
-    open_suit_front = bool(getattr(config, "open_suit_front", False))
+    open_suit_front = config.is_open_blazer() if hasattr(config, "is_open_blazer") else bool(getattr(config, "open_suit_front", False))
     has_neckwear = bool(getattr(config, "tie", False)) or bool(getattr(config, "bowtie", False))
     if style == ShirtStyle.SUIT and open_suit_front and not has_neckwear:
         return False

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 import skia
 
-from engine.core.surface import Surface
+from engine.core.surface import Surface, _parse_color
 from ._clothing_casual import (
     _draw_hoodie_torso,
     _draw_standalone_neckwear,
@@ -24,6 +24,7 @@ from ._clothing_neckwear import (
     _make_ribbon_polygon,
 )
 from ._clothing_shirts import _draw_dress_shirt_torso, _draw_suit_torso
+from ._opts import clamp_u8, shade_rgb
 from ._prim_torso import get_neck_specs, get_torso_path
 from .registry import CharacterLayerContext, draw_registered_layers
 from .types import BodyType, ShirtStyle
@@ -91,6 +92,232 @@ def _draw_chest_logo(canvas: Optional[skia.Canvas], params: Dict[str, Any]) -> N
     canvas.restore()
 
 
+def _eval_quad_pt(p0: Tuple[float, float], p1: Tuple[float, float], p2: Tuple[float, float], t: float) -> Tuple[float, float]:
+    u = 1.0 - t
+    return (u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1])
+
+
+def _draw_compositional_inner_top(canvas: Optional[skia.Canvas], params: Dict[str, Any]) -> None:
+    """Renders compositional inner-top necklines (`vneck`, `lace_vneck`, `scoop`, `crew`, `turtleneck`) and patterns."""
+    if canvas is None or params.get("is_back"):
+        return
+    cfg = params.get("cfg")
+    if cfg is None:
+        return
+    neckline = str(getattr(cfg, "inner_top_neckline", "auto") or "auto").strip().lower()
+    pattern = str(getattr(cfg, "inner_top_pattern", "solid") or "solid").strip().lower()
+    is_open = cfg.is_open_blazer() if hasattr(cfg, "is_open_blazer") else bool(getattr(cfg, "open_suit_front", False))
+    if neckline == "auto" and pattern == "solid":
+        return
+
+    itx = float(params["itx"])
+    tw, th = float(params["tw"]), float(params["th"])
+    top_y = float(params["top_y"])
+    neck_cur_w = float(params["neck_cur_w"])
+    is_3d = bool(params.get("is_3d_atlas"))
+
+    raw_ic = getattr(cfg, "inner_top_color", None)
+    top_rgb = (
+        (clamp_u8(raw_ic[0]), clamp_u8(raw_ic[1]), clamp_u8(raw_ic[2]))
+        if raw_ic is not None
+        else (tuple(int(c) for c in cfg.shirt_color[:3]) if not is_open else (124, 42, 146))
+    )
+    top_hi = (min(255, int(top_rgb[0] * 1.24 + 14)), min(255, int(top_rgb[1] * 1.24 + 14)), min(255, int(top_rgb[2] * 1.24 + 14)))
+    top_deep = shade_rgb(top_rgb, 0.62)
+    top_trim = (min(255, int(top_rgb[0] * 1.32 + 22)), min(255, int(top_rgb[1] * 1.32 + 22)), min(255, int(top_rgb[2] * 1.32 + 22)))
+
+    skin_neck = cfg.get_neck_color() if hasattr(cfg, "get_neck_color") else (228, 190, 154)
+    skin_lit = cfg.get_skin() if hasattr(cfg, "get_skin") else (244, 212, 188)
+
+    if is_open and neckline in ("vneck", "lace_vneck", "scoop", "crew", "turtleneck", "auto"):
+        # Clip cleanly inside the blazer/jacket V-opening (generalizes Flávia's open-blazer inner top!)
+        v_h = th * 0.48
+        button_y = top_y + v_h
+        gorge_w = max(5.0, neck_cur_w * 0.62)
+        top_pad = max(2.0, th * 0.025) if is_3d else 0.0
+        seam_over = max(top_pad, max(3.2, th * 0.028))
+        v_top = top_y - seam_over
+        y_cover = top_y - max(0.6, th * 0.005)
+        top_w = gorge_w * 0.92
+        v_path = skia.Path()
+        v_path.moveTo(itx - top_w, v_top)
+        v_path.lineTo(itx + top_w, v_top)
+        v_path.lineTo(itx + gorge_w, y_cover)
+        v_path.lineTo(itx, button_y - th * 0.002)
+        v_path.lineTo(itx - gorge_w, y_cover)
+        v_path.close()
+
+        canvas.save()
+        canvas.clipPath(v_path, doAntiAlias=True)
+
+        if neckline == "turtleneck":
+            tn_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(itx, v_top), skia.Point(itx, button_y)],
+                colors=[_parse_color(top_hi), _parse_color(top_rgb), _parse_color(top_deep)],
+                positions=[0.0, 0.45, 1.0],
+            )
+            canvas.drawPath(v_path, skia.Paint(Shader=tn_grad, AntiAlias=True))
+            canvas.restore()
+            return
+
+        # Skin decollete underpaint feathered smoothly into PuppetNeck
+        grad_end = top_y + v_h * 0.58
+        t_solid = max(0.02, min(0.18, (y_cover - v_top) / max(1.0, grad_end - v_top)))
+        skin_grad = skia.GradientShader.MakeLinear(
+            points=[skia.Point(itx, v_top), skia.Point(itx, grad_end)],
+            colors=[
+                _parse_color((*skin_neck, 0)),
+                _parse_color((*skin_neck, 132)),
+                _parse_color((*skin_neck, 255)),
+                _parse_color((*skin_lit, 255)),
+            ],
+            positions=[0.0, t_solid * 0.5, t_solid, 1.0],
+        )
+        canvas.drawPath(v_path, skia.Paint(Shader=skin_grad, AntiAlias=True))
+
+        # Inner garment neckline path
+        neck_top_y = top_y + th * (0.048 if neckline == "crew" else 0.068)
+        neck_dip_y = top_y + th * (0.105 if neckline == "crew" else (0.155 if neckline == "scoop" else 0.198))
+        is_lace = (neckline == "lace_vneck" or pattern == "subtle_lace")
+        p_l0 = (itx - gorge_w * 1.12, neck_top_y)
+        p_r0 = (itx + gorge_w * 1.12, neck_top_y)
+
+        top_path = skia.Path()
+        rim_path = skia.Path()
+        if is_lace:
+            # Refined scalloped V-neck lace spline (generalized from Flávia's studio lace V-neck)
+            p_l1 = (itx - gorge_w * 0.42, neck_dip_y - th * 0.016)
+            p_apex = (itx, neck_dip_y)
+            p_r1 = (itx + gorge_w * 0.42, neck_dip_y - th * 0.016)
+            n_side = 5
+            pts_v = [_eval_quad_pt(p_l0, p_l1, p_apex, k / float(n_side)) for k in range(n_side)]
+            pts_v.extend(_eval_quad_pt(p_apex, p_r1, p_r0, k / float(n_side)) for k in range(n_side + 1))
+            top_path.moveTo(*pts_v[0])
+            rim_path.moveTo(*pts_v[0])
+            for k in range(len(pts_v) - 1):
+                pa, pb = pts_v[k], pts_v[k + 1]
+                dx, dy = pb[0] - pa[0], pb[1] - pa[1]
+                seg_l = math.hypot(dx, dy)
+                if seg_l > 1e-4:
+                    nx, ny = dy / seg_l, -dx / seg_l
+                    if ny > 0.0:
+                        nx, ny = -nx, -ny
+                    ctrl = (0.5 * (pa[0] + pb[0]) + nx * seg_l * 0.50, 0.5 * (pa[1] + pb[1]) + ny * seg_l * 0.50)
+                    top_path.quadTo(float(ctrl[0]), float(ctrl[1]), float(pb[0]), float(pb[1]))
+                    rim_path.quadTo(float(ctrl[0]), float(ctrl[1]), float(pb[0]), float(pb[1]))
+                else:
+                    top_path.lineTo(float(pb[0]), float(pb[1]))
+                    rim_path.lineTo(float(pb[0]), float(pb[1]))
+        elif neckline in ("scoop", "crew"):
+            top_path.moveTo(*p_l0)
+            top_path.quadTo(float(itx), float(neck_dip_y + th * 0.03), *p_r0)
+            rim_path.moveTo(*p_l0)
+            rim_path.quadTo(float(itx), float(neck_dip_y + th * 0.03), *p_r0)
+        else:
+            top_path.moveTo(*p_l0)
+            top_path.lineTo(float(itx), float(neck_dip_y))
+            top_path.lineTo(*p_r0)
+            rim_path.moveTo(*p_l0)
+            rim_path.lineTo(float(itx), float(neck_dip_y))
+            rim_path.lineTo(*p_r0)
+
+        top_path.lineTo(itx + gorge_w * 1.12, button_y + th * 0.04)
+        top_path.lineTo(itx - gorge_w * 1.12, button_y + th * 0.04)
+        top_path.close()
+
+        fill_sh = skia.GradientShader.MakeLinear(
+            points=[skia.Point(itx, neck_top_y), skia.Point(itx, button_y)],
+            colors=[_parse_color(top_hi), _parse_color(top_rgb), _parse_color(top_deep)],
+            positions=[0.0, 0.42, 1.0],
+        )
+        canvas.drawPath(top_path, skia.Paint(Shader=fill_sh, AntiAlias=True))
+
+        if pattern == "stripe":
+            canvas.save()
+            canvas.clipPath(top_path, doAntiAlias=True)
+            step = max(3.5, th * 0.032)
+            y_cur = neck_top_y
+            st_paint = skia.Paint(Color=_parse_color((*top_trim, 95)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, step * 0.28), AntiAlias=True)
+            while y_cur < button_y:
+                canvas.drawLine(itx - gorge_w * 1.1, y_cur, itx + gorge_w * 1.1, y_cur, st_paint)
+                y_cur += step
+            canvas.restore()
+
+        rim_w = max(0.85, tw * (0.0085 if is_lace else 0.006))
+        canvas.drawPath(
+            rim_path,
+            skia.Paint(
+                Color=_parse_color((*top_trim, 230 if is_lace else 170)),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=rim_w,
+                StrokeCap=skia.Paint.kRound_Cap,
+                StrokeJoin=skia.Paint.kRound_Join,
+                AntiAlias=True,
+            ),
+        )
+        canvas.restore()
+    elif not is_open and pattern == "stripe":
+        # Subtle horizontal stripes across standalone T-shirt/sweater front
+        canvas.save()
+        if not is_3d:
+            canvas.clipPath(params["torso_path"], doAntiAlias=True)
+        step = max(5.0, th * 0.055)
+        y_cur = top_y + th * 0.12
+        bot_y = float(params["bot_y"])
+        st_paint = skia.Paint(Color=_parse_color((*top_trim, 68)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.2, step * 0.24), AntiAlias=True)
+        while y_cur < bot_y - th * 0.04:
+            canvas.drawLine(itx - tw * 0.65, y_cur, itx + tw * 0.65, y_cur, st_paint)
+            y_cur += step
+        canvas.restore()
+
+
+def _draw_necklace(canvas: Optional[skia.Canvas], params: Dict[str, Any]) -> None:
+    """Renders socketed necklaces (`chain`, `pendant`, `collar`) anchored to the collarbone/sternum."""
+    if canvas is None or params.get("is_back"):
+        return
+    cfg = params.get("cfg")
+    if cfg is None:
+        return
+    style = str(getattr(cfg, "necklace_style", "none") or "none").strip().lower()
+    if style in ("", "none"):
+        return
+    itx = float(params["itx"])
+    tw, th = float(params["tw"]), float(params["th"])
+    top_y = float(params["top_y"])
+    neck_cur_w = float(params["neck_cur_w"])
+
+    raw_nc = getattr(cfg, "necklace_color", None)
+    n_rgb = (
+        (clamp_u8(raw_nc[0]), clamp_u8(raw_nc[1]), clamp_u8(raw_nc[2]))
+        if raw_nc is not None else (226, 190, 98)
+    )
+    n_hi = (min(255, n_rgb[0] + 36), min(255, n_rgb[1] + 34), min(255, n_rgb[2] + 24))
+    n_sh = shade_rgb(n_rgb, 0.58)
+
+    rx = max(5.0, neck_cur_w * 0.56)
+    y0 = top_y + th * 0.018
+    drop_y = top_y + th * (0.075 if style == "collar" else (0.135 if style == "pendant" else 0.115))
+    sw = max(0.85, tw * (0.015 if style == "collar" else 0.0068))
+
+    arc = skia.Path()
+    arc.moveTo(float(itx - rx), float(y0))
+    arc.quadTo(float(itx), float(drop_y + th * 0.03), float(itx + rx), float(y0))
+    canvas.drawPath(
+        arc,
+        skia.Paint(Color=_parse_color((12, 10, 8, 65)), Style=skia.Paint.kStroke_Style, StrokeWidth=sw * 1.45, StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True),
+    )
+    canvas.drawPath(
+        arc,
+        skia.Paint(Color=_parse_color(n_rgb), Style=skia.Paint.kStroke_Style, StrokeWidth=sw, StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True),
+    )
+    if style == "pendant":
+        pr = max(1.8, tw * 0.022)
+        py = drop_y + th * 0.022
+        canvas.drawCircle(itx, py + pr * 0.15, pr, skia.Paint(Color=_parse_color(n_sh), AntiAlias=True))
+        canvas.drawCircle(itx, py, pr * 0.92, skia.Paint(Color=_parse_color(n_rgb), AntiAlias=True))
+        canvas.drawCircle(itx - pr * 0.26, py - pr * 0.26, pr * 0.34, skia.Paint(Color=_parse_color(n_hi), AntiAlias=True))
+
+
 _STYLE_DRAWERS: Dict[ShirtStyle, Callable[[Surface, Optional[skia.Canvas], Dict[str, Any]], None]] = {
     ShirtStyle.SUIT: _draw_suit_torso,
     ShirtStyle.DRESS_SHIRT: _draw_dress_shirt_torso,
@@ -117,8 +344,8 @@ def _draw_shirt_and_neckwear(
     if tw <= 0 or th <= 0:
         return
 
-    style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
-    r, g, b = getattr(config, "shirt_color", (50, 100, 200))[:3]
+    style = config.effective_shirt_style() if hasattr(config, "effective_shirt_style") else getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+    r, g, b = (config.effective_outer_color() if hasattr(config, "effective_outer_color") else getattr(config, "shirt_color", (50, 100, 200)))[:3]
     cid = getattr(config, "character_id", "")
     body = getattr(config, "body_type", BodyType.AVERAGE)
     bp = config.get_body_params() if hasattr(config, "get_body_params") else {}
@@ -167,6 +394,8 @@ def _draw_shirt_and_neckwear(
             canvas.clipPath(torso_path, doAntiAlias=True)
         else:
             _draw_standalone_neckwear(surface, params)
+        _draw_compositional_inner_top(canvas, params)
+        _draw_necklace(canvas, params)
         _draw_chest_logo(canvas, params)
 
     custom_torso = getattr(config, "custom_torso_layers", ()) or ()

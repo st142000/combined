@@ -191,8 +191,8 @@ def _draw_hybrid_atlas(
     canvas = atlas.canvas
     canvas.clear(skia.ColorSetARGB(0, 0, 0, 0))
 
-    shirt_style = getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) if cfg else ShirtStyle.T_SHIRT
-    shirt_col = tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3]) if cfg else (65, 105, 225)
+    shirt_style = (cfg.effective_shirt_style() if hasattr(cfg, "effective_shirt_style") else getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT)) if cfg else ShirtStyle.T_SHIRT
+    shirt_col = (cfg.effective_outer_color() if hasattr(cfg, "effective_outer_color") else tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3])) if cfg else (65, 105, 225)
     triad = derive_skin_triad(cfg.get_skin()) if (cfg and hasattr(cfg, "get_skin")) else {"limb": (255, 224, 189), "line": (160, 110, 80)}
     skin_col = cfg.get_limb_skin_color() if (cfg and hasattr(cfg, "get_limb_skin_color")) else triad["limb"]
     line_col = cfg.get_skin_line_color() if (cfg and hasattr(cfg, "get_skin_line_color")) else triad["line"]
@@ -262,7 +262,7 @@ def _draw_hybrid_atlas(
                         pad_hw = tw_px * 0.18
                     elif shirt_style == ShirtStyle.SUIT:
                         has_open_custom = (
-                            bool(getattr(cfg, "open_suit_front", False))
+                            (cfg.is_open_blazer() if hasattr(cfg, "is_open_blazer") else bool(getattr(cfg, "open_suit_front", False)))
                             and not bool(getattr(cfg, "tie", False))
                             and not bool(getattr(cfg, "bowtie", False))
                         )

@@ -449,6 +449,52 @@ def _draw_head_ears(
             p_concha = skia.Paint(Color=_parse_color(concha_rgb, (opacity / 255.0) * concha_t), Style=skia.Paint.kFill_Style, AntiAlias=True)
             cx_pos = ew * 0.12 if is_left else -ew * 0.12
             canvas.drawOval(skia.Rect.MakeXYWH(cx_pos - ew * 0.22, -ear_h * 0.22, ew * 0.44, ear_h * 0.42), p_concha)
+        if not is_back and cfg is not None and ew_sc > 0.36:
+            er_style = str(getattr(cfg, "earrings_style", "none") or "none").strip().lower()
+            if er_style not in ("", "none"):
+                er_t = max(0.0, min(1.0, (ew_sc - 0.36) / 0.28))
+                er_a = clamp_u8(opacity * er_t)
+                raw_ec = getattr(cfg, "earrings_color", None)
+                er_rgb = (
+                    (clamp_u8(raw_ec[0]), clamp_u8(raw_ec[1]), clamp_u8(raw_ec[2]))
+                    if raw_ec is not None else (226, 190, 98)
+                )
+                er_hi = (min(255, er_rgb[0] + 38), min(255, er_rgb[1] + 34), min(255, er_rgb[2] + 24))
+                er_sh = shade_rgb(er_rgb, 0.62)
+                lobe_x = (ew * 0.08) if is_left else (-ew * 0.08)
+                lobe_y = ear_h * 0.42
+                if er_style == "stud":
+                    r_st = max(1.2, ear_h * 0.095)
+                    canvas.drawCircle(lobe_x, lobe_y, r_st, skia.Paint(Color=_parse_color(er_rgb, er_a / 255.0), AntiAlias=True))
+                    canvas.drawCircle(lobe_x - r_st * 0.28, lobe_y - r_st * 0.28, r_st * 0.36, skia.Paint(Color=_parse_color(er_hi, er_a / 255.0), AntiAlias=True))
+                elif er_style == "hoop":
+                    hrx = max(1.6, ear_h * 0.16 * max(0.42, ew_sc))
+                    hry = max(2.2, ear_h * 0.24)
+                    hoop_r = skia.Rect.MakeXYWH(lobe_x - hrx, lobe_y - hry * 0.12, hrx * 2.0, hry * 2.0)
+                    canvas.drawOval(hoop_r, skia.Paint(Color=_parse_color(er_sh, er_a / 255.0), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, ear_h * 0.068), AntiAlias=True))
+                    canvas.drawOval(hoop_r, skia.Paint(Color=_parse_color(er_rgb, er_a / 255.0), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.75, ear_h * 0.048), AntiAlias=True))
+                elif er_style == "drop":
+                    r_top = max(1.0, ear_h * 0.075)
+                    drop_len = ear_h * 0.44
+                    drop_rx = max(1.3, ear_h * 0.115 * max(0.55, ew_sc))
+                    drop_ry = max(2.0, ear_h * 0.185)
+                    canvas.drawCircle(lobe_x, lobe_y, r_top, skia.Paint(Color=_parse_color(er_rgb, er_a / 255.0), AntiAlias=True))
+                    canvas.drawLine(
+                        lobe_x, lobe_y + r_top * 0.5, lobe_x, lobe_y + drop_len - drop_ry,
+                        skia.Paint(Color=_parse_color(er_sh, er_a / 255.0), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.7, ear_h * 0.036), AntiAlias=True),
+                    )
+                    dy_c = lobe_y + drop_len
+                    drop_p = skia.Path()
+                    drop_p.moveTo(float(lobe_x), float(dy_c - drop_ry * 1.15))
+                    drop_p.cubicTo(float(lobe_x + drop_rx * 1.15), float(dy_c - drop_ry * 0.15), float(lobe_x + drop_rx * 0.95), float(dy_c + drop_ry), float(lobe_x), float(dy_c + drop_ry))
+                    drop_p.cubicTo(float(lobe_x - drop_rx * 0.95), float(dy_c + drop_ry), float(lobe_x - drop_rx * 1.15), float(dy_c - drop_ry * 0.15), float(lobe_x), float(dy_c - drop_ry * 1.15))
+                    drop_p.close()
+                    grad_d = skia.GradientShader.MakeLinear(
+                        points=[skia.Point(float(lobe_x - drop_rx), float(dy_c - drop_ry)), skia.Point(float(lobe_x + drop_rx), float(dy_c + drop_ry))],
+                        colors=[_parse_color(er_hi, er_a / 255.0), _parse_color(er_rgb, er_a / 255.0), _parse_color(er_sh, er_a / 255.0)],
+                        positions=[0.0, 0.52, 1.0],
+                    )
+                    canvas.drawPath(drop_p, skia.Paint(Shader=grad_d, Style=skia.Paint.kFill_Style, AntiAlias=True))
         canvas.restore()
 
 

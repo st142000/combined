@@ -18,10 +18,16 @@ def _draw_head_mask(mask_surf: Surface, icx: float, icy: float, hw: float, hh: f
     mask_surf.draw_polygon(get_face_points(face_shape, icx, icy, hw, hh), (255, 255, 255, 255))
 
 
-def _build_long_hair_back_polygon(cx4: float, hw4: float, hh4: float, head_top4: float) -> List[Tuple[float, float]]:
+def _build_long_hair_back_polygon(
+    cx4: float, hw4: float, hh4: float, head_top4: float,
+    length_override: float = 0.0, volume: float = 1.0,
+) -> List[Tuple[float, float]]:
     """Computes a C1-continuous vector contour for posterior long-hair drape."""
     apex = (cx4, head_top4 - max(2.0, hh4 * 0.018))
-    w_flair, tip_y = 0.59 * hw4, head_top4 + hh4 * 1.15
+    vol_c = max(0.65, min(1.55, float(volume)))
+    w_flair = (0.59 * (0.85 + 0.15 * vol_c)) * hw4
+    tip_frac = (0.62 + max(0.25, min(1.0, float(length_override))) * 1.16 - 0.06) if length_override > 0.0 else 1.15
+    tip_y = head_top4 + hh4 * tip_frac
     ear_l, ear_r = (cx4 - w_flair, head_top4 + hh4 * 0.46), (cx4 + w_flair + 0.01 * hw4, head_top4 + hh4 * 0.46)
     p_pre_l, p_pre_r = (cx4 - 0.47 * hw4, tip_y - hh4 * 0.05), (cx4 + 0.47 * hw4, tip_y - hh4 * 0.05)
 
@@ -45,14 +51,22 @@ def _draw_hair_back_drape(
 ) -> None:
     """Draws the back drape of long hair behind the neck and shoulders with 3D yaw parallax and foreshortening."""
     eff_op = max(0, min(255, int(opacity)))
-    if config.hair_style != HairStyle.LONG or eff_op <= 0:
+    raw_len = getattr(config, "hair_length", None)
+    has_drape = config.hair_style == HairStyle.LONG or (
+        config.hair_style == HairStyle.MEDIUM and raw_len is not None and float(raw_len) >= 0.52
+    )
+    if not has_drape or eff_op <= 0:
         return
     hw4, hh4 = float(head_w * sc), float(head_h * sc)
     if hw4 <= 0 or hh4 <= 0:
         return
     fcx = float(cx)
     ht = float(cy) - hh4 * 0.5
-    contour = _build_long_hair_back_polygon(fcx, hw4, hh4, ht)
+    contour = _build_long_hair_back_polygon(
+        fcx, hw4, hh4, ht,
+        length_override=0.0 if raw_len is None else float(raw_len),
+        volume=float(getattr(config, "hair_volume", 1.0)),
+    )
     yaw = max(-1.0, min(1.0, float(head_yaw)))
     if abs(yaw) > 1e-4:
         w_scale = 1.0 - 0.062 * (yaw ** 2)

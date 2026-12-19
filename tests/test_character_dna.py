@@ -273,6 +273,109 @@ def test_phase2_sliders_roundtrip_and_effects() -> None:
     assert env_p2[2] > env_base[2], f"Expected wider hips ({env_p2[2]:.2f} > {env_base[2]:.2f})"
 
 
+def test_phase3_hair_wardrobe_jewelry_and_flavia_dna() -> None:
+    """Verifies Phase 3 parametric hair, compositional wardrobe, and jewelry round-trip and express Flávia purely via DNA JSON."""
+    flavia_dna = CharacterDNA.from_dict({
+        "character_id": "flavia_pure_dna",
+        "display_name": "Flávia Ceccato",
+        "body": {
+            "body_type": "slim",
+            "width_factor": 1.20,
+            "limb_thickness": 1.12,
+            "arm_thickness": 1.00,
+            "leg_thickness": 1.04,
+            "shoulder_width": 0.96,
+            "waist_width": 0.88,
+            "hip_width": 1.04,
+        },
+        "face": {
+            "face_shape": "oval",
+            "face_width": 0.92,
+            "face_height": 1.04,
+            "jaw_width": 0.86,
+            "chin_length": 0.95,
+            "cheek_fullness": 1.06,
+            "forehead_height": 0.98,
+            "eye_size": 0.87,
+            "eye_spacing": 0.98,
+            "eye_color": [98, 126, 98],
+            "brow_y_offset": 0.006,
+            "brow_arch": 0.52,
+            "nose_style": "sculpted",
+            "nose_scale": 0.94,
+            "nose_width": 0.88,
+            "nose_length": 1.04,
+            "lip_color": [172, 50, 74],
+            "lip_fullness": 1.08,
+            "blush_intensity": 0.35,
+            "lash_weight": 0.35,
+        },
+        "skin": {
+            "skin_color": [244, 212, 188],
+        },
+        "hair": {
+            "hair_style": "long",
+            "hair_color_rgb": [74, 48, 34],
+            "texture": "wavy",
+            "length": 0.75,
+            "part_position": -0.35,
+            "bangs": "none",
+            "volume": 1.05,
+            "highlight_color": [112, 76, 52],
+        },
+        "wardrobe": {
+            "shirt_style": "suit",
+            "shirt_color": [26, 30, 38],
+            "pants_color": [22, 26, 34],
+            "shoes_color": [20, 20, 24],
+            "outer_layer": "open_blazer",
+            "outer_layer_color": [26, 30, 38],
+            "inner_top_neckline": "lace_vneck",
+            "inner_top_color": [124, 42, 146],
+            "inner_top_pattern": "subtle_lace",
+            "sleeve_length": "long",
+            "bottom_style": "trousers",
+            "shoe_style": "heel",
+        },
+        "accessories": {
+            "earrings_style": "drop",
+            "earrings_color": [216, 178, 92],
+            "necklace_style": "pendant",
+            "necklace_color": [216, 178, 92],
+        },
+    })
+    rep = validate_dna(flavia_dna)
+    assert rep.ok, f"Flávia pure DNA invalid:\n{rep.summary()}"
+    # Zero custom Skia layer hooks needed!
+    assert flavia_dna.custom_layers.face == ()
+    assert flavia_dna.custom_layers.head == ()
+    assert flavia_dna.custom_layers.torso == ()
+    assert flavia_dna.hair.suppress_base_hair is False
+
+    cfg = flavia_dna.to_config(clamp=True)
+    assert cfg.to_dna(display_name=flavia_dna.display_name) == flavia_dna
+    assert cfg.effective_shirt_style() == ShirtStyle.SUIT
+    assert cfg.is_open_blazer() is True
+    assert cfg.effective_outer_color() == (26, 30, 38)
+    assert cfg.hair_texture == "wavy"
+    assert cfg.hair_length == 0.75
+    assert cfg.earrings_style == "drop"
+    assert cfg.necklace_style == "pendant"
+    assert cfg.inner_top_neckline == "lace_vneck"
+
+    # Verify parametric cascading wavy hair builder produces valid closed polygon
+    from engine.characters._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
+    assert _uses_parametric_textured_hair(cfg.hair_style, cfg)
+    poly, in_s, in_e = _build_parametric_cascading_hair_poly(0.0, 100.0, 110.0, -55.0, cfg)
+    assert len(poly) > 200 and 0 < in_s < in_e < len(poly)
+
+    # Verify compositional sleeve_length resolves cleanly in 3D manifold
+    from engine.characters._manifold_3d import _resolve_effective_shirt_style
+    assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="none", sleeve_length="sleeveless")) == ShirtStyle.TANK_TOP
+    assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="none", sleeve_length="short")) == ShirtStyle.T_SHIRT
+    assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="open_blazer", sleeve_length="long")) == ShirtStyle.SUIT
+
+
 def main() -> None:
     tests = [
         test_all_presets_roundtrip,
@@ -283,11 +386,12 @@ def main() -> None:
         test_config_from_dict_accepts_nested_dna,
         test_json_schema_export,
         test_phase2_sliders_roundtrip_and_effects,
+        test_phase3_hair_wardrobe_jewelry_and_flavia_dna,
     ]
     for fn in tests:
         fn()
         print(f"PASS: {fn.__name__}")
-    print(f"All {len(tests)} Phase 1+2 CharacterDNA tests passed.")
+    print(f"All {len(tests)} Phase 1-3 CharacterDNA tests passed.")
 
 
 if __name__ == "__main__":

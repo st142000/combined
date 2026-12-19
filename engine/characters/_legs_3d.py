@@ -602,10 +602,18 @@ def draw_legs_3d_atlas(atlas: Surface, cfg: Any) -> None:
     canvas = atlas.canvas
     canvas.clear(skia.ColorSetARGB(0, 0, 0, 0))
 
-    shirt_style = getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) if cfg else ShirtStyle.T_SHIRT
-    is_dress = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+    shirt_style = (cfg.effective_shirt_style() if hasattr(cfg, "effective_shirt_style") else getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT)) if cfg else ShirtStyle.T_SHIRT
+    bottom_style = str(getattr(cfg, "bottom_style", "trousers") or "trousers").strip().lower() if cfg else "trousers"
+    shoe_style = str(getattr(cfg, "shoe_style", "default") or "default").strip().lower() if cfg else "default"
+    is_dress = (shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)) and bottom_style == "trousers"
+    is_dress_shoe = (
+        shoe_style in ("dress_shoe", "heel", "boot")
+        if shoe_style != "default"
+        else shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+    )
     pants_rgb = tuple(int(c) for c in getattr(cfg, "pants_color", (34, 42, 62))[:3]) if cfg else (34, 42, 62)
     shoe_rgb = tuple(int(c) for c in getattr(cfg, "shoes_color", (30, 30, 35))[:3]) if cfg else (30, 30, 35)
+    limb_skin = cfg.get_limb_skin_color() if (cfg and hasattr(cfg, "get_limb_skin_color")) else (240, 204, 174)
     S = float(_LEGS_ATLAS_SIZE)
 
     # ── 1 & 2. Front & Back Trouser Quadrants ──
@@ -705,8 +713,35 @@ def draw_legs_3d_atlas(atlas: Surface, cfg: Any) -> None:
         )
         canvas.drawRect(skia.Rect(qx0, qy0, qx1, y_hem1), skia.Paint(Shader=hem_sh, AntiAlias=True))
 
+        # Compositional bottom_style detailing (jeans topstitch, shorts/skirt bare-leg reveal)
+        if bottom_style == "jeans" and is_front_p:
+            y_j0 = (v0 + (v1 - v0) * 0.18) * S
+            stitch_p = skia.Paint(
+                Color=skia.ColorSetARGB(135, 206, 174, 118),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=1.6,
+                PathEffect=skia.DashPathEffect.Make([6.0, 4.0], 0.0),
+                AntiAlias=True,
+            )
+            for sx_j in (u_px0 + uw_px * 0.085, u_px1 - uw_px * 0.085):
+                canvas.drawLine(sx_j, y_j0, sx_j, y_rec - 4.0, stitch_p)
+        elif bottom_style in ("shorts", "skirt_short", "skirt_midi"):
+            hem_frac = 0.46 if bottom_style in ("shorts", "skirt_short") else 0.72
+            y_cut = (v0 + (v1 - v0) * hem_frac) * S
+            canvas.drawRect(skia.Rect(qx0, y_cut, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *limb_skin)))
+            canvas.drawLine(
+                qx0, y_cut, qx1, y_cut,
+                skia.Paint(Color=skia.ColorSetARGB(140, *shade_rgb(pants_rgb, 0.48)), Style=skia.Paint.kStroke_Style, StrokeWidth=3.0, AntiAlias=True),
+            )
+            hem_sh_b = skia.GradientShader.MakeLinear(
+                points=[skia.Point(0.0, y_cut), skia.Point(0.0, y_cut + 14.0)],
+                colors=[_parse_color((20, 12, 10, 62)), _parse_color((20, 12, 10, 0))],
+                positions=[0.0, 1.0],
+            )
+            canvas.drawRect(skia.Rect(qx0, y_cut, qx1, y_cut + 14.0), skia.Paint(Shader=hem_sh_b, AntiAlias=True))
+
         # Dark under-cuff recess strictly inside the tucked cuff underside
-        c_dark = shade_rgb(pants_rgb, 0.42)
+        c_dark = shade_rgb(limb_skin if bottom_style in ("shorts", "skirt_short", "skirt_midi") else pants_rgb, 0.42)
         canvas.drawRect(skia.Rect(qx0, y_rec, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *c_dark)))
         canvas.restore()
 
@@ -738,8 +773,8 @@ def draw_legs_3d_atlas(atlas: Surface, cfg: Any) -> None:
             path.close()
         return path
 
-    if is_dress:
-        # Executive dress shoe: burnished leather sheen, recessed throat, metallic eyelets, crisp laces, no stray side lines
+    if is_dress_shoe:
+        # Executive dress shoe / boot / heel: burnished leather sheen, recessed throat, metallic eyelets, crisp laces
         is_brown = (shoe_rgb[0] > shoe_rgb[2] + 12)
 
         heel_c = _uv_pt(180.0, 0.55)

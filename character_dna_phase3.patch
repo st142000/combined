@@ -1,0 +1,1145 @@
+diff --git a/engine/characters/_clothing_neckwear.py b/engine/characters/_clothing_neckwear.py
+--- a/engine/characters/_clothing_neckwear.py
++++ b/engine/characters/_clothing_neckwear.py
+@@ -693,9 +693,11 @@
+     """Returns True when an open custom-torso suit V-neck needs a 3D neck-to-chest seam bridge."""
+     if is_back or config is None or getattr(surface, "canvas", None) is None:
+         return False
++    eff_style = config.effective_shirt_style() if hasattr(config, "effective_shirt_style") else getattr(config, "shirt_style", None)
++    is_open = config.is_open_blazer() if hasattr(config, "is_open_blazer") else bool(getattr(config, "open_suit_front", False))
+     return (
+-        getattr(config, "shirt_style", None) == ShirtStyle.SUIT
+-        and bool(getattr(config, "open_suit_front", False))
++        eff_style == ShirtStyle.SUIT
++        and is_open
+         and not bool(getattr(config, "tie", False))
+         and not bool(getattr(config, "bowtie", False))
+     )
+@@ -884,10 +886,10 @@
+     """Returns True when `PuppetNeck` should fill the top U/V separation between dress-shirt collar wings."""
+     if is_back or config is None or getattr(surface, "canvas", None) is None:
+         return False
+-    style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
++    style = config.effective_shirt_style() if hasattr(config, "effective_shirt_style") else getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+     if style not in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
+         return False
+-    open_suit_front = bool(getattr(config, "open_suit_front", False))
++    open_suit_front = config.is_open_blazer() if hasattr(config, "is_open_blazer") else bool(getattr(config, "open_suit_front", False))
+     has_neckwear = bool(getattr(config, "tie", False)) or bool(getattr(config, "bowtie", False))
+     if style == ShirtStyle.SUIT and open_suit_front and not has_neckwear:
+         return False
+diff --git a/engine/characters/_clothing_shirts.py b/engine/characters/_clothing_shirts.py
+--- a/engine/characters/_clothing_shirts.py
++++ b/engine/characters/_clothing_shirts.py
+@@ -311,7 +311,10 @@
+     """Draws tailored notched suit collars and curved lapels (plus optional shirt collar wings)."""
+     itx, tw, th, top_y, r, g, b = p["itx"], p["tw"], p["th"], p["top_y"], p["r"], p["g"], p["b"]
+     cfg = p.get("cfg")
+-    open_suit_front = bool(getattr(cfg, "open_suit_front", False)) if cfg is not None else False
++    open_suit_front = (
++        (cfg.is_open_blazer() if hasattr(cfg, "is_open_blazer") else bool(getattr(cfg, "open_suit_front", False)))
++        if cfg is not None else False
++    )
+     is_3d = bool(p.get("is_3d_atlas"))
+     top_pad = max(2, int(round(th * 0.026))) if is_3d else 0
+     has_tie = bool(p["is_necktie"])
+diff --git a/engine/characters/_hair_back.py b/engine/characters/_hair_back.py
+--- a/engine/characters/_hair_back.py
++++ b/engine/characters/_hair_back.py
+@@ -18,10 +18,16 @@
+     mask_surf.draw_polygon(get_face_points(face_shape, icx, icy, hw, hh), (255, 255, 255, 255))
+ 
+ 
+-def _build_long_hair_back_polygon(cx4: float, hw4: float, hh4: float, head_top4: float) -> List[Tuple[float, float]]:
++def _build_long_hair_back_polygon(
++    cx4: float, hw4: float, hh4: float, head_top4: float,
++    length_override: float = 0.0, volume: float = 1.0,
++) -> List[Tuple[float, float]]:
+     """Computes a C1-continuous vector contour for posterior long-hair drape."""
+     apex = (cx4, head_top4 - max(2.0, hh4 * 0.018))
+-    w_flair, tip_y = 0.59 * hw4, head_top4 + hh4 * 1.15
++    vol_c = max(0.65, min(1.55, float(volume)))
++    w_flair = (0.59 * (0.85 + 0.15 * vol_c)) * hw4
++    tip_frac = (0.62 + max(0.25, min(1.0, float(length_override))) * 1.16 - 0.06) if length_override > 0.0 else 1.15
++    tip_y = head_top4 + hh4 * tip_frac
+     ear_l, ear_r = (cx4 - w_flair, head_top4 + hh4 * 0.46), (cx4 + w_flair + 0.01 * hw4, head_top4 + hh4 * 0.46)
+     p_pre_l, p_pre_r = (cx4 - 0.47 * hw4, tip_y - hh4 * 0.05), (cx4 + 0.47 * hw4, tip_y - hh4 * 0.05)
+ 
+@@ -45,14 +51,22 @@
+ ) -> None:
+     """Draws the back drape of long hair behind the neck and shoulders with 3D yaw parallax and foreshortening."""
+     eff_op = max(0, min(255, int(opacity)))
+-    if config.hair_style != HairStyle.LONG or eff_op <= 0:
++    raw_len = getattr(config, "hair_length", None)
++    has_drape = config.hair_style == HairStyle.LONG or (
++        config.hair_style == HairStyle.MEDIUM and raw_len is not None and float(raw_len) >= 0.52
++    )
++    if not has_drape or eff_op <= 0:
+         return
+     hw4, hh4 = float(head_w * sc), float(head_h * sc)
+     if hw4 <= 0 or hh4 <= 0:
+         return
+     fcx = float(cx)
+     ht = float(cy) - hh4 * 0.5
+-    contour = _build_long_hair_back_polygon(fcx, hw4, hh4, ht)
++    contour = _build_long_hair_back_polygon(
++        fcx, hw4, hh4, ht,
++        length_override=0.0 if raw_len is None else float(raw_len),
++        volume=float(getattr(config, "hair_volume", 1.0)),
++    )
+     yaw = max(-1.0, min(1.0, float(head_yaw)))
+     if abs(yaw) > 1e-4:
+         w_scale = 1.0 - 0.062 * (yaw ** 2)
+diff --git a/engine/characters/_hair_front.py b/engine/characters/_hair_front.py
+--- a/engine/characters/_hair_front.py
++++ b/engine/characters/_hair_front.py
+@@ -371,6 +371,172 @@
+     return out
+ 
+ 
++def _uses_parametric_textured_hair(style: Optional[HairStyle], config: Optional[CharacterConfig]) -> bool:
++    """Returns True when Phase 3 parametric hair texture/length/volume/part overrides are active."""
++    if config is None or style in (HairStyle.BALD, HairStyle.MOHAWK, None):
++        return False
++    tex = str(getattr(config, "hair_texture", "straight") or "straight").strip().lower()
++    hlen = getattr(config, "hair_length", None)
++    if tex in ("wavy", "curly", "coily") and (style in (HairStyle.LONG, HairStyle.MEDIUM) or (hlen is not None and float(hlen) >= 0.42)):
++        return True
++    if style == HairStyle.LONG and (
++        hlen is not None
++        or abs(float(getattr(config, "hair_part_position", 0.0))) > 0.02
++        or abs(float(getattr(config, "hair_volume", 1.0)) - 1.0) > 0.02
++    ):
++        return True
++    return False
++
++
++def _build_parametric_cascading_hair_poly(
++    cx: float, hw: float, hh: float, ht: float, config: CharacterConfig,
++) -> Tuple[List[Tuple[float, float]], int, int]:
++    """Builds a generalized C1-smooth cascading hair silhouette parameterized by texture, length, volume, and part."""
++    tex = str(getattr(config, "hair_texture", "straight") or "straight").strip().lower()
++    raw_len = getattr(config, "hair_length", None)
++    length_norm = 0.75 if raw_len is None else max(0.25, min(1.0, float(raw_len)))
++    vol = max(0.65, min(1.55, float(getattr(config, "hair_volume", 1.0))))
++    part = max(-1.0, min(1.0, float(getattr(config, "hair_part_position", 0.0))))
++
++    # Vertical span: 0.25 (bob/jaw ~0.92*hh) .. 0.75 (Flávia collarbone-chest ~1.49*hh) .. 1.00 (waist ~1.82*hh)
++    tip_y_frac = 0.62 + length_norm * 1.16
++    # Wave amplitude & frequency by hair texture
++    wave_amp_map = {"straight": 0.008, "wavy": 0.032, "curly": 0.052, "coily": 0.044}
++    wave_cycles_map = {"straight": 1.0, "wavy": 3.5, "curly": 5.5, "coily": 8.0}
++    w_amp = wave_amp_map.get(tex, 0.030) * hw * (0.70 + 0.30 * vol)
++    w_cyc = wave_cycles_map.get(tex, 3.5) * (0.65 + 0.50 * length_norm)
++    width_scale = 0.52 + 0.088 * vol + (0.022 if tex == "curly" else (0.045 if tex == "coily" else 0.0))
++
++    apex = (cx - part * 0.08 * hw, ht - max(2.2, hh * (0.022 + 0.016 * (vol - 1.0))))
++    ear_l = (cx - width_scale * hw, ht + hh * 0.48)
++    ear_r = (cx + (width_scale + 0.006) * hw, ht + hh * 0.48)
++
++    def _side_cascade(sign: float) -> List[Tuple[float, float]]:
++        ear_pt = ear_r if sign > 0 else ear_l
++        ctrl_a = (cx + sign * (0.32 + 0.03 * (1.0 if sign > 0 else 0.0)) * hw, apex[1] + hh * 0.006)
++        ctrl_b = (cx + sign * (width_scale * 0.96) * hw, ht + hh * 0.21)
++        crown = _bezier_pts(apex, ctrl_a, ctrl_b, ear_pt, steps=28)[:-1]
++        n_steps = 72
++        cascade: List[Tuple[float, float]] = []
++        y0 = ht + hh * 0.48
++        y1 = ht + hh * tip_y_frac
++        for k in range(n_steps + 1):
++            t = k / float(n_steps)
++            py = y0 + (y1 - y0) * t
++            # Smooth taper toward curl tips with rhythmic wave crests along the outer contour
++            base_w = (width_scale * (1.0 - 0.14 * (t ** 1.35)) - 0.12 * (t ** 3.2)) * hw
++            wave_env = math.sin(math.pi * min(1.0, t * 1.08))
++            wave = w_amp * wave_env * math.sin(2.0 * math.pi * w_cyc * t)
++            px = cx + sign * (base_w + wave)
++            cascade.append((float(px), float(py)))
++        return crown + cascade
++
++    outer_l = _side_cascade(-1.0)
++    outer_r = _side_cascade(1.0)
++    tip_l = outer_l[-1]
++    tip_r = outer_r[-1]
++    tip_in_l = (cx - 0.308 * hw, ht + hh * (tip_y_frac - 0.09))
++    tip_in_r = (cx + 0.308 * hw, ht + hh * (tip_y_frac - 0.09))
++    tip_l_rnd = _bezier_pts(tip_l, (tip_l[0] + 0.038 * hw, tip_l[1] + hh * 0.006), (tip_in_l[0] - 0.020 * hw, tip_in_l[1] + hh * 0.055), tip_in_l, steps=18)
++    tip_r_rnd = _bezier_pts(tip_in_r, (tip_in_r[0] + 0.020 * hw, tip_in_r[1] + hh * 0.055), (tip_r[0] - 0.038 * hw, tip_r[1] + hh * 0.006), tip_r, steps=18)
++
++    # Parting point shifts continuously with `hair_part_position` (-1..+1)
++    p_part = (cx + part * 0.32 * hw, ht + hh * 0.205)
++    cheek_l = (cx - 0.396 * hw, ht + hh * 0.44)
++    cheek_r = (cx + 0.402 * hw, ht + hh * 0.44)
++    jaw_l = (cx - 0.372 * hw, ht + hh * 0.76)
++    jaw_r = (cx + 0.372 * hw, ht + hh * 0.76)
++    neck_l = (cx - 0.328 * hw, ht + hh * min(1.08, tip_y_frac - 0.22))
++    neck_r = (cx + 0.328 * hw, ht + hh * min(1.08, tip_y_frac - 0.22))
++    chest_y = ht + hh * min(1.26, tip_y_frac - 0.12)
++    chest_l = (cx - 0.354 * hw, chest_y)
++    chest_r = (cx + 0.354 * hw, chest_y)
++
++    inner = (
++        _bezier_pts(tip_in_l, (cx - 0.304 * hw, 0.5 * (tip_in_l[1] + chest_y)), (cx - 0.348 * hw, chest_y + hh * 0.04), chest_l, steps=14)[:-1]
++        + _bezier_pts(chest_l, (cx - 0.358 * hw, 0.5 * (chest_y + neck_l[1])), (cx - 0.326 * hw, neck_l[1] + hh * 0.05), neck_l, steps=14)[:-1]
++        + _bezier_pts(neck_l, (cx - 0.336 * hw, 0.5 * (neck_l[1] + jaw_l[1])), (cx - 0.362 * hw, jaw_l[1] + hh * 0.08), jaw_l, steps=16)[:-1]
++        + _bezier_pts(jaw_l, (cx - 0.388 * hw, ht + hh * 0.65), (cx - 0.398 * hw, ht + hh * 0.54), cheek_l, steps=18)[:-1]
++        + _bezier_pts(cheek_l, (cx - 0.365 * hw, ht + hh * 0.29), (p_part[0] - 0.13 * hw, ht + hh * 0.212), p_part, steps=22)[:-1]
++        + _bezier_pts(p_part, (p_part[0] + 0.18 * hw, ht + hh * 0.202), (cx + 0.33 * hw, ht + hh * 0.236), cheek_r, steps=26)[:-1]
++        + _bezier_pts(cheek_r, (cx + 0.398 * hw, ht + hh * 0.54), (cx + 0.388 * hw, ht + hh * 0.65), jaw_r, steps=18)[:-1]
++        + _bezier_pts(jaw_r, (cx + 0.362 * hw, jaw_r[1] + hh * 0.08), (cx + 0.336 * hw, 0.5 * (neck_r[1] + jaw_r[1])), neck_r, steps=16)[:-1]
++        + _bezier_pts(neck_r, (cx + 0.326 * hw, neck_r[1] + hh * 0.05), (cx + 0.358 * hw, 0.5 * (chest_y + neck_r[1])), chest_r, steps=14)[:-1]
++        + _bezier_pts(chest_r, (cx + 0.348 * hw, chest_y + hh * 0.04), (cx + 0.304 * hw, 0.5 * (tip_in_r[1] + chest_y)), tip_in_r, steps=14)
++    )
++    full_poly = outer_l + tip_l_rnd[1:] + inner[1:] + tip_r_rnd[1:] + outer_r[::-1]
++    in_s = len(outer_l) + len(tip_l_rnd) - 1
++    in_e = len(full_poly) - (len(outer_r) + len(tip_r_rnd) - 1)
++    return full_poly, in_s, in_e
++
++
++def _draw_parametric_bangs(
++    canvas: Optional[skia.Canvas],
++    cx: float, hw: float, hh: float, ht: float,
++    config: Optional[CharacterConfig],
++    hair_rgb: Tuple[int, int, int],
++    head_yaw: float = 0.0,
++) -> None:
++    """Draws optional parametric bangs (side_sweep, curtain, straight, spiky) anchored to the forehead hairline."""
++    if canvas is None or config is None:
++        return
++    bangs = str(getattr(config, "hair_bangs", "none") or "none").strip().lower()
++    if bangs in ("", "none"):
++        return
++    yaw = max(-1.0, min(1.0, float(head_yaw)))
++    yaw_r = yaw * 0.48
++    yc, ys = math.cos(yaw_r), math.sin(yaw_r)
++    part = max(-1.0, min(1.0, float(getattr(config, "hair_part_position", 0.0))))
++    bx = cx + hw * 0.24 * ys
++    bw = hw * 0.44 * max(0.72, yc)
++    top_y = ht + hh * 0.14
++    bot_y = ht + hh * 0.35
++    c_main, c_shadow, _ = _get_hair_shades(hair_rgb, 255)
++
++    p = skia.Path()
++    if bangs == "straight":
++        p.moveTo(float(bx - bw), float(top_y))
++        p.lineTo(float(bx + bw), float(top_y))
++        p.lineTo(float(bx + bw * 0.96), float(bot_y))
++        p.quadTo(float(bx), float(bot_y + hh * 0.025), float(bx - bw * 0.96), float(bot_y))
++        p.close()
++    elif bangs == "side_sweep":
++        sgn = 1.0 if part <= 0.0 else -1.0
++        px_origin = bx - sgn * bw * 0.55
++        p.moveTo(float(px_origin), float(top_y))
++        p.quadTo(float(bx + sgn * bw * 0.35), float(top_y - hh * 0.02), float(bx + sgn * bw), float(top_y + hh * 0.10))
++        p.quadTo(float(bx + sgn * bw * 0.55), float(bot_y + hh * 0.04), float(bx - sgn * bw * 0.25), float(bot_y - hh * 0.02))
++        p.quadTo(float(px_origin), float(top_y + hh * 0.10), float(px_origin), float(top_y))
++        p.close()
++    elif bangs == "curtain":
++        part_x = bx + part * bw * 0.45
++        for side in (-1.0, 1.0):
++            cp = skia.Path()
++            cp.moveTo(float(part_x), float(top_y))
++            cp.quadTo(float(part_x + side * bw * 0.45), float(top_y + hh * 0.02), float(bx + side * bw), float(bot_y + hh * 0.06))
++            cp.quadTo(float(part_x + side * bw * 0.55), float(bot_y + hh * 0.02), float(part_x + side * bw * 0.12), float(top_y + hh * 0.14))
++            cp.close()
++            p.addPath(cp)
++    elif bangs == "spiky":
++        p.moveTo(float(bx - bw), float(top_y))
++        p.lineTo(float(bx + bw), float(top_y))
++        n_spikes = 5
++        for k in range(n_spikes):
++            t0 = 1.0 - (k / float(n_spikes))
++            t1 = 1.0 - ((k + 1) / float(n_spikes))
++            tm = 0.5 * (t0 + t1)
++            x_tip = bx - bw + 2.0 * bw * tm
++            x_val = bx - bw + 2.0 * bw * t1
++            p.lineTo(float(x_tip), float(bot_y + hh * (0.04 if k % 2 == 0 else 0.01)))
++            p.lineTo(float(x_val), float(top_y + hh * 0.11))
++        p.close()
++    else:
++        return
++
++    canvas.drawPath(p, skia.Paint(Color=c_main, Style=skia.Paint.kFill_Style, AntiAlias=True))
++    canvas.drawPath(p, skia.Paint(Color=c_shadow, Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.6, hh * 0.004), AntiAlias=True))
++
++
+ def _get_hair_front_path(
+     cx4: float, hw4: float, hh4: float, head_top4: float, style: HairStyle, head_yaw: float = 0.0,
+     face_shape: Optional[FaceShape] = None, config: Optional[CharacterConfig] = None,
+@@ -390,7 +556,13 @@
+         "bot_r": [(cx + ear_root_x, bot_y_start), (cx + (ear_root_x + burn_inner_bot_x) * 0.5, burn_y), (cx + burn_inner_bot_x, bot_y_start)],
+         "bot_l": [(cx - burn_inner_bot_x, bot_y_start), (cx - (ear_root_x + burn_inner_bot_x) * 0.5, burn_y), (cx - ear_root_x, bot_y_start)],
+     }
+-    if style in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
++    if _uses_parametric_textured_hair(style, config):
++        full_poly, in_s, in_e = _build_parametric_cascading_hair_poly(cx, hw, hh, ht, config)  # type: ignore[arg-type]
++        full_poly = _yaw_deform_hair_poly(
++            full_poly, cx, hw, head_yaw, inner_start=in_s, inner_end=in_e, z_depth_scale=0.35,
++            head_top=ht, hh=hh, is_long=True, face_shape=face_shape, config=config,
++        )
++    elif style in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
+         full_poly, n_outer = _front_poly_short_side_medium(style, b)
+         full_poly = _yaw_deform_hair_poly(
+             full_poly, cx, hw, head_yaw, outer_count=n_outer, head_top=ht, hh=hh,
+@@ -453,7 +625,11 @@
+     hi_x = cx4 + lx_h * hw4 * 0.28 + yaw_x
+     hi_y = head_top4 + hh4 * (0.28 if is_back else 0.14)
+     rad = max(4.0, max(hw4, hh4) * (0.68 if is_back else 0.62))
+-    hi_col = tuple(min(255, int(round(c + (255 - c) * 0.18))) for c in hair_rgb[:3])
++    custom_hi = getattr(config, "hair_highlight_color", None) if config is not None else None
++    if custom_hi is not None:
++        hi_col = (int(custom_hi[0]), int(custom_hi[1]), int(custom_hi[2]))
++    else:
++        hi_col = tuple(min(255, int(round(c + (255 - c) * 0.18))) for c in hair_rgb[:3])
+     sh_col = shade_rgb(hair_rgb, 0.56)
+ 
+     canvas.save()
+@@ -527,6 +703,7 @@
+             canvas.restore()
+         canvas.drawPath(path, skia.Paint(Color=c_main, Style=skia.Paint.kFill_Style, AntiAlias=True))
+         _draw_hair_25d_volume(canvas, path, cx4, hw4, hh4, head_top4, hair_rgb, config, is_back=False, head_yaw=head_yaw)
++    _draw_parametric_bangs(canvas, float(cx4), float(hw4), float(hh4), float(head_top4), config, hair_rgb, head_yaw=head_yaw)
+     if style == HairStyle.BUN:
+         _draw_bun_chignon(canvas, float(cx4), float(hw4), float(hh4), float(head_top4), c_main, c_shadow, head_yaw=head_yaw)
+ 
+diff --git a/engine/characters/_legs_3d.py b/engine/characters/_legs_3d.py
+--- a/engine/characters/_legs_3d.py
++++ b/engine/characters/_legs_3d.py
+@@ -602,10 +602,18 @@
+     canvas = atlas.canvas
+     canvas.clear(skia.ColorSetARGB(0, 0, 0, 0))
+ 
+-    shirt_style = getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) if cfg else ShirtStyle.T_SHIRT
+-    is_dress = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
++    shirt_style = (cfg.effective_shirt_style() if hasattr(cfg, "effective_shirt_style") else getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT)) if cfg else ShirtStyle.T_SHIRT
++    bottom_style = str(getattr(cfg, "bottom_style", "trousers") or "trousers").strip().lower() if cfg else "trousers"
++    shoe_style = str(getattr(cfg, "shoe_style", "default") or "default").strip().lower() if cfg else "default"
++    is_dress = (shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)) and bottom_style == "trousers"
++    is_dress_shoe = (
++        shoe_style in ("dress_shoe", "heel", "boot")
++        if shoe_style != "default"
++        else shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
++    )
+     pants_rgb = tuple(int(c) for c in getattr(cfg, "pants_color", (34, 42, 62))[:3]) if cfg else (34, 42, 62)
+     shoe_rgb = tuple(int(c) for c in getattr(cfg, "shoes_color", (30, 30, 35))[:3]) if cfg else (30, 30, 35)
++    limb_skin = cfg.get_limb_skin_color() if (cfg and hasattr(cfg, "get_limb_skin_color")) else (240, 204, 174)
+     S = float(_LEGS_ATLAS_SIZE)
+ 
+     # ── 1 & 2. Front & Back Trouser Quadrants ──
+@@ -705,8 +713,35 @@
+         )
+         canvas.drawRect(skia.Rect(qx0, qy0, qx1, y_hem1), skia.Paint(Shader=hem_sh, AntiAlias=True))
+ 
++        # Compositional bottom_style detailing (jeans topstitch, shorts/skirt bare-leg reveal)
++        if bottom_style == "jeans" and is_front_p:
++            y_j0 = (v0 + (v1 - v0) * 0.18) * S
++            stitch_p = skia.Paint(
++                Color=skia.ColorSetARGB(135, 206, 174, 118),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=1.6,
++                PathEffect=skia.DashPathEffect.Make([6.0, 4.0], 0.0),
++                AntiAlias=True,
++            )
++            for sx_j in (u_px0 + uw_px * 0.085, u_px1 - uw_px * 0.085):
++                canvas.drawLine(sx_j, y_j0, sx_j, y_rec - 4.0, stitch_p)
++        elif bottom_style in ("shorts", "skirt_short", "skirt_midi"):
++            hem_frac = 0.46 if bottom_style in ("shorts", "skirt_short") else 0.72
++            y_cut = (v0 + (v1 - v0) * hem_frac) * S
++            canvas.drawRect(skia.Rect(qx0, y_cut, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *limb_skin)))
++            canvas.drawLine(
++                qx0, y_cut, qx1, y_cut,
++                skia.Paint(Color=skia.ColorSetARGB(140, *shade_rgb(pants_rgb, 0.48)), Style=skia.Paint.kStroke_Style, StrokeWidth=3.0, AntiAlias=True),
++            )
++            hem_sh_b = skia.GradientShader.MakeLinear(
++                points=[skia.Point(0.0, y_cut), skia.Point(0.0, y_cut + 14.0)],
++                colors=[_parse_color((20, 12, 10, 62)), _parse_color((20, 12, 10, 0))],
++                positions=[0.0, 1.0],
++            )
++            canvas.drawRect(skia.Rect(qx0, y_cut, qx1, y_cut + 14.0), skia.Paint(Shader=hem_sh_b, AntiAlias=True))
++
+         # Dark under-cuff recess strictly inside the tucked cuff underside
+-        c_dark = shade_rgb(pants_rgb, 0.42)
++        c_dark = shade_rgb(limb_skin if bottom_style in ("shorts", "skirt_short", "skirt_midi") else pants_rgb, 0.42)
+         canvas.drawRect(skia.Rect(qx0, y_rec, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *c_dark)))
+         canvas.restore()
+ 
+@@ -738,8 +773,8 @@
+             path.close()
+         return path
+ 
+-    if is_dress:
+-        # Executive dress shoe: burnished leather sheen, recessed throat, metallic eyelets, crisp laces, no stray side lines
++    if is_dress_shoe:
++        # Executive dress shoe / boot / heel: burnished leather sheen, recessed throat, metallic eyelets, crisp laces
+         is_brown = (shoe_rgb[0] > shoe_rgb[2] + 12)
+ 
+         heel_c = _uv_pt(180.0, 0.55)
+diff --git a/engine/characters/_manifold_3d.py b/engine/characters/_manifold_3d.py
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -1810,7 +1810,7 @@
+     """Legacy single-manifold cage builder (deprecated in favor of `build_connected_torso_arms`, which uses 3-joint sculpted digits)."""
+     rest = _compute_rest_skeleton(scale_factor, config, a_pose_deg=16.0)
+     tw, th = rest.torso_w, rest.torso_h
+-    shirt_style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
++    shirt_style = _resolve_effective_shirt_style(config)
+ 
+     # Tailored torso cross-section stack compensating 12-gon Catmull-Clark inset to match 2D torso breadth/taper
+     hem_x_mul = 0.435 if shirt_style == ShirtStyle.HOODIE else 0.455
+@@ -2048,6 +2048,23 @@
+         boundary_edges=b_err,
+         non_manifold_edges=nm_err,
+     )
++
++
++def _resolve_effective_shirt_style(config: Any) -> ShirtStyle:
++    """Resolves compositional `outer_layer` / `sleeve_length` into an effective `ShirtStyle` for 3D topology."""
++    if config is None:
++        return ShirtStyle.T_SHIRT
++    base = config.effective_shirt_style() if hasattr(config, "effective_shirt_style") else getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
++    slv = str(getattr(config, "sleeve_length", "auto") or "auto").strip().lower()
++    if slv == "auto":
++        return base
++    if slv == "sleeveless":
++        return ShirtStyle.TANK_TOP
++    if slv in ("cap", "short"):
++        return ShirtStyle.T_SHIRT
++    if slv in ("three_quarter", "long", "rolled"):
++        return base if base in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT, ShirtStyle.HOODIE) else ShirtStyle.DRESS_SHIRT
++    return base
+ 
+ 
+ def _compute_hybrid_sleeve_and_wrist_dist(rest: SkeletonRestPose, shirt_style: ShirtStyle) -> Tuple[float, float]:
+@@ -2205,7 +2222,7 @@
+     }
+     tw_2d = 0.58 * float(scale_factor) * float(bp.get("torso_w", 1.0))
+     th = rest.torso_h
+-    shirt_style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
++    shirt_style = _resolve_effective_shirt_style(config)
+     is_hoodie = (shirt_style == ShirtStyle.HOODIE)
+     slope_drop, neck_half, sh_x_2d, waist_ratio, hem_ratio, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
+     hem_x = sh_x_2d * (max(hem_ratio, 0.96) * 0.984 if is_hoodie else hem_ratio)
+@@ -2837,7 +2854,7 @@
+             for uf, w_u, teth_u in u_specs:
+                 rt, rb, rz, zsh = _eval_long_sleeve_radii((uf * ul) / L_slv, shirt_style, m_arm)
+                 arm_stations.append((
+-                    sh_pos + ax * (ul * uf), ar * rt, ar * rb, ar * rz,
++                    sh_pos + ax * (ul * uf), ar * rt, ar * rb * ((1.06 if uf == u_br_safe else (1.03 if uf == u0_safe else 1.0)) if (is_hoodie or dress_sleeve) else 1.0), ar * rz,
+                     w_u, teth_u, 0.00, 0.00, ar * zsh, (uf >= 0.999),
+                 ))
+             f_specs = (
+diff --git a/engine/characters/_prim_face.py b/engine/characters/_prim_face.py
+--- a/engine/characters/_prim_face.py
++++ b/engine/characters/_prim_face.py
+@@ -449,6 +449,52 @@
+             p_concha = skia.Paint(Color=_parse_color(concha_rgb, (opacity / 255.0) * concha_t), Style=skia.Paint.kFill_Style, AntiAlias=True)
+             cx_pos = ew * 0.12 if is_left else -ew * 0.12
+             canvas.drawOval(skia.Rect.MakeXYWH(cx_pos - ew * 0.22, -ear_h * 0.22, ew * 0.44, ear_h * 0.42), p_concha)
++        if not is_back and cfg is not None and ew_sc > 0.36:
++            er_style = str(getattr(cfg, "earrings_style", "none") or "none").strip().lower()
++            if er_style not in ("", "none"):
++                er_t = max(0.0, min(1.0, (ew_sc - 0.36) / 0.28))
++                er_a = clamp_u8(opacity * er_t)
++                raw_ec = getattr(cfg, "earrings_color", None)
++                er_rgb = (
++                    (clamp_u8(raw_ec[0]), clamp_u8(raw_ec[1]), clamp_u8(raw_ec[2]))
++                    if raw_ec is not None else (226, 190, 98)
++                )
++                er_hi = (min(255, er_rgb[0] + 38), min(255, er_rgb[1] + 34), min(255, er_rgb[2] + 24))
++                er_sh = shade_rgb(er_rgb, 0.62)
++                lobe_x = (ew * 0.08) if is_left else (-ew * 0.08)
++                lobe_y = ear_h * 0.42
++                if er_style == "stud":
++                    r_st = max(1.2, ear_h * 0.095)
++                    canvas.drawCircle(lobe_x, lobe_y, r_st, skia.Paint(Color=_parse_color(er_rgb, er_a / 255.0), AntiAlias=True))
++                    canvas.drawCircle(lobe_x - r_st * 0.28, lobe_y - r_st * 0.28, r_st * 0.36, skia.Paint(Color=_parse_color(er_hi, er_a / 255.0), AntiAlias=True))
++                elif er_style == "hoop":
++                    hrx = max(1.6, ear_h * 0.16 * max(0.42, ew_sc))
++                    hry = max(2.2, ear_h * 0.24)
++                    hoop_r = skia.Rect.MakeXYWH(lobe_x - hrx, lobe_y - hry * 0.12, hrx * 2.0, hry * 2.0)
++                    canvas.drawOval(hoop_r, skia.Paint(Color=_parse_color(er_sh, er_a / 255.0), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, ear_h * 0.068), AntiAlias=True))
++                    canvas.drawOval(hoop_r, skia.Paint(Color=_parse_color(er_rgb, er_a / 255.0), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.75, ear_h * 0.048), AntiAlias=True))
++                elif er_style == "drop":
++                    r_top = max(1.0, ear_h * 0.075)
++                    drop_len = ear_h * 0.44
++                    drop_rx = max(1.3, ear_h * 0.115 * max(0.55, ew_sc))
++                    drop_ry = max(2.0, ear_h * 0.185)
++                    canvas.drawCircle(lobe_x, lobe_y, r_top, skia.Paint(Color=_parse_color(er_rgb, er_a / 255.0), AntiAlias=True))
++                    canvas.drawLine(
++                        lobe_x, lobe_y + r_top * 0.5, lobe_x, lobe_y + drop_len - drop_ry,
++                        skia.Paint(Color=_parse_color(er_sh, er_a / 255.0), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.7, ear_h * 0.036), AntiAlias=True),
++                    )
++                    dy_c = lobe_y + drop_len
++                    drop_p = skia.Path()
++                    drop_p.moveTo(float(lobe_x), float(dy_c - drop_ry * 1.15))
++                    drop_p.cubicTo(float(lobe_x + drop_rx * 1.15), float(dy_c - drop_ry * 0.15), float(lobe_x + drop_rx * 0.95), float(dy_c + drop_ry), float(lobe_x), float(dy_c + drop_ry))
++                    drop_p.cubicTo(float(lobe_x - drop_rx * 0.95), float(dy_c + drop_ry), float(lobe_x - drop_rx * 1.15), float(dy_c - drop_ry * 0.15), float(lobe_x), float(dy_c - drop_ry * 1.15))
++                    drop_p.close()
++                    grad_d = skia.GradientShader.MakeLinear(
++                        points=[skia.Point(float(lobe_x - drop_rx), float(dy_c - drop_ry)), skia.Point(float(lobe_x + drop_rx), float(dy_c + drop_ry))],
++                        colors=[_parse_color(er_hi, er_a / 255.0), _parse_color(er_rgb, er_a / 255.0), _parse_color(er_sh, er_a / 255.0)],
++                        positions=[0.0, 0.52, 1.0],
++                    )
++                    canvas.drawPath(drop_p, skia.Paint(Shader=grad_d, Style=skia.Paint.kFill_Style, AntiAlias=True))
+         canvas.restore()
+ 
+ 
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -191,8 +191,8 @@
+     canvas = atlas.canvas
+     canvas.clear(skia.ColorSetARGB(0, 0, 0, 0))
+ 
+-    shirt_style = getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) if cfg else ShirtStyle.T_SHIRT
+-    shirt_col = tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3]) if cfg else (65, 105, 225)
++    shirt_style = (cfg.effective_shirt_style() if hasattr(cfg, "effective_shirt_style") else getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT)) if cfg else ShirtStyle.T_SHIRT
++    shirt_col = (cfg.effective_outer_color() if hasattr(cfg, "effective_outer_color") else tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3])) if cfg else (65, 105, 225)
+     triad = derive_skin_triad(cfg.get_skin()) if (cfg and hasattr(cfg, "get_skin")) else {"limb": (255, 224, 189), "line": (160, 110, 80)}
+     skin_col = cfg.get_limb_skin_color() if (cfg and hasattr(cfg, "get_limb_skin_color")) else triad["limb"]
+     line_col = cfg.get_skin_line_color() if (cfg and hasattr(cfg, "get_skin_line_color")) else triad["line"]
+@@ -262,7 +262,7 @@
+                         pad_hw = tw_px * 0.18
+                     elif shirt_style == ShirtStyle.SUIT:
+                         has_open_custom = (
+-                            bool(getattr(cfg, "open_suit_front", False))
++                            (cfg.is_open_blazer() if hasattr(cfg, "is_open_blazer") else bool(getattr(cfg, "open_suit_front", False)))
+                             and not bool(getattr(cfg, "tie", False))
+                             and not bool(getattr(cfg, "bowtie", False))
+                         )
+diff --git a/engine/characters/clothing.py b/engine/characters/clothing.py
+--- a/engine/characters/clothing.py
++++ b/engine/characters/clothing.py
+@@ -9,7 +9,7 @@
+ from typing import Any, Callable, Dict, Optional, Tuple
+ import skia
+ 
+-from engine.core.surface import Surface
++from engine.core.surface import Surface, _parse_color
+ from ._clothing_casual import (
+     _draw_hoodie_torso,
+     _draw_standalone_neckwear,
+@@ -24,6 +24,7 @@
+     _make_ribbon_polygon,
+ )
+ from ._clothing_shirts import _draw_dress_shirt_torso, _draw_suit_torso
++from ._opts import clamp_u8, shade_rgb
+ from ._prim_torso import get_neck_specs, get_torso_path
+ from .registry import CharacterLayerContext, draw_registered_layers
+ from .types import BodyType, ShirtStyle
+@@ -91,6 +92,232 @@
+     canvas.restore()
+ 
+ 
++def _eval_quad_pt(p0: Tuple[float, float], p1: Tuple[float, float], p2: Tuple[float, float], t: float) -> Tuple[float, float]:
++    u = 1.0 - t
++    return (u * u * p0[0] + 2.0 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2.0 * u * t * p1[1] + t * t * p2[1])
++
++
++def _draw_compositional_inner_top(canvas: Optional[skia.Canvas], params: Dict[str, Any]) -> None:
++    """Renders compositional inner-top necklines (`vneck`, `lace_vneck`, `scoop`, `crew`, `turtleneck`) and patterns."""
++    if canvas is None or params.get("is_back"):
++        return
++    cfg = params.get("cfg")
++    if cfg is None:
++        return
++    neckline = str(getattr(cfg, "inner_top_neckline", "auto") or "auto").strip().lower()
++    pattern = str(getattr(cfg, "inner_top_pattern", "solid") or "solid").strip().lower()
++    is_open = cfg.is_open_blazer() if hasattr(cfg, "is_open_blazer") else bool(getattr(cfg, "open_suit_front", False))
++    if neckline == "auto" and pattern == "solid":
++        return
++
++    itx = float(params["itx"])
++    tw, th = float(params["tw"]), float(params["th"])
++    top_y = float(params["top_y"])
++    neck_cur_w = float(params["neck_cur_w"])
++    is_3d = bool(params.get("is_3d_atlas"))
++
++    raw_ic = getattr(cfg, "inner_top_color", None)
++    top_rgb = (
++        (clamp_u8(raw_ic[0]), clamp_u8(raw_ic[1]), clamp_u8(raw_ic[2]))
++        if raw_ic is not None
++        else (tuple(int(c) for c in cfg.shirt_color[:3]) if not is_open else (124, 42, 146))
++    )
++    top_hi = (min(255, int(top_rgb[0] * 1.24 + 14)), min(255, int(top_rgb[1] * 1.24 + 14)), min(255, int(top_rgb[2] * 1.24 + 14)))
++    top_deep = shade_rgb(top_rgb, 0.62)
++    top_trim = (min(255, int(top_rgb[0] * 1.32 + 22)), min(255, int(top_rgb[1] * 1.32 + 22)), min(255, int(top_rgb[2] * 1.32 + 22)))
++
++    skin_neck = cfg.get_neck_color() if hasattr(cfg, "get_neck_color") else (228, 190, 154)
++    skin_lit = cfg.get_skin() if hasattr(cfg, "get_skin") else (244, 212, 188)
++
++    if is_open and neckline in ("vneck", "lace_vneck", "scoop", "crew", "turtleneck", "auto"):
++        # Clip cleanly inside the blazer/jacket V-opening (generalizes Flávia's open-blazer inner top!)
++        v_h = th * 0.48
++        button_y = top_y + v_h
++        gorge_w = max(5.0, neck_cur_w * 0.62)
++        top_pad = max(2.0, th * 0.025) if is_3d else 0.0
++        seam_over = max(top_pad, max(3.2, th * 0.028))
++        v_top = top_y - seam_over
++        y_cover = top_y - max(0.6, th * 0.005)
++        top_w = gorge_w * 0.92
++        v_path = skia.Path()
++        v_path.moveTo(itx - top_w, v_top)
++        v_path.lineTo(itx + top_w, v_top)
++        v_path.lineTo(itx + gorge_w, y_cover)
++        v_path.lineTo(itx, button_y - th * 0.002)
++        v_path.lineTo(itx - gorge_w, y_cover)
++        v_path.close()
++
++        canvas.save()
++        canvas.clipPath(v_path, doAntiAlias=True)
++
++        if neckline == "turtleneck":
++            tn_grad = skia.GradientShader.MakeLinear(
++                points=[skia.Point(itx, v_top), skia.Point(itx, button_y)],
++                colors=[_parse_color(top_hi), _parse_color(top_rgb), _parse_color(top_deep)],
++                positions=[0.0, 0.45, 1.0],
++            )
++            canvas.drawPath(v_path, skia.Paint(Shader=tn_grad, AntiAlias=True))
++            canvas.restore()
++            return
++
++        # Skin decollete underpaint feathered smoothly into PuppetNeck
++        grad_end = top_y + v_h * 0.58
++        t_solid = max(0.02, min(0.18, (y_cover - v_top) / max(1.0, grad_end - v_top)))
++        skin_grad = skia.GradientShader.MakeLinear(
++            points=[skia.Point(itx, v_top), skia.Point(itx, grad_end)],
++            colors=[
++                _parse_color((*skin_neck, 0)),
++                _parse_color((*skin_neck, 132)),
++                _parse_color((*skin_neck, 255)),
++                _parse_color((*skin_lit, 255)),
++            ],
++            positions=[0.0, t_solid * 0.5, t_solid, 1.0],
++        )
++        canvas.drawPath(v_path, skia.Paint(Shader=skin_grad, AntiAlias=True))
++
++        # Inner garment neckline path
++        neck_top_y = top_y + th * (0.048 if neckline == "crew" else 0.068)
++        neck_dip_y = top_y + th * (0.105 if neckline == "crew" else (0.155 if neckline == "scoop" else 0.198))
++        is_lace = (neckline == "lace_vneck" or pattern == "subtle_lace")
++        p_l0 = (itx - gorge_w * 1.12, neck_top_y)
++        p_r0 = (itx + gorge_w * 1.12, neck_top_y)
++
++        top_path = skia.Path()
++        rim_path = skia.Path()
++        if is_lace:
++            # Refined scalloped V-neck lace spline (generalized from Flávia's studio lace V-neck)
++            p_l1 = (itx - gorge_w * 0.42, neck_dip_y - th * 0.016)
++            p_apex = (itx, neck_dip_y)
++            p_r1 = (itx + gorge_w * 0.42, neck_dip_y - th * 0.016)
++            n_side = 5
++            pts_v = [_eval_quad_pt(p_l0, p_l1, p_apex, k / float(n_side)) for k in range(n_side)]
++            pts_v.extend(_eval_quad_pt(p_apex, p_r1, p_r0, k / float(n_side)) for k in range(n_side + 1))
++            top_path.moveTo(*pts_v[0])
++            rim_path.moveTo(*pts_v[0])
++            for k in range(len(pts_v) - 1):
++                pa, pb = pts_v[k], pts_v[k + 1]
++                dx, dy = pb[0] - pa[0], pb[1] - pa[1]
++                seg_l = math.hypot(dx, dy)
++                if seg_l > 1e-4:
++                    nx, ny = dy / seg_l, -dx / seg_l
++                    if ny > 0.0:
++                        nx, ny = -nx, -ny
++                    ctrl = (0.5 * (pa[0] + pb[0]) + nx * seg_l * 0.50, 0.5 * (pa[1] + pb[1]) + ny * seg_l * 0.50)
++                    top_path.quadTo(float(ctrl[0]), float(ctrl[1]), float(pb[0]), float(pb[1]))
++                    rim_path.quadTo(float(ctrl[0]), float(ctrl[1]), float(pb[0]), float(pb[1]))
++                else:
++                    top_path.lineTo(float(pb[0]), float(pb[1]))
++                    rim_path.lineTo(float(pb[0]), float(pb[1]))
++        elif neckline in ("scoop", "crew"):
++            top_path.moveTo(*p_l0)
++            top_path.quadTo(float(itx), float(neck_dip_y + th * 0.03), *p_r0)
++            rim_path.moveTo(*p_l0)
++            rim_path.quadTo(float(itx), float(neck_dip_y + th * 0.03), *p_r0)
++        else:
++            top_path.moveTo(*p_l0)
++            top_path.lineTo(float(itx), float(neck_dip_y))
++            top_path.lineTo(*p_r0)
++            rim_path.moveTo(*p_l0)
++            rim_path.lineTo(float(itx), float(neck_dip_y))
++            rim_path.lineTo(*p_r0)
++
++        top_path.lineTo(itx + gorge_w * 1.12, button_y + th * 0.04)
++        top_path.lineTo(itx - gorge_w * 1.12, button_y + th * 0.04)
++        top_path.close()
++
++        fill_sh = skia.GradientShader.MakeLinear(
++            points=[skia.Point(itx, neck_top_y), skia.Point(itx, button_y)],
++            colors=[_parse_color(top_hi), _parse_color(top_rgb), _parse_color(top_deep)],
++            positions=[0.0, 0.42, 1.0],
++        )
++        canvas.drawPath(top_path, skia.Paint(Shader=fill_sh, AntiAlias=True))
++
++        if pattern == "stripe":
++            canvas.save()
++            canvas.clipPath(top_path, doAntiAlias=True)
++            step = max(3.5, th * 0.032)
++            y_cur = neck_top_y
++            st_paint = skia.Paint(Color=_parse_color((*top_trim, 95)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, step * 0.28), AntiAlias=True)
++            while y_cur < button_y:
++                canvas.drawLine(itx - gorge_w * 1.1, y_cur, itx + gorge_w * 1.1, y_cur, st_paint)
++                y_cur += step
++            canvas.restore()
++
++        rim_w = max(0.85, tw * (0.0085 if is_lace else 0.006))
++        canvas.drawPath(
++            rim_path,
++            skia.Paint(
++                Color=_parse_color((*top_trim, 230 if is_lace else 170)),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=rim_w,
++                StrokeCap=skia.Paint.kRound_Cap,
++                StrokeJoin=skia.Paint.kRound_Join,
++                AntiAlias=True,
++            ),
++        )
++        canvas.restore()
++    elif not is_open and pattern == "stripe":
++        # Subtle horizontal stripes across standalone T-shirt/sweater front
++        canvas.save()
++        if not is_3d:
++            canvas.clipPath(params["torso_path"], doAntiAlias=True)
++        step = max(5.0, th * 0.055)
++        y_cur = top_y + th * 0.12
++        bot_y = float(params["bot_y"])
++        st_paint = skia.Paint(Color=_parse_color((*top_trim, 68)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.2, step * 0.24), AntiAlias=True)
++        while y_cur < bot_y - th * 0.04:
++            canvas.drawLine(itx - tw * 0.65, y_cur, itx + tw * 0.65, y_cur, st_paint)
++            y_cur += step
++        canvas.restore()
++
++
++def _draw_necklace(canvas: Optional[skia.Canvas], params: Dict[str, Any]) -> None:
++    """Renders socketed necklaces (`chain`, `pendant`, `collar`) anchored to the collarbone/sternum."""
++    if canvas is None or params.get("is_back"):
++        return
++    cfg = params.get("cfg")
++    if cfg is None:
++        return
++    style = str(getattr(cfg, "necklace_style", "none") or "none").strip().lower()
++    if style in ("", "none"):
++        return
++    itx = float(params["itx"])
++    tw, th = float(params["tw"]), float(params["th"])
++    top_y = float(params["top_y"])
++    neck_cur_w = float(params["neck_cur_w"])
++
++    raw_nc = getattr(cfg, "necklace_color", None)
++    n_rgb = (
++        (clamp_u8(raw_nc[0]), clamp_u8(raw_nc[1]), clamp_u8(raw_nc[2]))
++        if raw_nc is not None else (226, 190, 98)
++    )
++    n_hi = (min(255, n_rgb[0] + 36), min(255, n_rgb[1] + 34), min(255, n_rgb[2] + 24))
++    n_sh = shade_rgb(n_rgb, 0.58)
++
++    rx = max(5.0, neck_cur_w * 0.56)
++    y0 = top_y + th * 0.018
++    drop_y = top_y + th * (0.075 if style == "collar" else (0.135 if style == "pendant" else 0.115))
++    sw = max(0.85, tw * (0.015 if style == "collar" else 0.0068))
++
++    arc = skia.Path()
++    arc.moveTo(float(itx - rx), float(y0))
++    arc.quadTo(float(itx), float(drop_y + th * 0.03), float(itx + rx), float(y0))
++    canvas.drawPath(
++        arc,
++        skia.Paint(Color=_parse_color((12, 10, 8, 65)), Style=skia.Paint.kStroke_Style, StrokeWidth=sw * 1.45, StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True),
++    )
++    canvas.drawPath(
++        arc,
++        skia.Paint(Color=_parse_color(n_rgb), Style=skia.Paint.kStroke_Style, StrokeWidth=sw, StrokeCap=skia.Paint.kRound_Cap, AntiAlias=True),
++    )
++    if style == "pendant":
++        pr = max(1.8, tw * 0.022)
++        py = drop_y + th * 0.022
++        canvas.drawCircle(itx, py + pr * 0.15, pr, skia.Paint(Color=_parse_color(n_sh), AntiAlias=True))
++        canvas.drawCircle(itx, py, pr * 0.92, skia.Paint(Color=_parse_color(n_rgb), AntiAlias=True))
++        canvas.drawCircle(itx - pr * 0.26, py - pr * 0.26, pr * 0.34, skia.Paint(Color=_parse_color(n_hi), AntiAlias=True))
++
++
+ _STYLE_DRAWERS: Dict[ShirtStyle, Callable[[Surface, Optional[skia.Canvas], Dict[str, Any]], None]] = {
+     ShirtStyle.SUIT: _draw_suit_torso,
+     ShirtStyle.DRESS_SHIRT: _draw_dress_shirt_torso,
+@@ -117,8 +344,8 @@
+     if tw <= 0 or th <= 0:
+         return
+ 
+-    style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+-    r, g, b = getattr(config, "shirt_color", (50, 100, 200))[:3]
++    style = config.effective_shirt_style() if hasattr(config, "effective_shirt_style") else getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
++    r, g, b = (config.effective_outer_color() if hasattr(config, "effective_outer_color") else getattr(config, "shirt_color", (50, 100, 200)))[:3]
+     cid = getattr(config, "character_id", "")
+     body = getattr(config, "body_type", BodyType.AVERAGE)
+     bp = config.get_body_params() if hasattr(config, "get_body_params") else {}
+@@ -167,6 +394,8 @@
+             canvas.clipPath(torso_path, doAntiAlias=True)
+         else:
+             _draw_standalone_neckwear(surface, params)
++        _draw_compositional_inner_top(canvas, params)
++        _draw_necklace(canvas, params)
+         _draw_chest_logo(canvas, params)
+ 
+     custom_torso = getattr(config, "custom_torso_layers", ()) or ()
+diff --git a/engine/characters/config.py b/engine/characters/config.py
+--- a/engine/characters/config.py
++++ b/engine/characters/config.py
+@@ -126,22 +126,36 @@
+     limb_skin_color: Optional[Tuple[int, int, int]] = None  # None = matched warm hands/arms skin tone
+     undertone_shift: float = 0.0      # subtle warm/cool undertone shift (-0.15..+0.15)
+ 
+-    # Clothing
++    # Clothing & Compositional Wardrobe
+     shirt_style: ShirtStyle = ShirtStyle.T_SHIRT
+     shirt_color: Tuple[int, int, int] = (65, 105, 225)
+     pants_color: Tuple[int, int, int] = (50, 50, 50)
+     shoes_color: Tuple[int, int, int] = (20, 20, 20)
+-
+-    # Hair
++    inner_top_neckline: str = "auto"  # "auto", "crew", "vneck", "scoop", "collared", "turtleneck", "lace_vneck"
++    inner_top_color: Optional[Tuple[int, int, int]] = None
++    inner_top_pattern: str = "solid"  # "solid", "stripe", "subtle_lace"
++    outer_layer: str = "auto"         # "auto", "none", "blazer", "open_blazer", "hoodie", "jacket", "cardigan", "vest"
++    outer_layer_color: Optional[Tuple[int, int, int]] = None
++    sleeve_length: str = "auto"       # "auto", "sleeveless", "cap", "short", "three_quarter", "long", "rolled"
++    bottom_style: str = "trousers"    # "trousers", "jeans", "shorts", "skirt_short", "skirt_midi", "skirt_long"
++    shoe_style: str = "default"       # "default", "sneaker", "dress_shoe", "boot", "heel", "sandal"
++
++    # Hair & Parametric Groom
+     hair_style: HairStyle = HairStyle.SHORT
+     hair_color: str = "dark_brown"            # key into HAIR_COLORS or "custom"
+     hair_color_rgb: Tuple[int, int, int] = (60, 40, 25)  # used when hair_color="custom"
+     suppress_base_hair: bool = False          # skip built-in front hair when replaced by custom_head_layers
+-
+-    # Accessories
++    hair_texture: str = "straight"            # "straight", "wavy", "curly", "coily"
++    hair_length: Optional[float] = None       # None = hair_style default; 0.0..1.0 normalized length override
++    hair_part_position: float = 0.0           # -1.0 (far left) .. 0.0 (center) .. +1.0 (far right)
++    hair_bangs: str = "none"                  # "none", "side_sweep", "curtain", "straight", "spiky"
++    hair_volume: float = 1.0                  # 0.60..1.60 silhouette volume multiplier
++    hair_highlight_color: Optional[Tuple[int, int, int]] = None
++
++    # Accessories & Socketed Jewelry
+     glasses: bool = False
+     glasses_color: Tuple[int, int, int] = (40, 40, 40)
+-    glasses_style: str = "round"      # "round", "square", "aviator"
++    glasses_style: str = "round"      # "round", "square", "rounded_square", "aviator"
+     glasses_scale: float = 1.0
+     glasses_width_scale: float = 1.0
+     glasses_height_scale: float = 1.0
+@@ -153,6 +167,10 @@
+     tie: bool = False
+     tie_color: Tuple[int, int, int] = (215, 35, 45)
+     tie_style: str = "classic"
++    earrings_style: str = "none"      # "none", "stud", "hoop", "drop"
++    earrings_color: Optional[Tuple[int, int, int]] = None
++    necklace_style: str = "none"      # "none", "chain", "pendant", "collar"
++    necklace_color: Optional[Tuple[int, int, int]] = None
+     open_suit_front: bool = False     # True hides inner dress-shirt triangle/collar on suits for custom open-blazer tops
+     direction_back: bool = False      # true if facing away from camera
+     character_id: str = ""
+@@ -226,6 +244,41 @@
+         if self.hair_color == "custom":
+             return self.hair_color_rgb
+         return HAIR_COLORS.get(self.hair_color, HAIR_COLORS["dark_brown"])
++
++    def effective_shirt_style(self) -> ShirtStyle:
++        """Resolves compositional `outer_layer` + `inner_top_neckline` into a base `ShirtStyle`."""
++        ol = str(getattr(self, "outer_layer", "auto") or "auto").strip().lower()
++        if ol == "auto":
++            return self.shirt_style
++        if ol in ("blazer", "open_blazer", "jacket", "cardigan"):
++            return ShirtStyle.SUIT
++        if ol == "hoodie":
++            return ShirtStyle.HOODIE
++        if ol == "vest":
++            return ShirtStyle.TANK_TOP
++        if ol == "none":
++            nk = str(getattr(self, "inner_top_neckline", "auto") or "auto").strip().lower()
++            slv = str(getattr(self, "sleeve_length", "auto") or "auto").strip().lower()
++            if slv == "sleeveless":
++                return ShirtStyle.TANK_TOP
++            if nk == "collared":
++                return ShirtStyle.DRESS_SHIRT
++            return ShirtStyle.T_SHIRT
++        return self.shirt_style
++
++    def is_open_blazer(self) -> bool:
++        """True when an open-front blazer/cardigan/jacket reveals a custom inner top neckline."""
++        if bool(getattr(self, "open_suit_front", False)):
++            return True
++        ol = str(getattr(self, "outer_layer", "auto") or "auto").strip().lower()
++        return ol in ("open_blazer", "cardigan", "jacket")
++
++    def effective_outer_color(self) -> Tuple[int, int, int]:
++        """Returns the primary outer-garment RGB color (`outer_layer_color` override or `shirt_color`)."""
++        olc = getattr(self, "outer_layer_color", None)
++        if olc is not None:
++            return tuple(int(c) for c in olc[:3])  # type: ignore[return-value]
++        return tuple(int(c) for c in self.shirt_color[:3])  # type: ignore[return-value]
+ 
+     def get_body_params(self) -> dict:
+         """Return body proportion multipliers based on body_type."""
+@@ -308,7 +361,8 @@
+         }
+         optional_rgb_fields = {
+             "eye_color", "lip_color", "face_border_color", "neck_color", "limb_skin_color",
+-            "blush_color", "facial_hair_color",
++            "blush_color", "facial_hair_color", "hair_highlight_color",
++            "inner_top_color", "outer_layer_color", "earrings_color", "necklace_color",
+         }
+         required_rgb_fields = {
+             "skin_color", "shirt_color", "pants_color", "shoes_color", "hair_color_rgb",
+@@ -318,7 +372,9 @@
+         layer_fields = {"custom_face_layers", "custom_head_layers", "custom_torso_layers"}
+         lower_str_fields = {
+             "skin_tone", "hair_color", "glasses_style", "hat_style", "nose_style", "tie_style",
+-            "facial_hair_style",
++            "facial_hair_style", "hair_texture", "hair_bangs",
++            "inner_top_neckline", "inner_top_pattern", "outer_layer", "sleeve_length",
++            "bottom_style", "shoe_style", "earrings_style", "necklace_style",
+         }
+         field_objs = {f.name: f for f in fields(cls)}
+         valid_fields = set(field_objs)
+@@ -346,9 +402,11 @@
+                     raise ValueError(f"Invalid chest_logo_offset value: {val!r}")
+             elif key in layer_fields:
+                 cfg_dict[key] = _coerce_str_tuple(val)
++            elif key == "hair_length":
++                cfg_dict[key] = None if val is None else float(val)
+             elif key in lower_str_fields:
+                 if val is not None and str(val).strip():
+-                    cfg_dict[key] = str(val).strip().lower()
++                    cfg_dict[key] = str(val).strip().lower().replace("-", "_").replace(" ", "_")
+             elif type(default_val) is bool:
+                 cfg_dict[key] = _coerce_bool(val)
+             elif type(default_val) is float:
+diff --git a/engine/characters/dna.py b/engine/characters/dna.py
+--- a/engine/characters/dna.py
++++ b/engine/characters/dna.py
+@@ -408,6 +408,18 @@
+                 hair_color=str(cfg.hair_color),
+                 hair_color_rgb=tuple(cfg.hair_color_rgb[:3]),  # type: ignore[arg-type]
+                 suppress_base_hair=bool(cfg.suppress_base_hair),
++                texture=str(getattr(cfg, "hair_texture", "straight")),
++                length=(
++                    None if getattr(cfg, "hair_length", None) is None else float(getattr(cfg, "hair_length"))
++                ),
++                part_position=float(getattr(cfg, "hair_part_position", 0.0)),
++                bangs=str(getattr(cfg, "hair_bangs", "none")),
++                volume=float(getattr(cfg, "hair_volume", 1.0)),
++                highlight_color=(
++                    tuple(cfg.hair_highlight_color[:3])
++                    if getattr(cfg, "hair_highlight_color", None) is not None
++                    else None  # type: ignore[arg-type]
++                ),
+             ),
+             wardrobe=WardrobeDNA(
+                 shirt_style=cfg.shirt_style,
+@@ -418,6 +430,22 @@
+                 chest_logo_path=cfg.chest_logo_path,
+                 chest_logo_scale=float(cfg.chest_logo_scale),
+                 chest_logo_offset=(float(cfg.chest_logo_offset[0]), float(cfg.chest_logo_offset[1])),
++                inner_top_neckline=str(getattr(cfg, "inner_top_neckline", "auto")),
++                inner_top_color=(
++                    tuple(cfg.inner_top_color[:3])
++                    if getattr(cfg, "inner_top_color", None) is not None
++                    else None  # type: ignore[arg-type]
++                ),
++                inner_top_pattern=str(getattr(cfg, "inner_top_pattern", "solid")),
++                outer_layer=str(getattr(cfg, "outer_layer", "auto")),
++                outer_layer_color=(
++                    tuple(cfg.outer_layer_color[:3])
++                    if getattr(cfg, "outer_layer_color", None) is not None
++                    else None  # type: ignore[arg-type]
++                ),
++                sleeve_length=str(getattr(cfg, "sleeve_length", "auto")),
++                bottom_style=str(getattr(cfg, "bottom_style", "trousers")),
++                shoe_style=str(getattr(cfg, "shoe_style", "default")),
+             ),
+             accessories=AccessoriesDNA(
+                 glasses=bool(cfg.glasses),
+@@ -434,6 +462,18 @@
+                 tie=bool(cfg.tie),
+                 tie_style=str(cfg.tie_style),
+                 tie_color=tuple(cfg.tie_color[:3]),  # type: ignore[arg-type]
++                earrings_style=str(getattr(cfg, "earrings_style", "none")),
++                earrings_color=(
++                    tuple(cfg.earrings_color[:3])
++                    if getattr(cfg, "earrings_color", None) is not None
++                    else None  # type: ignore[arg-type]
++                ),
++                necklace_style=str(getattr(cfg, "necklace_style", "none")),
++                necklace_color=(
++                    tuple(cfg.necklace_color[:3])
++                    if getattr(cfg, "necklace_color", None) is not None
++                    else None  # type: ignore[arg-type]
++                ),
+             ),
+             custom_layers=CustomLayersDNA(
+                 face=tuple(cfg.custom_face_layers),
+@@ -525,6 +565,12 @@
+             hair_color=src.hair.hair_color,
+             hair_color_rgb=src.hair.hair_color_rgb,
+             suppress_base_hair=src.hair.suppress_base_hair,
++            hair_texture=src.hair.texture,
++            hair_length=src.hair.length,
++            hair_part_position=src.hair.part_position,
++            hair_bangs=src.hair.bangs,
++            hair_volume=src.hair.volume,
++            hair_highlight_color=src.hair.highlight_color,
+             # Wardrobe
+             shirt_style=src.wardrobe.shirt_style,
+             shirt_color=src.wardrobe.shirt_color,
+@@ -534,6 +580,14 @@
+             chest_logo_path=src.wardrobe.chest_logo_path,
+             chest_logo_scale=src.wardrobe.chest_logo_scale,
+             chest_logo_offset=src.wardrobe.chest_logo_offset,
++            inner_top_neckline=src.wardrobe.inner_top_neckline,
++            inner_top_color=src.wardrobe.inner_top_color,
++            inner_top_pattern=src.wardrobe.inner_top_pattern,
++            outer_layer=src.wardrobe.outer_layer,
++            outer_layer_color=src.wardrobe.outer_layer_color,
++            sleeve_length=src.wardrobe.sleeve_length,
++            bottom_style=src.wardrobe.bottom_style,
++            shoe_style=src.wardrobe.shoe_style,
+             # Accessories
+             glasses=src.accessories.glasses,
+             glasses_style=src.accessories.glasses_style,
+@@ -549,6 +603,10 @@
+             tie=src.accessories.tie,
+             tie_style=src.accessories.tie_style,
+             tie_color=src.accessories.tie_color,
++            earrings_style=src.accessories.earrings_style,
++            earrings_color=src.accessories.earrings_color,
++            necklace_style=src.accessories.necklace_style,
++            necklace_color=src.accessories.necklace_color,
+             # Legacy custom Skia hooks
+             custom_face_layers=src.custom_layers.face,
+             custom_head_layers=src.custom_layers.head,
+diff --git a/tests/test_character_dna.py b/tests/test_character_dna.py
+--- a/tests/test_character_dna.py
++++ b/tests/test_character_dna.py
+@@ -273,6 +273,109 @@
+     assert env_p2[2] > env_base[2], f"Expected wider hips ({env_p2[2]:.2f} > {env_base[2]:.2f})"
+ 
+ 
++def test_phase3_hair_wardrobe_jewelry_and_flavia_dna() -> None:
++    """Verifies Phase 3 parametric hair, compositional wardrobe, and jewelry round-trip and express Flávia purely via DNA JSON."""
++    flavia_dna = CharacterDNA.from_dict({
++        "character_id": "flavia_pure_dna",
++        "display_name": "Flávia Ceccato",
++        "body": {
++            "body_type": "slim",
++            "width_factor": 1.20,
++            "limb_thickness": 1.12,
++            "arm_thickness": 1.00,
++            "leg_thickness": 1.04,
++            "shoulder_width": 0.96,
++            "waist_width": 0.88,
++            "hip_width": 1.04,
++        },
++        "face": {
++            "face_shape": "oval",
++            "face_width": 0.92,
++            "face_height": 1.04,
++            "jaw_width": 0.86,
++            "chin_length": 0.95,
++            "cheek_fullness": 1.06,
++            "forehead_height": 0.98,
++            "eye_size": 0.87,
++            "eye_spacing": 0.98,
++            "eye_color": [98, 126, 98],
++            "brow_y_offset": 0.006,
++            "brow_arch": 0.52,
++            "nose_style": "sculpted",
++            "nose_scale": 0.94,
++            "nose_width": 0.88,
++            "nose_length": 1.04,
++            "lip_color": [172, 50, 74],
++            "lip_fullness": 1.08,
++            "blush_intensity": 0.35,
++            "lash_weight": 0.35,
++        },
++        "skin": {
++            "skin_color": [244, 212, 188],
++        },
++        "hair": {
++            "hair_style": "long",
++            "hair_color_rgb": [74, 48, 34],
++            "texture": "wavy",
++            "length": 0.75,
++            "part_position": -0.35,
++            "bangs": "none",
++            "volume": 1.05,
++            "highlight_color": [112, 76, 52],
++        },
++        "wardrobe": {
++            "shirt_style": "suit",
++            "shirt_color": [26, 30, 38],
++            "pants_color": [22, 26, 34],
++            "shoes_color": [20, 20, 24],
++            "outer_layer": "open_blazer",
++            "outer_layer_color": [26, 30, 38],
++            "inner_top_neckline": "lace_vneck",
++            "inner_top_color": [124, 42, 146],
++            "inner_top_pattern": "subtle_lace",
++            "sleeve_length": "long",
++            "bottom_style": "trousers",
++            "shoe_style": "heel",
++        },
++        "accessories": {
++            "earrings_style": "drop",
++            "earrings_color": [216, 178, 92],
++            "necklace_style": "pendant",
++            "necklace_color": [216, 178, 92],
++        },
++    })
++    rep = validate_dna(flavia_dna)
++    assert rep.ok, f"Flávia pure DNA invalid:\n{rep.summary()}"
++    # Zero custom Skia layer hooks needed!
++    assert flavia_dna.custom_layers.face == ()
++    assert flavia_dna.custom_layers.head == ()
++    assert flavia_dna.custom_layers.torso == ()
++    assert flavia_dna.hair.suppress_base_hair is False
++
++    cfg = flavia_dna.to_config(clamp=True)
++    assert cfg.to_dna(display_name=flavia_dna.display_name) == flavia_dna
++    assert cfg.effective_shirt_style() == ShirtStyle.SUIT
++    assert cfg.is_open_blazer() is True
++    assert cfg.effective_outer_color() == (26, 30, 38)
++    assert cfg.hair_texture == "wavy"
++    assert cfg.hair_length == 0.75
++    assert cfg.earrings_style == "drop"
++    assert cfg.necklace_style == "pendant"
++    assert cfg.inner_top_neckline == "lace_vneck"
++
++    # Verify parametric cascading wavy hair builder produces valid closed polygon
++    from engine.characters._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
++    assert _uses_parametric_textured_hair(cfg.hair_style, cfg)
++    poly, in_s, in_e = _build_parametric_cascading_hair_poly(0.0, 100.0, 110.0, -55.0, cfg)
++    assert len(poly) > 200 and 0 < in_s < in_e < len(poly)
++
++    # Verify compositional sleeve_length resolves cleanly in 3D manifold
++    from engine.characters._manifold_3d import _resolve_effective_shirt_style
++    assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="none", sleeve_length="sleeveless")) == ShirtStyle.TANK_TOP
++    assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="none", sleeve_length="short")) == ShirtStyle.T_SHIRT
++    assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="open_blazer", sleeve_length="long")) == ShirtStyle.SUIT
++
++
+ def main() -> None:
+     tests = [
+         test_all_presets_roundtrip,
+@@ -283,11 +386,12 @@
+         test_config_from_dict_accepts_nested_dna,
+         test_json_schema_export,
+         test_phase2_sliders_roundtrip_and_effects,
++        test_phase3_hair_wardrobe_jewelry_and_flavia_dna,
+     ]
+     for fn in tests:
+         fn()
+         print(f"PASS: {fn.__name__}")
+-    print(f"All {len(tests)} Phase 1+2 CharacterDNA tests passed.")
++    print(f"All {len(tests)} Phase 1-3 CharacterDNA tests passed.")
+ 
+ 
+ if __name__ == "__main__":

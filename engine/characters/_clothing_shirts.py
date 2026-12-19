@@ -311,7 +311,10 @@ def _draw_suit_collar_and_lapels(
     """Draws tailored notched suit collars and curved lapels (plus optional shirt collar wings)."""
     itx, tw, th, top_y, r, g, b = p["itx"], p["tw"], p["th"], p["top_y"], p["r"], p["g"], p["b"]
     cfg = p.get("cfg")
-    open_suit_front = bool(getattr(cfg, "open_suit_front", False)) if cfg is not None else False
+    open_suit_front = (
+        (cfg.is_open_blazer() if hasattr(cfg, "is_open_blazer") else bool(getattr(cfg, "open_suit_front", False)))
+        if cfg is not None else False
+    )
     is_3d = bool(p.get("is_3d_atlas"))
     top_pad = max(2, int(round(th * 0.026))) if is_3d else 0
     has_tie = bool(p["is_necktie"])

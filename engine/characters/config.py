@@ -126,22 +126,36 @@ class CharacterConfig:
     limb_skin_color: Optional[Tuple[int, int, int]] = None  # None = matched warm hands/arms skin tone
     undertone_shift: float = 0.0      # subtle warm/cool undertone shift (-0.15..+0.15)
 
-    # Clothing
+    # Clothing & Compositional Wardrobe
     shirt_style: ShirtStyle = ShirtStyle.T_SHIRT
     shirt_color: Tuple[int, int, int] = (65, 105, 225)
     pants_color: Tuple[int, int, int] = (50, 50, 50)
     shoes_color: Tuple[int, int, int] = (20, 20, 20)
+    inner_top_neckline: str = "auto"  # "auto", "crew", "vneck", "scoop", "collared", "turtleneck", "lace_vneck"
+    inner_top_color: Optional[Tuple[int, int, int]] = None
+    inner_top_pattern: str = "solid"  # "solid", "stripe", "subtle_lace"
+    outer_layer: str = "auto"         # "auto", "none", "blazer", "open_blazer", "hoodie", "jacket", "cardigan", "vest"
+    outer_layer_color: Optional[Tuple[int, int, int]] = None
+    sleeve_length: str = "auto"       # "auto", "sleeveless", "cap", "short", "three_quarter", "long", "rolled"
+    bottom_style: str = "trousers"    # "trousers", "jeans", "shorts", "skirt_short", "skirt_midi", "skirt_long"
+    shoe_style: str = "default"       # "default", "sneaker", "dress_shoe", "boot", "heel", "sandal"
 
-    # Hair
+    # Hair & Parametric Groom
     hair_style: HairStyle = HairStyle.SHORT
     hair_color: str = "dark_brown"            # key into HAIR_COLORS or "custom"
     hair_color_rgb: Tuple[int, int, int] = (60, 40, 25)  # used when hair_color="custom"
     suppress_base_hair: bool = False          # skip built-in front hair when replaced by custom_head_layers
+    hair_texture: str = "straight"            # "straight", "wavy", "curly", "coily"
+    hair_length: Optional[float] = None       # None = hair_style default; 0.0..1.0 normalized length override
+    hair_part_position: float = 0.0           # -1.0 (far left) .. 0.0 (center) .. +1.0 (far right)
+    hair_bangs: str = "none"                  # "none", "side_sweep", "curtain", "straight", "spiky"
+    hair_volume: float = 1.0                  # 0.60..1.60 silhouette volume multiplier
+    hair_highlight_color: Optional[Tuple[int, int, int]] = None
 
-    # Accessories
+    # Accessories & Socketed Jewelry
     glasses: bool = False
     glasses_color: Tuple[int, int, int] = (40, 40, 40)
-    glasses_style: str = "round"      # "round", "square", "aviator"
+    glasses_style: str = "round"      # "round", "square", "rounded_square", "aviator"
     glasses_scale: float = 1.0
     glasses_width_scale: float = 1.0
     glasses_height_scale: float = 1.0
@@ -153,6 +167,10 @@ class CharacterConfig:
     tie: bool = False
     tie_color: Tuple[int, int, int] = (215, 35, 45)
     tie_style: str = "classic"
+    earrings_style: str = "none"      # "none", "stud", "hoop", "drop"
+    earrings_color: Optional[Tuple[int, int, int]] = None
+    necklace_style: str = "none"      # "none", "chain", "pendant", "collar"
+    necklace_color: Optional[Tuple[int, int, int]] = None
     open_suit_front: bool = False     # True hides inner dress-shirt triangle/collar on suits for custom open-blazer tops
     direction_back: bool = False      # true if facing away from camera
     character_id: str = ""
@@ -226,6 +244,41 @@ class CharacterConfig:
         if self.hair_color == "custom":
             return self.hair_color_rgb
         return HAIR_COLORS.get(self.hair_color, HAIR_COLORS["dark_brown"])
+
+    def effective_shirt_style(self) -> ShirtStyle:
+        """Resolves compositional `outer_layer` + `inner_top_neckline` into a base `ShirtStyle`."""
+        ol = str(getattr(self, "outer_layer", "auto") or "auto").strip().lower()
+        if ol == "auto":
+            return self.shirt_style
+        if ol in ("blazer", "open_blazer", "jacket", "cardigan"):
+            return ShirtStyle.SUIT
+        if ol == "hoodie":
+            return ShirtStyle.HOODIE
+        if ol == "vest":
+            return ShirtStyle.TANK_TOP
+        if ol == "none":
+            nk = str(getattr(self, "inner_top_neckline", "auto") or "auto").strip().lower()
+            slv = str(getattr(self, "sleeve_length", "auto") or "auto").strip().lower()
+            if slv == "sleeveless":
+                return ShirtStyle.TANK_TOP
+            if nk == "collared":
+                return ShirtStyle.DRESS_SHIRT
+            return ShirtStyle.T_SHIRT
+        return self.shirt_style
+
+    def is_open_blazer(self) -> bool:
+        """True when an open-front blazer/cardigan/jacket reveals a custom inner top neckline."""
+        if bool(getattr(self, "open_suit_front", False)):
+            return True
+        ol = str(getattr(self, "outer_layer", "auto") or "auto").strip().lower()
+        return ol in ("open_blazer", "cardigan", "jacket")
+
+    def effective_outer_color(self) -> Tuple[int, int, int]:
+        """Returns the primary outer-garment RGB color (`outer_layer_color` override or `shirt_color`)."""
+        olc = getattr(self, "outer_layer_color", None)
+        if olc is not None:
+            return tuple(int(c) for c in olc[:3])  # type: ignore[return-value]
+        return tuple(int(c) for c in self.shirt_color[:3])  # type: ignore[return-value]
 
     def get_body_params(self) -> dict:
         """Return body proportion multipliers based on body_type."""
@@ -308,7 +361,8 @@ class CharacterConfig:
         }
         optional_rgb_fields = {
             "eye_color", "lip_color", "face_border_color", "neck_color", "limb_skin_color",
-            "blush_color", "facial_hair_color",
+            "blush_color", "facial_hair_color", "hair_highlight_color",
+            "inner_top_color", "outer_layer_color", "earrings_color", "necklace_color",
         }
         required_rgb_fields = {
             "skin_color", "shirt_color", "pants_color", "shoes_color", "hair_color_rgb",
@@ -318,7 +372,9 @@ class CharacterConfig:
         layer_fields = {"custom_face_layers", "custom_head_layers", "custom_torso_layers"}
         lower_str_fields = {
             "skin_tone", "hair_color", "glasses_style", "hat_style", "nose_style", "tie_style",
-            "facial_hair_style",
+            "facial_hair_style", "hair_texture", "hair_bangs",
+            "inner_top_neckline", "inner_top_pattern", "outer_layer", "sleeve_length",
+            "bottom_style", "shoe_style", "earrings_style", "necklace_style",
         }
         field_objs = {f.name: f for f in fields(cls)}
         valid_fields = set(field_objs)
@@ -346,9 +402,11 @@ class CharacterConfig:
                     raise ValueError(f"Invalid chest_logo_offset value: {val!r}")
             elif key in layer_fields:
                 cfg_dict[key] = _coerce_str_tuple(val)
+            elif key == "hair_length":
+                cfg_dict[key] = None if val is None else float(val)
             elif key in lower_str_fields:
                 if val is not None and str(val).strip():
-                    cfg_dict[key] = str(val).strip().lower()
+                    cfg_dict[key] = str(val).strip().lower().replace("-", "_").replace(" ", "_")
             elif type(default_val) is bool:
                 cfg_dict[key] = _coerce_bool(val)
             elif type(default_val) is float:
