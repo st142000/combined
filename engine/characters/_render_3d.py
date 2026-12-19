@@ -2380,10 +2380,9 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             hyb, s_verts, s_norms, m_data.render_colors, dyn_skin_cols,
             cap_a, cap_b, p_orig, p_ax, p_dims, l_rad,
         )
-    # Subtle studio cloth-crease AO inside bent elbows (matches tailored wool/fabric fold depth on full sleeves)
-    if len(hyb.elb_idx) > 0 and float(getattr(hyb, "arm_elbow_scale", 1.0)) < 0.60:
-        if dyn_cloth_cols is None:
-            dyn_cloth_cols = m_data.render_colors.copy()
+    # Studio inner-elbow crease AO for BOTH full sleeves (cloth fold) AND bare/short-sleeve arms (warm antecubital skin crease)
+    if len(hyb.elb_idx) > 0:
+        is_cloth_elbow = float(getattr(hyb, "arm_elbow_scale", 1.0)) < 0.60
         sim_occ = np.zeros(len(s_verts), dtype=np.float32)
         for sd_e, (p_sh_e, p_el_e, p_wr_e) in (
             (0, (posed_arm_pts[0], posed_arm_pts[1], posed_arm_pts[6])),
@@ -2424,13 +2423,25 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             s_in_e = -np.sum(r_perp * o_perp, axis=1) / (rp_l * op_l)
             in_w = np.clip((s_in_e - 0.12) / 0.88, 0.0, 1.0)
             in_w = in_w * in_w * (3.0 - 2.0 * in_w)
-            occ_e = 0.20 * bend_s * (bell_e ** 2.0) * in_w
+            occ_amp = 0.20 if is_cloth_elbow else 0.15
+            occ_pow = 2.0 if is_cloth_elbow else 2.2
+            occ_e = occ_amp * bend_s * (bell_e ** occ_pow) * in_w
             sim_occ[v_sd] = np.maximum(sim_occ[v_sd], occ_e.astype(np.float32))
         ren_occ_e = sim_occ[m_data.render_sim_idx]
         if float(np.max(ren_occ_e)) > 1e-4:
-            dyn_cloth_cols[:, 0] *= (1.0 - ren_occ_e * 0.96)
-            dyn_cloth_cols[:, 1] *= (1.0 - ren_occ_e * 0.98)
-            dyn_cloth_cols[:, 2] *= (1.0 - ren_occ_e * 1.00)
+            if is_cloth_elbow:
+                if dyn_cloth_cols is None:
+                    dyn_cloth_cols = m_data.render_colors.copy()
+                dyn_cloth_cols[:, 0] *= (1.0 - ren_occ_e * 0.96)
+                dyn_cloth_cols[:, 1] *= (1.0 - ren_occ_e * 0.98)
+                dyn_cloth_cols[:, 2] *= (1.0 - ren_occ_e * 1.00)
+            else:
+                if dyn_skin_cols is None:
+                    dyn_skin_cols = m_data.render_colors.copy()
+                # Warm anatomical peach-shadow tint inside bare antecubital elbow crease
+                dyn_skin_cols[:, 0] *= (1.0 - ren_occ_e * 0.82)
+                dyn_skin_cols[:, 1] *= (1.0 - ren_occ_e * 1.00)
+                dyn_skin_cols[:, 2] *= (1.0 - ren_occ_e * 1.12)
 
     ren_v = s_verts[m_data.render_sim_idx]
     ren_n = s_norms[m_data.render_sim_idx]

@@ -890,19 +890,20 @@ def sculpt_arm_anatomy_numba(
                 out[vi, 0] += ox * tuck_in
                 out[vi, 1] += oy * tuck_in
                 out[vi, 2] += oz * tuck_in
-        elif s_out > 0.30:
-            u_a = max(0.0, min(1.0, (s_out - 0.30) / 0.70))
-            ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.50)
-            ax_out = math.pow(c_bell, 2.0)
-            push_out = 0.54 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+        elif s_out > 0.24:
+            # Crisp anatomical bare-arm elbow corner matching full-sleeve two-segment join!
+            u_a = max(0.0, min(1.0, (s_out - 0.24) / 0.76))
+            ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.35)
+            ax_out = math.pow(c_bell, 2.15)
+            push_out = 0.78 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
             out[vi, 0] += ole_dir[sd, 0] * push_out
             out[vi, 1] += ole_dir[sd, 1] * push_out
             out[vi, 2] += ole_dir[sd, 2] * push_out
-        elif s_out < -0.05:
-            u_i = max(0.0, min(1.0, (-s_out - 0.05) / 0.95))
+        elif s_out < -0.06:
+            u_i = max(0.0, min(1.0, (-s_out - 0.06) / 0.94))
             ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
-            ax_in = math.pow(c_bell, 2.4)
-            tuck_in = min(0.22 * r_rest, 0.21 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+            ax_in = math.pow(c_bell, 2.50)
+            tuck_in = min(0.26 * r_rest, 0.25 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
             out[vi, 0] += ox * tuck_in
             out[vi, 1] += oy * tuck_in
             out[vi, 2] += oz * tuck_in

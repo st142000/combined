@@ -1,0 +1,696 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2161,8 +2161,12 @@
+         p_top0, p_bot0, p_z0, _ = _eval_long_sleeve_radii(0.0, shirt_style, m_arm)
+     else:
+         p_top0, p_bot0, p_z0 = (0.92, 0.82, 0.86)
+-    y_sh_2d = max(th * 0.415, sh_y_hyb + float(rest.arm_r) * (p_top0 * 0.96 if long_sleeve else 0.86))
+-    axilla_y = max(th * (0.215 if long_sleeve else 0.228), sh_y_hyb - float(rest.arm_r) * p_bot0)
++    _flat_col_lim = (th * 0.494) if shirt_style in (ShirtStyle.HOODIE, ShirtStyle.SUIT) else (th * 0.502)
++    y_sh_2d = min(
++        _flat_col_lim - th * 0.012,
++        max(th * 0.415, sh_y_hyb + float(rest.arm_r) * (p_top0 * 0.96 if long_sleeve else 0.86)),
++    )
++    axilla_y = max(th * 0.12, sh_y_hyb - float(rest.arm_r) * p_bot0)
+     # Crisp lower hem with flared lower-torso overhang (3D clearance over pelvis & upper thighs)
+     crisp_hem = (not is_hoodie)
+     is_outer_skirt = shirt_style in (ShirtStyle.SUIT, ShirtStyle.HOODIE)
+@@ -2189,8 +2193,8 @@
+ 
+     is_tank = (shirt_style == ShirtStyle.TANK_TOP)
+     is_slim_tank = is_tank and (
+-        getattr(config, "character_id", "") == "punk"
+-        or getattr(config, "body_type", None) == BodyType.SLIM
++        getattr(config, "body_type", None) == BodyType.SLIM
++        or (tw_2d / max(1e-4, th)) < 0.76
+     )
+     builder = _QuadCageBuilder()
+     rings: List[List[int]] = []
+@@ -2229,13 +2233,13 @@
+             ]
+         elif r_i == 7:
+             # Smooth continuous collarbone contour matching neck base & trapezius arch without rest-pose valley
+-            sh_cap_y = sh_y_hyb + float(rest.arm_r) * p_top0
+-            sh_fb_y = sh_y_hyb + float(rest.arm_r) * (p_top0 * 0.80 if long_sleeve else 0.72)
+-            z_top_diag = float(rest.arm_r) * (p_z0 * 0.742 if long_sleeve else 0.64)
+             flat_collar = shirt_style in (ShirtStyle.HOODIE, ShirtStyle.SUIT)
+             top_c_y = th * 0.494 if flat_collar else th * 0.502
++            sh_cap_y = min(top_c_y - th * 0.015, sh_y_hyb + float(rest.arm_r) * p_top0)
++            sh_fb_y = min(sh_cap_y - th * 0.004, sh_y_hyb + float(rest.arm_r) * (p_top0 * 0.80 if long_sleeve else 0.72))
++            z_top_diag = float(rest.arm_r) * (p_z0 * 0.742 if long_sleeve else 0.64)
+             tank_x7 = sh_x_2d * (0.64 if is_slim_tank else 0.62) * cc_t
+-            tank_x7_side = sh_x_2d * (0.67 if is_slim_tank else 0.65) * cc_t
++            tank_x7_side = tank_x7
+             coords = [
+                 (
+                     (math.copysign(tank_x7_side, px) if ci in (5, 11) else math.copysign(tank_x7, px))
+@@ -2243,7 +2247,7 @@
+                     else px,
+                     top_c_y if ci in (2, 8)
+                     else (th * 0.488 if ci in (1, 3, 7, 9)
+-                          else ((th * 0.476 if ci in (5, 11) else th * 0.478) if (is_tank and ci in (4, 5, 6, 10, 11, 0))
++                          else ((th * 0.480 if ci in (5, 11) else th * 0.478) if (is_tank and ci in (4, 5, 6, 10, 11, 0))
+                                 else (max(py, sh_cap_y) if ci in (5, 11)
+                                       else (max(py, sh_fb_y) if ci in (4, 6, 10, 0) else py)))),
+                     (z_top_diag if pz >= 0.0 else -z_top_diag) if ci in (4, 6, 10, 0) and abs(pz) < z_top_diag else pz,
+@@ -2511,10 +2515,13 @@
+         def _bare_arm_stations(delt_origin: np.ndarray, has_short_sleeve: bool) -> List[Any]:
+             """Sculpted anatomical upper-arm + smooth elbow bridge + brachioradialis forearm stations."""
+             if has_short_sleeve:
++                d0_ss = float(np.dot(delt_origin - sh_pos, ax))
++                d1_ss = max(ul * 0.35, min(ul * 0.48, d0_ss + ar * 0.28))
++                d2_ss = max(ul * 0.38, min(ul * 0.53, d1_ss + max(ul * 0.03, ar * 0.06)))
+                 top_stations = [
+-                    (sh_pos + ax * (ul * 0.11), ar * (0.98 + 0.02 * m_arm), ar * 0.97, ar * 0.96, {uarm_b: 0.78, clav_b: 0.22}, 0.92, 0.00, 0.00, 0.00, False),
+-                    (sh_pos + ax * (ul * 0.35), ar * (1.02 + 0.015 * m_arm), ar * 1.01, ar * 0.99, {uarm_b: 0.96, clav_b: 0.04}, 0.96, 0.00, 0.00, ar * 0.015, False),
+-                    (sh_pos + ax * (ul * 0.38), ar * (0.91 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), {uarm_b: 0.97, clav_b: 0.03}, 0.98, 0.00, 0.00, ar * 0.015 * m_arm, False),
++                    (delt_origin,         ar * (0.98 + 0.02 * m_arm), ar * 0.87, ar * 0.94, {uarm_b: 0.78, clav_b: 0.22}, 0.92, 0.00, 0.00, 0.00, False),
++                    (sh_pos + ax * d1_ss, ar * (1.02 + 0.015 * m_arm), ar * 0.96, ar * 0.98, {uarm_b: 0.96, clav_b: 0.04}, 0.96, 0.00, 0.00, ar * 0.015, False),
++                    (sh_pos + ax * d2_ss, ar * (0.91 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), {uarm_b: 0.97, clav_b: 0.03}, 0.98, 0.00, 0.00, ar * 0.015 * m_arm, False),
+                 ]
+             else:
+                 top_stations = [
+@@ -2539,17 +2546,23 @@
+ 
+         # Tuple: (center, r_top(+ku), r_bot(-ku), r_z, b_mix, tether, sh_b_w, el_b_w, z_fwd_off, is_low)
+         prev_ring = portal_ring
++        portal_pts_ax = np.asarray([builder.verts[v] for v in portal_ring], dtype=np.float64)
++        max_portal_proj = max(float(np.dot(pt - sh_pos, ax)) for pt in portal_pts_ax)
+         if short_sleeve:
+-            arm_stations = _bare_arm_stations(sh_pos + ax * (ul * 0.11), True)
++            d0_ss_safe = max(ul * 0.11, min(ul * 0.28, max_portal_proj + max(ar * 0.24, ul * 0.05)))
++            arm_stations = _bare_arm_stations(sh_pos + ax * d0_ss_safe, True)
+         elif long_sleeve:
+-            # Clean tailored full-sleeve stations: tight shoulder-ball rotation transfer (eliminates DQS deltoid
+-            # ballooning in Idle/Crossed AND shoulder notches in Pointing/Waving) + non-inverting elbow hinge.
++            # Clean tailored full-sleeve stations: guaranteed strictly distal to armhole portal for ANY arm_r/ul ratio
++            # (zero rest-pose armpit bowties/folds on CHILD or future thick-armed characters) + crisp elbow hinge.
+             L_slv = max(1e-4, ul + ll_eff)
+             arm_stations = []
++            u0_safe = max(0.10, min(0.25, (max_portal_proj + max(ar * 0.14, ul * 0.04)) / max(1e-4, ul)))
++            u1_safe = max(0.21, min(0.35, u0_safe + 0.10))
++            u2_safe = max(0.38, min(0.48, u1_safe + 0.12))
+             u_specs = (
+-                (0.10, {uarm_b: 0.80, clav_b: 0.20}, 0.98),
+-                (0.21, {uarm_b: 0.95, clav_b: 0.05}, 0.99),
+-                (0.38, {uarm_b: 1.00},               1.00),
++                (u0_safe, {uarm_b: 0.80, clav_b: 0.20}, 0.98),
++                (u1_safe, {uarm_b: 0.95, clav_b: 0.05}, 0.99),
++                (u2_safe, {uarm_b: 1.00},               1.00),
+                 (0.58, {uarm_b: 1.00},               1.00),
+                 (0.81, {uarm_b: 0.96, larm_b: 0.04}, 1.00),
+                 (0.91, {uarm_b: 0.78, larm_b: 0.22}, 1.00),
+@@ -3198,11 +3211,14 @@
+             proj_all = sh_p + np.outer(ts, ax_b)
+             rads_all = np.linalg.norm(mesh.sim_verts[cand] - proj_all, axis=1)
+             keep = (ts >= 0.06) & (ts <= 0.84) & (rads_all <= float(rest.arm_r) * 1.28)
++            _, up_v_vol, _ = _arm_ring_frame(rest.bone_dirs[u_b], is_left=(s_id == 0))
++            up_dot_vol = (mesh.sim_verts[cand] - proj_all) @ up_v_vol
+             if is_tank:
+-                _, up_v_vol, _ = _arm_ring_frame(rest.bone_dirs[u_b], is_left=(s_id == 0))
+-                up_dot_vol = (mesh.sim_verts[cand] - proj_all) @ up_v_vol
+                 # Never radially inflate bare armpit skin outward against the tank armhole trim!
+                 keep = keep & ~((ts < 0.24) & (up_dot_vol < 0.0))
++            else:
++                # Guard deep armpit underside crease on all sleeved outfits across arbitrary body/arm ratios
++                keep = keep & ~((ts < 0.18) & (up_dot_vol < -float(rest.arm_r) * 0.30))
+             sel = cand[keep].astype(np.int32)
+             if sel.size > 0:
+                 rads = rads_all[keep].astype(np.float32)
+--- /dev/null
++++ b/tests/test_character_3d_invariants.py
+@@ -0,0 +1,574 @@
++"""Automated 3D character manifold, armhole, cuff, UV, and hand-kinematics invariant tests.
++
++Guards all built-in presets, every BodyType x ShirtStyle combination, and extreme custom body
++sliders against shoulder/armpit bowties, folds, collar-height inversions, oblique-yaw tank-top
++trim splits, suit cuff UV bleed, and illegal hand hinge twist or inter-digit collisions.
++
++Run directly (`python tests/test_character_3d_invariants.py`) or via `pytest`.
++"""
++
++from __future__ import annotations
++
++import math
++import os
++import sys
++from typing import Any, List, Optional, Tuple
++
++import numpy as np
++
++# Ensure repo root is importable when executed directly as a script
++_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
++if _REPO_ROOT not in sys.path:
++    sys.path.insert(0, _REPO_ROOT)
++
++from engine.characters._manifold_3d import (
++    BONE_INDEX,
++    _compute_hybrid_sleeve_and_wrist_dist,
++    build_connected_torso_arms,
++)
++import engine.characters._skinning_3d as sk
++from engine.characters.config import CharacterConfig
++from engine.characters.presets import CharacterPresets
++from engine.characters.types import BodyType, FaceShape, HandPose, ShirtStyle
++
++
++def _collect_character_matrix() -> List[Tuple[str, CharacterConfig]]:
++    """Returns all CharacterPresets + all 25 BodyType x ShirtStyle + 10 extreme custom configs."""
++    items: List[Tuple[str, CharacterConfig]] = []
++    for name in sorted(dir(CharacterPresets)):
++        if name.startswith("_"):
++            continue
++        fn = getattr(CharacterPresets, name)
++        if callable(fn):
++            try:
++                cfg = fn()
++                if isinstance(cfg, CharacterConfig):
++                    items.append((f"PRESET:{name}", cfg))
++            except Exception:
++                continue
++
++    for bt in BodyType:
++        for st in ShirtStyle:
++            items.append((
++                f"{bt.name}_{st.name}",
++                CharacterConfig(
++                    character_id=f"matrix_{bt.value}_{st.value}",
++                    body_type=bt,
++                    face_shape=FaceShape.OVAL,
++                    shirt_style=st,
++                ),
++            ))
++
++    items.extend([
++        ("EXT:THICK_TANK",   CharacterConfig(character_id="ext_1",  body_type=BodyType.STOCKY,  face_shape=FaceShape.SQUARE, shirt_style=ShirtStyle.TANK_TOP,    width_factor=1.22, height_factor=1.08, limb_thickness=1.35, arm_thickness=1.20)),
++        ("EXT:SLIM_TANK",    CharacterConfig(character_id="ext_2",  body_type=BodyType.SLIM,    face_shape=FaceShape.OVAL,   shirt_style=ShirtStyle.TANK_TOP,    width_factor=0.84, height_factor=1.18, limb_thickness=0.80, arm_thickness=0.85)),
++        ("EXT:NARROW_TANK",  CharacterConfig(character_id="ext_3",  body_type=BodyType.AVERAGE, face_shape=FaceShape.OVAL,   shirt_style=ShirtStyle.TANK_TOP,    width_factor=0.78, height_factor=1.10, limb_thickness=1.25, arm_thickness=1.15)),
++        ("EXT:THICK_TSHIRT", CharacterConfig(character_id="ext_4",  body_type=BodyType.STOCKY,  face_shape=FaceShape.SQUARE, shirt_style=ShirtStyle.T_SHIRT,     width_factor=1.22, height_factor=1.05, limb_thickness=1.35, arm_thickness=1.20)),
++        ("EXT:SLIM_SUIT",    CharacterConfig(character_id="ext_5",  body_type=BodyType.SLIM,    face_shape=FaceShape.OVAL,   shirt_style=ShirtStyle.SUIT,        width_factor=0.85, height_factor=1.20, limb_thickness=0.80, arm_thickness=0.85)),
++        ("EXT:THICK_SUIT",   CharacterConfig(character_id="ext_6",  body_type=BodyType.STOCKY,  face_shape=FaceShape.SQUARE, shirt_style=ShirtStyle.SUIT,        width_factor=1.22, height_factor=1.05, limb_thickness=1.35, arm_thickness=1.20)),
++        ("EXT:CHILD_TANK",   CharacterConfig(character_id="ext_7",  body_type=BodyType.CHILD,   face_shape=FaceShape.ROUND,  shirt_style=ShirtStyle.TANK_TOP,    width_factor=1.12, height_factor=0.92, limb_thickness=1.20)),
++        ("EXT:THICK_HOODIE", CharacterConfig(character_id="ext_8",  body_type=BodyType.STOCKY,  face_shape=FaceShape.SQUARE, shirt_style=ShirtStyle.HOODIE,      width_factor=1.20, height_factor=1.05, limb_thickness=1.30, arm_thickness=1.15)),
++        ("EXT:THICK_DRESS",  CharacterConfig(character_id="ext_9",  body_type=BodyType.STOCKY,  face_shape=FaceShape.SQUARE, shirt_style=ShirtStyle.DRESS_SHIRT, width_factor=1.20, height_factor=1.05, limb_thickness=1.30, arm_thickness=1.15)),
++        ("EXT:WIDE_SHORT",   CharacterConfig(character_id="ext_10", body_type=BodyType.STOCKY,  face_shape=FaceShape.ROUND,  shirt_style=ShirtStyle.T_SHIRT,     width_factor=1.30, height_factor=0.85, limb_thickness=1.25)),
++    ])
++    return items
++
++
++def _make_mock_rig(
++    cfg: CharacterConfig,
++    sr: float = 82.0,
++    er: float = 88.0,
++    sl: float = 98.0,
++    el: float = 92.0,
++    hpl: HandPose = HandPose.RELAXED,
++    hpr: HandPose = HandPose.RELAXED,
++    yaw: float = 0.0,
++    think_w: float = 0.0,
++    blend_l: Optional[Tuple[Any, ...]] = None,
++) -> Any:
++    class _RigStub:
++        pass
++
++    r = _RigStub()
++    r.config = cfg
++    r.scale = 1.0
++    r.rotation = 0.0
++    r.x = 0.0
++    r.y = 0.0
++    r._body_yaw = yaw
++    r._head_yaw = 0.0
++    r._thinking_weight = think_w
++    r._rig_hips_offset = (0.0, 0.0)
++    r._rig_pelvis_tilt = 0.0
++    r._rig_chest_tilt = 0.0
++    r._rig_chest_yaw = 0.0
++    r._talk_hips_offset = (0.0, 0.0)
++    r._talk_pelvis_tilt = 0.0
++    r._talk_chest_tilt = 0.0
++    r._talk_torso_yaw = 0.0
++    r._talk_arm_offsets = {}
++    r._talk_wrist_offsets = {}
++    r._wrist_ctrl = {}
++    r._arm_ik = {}
++    r.wrist_angles = {}
++    r.hand_pose_L = hpl
++    r.hand_pose_R = hpr
++    r.hand_open_L = None
++    r.hand_open_R = None
++    r._hand_blend_L = blend_l
++    r._hand_blend_R = None
++    r._arm_angles = {"L": (sl, el), "R": (sr, er)}
++    r.joint_angles = {
++        "shoulder_L": sl, "elbow_L": el, "shoulder_R": sr, "elbow_R": er,
++        "hip_L": 90.0, "knee_L": 90.0, "hip_R": 90.0, "knee_R": 90.0, "head": 0.0,
++    }
++    r._resolved_foot_angles = {"L": None, "R": None}
++    r.body_parts = {
++        "upper_arm_L": object(), "lower_arm_L": object(),
++        "upper_arm_R": object(), "lower_arm_R": object(),
++    }
++    r._resolve_arm_angles = lambda uk, lk: r._arm_angles["L"] if uk.endswith("_L") else r._arm_angles["R"]
++    r._effective_body_yaw = lambda: yaw
++    r._is_back_view = lambda: False
++    return r
++
++
++def _dqs_vec(rv: np.ndarray, bi: np.ndarray, bw: np.ndarray, qr: np.ndarray, qd: np.ndarray) -> np.ndarray:
++    b0 = bi[:, 0]
++    r0 = qr[b0]
++    w0 = bw[:, 0:1]
++    br = r0 * w0
++    bd = qd[b0] * w0
++    for k in range(1, 4):
++        wk = bw[:, k:k + 1]
++        bk = bi[:, k]
++        rk = qr[bk]
++        dk = qd[bk]
++        sgn = np.where(np.sum(r0 * rk, axis=1, keepdims=True) < 0.0, -1.0, 1.0)
++        br = br + rk * (wk * sgn)
++        bd = bd + dk * (wk * sgn)
++    invm = 1.0 / np.maximum(1e-7, np.linalg.norm(br, axis=1, keepdims=True))
++    br *= invm
++    bd *= invm
++    w, x, y, z = br[:, 0], br[:, 1], br[:, 2], br[:, 3]
++    dw, dx, dy, dz = bd[:, 0], bd[:, 1], bd[:, 2], bd[:, 3]
++    tx = 2.0 * (-dw * x + dx * w - dy * z + dz * y)
++    ty = 2.0 * (-dw * y + dx * z + dy * w - dz * x)
++    tz = 2.0 * (-dw * z - dx * y + dy * x + dz * w)
++    vx, vy, vz = rv[:, 0], rv[:, 1], rv[:, 2]
++    cx = y * vz - z * vy + w * vx
++    cy = z * vx - x * vz + w * vy
++    cz = x * vy - y * vx + w * vz
++    out = np.empty_like(rv)
++    out[:, 0] = vx + 2.0 * (y * cz - z * cy) + tx
++    out[:, 1] = vy + 2.0 * (z * cx - x * cz) + ty
++    out[:, 2] = vz + 2.0 * (x * cy - y * cx) + tz
++    return out.astype(np.float32)
++
++
++def _taubin_vec(
++    verts: np.ndarray,
++    offs: np.ndarray,
++    idxs: np.ndarray,
++    aw: np.ndarray,
++    npairs: int,
++    lam: float,
++    mu: float,
++) -> np.ndarray:
++    n = verts.shape[0]
++    deg = (offs[1:] - offs[:-1]).astype(np.float32)
++    valid = deg > 0
++    invd = np.where(valid, 1.0 / np.maximum(1.0, deg), 0.0)[:, None]
++    rows = np.repeat(np.arange(n, dtype=np.int32), offs[1:] - offs[:-1])
++    cur = verts.copy()
++    awm = aw[:, None]
++    for _ in range(npairs):
++        for ws in (lam, mu):
++            acc = np.zeros_like(cur)
++            np.add.at(acc, rows, cur[idxs])
++            diff = acc * invd - cur
++            diff[~valid] = 0.0
++            cur = cur + (ws * awm) * diff
++    return cur.astype(np.float32)
++
++
++def _eval_posed_mesh(hyb: Any, rig: Any) -> Tuple[np.ndarray, np.ndarray]:
++    m = hyb.mesh
++    rp = m.rest_pose
++    ar = float(rp.arm_r)
++    qr, qd, _, _, _, pq, _, _ = sk.evaluate_pose_dq_3d_ex(rig, rp)
++    sv = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr, qd)
++    scq = pq[BONE_INDEX["spine_chest"]]
++    cr = sk._quat_rotate_vec(scq, np.array([1.0, 0.0, 0.0], dtype=np.float32))
++    cu = sk._quat_rotate_vec(scq, np.array([0.0, 1.0, 0.0], dtype=np.float32))
++    cf = sk._quat_rotate_vec(scq, np.array([0.0, 0.0, 1.0], dtype=np.float32))
++    cx, cy = float(rp.torso_w) * 0.19, float(rp.torso_h) * 0.48
++    anc = np.array([
++        rp.bone_heads[BONE_INDEX["upper_arm_L"]],
++        rp.bone_heads[BONE_INDEX["lower_arm_L"]],
++        rp.bone_heads[BONE_INDEX["upper_arm_R"]],
++        rp.bone_heads[BONE_INDEX["lower_arm_R"]],
++        [-cx, cy, 0.0],
++        [cx, cy, 0.0],
++        rp.bone_heads[BONE_INDEX["hand_L"]],
++        rp.bone_heads[BONE_INDEX["hand_R"]],
++    ], dtype=np.float32)
++    ab = np.array([
++        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
++        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
++        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
++        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
++        [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], 0, 0],
++        [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], 0, 0],
++        [BONE_INDEX["lower_arm_L"], 0, 0, 0],
++        [BONE_INDEX["lower_arm_R"], 0, 0, 0],
++    ], dtype=np.int32)
++    aw = np.array([
++        [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
++        [0.75, 0.25, 0, 0], [0.75, 0.25, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
++    ], dtype=np.float32)
++    pp = _dqs_vec(anc, ab, aw, qr, qd)
++    sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.smooth_weights, 5, 0.30, -0.315)
++    sh_w = hyb.sh_arch_w if getattr(hyb, "sh_arch_w", None) is not None else np.ones_like(hyb.sh_arch_t)
++    sv = sk.enforce_shoulder_arch_numba(
++        sv, hyb.sh_arch_idx, hyb.sh_arch_side, hyb.sh_arch_t, sh_w,
++        pp[4], pp[0], pp[1], pp[5], pp[2], pp[3], ar, cr, cu, cf,
++    )
++    nu = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
++    if nu > 0:
++        sv = sk.enforce_arm_volume_numba(
++            sv, hyb.arm_vol_idx[:nu], hyb.arm_vol_side[:nu], hyb.arm_vol_r[:nu],
++            pp[0], pp[1], pp[2], pp[3], 0.98, 0.04, 0.14, 0.72, 0.84,
++        )
++    if len(hyb.arm_vol_idx) > nu:
++        sv = sk.enforce_arm_volume_numba(
++            sv, hyb.arm_vol_idx[nu:], hyb.arm_vol_side[nu:], hyb.arm_vol_r[nu:],
++            pp[1], pp[6], pp[3], pp[7], 0.96, 0.16, 0.28, 0.74, 0.88,
++        )
++    if len(hyb.elb_idx) > 0:
++        sv = sk.sculpt_arm_anatomy_numba(
++            sv, hyb.elb_idx, hyb.elb_side, hyb.elb_s_rel, hyb.elb_r,
++            hyb.arm_mus_idx, hyb.arm_mus_side, hyb.arm_mus_part, hyb.arm_mus_t, hyb.arm_mus_r,
++            float(getattr(hyb, "arm_elbow_scale", 1.0)), hyb.arm_muscle_scale,
++            pp[0], pp[1], pp[6], pp[2], pp[3], pp[7],
++        )
++    af = getattr(hyb, "arm_fair_weights", None)
++    if af is not None and len(af) > 0:
++        sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, af, 2, 0.24, -0.252)
++    return sv, pp
++
++
++def test_all_presets_and_body_shirt_matrix_level0_invariants() -> None:
++    """Every preset, BodyType x ShirtStyle, and extreme custom config has clean rest geometry."""
++    failures: List[str] = []
++    for lbl, cfg in _collect_character_matrix():
++        h0 = build_connected_torso_arms(cfg, scale_factor=100.0, subdiv_levels=0)
++        m0 = h0.mesh
++        rp = m0.rest_pose
++        sv0 = m0.sim_verts
++        sq0 = m0.sim_quads
++        if not np.all(np.isfinite(sv0)):
++            failures.append(f"{lbl}: non-finite rest vertices")
++            continue
++
++        sh_r = rp.bone_heads[BONE_INDEX["upper_arm_R"]]
++        ax_r = rp.bone_dirs[BONE_INDEX["upper_arm_R"]]
++        th = float(rp.torso_h)
++        tw = float(rp.torso_w)
++        arm_end_d, _ = _compute_hybrid_sleeve_and_wrist_dist(rp, cfg.shirt_style)
++
++        # 1. Collarbone must never sit below the outer shoulder top
++        col_y = float(np.max(sv0[(np.abs(sv0[:, 0]) < 1.0) & (sv0[:, 1] > 0.0), 1]))
++        sh_y_max = float(np.max(sv0[(sv0[:, 0] > tw * 0.30) & (sv0[:, 0] < tw * 0.55) & (sv0[:, 1] > 0.0), 1]))
++        if sh_y_max > col_y + 1e-4:
++            failures.append(f"{lbl}: shoulder top ({sh_y_max:.2f}) exceeds collar ({col_y:.2f})")
++
++        # 2. Zero rest-pose bowtie quads & zero armpit/shoulder folds > 108 deg
++        n_bow = 0
++        q_norms = []
++        for a, b, c, d in sq0:
++            n1 = np.cross(sv0[b] - sv0[a], sv0[c] - sv0[a])
++            n2 = np.cross(sv0[c] - sv0[a], sv0[d] - sv0[a])
++            n = n1 + n2
++            q_norms.append(n / max(1e-7, float(np.linalg.norm(n))))
++            if float(np.dot(n1, n2)) < -1e-4:
++                ctr = 0.25 * (sv0[a] + sv0[b] + sv0[c] + sv0[d])
++                da = float(np.dot(ctr - sh_r, ax_r))
++                if ctr[0] > 5.0 and da < arm_end_d - 2.0:
++                    n_bow += 1
++        if n_bow > 0:
++            failures.append(f"{lbl}: {n_bow} rest-pose bowtie shoulder/arm quads")
++
++        ef0 = {}
++        for qi, (a, b, c, d) in enumerate(sq0):
++            for p, q in ((a, b), (b, c), (c, d), (d, a)):
++                ef0.setdefault((min(int(p), int(q)), max(int(p), int(q))), []).append(qi)
++        max_ang = 0.0
++        for (p, q), ql in ef0.items():
++            if len(ql) == 2:
++                mp = 0.5 * (sv0[p] + sv0[q])
++                da = float(np.dot(mp - sh_r, ax_r))
++                if mp[0] > 8.0 and mp[1] > -th * 0.35 and da < arm_end_d - 2.5:
++                    ang = math.degrees(math.acos(float(np.clip(np.dot(q_norms[ql[0]], q_norms[ql[1]]), -1.0, 1.0))))
++                    if ang > max_ang:
++                        max_ang = ang
++        if max_ang > 108.0:
++            failures.append(f"{lbl}: rest-pose shoulder/armpit fold {max_ang:.1f} deg (> 108)")
++
++    assert not failures, "Level-0 character invariant failures:\n  " + "\n  ".join(failures)
++
++
++def test_subdiv2_uv_symmetry_and_suit_cuff_isolation() -> None:
++    """All shirt styles preserve torso UV symmetry; SUIT keeps zero cuff UV bleed & hollow overhang."""
++    configs = [
++        ("SUIT_AVG",   CharacterPresets.businessman()),
++        ("SUIT_CHILD", CharacterConfig(character_id="child_s", body_type=BodyType.CHILD,  face_shape=FaceShape.ROUND,  shirt_style=ShirtStyle.SUIT)),
++        ("SUIT_THICK", CharacterConfig(character_id="thick_s", body_type=BodyType.STOCKY, face_shape=FaceShape.SQUARE, shirt_style=ShirtStyle.SUIT, width_factor=1.22, limb_thickness=1.35, arm_thickness=1.20)),
++        ("DRESS_AVG",  CharacterPresets.scientist()),
++        ("HOODIE_AVG", CharacterPresets.software_engineer()),
++        ("TSHIRT_AVG", CharacterPresets.casual()),
++        ("TANK_ATH",   CharacterPresets.athlete()),
++    ]
++    for lbl, cfg in configs:
++        hyb = build_connected_torso_arms(cfg, scale_factor=100.0, subdiv_levels=2)
++        m = hyb.mesh
++        rp = m.rest_pose
++        rv = m.sim_verts[m.render_sim_idx]
++        ruv = m.render_uvs
++        rtris = m.render_tris
++        fr = (
++            (rv[:, 2] > 4.0)
++            & (np.abs(rv[:, 0]) < rp.torso_w * 0.35)
++            & (np.abs(rv[:, 1]) < rp.torso_h * 0.35)
++            & (ruv[:, 0] < 0.48)
++            & (ruv[:, 1] < 0.48)
++        )
++        lh = fr & (rv[:, 0] < -rp.torso_w * 0.08)
++        rh = fr & (rv[:, 0] > rp.torso_w * 0.08)
++        sym_err = abs((float(ruv[lh, 0].min()) + float(ruv[rh, 0].max())) - 0.5000)
++        assert sym_err < 0.0025, f"{lbl}: torso UV L/R asymmetry {sym_err:.4f}"
++
++        if cfg.shirt_style == ShirtStyle.SUIT:
++            uc = 0.54 + 0.42 * 0.10 + 0.42 * 0.54
++            ut, vt = ruv[rtris, 0], ruv[rtris, 1]
++            in_ar = np.all(vt > 0.50, axis=1) & np.all(ut > 0.50, axis=1)
++            bleed_nw = int(np.sum(in_ar & (np.min(ut, axis=1) < uc - 1e-4) & (np.max(ut, axis=1) > uc + 1e-4)))
++            bleed_ws = int(np.sum(in_ar & (np.min(ut, axis=1) > uc + 1e-4) & (np.min(ut, axis=1) < uc + 0.0112) & (np.max(ut, axis=1) > uc + 0.0116)))
++            assert bleed_nw == 0 and bleed_ws == 0, f"{lbl}: SUIT cuff UV bleed ({bleed_nw}, {bleed_ws})"
++
++
++def test_tank_top_oblique_yaw_trim_continuity() -> None:
++    """Sleeveless TANK_TOP characters show zero split armhole trim, skin islands, or holes at yaw=0/+-1.20."""
++    tank_configs = [
++        ("athlete",      CharacterPresets.athlete()),
++        ("punk",         CharacterPresets.punk()),
++        ("THICK_TANK",   CharacterConfig(character_id="t1", body_type=BodyType.STOCKY,  face_shape=FaceShape.SQUARE, shirt_style=ShirtStyle.TANK_TOP, width_factor=1.22, height_factor=1.08, limb_thickness=1.35, arm_thickness=1.20)),
++        ("NARROW_TANK",  CharacterConfig(character_id="t2", body_type=BodyType.AVERAGE, face_shape=FaceShape.OVAL,   shirt_style=ShirtStyle.TANK_TOP, width_factor=0.78, height_factor=1.10, limb_thickness=1.25, arm_thickness=1.15)),
++    ]
++    for lbl, cfg in tank_configs:
++        hyb = build_connected_torso_arms(cfg, scale_factor=100.0, subdiv_levels=2)
++        m = hyb.mesh
++        rp = m.rest_pose
++        ruv = m.render_uvs
++        rtris = m.render_tris
++        uc_tri = ruv[rtris, 0].mean(axis=1)
++        vc_tri = ruv[rtris, 1].mean(axis=1)
++
++        for yaw_v in (0.0, 1.20, -1.20):
++            sv, _ = _eval_posed_mesh(hyb, _make_mock_rig(cfg, yaw=yaw_v))
++            rv = sv[m.render_sim_idx]
++            y_hi = float(rp.torso_h * 0.56)
++            y_lo = float(rp.torso_h * 0.16)
++            x_span = float(rp.torso_w * 0.78)
++            for s_nm, xlim in (("L", (-x_span, -rp.torso_w * 0.05)), ("R", (rp.torso_w * 0.05, x_span))):
++                x0, x1 = xlim
++                W = 90
++                sx = W / (x1 - x0)
++                H = max(20, int(round((y_hi - y_lo) * sx)))
++                zb = np.full((H, W), -1e9, dtype=np.float32)
++                mb = np.zeros((H, W), dtype=np.int8)
++                px = (rv[:, 0] - x0) * sx
++                py = (y_hi - rv[:, 1]) * sx
++                pz = rv[:, 2]
++                tin = (
++                    (np.maximum(np.maximum(px[rtris[:, 0]], px[rtris[:, 1]]), px[rtris[:, 2]]) >= 0)
++                    & (np.minimum(np.minimum(px[rtris[:, 0]], px[rtris[:, 1]]), px[rtris[:, 2]]) < W)
++                    & (np.maximum(np.maximum(py[rtris[:, 0]], py[rtris[:, 1]]), py[rtris[:, 2]]) >= 0)
++                    & (np.minimum(np.minimum(py[rtris[:, 0]], py[rtris[:, 1]]), py[rtris[:, 2]]) < H)
++                )
++                for ti in np.nonzero(tin)[0]:
++                    a, b, c = rtris[ti]
++                    xa, ya, za = px[a], py[a], pz[a]
++                    xb, yb, zb_ = px[b], py[b], pz[b]
++                    xc, yc, zc = px[c], py[c], pz[c]
++                    ix0 = max(0, int(math.floor(min(xa, xb, xc))))
++                    ix1 = min(W - 1, int(math.ceil(max(xa, xb, xc))))
++                    iy0 = max(0, int(math.floor(min(ya, yb, yc))))
++                    iy1 = min(H - 1, int(math.ceil(max(ya, yb, yc))))
++                    det = (yb - yc) * (xa - xc) + (xc - xb) * (ya - yc)
++                    if abs(det) < 1e-8:
++                        continue
++                    inv = 1.0 / det
++                    xs = np.arange(ix0, ix1 + 1, dtype=np.float32) + 0.5
++                    ys = np.arange(iy0, iy1 + 1, dtype=np.float32) + 0.5
++                    XX, YY = np.meshgrid(xs, ys)
++                    w0 = ((yb - yc) * (XX - xc) + (xc - xb) * (YY - yc)) * inv
++                    w1 = ((yc - ya) * (XX - xc) + (xa - xc) * (YY - yc)) * inv
++                    w2 = 1.0 - w0 - w1
++                    ins = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
++                    if not np.any(ins):
++                        continue
++                    zz = w0 * za + w1 * zb_ + w2 * zc
++                    sz = zb[iy0:iy1 + 1, ix0:ix1 + 1]
++                    up = ins & (zz > sz)
++                    if not np.any(up):
++                        continue
++                    sz[up] = zz[up]
++                    if vc_tri[ti] < 0.50:
++                        mid = 1
++                    elif uc_tri[ti] < 0.50:
++                        mid = 2 if uc_tri[ti] >= 0.42724 else 3
++                    else:
++                        mid = 2 if uc_tri[ti] <= 0.57276 else 3
++                    mb[iy0:iy1 + 1, ix0:ix1 + 1][up] = mid
++
++                for r_i in range(H):
++                    y_u = y_hi - (r_i + 0.5) / sx
++                    row = mb[r_i]
++                    nz = np.nonzero(row > 0)[0]
++                    if len(nz) >= 2:
++                        assert int(np.sum(row[nz[0]:nz[-1] + 1] == 0)) == 0, f"{lbl} yaw={yaw_v} {s_nm} y={y_u:.1f}: interior hole"
++                    if y_u < rp.torso_h * 0.24:
++                        continue
++                    w_cols = np.nonzero(row == 2)[0]
++                    if len(w_cols) > 0 and np.any(np.diff(w_cols) > 1):
++                        assert not np.any(row[w_cols[0]:w_cols[-1] + 1] == 3), f"{lbl} yaw={yaw_v} {s_nm} y={y_u:.1f}: split white trim over skin"
++
++
++def test_hand_kinematics_zero_twist_and_zero_collision() -> None:
++    """All 9 canonical HandPoses (L & R) and 40 mid-transition blends maintain 0-deg twist & 0% collision."""
++    def _audit_side(rp: Any, rig: Any, sd: int) -> None:
++        sfx = "L" if sd == 0 else "R"
++        qr, qd, _, _, _, pq, _, _ = sk.evaluate_pose_dq_3d_ex(rig, rp)
++        ca, cb, _, po, pa, pu, pf, pd = sk.build_hand_ao_capsules(rp, qr, qd, pq)
++        plen, pw, pt = float(pd[sd, 0]), float(pd[sd, 1]), float(pd[sd, 2])
++        orig, ax, up, fw = po[sd], pa[sd], pu[sd], pf[sd]
++        W_p = plen / (0.84 * 1.03)
++        r_true = np.zeros(15, dtype=np.float64)
++        r_true[0] = 0.123 * W_p
++        r_true[1] = 0.128 * W_p
++        r_true[2] = 0.102 * W_p
++        for fk, rf_frac in enumerate((0.224, 0.232, 0.220, 0.198)):
++            rf = rf_frac * pw
++            s0 = (fk + 1) * 3
++            r_true[s0], r_true[s0 + 1], r_true[s0 + 2] = 0.88 * rf, 0.78 * rf, 0.68 * rf
++
++        for d_i in range(1, 5):
++            s_tip = d_i * 3 + 2
++            for pt3, r_c in ((ca[sd, s_tip], r_true[d_i * 3 + 1]), (cb[sd, s_tip], r_true[s_tip])):
++                rel = pt3 - orig
++                lx, lu, lz = float(np.dot(rel, ax)), float(np.dot(rel, up)), float(np.dot(rel, fw))
++                if (0.05 * plen < lx < 0.96 * plen) and abs(lu) < 1.05 * pw:
++                    assert (pt + r_c * 0.90) - lz <= 0.0, f"Palm penetration on side {sfx} digit {d_i}"
++
++        for d1 in range(5):
++            for d2 in range(d1 + 1, 5):
++                for s1 in range(3):
++                    for s2 in range(3):
++                        if d1 == 0 and s1 == 0:
++                            continue
++                        if d1 >= 1 and d2 == d1 + 1 and s1 == 0 and s2 == 0:
++                            continue
++                        i1, i2 = d1 * 3 + s1, d2 * 3 + s2
++                        dist = sk._seg_seg_dist(ca[sd, i1], cb[sd, i1], ca[sd, i2], cb[sd, i2])
++                        rsum = float(r_true[i1] + r_true[i2])
++                        tol_c = 0.025 if (d1 == 0 and d2 == 1 and s1 == 2 and s2 == 2 and getattr(rig, f"hand_pose_{sfx}", None) == HandPose.PINCH) else 0.01
++                        assert (rsum - dist) <= tol_c * rsum, f"Digit collision ({d1}[{s1}]-{d2}[{s2}]) on side {sfx}"
++
++        def _rel_tw(q_par: np.ndarray, q_ch: np.ndarray, rest_dir: np.ndarray) -> float:
++            pa_v = sk._quat_rotate_vec(q_par, rest_dir)
++            ca_v = sk._quat_rotate_vec(q_ch, rest_dir)
++            ref = np.cross(rest_dir, np.array([0.0, 0.0, 1.0], dtype=np.float32))
++            if np.linalg.norm(ref) < 1e-4:
++                ref = np.cross(rest_dir, np.array([0.0, 1.0, 0.0], dtype=np.float32))
++            ref /= np.linalg.norm(ref)
++            q_sw = sk._quat_from_two_vecs(pa_v, ca_v)
++            pu_v = sk._quat_rotate_vec(q_sw, sk._quat_rotate_vec(q_par, ref))
++            cu_v = sk._quat_rotate_vec(q_ch, ref)
++            return abs(math.degrees(math.atan2(
++                float(np.dot(np.cross(pu_v, cu_v), ca_v)),
++                float(np.clip(np.dot(pu_v, cu_v), -1.0, 1.0)),
++            )))
++
++        max_tw = max(
++            _rel_tw(pq[BONE_INDEX[f"forearm_twist_{sfx}"]], pq[BONE_INDEX[f"hand_{sfx}"]], rp.bone_dirs[BONE_INDEX[f"hand_{sfx}"]]),
++            _rel_tw(pq[BONE_INDEX[f"thumb_cmc_{sfx}"]], pq[BONE_INDEX[f"thumb_{sfx}"]], rp.bone_dirs[BONE_INDEX[f"thumb_{sfx}"]]),
++            _rel_tw(pq[BONE_INDEX[f"thumb_{sfx}"]], pq[BONE_INDEX[f"thumb_tip_{sfx}"]], rp.bone_dirs[BONE_INDEX[f"thumb_tip_{sfx}"]]),
++            *(max(
++                _rel_tw(pq[BONE_INDEX[f"{fn}_{sfx}"]], pq[BONE_INDEX[f"{fn}_pip_{sfx}"]], rp.bone_dirs[BONE_INDEX[f"{fn}_pip_{sfx}"]]),
++                _rel_tw(pq[BONE_INDEX[f"{fn}_pip_{sfx}"]], pq[BONE_INDEX[f"{fn}_tip_{sfx}"]], rp.bone_dirs[BONE_INDEX[f"{fn}_tip_{sfx}"]]),
++            ) for fn in ("index", "middle", "ring", "pinky")),
++        )
++        assert max_tw < 1e-3, f"Illegal hinge twist {max_tw:.4f} deg on side {sfx}"
++
++    for cfg in (CharacterPresets.businessman(), CharacterPresets.athlete(), CharacterPresets.child()):
++        rp = build_connected_torso_arms(cfg, scale_factor=100.0, subdiv_levels=0).mesh.rest_pose
++        for hp in HandPose:
++            tw = 1.0 if hp == HandPose.THINKING else 0.0
++            sl, el = (89.1, -55.1) if hp == HandPose.THINKING else (98.0, 92.0)
++            rig = _make_mock_rig(cfg, 82.0, 88.0, sl, el, hp, hp, think_w=tw)
++            _audit_side(rp, rig, 0)
++            _audit_side(rp, rig, 1)
++
++    rp_suit = build_connected_torso_arms(CharacterPresets.businessman(), scale_factor=100.0, subdiv_levels=0).mesh.rest_pose
++    rng = np.random.default_rng(42)
++    all_p = list(HandPose)
++    for _ in range(40):
++        pa, pb = all_p[int(rng.integers(0, len(all_p)))], all_p[int(rng.integers(0, len(all_p)))]
++        wb = float(rng.uniform(0.1, 0.9))
++        rig = _make_mock_rig(CharacterPresets.businessman(), 82.0, 88.0, 98.0, 92.0, pa, pb, blend_l=(pa, None, pb, None, wb))
++        _audit_side(rp_suit, rig, 0)
++
++
++def test_bent_arm_non_inversion_and_finite_vertices() -> None:
++    """All 5 shirt styles maintain zero inverted elbow triangles (>120 deg) and finite vertices."""
++    for cfg in (
++        CharacterPresets.businessman(),
++        CharacterPresets.scientist(),
++        CharacterPresets.software_engineer(),
++        CharacterPresets.casual(),
++        CharacterPresets.athlete(),
++    ):
++        hyb = build_connected_torso_arms(cfg, scale_factor=100.0, subdiv_levels=2)
++        m = hyb.mesh
++        ar = float(m.rest_pose.arm_r)
++        for sr, er in ((82.0, 88.0), (0.0, 0.0), (-14.0, -102.0), (41.4, 120.7), (52.0, 162.0)):
++            sv, pp = _eval_posed_mesh(hyb, _make_mock_rig(cfg, sr=sr, er=er, sl=180.0 - sr, el=180.0 - er))
++            assert np.all(np.isfinite(sv)), f"Non-finite vertex on {cfg.shirt_style.name} ({sr}, {er})"
++            near_e = np.linalg.norm(sv - pp[3], axis=1) < 2.2 * ar
++            et = m.sim_tris[near_e[m.sim_tris[:, 0]] | near_e[m.sim_tris[:, 1]] | near_e[m.sim_tris[:, 2]]]
++            ev0, ev1, ev2 = sv[et[:, 0]], sv[et[:, 1]], sv[et[:, 2]]
++            efn = np.cross(ev1 - ev0, ev2 - ev0)
++            efn /= np.maximum(1e-7, np.linalg.norm(efn, axis=1, keepdims=True))
++            eef = {}
++            for li, (a, b, c) in enumerate(et):
++                for p, q in ((a, b), (b, c), (c, a)):
++                    eef.setdefault((min(int(p), int(q)), max(int(p), int(q))), []).append(li)
++            e_inv = sum(
++                1 for fl in eef.values()
++                if len(fl) == 2 and math.degrees(math.acos(float(np.clip(np.dot(efn[fl[0]], efn[fl[1]]), -1.0, 1.0)))) > 120.0
++            )
++            assert e_inv == 0, f"{cfg.shirt_style.name} ({sr}, {er}): {e_inv} inverted elbow edges (>120 deg)"
++
++
++if __name__ == "__main__":
++    for _fn in (
++        test_all_presets_and_body_shirt_matrix_level0_invariants,
++        test_subdiv2_uv_symmetry_and_suit_cuff_isolation,
++        test_tank_top_oblique_yaw_trim_continuity,
++        test_hand_kinematics_zero_twist_and_zero_collision,
++        test_bent_arm_non_inversion_and_finite_vertices,
++    ):
++        _fn()
++        print(f"  [PASS] {_fn.__name__}")
++    print("ALL 3D CHARACTER INVARIANT TESTS PASSED!")
