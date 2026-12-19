@@ -163,14 +163,12 @@ def _build_pelvis_and_leg_portals(
     t_r = BONE_INDEX["thigh_R"]
     cc_c = 1.016
 
-    # Natural anatomically fitted pelvis recessed cleanly inside torso hem (thin cloth thickness, zero pinch-in!)
+    # Solid, weight-bearing anatomical pelvis nested cleanly inside torso hem
     y_hem = -th * 0.50
-    x_mid = max(lr * 0.055, min(hip_x * 0.095, lr * 0.095))
-    x_hip_outer = hip_x + lr * 1.08 * cc_c
-    z_hip_outer = lr * 0.98 * cc_c
-    x_hip_straight = min(x_hip_outer, hw_hem_env * 0.950)
-    zf_hip_straight = min(z_hip_outer, tdf_hem_env * 0.925)
-    zb_hip_straight = min(z_hip_outer, tdb_hem_env * 0.925)
+    x_hip_straight = hw_hem_env * 0.945
+    x_mid = max(x_hip_straight * 0.026, min(hip_x * 0.075, x_hip_straight * 0.042))
+    zf_hip_straight = min(lr * 1.02 * cc_c, tdf_hem_env * 0.925)
+    zb_hip_straight = min(lr * 1.02 * cc_c, tdb_hem_env * 0.925)
 
     uv_top_y = -th * 0.440
     uv_y_span = max(1e-4, uv_top_y - (hem_y_bot - lr * 0.04))
@@ -383,48 +381,60 @@ def _build_single_leg_and_shoe(
                 uvs=[_sole_uv(ra[i], va), _sole_uv(ra[j], va), _sole_uv(rb[j], vb), _sole_uv(rb[i], vb)],
             )
 
-    # 1. Anatomically monotonic Hip -> Upper Thigh -> Mid-Thigh -> Knee -> Calf -> Ankle trouser silhouette
-    #    Strictly anchored to the pelvis portal (p_outer_x / p_outer_zf / p_outer_zb) so thighs NEVER pinch under
-    #    the shirt hem or balloon wider/deeper than the hips!
+    # 1. Anatomically proportional Hip -> Thigh -> Knee -> Calf -> Ankle silhouette anchored directly to pelvis portal
     hip_abs = abs(float(hp[0]))
-    gap_half_top = max(lr * 0.065, hip_abs * 0.075)
-    max_med_safe = max(hip_abs * 0.50, (hip_abs - gap_half_top) / cc_c)
-    rx_med_top = min(max_med_safe, lr * 1.16)
-    rx_med_mid = min(max_med_safe * 0.92, 0.45 * rx_med_top + 0.55 * (lr * 0.92))
-    med_low_ceil = max(hip_abs * 0.50, (hip_abs * 0.90) / cc_c)
-    upper_thigh_y = min(-th * 0.635, hp[1] - ul * 0.24)
     p_outer_x = max(abs(float(builder.verts[v][0])) for v in portal_ring)
     p_outer_zf = max(float(builder.verts[v][2]) for v in portal_ring)
     p_outer_zb = max(-float(builder.verts[v][2]) for v in portal_ring)
-    # Lateral & Z radii strictly monotonically taper down from hip envelope (zero jodhpur bulge!)
-    rx_lat_hip = max(lr * 0.82 * cc_c, p_outer_x - hip_abs)
+    # Reference thigh radius derived directly from pelvis half-width so legs ALWAYS match shoulder & torso proportions!
+    rx_lat_hip = max(hip_abs * 0.85, p_outer_x - hip_abs)
+    r_leg_ref = 0.5 * (rx_lat_hip + hip_abs)
+    gap_half_top = max(r_leg_ref * 0.055, hip_abs * 0.060)
+    max_med_safe = max(hip_abs * 0.45, (hip_abs - gap_half_top) / cc_c)
+    rx_med_top = min(max_med_safe, rx_lat_hip * 0.945)
+    rx_med_mid = min(max_med_safe * 0.91, rx_lat_hip * 0.865)
+    rx_med_low = min(max_med_safe * 0.84, rx_lat_hip * 0.790)
+    rx_med_knee = min(max_med_safe * 0.78, rx_lat_hip * 0.740)
+    rx_med_calf = min(max_med_safe * 0.80, rx_lat_hip * 0.765)
+    rx_med_shin = min(max_med_safe * 0.72, rx_lat_hip * 0.685)
+    rx_med_ank = min(max_med_safe * 0.68, rx_lat_hip * 0.655)
+
+    upper_thigh_y = min(-th * 0.635, hp[1] - ul * 0.24)
     rx_lat_top = rx_lat_hip * 0.985
-    rx_lat_mid = min(lr * 0.96 * cc_c, rx_lat_hip * 0.930)
-    rx_lat_low = min(lr * 0.89 * cc_c, rx_lat_mid * 0.920)
-    rx_lat_knee = min(lr * 0.82 * cc_c, rx_lat_low * 0.930)
-    rx_lat_calf = min(lr * 0.84 * cc_c, rx_lat_knee * 1.025)
-    rz_f_top = p_outer_zf * 1.035
-    rz_b_top = p_outer_zb * 1.025
-    rz_f_mid = min(lr * 0.95 * cc_c, p_outer_zf * 0.960)
-    rz_b_mid = min(lr * 0.92 * cc_c, p_outer_zb * 0.935)
-    rz_f_low = min(lr * 0.87 * cc_c, rz_f_mid * 0.925)
-    rz_b_low = min(lr * 0.85 * cc_c, rz_b_mid * 0.925)
-    rz_f_knee = min(lr * 0.82 * cc_c, rz_f_low * 0.945)
-    rz_b_knee = min(lr * 0.80 * cc_c, rz_b_low * 0.940)
-    rz_f_calf = min(lr * 0.82 * cc_c, rz_f_knee * 1.00)
-    rz_b_calf = min(lr * 0.87 * cc_c, rz_b_knee * 1.07)
+    rx_lat_mid = rx_lat_hip * 0.920
+    rx_lat_low = rx_lat_hip * 0.840
+    rx_lat_knee = rx_lat_hip * 0.775
+    rx_lat_calf = rx_lat_hip * 0.805
+    rx_lat_shin = rx_lat_hip * 0.720
+    rx_lat_ank = rx_lat_hip * 0.685
+
+    rz_f_top = p_outer_zf * 1.025
+    rz_b_top = p_outer_zb * 1.020
+    rz_f_mid = p_outer_zf * 0.945
+    rz_b_mid = p_outer_zb * 0.925
+    rz_f_low = p_outer_zf * 0.865
+    rz_b_low = p_outer_zb * 0.845
+    rz_f_knee = p_outer_zf * 0.800
+    rz_b_knee = p_outer_zb * 0.780
+    rz_f_calf = p_outer_zf * 0.810
+    rz_b_calf = p_outer_zb * 0.860
+    rz_f_shin = p_outer_zf * 0.735
+    rz_b_shin = p_outer_zb * 0.735
+    rz_f_ank = p_outer_zf * 0.700
+    rz_b_ank = p_outer_zb * 0.700
+    r_cuff_in = min(rx_lat_ank, rx_med_ank) * 0.78
 
     # Tuple: (y, rx_lat, rx_med, rz_f, rz_b, z_shift, w_mix, tether, ao, is_recess)
     trouser_stations = [
-        (upper_thigh_y,      rx_lat_top,  rx_med_top * cc_c,                      rz_f_top,         rz_b_top,         0.0,       {t_b: 0.78, pel_b: 0.22}, 0.74, 0.97, False),
-        (hp[1] - ul * 0.44,  rx_lat_mid,  rx_med_mid * cc_c,                      rz_f_mid,         rz_b_mid,         lr * 0.02, {t_b: 0.96, s_b: 0.04},   0.84, 0.99, False),
-        (hp[1] - ul * 0.70,  rx_lat_low,  min(rx_lat_low * 0.96, med_low_ceil),   rz_f_low,         rz_b_low,         lr * 0.02, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
-        (kp_y,               rx_lat_knee, min(rx_lat_knee * 0.98, med_low_ceil),  rz_f_knee,        rz_b_knee,        lr * 0.01, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
-        (kp_y - ll * 0.28,   rx_lat_calf, min(rx_lat_calf * 0.98, med_low_ceil),  rz_f_calf,        rz_b_calf,       -lr * 0.04, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
-        (kp_y - ll * 0.66,   lr * 0.76 * cc_c, min(lr * 0.76, med_low_ceil) * cc_c, min(lr * 0.76 * cc_c, rz_f_calf * 0.92), min(lr * 0.76 * cc_c, rz_b_calf * 0.88), -lr * 0.01, {s_b: 0.97, f_b: 0.03}, 0.88, 1.00, False),
-        (hem_y,              lr * 0.72 * cc_c, min(lr * 0.72, med_low_ceil) * cc_c, min(lr * 0.74 * cc_c, rz_f_calf * 0.88), min(lr * 0.74 * cc_c, rz_b_calf * 0.85),  0.0,       {s_b: 0.92, f_b: 0.08}, 0.92, 0.98, False),
-        (hem_y - lr * 0.028, lr * 0.74 * cc_c, lr * 0.74 * cc_c,  lr * 0.76 * cc_c, lr * 0.76 * cc_c,  0.0,       {s_b: 0.90, f_b: 0.10},   0.92, 0.94, False),
-        (hem_y + lr * 0.02,  lr * 0.58 * cc_c, lr * 0.58 * cc_c,  lr * 0.61 * cc_c, lr * 0.61 * cc_c,  0.0,       {s_b: 0.82, f_b: 0.18},   0.92, 0.72, True),
+        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,  rz_f_top,        rz_b_top,        0.0,       {t_b: 0.78, pel_b: 0.22}, 0.74, 0.97, False),
+        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,  rz_f_mid,        rz_b_mid,        lr * 0.02, {t_b: 0.96, s_b: 0.04},   0.84, 0.99, False),
+        (hp[1] - ul * 0.70,  rx_lat_low,       rx_med_low * cc_c,  rz_f_low,        rz_b_low,        lr * 0.02, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
+        (kp_y,               rx_lat_knee,      rx_med_knee * cc_c, rz_f_knee,       rz_b_knee,       lr * 0.01, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
+        (kp_y - ll * 0.28,   rx_lat_calf,      rx_med_calf * cc_c, rz_f_calf,       rz_b_calf,      -lr * 0.04, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
+        (kp_y - ll * 0.66,   rx_lat_shin,      rx_med_shin * cc_c, rz_f_shin,       rz_b_shin,      -lr * 0.01, {s_b: 0.97, f_b: 0.03},   0.88, 1.00, False),
+        (hem_y,              rx_lat_ank,       rx_med_ank * cc_c,  rz_f_ank,        rz_b_ank,        0.0,       {s_b: 0.92, f_b: 0.08},   0.92, 0.98, False),
+        (hem_y - lr * 0.028, rx_lat_ank * 0.98, rx_med_ank * 0.98 * cc_c, rz_f_ank * 0.98, rz_b_ank * 0.98, 0.0, {s_b: 0.90, f_b: 0.10},  0.92, 0.94, False),
+        (hem_y + lr * 0.02,  r_cuff_in,        r_cuff_in,          rz_f_ank * 0.78, rz_b_ank * 0.78, 0.0,       {s_b: 0.82, f_b: 0.18},   0.92, 0.72, True),
     ]
 
     leg_rings: List[Tuple[List[int], bool]] = [(list(portal_ring), False)]
@@ -517,34 +527,36 @@ def _build_single_leg_and_shoe(
         return ring_out
 
     sole_top_y = sole_y + lr * (0.14 if is_dress else 0.17)
+    # Proportion shoe width cleanly to the tapered ankle cuff so footwear matches realistic legs across all builds
+    lr_sh = min(lr, max(r_leg_ref * 0.88, rx_lat_ank * 1.38))
     collar_r = _shoe_ring(
         y_top_col=ap_y + lr * 0.10, y_toe=ap_y + lr * 0.02, y_heel=ap_y + lr * 0.11,
-        z_f=max(lr * 0.74, toe_z * 0.22), z_b=heel_z * 0.82,
-        rx_lat=lr * 0.59, rx_med=lr * 0.56, toe_taper=0.92, heel_taper=0.90,
+        z_f=max(lr_sh * 0.74, toe_z * 0.22), z_b=heel_z * 0.82,
+        rx_lat=lr_sh * 0.59, rx_med=lr_sh * 0.56, toe_taper=0.92, heel_taper=0.90,
         w_mix=w_shoe_col, s_prof=0.00, ao_s=0.80,
     )
     instep_r = _shoe_ring(
         y_top_col=ap_y - lr * 0.13, y_toe=ap_y - lr * 0.34, y_heel=ap_y - lr * 0.13,
         z_f=toe_z * 0.48, z_b=heel_z * 0.96,
-        rx_lat=lr * 0.65, rx_med=lr * 0.59, toe_taper=0.80, heel_taper=0.87,
+        rx_lat=lr_sh * 0.65, rx_med=lr_sh * 0.59, toe_taper=0.80, heel_taper=0.87,
         w_mix=w_shoe_mid, s_prof=0.32, ao_s=0.95,
     )
     vamp_hi_r = _shoe_ring(
         y_top_col=ap_y - lr * 0.34, y_toe=ap_y - lr * 0.48, y_heel=ap_y - lr * 0.36,
         z_f=toe_z * 0.78, z_b=heel_z * 1.00,
-        rx_lat=lr * 0.68, rx_med=lr * 0.61, toe_taper=0.60 if is_dress else 0.70, heel_taper=0.84,
+        rx_lat=lr_sh * 0.68, rx_med=lr_sh * 0.61, toe_taper=0.60 if is_dress else 0.70, heel_taper=0.84,
         w_mix=w_foot, s_prof=0.64, ao_s=0.99,
     )
     vamp_lo_r = _shoe_ring(
         y_top_col=ap_y - lr * 0.50, y_toe=sole_top_y + lr * 0.08, y_heel=ap_y - lr * 0.52,
         z_f=toe_z * 0.96, z_b=heel_z * 1.01,
-        rx_lat=lr * 0.69, rx_med=lr * 0.62, toe_taper=0.49 if is_dress else 0.64, heel_taper=0.82,
+        rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.49 if is_dress else 0.64, heel_taper=0.82,
         w_mix=w_foot, s_prof=0.86, ao_s=0.99,
     )
     upper_bot_r = _shoe_ring(
         y_top_col=sole_top_y, y_toe=sole_top_y, y_heel=sole_top_y,
         z_f=toe_z, z_b=heel_z,
-        rx_lat=lr * 0.69, rx_med=lr * 0.62, toe_taper=0.45 if is_dress else 0.62, heel_taper=0.80,
+        rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.45 if is_dress else 0.62, heel_taper=0.80,
         w_mix=w_foot, s_prof=1.00, ao_s=0.96,
     )
 
@@ -555,25 +567,25 @@ def _build_single_leg_and_shoe(
     _bridge_shoe(vamp_lo_r, upper_bot_r)
 
     # 3. Welded Contrast Sole / Welt & Flat Tread Outsole
-    welt_out = lr * (0.036 if is_dress else 0.028)
+    welt_out = lr_sh * (0.036 if is_dress else 0.028)
     sole_rim_r = _shoe_ring(
         y_top_col=sole_top_y - lr * 0.02, y_toe=sole_top_y - lr * 0.02, y_heel=sole_top_y - lr * 0.02,
         z_f=toe_z + welt_out, z_b=heel_z - welt_out * 0.8,
-        rx_lat=lr * 0.69 + welt_out, rx_med=lr * 0.62 + welt_out * 0.75,
+        rx_lat=lr_sh * 0.69 + welt_out, rx_med=lr_sh * 0.62 + welt_out * 0.75,
         toe_taper=0.46 if is_dress else 0.64, heel_taper=0.82,
         w_mix=w_foot, s_prof=1.02, ao_s=0.94,
     )
     sole_mid_r = _shoe_ring(
         y_top_col=sole_y + lr * 0.06, y_toe=sole_y + lr * 0.06, y_heel=sole_y + lr * 0.05,
         z_f=toe_z + welt_out * 0.9, z_b=heel_z - welt_out * 0.8,
-        rx_lat=lr * 0.69 + welt_out * 0.9, rx_med=lr * 0.62 + welt_out * 0.7,
+        rx_lat=lr_sh * 0.69 + welt_out * 0.9, rx_med=lr_sh * 0.62 + welt_out * 0.7,
         toe_taper=0.46 if is_dress else 0.64, heel_taper=0.82,
         w_mix=w_foot, s_prof=1.04, ao_s=0.90,
     )
     sole_bot_r = _shoe_ring(
         y_top_col=sole_y, y_toe=sole_y, y_heel=sole_y,
         z_f=toe_z + welt_out * 0.6, z_b=heel_z - welt_out * 0.6,
-        rx_lat=lr * 0.67, rx_med=lr * 0.60,
+        rx_lat=lr_sh * 0.67, rx_med=lr_sh * 0.60,
         toe_taper=0.44 if is_dress else 0.62, heel_taper=0.80,
         w_mix=w_foot, s_prof=1.05, ao_s=0.84,
     )
@@ -872,10 +884,19 @@ def build_connected_legs(
     tw_2d = 0.58 * float(scale_factor) * float(bp.get("torso_w", 1.0))
     th = float(rest.torso_h)
     is_child = getattr(config, "character_id", "") == "child" or getattr(config, "body_type", BodyType.AVERAGE) == BodyType.CHILD
-    hip_x = tw_2d * (0.212 if is_child else 0.222)
-    hip_y = -th * 0.44
     shirt_style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
     is_dress = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+    _, _, sh_x_2d, _, _, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
+    td_base = max(tw_2d * 0.34, th * 0.23)
+    _, _, _, hw_hem_e, hem_turn_e, _, _, _, _, tdf_hem_e, tdb_hem_e, _ = _compute_torso_profile_envelope(
+        config, sh_x_2d, td_base, cc_t=1.055,
+    )
+    # Mathematically couple femur hip spacing `hip_x` directly to shoulder-matched pelvis width so
+    # legs always align realistically underneath the hips with a natural V-inseam (never splayed stovepipes!)
+    hw_hem_eff = hw_hem_e * hem_turn_e
+    hw_pelvis_ref = hw_hem_eff * 0.945
+    hip_x = hw_pelvis_ref * (0.502 if is_child else 0.495)
+    hip_y = -th * 0.44
 
     for is_l, t_k, s_k, f_k in (
         (True, "thigh_L", "shin_L", "foot_L"),
@@ -893,11 +914,6 @@ def build_connected_legs(
         rest.bone_dirs[BONE_INDEX[f_k]] = (0.0, 0.0, 1.0)
 
     builder = _QuadCageBuilder()
-    _, _, sh_x_2d, _, _, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
-    td_base = max(tw_2d * 0.34, th * 0.23)
-    _, _, _, hw_hem_e, hem_turn_e, _, _, _, _, tdf_hem_e, tdb_hem_e, _ = _compute_torso_profile_envelope(
-        config, sh_x_2d, td_base, cc_t=1.055,
-    )
     hem_raise = min(float(rest.lleg_len) * 0.15, float(rest.leg_r) * 0.38)
     ap_y_l = float(rest.bone_heads[BONE_INDEX["foot_L"]][1])
     hem_y_bot = ap_y_l + hem_raise

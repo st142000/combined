@@ -39,10 +39,10 @@ class _RigFKMixin:
 
     DEFAULT_JOINT_ANGLES: Dict[str, float] = {
         "head": 0.0,
-        "shoulder_L": 102.0,
-        "shoulder_R": 78.0,
-        "elbow_L": 94.0,
-        "elbow_R": 86.0,
+        "shoulder_L": 100.0,
+        "shoulder_R": 80.0,
+        "elbow_L": 93.0,
+        "elbow_R": 87.0,
         "hip_L": 90.0,
         "hip_R": 90.0,
         "knee_L": 90.0,
@@ -1137,10 +1137,15 @@ class _RigFKMixin:
         th = float(self._torso_h) * self.scale
         sh_x = self._get_shoulder_x(tw)
         sh_y = self._get_shoulder_y(th)
+        from ._manifold_3d import _compute_torso_profile_envelope
         t_specs = _get_shoulder_specs(tw, th, 0.0, self.config)
-        flank_x = float(t_specs[2]) * (0.55 * float(t_specs[3]) + 0.45 * float(t_specs[4]))
+        td_b = max(tw * 0.34, th * 0.23)
+        _, hw_w, hw_h, _, _, _, _, _, _, _, _, _ = _compute_torso_profile_envelope(
+            self.config, float(t_specs[2]), td_b, cc_t=1.0,
+        )
+        flank_x = 0.60 * hw_w + 0.40 * hw_h
         ua_t = float(self.body_parts["upper_arm_L"].thickness) * self.scale
-        hip_x = flank_x + ua_t * 0.16
+        hip_x = flank_x + ua_t * 0.14
         hip_y = 0.25 * th
         sh_l, el_l, _ = solve_two_bone_soft_ik((-sh_x, sh_y), (-hip_x, hip_y), l1_l, l2_l, bend_sign=1.0, soft_ratio=0.92)
         sh_r, el_r, _ = solve_two_bone_soft_ik((+sh_x, sh_y), (+hip_x, hip_y), l1_r, l2_r, bend_sign=-1.0, soft_ratio=0.92)

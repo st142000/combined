@@ -509,7 +509,10 @@ def _draw_suit_buttons_and_pockets(
         elif btn_r >= 2:
             surface.draw_rect((btn_x, by, 1, 1), btn_st_col)
 
-    pk_gap, pkw = (int(tw * 0.140), int(tw * 0.206)) if is_woman else ((int(tw * 0.140), int(tw * 0.218)) if is_gent else (int(tw * 0.128), int(tw * 0.226)))
+    if is_3d:
+        pk_gap, pkw = (int(tw * 0.122), int(tw * 0.192)) if is_woman else ((int(tw * 0.124), int(tw * 0.200)) if is_gent else (int(tw * 0.118), int(tw * 0.204)))
+    else:
+        pk_gap, pkw = (int(tw * 0.140), int(tw * 0.206)) if is_woman else ((int(tw * 0.140), int(tw * 0.218)) if is_gent else (int(tw * 0.128), int(tw * 0.226)))
     pkh, pky = max(4, int(th * 0.052)), btn2_y - int(max(4, int(th * 0.052)) * 0.20)
     pk_dy = max(0.5, float(th) * (0.0040 if is_3d else 0.0065))
     pk_sw = max(0.75, float(tw) * (0.0055 if is_3d else 0.0080))

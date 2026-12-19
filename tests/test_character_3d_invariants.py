@@ -1548,7 +1548,23 @@ def test_torso_silhouette_and_hem_clearance_all_garments() -> None:
                 assert tx - float(np.abs(lv[lsl, 0]).max()) >= 0.45, f"{nm} y={yf}: trouser clipped torso side"
                 assert tz - float(np.abs(lv[lsl, 2]).max()) >= 0.45, f"{nm} y={yf}: trouser clipped torso front/back"
 
-        # 4. Monotonic trouser taper from hips -> upper thigh -> mid thigh -> knee (zero under-hem pinch or balloon!)
+        # 4. Human anatomical canon: grounded torso vs bi-deltoid shoulders AND thighs substantially thicker than arms!
+        sh_band = (sv[:, 1] >= 0.20 * th) & (sv[:, 1] <= 0.48 * th)
+        bidelt_hx = float(np.abs(sv[sh_band, 0]).max())
+        waist_hx = _slice_max(tv, -0.16, 0)
+        assert 0.66 <= (chest_hx / bidelt_hx) <= 0.78, f"{nm}: unrealistic chest/shoulder ratio ({chest_hx/bidelt_hx:.2f})"
+        assert 0.58 <= (waist_hx / bidelt_hx) <= 0.76, f"{nm}: unrealistic waist/shoulder ratio ({waist_hx/bidelt_hx:.2f})"
+        assert (hem_hx / bidelt_hx) <= 0.76, f"{nm}: torso hem too wide vs shoulders ({hem_hx/bidelt_hx:.2f})"
+        arm_sl = sv[(b0 == BONE_INDEX["upper_arm_R"]) & (sv[:, 1] >= -0.05 * th) & (sv[:, 1] <= +0.15 * th) & (sv[:, 0] > 0.0)]
+        thi_sl = lv[(lv[:, 1] >= -0.72 * th) & (lv[:, 1] <= -0.66 * th) & (lv[:, 0] > 0.0)]
+        if len(arm_sl) > 0 and len(thi_sl) > 0:
+            arm_w_act = float(arm_sl[:, 0].max() - arm_sl[:, 0].min())
+            thi_w_act = float(thi_sl[:, 0].max() - thi_sl[:, 0].min())
+            assert (thi_w_act / max(1e-4, arm_w_act)) >= 1.20, (
+                f"{nm}: legs too skinny vs arms (thigh={thi_w_act:.1f}u, arm={arm_w_act:.1f}u, ratio={thi_w_act/arm_w_act:.2f})"
+            )
+
+        # 5. Monotonic trouser taper from hips -> upper thigh -> mid thigh -> knee (zero under-hem pinch or balloon!)
         hip_lx = _slice_max(lv, -0.50, 0)
         mid_lx = _slice_max(lv, -0.74, 0)
         knee_lx = _slice_max(lv, -0.96, 0)
@@ -1557,8 +1573,11 @@ def test_torso_silhouette_and_hem_clearance_all_garments() -> None:
         assert mid_lx <= hip_lx + 0.25, f"{nm}: mid-thigh bulged wider than hips ({mid_lx:.2f} > {hip_lx:.2f})"
         assert knee_lx < mid_lx, f"{nm}: knee wider than mid-thigh ({knee_lx:.2f} >= {mid_lx:.2f})"
         assert mid_lz <= hip_lz + 0.25, f"{nm}: mid-thigh bulged deeper than hips ({mid_lz:.2f} > {hip_lz:.2f})"
-        # 5. Thin realistic cloth overhang at hem (no floating 2.5u shelf gap!)
+        # 6. Thin realistic cloth overhang at hem + positive L<->R shoe clearance
         assert (hem_hx - hip_lx) <= 1.65, f"{nm}: excessive hem shelf overhang ({hem_hx - hip_lx:.2f}u)"
+        lb0_r = legs.mesh.bone_ids[legs.mesh.render_sim_idx, 0]
+        foot_r = lv[lb0_r == BONE_INDEX["foot_R"]]
+        assert len(foot_r) > 0 and float(foot_r[:, 0].min()) >= 1.5, f"{nm}: L/R shoes too close or colliding"
 
         rig_s = _make_mock_rig(cfg_c, yaw=0.0)
         rig_s.joint_angles["hip_L"] = 72.0
