@@ -89,10 +89,19 @@ def create_almond_eye_path(cx: float, cy: float, rx: float, ry: float, is_left: 
 
 def _draw_eye_iris_and_pupil(
     canvas: skia.Canvas, px: float, py: float, iris_r: float, pupil_r: float,
-    iris_color: Tuple[int, int, int], opacity: int, yaw_scale: float = 1.0,
+    iris_color: Tuple[int, int, int], opacity: int, yaw_scale: float = 1.0, head_yaw: float = 0.0,
 ) -> None:
-    """Draws the 3D-foreshortened radial-shaded iris, limbal ring, pupil, and circular corneal catchlights."""
-    iris_sx = max(0.60, min(1.04, 0.22 + 0.78 * float(yaw_scale)))
+    """Draws the 3D-foreshortened radial-shaded iris, limbal ring, pupil, and circular corneal catchlights.
+
+    Because both eyes share parallel visual axes along the head's forward vector, a circular iris
+    projected orthographically under head yaw foreshortens by ``cos(head_yaw * 0.48) <= 1.0``
+    and can never stretch horizontally wider than a circle.
+    """
+    hy_c = max(-1.0, min(1.0, float(head_yaw)))
+    if abs(hy_c) > 1e-4:
+        iris_sx = max(0.65, min(1.0, math.cos(hy_c * 0.48)))
+    else:
+        iris_sx = max(0.65, min(1.0, 0.22 + 0.78 * float(yaw_scale)))
     if abs(iris_sx - 1.0) > 1e-3:
         canvas.save()
         canvas.translate(float(px), float(py))
@@ -136,6 +145,7 @@ _EYE_CANVAS_DEFAULTS: Dict[str, Any] = {
     "opacity": 255,
     "blink": 0.0,
     "yaw_scale": 1.0,
+    "head_yaw": 0.0,
 }
 
 
@@ -169,7 +179,7 @@ def _draw_realistic_eye_canvas(canvas: skia.Canvas, cx: float, cy: float, rx: fl
         pr = ry * 0.32 if cfg["pupil_radius"] is None else cfg["pupil_radius"]
         iris_r = max(pr * 1.68, ry * 0.72)
         poff = cfg["pupil_offset"]
-        _draw_eye_iris_and_pupil(canvas, cx + poff[0], cy + poff[1], iris_r, min(pr, iris_r * 0.50), cfg["iris_color"], inner_alpha, yaw_scale=float(cfg.get("yaw_scale", 1.0)))
+        _draw_eye_iris_and_pupil(canvas, cx + poff[0], cy + poff[1], iris_r, min(pr, iris_r * 0.50), cfg["iris_color"], inner_alpha, yaw_scale=float(cfg.get("yaw_scale", 1.0)), head_yaw=float(cfg.get("head_yaw", 0.0)))
 
         h_lash = max(0.4, ry * 0.26 * (1.0 - b_raw * 0.75))
         lash = skia.Path()
@@ -211,6 +221,7 @@ class PuppetEye(Node):
         self.expr_mults: Optional[Tuple[float, float, float, float]] = None
         self.blink: float = 0.0
         self.yaw_scale: float = 1.0
+        self.head_yaw: float = 0.0
 
     @property
     def radius(self) -> float:
@@ -257,7 +268,7 @@ class PuppetEye(Node):
             canvas_eye.translate(float(cx), float(cy_draw))
             canvas_eye.rotate(eye_rot)
             canvas_eye.translate(float(-cx), float(-cy_draw))
-        _draw_realistic_eye_canvas(canvas_eye, cx, cy_draw, prx, pry, is_left=self.is_left, pupil_offset=local_poff, pupil_radius=pupil_r, iris_color=ic, expr=expr, expr_mults=emults, opacity=int(self.opacity), blink=blink, yaw_scale=yaw_sc)
+        _draw_realistic_eye_canvas(canvas_eye, cx, cy_draw, prx, pry, is_left=self.is_left, pupil_offset=local_poff, pupil_radius=pupil_r, iris_color=ic, expr=expr, expr_mults=emults, opacity=int(self.opacity), blink=blink, yaw_scale=yaw_sc, head_yaw=float(getattr(self, "head_yaw", 0.0)))
         if abs(eye_rot) > 0.01:
             canvas_eye.restore()
 

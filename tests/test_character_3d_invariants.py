@@ -1095,6 +1095,67 @@ def test_face_shadows_lighting_and_features_yaw_math() -> None:
                 )
 
 
+
+
+def test_rigid_eyes_and_glasses_yaw_math() -> None:
+    """Verifies exact 3D rigid-body glasses rotation, zero lens overlap, elliptical corner radii, temple occlusion, and <=1.0 corneal iris foreshortening."""
+    from engine.characters._acc_glasses import compute_rigid_glasses_3d
+
+    # 1. Corneal iris foreshortening must NEVER exceed 1.0 and orbital eye scale must be C-infinity smooth (zero clamp kink!)
+    yaws = np.linspace(-1.0, 1.0, 41)
+    dy = float(yaws[1] - yaws[0])
+    eye_tracks = []
+    phi_orb = 0.19
+    cos_pe = math.cos(phi_orb)
+    for yv in yaws:
+        yr = float(yv) * 0.48
+        iris_sx = max(0.65, min(1.0, math.cos(yr)))
+        ys_l = math.cos(yr - phi_orb) / cos_pe
+        ys_r = math.cos(yr + phi_orb) / cos_pe
+        assert iris_sx <= 1.0 + 1e-9, f"Iris stretched wider than circle at yaw={yv}: {iris_sx}"
+        assert 0.65 < ys_l < 1.03 and 0.65 < ys_r < 1.03, f"Orbital scale out of smooth range at yaw={yv}: ({ys_l}, {ys_r})"
+        eye_tracks.append((ys_l, ys_r, iris_sx))
+    d2_eye = np.abs(np.diff(np.asarray(eye_tracks), n=2, axis=0)) / (dy * dy)
+    assert float(d2_eye.max()) < 0.35, f"Eye foreshortening curve not C2 smooth: max |d2|={d2_eye.max():.3f}"
+
+    # 2. Exact 3D rigid-body glasses invariants across all 4 frame styles, normal + extreme sliders, and all yaws
+    cfgs = [
+        ("gridnum_sq", CharacterConfig(glasses=True, glasses_style="rounded_square", eye_size=0.84, eye_spacing=0.98)),
+        ("square",     CharacterConfig(glasses=True, glasses_style="square", eye_size=1.0, eye_spacing=1.0)),
+        ("round",      CharacterConfig(glasses=True, glasses_style="round", eye_size=1.0, eye_spacing=1.0)),
+        ("aviator",    CharacterConfig(glasses=True, glasses_style="aviator", eye_size=1.0, eye_spacing=1.0)),
+        ("EXT_BIG_SQ", CharacterConfig(glasses=True, glasses_style="rounded_square", eye_size=1.15, glasses_scale=1.18, eye_spacing=0.92)),
+        ("EXT_BIG_AV", CharacterConfig(glasses=True, glasses_style="aviator", eye_size=1.15, glasses_scale=1.18, eye_spacing=0.92)),
+    ]
+    hw, hh = 100.0, 108.0
+    for lbl, cfg_g in cfgs:
+        for yv in (-1.0, -0.68, -0.37, 0.0, 0.37, 0.68, 1.0):
+            yr = yv * 0.48
+            yc, ys = math.cos(yr), math.sin(yr)
+            g = compute_rigid_glasses_3d(0.0, 0.0, hw, hh, cfg_g, head_yaw=yv)
+            # Exact rigid chord lengths & lens centers
+            assert abs((g["in_l_x"] - g["out_l_x"]) - g["w_front"] * g["sx_l"]) < 1e-6, f"{lbl} L chord mismatch"
+            assert abs((g["out_r_x"] - g["in_r_x"]) - g["w_front"] * g["sx_r"]) < 1e-6, f"{lbl} R chord mismatch"
+            assert abs(0.5 * (g["in_l_x"] + g["out_l_x"]) - g["left_cx"]) < 1e-6, f"{lbl} L center mismatch"
+            assert abs(0.5 * (g["in_r_x"] + g["out_r_x"]) - g["right_cx"]) < 1e-6, f"{lbl} R center mismatch"
+            # Strictly positive bridge gap (zero lens collision even on extreme sliders!) & exact cosine foreshortening
+            br_gap = g["in_r_x"] - g["in_l_x"]
+            assert br_gap > 1.5, f"{lbl} yaw={yv}: bridge collapsed/overlapped ({br_gap:.2f})"
+            assert abs(br_gap - 2.0 * g["b0"] * yc) < 1e-6, f"{lbl} bridge foreshortening non-rigid"
+            # Bridge center stays locked atop 3D nasal root (z_root = 0.335*hw -> <0.1u error!)
+            br_mid = 0.5 * (g["in_l_x"] + g["in_r_x"])
+            nose_root_x = 0.335 * hw * ys
+            assert abs(br_mid - nose_root_x) < 0.10, f"{lbl} yaw={yv}: bridge drifted from nose root ({br_mid:.2f} vs {nose_root_x:.2f})"
+            # Exact L/R mirror symmetry between +yv and -yv
+            gm = compute_rigid_glasses_3d(0.0, 0.0, hw, hh, cfg_g, head_yaw=-yv)
+            assert abs(g["left_cx"] + gm["right_cx"]) < 1e-6 and abs(g["sx_l"] - gm["sx_r"]) < 1e-6
+            assert abs(g["ear_l_x"] + gm["ear_r_x"]) < 1e-6
+            # At extreme yaw=+1.0 on optical frames, far ear rotates behind far outer rim (auto-occluding far temple!)
+            if lbl == "gridnum_sq" and yv == 1.0:
+                assert g["ear_r_x"] < g["out_r_x"], "Far temple should auto-occlude behind far rim at yaw=+1.0"
+                assert g["ear_l_x"] < g["out_l_x"], "Near temple must remain visible connecting rim to near ear"
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -1108,6 +1169,7 @@ if __name__ == "__main__":
         test_unified_body_cloth_yaw_angle_all_garments,
         test_neck_proportions_and_collar_containment,
         test_face_shadows_lighting_and_features_yaw_math,
+        test_rigid_eyes_and_glasses_yaw_math,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")

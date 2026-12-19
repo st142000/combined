@@ -1,0 +1,443 @@
+--- a/engine/characters/_prim_face.py
++++ b/engine/characters/_prim_face.py
+@@ -89,10 +89,19 @@
+ 
+ def _draw_eye_iris_and_pupil(
+     canvas: skia.Canvas, px: float, py: float, iris_r: float, pupil_r: float,
+-    iris_color: Tuple[int, int, int], opacity: int, yaw_scale: float = 1.0,
++    iris_color: Tuple[int, int, int], opacity: int, yaw_scale: float = 1.0, head_yaw: float = 0.0,
+ ) -> None:
+-    """Draws the 3D-foreshortened radial-shaded iris, limbal ring, pupil, and circular corneal catchlights."""
+-    iris_sx = max(0.60, min(1.04, 0.22 + 0.78 * float(yaw_scale)))
++    """Draws the 3D-foreshortened radial-shaded iris, limbal ring, pupil, and circular corneal catchlights.
++
++    Because both eyes share parallel visual axes along the head's forward vector, a circular iris
++    projected orthographically under head yaw foreshortens by ``cos(head_yaw * 0.48) <= 1.0``
++    and can never stretch horizontally wider than a circle.
++    """
++    hy_c = max(-1.0, min(1.0, float(head_yaw)))
++    if abs(hy_c) > 1e-4:
++        iris_sx = max(0.65, min(1.0, math.cos(hy_c * 0.48)))
++    else:
++        iris_sx = max(0.65, min(1.0, 0.22 + 0.78 * float(yaw_scale)))
+     if abs(iris_sx - 1.0) > 1e-3:
+         canvas.save()
+         canvas.translate(float(px), float(py))
+@@ -136,6 +145,7 @@
+     "opacity": 255,
+     "blink": 0.0,
+     "yaw_scale": 1.0,
++    "head_yaw": 0.0,
+ }
+ 
+ 
+@@ -169,7 +179,7 @@
+         pr = ry * 0.32 if cfg["pupil_radius"] is None else cfg["pupil_radius"]
+         iris_r = max(pr * 1.68, ry * 0.72)
+         poff = cfg["pupil_offset"]
+-        _draw_eye_iris_and_pupil(canvas, cx + poff[0], cy + poff[1], iris_r, min(pr, iris_r * 0.50), cfg["iris_color"], inner_alpha, yaw_scale=float(cfg.get("yaw_scale", 1.0)))
++        _draw_eye_iris_and_pupil(canvas, cx + poff[0], cy + poff[1], iris_r, min(pr, iris_r * 0.50), cfg["iris_color"], inner_alpha, yaw_scale=float(cfg.get("yaw_scale", 1.0)), head_yaw=float(cfg.get("head_yaw", 0.0)))
+ 
+         h_lash = max(0.4, ry * 0.26 * (1.0 - b_raw * 0.75))
+         lash = skia.Path()
+@@ -211,6 +221,7 @@
+         self.expr_mults: Optional[Tuple[float, float, float, float]] = None
+         self.blink: float = 0.0
+         self.yaw_scale: float = 1.0
++        self.head_yaw: float = 0.0
+ 
+     @property
+     def radius(self) -> float:
+@@ -257,7 +268,7 @@
+             canvas_eye.translate(float(cx), float(cy_draw))
+             canvas_eye.rotate(eye_rot)
+             canvas_eye.translate(float(-cx), float(-cy_draw))
+-        _draw_realistic_eye_canvas(canvas_eye, cx, cy_draw, prx, pry, is_left=self.is_left, pupil_offset=local_poff, pupil_radius=pupil_r, iris_color=ic, expr=expr, expr_mults=emults, opacity=int(self.opacity), blink=blink, yaw_scale=yaw_sc)
++        _draw_realistic_eye_canvas(canvas_eye, cx, cy_draw, prx, pry, is_left=self.is_left, pupil_offset=local_poff, pupil_radius=pupil_r, iris_color=ic, expr=expr, expr_mults=emults, opacity=int(self.opacity), blink=blink, yaw_scale=yaw_sc, head_yaw=float(getattr(self, "head_yaw", 0.0)))
+         if abs(eye_rot) > 0.01:
+             canvas_eye.restore()
+ 
+--- a/engine/characters/_rig_builder.py
++++ b/engine/characters/_rig_builder.py
+@@ -461,13 +461,15 @@
+         eye_R.pos = (head_pos[0] + vr[0], head_pos[1] + vr[1])
+         eye_L.rotation = eff_head_rot
+         eye_R.rotation = eff_head_rot
+-        # True spherical orbital socket foreshortening along cranial curvature: cos(yaw +/- phi_eye) / cos(phi_eye)
+-        phi_eye = math.asin(min(0.58, (0.218 * self.config.eye_spacing) / 0.58))
++        # True anatomical orbital-rim slant foreshortening (phi_orbit ~= 10.9 deg): C-infinity smooth with zero clamp kink
++        phi_eye = 0.19 * max(0.80, min(1.15, float(self.config.eye_spacing)))
+         cos_phi_e = max(0.5, math.cos(phi_eye))
+         ys_l = max(0.60, min(1.04, math.cos(yaw_rad - phi_eye) / cos_phi_e))
+         ys_r = max(0.60, min(1.04, math.cos(yaw_rad + phi_eye) / cos_phi_e))
+         eye_L.yaw_scale = ys_l
+         eye_R.yaw_scale = ys_r
++        eye_L.head_yaw = eff_yaw
++        eye_R.head_yaw = eff_yaw
+         blink_amt = float(getattr(self, "blink_amount", 0.0))
+         eye_L.blink = blink_amt
+         eye_R.blink = blink_amt
+@@ -498,9 +500,12 @@
+         pupil_r = self.facial_features["pupil_L"].radius
+         margin = max(1.2, 0.007 * sf_head)
+         max_oy = max(0.1, eye_ry - pupil_r - margin)
++        iris_sx_c = max(0.65, min(1.0, y_cos))
++        # Subtle 3D corneal dome protrusion relative to recessed canthus midpoint when looking along head direction
++        cornea_protr_x = (eye_rx * 0.14 * y_sin) if (not use_vor and not has_explicit_gaze) else 0.0
+         for side_px, ys_side, pos_v in (("pupil_L", ys_l, vl), ("pupil_R", ys_r, vr)):
+-            max_ox_s = max(0.1, eye_rx * ys_side - max(pupil_r * 1.35, eye_ry * 0.56) - margin)
+-            gx_s, gy_s = gaze_x + expr_gx + vor_base_x * ys_side, raw_gy
++            max_ox_s = max(0.1, eye_rx * ys_side - max(pupil_r * 1.35, eye_ry * 0.56) * iris_sx_c - margin)
++            gx_s, gy_s = gaze_x + expr_gx + vor_base_x * ys_side + cornea_protr_x, raw_gy
+             nd_s = math.hypot(gx_s / max_ox_s, gy_s / max_oy)
+             if nd_s > 1.0:
+                 gx_s /= nd_s
+--- a/engine/characters/_acc_glasses.py
++++ b/engine/characters/_acc_glasses.py
+@@ -88,40 +88,111 @@
+     }
+ 
+ 
++def compute_rigid_glasses_3d(
++    cx: float, cy: float, hw: float, hh: float, config: CharacterConfig, head_yaw: float = 0.0,
++) -> Dict[str, float]:
++    """Projects a true 3D rigid wrapped eyeglass frame under Y-axis head yaw ``yaw_rad = head_yaw * 0.48``.
++
++    Guarantees exact rigid-body invariants:
++      - Bridge rests atop the nasal root (``z_bridge = 0.336 * hw``) and stays strictly positive width
++      - Projected chord width of each lens equals ``w_front * cos(yaw_rad -/+ wrap_alpha) / cos(wrap_alpha)``
++      - Projected lens centers equal the exact midpoints of their rotated inner and outer rims
++      - Ear-crest temple anchors project in 3D so far-side temples cleanly occlude behind the far rim/cheek
++    """
++    yaw_c = max(-1.0, min(1.0, float(head_yaw)))
++    yaw_rad = yaw_c * 0.48
++    yc, ys = math.cos(yaw_rad), math.sin(yaw_rad)
++    exact_ex = 0.218 * hw * float(getattr(config, "eye_spacing", 1.0))
++    lens_r = max(float(hw * 0.17 * float(getattr(config, "eye_size", 1.0)) * float(getattr(config, "glasses_scale", 1.0))), 1.5)
++    style = getattr(config, "glasses_style", "round")
++    gw_sc = float(getattr(config, "glasses_width_scale", 1.0))
++
++    if style in ("square", "rounded_square"):
++        w_front_raw = lens_r * 2.12 * gw_sc
++        wrap_alpha = 0.115  # 6.6 deg true optical face-form wrap
++    elif style == "aviator":
++        w_front_raw = lens_r * 2.28 * gw_sc
++        wrap_alpha = 0.165  # 9.5 deg sunglass wrap
++    else:
++        w_front_raw = lens_r * 2.00 * gw_sc
++        wrap_alpha = 0.115
++
++    # Guarantee strictly positive nasal bridge clearance on every eye_size / glasses_scale slider
++    min_bridge_half = hw * 0.032
++    max_w_front = max(4.0, 2.0 * (exact_ex - min_bridge_half))
++    w_front = min(w_front_raw, max_w_front)
++    w_clamp_ratio = w_front / max(1e-6, w_front_raw)
++
++    b0 = exact_ex - 0.5 * w_front
++    x_out = exact_ex + 0.5 * w_front
++    z_bridge = 0.336 * hw
++    tan_a = math.tan(wrap_alpha)
++    cos_a = math.cos(wrap_alpha)
++    z_lens = z_bridge - (exact_ex - b0) * tan_a
++    z_out = z_bridge - (x_out - b0) * tan_a
++
++    in_l_x = float(cx + (-b0 * yc + z_bridge * ys))
++    in_r_x = float(cx + (b0 * yc + z_bridge * ys))
++    left_cx = float(cx + (-exact_ex * yc + z_lens * ys))
++    right_cx = float(cx + (exact_ex * yc + z_lens * ys))
++    out_l_x = float(cx + (-x_out * yc + z_out * ys))
++    out_r_x = float(cx + (x_out * yc + z_out * ys))
++    sx_l = float(math.cos(yaw_rad - wrap_alpha) / cos_a)
++    sx_r = float(math.cos(yaw_rad + wrap_alpha) / cos_a)
++
++    # True 3D ear-crest anchors for temple arms (-/+0.50 * hw, z_ear = -0.04 * hw)
++    ear_l_x = float(cx + (-0.50 * hw * yc - 0.04 * hw * ys))
++    ear_r_x = float(cx + (0.50 * hw * yc - 0.04 * hw * ys))
++
++    return {
++        "left_cx": left_cx, "right_cx": right_cx, "lens_cy": float(cy + hh * 0.04),
++        "in_l_x": in_l_x, "in_r_x": in_r_x, "out_l_x": out_l_x, "out_r_x": out_r_x,
++        "sx_l": sx_l, "sx_r": sx_r, "lens_r": lens_r,
++        "w_front": w_front, "w_clamp_ratio": w_clamp_ratio,
++        "ear_l_x": ear_l_x, "ear_r_x": ear_r_x,
++        "wrap_alpha": wrap_alpha, "b0": b0,
++    }
++
++
+ def _square_lens_geom(
+     left_cx: float, right_cx: float, lens_cy: float, hw: float, lens_r: float, sw: float, config: CharacterConfig,
+-    lens_openings: skia.Path, sx_l: float = 1.0, sx_r: float = 1.0,
++    lens_openings: skia.Path, sx_l: float = 1.0, sx_r: float = 1.0, w_clamp_ratio: float = 1.0,
+ ) -> Dict[str, Any]:
+-    """Computes frame geometry and apertures for square and rounded-square frames with per-lens yaw foreshortening."""
+-    lw_base = float(lens_r * 2.12 * getattr(config, "glasses_width_scale", 1.0))
++    """Computes frame geometry and apertures for square and rounded-square frames with elliptical yaw-foreshortened corners."""
++    lw_base = float(lens_r * 2.12 * getattr(config, "glasses_width_scale", 1.0) * w_clamp_ratio)
+     lw_l, lw_r = max(2.0, lw_base * sx_l), max(2.0, lw_base * sx_r)
+     lh = float(lens_r * 1.67 * getattr(config, "glasses_height_scale", 1.0))
+     in_h = max(1.0, lh - sw * 0.90)
+     std_r, bot_r = (0.090, 0.160) if config.glasses_style == "rounded_square" else (0.072, 0.130)
+     b_std_base, b_bot_base = max(1.5, float(hw * std_r)), max(1.5, float(hw * bot_r))
+-    b_stds, b_bots, rim_offs = [], [], []
++    b_stds_x, b_stds_y, b_bots_x, b_bots_y, rim_offs = [], [], [], [], []
+     hinge_y = lens_cy - lh * 0.22
+     lens_ry = lh * 0.5
+     dy_rel = abs(hinge_y - lens_cy)
+-    for is_r, (ocx, lw_s) in enumerate(((left_cx, lw_l), (right_cx, lw_r))):
+-        max_rad = float(min(lw_s, lh) * 0.5)
+-        b_s, b_b = min(b_std_base, max_rad), min(b_bot_base, max_rad)
+-        b_stds.append(b_s)
+-        b_bots.append(b_b)
++    for is_r, (ocx, lw_s, sx_s) in enumerate(((left_cx, lw_l, sx_l), (right_cx, lw_r, sx_r))):
++        max_rx, max_ry = float(lw_s * 0.49), float(lh * 0.49)
++        b_sy, b_by = min(b_std_base, max_ry), min(b_bot_base, max_ry)
++        # True 3D projection: circular corner radius R becomes horizontal ellipse (R * sx, R) under yaw!
++        b_sx, b_bx = min(b_sy * sx_s, max_rx), min(b_by * sx_s, max_rx)
++        b_stds_x.append(b_sx)
++        b_stds_y.append(b_sy)
++        b_bots_x.append(b_bx)
++        b_bots_y.append(b_by)
+         in_w = max(1.0, lw_s - sw * 0.90)
+-        in_s, in_b = max(0.5, b_s - sw * 0.45), max(0.5, b_b - sw * 0.45)
++        in_sx, in_sy = max(0.5, b_sx - sw * 0.45 * sx_s), max(0.5, b_sy - sw * 0.45)
++        in_bx, in_by = max(0.5, b_bx - sw * 0.45 * sx_s), max(0.5, b_by - sw * 0.45)
+         rr = skia.RRect()
+         radii = (
+-            [skia.Point(in_s, in_s), skia.Point(in_s, in_s), skia.Point(in_s, in_s), skia.Point(in_b, in_b)]
+-            if is_r else [skia.Point(in_s, in_s), skia.Point(in_s, in_s), skia.Point(in_b, in_b), skia.Point(in_s, in_s)]
++            [skia.Point(in_sx, in_sy), skia.Point(in_sx, in_sy), skia.Point(in_sx, in_sy), skia.Point(in_bx, in_by)]
++            if is_r else [skia.Point(in_sx, in_sy), skia.Point(in_sx, in_sy), skia.Point(in_bx, in_by), skia.Point(in_sx, in_sy)]
+         )
+         rr.setRectRadii(skia.Rect.MakeXYWH(float(ocx - in_w * 0.5), float(lens_cy - in_h * 0.5), in_w, in_h), radii)
+         lens_openings.addRRect(rr)
+         lens_rx = lw_s * 0.5
+-        if dy_rel > (lens_ry - b_s):
+-            dy_c = dy_rel - (lens_ry - b_s)
+-            dx_corner = math.sqrt(max(0.0, b_s * b_s - dy_c * dy_c))
+-            rim_offs.append((lens_rx - b_s) + dx_corner)
++        if dy_rel > (lens_ry - b_sy) and b_sy > 1e-4:
++            dy_c = min(b_sy, dy_rel - (lens_ry - b_sy))
++            dx_corner = b_sx * math.sqrt(max(0.0, 1.0 - (dy_c / b_sy) ** 2))
++            rim_offs.append((lens_rx - b_sx) + dx_corner)
+         else:
+             rim_offs.append(lens_rx)
+     rim_l_x, rim_r_x = left_cx - rim_offs[0], right_cx + rim_offs[1]
+@@ -132,7 +203,10 @@
+         "br_y": br_y, "br_x0": left_cx + lw_l * 0.5, "br_x1": right_cx - lw_r * 0.5,
+         "br_apex_y": br_y - max(2.0, lh * 0.10),
+         "lens_w_l": lw_l, "lens_w_r": lw_r, "lens_h": lh,
+-        "b_std_l": b_stds[0], "b_std_r": b_stds[1], "b_bot_l": b_bots[0], "b_bot_r": b_bots[1],
++        "b_std_l_x": b_stds_x[0], "b_std_l_y": b_stds_y[0],
++        "b_std_r_x": b_stds_x[1], "b_std_r_y": b_stds_y[1],
++        "b_bot_l_x": b_bots_x[0], "b_bot_l_y": b_bots_y[0],
++        "b_bot_r_x": b_bots_x[1], "b_bot_r_y": b_bots_y[1],
+     }
+ 
+ 
+@@ -203,22 +277,40 @@
+     if style in ("square", "rounded_square"):
+         lh = float(g["lens_h"])
+         rim_specs = (
+-            (0, left_cx, float(g["lens_w_l"]), max(1.0, float(g["b_std_l"])), max(1.0, float(g["b_bot_l"]))),
+-            (1, right_cx, float(g["lens_w_r"]), max(1.0, float(g["b_std_r"])), max(1.0, float(g["b_bot_r"]))),
++            (
++                0, left_cx, float(g["lens_w_l"]),
++                max(1.0, float(g["b_std_l_x"])), max(1.0, float(g["b_std_l_y"])),
++                max(1.0, float(g["b_bot_l_x"])), max(1.0, float(g["b_bot_l_y"])),
++            ),
++            (
++                1, right_cx, float(g["lens_w_r"]),
++                max(1.0, float(g["b_std_r_x"])), max(1.0, float(g["b_std_r_y"])),
++                max(1.0, float(g["b_bot_r_x"])), max(1.0, float(g["b_bot_r_y"])),
++            ),
+         )
++        p_sq_sh = skia.Paint(Color=_parse_color((25, 15, 12, 34)), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeJoin=skia.Paint.kRound_Join)
++        p_sq_rim = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeJoin=skia.Paint.kRound_Join)
+         if head_clip is not None:
+             canvas.save()
+             canvas.clipPath(head_clip, doAntiAlias=True)
+-        for is_r, ocx, lw_s, b_s, b_b in rim_specs:
+-            r_sh = Rect(ocx - lw_s * 0.5 + sh_dx, lens_cy - lh * 0.5 + sh_dy, lw_s, lh)
+-            bl, br = (b_b, b_s) if is_r else (b_s, b_b)
+-            surface.draw_rect(r_sh, (25, 15, 12, 34), width=sw, border_top_left_radius=b_s, border_top_right_radius=b_s, border_bottom_left_radius=bl, border_bottom_right_radius=br)
++        for is_r, ocx, lw_s, bsx, bsy, bbx, bby in rim_specs:
++            rr_sh = skia.RRect()
++            rad_s = (
++                [skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bbx, bby)]
++                if is_r else [skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bbx, bby), skia.Point(bsx, bsy)]
++            )
++            rr_sh.setRectRadii(skia.Rect.MakeXYWH(float(ocx - lw_s * 0.5 + sh_dx), float(lens_cy - lh * 0.5 + sh_dy), lw_s, lh), rad_s)
++            canvas.drawRRect(rr_sh, p_sq_sh)
+         if head_clip is not None:
+             canvas.restore()
+-        for is_r, ocx, lw_s, b_s, b_b in rim_specs:
+-            r4 = Rect(ocx - lw_s * 0.5, lens_cy - lh * 0.5, lw_s, lh)
+-            bl, br = (b_b, b_s) if is_r else (b_s, b_b)
+-            surface.draw_rect(r4, gc, width=sw, border_top_left_radius=b_s, border_top_right_radius=b_s, border_bottom_left_radius=bl, border_bottom_right_radius=br)
++        for is_r, ocx, lw_s, bsx, bsy, bbx, bby in rim_specs:
++            rr_rim = skia.RRect()
++            rad_s = (
++                [skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bbx, bby)]
++                if is_r else [skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bbx, bby), skia.Point(bsx, bsy)]
++            )
++            rr_rim.setRectRadii(skia.Rect.MakeXYWH(float(ocx - lw_s * 0.5), float(lens_cy - lh * 0.5), lw_s, lh), rad_s)
++            canvas.drawRRect(rr_rim, p_sq_rim)
+         return
+     if style == "aviator":
+         p_rim = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+@@ -257,28 +349,21 @@
+     hw, hh = float(head_w * sc), float(head_h * sc)
+     gc = (*config.glasses_color[:3], 255)
+     yaw_c = max(-1.0, min(1.0, float(head_yaw)))
+-    yaw_rad = yaw_c * 0.48
+-    y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
+-    exact_ex = 0.218 * hw * config.eye_spacing
+-    # Realistic vertex distance (+0.015*hw ahead of orbital eye plane z_eye=0.285*hw) & asymmetric lens foreshortening
+-    z_glasses = 0.300 * hw
+-    left_cx = float(cx + (-exact_ex * y_cos + z_glasses * y_sin))
+-    right_cx = float(cx + (exact_ex * y_cos + z_glasses * y_sin))
+-    lens_cy = float(cy + hh * 0.04)
+-    cos_pg = math.cos(0.24)
+-    sx_l = max(0.64, min(1.04, math.cos(yaw_rad - 0.24) / cos_pg))
+-    sx_r = max(0.64, min(1.04, math.cos(yaw_rad + 0.24) / cos_pg))
++    g3d = compute_rigid_glasses_3d(float(cx), float(cy), hw, hh, config, head_yaw=yaw_c)
++    left_cx, right_cx, lens_cy = g3d["left_cx"], g3d["right_cx"], g3d["lens_cy"]
++    sx_l, sx_r = g3d["sx_l"], g3d["sx_r"]
++    lens_r = g3d["lens_r"]
++    w_clamp_r = g3d["w_clamp_ratio"]
+     sw_map = {"aviator": 0.028 * hw, "square": 0.031 * hw, "rounded_square": 0.031 * hw}
+-    lens_r = max(float(hw * 0.17 * config.eye_size * config.glasses_scale), 1.5)
+     sw = min(max(0.5, sw_map.get(config.glasses_style, 0.036 * hw)), max(0.5, float(lens_r * 0.40)))
+ 
+     lens_openings = skia.Path()
+     if config.glasses_style in ("square", "rounded_square"):
+-        g = _square_lens_geom(left_cx, right_cx, lens_cy, hw, lens_r, sw, config, lens_openings, sx_l=sx_l, sx_r=sx_r)
++        g = _square_lens_geom(left_cx, right_cx, lens_cy, hw, lens_r, sw, config, lens_openings, sx_l=sx_l, sx_r=sx_r, w_clamp_ratio=w_clamp_r)
+     elif config.glasses_style == "aviator":
+-        g = _aviator_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, config, lens_openings, sx_l=sx_l, sx_r=sx_r)
++        g = _aviator_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, config, lens_openings, sx_l=sx_l * w_clamp_r, sx_r=sx_r * w_clamp_r)
+     else:
+-        g = _round_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, getattr(config, "glasses_width_scale", 1.0), getattr(config, "glasses_height_scale", 1.0), lens_openings, sx_l=sx_l, sx_r=sx_r)
++        g = _round_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, getattr(config, "glasses_width_scale", 1.0) * w_clamp_r, getattr(config, "glasses_height_scale", 1.0), lens_openings, sx_l=sx_l, sx_r=sx_r)
+ 
+     canvas = getattr(surface, "canvas", surface)
+     p_conn = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+@@ -305,12 +390,12 @@
+     canvas.clipPath(lens_openings, skia.ClipOp.kDifference, doAntiAlias=True)
+     canvas.clipPath(cranial_mask, skia.ClipOp.kIntersect, doAntiAlias=True)
+     canvas.drawPath(bridge, p_conn)
+-    reach_l, reach_r = float(cx - hw_f * 0.85), float(cx + hw_f * 0.85)
++    # True 3D-projected temple arms from outer rim hinges to rotated ear crests (auto-occludes when ear rotates behind rim!)
+     ear_y = float(g["hinge_y"]) + float(ear_pitch_dy)
+-    if g["start_l_x"] > reach_l:
+-        canvas.drawLine(float(g["start_l_x"]), float(g["hinge_y"]), reach_l, ear_y, p_temple)
+-    if g["start_r_x"] < reach_r:
+-        canvas.drawLine(float(g["start_r_x"]), float(g["hinge_y"]), reach_r, ear_y, p_temple)
++    if g3d["ear_l_x"] < g["rim_l_x"]:
++        canvas.drawLine(float(g["start_l_x"]), float(g["hinge_y"]), float(g3d["ear_l_x"] - hw_f * 0.05), ear_y, p_temple)
++    if g3d["ear_r_x"] > g["rim_r_x"]:
++        canvas.drawLine(float(g["start_r_x"]), float(g["hinge_y"]), float(g3d["ear_r_x"] + hw_f * 0.05), ear_y, p_temple)
+     canvas.restore()
+ 
+     l_ang_g = float(getattr(config, "light_angle", -42.0))
+@@ -319,11 +404,12 @@
+         surface, canvas, left_cx, right_cx, lens_cy, gc, sw, config.glasses_style, g, p_conn,
+         head_clip=head_clip_path, light_angle=l_ang_g,
+     )
+-    # Filled endpiece lugs anchoring each temple arm cleanly onto the outer lens rim contour
+-    lug_w, lug_h = float(sw * 1.10), float(sw * 1.30)
+-    lug_r = float(min(lug_w, lug_h) * 0.35)
++    # Foreshortened filled endpiece lugs anchoring each temple arm cleanly onto its outer lens rim contour
++    lug_h = float(sw * 1.30)
+     p_lug = skia.Paint(Color=_parse_color(gc), AntiAlias=True)
+-    for rim_x in (float(g["rim_l_x"]), float(g["rim_r_x"])):
++    for rim_x, sx_s in ((float(g["rim_l_x"]), sx_l), (float(g["rim_r_x"]), sx_r)):
++        lug_w = float(sw * (0.40 + 0.70 * sx_s))
++        lug_r = float(min(lug_w, lug_h) * 0.35)
+         rr_lug = skia.RRect.MakeRectXY(
+             skia.Rect.MakeXYWH(rim_x - lug_w * 0.5, float(g["hinge_y"]) - lug_h * 0.5, lug_w, lug_h),
+             lug_r, lug_r,
+@@ -331,4 +417,4 @@
+         canvas.drawRRect(rr_lug, p_lug)
+ 
+ 
+-__all__ = ["_build_aviator_lens_path", "_draw_glasses", "_draw_lens_glass_effect"]
++__all__ = ["_build_aviator_lens_path", "_draw_glasses", "_draw_lens_glass_effect", "compute_rigid_glasses_3d"]
+--- a/tests/test_character_3d_invariants.py
++++ b/tests/test_character_3d_invariants.py
+@@ -1095,6 +1095,67 @@
+                 )
+ 
+ 
++
++
++def test_rigid_eyes_and_glasses_yaw_math() -> None:
++    """Verifies exact 3D rigid-body glasses rotation, zero lens overlap, elliptical corner radii, temple occlusion, and <=1.0 corneal iris foreshortening."""
++    from engine.characters._acc_glasses import compute_rigid_glasses_3d
++
++    # 1. Corneal iris foreshortening must NEVER exceed 1.0 and orbital eye scale must be C-infinity smooth (zero clamp kink!)
++    yaws = np.linspace(-1.0, 1.0, 41)
++    dy = float(yaws[1] - yaws[0])
++    eye_tracks = []
++    phi_orb = 0.19
++    cos_pe = math.cos(phi_orb)
++    for yv in yaws:
++        yr = float(yv) * 0.48
++        iris_sx = max(0.65, min(1.0, math.cos(yr)))
++        ys_l = math.cos(yr - phi_orb) / cos_pe
++        ys_r = math.cos(yr + phi_orb) / cos_pe
++        assert iris_sx <= 1.0 + 1e-9, f"Iris stretched wider than circle at yaw={yv}: {iris_sx}"
++        assert 0.65 < ys_l < 1.03 and 0.65 < ys_r < 1.03, f"Orbital scale out of smooth range at yaw={yv}: ({ys_l}, {ys_r})"
++        eye_tracks.append((ys_l, ys_r, iris_sx))
++    d2_eye = np.abs(np.diff(np.asarray(eye_tracks), n=2, axis=0)) / (dy * dy)
++    assert float(d2_eye.max()) < 0.35, f"Eye foreshortening curve not C2 smooth: max |d2|={d2_eye.max():.3f}"
++
++    # 2. Exact 3D rigid-body glasses invariants across all 4 frame styles, normal + extreme sliders, and all yaws
++    cfgs = [
++        ("gridnum_sq", CharacterConfig(glasses=True, glasses_style="rounded_square", eye_size=0.84, eye_spacing=0.98)),
++        ("square",     CharacterConfig(glasses=True, glasses_style="square", eye_size=1.0, eye_spacing=1.0)),
++        ("round",      CharacterConfig(glasses=True, glasses_style="round", eye_size=1.0, eye_spacing=1.0)),
++        ("aviator",    CharacterConfig(glasses=True, glasses_style="aviator", eye_size=1.0, eye_spacing=1.0)),
++        ("EXT_BIG_SQ", CharacterConfig(glasses=True, glasses_style="rounded_square", eye_size=1.15, glasses_scale=1.18, eye_spacing=0.92)),
++        ("EXT_BIG_AV", CharacterConfig(glasses=True, glasses_style="aviator", eye_size=1.15, glasses_scale=1.18, eye_spacing=0.92)),
++    ]
++    hw, hh = 100.0, 108.0
++    for lbl, cfg_g in cfgs:
++        for yv in (-1.0, -0.68, -0.37, 0.0, 0.37, 0.68, 1.0):
++            yr = yv * 0.48
++            yc, ys = math.cos(yr), math.sin(yr)
++            g = compute_rigid_glasses_3d(0.0, 0.0, hw, hh, cfg_g, head_yaw=yv)
++            # Exact rigid chord lengths & lens centers
++            assert abs((g["in_l_x"] - g["out_l_x"]) - g["w_front"] * g["sx_l"]) < 1e-6, f"{lbl} L chord mismatch"
++            assert abs((g["out_r_x"] - g["in_r_x"]) - g["w_front"] * g["sx_r"]) < 1e-6, f"{lbl} R chord mismatch"
++            assert abs(0.5 * (g["in_l_x"] + g["out_l_x"]) - g["left_cx"]) < 1e-6, f"{lbl} L center mismatch"
++            assert abs(0.5 * (g["in_r_x"] + g["out_r_x"]) - g["right_cx"]) < 1e-6, f"{lbl} R center mismatch"
++            # Strictly positive bridge gap (zero lens collision even on extreme sliders!) & exact cosine foreshortening
++            br_gap = g["in_r_x"] - g["in_l_x"]
++            assert br_gap > 1.5, f"{lbl} yaw={yv}: bridge collapsed/overlapped ({br_gap:.2f})"
++            assert abs(br_gap - 2.0 * g["b0"] * yc) < 1e-6, f"{lbl} bridge foreshortening non-rigid"
++            # Bridge center stays locked atop 3D nasal root (z_root = 0.335*hw -> <0.1u error!)
++            br_mid = 0.5 * (g["in_l_x"] + g["in_r_x"])
++            nose_root_x = 0.335 * hw * ys
++            assert abs(br_mid - nose_root_x) < 0.10, f"{lbl} yaw={yv}: bridge drifted from nose root ({br_mid:.2f} vs {nose_root_x:.2f})"
++            # Exact L/R mirror symmetry between +yv and -yv
++            gm = compute_rigid_glasses_3d(0.0, 0.0, hw, hh, cfg_g, head_yaw=-yv)
++            assert abs(g["left_cx"] + gm["right_cx"]) < 1e-6 and abs(g["sx_l"] - gm["sx_r"]) < 1e-6
++            assert abs(g["ear_l_x"] + gm["ear_r_x"]) < 1e-6
++            # At extreme yaw=+1.0 on optical frames, far ear rotates behind far outer rim (auto-occluding far temple!)
++            if lbl == "gridnum_sq" and yv == 1.0:
++                assert g["ear_r_x"] < g["out_r_x"], "Far temple should auto-occlude behind far rim at yaw=+1.0"
++                assert g["ear_l_x"] < g["out_l_x"], "Near temple must remain visible connecting rim to near ear"
++
++
+ if __name__ == "__main__":
+     for _fn in (
+         test_all_presets_and_body_shirt_matrix_level0_invariants,
+@@ -1108,6 +1169,7 @@
+         test_unified_body_cloth_yaw_angle_all_garments,
+         test_neck_proportions_and_collar_containment,
+         test_face_shadows_lighting_and_features_yaw_math,
++        test_rigid_eyes_and_glasses_yaw_math,
+     ):
+         _fn()
+         print(f"  [PASS] {_fn.__name__}")

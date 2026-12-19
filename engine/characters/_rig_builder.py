@@ -461,13 +461,15 @@ class _RigBuilderMixin:
         eye_R.pos = (head_pos[0] + vr[0], head_pos[1] + vr[1])
         eye_L.rotation = eff_head_rot
         eye_R.rotation = eff_head_rot
-        # True spherical orbital socket foreshortening along cranial curvature: cos(yaw +/- phi_eye) / cos(phi_eye)
-        phi_eye = math.asin(min(0.58, (0.218 * self.config.eye_spacing) / 0.58))
+        # True anatomical orbital-rim slant foreshortening (phi_orbit ~= 10.9 deg): C-infinity smooth with zero clamp kink
+        phi_eye = 0.19 * max(0.80, min(1.15, float(self.config.eye_spacing)))
         cos_phi_e = max(0.5, math.cos(phi_eye))
         ys_l = max(0.60, min(1.04, math.cos(yaw_rad - phi_eye) / cos_phi_e))
         ys_r = max(0.60, min(1.04, math.cos(yaw_rad + phi_eye) / cos_phi_e))
         eye_L.yaw_scale = ys_l
         eye_R.yaw_scale = ys_r
+        eye_L.head_yaw = eff_yaw
+        eye_R.head_yaw = eff_yaw
         blink_amt = float(getattr(self, "blink_amount", 0.0))
         eye_L.blink = blink_amt
         eye_R.blink = blink_amt
@@ -498,9 +500,12 @@ class _RigBuilderMixin:
         pupil_r = self.facial_features["pupil_L"].radius
         margin = max(1.2, 0.007 * sf_head)
         max_oy = max(0.1, eye_ry - pupil_r - margin)
+        iris_sx_c = max(0.65, min(1.0, y_cos))
+        # Subtle 3D corneal dome protrusion relative to recessed canthus midpoint when looking along head direction
+        cornea_protr_x = (eye_rx * 0.14 * y_sin) if (not use_vor and not has_explicit_gaze) else 0.0
         for side_px, ys_side, pos_v in (("pupil_L", ys_l, vl), ("pupil_R", ys_r, vr)):
-            max_ox_s = max(0.1, eye_rx * ys_side - max(pupil_r * 1.35, eye_ry * 0.56) - margin)
-            gx_s, gy_s = gaze_x + expr_gx + vor_base_x * ys_side, raw_gy
+            max_ox_s = max(0.1, eye_rx * ys_side - max(pupil_r * 1.35, eye_ry * 0.56) * iris_sx_c - margin)
+            gx_s, gy_s = gaze_x + expr_gx + vor_base_x * ys_side + cornea_protr_x, raw_gy
             nd_s = math.hypot(gx_s / max_ox_s, gy_s / max_oy)
             if nd_s > 1.0:
                 gx_s /= nd_s
