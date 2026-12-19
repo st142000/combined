@@ -276,6 +276,8 @@ def _draw_glasses_rims(
 
     if style in ("square", "rounded_square"):
         lh = float(g["lens_h"])
+        eff_sw = max(1.5, float(sw))
+        half_sw = eff_sw * 0.5
         rim_specs = (
             (
                 0, left_cx, float(g["lens_w_l"]),
@@ -288,29 +290,40 @@ def _draw_glasses_rims(
                 max(1.0, float(g["b_bot_r_x"])), max(1.0, float(g["b_bot_r_y"])),
             ),
         )
-        p_sq_sh = skia.Paint(Color=_parse_color((25, 15, 12, 34)), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeJoin=skia.Paint.kRound_Join)
-        p_sq_rim = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeJoin=skia.Paint.kRound_Join)
+        p_sq_sh = skia.Paint(Color=_parse_color((25, 15, 12, 34)), Style=skia.Paint.kStroke_Style, StrokeWidth=eff_sw, AntiAlias=True, StrokeJoin=skia.Paint.kRound_Join)
+        p_sq_rim = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=eff_sw, AntiAlias=True, StrokeJoin=skia.Paint.kRound_Join)
+
+        def _make_inset_rim_rrect(is_r: int, ocx: float, lw_s: float, bsx: float, bsy: float, bbx: float, bby: float, dx: float = 0.0, dy: float = 0.0) -> skia.RRect:
+            # Match Surface.draw_rect inset stroke semantics exactly so outer frame bounds stay strictly (lw_s, lh)
+            rr = skia.RRect()
+            if lw_s > eff_sw * 2.0 and lh > eff_sw * 2.0:
+                rx_o = float(ocx - lw_s * 0.5 + half_sw + dx)
+                ry_o = float(lens_cy - lh * 0.5 + half_sw + dy)
+                rw_o = float(lw_s - eff_sw)
+                rh_o = float(lh - eff_sw)
+                isx, isy = max(0.0, bsx - half_sw), max(0.0, bsy - half_sw)
+                ibx, iby = max(0.0, bbx - half_sw), max(0.0, bby - half_sw)
+            else:
+                rx_o = float(ocx - lw_s * 0.5 + dx)
+                ry_o = float(lens_cy - lh * 0.5 + dy)
+                rw_o, rh_o = float(lw_s), float(lh)
+                isx, isy, ibx, iby = bsx, bsy, bbx, bby
+            rad_s = (
+                [skia.Point(isx, isy), skia.Point(isx, isy), skia.Point(isx, isy), skia.Point(ibx, iby)]
+                if is_r else [skia.Point(isx, isy), skia.Point(isx, isy), skia.Point(ibx, iby), skia.Point(isx, isy)]
+            )
+            rr.setRectRadii(skia.Rect.MakeXYWH(rx_o, ry_o, rw_o, rh_o), rad_s)
+            return rr
+
         if head_clip is not None:
             canvas.save()
             canvas.clipPath(head_clip, doAntiAlias=True)
         for is_r, ocx, lw_s, bsx, bsy, bbx, bby in rim_specs:
-            rr_sh = skia.RRect()
-            rad_s = (
-                [skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bbx, bby)]
-                if is_r else [skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bbx, bby), skia.Point(bsx, bsy)]
-            )
-            rr_sh.setRectRadii(skia.Rect.MakeXYWH(float(ocx - lw_s * 0.5 + sh_dx), float(lens_cy - lh * 0.5 + sh_dy), lw_s, lh), rad_s)
-            canvas.drawRRect(rr_sh, p_sq_sh)
+            canvas.drawRRect(_make_inset_rim_rrect(is_r, ocx, lw_s, bsx, bsy, bbx, bby, sh_dx, sh_dy), p_sq_sh)
         if head_clip is not None:
             canvas.restore()
         for is_r, ocx, lw_s, bsx, bsy, bbx, bby in rim_specs:
-            rr_rim = skia.RRect()
-            rad_s = (
-                [skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bbx, bby)]
-                if is_r else [skia.Point(bsx, bsy), skia.Point(bsx, bsy), skia.Point(bbx, bby), skia.Point(bsx, bsy)]
-            )
-            rr_rim.setRectRadii(skia.Rect.MakeXYWH(float(ocx - lw_s * 0.5), float(lens_cy - lh * 0.5), lw_s, lh), rad_s)
-            canvas.drawRRect(rr_rim, p_sq_rim)
+            canvas.drawRRect(_make_inset_rim_rrect(is_r, ocx, lw_s, bsx, bsy, bbx, bby), p_sq_rim)
         return
     if style == "aviator":
         p_rim = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)

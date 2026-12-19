@@ -1155,6 +1155,58 @@ def test_rigid_eyes_and_glasses_yaw_math() -> None:
                 assert g["ear_r_x"] < g["out_r_x"], "Far temple should auto-occlude behind far rim at yaw=+1.0"
                 assert g["ear_l_x"] < g["out_l_x"], "Near temple must remain visible connecting rim to near ear"
 
+    # 3. Verify square/rounded_square RRect stroke stays inset strictly inside (lw_s, lh) (matching Surface.draw_rect!)
+    from engine.characters._acc_glasses import _draw_glasses_rims, _square_lens_geom
+    import skia as _sk_mod
+
+    recorded_rrects = []
+    class _RecCanvas:
+        def save(self): pass
+        def restore(self): pass
+        def clipPath(self, *a, **kw): pass
+        def drawRRect(self, rr, paint):
+            recorded_rrects.append((rr, paint))
+    class _RecRRect:
+        def __init__(self): self.rect = None; self.radii = None
+        def setRectRadii(self, rect, radii): self.rect = rect; self.radii = radii
+
+    orig_rrect_cls = getattr(_sk_mod, "RRect", None)
+    orig_rect_cls = getattr(_sk_mod, "Rect", None)
+    orig_paint_cls = getattr(_sk_mod, "Paint", None)
+    orig_point_fn = getattr(_sk_mod, "Point", None)
+    try:
+        class _RecRect:
+            @staticmethod
+            def MakeXYWH(x, y, rw, rh): return (x, y, rw, rh)
+        class _RecPaint:
+            kStroke_Style = 1; kRound_Join = 1; kRound_Cap = 1
+            def __init__(self, **kw): self.kw = kw
+        _sk_mod.RRect = _RecRRect
+        _sk_mod.Rect = _RecRect
+        _sk_mod.Paint = _RecPaint
+        _sk_mod.Point = lambda x, y: (x, y)
+
+        cfg_rs = CharacterConfig(glasses=True, glasses_style="rounded_square", eye_size=0.84, eye_spacing=0.98)
+        g3_0 = compute_rigid_glasses_3d(0.0, 0.0, hw, hh, cfg_rs, head_yaw=0.0)
+        sw_rs = min(max(0.5, 0.031 * hw), max(0.5, g3_0["lens_r"] * 0.40))
+        eff_sw_rs = max(1.5, sw_rs)
+        p_open = type("_P", (), {"addRRect": lambda self, r: None})()
+        g_sq = _square_lens_geom(g3_0["left_cx"], g3_0["right_cx"], g3_0["lens_cy"], hw, g3_0["lens_r"], sw_rs, cfg_rs, p_open, sx_l=1.0, sx_r=1.0, w_clamp_ratio=g3_0["w_clamp_ratio"])
+        _draw_glasses_rims(None, _RecCanvas(), g3_0["left_cx"], g3_0["right_cx"], g3_0["lens_cy"], (120, 130, 140, 255), sw_rs, "rounded_square", g_sq, None)
+        assert len(recorded_rrects) == 4  # 2 shadow + 2 rim
+        for rr_rim, p_rim in recorded_rrects[2:]:
+            rx, ry, rw, rh = rr_rim.rect
+            stroke_w = float(p_rim.kw["StrokeWidth"])
+            # Outer bounds of stroked RRect = (rw + stroke_w, rh + stroke_w) MUST equal exact (lw_s, lh)!
+            assert abs((rw + stroke_w) - g_sq["lens_w_l"]) < 1e-6, f"Frame outer width bloated: {rw + stroke_w:.3f} != {g_sq['lens_w_l']:.3f}"
+            assert abs((rh + stroke_w) - g_sq["lens_h"]) < 1e-6, f"Frame outer height bloated: {rh + stroke_w:.3f} != {g_sq['lens_h']:.3f}"
+            assert abs(stroke_w - eff_sw_rs) < 1e-6
+    finally:
+        if orig_rrect_cls is not None: _sk_mod.RRect = orig_rrect_cls
+        if orig_rect_cls is not None: _sk_mod.Rect = orig_rect_cls
+        if orig_paint_cls is not None: _sk_mod.Paint = orig_paint_cls
+        if orig_point_fn is not None: _sk_mod.Point = orig_point_fn
+
 
 if __name__ == "__main__":
     for _fn in (
