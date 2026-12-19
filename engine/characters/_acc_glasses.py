@@ -56,91 +56,98 @@ def _build_aviator_lens_path(cx: float, cy: float, rx: float, ry: float, is_righ
 def _round_lens_geom(
     left_cx: float, right_cx: float, lens_cy: float, lens_r: float, sw: float,
     gw_scale: float, gh_scale: float, lens_openings: skia.Path,
+    sx_l: float = 1.0, sx_r: float = 1.0,
 ) -> Dict[str, Any]:
-    """Computes bridge/temple anchors and clear apertures for round/oval glasses."""
-    rx_lens = max(float(lens_r * gw_scale), 2.0)
+    """Computes bridge/temple anchors and clear apertures for round/oval glasses with per-lens yaw foreshortening."""
+    rx_l = max(float(lens_r * gw_scale * sx_l), 2.0)
+    rx_r = max(float(lens_r * gw_scale * sx_r), 2.0)
     ry_lens = max(float(lens_r * gh_scale), 2.0)
     hinge_y = lens_cy - ry_lens * 0.22
-    dx_h = rx_lens * math.sqrt(max(0.0, 1.0 - min(1.0, abs(hinge_y - lens_cy) / max(1.0, ry_lens)) ** 2))
-    rim_l_x, rim_r_x = left_cx - dx_h, right_cx + dx_h
+    h_fac = math.sqrt(max(0.0, 1.0 - min(1.0, abs(hinge_y - lens_cy) / max(1.0, ry_lens)) ** 2))
+    rim_l_x, rim_r_x = left_cx - rx_l * h_fac, right_cx + rx_r * h_fac
     br_y = lens_cy - ry_lens * 0.10
-    dx_br = rx_lens * math.sqrt(max(0.0, 1.0 - min(1.0, abs(br_y - lens_cy) / max(1.0, ry_lens)) ** 2))
-    if gw_scale == 1.0 and gh_scale == 1.0:
-        r_clear = max(1.0, float(lens_r) - float(sw) * 0.45)
-        lens_openings.addCircle(float(left_cx), float(lens_cy), r_clear)
-        lens_openings.addCircle(float(right_cx), float(lens_cy), r_clear)
-    else:
-        rx_clear, ry_clear = max(1.0, rx_lens - float(sw) * 0.45), max(1.0, ry_lens - float(sw) * 0.45)
-        lens_openings.addOval(skia.Rect.MakeXYWH(float(left_cx - rx_clear), float(lens_cy - ry_clear), float(rx_clear * 2.0), float(ry_clear * 2.0)))
-        lens_openings.addOval(skia.Rect.MakeXYWH(float(right_cx - rx_clear), float(lens_cy - ry_clear), float(rx_clear * 2.0), float(ry_clear * 2.0)))
+    b_fac = math.sqrt(max(0.0, 1.0 - min(1.0, abs(br_y - lens_cy) / max(1.0, ry_lens)) ** 2))
+    ry_clear = max(1.0, ry_lens - float(sw) * 0.45)
+    for ocx, rx_s in ((left_cx, rx_l), (right_cx, rx_r)):
+        rx_c = max(1.0, rx_s - float(sw) * 0.45)
+        lens_openings.addOval(skia.Rect.MakeXYWH(float(ocx - rx_c), float(lens_cy - ry_clear), float(rx_c * 2.0), float(ry_clear * 2.0)))
     return {
         "hinge_y": hinge_y, "rim_l_x": rim_l_x, "rim_r_x": rim_r_x,
         "start_l_x": rim_l_x + sw * 0.5, "start_r_x": rim_r_x - sw * 0.5,
-        "br_y": br_y, "br_x0": left_cx + dx_br, "br_x1": right_cx - dx_br,
+        "br_y": br_y, "br_x0": left_cx + rx_l * b_fac, "br_x1": right_cx - rx_r * b_fac,
         "br_apex_y": br_y - max(2.0, ry_lens * 0.32),
-        "rx_lens": rx_lens, "ry_lens": ry_lens, "gw_scale": gw_scale, "gh_scale": gh_scale,
+        "rx_l": rx_l, "rx_r": rx_r, "ry_lens": ry_lens, "gw_scale": gw_scale, "gh_scale": gh_scale,
     }
 
 
 def _square_lens_geom(
     left_cx: float, right_cx: float, lens_cy: float, hw: float, lens_r: float, sw: float, config: CharacterConfig,
-    lens_openings: skia.Path,
+    lens_openings: skia.Path, sx_l: float = 1.0, sx_r: float = 1.0,
 ) -> Dict[str, Any]:
-    """Computes frame geometry and apertures for square and rounded-square frames."""
-    lw = float(lens_r * 2.12 * getattr(config, "glasses_width_scale", 1.0))
+    """Computes frame geometry and apertures for square and rounded-square frames with per-lens yaw foreshortening."""
+    lw_base = float(lens_r * 2.12 * getattr(config, "glasses_width_scale", 1.0))
+    lw_l, lw_r = max(2.0, lw_base * sx_l), max(2.0, lw_base * sx_r)
     lh = float(lens_r * 1.67 * getattr(config, "glasses_height_scale", 1.0))
-    in_w, in_h = max(1.0, lw - sw * 0.90), max(1.0, lh - sw * 0.90)
-    max_rad = float(min(lw, lh) * 0.5)
+    in_h = max(1.0, lh - sw * 0.90)
     std_r, bot_r = (0.090, 0.160) if config.glasses_style == "rounded_square" else (0.072, 0.130)
-    b_std, b_bot = min(max(1.5, float(hw * std_r)), max_rad), min(max(1.5, float(hw * bot_r)), max_rad)
-    in_std, in_bot = max(0.5, b_std - sw * 0.45), max(0.5, b_bot - sw * 0.45)
-    for is_r, ocx in enumerate((left_cx, right_cx)):
+    b_std_base, b_bot_base = max(1.5, float(hw * std_r)), max(1.5, float(hw * bot_r))
+    b_stds, b_bots, rim_offs = [], [], []
+    hinge_y = lens_cy - lh * 0.22
+    lens_ry = lh * 0.5
+    dy_rel = abs(hinge_y - lens_cy)
+    for is_r, (ocx, lw_s) in enumerate(((left_cx, lw_l), (right_cx, lw_r))):
+        max_rad = float(min(lw_s, lh) * 0.5)
+        b_s, b_b = min(b_std_base, max_rad), min(b_bot_base, max_rad)
+        b_stds.append(b_s)
+        b_bots.append(b_b)
+        in_w = max(1.0, lw_s - sw * 0.90)
+        in_s, in_b = max(0.5, b_s - sw * 0.45), max(0.5, b_b - sw * 0.45)
         rr = skia.RRect()
         radii = (
-            [skia.Point(in_std, in_std), skia.Point(in_std, in_std), skia.Point(in_std, in_std), skia.Point(in_bot, in_bot)]
-            if is_r else [skia.Point(in_std, in_std), skia.Point(in_std, in_std), skia.Point(in_bot, in_bot), skia.Point(in_std, in_std)]
+            [skia.Point(in_s, in_s), skia.Point(in_s, in_s), skia.Point(in_s, in_s), skia.Point(in_b, in_b)]
+            if is_r else [skia.Point(in_s, in_s), skia.Point(in_s, in_s), skia.Point(in_b, in_b), skia.Point(in_s, in_s)]
         )
         rr.setRectRadii(skia.Rect.MakeXYWH(float(ocx - in_w * 0.5), float(lens_cy - in_h * 0.5), in_w, in_h), radii)
         lens_openings.addRRect(rr)
-    hinge_y = lens_cy - lh * 0.22
-    lens_rx, lens_ry = lw * 0.5, lh * 0.5
-    dy_rel = abs(hinge_y - lens_cy)
-    if dy_rel > (lens_ry - b_std):
-        dy_c = dy_rel - (lens_ry - b_std)
-        dx_corner = math.sqrt(max(0.0, b_std * b_std - dy_c * dy_c))
-        rim_off_x = (lens_rx - b_std) + dx_corner
-    else:
-        rim_off_x = lens_rx
-    rim_l_x, rim_r_x = left_cx - rim_off_x, right_cx + rim_off_x
+        lens_rx = lw_s * 0.5
+        if dy_rel > (lens_ry - b_s):
+            dy_c = dy_rel - (lens_ry - b_s)
+            dx_corner = math.sqrt(max(0.0, b_s * b_s - dy_c * dy_c))
+            rim_offs.append((lens_rx - b_s) + dx_corner)
+        else:
+            rim_offs.append(lens_rx)
+    rim_l_x, rim_r_x = left_cx - rim_offs[0], right_cx + rim_offs[1]
     br_y = lens_cy - lh * 0.14
     return {
         "hinge_y": hinge_y, "rim_l_x": rim_l_x, "rim_r_x": rim_r_x,
         "start_l_x": rim_l_x + sw * 0.5, "start_r_x": rim_r_x - sw * 0.5,
-        "br_y": br_y, "br_x0": left_cx + lw * 0.5, "br_x1": right_cx - lw * 0.5,
+        "br_y": br_y, "br_x0": left_cx + lw_l * 0.5, "br_x1": right_cx - lw_r * 0.5,
         "br_apex_y": br_y - max(2.0, lh * 0.10),
-        "lens_w": lw, "lens_h": lh, "b_std": b_std, "b_bot": b_bot,
+        "lens_w_l": lw_l, "lens_w_r": lw_r, "lens_h": lh,
+        "b_std_l": b_stds[0], "b_std_r": b_stds[1], "b_bot_l": b_bots[0], "b_bot_r": b_bots[1],
     }
 
 
 def _aviator_lens_geom(
     left_cx: float, right_cx: float, lens_cy: float, lens_r: float, sw: float, config: CharacterConfig,
-    lens_openings: skia.Path,
+    lens_openings: skia.Path, sx_l: float = 1.0, sx_r: float = 1.0,
 ) -> Dict[str, Any]:
-    """Computes teardrop paths and bridge anchors for aviator sunglasses."""
-    rx4 = float(lens_r * 1.14 * getattr(config, "glasses_width_scale", 1.0))
+    """Computes teardrop paths and bridge anchors for aviator sunglasses with per-lens yaw foreshortening."""
+    rx_base = float(lens_r * 1.14 * getattr(config, "glasses_width_scale", 1.0))
+    rx_l, rx_r = max(2.0, rx_base * sx_l), max(2.0, rx_base * sx_r)
     ry4 = float(lens_r * 1.16 * getattr(config, "glasses_height_scale", 1.0))
-    path_l = _build_aviator_lens_path(left_cx, lens_cy, rx4, ry4, is_right=False)
-    path_r = _build_aviator_lens_path(right_cx, lens_cy, rx4, ry4, is_right=True)
+    path_l = _build_aviator_lens_path(left_cx, lens_cy, rx_l, ry4, is_right=False)
+    path_r = _build_aviator_lens_path(right_cx, lens_cy, rx_r, ry4, is_right=True)
     lens_openings.addPath(path_l)
     lens_openings.addPath(path_r)
     br_y = lens_cy - ry4 * 0.28
-    rim_l_x, rim_r_x = left_cx - rx4 * 0.94, right_cx + rx4 * 0.94
+    rim_l_x, rim_r_x = left_cx - rx_l * 0.94, right_cx + rx_r * 0.94
     return {
         "hinge_y": lens_cy - ry4 * 0.18, "rim_l_x": rim_l_x, "rim_r_x": rim_r_x,
         "start_l_x": rim_l_x + sw * 0.5, "start_r_x": rim_r_x - sw * 0.5,
-        "br_y": br_y, "br_x0": left_cx + rx4 * 0.86, "br_x1": right_cx - rx4 * 0.86,
+        "br_y": br_y, "br_x0": left_cx + rx_l * 0.86, "br_x1": right_cx - rx_r * 0.86,
         "br_apex_y": br_y - max(2.0, ry4 * 0.12),
-        "path_l": path_l, "path_r": path_r, "rx4": rx4, "top_y4": lens_cy - ry4 * 0.88,
+        "path_l": path_l, "path_r": path_r, "rx_l": rx_l, "rx_r": rx_r, "top_y4": lens_cy - ry4 * 0.88,
     }
 
 
@@ -156,7 +163,10 @@ def _build_cranial_mask(cx: float, cy: float, hw: float, hh: float, config: Char
     mask.addPath(head_path)
     if not getattr(config, "suppress_base_hair", False) and getattr(config, "hair_style", None) not in (HairStyle.BALD, HairStyle.MOHAWK):
         # Single source of truth: reuse yaw-deformed hair silhouette directly at unshifted `(cx, hw)`
-        hair_path = _get_hair_front_path(float(cx), float(hw), hh, float(cy) - hh * 0.5, config.hair_style, head_yaw=head_yaw)
+        hair_path = _get_hair_front_path(
+            float(cx), float(hw), hh, float(cy) - hh * 0.5, config.hair_style, head_yaw=head_yaw,
+            face_shape=config.face_shape, config=config,
+        )
         if hair_path:
             mask.addPath(hair_path)
     return mask
@@ -169,14 +179,16 @@ def _draw_glasses_rims(
     """Draws the frame rims and brow bar on top of the optical lens fill."""
     sh_dy = max(0.8, sw * 0.35)
     if style in ("square", "rounded_square"):
-        b_std_f, b_bot_f = max(1.0, float(g["b_std"])), max(1.0, float(g["b_bot"]))
-        lw, lh = float(g["lens_w"]), float(g["lens_h"])
-        for is_r, ocx in enumerate((left_cx, right_cx)):
-            r4 = Rect(ocx - lw * 0.5, lens_cy - lh * 0.5, lw, lh)
+        lh = float(g["lens_h"])
+        for is_r, ocx, lw_s, b_s, b_b in (
+            (0, left_cx, float(g["lens_w_l"]), max(1.0, float(g["b_std_l"])), max(1.0, float(g["b_bot_l"]))),
+            (1, right_cx, float(g["lens_w_r"]), max(1.0, float(g["b_std_r"])), max(1.0, float(g["b_bot_r"]))),
+        ):
+            r4 = Rect(ocx - lw_s * 0.5, lens_cy - lh * 0.5, lw_s, lh)
             r_sh = Rect(r4.x, r4.y + sh_dy, r4.width, r4.height)
-            bl, br = (b_bot_f, b_std_f) if is_r else (b_std_f, b_bot_f)
-            surface.draw_rect(r_sh, (25, 15, 12, 34), width=sw, border_top_left_radius=b_std_f, border_top_right_radius=b_std_f, border_bottom_left_radius=bl, border_bottom_right_radius=br)
-            surface.draw_rect(r4, gc, width=sw, border_top_left_radius=b_std_f, border_top_right_radius=b_std_f, border_bottom_left_radius=bl, border_bottom_right_radius=br)
+            bl, br = (b_b, b_s) if is_r else (b_s, b_b)
+            surface.draw_rect(r_sh, (25, 15, 12, 34), width=sw, border_top_left_radius=b_s, border_top_right_radius=b_s, border_bottom_left_radius=bl, border_bottom_right_radius=br)
+            surface.draw_rect(r4, gc, width=sw, border_top_left_radius=b_s, border_top_right_radius=b_s, border_bottom_left_radius=bl, border_bottom_right_radius=br)
         return
     if style == "aviator":
         p_rim = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
@@ -188,22 +200,15 @@ def _draw_glasses_rims(
         canvas.restore()
         canvas.drawPath(g["path_l"], p_rim)
         canvas.drawPath(g["path_r"], p_rim)
-        canvas.drawLine(float(left_cx + g["rx4"] * 0.84), float(g["top_y4"]), float(right_cx - g["rx4"] * 0.84), float(g["top_y4"]), p_conn)
+        canvas.drawLine(float(left_cx + g["rx_l"] * 0.84), float(g["top_y4"]), float(right_cx - g["rx_r"] * 0.84), float(g["top_y4"]), p_conn)
         return
     sh_col = (20, 22, 28, 30)
-    if g["gw_scale"] == 1.0 and g["gh_scale"] == 1.0:
-        lens_r = max(float(g["rx_lens"]), 1.0)
-        surface.draw_circle((left_cx, lens_cy + sh_dy), lens_r, sh_col, width=sw)
-        surface.draw_circle((right_cx, lens_cy + sh_dy), lens_r, sh_col, width=sw)
-        surface.draw_circle((left_cx, lens_cy), lens_r, gc, width=sw)
-        surface.draw_circle((right_cx, lens_cy), lens_r, gc, width=sw)
-    else:
-        r_l = Rect(left_cx - g["rx_lens"], lens_cy - g["ry_lens"], g["rx_lens"] * 2.0, g["ry_lens"] * 2.0)
-        r_r = Rect(right_cx - g["rx_lens"], lens_cy - g["ry_lens"], g["rx_lens"] * 2.0, g["ry_lens"] * 2.0)
-        surface.draw_ellipse(Rect(r_l.x, r_l.y + sh_dy, r_l.width, r_l.height), sh_col, width=sw)
-        surface.draw_ellipse(Rect(r_r.x, r_r.y + sh_dy, r_r.width, r_r.height), sh_col, width=sw)
-        surface.draw_ellipse(r_l, gc, width=sw)
-        surface.draw_ellipse(r_r, gc, width=sw)
+    r_l = Rect(left_cx - g["rx_l"], lens_cy - g["ry_lens"], g["rx_l"] * 2.0, g["ry_lens"] * 2.0)
+    r_r = Rect(right_cx - g["rx_r"], lens_cy - g["ry_lens"], g["rx_r"] * 2.0, g["ry_lens"] * 2.0)
+    surface.draw_ellipse(Rect(r_l.x, r_l.y + sh_dy, r_l.width, r_l.height), sh_col, width=sw)
+    surface.draw_ellipse(Rect(r_r.x, r_r.y + sh_dy, r_r.width, r_r.height), sh_col, width=sw)
+    surface.draw_ellipse(r_l, gc, width=sw)
+    surface.draw_ellipse(r_r, gc, width=sw)
 
 
 def _draw_glasses(
@@ -214,19 +219,29 @@ def _draw_glasses(
     """Renders 2.5D yaw-aware eyeglasses (bridge, temples, optical glass tint, and rims)."""
     hw, hh = float(head_w * sc), float(head_h * sc)
     gc = (*config.glasses_color[:3], 255)
+    yaw_c = max(-1.0, min(1.0, float(head_yaw)))
+    yaw_rad = yaw_c * 0.48
+    y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
     exact_ex = 0.218 * hw * config.eye_spacing
-    left_cx, right_cx, lens_cy = float(cx - exact_ex), float(cx + exact_ex), float(cy + hh * 0.04)
+    # Realistic vertex distance (+0.015*hw ahead of orbital eye plane z_eye=0.285*hw) & asymmetric lens foreshortening
+    z_glasses = 0.300 * hw
+    left_cx = float(cx + (-exact_ex * y_cos + z_glasses * y_sin))
+    right_cx = float(cx + (exact_ex * y_cos + z_glasses * y_sin))
+    lens_cy = float(cy + hh * 0.04)
+    cos_pg = math.cos(0.24)
+    sx_l = max(0.64, min(1.04, math.cos(yaw_rad - 0.24) / cos_pg))
+    sx_r = max(0.64, min(1.04, math.cos(yaw_rad + 0.24) / cos_pg))
     sw_map = {"aviator": 0.028 * hw, "square": 0.031 * hw, "rounded_square": 0.031 * hw}
     lens_r = max(float(hw * 0.17 * config.eye_size * config.glasses_scale), 1.5)
     sw = min(max(0.5, sw_map.get(config.glasses_style, 0.036 * hw)), max(0.5, float(lens_r * 0.40)))
 
     lens_openings = skia.Path()
     if config.glasses_style in ("square", "rounded_square"):
-        g = _square_lens_geom(left_cx, right_cx, lens_cy, hw, lens_r, sw, config, lens_openings)
+        g = _square_lens_geom(left_cx, right_cx, lens_cy, hw, lens_r, sw, config, lens_openings, sx_l=sx_l, sx_r=sx_r)
     elif config.glasses_style == "aviator":
-        g = _aviator_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, config, lens_openings)
+        g = _aviator_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, config, lens_openings, sx_l=sx_l, sx_r=sx_r)
     else:
-        g = _round_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, getattr(config, "glasses_width_scale", 1.0), getattr(config, "glasses_height_scale", 1.0), lens_openings)
+        g = _round_lens_geom(left_cx, right_cx, lens_cy, lens_r, sw, getattr(config, "glasses_width_scale", 1.0), getattr(config, "glasses_height_scale", 1.0), lens_openings, sx_l=sx_l, sx_r=sx_r)
 
     canvas = getattr(surface, "canvas", surface)
     p_conn = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)

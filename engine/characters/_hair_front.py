@@ -7,11 +7,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import skia
 
 from engine.core.surface import Surface
-from ._geom_math import _bezier_pts, get_cap_crown_width
+from ._geom_math import _bezier_pts, get_cap_crown_width, get_face_points
 from ._hair_spikes import _draw_mohawk_spikes
 from ._opts import shade_rgb
 from .config import CharacterConfig
-from .types import HairStyle
+from .types import FaceShape, HairStyle
 
 
 def _get_hair_shades(hair_rgb: Tuple[int, int, int], opacity: int = 255) -> Tuple[int, int, int]:
@@ -161,19 +161,80 @@ def _front_poly_spiky_bun_long(style: HairStyle, b: Dict[str, Any]) -> Tuple[Lis
     return left_outer + tip_l_rnd[1:] + inner[1:] + tip_r_rnd[1:] + right_outer[::-1], 0, in_start, in_end
 
 
+def _build_head_x_bounds_lookup(
+    face_shape: FaceShape, cx: float, cy: float, hw: float, hh: float, yaw: float,
+    config: Optional[CharacterConfig] = None,
+) -> Any:
+    """Builds an O(1) scanline lookup `(hmin, hmax)` of the exact rotated head contour from `get_face_points`."""
+    h_pts = get_face_points(face_shape, cx, cy, hw, hh, yaw=yaw, config=config)
+    n_p = len(h_pts)
+    if n_p < 3:
+        return lambda _y: (None, None)
+    y_lo = min(p[1] for p in h_pts)
+    y_hi = max(p[1] for p in h_pts)
+    y_span = max(1e-4, y_hi - y_lo)
+    n_bins = 128
+    hmins: List[Optional[float]] = [None] * (n_bins + 1)
+    hmaxs: List[Optional[float]] = [None] * (n_bins + 1)
+    inv_span = n_bins / y_span
+
+    # Single O(N) sweep over contour edges recording exact min/max X at every scanline bin
+    for idx_e in range(n_p):
+        x1, y1 = h_pts[idx_e]
+        x2, y2 = h_pts[(idx_e + 1) % n_p]
+        if y1 == y2:
+            continue
+        if y1 > y2:
+            x1, y1, x2, y2 = x2, y2, x1, y1
+        b0 = max(0, int(math.ceil((y1 - y_lo) * inv_span)))
+        b1 = min(n_bins, int(math.floor((y2 - y_lo) * inv_span)))
+        dy = y2 - y1
+        for bi in range(b0, b1 + 1):
+            yb = y_lo + (bi / float(n_bins)) * y_span
+            t_e = (yb - y1) / dy
+            xb = x1 + t_e * (x2 - x1)
+            cur_min = hmins[bi]
+            cur_max = hmaxs[bi]
+            if cur_min is None or xb < cur_min:
+                hmins[bi] = xb
+            if cur_max is None or xb > cur_max:
+                hmaxs[bi] = xb
+
+    def _bounds_at_y(y_val: float) -> Tuple[Optional[float], Optional[float]]:
+        if y_val < y_lo or y_val > y_hi:
+            return None, None
+        f_b = (y_val - y_lo) * inv_span
+        i0 = max(0, min(n_bins - 1, int(math.floor(f_b))))
+        i1 = i0 + 1
+        frac = f_b - i0
+        mn0, mx0 = hmins[i0], hmaxs[i0]
+        mn1, mx1 = hmins[i1], hmaxs[i1]
+        if mn0 is not None and mn1 is not None and mx0 is not None and mx1 is not None:
+            return mn0 + (mn1 - mn0) * frac, mx0 + (mx1 - mx0) * frac
+        if mn0 is not None and mx0 is not None:
+            return mn0, mx0
+        if mn1 is not None and mx1 is not None:
+            return mn1, mx1
+        return None, None
+
+    return _bounds_at_y
+
+
 def _yaw_deform_hair_poly(
     pts: List[Tuple[float, float]], cx: float, hw: float, head_yaw: float, outer_count: int = 0,
     inner_start: int = -1, inner_end: int = -1, z_depth_scale: float = 1.0,
     head_top: Optional[float] = None, hh: Optional[float] = None,
     crown_z_scale: Optional[float] = None, is_long: bool = False,
+    face_shape: Optional[FaceShape] = None, config: Optional[CharacterConfig] = None,
 ) -> List[Tuple[float, float]]:
-    """Deforms a front-hair polygon mathematically under 3D cranial yaw matching the skull, temple, forehead, and jaw envelope."""
+    """Deforms a front-hair polygon on a true 3D cranial ellipsoid locked to the exact rotated head contour."""
     yaw = max(-1.0, min(1.0, float(head_yaw)))
-    if abs(yaw) <= 1e-4 or hw <= 1e-4 or not pts:
+    if hw <= 1e-4 or not pts:
         return pts
     yaw_rad = yaw * 0.48
     y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
     yaw2 = yaw ** 2
+    ayaw = abs(yaw)
 
     if head_top is not None and hh is not None and hh > 1e-4:
         cy_head = float(head_top) + float(hh) * 0.5
@@ -185,22 +246,47 @@ def _yaw_deform_hair_poly(
         cy_head = min_y + span_y * 0.65
         half_hh = max(1e-4, span_y * 0.65)
 
-    rx_ell = max(1e-4, hw * 0.525)
+    eff_face_shape = face_shape if face_shape is not None else (
+        getattr(config, "face_shape", FaceShape.OVAL) if config is not None else FaceShape.OVAL
+    )
+    bounds_at_y = _build_head_x_bounds_lookup(
+        eff_face_shape, cx, cy_head, hw, half_hh * 2.0, yaw, config=config,
+    )
+
+    rx_ell = max(1e-4, hw * 0.505)
     rz_base = hw * 0.335
     has_separate_crown = (outer_count > 0 and inner_start >= 0 and inner_end > inner_start and inner_end <= outer_count)
+
+    def _outer_rim_x(lx_val: float, v_val: float) -> float:
+        if ayaw <= 1e-4:
+            return cx + lx_val
+        s_cheek = 0.5 * (1.0 + math.tanh((v_val + 0.22) * 3.6))
+        s_neck_ease = 1.0 - 0.38 * (0.5 * (1.0 + math.tanh((v_val - 0.45) * 2.4))) if is_long else 1.0
+        eff_cheek = s_cheek * s_neck_ease
+        cx_skull = cx + yaw * hw * (0.018 + 0.022 * eff_cheek)
+        w_skull = 1.0 - (0.056 - 0.036 * eff_cheek) * yaw2
+        # Asymmetric 3D cranial envelope: far brow/forehead hair compresses along the curve while near occiput stays full
+        far_w = 0.5 + 0.5 * math.tanh(3.2 * (lx_val / max(1e-4, hw * 0.5)) * yaw)
+        upper_w = 0.5 * (1.0 - math.tanh((v_val + 0.26) * 4.0))
+        far_compress = 1.0 - (0.072 * upper_w + 0.004 * (1.0 - upper_w)) * ayaw * far_w
+        near_occiput = 1.0 + (0.040 * upper_w + 0.018 * (1.0 - upper_w)) * ayaw * (1.0 - far_w)
+        occ_shift = -y_sin * hw * 0.026 * (0.5 * (1.0 - math.tanh((v_val + 0.35) * 3.0)))
+        return cx_skull + occ_shift + lx_val * w_skull * far_compress * near_occiput
+
+    n_pts = len(pts)
+    # Short/sideburn styles: outer_count+0 and n_pts-1 are outer ear-root anchors; +1 and -2 are sideburn bottom midpoints
+    has_sideburn_tips = (outer_count > 0 and not is_long and (n_pts - outer_count) >= 6)
+    inner_skin_lo = (outer_count + 2) if has_sideburn_tips else inner_start
+    inner_skin_hi = (n_pts - 2) if has_sideburn_tips else inner_end
+    skin_inset = hw * 0.008
+    outer_pad = hw * 0.006
 
     out: List[Tuple[float, float]] = []
     for i, (px, py) in enumerate(pts):
         lx = px - cx
         # Normalized vertical coordinate along head (-1=crown apex, 0=mid-ear/cy, +1=chin)
         v = (py - cy_head) / half_hh
-        # Smooth lateral skull-rim center & width matching get_face_points from crown down to ear root / cheek
-        s_cheek = 0.5 * (1.0 + math.tanh((v + 0.22) * 3.6))
-        s_neck_ease = 1.0 - 0.38 * (0.5 * (1.0 + math.tanh((v - 0.45) * 2.4))) if is_long else 1.0
-        eff_cheek = s_cheek * s_neck_ease
-        cx_out = cx + yaw * hw * (0.021 + 0.017 * eff_cheek)
-        w_scale_out = 1.0 - (0.055 - 0.035 * eff_cheek) * yaw2
-        x_outer_rim = cx_out + lx * w_scale_out
+        x_outer_rim = _outer_rim_x(lx, v)
 
         is_crown_zone = has_separate_crown and (inner_start <= i < inner_end)
         is_forehead_inner = (
@@ -208,17 +294,22 @@ def _yaw_deform_hair_poly(
             or (not has_separate_crown and inner_start >= 0 and inner_start <= i < inner_end)
         )
         if is_crown_zone:
+            if ayaw <= 1e-4:
+                out.append((float(px), float(py)))
+                continue
             z_sc = float(crown_z_scale if crown_z_scale is not None else z_depth_scale)
             u_c = min(1.0, abs(lx) / max(1e-4, hw * 0.505))
             # Tether coronal spike roots smoothly at lateral temples while rotating crown peaks gently
             t_c = max(0.0, (u_c - 0.72) / 0.28)
             t_c = t_c * t_c * (3.0 - 2.0 * t_c)
             z_pt = rz_base * z_sc * math.sqrt(max(0.0, 1.0 - min(1.0, (abs(lx) / rx_ell) ** 2)))
-            nx_crown = cx_out + lx * y_cos + z_pt * y_sin
+            nx_crown = cx + lx * y_cos + z_pt * y_sin
             nx = nx_crown * (1.0 - t_c) + x_outer_rim * t_c
             out.append((float(nx), float(py)))
         elif is_forehead_inner:
-            u_lat = min(1.0, abs(lx) / max(1e-4, hw * 0.505))
+            # True 3D cranial ellipsoid depth shrinking smoothly toward crown (eliminates cylindrical forehead overshoot!)
+            v_dome = max(-0.96, min(0.0, v))
+            dome_rem = max(0.0, 1.0 - (v_dome * v_dome) * 0.72)
             if is_long:
                 # Forehead center part sits at anterior brow plane (~0.94); temple/cheek curtain stays at z_depth_scale (~0.35)
                 u_fore = min(1.0, abs(lx) / max(1e-4, hw * 0.24))
@@ -228,7 +319,8 @@ def _yaw_deform_hair_poly(
             else:
                 z_sc = z_depth_scale
 
-            z_pt = rz_base * z_sc * math.sqrt(max(0.0, 1.0 - min(1.0, (abs(lx) / rx_ell) ** 2)))
+            z_rad2 = max(0.0, dome_rem - (lx / rx_ell) ** 2)
+            z_pt = rz_base * z_sc * math.sqrt(z_rad2)
             jaw_follow = 0.0
             if is_long:
                 # Follow rotated lower jaw/cheek cleanly so long face-framing inner edges never slice across the far jaw
@@ -236,25 +328,52 @@ def _yaw_deform_hair_poly(
                 jaw_follow = jaw_w * hw * 0.155 * y_sin
 
             nx_ell = cx + lx * y_cos + z_pt * y_sin + jaw_follow
-            max_lim = hw * 0.502 * w_scale_out
-            nx_ell = max(cx_out - max_lim, min(cx_out + max_lim, nx_ell))
-
-            # C1 smooth tether into lateral ear-root/sideburn outer rim (eliminates sharp cutoff shelf at 0.498*hw)
-            if not is_long:
-                r_t = max(0.0, (u_lat - 0.84) / 0.16)
-                t_rim = r_t * r_t * (3.0 - 2.0 * r_t)
+            hmin, hmax = bounds_at_y(py)
+            if has_sideburn_tips:
+                if inner_skin_lo <= i < inner_skin_hi:
+                    # Hard mathematical invariant: skin-facing inner hairline stays inside rotated head silhouette (0 gap!)
+                    nx = max(hmin + skin_inset, min(hmax - skin_inset, nx_ell)) if (hmin is not None and hmax is not None) else nx_ell
+                else:
+                    nx = x_outer_rim
+                    if hmin is not None and hmax is not None and v < 0.15:
+                        if lx > 0.0:
+                            nx = max(nx, hmax + outer_pad)
+                        elif lx < 0.0:
+                            nx = min(nx, hmin - outer_pad)
             else:
+                # Long-hair inner face-framing edge: guarantee zero gap on upper forehead/temple scalp (v <= 0.08)
+                lim_l = _outer_rim_x(-hw * 0.502, v)
+                lim_r = _outer_rim_x(+hw * 0.502, v)
+                u_lat = min(1.0, abs(lx) / max(1e-4, hw * 0.505))
                 r_t = max(0.0, (u_lat - 0.90) / 0.10)
                 t_rim = r_t * r_t * (3.0 - 2.0 * r_t)
-            nx = nx_ell * (1.0 - t_rim) + x_outer_rim * t_rim
+                nx = nx_ell * (1.0 - t_rim) + x_outer_rim * t_rim
+                if v <= 0.08 and hmin is not None and hmax is not None:
+                    nx = max(hmin + skin_inset, min(hmax - skin_inset, nx))
+                nx = max(lim_l, min(lim_r, nx))
             out.append((float(nx), float(py)))
         else:
-            out.append((float(x_outer_rim), float(py)))
+            nx = x_outer_rim
+            # Guarantee outer hair cap never drops inside rotated head contour on upper skull/sideburns
+            if v < 0.15:
+                hmin, hmax = bounds_at_y(py)
+                if hmin is not None and hmax is not None:
+                    if lx > 0.0:
+                        nx = max(nx, hmax + outer_pad)
+                    elif lx < 0.0:
+                        nx = min(nx, hmin - outer_pad)
+            out.append((float(nx), float(py)))
+
+    # Keep rounded sideburn bottom tip midpoints centered cleanly between outer & inner sideburn anchors
+    if has_sideburn_tips:
+        out[outer_count + 1] = (0.5 * (out[outer_count][0] + out[outer_count + 2][0]), out[outer_count + 1][1])
+        out[n_pts - 2] = (0.5 * (out[n_pts - 3][0] + out[n_pts - 1][0]), out[n_pts - 2][1])
     return out
 
 
 def _get_hair_front_path(
     cx4: float, hw4: float, hh4: float, head_top4: float, style: HairStyle, head_yaw: float = 0.0,
+    face_shape: Optional[FaceShape] = None, config: Optional[CharacterConfig] = None,
 ) -> Optional[skia.Path]:
     """Returns the vector `skia.Path` for the front hair silhouette with 3D cranial yaw deformation, or `None` for bald/mohawk."""
     if style in (HairStyle.BALD, HairStyle.MOHAWK, None):
@@ -273,20 +392,27 @@ def _get_hair_front_path(
     }
     if style in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
         full_poly, n_outer = _front_poly_short_side_medium(style, b)
-        full_poly = _yaw_deform_hair_poly(full_poly, cx, hw, head_yaw, outer_count=n_outer, head_top=ht, hh=hh)
+        full_poly = _yaw_deform_hair_poly(
+            full_poly, cx, hw, head_yaw, outer_count=n_outer, head_top=ht, hh=hh,
+            face_shape=face_shape, config=config,
+        )
     elif style in (HairStyle.SPIKY, HairStyle.BUN, HairStyle.LONG):
         full_poly, n_outer, in_s, in_e = _front_poly_spiky_bun_long(style, b)
         if style == HairStyle.BUN:
-            full_poly = _yaw_deform_hair_poly(full_poly, cx, hw, head_yaw, outer_count=n_outer, head_top=ht, hh=hh)
+            full_poly = _yaw_deform_hair_poly(
+                full_poly, cx, hw, head_yaw, outer_count=n_outer, head_top=ht, hh=hh,
+                face_shape=face_shape, config=config,
+            )
         elif style == HairStyle.SPIKY:
             full_poly = _yaw_deform_hair_poly(
                 full_poly, cx, hw, head_yaw, outer_count=n_outer, inner_start=in_s, inner_end=in_e,
                 z_depth_scale=1.0, crown_z_scale=0.45, head_top=ht, hh=hh,
+                face_shape=face_shape, config=config,
             )
         else:
             full_poly = _yaw_deform_hair_poly(
                 full_poly, cx, hw, head_yaw, inner_start=in_s, inner_end=in_e, z_depth_scale=0.36,
-                head_top=ht, hh=hh, is_long=True,
+                head_top=ht, hh=hh, is_long=True, face_shape=face_shape, config=config,
             )
     else:
         return None
@@ -354,7 +480,11 @@ def _draw_hair_front_view(
         return
     c_main, c_shadow, _ = _get_hair_shades(hair_rgb, 255)
     canvas = getattr(surface, "canvas", surface)
-    path = _get_hair_front_path(cx4, hw4, hh4, head_top4, style, head_yaw=head_yaw)
+    path = _get_hair_front_path(
+        cx4, hw4, hh4, head_top4, style, head_yaw=head_yaw,
+        face_shape=getattr(config, "face_shape", FaceShape.OVAL) if config is not None else FaceShape.OVAL,
+        config=config,
+    )
     if path:
         if getattr(config, "enable_25d", True) and style not in (HairStyle.BALD, HairStyle.MOHAWK, None):
             # Subtle hairline contact shadow onto forehead only (clipped inside rotated cranial forehead bounds)

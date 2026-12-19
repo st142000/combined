@@ -2229,23 +2229,34 @@ def build_connected_torso_arms(
         elif r_i == 6:
             z_mid = float(rest.arm_r) * (p_z0 if long_sleeve else 0.86)
             tank_x6 = sh_x_2d * (0.66 if is_slim_tank else 0.64) * cc_t
+            is_dress_col6 = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+            # Mild convex sternum curvature below collar so collar tips & tie knot foreshorten cleanly in 3D yaw
+            z_st_c6 = td_base * 0.53
+            z_st_s6 = td_base * 0.45
             coords = [
                 (
                     math.copysign(tank_x6, px) if (is_tank and ci in (4, 6, 10, 0)) else px,
                     py,
-                    (z_mid if pz >= 0.0 else -z_mid) if ci in (4, 6, 10, 0) and abs(pz) < z_mid else pz,
+                    (z_st_c6 if ci == 2 else (z_st_s6 if ci in (1, 3) else pz))
+                    if (is_dress_col6 and ci in (1, 2, 3))
+                    else ((z_mid if pz >= 0.0 else -z_mid) if ci in (4, 6, 10, 0) and abs(pz) < z_mid else pz),
                 )
                 for ci, (px, py, pz) in enumerate(coords)
             ]
         elif r_i == 7:
             # Smooth continuous collarbone contour matching neck base & trapezius arch without rest-pose valley
             flat_collar = shirt_style in (ShirtStyle.HOODIE, ShirtStyle.SUIT)
+            is_dress_col7 = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
             top_c_y = th * 0.494 if flat_collar else th * 0.502
             sh_cap_y = min(top_c_y - th * 0.015, sh_y_hyb + float(rest.arm_r) * p_top0)
             sh_fb_y = min(sh_cap_y - th * 0.004, sh_y_hyb + float(rest.arm_r) * (p_top0 * 0.80 if long_sleeve else 0.72))
             z_top_diag = float(rest.arm_r) * (p_z0 * 0.742 if long_sleeve else 0.64)
             tank_x7 = sh_x_2d * (0.64 if is_slim_tank else 0.62) * cc_t
             tank_x7_side = tank_x7
+            # True convex cylindrical collar curvature on SUIT & DRESS_SHIRT: front center (ci==2) projects ahead of
+            # lateral collarbones (ci in 1,3) so near wing stays full and far wing foreshortens naturally under yaw!
+            z_col_front_c = td_base * 0.54
+            z_col_front_s = td_base * 0.40
             coords = [
                 (
                     (math.copysign(tank_x7_side, px) if ci in (5, 11) else math.copysign(tank_x7, px))
@@ -2256,7 +2267,9 @@ def build_connected_torso_arms(
                           else ((th * 0.480 if ci in (5, 11) else th * 0.478) if (is_tank and ci in (4, 5, 6, 10, 11, 0))
                                 else (max(py, sh_cap_y) if ci in (5, 11)
                                       else (max(py, sh_fb_y) if ci in (4, 6, 10, 0) else py)))),
-                    (z_top_diag if pz >= 0.0 else -z_top_diag) if ci in (4, 6, 10, 0) and abs(pz) < z_top_diag else pz,
+                    (z_col_front_c if ci == 2 else (z_col_front_s if ci in (1, 3) else pz))
+                    if (is_dress_col7 and ci in (1, 2, 3))
+                    else ((z_top_diag if pz >= 0.0 else -z_top_diag) if ci in (4, 6, 10, 0) and abs(pz) < z_top_diag else pz),
                 )
                 for ci, (px, py, pz) in enumerate(coords)
             ]
@@ -2359,9 +2372,11 @@ def build_connected_torso_arms(
     col_cap_z = (td_base * 0.10) if is_collared_shirt else (-tw_2d * 0.02)
     col_bdg = 0.0 if long_sleeve else 0.45
     col_teth = 0.98 if long_sleeve else 0.84
-    n7_in = builder.add_vert((-nx_inner, sh_y_top, col_cap_z), w_sh_l if is_collared_shirt else {**w_sh_l, **sc_w}, tether=col_teth, bulge=(col_bdg, 0.0, 0.0, 0.0))
-    nc_in = builder.add_vert((0.0, sh_y_top, col_cap_z), sc_w, tether=col_teth, bulge=(0.0, 0.0, 0.0, 0.0))
-    n3_in = builder.add_vert((nx_inner, sh_y_top, col_cap_z), w_sh_r if is_collared_shirt else {**w_sh_r, **sc_w}, tether=col_teth, bulge=(0.0, col_bdg, 0.0, 0.0))
+    col_cap_z_c = (td_base * 0.18) if is_collared_shirt else col_cap_z
+    col_cap_z_s = (td_base * 0.04) if is_collared_shirt else col_cap_z
+    n7_in = builder.add_vert((-nx_inner, sh_y_top, col_cap_z_s), w_sh_l if is_collared_shirt else {**w_sh_l, **sc_w}, tether=col_teth, bulge=(col_bdg, 0.0, 0.0, 0.0))
+    nc_in = builder.add_vert((0.0, sh_y_top, col_cap_z_c), sc_w, tether=col_teth, bulge=(0.0, 0.0, 0.0, 0.0))
+    n3_in = builder.add_vert((nx_inner, sh_y_top, col_cap_z_s), w_sh_r if is_collared_shirt else {**w_sh_r, **sc_w}, tether=col_teth, bulge=(0.0, col_bdg, 0.0, 0.0))
     for qa in (
         (r_top[11], r_top[0], r_top[1], n7_in),
         (n7_in, r_top[1], r_top[2], nc_in),

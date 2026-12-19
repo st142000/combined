@@ -37,16 +37,8 @@ def _draw_accessories(
         canvas.saveLayerAlpha(skia.Rect(cx_f - hw * 2.2, cy_f - hh * 2.2, cx_f + hw * 2.2, cy_f + hh * 1.8), eff_op)
 
     if has_glasses:
-        # Match cranial brow/eye plane (`z_glasses = 0.325 * hw`) and foreshortening (`cos(yaw * 0.48)`)
-        yaw_rad = yaw * 0.48
-        gx_shift = (0.325 * hw) * math.sin(yaw_rad)
-        g_scale_x = max(0.76, math.cos(yaw_rad))
-        canvas.save()
-        canvas.translate(cx_f + gx_shift, cy_f)
-        canvas.scale(float(g_scale_x), 1.0)
-        canvas.translate(-cx_f, -cy_f)
-        _draw_glasses(surface, cx_f, cy_f, head_w, head_h, sc, config, head_yaw=yaw, gx_shift=gx_shift, g_scale_x=g_scale_x, ear_pitch_dy=ear_pitch_dy)
-        canvas.restore()
+        # Render glasses directly in true 3D-projected head space with per-lens asymmetric perspective foreshortening
+        _draw_glasses(surface, cx_f, cy_f, head_w, head_h, sc, config, head_yaw=yaw, ear_pitch_dy=ear_pitch_dy)
     if has_hat:
         hx_shift = yaw * hw * (-0.022 if back_view else 0.022)
         hat_hw = max(2.0, hw * (1.0 - 0.056 * (yaw ** 2)))

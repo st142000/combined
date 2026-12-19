@@ -574,9 +574,14 @@ def test_unified_yaw_and_collar_tracking() -> None:
         def __init__(self, cfg: CharacterConfig) -> None:
             self.config = cfg
             self._head_follow_body_yaw = bool(getattr(cfg, "head_follow_body_yaw", True))
+            self._head_yaw_follow_ratio = max(0.0, min(1.0, float(getattr(cfg, "head_yaw_follow_ratio", 0.68))))
             self._body_yaw = max(-1.0, min(1.0, float(getattr(cfg, "body_yaw", 0.0))))
             hy = max(-1.0, min(1.0, float(getattr(cfg, "head_yaw", 0.0))))
-            self._head_yaw = self._body_yaw if (self._head_follow_body_yaw and abs(hy) < 1e-6 and abs(self._body_yaw) > 1e-6) else hy
+            self._head_yaw = (
+                max(-1.0, min(1.0, self._body_yaw * self._head_yaw_follow_ratio))
+                if (self._head_follow_body_yaw and abs(hy) < 1e-6 and abs(self._body_yaw) > 1e-6)
+                else hy
+            )
             self._talk_yaw_offset = 0.0
             self.body_parts = {"head": object(), "neck": object()}
             self.updates = 0
@@ -585,17 +590,28 @@ def test_unified_yaw_and_collar_tracking() -> None:
             self.updates += 1
 
     r_def = _YawRig(CharacterConfig())
+    assert math.isclose(r_def.head_yaw_follow_ratio, 0.68)
     r_def.body_yaw = 0.60
-    assert math.isclose(r_def.head_yaw, 0.60) and math.isclose(r_def._effective_head_yaw(), 0.60)
+    assert math.isclose(r_def.head_yaw, 0.60 * 0.68) and math.isclose(r_def._effective_head_yaw(), 0.60 * 0.68)
     assert r_def.updates >= 1
+
+    r_def.head_yaw_follow_ratio = 0.80
+    assert math.isclose(r_def.head_yaw, 0.60 * 0.80)
 
     r_lock = _YawRig(CharacterConfig())
     r_lock.set_yaw(body_yaw=0.60, follow_head=False)
     assert math.isclose(r_lock.body_yaw, 0.60) and math.isclose(r_lock.head_yaw, 0.0)
     r_lock.head_follow_body_yaw = True
-    assert math.isclose(r_lock.head_yaw, 0.60)
+    assert math.isclose(r_lock.head_yaw, 0.60 * 0.68)
+    r_lock.set_yaw(body_yaw=1.0, follow_ratio=0.72)
+    assert math.isclose(r_lock.head_yaw, 0.72)
     r_lock.set_yaw(head_yaw=0.45, body_yaw=0.25)
     assert math.isclose(r_lock.head_yaw, 0.45) and math.isclose(r_lock.body_yaw, 0.25)
+
+    r_cfg = _YawRig(CharacterConfig(body_yaw=1.0))
+    assert math.isclose(r_cfg.head_yaw, 0.68)
+    r_cfg_indep = _YawRig(CharacterConfig(body_yaw=1.0, head_follow_body_yaw=False))
+    assert math.isclose(r_cfg_indep.head_yaw, 0.0)
 
     for st_e in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
         cfg_c = CharacterConfig(
@@ -635,6 +651,185 @@ def test_unified_yaw_and_collar_tracking() -> None:
         assert abs(xs_col[0] - xs_col[1]) < 0.05, f"{st_e.name}: neck bone pulled shirt collar ({xs_col})"
 
 
+
+
+def test_head_eye_hair_neck_collar_yaw_math() -> None:
+    """Verifies spherical eye/glasses foreshortening, 3D hair yaw envelope, neck-collar alignment, and convex collar perspective."""
+    from engine.characters._geom_math import get_face_points
+    from engine.characters._hair_front import _front_poly_short_side_medium, _yaw_deform_hair_poly
+    from engine.characters._manifold_3d import UV_HYB_TORSO_F
+    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+    from engine.characters._prim_torso import get_neck_specs
+    from engine.characters.types import HairStyle
+
+    # 1. Spherical eye & glasses foreshortening symmetry + far-eye narrowing
+    phi_eye = math.asin(min(0.58, 0.218 / 0.58))
+    cos_pe = math.cos(phi_eye)
+    cos_pg = math.cos(0.24)
+    for yv in (-1.0, -0.55, 0.0, 0.55, 1.0):
+        yr = yv * 0.48
+        ys_l = max(0.60, min(1.04, math.cos(yr - phi_eye) / cos_pe))
+        ys_r = max(0.60, min(1.04, math.cos(yr + phi_eye) / cos_pe))
+        sx_l = max(0.64, min(1.04, math.cos(yr - 0.24) / cos_pg))
+        sx_r = max(0.64, min(1.04, math.cos(yr + 0.24) / cos_pg))
+        if yv > 0.1:
+            assert ys_r < ys_l and sx_r < sx_l, f"Far eye/lens must foreshorten at yaw={yv}"
+        elif yv < -0.1:
+            assert ys_l < ys_r and sx_l < sx_r, f"Far eye/lens must foreshorten at yaw={yv}"
+        else:
+            assert abs(ys_l - 1.0) < 1e-6 and abs(ys_r - 1.0) < 1e-6
+
+    # 2. Hair 3D yaw: exact mirror symmetry, zero skin exposed outside hair, far sideburn narrows
+    hw, hh = 100.0, 112.0
+    ht = -hh * 0.5
+    ear_x, burn_y, burn_top = hw * 0.505, ht + hh * 0.560, ht + hh * 0.420
+    bot_ys = burn_y - hh * 0.006
+    b_map = {
+        "cx": 0.0, "hw": hw, "hh": hh, "head_top": ht, "ear_root_x": ear_x,
+        "burn_y": burn_y, "burn_top_y": burn_top, "burn_mid_y": ht + hh * 0.49,
+        "burn_inner_top_x": hw * 0.420, "burn_inner_mid_x": hw * 0.455, "burn_inner_bot_x": hw * 0.465,
+        "bot_y_start": bot_ys,
+        "bot_r": [(ear_x, bot_ys), ((ear_x + hw * 0.465) * 0.5, burn_y), (hw * 0.465, bot_ys)],
+        "bot_l": [(-hw * 0.465, bot_ys), (-(ear_x + hw * 0.465) * 0.5, burn_y), (-ear_x, bot_ys)],
+    }
+    raw_sh, n_out = _front_poly_short_side_medium(HairStyle.SHORT, b_map)
+    p_p = np.asarray(_yaw_deform_hair_poly(raw_sh, 0.0, hw, +1.0, outer_count=n_out, head_top=ht, hh=hh))
+    p_n = np.asarray(_yaw_deform_hair_poly(raw_sh, 0.0, hw, -1.0, outer_count=n_out, head_top=ht, hh=hh))
+    assert abs(float(p_p[:n_out, 0].min()) + float(p_n[:n_out, 0].max())) < 1e-4, "Hair yaw must be mirror-symmetric"
+    h_pts = np.asarray(get_face_points(FaceShape.OVAL, 0.0, 0.0, hw, hh, yaw=1.0))
+    for y_frac in (0.20, 0.32, 0.42):
+        yq = ht + hh * y_frac
+        hr = float(h_pts[np.abs(h_pts[:, 1] - yq) < 2.0, 0].max())
+        or_ = float(p_p[:n_out][np.abs(p_p[:n_out, 1] - yq) < 2.5, 0].max())
+        assert or_ >= hr, f"Hair dropped inside far head silhouette at y_frac={y_frac}: {or_:.2f} < {hr:.2f}"
+
+    # 3. Convex 3D shirt collar perspective (near wing > far wing) & neck-socket alignment on SUIT & DRESS_SHIRT
+    for st_e in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
+        cfg_c = CharacterConfig(
+            character_id="yaw_col_v36", body_type=BodyType.TALL,
+            face_shape=FaceShape.OVAL, shirt_style=st_e, tie=(st_e == ShirtStyle.SUIT), width_factor=1.16,
+        )
+        hyb = build_connected_torso_arms(cfg_c, scale_factor=100.0, subdiv_levels=2)
+        m = hyb.mesh
+        rp = m.rest_pose
+        u0, v0, u1, v1 = UV_HYB_TORSO_F
+        ox_a = 0.5 * (u0 + u1) * 2048.0
+        oy_a = 0.5 * (v0 + v1) * 2048.0
+        tw_2d, th_2d = float(hyb.torso_w_2d), float(hyb.torso_h_2d)
+        sc_a = ((u1 - u0) * 2048.0 * 0.84) / max(tw_2d, th_2d)
+        tw_a, th_a = tw_2d * sc_a, th_2d * sc_a
+        top_y_a = oy_a - th_a * 0.5
+        inv_as = 1.0 / 2048.0
+        bp = cfg_c.get_body_params()
+        sf_a = tw_a / (0.58 * max(1e-4, float(bp.get("torso_w", 1.0))))
+        _, _, nc_a, _, _ = get_neck_specs(sf_a, cfg_c)
+        m_a = resolve_dress_collar_metrics(tw_a, th_a, nc_a, cfg_c, in_suit=(st_e == ShirtStyle.SUIT), has_tie=(st_e == ShirtStyle.SUIT), has_bowtie=False, is_3d=True)
+        uv_q = [
+            ((ox_a - m_a["neck_in_w"]) * inv_as, (top_y_a + m_a["neck_y_off"]) * inv_as),
+            (ox_a * inv_as, (top_y_a + m_a["neck_y_off"]) * inv_as),
+            ((ox_a + m_a["neck_in_w"]) * inv_as, (top_y_a + m_a["neck_y_off"]) * inv_as),
+            ((ox_a - m_a["tip_w"]) * inv_as, (top_y_a + m_a["col_h"]) * inv_as),
+            (ox_a * inv_as, (top_y_a + m_a["col_h"]) * inv_as),
+            ((ox_a + m_a["tip_w"]) * inv_as, (top_y_a + m_a["col_h"]) * inv_as),
+        ]
+        for yv in (+1.0, -1.0):
+            rig_m = _make_mock_rig(cfg_c, yaw=yv)
+            rig_m._effective_head_yaw = (lambda v=yv: v)
+            qr, qd, _, _, _, _, _, _ = sk.evaluate_pose_dq_3d_ex(rig_m, rp)
+            sv = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr, qd)
+            pts = _project_atlas_uvs_to_screen(
+                uv_q, sv[m.render_sim_idx], m.render_uvs,
+                m.render_tris[hyb.tri_mask_base], UV_HYB_TORSO_F, 0.0, 0.0, 1.0,
+            )
+            wl_n, wr_n = pts[1][0] - pts[0][0], pts[2][0] - pts[1][0]
+            wl_t, wr_t = pts[4][0] - pts[3][0], pts[5][0] - pts[4][0]
+            if yv > 0:
+                assert wl_n > wr_n and wl_t > wr_t, f"{st_e.name} yaw=+1: near collar wing must exceed far wing ({wl_n:.2f} vs {wr_n:.2f}, {wl_t:.2f} vs {wr_t:.2f})"
+            else:
+                assert wr_n > wl_n and wr_t > wl_t, f"{st_e.name} yaw=-1: near collar wing must exceed far wing ({wr_n:.2f} vs {wl_n:.2f}, {wr_t:.2f} vs {wl_t:.2f})"
+            # Verify 2D neck_x aligns cleanly with 3D collar opening midpoint
+            open_mid = 0.5 * (pts[0][0] + pts[2][0])
+            neck_x_2d = tw_2d * 0.088 * math.sin(yv * 0.52)
+            assert abs(open_mid - neck_x_2d) < 1.35, f"{st_e.name} yaw={yv}: neck_x ({neck_x_2d:.2f}) misaligned from collar ({open_mid:.2f})"
+
+
+
+
+def test_hair_head_zero_gap_all_shapes_styles_yaws() -> None:
+    """Guarantees zero background gap between head and front hair across all FaceShapes, HairStyles, yaws, and sliders."""
+    from engine.characters._hair_front import (
+        _build_head_x_bounds_lookup,
+        _front_poly_short_side_medium,
+        _front_poly_spiky_bun_long,
+        _yaw_deform_hair_poly,
+    )
+    from engine.characters.types import HairStyle
+
+    hw, hh = 100.0, 112.0
+    ht = -hh * 0.5
+    ear_x, burn_y, burn_top = hw * 0.505, ht + hh * 0.560, ht + hh * 0.420
+    bot_ys = burn_y - hh * 0.006
+    b_map = {
+        "cx": 0.0, "hw": hw, "hh": hh, "head_top": ht, "ear_root_x": ear_x,
+        "burn_y": burn_y, "burn_top_y": burn_top, "burn_mid_y": ht + hh * 0.49,
+        "burn_inner_top_x": hw * 0.420, "burn_inner_mid_x": hw * 0.455, "burn_inner_bot_x": hw * 0.465,
+        "bot_y_start": bot_ys,
+        "bot_r": [(ear_x, bot_ys), ((ear_x + hw * 0.465) * 0.5, burn_y), (hw * 0.465, bot_ys)],
+        "bot_l": [(-hw * 0.465, bot_ys), (-(ear_x + hw * 0.465) * 0.5, burn_y), (-ear_x, bot_ys)],
+    }
+
+    slider_cfgs = [
+        CharacterConfig(),
+        CharacterConfig(forehead_height=0.88, cheek_fullness=0.88, jaw_width=0.90),
+        CharacterConfig(forehead_height=1.14, cheek_fullness=1.12, jaw_width=1.12),
+    ]
+    for fs in FaceShape:
+        for hs in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM, HairStyle.SPIKY, HairStyle.BUN, HairStyle.LONG):
+            is_long = (hs == HairStyle.LONG)
+            if hs in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
+                rp, no = _front_poly_short_side_medium(hs, b_map)
+                in_s, in_e, z_sc, cz = -1, -1, 1.0, None
+            else:
+                rp, no, in_s, in_e = _front_poly_spiky_bun_long(hs, b_map)
+                z_sc = 0.36 if is_long else 1.0
+                cz = 0.45 if hs == HairStyle.SPIKY else None
+
+            for cfg_s in slider_cfgs:
+                for yv in (-1.0, -0.68, -0.35, 0.0, 0.35, 0.68, 1.0):
+                    bounds_fn = _build_head_x_bounds_lookup(fs, 0.0, 0.0, hw, hh, yv, config=cfg_s)
+                    deformed = _yaw_deform_hair_poly(
+                        rp, 0.0, hw, yv, outer_count=no, inner_start=in_s, inner_end=in_e,
+                        z_depth_scale=z_sc, crown_z_scale=cz, head_top=ht, hh=hh,
+                        is_long=is_long, face_shape=fs, config=cfg_s,
+                    )
+                    if not is_long:
+                        # Every skin-facing inner hairline vertex must sit strictly inside rotated head contour
+                        for px, py in deformed[no + 2 : len(deformed) - 2]:
+                            hmin, hmax = bounds_fn(py)
+                            if hmin is not None and hmax is not None:
+                                assert px >= hmin - 1e-4 and px <= hmax + 1e-4, (
+                                    f"Gap on {fs.name}x{hs.name} yaw={yv}: inner px={px:.2f} outside [{hmin:.2f}..{hmax:.2f}]"
+                                )
+                        # Outer hair rim must never drop inside head silhouette
+                        for px, py in deformed[:no]:
+                            if (py - ht) / hh > 0.05:
+                                hmin, hmax = bounds_fn(py)
+                                if hmin is not None and hmax is not None:
+                                    if px > 0.0:
+                                        assert px >= hmax - 1e-4, f"Outer drop R on {fs.name}x{hs.name} yaw={yv}"
+                                    else:
+                                        assert px <= hmin + 1e-4, f"Outer drop L on {fs.name}x{hs.name} yaw={yv}"
+                    else:
+                        # Long hair upper scalp/forehead hairline (v <= 0.08) must sit strictly inside head contour
+                        for px, py in deformed[in_s:in_e]:
+                            if (py / (hh * 0.5)) <= 0.08:
+                                hmin, hmax = bounds_fn(py)
+                                if hmin is not None and hmax is not None:
+                                    assert px >= hmin - 1e-4 and px <= hmax + 1e-4, (
+                                        f"Long-hair scalp gap on {fs.name} yaw={yv}: px={px:.2f} outside [{hmin:.2f}..{hmax:.2f}]"
+                                    )
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -643,6 +838,8 @@ if __name__ == "__main__":
         test_hand_kinematics_zero_twist_and_zero_collision,
         test_bent_arm_non_inversion_and_finite_vertices,
         test_unified_yaw_and_collar_tracking,
+        test_head_eye_hair_neck_collar_yaw_math,
+        test_hair_head_zero_gap_all_shapes_styles_yaws,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")

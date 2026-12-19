@@ -145,6 +145,7 @@ class CharacterConfig:
     head_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
     body_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
     head_follow_body_yaw: bool = True # True: body_yaw turns head & neck with body; False: head & neck yaw independently
+    head_yaw_follow_ratio: float = 0.68 # Calibrated head-to-body yaw coupling ratio so 2.5D head matches 3D torso turn visually
     eye_contact_camera: bool = True   # Keep pupils locked onto camera lens (VOR) while talking/anchoring; non-talking yawing looks in the turned direction
     light_angle: float = -42.0        # studio key light direction in degrees (-42 = upper-left)
     depth_intensity: float = 1.0      # multiplier for 2.5D shading, rim light & cast shadows

@@ -89,22 +89,41 @@ def create_almond_eye_path(cx: float, cy: float, rx: float, ry: float, is_left: 
 
 def _draw_eye_iris_and_pupil(
     canvas: skia.Canvas, px: float, py: float, iris_r: float, pupil_r: float,
-    iris_color: Tuple[int, int, int], opacity: int,
+    iris_color: Tuple[int, int, int], opacity: int, yaw_scale: float = 1.0,
 ) -> None:
-    """Draws the radial-shaded iris, limbal ring, pupil, and corneal catchlights."""
-    canvas.drawCircle(px, py, iris_r, skia.Paint(
-        AntiAlias=True, Color=skia.ColorSetARGB(opacity, *shade_rgb(iris_color, 0.5)),
-        Style=skia.Paint.kFill_Style,
-    ))
-    shader = skia.GradientShader.MakeRadial(
-        center=(px, py), radius=iris_r,
-        colors=[skia.ColorSetARGB(opacity, *shade_rgb(iris_color, 1.25)), skia.ColorSetARGB(opacity, *iris_color[:3])],
-        positions=[0.0, 1.0],
-    )
-    canvas.drawCircle(px, py, iris_r * 0.94, skia.Paint(AntiAlias=True, Shader=shader))
-    canvas.drawCircle(px, py, pupil_r, skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(opacity, 16, 16, 20), Style=skia.Paint.kFill_Style))
-    canvas.drawCircle(px - iris_r * 0.30, py - iris_r * 0.30, max(0.25, min(iris_r * 0.23, pupil_r * 0.48)), skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(int(250 * (opacity / 255.0)), 255, 255, 255), Style=skia.Paint.kFill_Style))
-    canvas.drawCircle(px + iris_r * 0.28, py + iris_r * 0.24, max(0.15, min(iris_r * 0.11, pupil_r * 0.24)), skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(int(175 * (opacity / 255.0)), 255, 255, 255), Style=skia.Paint.kFill_Style))
+    """Draws the 3D-foreshortened radial-shaded iris, limbal ring, pupil, and circular corneal catchlights."""
+    iris_sx = max(0.60, min(1.04, 0.22 + 0.78 * float(yaw_scale)))
+    if abs(iris_sx - 1.0) > 1e-3:
+        canvas.save()
+        canvas.translate(float(px), float(py))
+        canvas.scale(float(iris_sx), 1.0)
+        canvas.drawCircle(0.0, 0.0, iris_r, skia.Paint(
+            AntiAlias=True, Color=skia.ColorSetARGB(opacity, *shade_rgb(iris_color, 0.5)),
+            Style=skia.Paint.kFill_Style,
+        ))
+        shader = skia.GradientShader.MakeRadial(
+            center=(0.0, 0.0), radius=iris_r,
+            colors=[skia.ColorSetARGB(opacity, *shade_rgb(iris_color, 1.25)), skia.ColorSetARGB(opacity, *iris_color[:3])],
+            positions=[0.0, 1.0],
+        )
+        canvas.drawCircle(0.0, 0.0, iris_r * 0.94, skia.Paint(AntiAlias=True, Shader=shader))
+        canvas.drawCircle(0.0, 0.0, pupil_r, skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(opacity, 16, 16, 20), Style=skia.Paint.kFill_Style))
+        canvas.restore()
+    else:
+        canvas.drawCircle(px, py, iris_r, skia.Paint(
+            AntiAlias=True, Color=skia.ColorSetARGB(opacity, *shade_rgb(iris_color, 0.5)),
+            Style=skia.Paint.kFill_Style,
+        ))
+        shader = skia.GradientShader.MakeRadial(
+            center=(px, py), radius=iris_r,
+            colors=[skia.ColorSetARGB(opacity, *shade_rgb(iris_color, 1.25)), skia.ColorSetARGB(opacity, *iris_color[:3])],
+            positions=[0.0, 1.0],
+        )
+        canvas.drawCircle(px, py, iris_r * 0.94, skia.Paint(AntiAlias=True, Shader=shader))
+        canvas.drawCircle(px, py, pupil_r, skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(opacity, 16, 16, 20), Style=skia.Paint.kFill_Style))
+    # Specular corneal catchlights remain crisp circular reflections positioned on the foreshortened cornea
+    canvas.drawCircle(px - iris_r * 0.30 * iris_sx, py - iris_r * 0.30, max(0.25, min(iris_r * 0.23, pupil_r * 0.48)), skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(int(250 * (opacity / 255.0)), 255, 255, 255), Style=skia.Paint.kFill_Style))
+    canvas.drawCircle(px + iris_r * 0.28 * iris_sx, py + iris_r * 0.24, max(0.15, min(iris_r * 0.11, pupil_r * 0.24)), skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(int(175 * (opacity / 255.0)), 255, 255, 255), Style=skia.Paint.kFill_Style))
 
 
 _EYE_CANVAS_DEFAULTS: Dict[str, Any] = {
@@ -116,6 +135,7 @@ _EYE_CANVAS_DEFAULTS: Dict[str, Any] = {
     "expr_mults": None,
     "opacity": 255,
     "blink": 0.0,
+    "yaw_scale": 1.0,
 }
 
 
@@ -149,7 +169,7 @@ def _draw_realistic_eye_canvas(canvas: skia.Canvas, cx: float, cy: float, rx: fl
         pr = ry * 0.32 if cfg["pupil_radius"] is None else cfg["pupil_radius"]
         iris_r = max(pr * 1.68, ry * 0.72)
         poff = cfg["pupil_offset"]
-        _draw_eye_iris_and_pupil(canvas, cx + poff[0], cy + poff[1], iris_r, min(pr, iris_r * 0.50), cfg["iris_color"], inner_alpha)
+        _draw_eye_iris_and_pupil(canvas, cx + poff[0], cy + poff[1], iris_r, min(pr, iris_r * 0.50), cfg["iris_color"], inner_alpha, yaw_scale=float(cfg.get("yaw_scale", 1.0)))
 
         h_lash = max(0.4, ry * 0.26 * (1.0 - b_raw * 0.75))
         lash = skia.Path()
@@ -237,7 +257,7 @@ class PuppetEye(Node):
             canvas_eye.translate(float(cx), float(cy_draw))
             canvas_eye.rotate(eye_rot)
             canvas_eye.translate(float(-cx), float(-cy_draw))
-        _draw_realistic_eye_canvas(canvas_eye, cx, cy_draw, prx, pry, is_left=self.is_left, pupil_offset=local_poff, pupil_radius=pupil_r, iris_color=ic, expr=expr, expr_mults=emults, opacity=int(self.opacity), blink=blink)
+        _draw_realistic_eye_canvas(canvas_eye, cx, cy_draw, prx, pry, is_left=self.is_left, pupil_offset=local_poff, pupil_radius=pupil_r, iris_color=ic, expr=expr, expr_mults=emults, opacity=int(self.opacity), blink=blink, yaw_scale=yaw_sc)
         if abs(eye_rot) > 0.01:
             canvas_eye.restore()
 

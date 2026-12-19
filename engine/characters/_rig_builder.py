@@ -461,9 +461,11 @@ class _RigBuilderMixin:
         eye_R.pos = (head_pos[0] + vr[0], head_pos[1] + vr[1])
         eye_L.rotation = eff_head_rot
         eye_R.rotation = eff_head_rot
-        # Near eye faces camera more directly; far eye foreshortens naturally along cranial curve
-        ys_l = max(0.64, min(1.06, y_cos + 0.14 * eff_yaw))
-        ys_r = max(0.64, min(1.06, y_cos - 0.14 * eff_yaw))
+        # True spherical orbital socket foreshortening along cranial curvature: cos(yaw +/- phi_eye) / cos(phi_eye)
+        phi_eye = math.asin(min(0.58, (0.218 * self.config.eye_spacing) / 0.58))
+        cos_phi_e = max(0.5, math.cos(phi_eye))
+        ys_l = max(0.60, min(1.04, math.cos(yaw_rad - phi_eye) / cos_phi_e))
+        ys_r = max(0.60, min(1.04, math.cos(yaw_rad + phi_eye) / cos_phi_e))
         eye_L.yaw_scale = ys_l
         eye_R.yaw_scale = ys_r
         blink_amt = float(getattr(self, "blink_amount", 0.0))
@@ -601,7 +603,10 @@ class _RigBuilderMixin:
 
         hh = self._head_h * self.scale
         neck_y, head_local_y = self._get_neck_and_head_y(th, hh, sf)
-        neck_x = tw * 0.04 * by_sin
+        # Align neck base directly to the 3D torso collar socket center (matching _skinning_3d body_yaw * 0.52 rad)
+        by3d_sin = math.sin(eff_body_yaw * 0.52)
+        hy_sin_h = math.sin(eff_head_yaw * 0.48)
+        neck_x = tw * 0.088 * by3d_sin
         neck = self.body_parts["neck"]
         head = self.body_parts["head"]
         # Keep cranium, eyes, and glasses grounded vertically during speech (lower jaw drops cleanly via chin_cy)
@@ -615,9 +620,9 @@ class _RigBuilderMixin:
         neck.body_yaw = eff_body_yaw
         neck.jaw_drop = op_val * 0.72 if m_open_val is not None else float(getattr(head, "jaw_drop", 0.0))
 
-        # Subtle neck-base arc coupling when tilting head sideways/nodding so chin stays anchored on neck
+        # Anchor cranium atop the aligned cervical column with gentle yaw-coupled pivot so chin stays centered over neck
         head_arc_dx = math.sin(math.radians(local_head_rot * 0.35)) * (hh * 0.14)
-        hx_rel = tw * 0.05 * by_sin - (tw * 0.015 * tw_val) + head_arc_dx
+        hx_rel = neck_x + tw * 0.016 * hy_sin_h - (tw * 0.015 * tw_val) + head_arc_dx
         hy_rel = head_local_y
         head.pos = _torso_world(hx_rel, hy_rel)
         head.scale = self.scale

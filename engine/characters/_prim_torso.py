@@ -146,11 +146,12 @@ class PuppetNeck(Node):
         yaw_rad = head_yaw * 0.48
         y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
         body_y_sin = math.sin(body_yaw * 0.48)
-        # Anatomical 3D neck pivot: collarbone follows body_yaw subtly; upper mastoid/SCM contour shifts toward occiput
-        neck_base_shift_x = body_y_sin * w_mid * 0.045
-        neck_occ_shift_x = -y_sin * w_mid * 0.065
-        yaw_foreshorten_top = 1.0 - 0.030 * (head_yaw ** 2)
-        yaw_foreshorten_bot = 1.0 - 0.030 * (body_yaw ** 2)
+        # Anatomical 3D neck alignment: neck.pos already sits at the 3D collar socket center; upper column tracks
+        # cranial pivot smoothly forward into the jaw instead of pulling backward away from the turned chin
+        neck_base_shift_x = 0.0
+        neck_occ_shift_x = y_sin * w_mid * 0.055
+        yaw_foreshorten_top = 1.0 - 0.062 * (head_yaw ** 2)
+        yaw_foreshorten_bot = 1.0 - 0.058 * (body_yaw ** 2)
 
         is_back = getattr(self, "is_back_view", False)
         skin_base = cfg.get_skin() if (cfg and hasattr(cfg, "get_skin")) else (255, 224, 189)
@@ -263,14 +264,15 @@ class PuppetNeck(Node):
                 )
                 canvas.drawPath(path, skia.Paint(Shader=nape_sh, AntiAlias=True))
             else:
-                # Subtle suprasternal hollow ambient tint at collarbone entry
+                # Subtle suprasternal hollow ambient tint tracking rotated anterior throat notch
+                hollow_x = float(body_y_sin * w_mid * 0.14)
                 hollow_sh = skia.GradientShader.MakeRadial(
-                    center=skia.Point(0.0, float(torso_ly + vis_neck * 0.08)),
+                    center=skia.Point(hollow_x, float(torso_ly + vis_neck * 0.08)),
                     radius=float(max(3.0, w_mid * 0.28)),
                     colors=[_parse_color((*sh_side, int(round(16 * eff_a)))), _parse_color((*sh_side, 0))],
                     positions=[0.0, 1.0],
                 )
-                canvas.drawCircle(0.0, float(torso_ly + vis_neck * 0.08), float(max(3.0, w_mid * 0.28)), skia.Paint(Shader=hollow_sh, AntiAlias=True))
+                canvas.drawCircle(hollow_x, float(torso_ly + vis_neck * 0.08), float(max(3.0, w_mid * 0.28)), skia.Paint(Shader=hollow_sh, AntiAlias=True))
                 # True 3D cast submental & mandibular shadow projected directly from the rotated head/jawline silhouette
                 head_w_px = float(self._head_w * sc)
                 head_h_px = float(self._head_h * sc)
