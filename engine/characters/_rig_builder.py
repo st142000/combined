@@ -557,7 +557,7 @@ class _RigBuilderMixin:
         eff_body_yaw = max(-1.0, min(1.0, self._effective_body_yaw() + float(getattr(self, "_rig_chest_yaw", 0.0))))
         eff_head_yaw = self._effective_head_yaw()
         tw_val = max(0.0, min(1.0, float(getattr(self, "_thinking_weight", 0.0))))
-        by_rad = eff_body_yaw * 0.42
+        by_rad = eff_body_yaw * 0.52
         by_cos, by_sin = math.cos(by_rad), math.sin(by_rad)
 
         hips_off = getattr(self, "_rig_hips_offset", (0.0, 0.0))
@@ -606,7 +606,7 @@ class _RigBuilderMixin:
         # Align neck base directly to the 3D torso collar socket center (matching _skinning_3d body_yaw * 0.52 rad)
         by3d_sin = math.sin(eff_body_yaw * 0.52)
         hy_sin_h = math.sin(eff_head_yaw * 0.48)
-        neck_x = tw * 0.088 * by3d_sin
+        neck_x = tw * 0.108 * by3d_sin
         neck = self.body_parts["neck"]
         head = self.body_parts["head"]
         # Keep cranium, eyes, and glasses grounded vertically during speech (lower jaw drops cleanly via chin_cy)

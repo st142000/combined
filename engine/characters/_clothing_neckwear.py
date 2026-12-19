@@ -445,7 +445,7 @@ def get_collar_neck_clip_and_rim(
         cx += tw_raw * 0.097 * math.sin(by_rad)
         w_col_eff = w_col * math.cos(by_rad)
     else:
-        tw_f = max(2.0, tw_raw * math.cos(yaw * 0.42))
+        tw_f = max(2.0, tw_raw * math.cos(yaw * 0.52))
         cx += yaw * tw_f * 0.10
         w_col_eff = w_col
     real_top_y = cy - th_f * 0.5
@@ -598,7 +598,7 @@ def draw_collar_neck_bridge(
     if canvas is None or neck_part is None or config is None:
         return
     yaw = max(-1.0, min(1.0, float(body_yaw)))
-    eff_tw = torso_w if is_3d else torso_w * math.cos(yaw * 0.42)
+    eff_tw = torso_w if is_3d else torso_w * math.cos(yaw * 0.52)
     neck_cur_w, rib_thick, in_ry, edge_col = _resolve_rounded_collar_params(torso_w, eff_tw, torso_h, sc, config)
     eff_ry_loc = max(rib_thick * 0.90, float(torso_h * sc) * 0.022) if (is_back and is_3d) else in_ry
     in_pts_scr: List[Tuple[float, float]] = []
@@ -968,7 +968,7 @@ def draw_dress_neck_bridge(
 
     if len(pts_scr) < 4:
         yaw = max(-1.0, min(1.0, float(body_yaw)))
-        eff_tw_s = tw_s * math.cos(yaw * 0.42)
+        eff_tw_s = tw_s * math.cos(yaw * 0.52)
         placket_shift = yaw * eff_tw_s * 0.10
         tx_c, ty_c = float(torso_pos[0]), float(torso_pos[1])
         top_y_loc = -th_s * 0.5

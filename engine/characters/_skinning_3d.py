@@ -1531,7 +1531,7 @@ def evaluate_pose_dq_3d_ex(
     head_yaw = float(rig._effective_head_yaw()) if hasattr(rig, "_effective_head_yaw") else 0.0
     is_back = bool(rig._is_back_view()) if hasattr(rig, "_is_back_view") else False
     yaw_rad = body_yaw * 0.52 + (math.pi if is_back else 0.0)
-    hyaw_rad = head_yaw * 0.56 + (math.pi if is_back else 0.0)
+    hyaw_rad = head_yaw * 0.48 + (math.pi if is_back else 0.0)
 
     q_yaw_body = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), yaw_rad)
     q_rot_2d = _quat_from_axis_angle(np.array([0.0, 0.0, 1.0], dtype=np.float32), -math.radians(rot_deg))

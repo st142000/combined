@@ -749,8 +749,8 @@ def test_head_eye_hair_neck_collar_yaw_math() -> None:
                 assert wr_n > wl_n and wr_t > wl_t, f"{st_e.name} yaw=-1: near collar wing must exceed far wing ({wr_n:.2f} vs {wl_n:.2f}, {wr_t:.2f} vs {wl_t:.2f})"
             # Verify 2D neck_x aligns cleanly with 3D collar opening midpoint
             open_mid = 0.5 * (pts[0][0] + pts[2][0])
-            neck_x_2d = tw_2d * 0.088 * math.sin(yv * 0.52)
-            assert abs(open_mid - neck_x_2d) < 1.35, f"{st_e.name} yaw={yv}: neck_x ({neck_x_2d:.2f}) misaligned from collar ({open_mid:.2f})"
+            neck_x_2d = tw_2d * 0.108 * math.sin(yv * 0.52)
+            assert abs(open_mid - neck_x_2d) < 0.75, f"{st_e.name} yaw={yv}: neck_x ({neck_x_2d:.2f}) misaligned from collar ({open_mid:.2f})"
 
 
 
@@ -830,6 +830,177 @@ def test_hair_head_zero_gap_all_shapes_styles_yaws() -> None:
                                     )
 
 
+
+
+def test_unified_body_cloth_yaw_angle_all_garments() -> None:
+    """Verifies EVERY 3D bone and EVERY shirt collar/chest/button/hem rotates at exact body_yaw*0.52 with zero collar lag."""
+    from engine.characters._manifold_3d import UV_HYB_TORSO_F
+    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+    from engine.characters._prim_torso import get_neck_specs
+
+    for st_e in ShirtStyle:
+        cfg_g = CharacterConfig(
+            character_id=f"yaw_all_{st_e.value}", body_type=BodyType.TALL,
+            face_shape=FaceShape.OVAL, shirt_style=st_e, tie=(st_e == ShirtStyle.SUIT), width_factor=1.16,
+        )
+        hyb = build_connected_torso_arms(cfg_g, scale_factor=100.0, subdiv_levels=2)
+        m = hyb.mesh
+        rp = m.rest_pose
+        target_deg = math.degrees(0.52)
+
+        # 1. Every body/torso/arm/leg bone rotates by exact body_yaw * 0.52 rad (29.8 deg at yaw=1.0)
+        rig_y = _make_mock_rig(cfg_g, yaw=1.0)
+        rig_y._effective_head_yaw = lambda: 0.0  # Lock head forward to prove ZERO neck counter-pull on ANY garment!
+        qr, qd, _, _, _, pq, _, _ = sk.evaluate_pose_dq_3d_ex(rig_y, rp)
+        for bn in ("pelvis", "spine_lower", "spine_chest", "clavicle_L", "clavicle_R", "thigh_L", "shin_L", "thigh_R", "shin_R"):
+            fwd = sk._quat_rotate_vec(pq[BONE_INDEX[bn]], np.array([0.0, 0.0, 1.0], dtype=np.float32))
+            ang = math.degrees(math.atan2(float(fwd[0]), float(fwd[2])))
+            assert abs(ang - target_deg) < 0.2, f"{st_e.name} bone {bn} yaw={ang:.2f} != {target_deg:.2f}"
+
+        # 2. Front collar V-meet, tie, chest, and button stay collinear (<0.40u lag) with zero neck pull!
+        sv_h0 = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr, qd)
+        rig_h1 = _make_mock_rig(cfg_g, yaw=1.0)
+        rig_h1._effective_head_yaw = lambda: 1.0
+        qr1, qd1, _, _, _, _, _, _ = sk.evaluate_pose_dq_3d_ex(rig_h1, rp)
+        sv_h1 = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr1, qd1)
+
+        u0, v0, u1, v1 = UV_HYB_TORSO_F
+        ox_a = 0.5 * (u0 + u1) * 2048.0
+        oy_a = 0.5 * (v0 + v1) * 2048.0
+        tw_2d, th_2d = float(hyb.torso_w_2d), float(hyb.torso_h_2d)
+        sc_a = ((u1 - u0) * 2048.0 * 0.84) / max(tw_2d, th_2d)
+        tw_a, th_a = tw_2d * sc_a, th_2d * sc_a
+        top_y_a = oy_a - th_a * 0.5
+        inv_as = 1.0 / 2048.0
+        bp = cfg_g.get_body_params()
+        sf_a = tw_a / (0.58 * max(1e-4, float(bp.get("torso_w", 1.0))))
+        _, _, nc_a, _, _ = get_neck_specs(sf_a, cfg_g)
+        m_a = resolve_dress_collar_metrics(tw_a, th_a, nc_a, cfg_g, in_suit=(st_e == ShirtStyle.SUIT), has_tie=(st_e == ShirtStyle.SUIT), has_bowtie=False, is_3d=True)
+
+        uv_q = [
+            ((ox_a - m_a["neck_in_w"]) * inv_as, (top_y_a + m_a["neck_y_off"]) * inv_as),
+            (ox_a * inv_as, (top_y_a + m_a["meet_y_off"]) * inv_as),
+            ((ox_a + m_a["neck_in_w"]) * inv_as, (top_y_a + m_a["neck_y_off"]) * inv_as),
+            ((ox_a - m_a["tip_w"]) * inv_as, (top_y_a + m_a["col_h"]) * inv_as),
+            ((ox_a + m_a["tip_w"]) * inv_as, (top_y_a + m_a["col_h"]) * inv_as),
+            (ox_a * inv_as, (top_y_a + th_a * 0.25) * inv_as),
+            (ox_a * inv_as, (top_y_a + th_a * 0.50) * inv_as),
+        ]
+        tris_b = m.render_tris[hyb.tri_mask_base]
+        p0 = _project_atlas_uvs_to_screen(uv_q, sv_h0[m.render_sim_idx], m.render_uvs, tris_b, UV_HYB_TORSO_F, 0.0, 0.0, 1.0)
+        p1 = _project_atlas_uvs_to_screen(uv_q, sv_h1[m.render_sim_idx], m.render_uvs, tris_b, UV_HYB_TORSO_F, 0.0, 0.0, 1.0)
+
+        # Zero neck-bone counter-pull on collar for EVERY garment
+        assert abs(p0[1][0] - p1[1][0]) < 0.02, f"{st_e.name}: neck pulled collar ({p0[1][0]:.3f} vs {p1[1][0]:.3f})"
+        # Collar top center stays collinear with chest (zero bevel lag!)
+        lag = abs(p0[5][0] - p0[1][0])
+        assert lag < 0.45, f"{st_e.name}: collar lagged chest by {lag:.2f}u (C_meet={p0[1][0]:.2f}, chest={p0[5][0]:.2f})"
+        # True convex 3D perspective on collar wings from C_meet (near > far)
+        wl_n, wr_n = p0[1][0] - p0[0][0], p0[2][0] - p0[1][0]
+        assert wl_n > wr_n * 1.15, f"{st_e.name}: collar neck wings failed 3D perspective (L={wl_n:.2f}, R={wr_n:.2f})"
+        if st_e in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
+            wl_t, wr_t = p0[1][0] - p0[3][0], p0[4][0] - p0[1][0]
+            assert wl_t > wr_t, f"{st_e.name}: collar tip wings from C_meet reversed (L={wl_t:.2f} <= R={wr_t:.2f})"
+
+
+
+
+def test_neck_proportions_and_collar_containment() -> None:
+    """Verifies natural head-scaled neck proportions, chin-to-collar clearance, and zero collar overhang across all yaws."""
+    from engine.characters._manifold_3d import UV_HYB_TORSO_F
+    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+    from engine.characters._prim_torso import get_neck_specs
+
+    sf = 100.0
+    roster = [
+        ("gridnum_suit", CharacterConfig(
+            character_id="gridnum_host", body_type=BodyType.TALL, face_shape=FaceShape.OVAL,
+            shirt_style=ShirtStyle.SUIT, tie=True, width_factor=1.16, head_scale=0.92,
+            limb_thickness=1.07, face_width=0.98, face_height=0.98,
+        )),
+        ("EXT:SMALL_HEAD", CharacterConfig(
+            character_id="ext_sh", body_type=BodyType.TALL, face_shape=FaceShape.OVAL,
+            shirt_style=ShirtStyle.SUIT, head_scale=0.78, face_width=0.88,
+        )),
+        ("EXT:LARGE_HEAD", CharacterConfig(
+            character_id="ext_lh", body_type=BodyType.STOCKY, face_shape=FaceShape.SQUARE,
+            shirt_style=ShirtStyle.SUIT, head_scale=1.18, face_width=1.15,
+        )),
+    ]
+    for name in sorted(dir(CharacterPresets)):
+        if name.startswith("_"):
+            continue
+        fn = getattr(CharacterPresets, name)
+        if callable(fn):
+            try:
+                cfg_p = fn()
+                if isinstance(cfg_p, CharacterConfig):
+                    roster.append((name, cfg_p))
+            except Exception:
+                continue
+
+    for lbl, cfg_p in roster:
+        bp = cfg_p.get_body_params()
+        th = 0.76 * sf * bp["torso_h"]
+        hw = 0.446 * sf * bp["head_scale"] * cfg_p.face_width
+        hh = 0.482 * sf * bp["head_scale"] * cfg_p.face_height
+        w_mid, _, w_col, _, vis_nk = get_neck_specs(sf, cfg_p)
+        nk_hw_ratio = w_mid / max(1e-4, hw)
+        assert 0.325 <= nk_hw_ratio <= 0.438, f"{lbl}: unnatural human neck/head_w ratio {nk_hw_ratio:.3f}"
+        # Neck mid-width must stay strictly inside the rest shirt collar opening (2 * 0.432 * w_col)
+        col_open_0 = 2.0 * 0.432 * w_col
+        assert w_mid < col_open_0, f"{lbl}: neck ({w_mid:.2f}) overflows rest collar opening ({col_open_0:.2f})"
+        # Compact human neck height (~1.8%..3.3% of real head height; never giraffe-long!)
+        vis_hh_ratio = vis_nk / max(1e-4, hh)
+        assert 0.018 <= vis_hh_ratio <= 0.033, f"{lbl}: unnatural vis_neck/head_h ratio {vis_hh_ratio:.3f}"
+        sh_top_3d = th * (0.502 if cfg_p.shirt_style in (ShirtStyle.SUIT, ShirtStyle.HOODIE) else 0.504)
+        assert (th * 0.50 + vis_nk) - sh_top_3d >= 0.55, f"{lbl}: chin clips into 3D collar rim"
+
+    # Verify zero neck overhang past rotated 3D collar opening across yaw in [-1.0, +1.0] on SUIT & DRESS_SHIRT
+    for st_e in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT):
+        cfg_y = CharacterConfig(
+            character_id="gridnum_host", body_type=BodyType.TALL, face_shape=FaceShape.OVAL,
+            shirt_style=st_e, tie=(st_e == ShirtStyle.SUIT), width_factor=1.16, head_scale=0.92,
+            limb_thickness=1.07, face_width=0.98, face_height=0.98,
+        )
+        hyb = build_connected_torso_arms(cfg_y, scale_factor=100.0, subdiv_levels=2)
+        m = hyb.mesh
+        rp = m.rest_pose
+        u0, v0, u1, v1 = UV_HYB_TORSO_F
+        ox_a = 0.5 * (u0 + u1) * 2048.0
+        oy_a = 0.5 * (v0 + v1) * 2048.0
+        tw_2d, th_2d = float(hyb.torso_w_2d), float(hyb.torso_h_2d)
+        sc_a = ((u1 - u0) * 2048.0 * 0.84) / max(tw_2d, th_2d)
+        tw_a, th_a = tw_2d * sc_a, th_2d * sc_a
+        top_y_a = oy_a - th_a * 0.5
+        inv_as = 1.0 / 2048.0
+        bp = cfg_y.get_body_params()
+        sf_a = tw_a / (0.58 * max(1e-4, float(bp["torso_w"])))
+        _, _, nc_a, _, _ = get_neck_specs(sf_a, cfg_y)
+        m_a = resolve_dress_collar_metrics(tw_a, th_a, nc_a, cfg_y, in_suit=(st_e == ShirtStyle.SUIT), has_tie=(st_e == ShirtStyle.SUIT), has_bowtie=False, is_3d=True)
+        w_mid, _, _, _, vis_nk = get_neck_specs(100.0, cfg_y)
+        uv_q = [
+            ((ox_a - m_a["neck_in_w"]) * inv_as, (top_y_a + m_a["neck_y_off"]) * inv_as),
+            ((ox_a + m_a["neck_in_w"]) * inv_as, (top_y_a + m_a["neck_y_off"]) * inv_as),
+        ]
+        tris_b = m.render_tris[hyb.tri_mask_base]
+        for by_v in (-1.0, -0.55, 0.0, 0.55, 1.0):
+            hy_v = by_v * 0.68
+            rig_m = _make_mock_rig(cfg_y, yaw=by_v)
+            rig_m._effective_head_yaw = (lambda v=hy_v: v)
+            qr, qd, _, _, _, _, _, _ = sk.evaluate_pose_dq_3d_ex(rig_m, rp)
+            sv = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr, qd)
+            pts = _project_atlas_uvs_to_screen(uv_q, sv[m.render_sim_idx], m.render_uvs, tris_b, UV_HYB_TORSO_F, 0.0, 0.0, 1.0)
+            col_l, col_r = pts[0][0], pts[1][0]
+            neck_x = tw_2d * 0.108 * math.sin(by_v * 0.52)
+            nhw_bot = 0.5 * w_mid * max(0.76, math.cos(by_v * 0.52))
+            over_l = col_l - (neck_x - nhw_bot)
+            over_r = (neck_x + nhw_bot) - col_r
+            assert over_l <= 0.25 and over_r <= 0.25, (
+                f"{st_e.name} by={by_v}: neck overhangs collar (L={over_l:+.2f}, R={over_r:+.2f})"
+            )
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -840,6 +1011,8 @@ if __name__ == "__main__":
         test_unified_yaw_and_collar_tracking,
         test_head_eye_hair_neck_collar_yaw_math,
         test_hair_head_zero_gap_all_shapes_styles_yaws,
+        test_unified_body_cloth_yaw_angle_all_garments,
+        test_neck_proportions_and_collar_containment,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")

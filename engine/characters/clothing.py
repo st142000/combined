@@ -112,7 +112,7 @@ def _draw_shirt_and_neckwear(
     if not config:
         return
     yaw = max(-1.0, min(1.0, float(body_yaw)))
-    eff_tw = torso_w * math.cos(yaw * 0.42)
+    eff_tw = torso_w * math.cos(yaw * 0.52)
     tw, th = int(round(eff_tw * sc)), int(round(torso_h * sc))
     if tw <= 0 or th <= 0:
         return

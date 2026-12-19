@@ -14,65 +14,72 @@ from .config import CharacterConfig
 from .types import BodyType, FaceShape, ShirtStyle
 
 
-_NECK_CID_RATIOS = {
-    "athlete": (0.174, 0.186, 0.198, 0.218, 0.023),
-    "child": (0.132, 0.141, 0.154, 0.172, 0.018),
-    "software_engineer": (0.164, 0.175, 0.186, 0.202, 0.022),
-    "gridnum_host": (0.164, 0.175, 0.186, 0.202, 0.022),
-    "scientist": (0.160, 0.171, 0.184, 0.204, 0.024),
-    "dev": (0.164, 0.175, 0.186, 0.202, 0.022),
-    "student": (0.156, 0.167, 0.180, 0.198, 0.023),
-    "woman_leader": (0.142, 0.151, 0.165, 0.184, 0.026),
-    "punk": (0.152, 0.161, 0.175, 0.194, 0.024),
-    "businessman": (0.164, 0.176, 0.188, 0.208, 0.024),
-    "gentleman": (0.162, 0.171, 0.186, 0.204, 0.024),
+# True anatomical human neck proportions expressed directly as fractions of actual rendered head size
+# (`head_w = 0.446 * sf * head_scale * face_width`, `head_h = 0.482 * sf * head_scale * face_height`):
+#   - `w_frac` (~0.34..0.42 of head_w): full, sturdy human neck thickness
+#   - `h_frac` (~0.020..0.030 of head_h): compact, natural human chin-to-collar height (never a giraffe neck!)
+#   - `w_col = w_mid / 0.835`: rest shirt collar opening (`2 * 0.432 * w_col = 1.035 * w_mid`) frames the neck cleanly
+_NECK_HEAD_RATIOS = {
+    "athlete":           (0.388, 0.025),
+    "child":             (0.338, 0.020),
+    "software_engineer": (0.415, 0.025),
+    "gridnum_host":      (0.415, 0.025),
+    "scientist":         (0.402, 0.026),
+    "dev":               (0.415, 0.025),
+    "student":           (0.392, 0.026),
+    "woman_leader":      (0.368, 0.030),
+    "punk":              (0.385, 0.026),
+    "businessman":       (0.412, 0.026),
+    "gentleman":         (0.402, 0.026),
 }
 
 _FACE_JAW_FLARE = {
-    FaceShape.SQUARE: 1.096,
-    FaceShape.ROUND: 1.090,
-    FaceShape.OVAL: 1.086,
-    FaceShape.DIAMOND: 1.074,
-    FaceShape.HEART: 1.068,
+    FaceShape.SQUARE: 1.090,
+    FaceShape.ROUND: 1.084,
+    FaceShape.OVAL: 1.080,
+    FaceShape.DIAMOND: 1.070,
+    FaceShape.HEART: 1.064,
 }
 
 
-def _resolve_neck_ratios(cid: str, body: Any, face: Any) -> Tuple[float, float, float, float, float]:
-    """Resolves dimensionless neck width/visibility ratios from character id, body, and face."""
-    if cid in _NECK_CID_RATIOS:
-        mid_r, _, col_r, bot_r, vis_r = _NECK_CID_RATIOS[cid]
-    elif body == BodyType.STOCKY:
-        mid_r, _, col_r, bot_r, vis_r = _NECK_CID_RATIOS["athlete"]
-    elif body == BodyType.CHILD:
-        mid_r, _, col_r, bot_r, vis_r = _NECK_CID_RATIOS["child"]
-    elif body == BodyType.TALL:
-        mid_r, _, col_r, bot_r, vis_r = _NECK_CID_RATIOS["scientist"]
-    elif body == BodyType.SLIM:
-        mid_r, _, col_r, bot_r, vis_r = _NECK_CID_RATIOS["punk"] if face == FaceShape.DIAMOND else _NECK_CID_RATIOS["student"]
-    elif face in (FaceShape.SQUARE, FaceShape.HEART):
-        mid_r, _, col_r, bot_r, vis_r = _NECK_CID_RATIOS["businessman"]
-    elif face == FaceShape.DIAMOND:
-        mid_r, _, col_r, bot_r, vis_r = _NECK_CID_RATIOS["punk"]
-    else:
-        mid_r, _, col_r, bot_r, vis_r = (0.162, 0.173, 0.186, 0.206, 0.024)
-    jaw_r = mid_r * _FACE_JAW_FLARE.get(face, 1.065)
-    return mid_r, jaw_r, col_r, bot_r, vis_r
+def _resolve_neck_head_ratios(cid: str, body: Any, face: Any) -> Tuple[float, float]:
+    """Resolves `(w_mid / head_w, vis_neck / head_h)` human neck ratios from character id, body, and face."""
+    if cid in _NECK_HEAD_RATIOS:
+        return _NECK_HEAD_RATIOS[cid]
+    if body == BodyType.STOCKY:
+        return _NECK_HEAD_RATIOS["athlete"]
+    if body == BodyType.CHILD:
+        return _NECK_HEAD_RATIOS["child"]
+    if body == BodyType.TALL:
+        return _NECK_HEAD_RATIOS["scientist"]
+    if body == BodyType.SLIM:
+        return _NECK_HEAD_RATIOS["punk"] if face == FaceShape.DIAMOND else _NECK_HEAD_RATIOS["student"]
+    if face in (FaceShape.SQUARE, FaceShape.HEART):
+        return _NECK_HEAD_RATIOS["businessman"]
+    if face == FaceShape.DIAMOND:
+        return _NECK_HEAD_RATIOS["punk"]
+    return (0.402, 0.026)
 
 
 def get_neck_specs(sf: float, config: Optional[CharacterConfig]) -> Tuple[float, float, float, float, float]:
-    """Returns `(w_mid, w_jaw, w_col, w_bot, vis_neck)` anatomical neck dimensions adapted to head width."""
+    """Returns `(w_mid, w_jaw, w_col, w_bot, vis_neck)` human neck dimensions locked to rendered head size."""
     cid = getattr(config, "character_id", "") if config else ""
     body = getattr(config, "body_type", BodyType.AVERAGE) if config else BodyType.AVERAGE
     face = getattr(config, "face_shape", FaceShape.OVAL) if config else FaceShape.OVAL
-    face_w_scale = 0.55 + 0.45 * max(0.75, min(1.30, float(getattr(config, "face_width", 1.0) if config else 1.0)))
-    mid_r, jaw_r, col_r, bot_r, vis_r = _resolve_neck_ratios(cid, body, face)
-    return (
-        mid_r * face_w_scale * sf,
-        jaw_r * face_w_scale * sf,
-        col_r * face_w_scale * sf,
-        bot_r * face_w_scale * sf,
-        vis_r * sf,
-    )
+    bp = config.get_body_params() if (config is not None and hasattr(config, "get_body_params")) else {}
+    head_sc = max(0.70, min(1.35, float(bp.get("head_scale", getattr(config, "head_scale", 0.92) if config else 0.92))))
+    face_w = max(0.75, min(1.30, float(getattr(config, "face_width", 1.0) if config else 1.0)))
+    face_h = max(0.75, min(1.30, float(getattr(config, "face_height", 1.0) if config else 1.0)))
+    hw = 0.446 * sf * head_sc * face_w
+    hh = 0.482 * sf * head_sc * face_h
+    w_frac, h_frac = _resolve_neck_head_ratios(cid, body, face)
+    # Soften extreme face_width sliders so neck stays anatomical on ultra-wide or narrow faces
+    w_mid = w_frac * hw * (0.65 + 0.35 / face_w)
+    w_jaw = w_mid * _FACE_JAW_FLARE.get(face, 1.070)
+    w_col = w_mid / 0.835
+    w_bot = w_mid * 1.24
+    vis_neck = h_frac * hh
+    return w_mid, w_jaw, w_col, w_bot, vis_neck
 
 
 def _resolve_jaw_insertion_y(
@@ -145,13 +152,13 @@ class PuppetNeck(Node):
         neck_yaw_mid = 0.55 * head_yaw + 0.45 * body_yaw
         yaw_rad = head_yaw * 0.48
         y_cos, y_sin = math.cos(yaw_rad), math.sin(yaw_rad)
-        body_y_sin = math.sin(body_yaw * 0.48)
-        # Anatomical 3D neck alignment: neck.pos already sits at the 3D collar socket center; upper column tracks
-        # cranial pivot smoothly forward into the jaw instead of pulling backward away from the turned chin
+        body_y_sin = math.sin(body_yaw * 0.52)
+        # Anatomical 3D neck alignment: neck.pos sits at the exact 3D collar socket center; base foreshortens
+        # with cos(body_yaw * 0.52) to stay strictly inside the rotated 3D shirt collar opening at every yaw angle!
         neck_base_shift_x = 0.0
         neck_occ_shift_x = y_sin * w_mid * 0.055
-        yaw_foreshorten_top = 1.0 - 0.062 * (head_yaw ** 2)
-        yaw_foreshorten_bot = 1.0 - 0.058 * (body_yaw ** 2)
+        yaw_foreshorten_top = max(0.78, 0.25 + 0.75 * math.cos(head_yaw * 0.48))
+        yaw_foreshorten_bot = max(0.76, math.cos(body_yaw * 0.52))
 
         is_back = getattr(self, "is_back_view", False)
         skin_base = cfg.get_skin() if (cfg and hasattr(cfg, "get_skin")) else (255, 224, 189)
@@ -189,13 +196,19 @@ class PuppetNeck(Node):
         y_comp_bot = extend_down
         y_comp_top = torso_ly + 0.014 * sf
 
+        waist_sigma = max(0.024 * sf, vis_neck * 1.10)
+        waist_cy = chin_ly * 0.15
+
         def _neck_half_w(ly_val: float) -> float:
             twist_t = _smootherstep((y_twist_bot - ly_val) / max(1e-4, y_twist_bot - y_twist_top)) if ly_val < y_twist_bot else 0.0
             hw_scale = yaw_foreshorten_bot * (1.0 - twist_t) + yaw_foreshorten_top * twist_t
+            # Ultra-subtle C2 anatomical neck curvature (0.985x at mid-neck -> sturdy human column, never pinched!)
+            taper_k = 1.0 - 0.015 * math.exp(-((ly_val - waist_cy) / waist_sigma) ** 2)
+            base_w = w_mid * hw_scale * taper_k
             if ly_val >= y_comp_top:
                 s_c = _smootherstep((ly_val - y_comp_top) / max(1e-4, y_comp_bot - y_comp_top))
-                return 0.5 * (w_mid * hw_scale + (w_bot - w_mid * hw_scale) * s_c)
-            return 0.5 * w_mid * hw_scale
+                return 0.5 * (base_w + (w_bot * yaw_foreshorten_bot - base_w) * s_c)
+            return 0.5 * base_w
 
         def _neck_edge_offsets(ly_val: float) -> Tuple[float, float]:
             """Returns `(dx_left, dx_right)` asymmetric 3D SCM/throat edge modulation under yaw."""
@@ -633,7 +646,7 @@ class PuppetTorso(Node):
 
     def _effective_width(self) -> float:
         yaw = max(-1.0, min(1.0, float(getattr(self, "body_yaw", 0.0))))
-        return self.width * math.cos(yaw * 0.42)
+        return self.width * math.cos(yaw * 0.52)
 
     def get_width(self) -> float:
         """Returns scaled logical torso width."""
@@ -711,7 +724,7 @@ class PuppetTorso(Node):
             neck_rx = max(4.0, w * 0.24)
             neck_ry = max(4.0, h * 0.12)
             b_yaw = max(-1.0, min(1.0, float(getattr(self, "body_yaw", 0.0))))
-            collar_ao_x = float(w * 0.04 * math.sin(b_yaw * 0.42))
+            collar_ao_x = float(w * 0.108 * math.sin(b_yaw * 0.52))
             canvas.save()
             canvas.translate(collar_ao_x, float(top_y + neck_ry * 0.12))
             canvas.scale(1.0, float(neck_ry / neck_rx))
