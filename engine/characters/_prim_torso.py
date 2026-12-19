@@ -73,12 +73,14 @@ def get_neck_specs(sf: float, config: Optional[CharacterConfig]) -> Tuple[float,
     hw = 0.446 * sf * head_sc * face_w
     hh = 0.482 * sf * head_sc * face_h
     w_frac, h_frac = _resolve_neck_head_ratios(cid, body, face)
+    neck_w_mul = max(0.75, min(1.30, float(getattr(config, "neck_width", 1.0)) if config else 1.0))
+    neck_l_mul = max(0.75, min(1.35, float(getattr(config, "neck_length", 1.0)) if config else 1.0))
     # Soften extreme face_width sliders so neck stays anatomical on ultra-wide or narrow faces
-    w_mid = w_frac * hw * (0.65 + 0.35 / face_w)
+    w_mid = w_frac * hw * (0.65 + 0.35 / face_w) * neck_w_mul
     w_jaw = w_mid * _FACE_JAW_FLARE.get(face, 1.070)
     w_col = w_mid / 0.835
     w_bot = w_mid * 1.24
-    vis_neck = h_frac * hh
+    vis_neck = h_frac * hh * neck_l_mul
     return w_mid, w_jaw, w_col, w_bot, vis_neck
 
 
@@ -91,6 +93,7 @@ def _resolve_jaw_insertion_y(
     hw = max(1e-4, 0.5 * head_w)
     hh = max(1e-4, 0.5 * head_h)
     jaw_w = float(getattr(config, "jaw_width", 1.0)) if config is not None else 1.0
+    jaw_a = float(getattr(config, "jaw_angle", 0.5)) if config is not None else 0.5
     chin_l = float(getattr(config, "chin_length", 1.0)) if config is not None else 1.0
     cheek_f = float(getattr(config, "cheek_fullness", 1.0)) if config is not None else 1.0
     fore_h = float(getattr(config, "forehead_height", 1.0)) if config is not None else 1.0
@@ -105,6 +108,7 @@ def _resolve_jaw_insertion_y(
         mod, y_term = _eval_face_shape_mod(
             shape_name, st, ct,
             jaw_width=jaw_w, chin_length=chin_l, cheek_fullness=cheek_f, forehead_height=fore_h,
+            jaw_angle=jaw_a,
         )
         jx = hw * ct * mod
         jy = head_cy + hh * y_term
@@ -460,6 +464,15 @@ def _get_shoulder_specs(w: float, h: float, cr: float = 0.0, config: Optional[Ch
     cid = getattr(config, "character_id", "") if config else ""
     body = getattr(config, "body_type", None) if config else None
     sd, nh, sx, wr, hr, rb, tc, ha = _resolve_shoulder_ratios(cid, body)
+    if config is not None:
+        sh_mul = max(0.75, min(1.35, float(getattr(config, "shoulder_width", 1.0))))
+        w_mul = max(0.70, min(1.35, float(getattr(config, "waist_width", 1.0))))
+        h_mul = max(0.75, min(1.35, float(getattr(config, "hip_width", 1.0))))
+        sx = sx * sh_mul
+        if abs(w_mul - 1.0) > 1e-5 or abs(sh_mul - 1.0) > 1e-5:
+            wr = max(0.62, min(1.22, wr * (w_mul / sh_mul)))
+        if abs(h_mul - 1.0) > 1e-5 or abs(sh_mul - 1.0) > 1e-5:
+            hr = max(0.68, min(1.25, hr * (h_mul / sh_mul)))
     return sd * h, nh * w, sx * w, wr, hr, max(cr, rb * w), tc, ha * h
 
 

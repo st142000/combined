@@ -277,7 +277,8 @@ def _draw_closed_lips(
 ) -> None:
     """Renders closed lips with unified feathered outer vermilion, solid seam interior, and yaw-synced parting curve."""
     n_seg = 40
-    half_t = max(1.35, thickness * 1.28)
+    lip_full = max(0.65, min(1.50, float(getattr(config, "lip_fullness", 1.0)) if config is not None else 1.0))
+    half_t = max(1.35, thickness * 1.28 * lip_full)
     top_pts: List[Tuple[float, float]] = []
     mid_pts: List[Tuple[float, float]] = []
     bot_pts: List[Tuple[float, float]] = []
@@ -945,8 +946,9 @@ def _draw_sculpted_open_mouth(
     n_seg = len(up_pts) - 1
     up_outer: List[Tuple[float, float]] = []
     lo_outer: List[Tuple[float, float]] = []
-    bow_h = lip_w * (1.16 if is_oval else 1.34) * max(0.75, float(up_lip_mul))
-    lo_thick = lip_w * (1.42 if is_oval else 1.66) * max(0.70, float(lo_lip_mul))
+    lip_full = max(0.65, min(1.50, float(getattr(config, "lip_fullness", 1.0)) if config is not None else 1.0))
+    bow_h = lip_w * (1.16 if is_oval else 1.34) * max(0.75, float(up_lip_mul)) * lip_full
+    lo_thick = lip_w * (1.42 if is_oval else 1.66) * max(0.70, float(lo_lip_mul)) * lip_full
 
     for i in range(n_seg + 1):
         u = -1.0 + 2.0 * (i / float(n_seg))

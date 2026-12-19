@@ -151,8 +151,9 @@ class _RigBuilderMixin:
         self.facial_features["brow_R"] = PuppetEyebrow(
             width=brow_w, height=brow_h, is_left=False, color=FEATURE_COLOR, config=cfg,
         )
+        mw_mul = max(0.75, min(1.30, float(getattr(cfg, "mouth_width", 1.0))))
         self.facial_features["mouth"] = PuppetPill(
-            width=0.128 * sf_head, height=0.027 * sf_head, color=MOUTH_COLOR, config=cfg,
+            width=0.128 * sf_head * mw_mul, height=0.027 * sf_head, color=MOUTH_COLOR, config=cfg,
         )
         self.facial_features["nose"] = PuppetNose(
             head_w=self._head_w, head_h=self._head_h, color=cfg.get_skin(), config=cfg,
@@ -395,8 +396,9 @@ class _RigBuilderMixin:
         if not isinstance(cur_mouth, PuppetTalkingMouth):
             if cur_mouth is not None:
                 self.remove(cur_mouth)
+            mw_mul = max(0.75, min(1.30, float(getattr(self.config, "mouth_width", 1.0))))
             cur_mouth = PuppetTalkingMouth(
-                width=0.130 * sf_head,
+                width=0.130 * sf_head * mw_mul,
                 height=0.056 * sf_head,
                 openness=op,
                 width_factor=wf,
@@ -749,24 +751,25 @@ class _RigBuilderMixin:
     def _build_expression_mouth(self, expression: Expression, sf_head: float, m_y: float) -> Any:
         """Constructs the mouth node and computes its local offset for an expression."""
         cfg = self.config
+        mw = max(0.75, min(1.30, float(getattr(cfg, "mouth_width", 1.0))))
         if expression == Expression.HAPPY:
             self._mouth_offset = (0, m_y + 0.002 * sf_head)
-            return PuppetSmile(width=0.168 * sf_head, height=0.064 * sf_head, open_mouth=True, color=MOUTH_COLOR, config=cfg)
+            return PuppetSmile(width=0.168 * sf_head * mw, height=0.064 * sf_head, open_mouth=True, color=MOUTH_COLOR, config=cfg)
         if expression == Expression.SAD:
             self._mouth_offset = (0, m_y + 0.003 * sf_head)
-            return PuppetFrown(width=0.132 * sf_head, height=0.030 * sf_head, thickness=0.023 * sf_head, color=MOUTH_COLOR, config=cfg)
+            return PuppetFrown(width=0.132 * sf_head * mw, height=0.030 * sf_head, thickness=0.023 * sf_head, color=MOUTH_COLOR, config=cfg)
         if expression == Expression.SURPRISED:
             self._mouth_offset = (0, m_y + 0.013 * sf_head)
-            return PuppetOpenMouth(radius=0.039 * sf_head, color=MOUTH_COLOR, config=cfg)
+            return PuppetOpenMouth(radius=0.039 * sf_head * (0.5 + 0.5 * mw), color=MOUTH_COLOR, config=cfg)
         if expression == Expression.ANGRY:
             self._mouth_offset = (0, m_y + 0.001 * sf_head)
-            return PuppetPill(width=0.132 * sf_head, height=0.025 * sf_head, tense=True, color=MOUTH_COLOR, config=cfg)
+            return PuppetPill(width=0.132 * sf_head * mw, height=0.025 * sf_head, tense=True, color=MOUTH_COLOR, config=cfg)
         if expression == Expression.THINKING:
             self._mouth_offset = (0.005 * sf_head, m_y + 0.001 * sf_head)
             self._expr_gaze = (0.016 * sf_head, -0.017 * sf_head)
-            return PuppetSmirk(width=0.114 * sf_head, height=0.031 * sf_head, color=MOUTH_COLOR, config=cfg)
+            return PuppetSmirk(width=0.114 * sf_head * mw, height=0.031 * sf_head, color=MOUTH_COLOR, config=cfg)
         self._mouth_offset = (0, m_y + 0.002 * sf_head)
-        return PuppetPill(width=0.128 * sf_head, height=0.027 * sf_head, tense=False, color=MOUTH_COLOR, config=cfg)
+        return PuppetPill(width=0.128 * sf_head * mw, height=0.027 * sf_head, tense=False, color=MOUTH_COLOR, config=cfg)
 
     def set_expression(self, expression: Expression, force: bool = False, weight: Optional[float] = None) -> None:
         """Changes facial expression, brows, mouth geometry, and optional thinking weight."""

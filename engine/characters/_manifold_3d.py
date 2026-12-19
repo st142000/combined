@@ -526,7 +526,11 @@ def _resolve_3d_arm_muscle(config: Any) -> float:
         base = 0.38
     else:
         base = 0.42
-    return max(0.18, min(0.70, base * (0.75 + 0.25 * arm_mul)))
+    res = max(0.18, min(0.70, base * (0.75 + 0.25 * arm_mul)))
+    musc = max(0.0, min(1.0, float(getattr(config, "muscle_definition", 0.0))))
+    if musc > 1e-5:
+        res = res + (0.78 - res) * musc
+    return res
 
 
 def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> SkeletonRestPose:
@@ -569,7 +573,8 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
     waist_y = -th * 0.10
     chest_y = th * 0.14
     neck_y = th * 0.515
-    vis_neck = max(0.044 * sf, 0.064 * hh)
+    neck_l_mul = max(0.75, min(1.35, float(getattr(config, "neck_length", 1.0))))
+    vis_neck = max(0.044 * sf, 0.064 * hh) * neck_l_mul
     chin_y = th * 0.485 + vis_neck
     head_y = chin_y + hh * 0.12
 
@@ -2168,10 +2173,19 @@ def _compute_torso_profile_envelope(
         zf_h, zb_h = 0.450, 0.460
         zf_b, zb_b = 0.452, 0.462
 
-    hw_chest = sh_x_2d * r_chest * cc_t
-    hw_waist = sh_x_2d * r_waist * cc_t
-    hw_hip = sh_x_2d * r_hip * cc_t
-    hw_hem = sh_x_2d * r_hem * cc_t
+    # Apply independent Phase 2 torso proportion ratios relative to shoulder_width (already baked into sh_x_2d)
+    sh_mul = max(0.75, min(1.35, float(getattr(config, "shoulder_width", 1.0))))
+    ch_mul = max(0.75, min(1.35, float(getattr(config, "chest_width", 1.0))))
+    wa_mul = max(0.70, min(1.35, float(getattr(config, "waist_width", 1.0))))
+    hi_mul = max(0.75, min(1.35, float(getattr(config, "hip_width", 1.0))))
+    r_ch_eff = max(0.70, min(1.22, r_chest * (ch_mul / sh_mul)))
+    r_wa_eff = max(0.62, min(1.20, r_waist * (wa_mul / sh_mul)))
+    r_hi_eff = max(0.68, min(1.25, r_hip * (hi_mul / sh_mul)))
+    r_he_eff = max(0.68, min(1.25, r_hem * (hi_mul / sh_mul)))
+    hw_chest = sh_x_2d * r_ch_eff * cc_t
+    hw_waist = sh_x_2d * r_wa_eff * cc_t
+    hw_hip = sh_x_2d * r_hi_eff * cc_t
+    hw_hem = sh_x_2d * r_he_eff * cc_t
     return (
         hw_chest, hw_waist, hw_hip, hw_hem, hem_turn,
         td_base * zf_w, td_base * zb_w,
@@ -2642,9 +2656,9 @@ def build_connected_torso_arms(
             """Sculpted anatomical upper-arm + smooth elbow bridge + brachioradialis forearm stations."""
             if has_short_sleeve:
                 d_br_ss = float(np.dot(delt_origin - sh_pos, ax))
-                d0_ss = max(ul * 0.20, min(ul * 0.34, d_br_ss + max(ar * 0.24, ul * 0.09)))
-                d1_ss = max(ul * 0.34, min(ul * 0.46, d0_ss + max(ar * 0.28, ul * 0.12)))
-                d2_ss = max(ul * 0.44, min(ul * 0.55, d1_ss + max(ul * 0.09, ar * 0.18)))
+                d0_ss = min(ul * 0.64, max(ul * 0.20, d_br_ss + max(ul * 0.07, min(ul * 0.12, ar * 0.20))))
+                d1_ss = min(ul * 0.70, max(ul * 0.34, d0_ss + max(ul * 0.06, min(ul * 0.11, ar * 0.22))))
+                d2_ss = min(ul * 0.76, max(ul * 0.44, d1_ss + max(ul * 0.05, min(ul * 0.09, ar * 0.16))))
                 top_stations = [
                     (delt_origin,         ar * (0.96 + 0.02 * m_arm), ar * 0.88, ar * 0.93, {uarm_b: 0.68, clav_b: 0.25, BONE_INDEX["spine_chest"]: 0.07}, 0.94, 0.00, 0.00, 0.00, False),
                     (sh_pos + ax * d0_ss, ar * (0.99 + 0.02 * m_arm), ar * 0.91, ar * 0.95, {uarm_b: 0.88, clav_b: 0.12}, 0.97, 0.00, 0.00, ar * 0.01, False),
@@ -2659,7 +2673,7 @@ def build_connected_torso_arms(
                 ]
             return top_stations + [
                 # Smooth deltoid-to-bicep sweep -> crisp compact two-segment elbow hinge matching full-sleeve join!
-                (sh_pos + ax * (max(ul * 0.60, d2_ss + ul * 0.10) if has_short_sleeve else ul * 0.58), ar * (0.91 + 0.03 * m_arm),  ar * (0.84 + 0.015 * m_arm), ar * (0.85 + 0.03 * m_arm),  {uarm_b: 1.00},                0.98, 0.00, 0.00, ar * 0.03 * m_arm,  False),
+                (sh_pos + ax * (min(ul * 0.785, max(ul * 0.60, d2_ss + ul * 0.05)) if has_short_sleeve else ul * 0.58), ar * (0.91 + 0.03 * m_arm),  ar * (0.84 + 0.015 * m_arm), ar * (0.85 + 0.03 * m_arm),  {uarm_b: 1.00},                0.98, 0.00, 0.00, ar * 0.03 * m_arm,  False),
                 (sh_pos + ax * (ul * 0.81),        ar * (0.85 + 0.02 * m_arm),  ar * (0.80 + 0.01 * m_arm),  ar * (0.78 + 0.01 * m_arm),  {uarm_b: 0.96, larm_b: 0.04},  1.00, 0.00, 0.00, ar * 0.01 * m_arm,  False),
                 (sh_pos + ax * (ul * 0.91),        ar * (0.82 + 0.015 * m_arm), ar * (0.780 + 0.008 * m_arm), ar * 0.750,                 {uarm_b: 0.78, larm_b: 0.22},  1.00, 0.00, 0.00, 0.00,               False),
                 (elb_pos,                          ar * (0.805 + 0.015 * m_arm), ar * (0.770 + 0.008 * m_arm), ar * 0.735,                {uarm_b: 0.50, larm_b: 0.50},  1.00, 0.00, 0.00, -ar * 0.01,         True),
@@ -2676,14 +2690,40 @@ def build_connected_torso_arms(
         prev_ring = portal_ring
         portal_pts_ax = np.asarray([builder.verts[v] for v in portal_ring], dtype=np.float64)
         if short_sleeve or long_sleeve:
-            # 2-ring anatomical armpit vault arch at 42-deg A-pose: distributes the ribcage->inner-arm turn
-            # smoothly across a rounded dome while staying strictly inside the ribcage -> zero holes & zero flips!
+            # 2-ring anatomical armpit vault arch at 42-deg A-pose: preserves the snug upward ribcage
+            # dome (zero enclosed armpit holes & fold-free Idle poses) while monotonically converging
+            # bottom/flank X & Z into the first planar arm cross-section (zero bowties, zero >108 deg folds).
             c_hole_s = portal_pts_ax.mean(axis=0)
             out_dir_s = np.array([-1.0 if is_l else 1.0, 0.02, 0.0], dtype=np.float64)
             out_dir_s /= max(1e-6, float(np.linalg.norm(out_dir_s)))
+            sx_arm = -1.0 if is_l else 1.0
+
+            raw_portal_max = max(float(np.dot(pt - sh_pos, ax)) for pt in portal_pts_ax)
+            d_br_target = max(
+                ul * 0.20,
+                min(ul * 0.54, raw_portal_max + max(ar * 0.40, ul * 0.08)),
+            )
+            if short_sleeve:
+                r_top_t, r_bot_t, r_z_t, z_sh_t = (
+                    ar * (0.96 + 0.02 * m_arm), ar * 0.88, ar * 0.93, 0.0,
+                )
+            else:
+                L_slv_pre = max(1e-4, ul + ll_eff)
+                rt_p, rb_p, rz_p, zsh_p = _eval_long_sleeve_radii(d_br_target / L_slv_pre, shirt_style, m_arm)
+                r_top_t, r_bot_t, r_z_t, z_sh_t = ar * rt_p, ar * rb_p, ar * rz_p, ar * zsh_p
+            c_br_t = sh_pos + ax * d_br_target
+            target_br_pts = [
+                c_br_t
+                + up_v * (ku * (r_top_t if ku >= 0.0 else r_bot_t))
+                + fwd_z * (kz * r_z_t + z_sh_t * max(0.0, ku + 0.4) * 0.5)
+                for (ku, kz) in oct_angles
+            ]
+
+            dome_y_w = 0.72 if short_sleeve else (0.68 if is_hoodie else 0.58)
+            p2x_w = 0.38 if is_hoodie else 0.33
             slv_ring_1: List[int] = []
             slv_ring_2: List[int] = []
-            for p_vid, p_xyz in zip(portal_ring, portal_pts_ax):
+            for idx_p, (p_vid, p_xyz, t_xyz) in enumerate(zip(portal_ring, portal_pts_ax, target_br_pts)):
                 r_rad_s = p_xyz - c_hole_s
                 rad_n_s = max(1e-5, float(np.linalg.norm(r_rad_s)))
                 in_rad_s = -r_rad_s / rad_n_s
@@ -2716,6 +2756,41 @@ def build_connected_torso_arms(
                 ])
                 p1_xyz = p_xyz + ext_dir_1 * (ar * 0.160)
                 p2_xyz = p_xyz + ext_dir_2 * (ar * 0.320)
+                if idx_p == 1:
+                    # Monotonic outward step from portal bottom-center while keeping snug vault dome tuck
+                    p1_xyz = p1_xyz.copy()
+                    min_out_x = float(p_xyz[0]) + sx_arm * (ar * 0.060)
+                    target_x1 = float(p1_xyz[0]) * 0.40 + (float(p_xyz[0]) + sx_arm * (ar * 0.090)) * 0.60
+                    p1_xyz[0] = max(min_out_x, target_x1) if sx_arm > 0.0 else min(min_out_x, target_x1)
+                    p2_xyz = p2_xyz.copy()
+                    p2_mid = p1_xyz * 0.50 + t_xyz * 0.50
+                    p2_xyz[0] = float(p2_xyz[0]) * p2x_w + float(p2_mid[0]) * (1.0 - p2x_w)
+                    p2_xyz[1] = float(p2_xyz[1]) * dome_y_w + float(p2_mid[1]) * (1.0 - dome_y_w)
+                    p2_xyz[2] = float(p2_mid[2])
+                elif idx_p in (0, 2):
+                    # Adaptive Z-taper when portal Z depth exceeds arm radius (e.g. slim-arm tailored suits)
+                    z_ov = max(0.0, min(1.0, (abs(float(p_xyz[2])) / max(1e-4, float(ar)) - 1.18) / 0.28))
+                    zb1 = 0.26 + 0.22 * z_ov
+                    p1_xyz = p1_xyz.copy()
+                    p1_xyz[0] = float(p1_xyz[0]) + sx_arm * (ar * (0.075 + 0.040 * z_ov))
+                    p1_xyz[2] = float(p1_xyz[2]) * (1.0 - zb1) + float(t_xyz[2]) * zb1
+                    p2_xyz = p2_xyz.copy()
+                    p2_mid = p1_xyz * 0.50 + t_xyz * 0.50
+                    p2_xyz[0] = float(p2_xyz[0]) * (p2x_w * (1.0 - z_ov)) + float(p2_mid[0]) * ((1.0 - p2x_w) + p2x_w * z_ov)
+                    p2_xyz[1] = float(p2_xyz[1]) * dome_y_w + float(p2_mid[1]) * (1.0 - dome_y_w)
+                    p2_xyz[2] = float(p2_mid[2])
+                elif idx_p in (3, 7):
+                    z_ov = max(0.0, min(1.0, (abs(float(p_xyz[2])) / max(1e-4, float(ar)) - 1.18) / 0.28))
+                    zb1 = 0.26 + 0.22 * z_ov
+                    p1_xyz = p1_xyz.copy()
+                    p1_xyz[2] = float(p1_xyz[2]) * (1.0 - zb1) + float(t_xyz[2]) * zb1
+                    p2_xyz = p2_xyz.copy()
+                    p2_mid = p1_xyz * 0.50 + t_xyz * 0.50
+                    p2_xyz[0] = float(p2_xyz[0]) * (p2x_w * (1.0 - z_ov)) + float(p2_mid[0]) * ((1.0 - p2x_w) + p2x_w * z_ov)
+                    p2_xyz[1] = float(p2_xyz[1]) * 0.55 + float(p2_mid[1]) * 0.45
+                    p2_xyz[2] = float(p2_mid[2])
+                else:
+                    p2_xyz = p2_xyz * 0.60 + (p1_xyz * 0.45 + t_xyz * 0.55) * 0.40
                 slv_ring_1.append(builder.add_vert(p1_xyz, w_s1, tether=0.90, ao=1.0))
                 slv_ring_2.append(builder.add_vert(p2_xyz, w_s2, tether=0.93, ao=1.0))
             for i in range(8):
@@ -2734,21 +2809,27 @@ def build_connected_torso_arms(
             portal_pts_ax = np.asarray([builder.verts[v] for v in prev_ring], dtype=np.float64)
         max_portal_proj = max(float(np.dot(pt - sh_pos, ax)) for pt in portal_pts_ax)
         if short_sleeve:
-            d0_ss_safe = max(ul * 0.16, min(ul * 0.30, max_portal_proj + max(ar * 0.22, ul * 0.05)))
+            d0_ss_safe = min(ul * 0.56, max(d_br_target, max_portal_proj + max(ar * 0.14, ul * 0.04)))
             arm_stations = _bare_arm_stations(sh_pos + ax * d0_ss_safe, True)
         elif long_sleeve:
             L_slv = max(1e-4, ul + ll_eff)
             arm_stations = []
-            u_br_safe = max(0.16, min(0.30, (max_portal_proj + max(ar * 0.22, ul * 0.05)) / max(1e-4, ul)))
-            u0_safe = max(0.26, min(0.38, u_br_safe + max(0.10, (ar * 0.22) / max(1e-4, ul))))
-            u1_safe = max(0.38, min(0.49, u0_safe + 0.11))
-            u2_safe = max(0.49, min(0.60, u1_safe + 0.11))
+            u_br_safe = min(
+                0.55,
+                max(
+                    0.16,
+                    (max_portal_proj + max(ar * 0.20, ul * 0.04)) / max(1e-4, ul),
+                ),
+            )
+            u0_safe = min(0.64, max(0.28, u_br_safe + max(0.08, min(0.14, (ar * 0.18) / max(1e-4, ul)))))
+            u1_safe = min(0.70, max(u0_safe + 0.06, 0.40))
+            u2_safe = min(0.76, max(u1_safe + 0.05, 0.51))
             u_specs = (
                 (u_br_safe, {uarm_b: 0.68, clav_b: 0.25, BONE_INDEX["spine_chest"]: 0.07}, 0.96),
                 (u0_safe,   {uarm_b: 0.88, clav_b: 0.12}, 0.98),
                 (u1_safe,   {uarm_b: 0.96, clav_b: 0.04}, 0.99),
                 (u2_safe,   {uarm_b: 1.00},               1.00),
-                (max(0.64, u2_safe + 0.10), {uarm_b: 1.00}, 1.00),
+                (min(0.785, max(0.64, u2_safe + 0.05)), {uarm_b: 1.00}, 1.00),
                 (0.81, {uarm_b: 0.96, larm_b: 0.04}, 1.00),
                 (0.91, {uarm_b: 0.78, larm_b: 0.22}, 1.00),
                 (1.00, {uarm_b: 0.50, larm_b: 0.50}, 1.00),

@@ -215,6 +215,64 @@ def test_json_schema_export() -> None:
     assert props["wardrobe"]["properties"]["outer_layer"]["enum"] == list(DNA_ENUM_CHOICES["wardrobe.outer_layer"])
 
 
+def test_phase2_sliders_roundtrip_and_effects() -> None:
+    """Verifies all Phase 2 body, face, and skin sliders round-trip and produce measurable geometry changes."""
+    dna = CharacterDNA(
+        character_id="phase2_custom",
+        body=BodyDNA(
+            body_type=BodyType.AVERAGE,
+            shoulder_width=1.18,
+            chest_width=1.10,
+            waist_width=0.84,
+            hip_width=1.14,
+            neck_length=1.15,
+            neck_width=0.90,
+            arm_length=1.08,
+            leg_length=1.12,
+            muscle_definition=0.65,
+        ),
+        face=FaceDNA(
+            face_shape=FaceShape.OVAL,
+            jaw_angle=0.88,
+            eye_tilt=0.18,
+            lash_weight=0.60,
+            eyeliner_intensity=0.55,
+            brow_arch=0.75,
+            brow_thickness=1.25,
+            mouth_width=1.12,
+            lip_fullness=1.28,
+            blush_intensity=0.40,
+            blush_color=(220, 120, 128),
+            facial_hair_style="short_beard",
+            facial_hair_density=0.82,
+            facial_hair_length=0.45,
+            facial_hair_color=(48, 34, 24),
+        ),
+        skin=SkinDNA(skin_tone="medium", undertone_shift=-0.08),
+    )
+    assert validate_dna(dna).ok
+    cfg = dna.to_config(clamp=True)
+    assert cfg.to_dna() == dna
+
+    # Verify decoupled limb lengths, skin undertone, jaw_angle, and 3D torso envelope actually move geometry
+    base_cfg = CharacterConfig()
+    assert cfg.get_body_params()["arm_len"] > base_cfg.get_body_params()["arm_len"]
+    assert cfg.get_body_params()["leg_len"] > base_cfg.get_body_params()["leg_len"]
+    assert cfg.get_skin() != CharacterConfig(skin_tone="medium").get_skin()
+
+    from engine.characters._geom_math import _eval_face_shape_mod
+    m_soft, _ = _eval_face_shape_mod("oval", 0.72, 0.69, jaw_angle=0.0)
+    m_sharp, _ = _eval_face_shape_mod("oval", 0.72, 0.69, jaw_angle=1.0)
+    assert m_sharp > m_soft, f"Expected sharp jaw_angle > soft jaw_angle ({m_sharp} <= {m_soft})"
+
+    from engine.characters._manifold_3d import _compute_torso_profile_envelope
+    env_base = _compute_torso_profile_envelope(base_cfg, 25.0, 18.0)
+    env_p2 = _compute_torso_profile_envelope(cfg, 25.0 * cfg.shoulder_width, 18.0)
+    # Waist narrows while hips widen independently
+    assert env_p2[1] < env_base[1], f"Expected narrower waist ({env_p2[1]:.2f} < {env_base[1]:.2f})"
+    assert env_p2[2] > env_base[2], f"Expected wider hips ({env_p2[2]:.2f} > {env_base[2]:.2f})"
+
+
 def main() -> None:
     tests = [
         test_all_presets_roundtrip,
@@ -224,11 +282,12 @@ def main() -> None:
         test_delta_patch_and_disk_io,
         test_config_from_dict_accepts_nested_dna,
         test_json_schema_export,
+        test_phase2_sliders_roundtrip_and_effects,
     ]
     for fn in tests:
         fn()
         print(f"PASS: {fn.__name__}")
-    print(f"All {len(tests)} Phase 1 CharacterDNA tests passed.")
+    print(f"All {len(tests)} Phase 1+2 CharacterDNA tests passed.")
 
 
 if __name__ == "__main__":

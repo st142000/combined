@@ -14,7 +14,7 @@ from .config import CharacterConfig
 from .types import FaceShape
 
 
-_EYEBROW_PATH_CACHE: Dict[Tuple[float, float, bool], skia.Path] = {}
+_EYEBROW_PATH_CACHE: Dict[Tuple[float, float, bool, float], skia.Path] = {}
 
 
 _EYE_EXPR_MULTS: Dict[str, Tuple[float, float, float, float]] = {
@@ -59,11 +59,13 @@ def _almond_eye_anchors(
     is_left: bool,
     expr: str,
     expr_mults: Optional[Tuple[float, float, float, float]] = None,
+    eye_tilt: float = 0.0,
 ) -> Dict[str, Tuple[float, float]]:
     """Computes medial/lateral canthus and eyelid cubic control points for an eye contour."""
     nose_dir = 1.0 if is_left else -1.0
-    xm, ym = cx + rx * nose_dir, cy + 0.05 * ry
-    xl, yl = cx - rx * nose_dir, cy - 0.04 * ry
+    tilt_dy = max(-0.35, min(0.35, float(eye_tilt))) * ry * 0.95
+    xm, ym = cx + rx * nose_dir, cy + 0.05 * ry + tilt_dy * 0.25
+    xl, yl = cx - rx * nose_dir, cy - 0.04 * ry - tilt_dy
     c1x, c2x = xm + 0.35 * (xl - xm), xm + 0.72 * (xl - xm)
     c3x, c4x = xl + 0.35 * (xm - xl), xl + 0.75 * (xm - xl)
 
@@ -146,6 +148,9 @@ _EYE_CANVAS_DEFAULTS: Dict[str, Any] = {
     "blink": 0.0,
     "yaw_scale": 1.0,
     "head_yaw": 0.0,
+    "eye_tilt": 0.0,
+    "lash_weight": 0.0,
+    "eyeliner_intensity": 0.0,
 }
 
 
@@ -155,7 +160,11 @@ def _draw_realistic_eye_canvas(canvas: skia.Canvas, cx: float, cy: float, rx: fl
     opacity = int(cfg["opacity"])
     if opacity <= 0 or rx <= 0.5 or ry <= 0.5:
         return
-    a = _almond_eye_anchors(cx, cy, rx, ry, cfg["is_left"], cfg["expr"], expr_mults=cfg.get("expr_mults"))
+    a = _almond_eye_anchors(
+        cx, cy, rx, ry, cfg["is_left"], cfg["expr"],
+        expr_mults=cfg.get("expr_mults"),
+        eye_tilt=float(cfg.get("eye_tilt", 0.0)),
+    )
     b_raw = max(0.0, min(1.0, float(cfg.get("blink", 0.0))))
     b = b_raw * b_raw * (3.0 - 2.0 * b_raw)
     u1 = (a["c1"][0] + (a["c4"][0] - a["c1"][0]) * b, a["c1"][1] + (a["c4"][1] - a["c1"][1]) * b)
@@ -181,7 +190,8 @@ def _draw_realistic_eye_canvas(canvas: skia.Canvas, cx: float, cy: float, rx: fl
         poff = cfg["pupil_offset"]
         _draw_eye_iris_and_pupil(canvas, cx + poff[0], cy + poff[1], iris_r, min(pr, iris_r * 0.50), cfg["iris_color"], inner_alpha, yaw_scale=float(cfg.get("yaw_scale", 1.0)), head_yaw=float(cfg.get("head_yaw", 0.0)))
 
-        h_lash = max(0.4, ry * 0.26 * (1.0 - b_raw * 0.75))
+        lash_w = max(0.0, min(1.0, float(cfg.get("lash_weight", 0.0))))
+        h_lash = max(0.4, ry * (0.26 + 0.20 * lash_w) * (1.0 - b_raw * 0.75))
         lash = skia.Path()
         lash.moveTo(*a["m"])
         lash.cubicTo(*u1, *u2, *a["l"])
@@ -194,8 +204,34 @@ def _draw_realistic_eye_canvas(canvas: skia.Canvas, cx: float, cy: float, rx: fl
     lid_stroke = skia.Path()
     lid_stroke.moveTo(*a["m"])
     lid_stroke.cubicTo(*u1, *u2, *a["l"])
-    rim_w = max(0.4, ry * (0.10 + 0.14 * b))
+    lash_w_ext = max(0.0, min(1.0, float(cfg.get("lash_weight", 0.0))))
+    liner_i = max(0.0, min(1.0, float(cfg.get("eyeliner_intensity", 0.0))))
+    rim_w = max(0.4, ry * (0.10 + 0.14 * b + 0.10 * lash_w_ext + 0.09 * liner_i))
     canvas.drawPath(lid_stroke, skia.Paint(AntiAlias=True, Color=skia.ColorSetARGB(int(235 * (opacity / 255.0)), 28, 22, 24), Style=skia.Paint.kStroke_Style, StrokeWidth=rim_w, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join))
+    if liner_i > 0.02 and inner_alpha > 2:
+        # Subtle tapered lateral eyeliner flick anchored to lateral canthus
+        out_dir = -1.0 if cfg["is_left"] else 1.0
+        xl_e, yl_e = a["l"]
+        wing_len = rx * (0.14 + 0.18 * liner_i) * max(0.45, float(cfg.get("yaw_scale", 1.0)))
+        wing_lift = ry * (0.12 + 0.16 * liner_i) * (1.0 - b * 0.65)
+        wing_p = skia.Path()
+        wing_p.moveTo(float(xl_e - out_dir * rx * 0.12), float(yl_e - ry * 0.03))
+        wing_p.quadTo(
+            float(xl_e + out_dir * wing_len * 0.45),
+            float(yl_e - wing_lift * 0.35),
+            float(xl_e + out_dir * wing_len),
+            float(yl_e - wing_lift),
+        )
+        canvas.drawPath(
+            wing_p,
+            skia.Paint(
+                AntiAlias=True,
+                Color=skia.ColorSetARGB(clamp_u8((170 + 75 * liner_i) * (inner_alpha / 255.0)), 20, 16, 20),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(0.5, ry * (0.10 + 0.11 * liner_i)),
+                StrokeCap=skia.Paint.kRound_Cap,
+            ),
+        )
     if inner_alpha > 2:
         low_rim = skia.Path()
         low_rim.moveTo(*a["l"])
@@ -268,22 +304,33 @@ class PuppetEye(Node):
             canvas_eye.translate(float(cx), float(cy_draw))
             canvas_eye.rotate(eye_rot)
             canvas_eye.translate(float(-cx), float(-cy_draw))
-        _draw_realistic_eye_canvas(canvas_eye, cx, cy_draw, prx, pry, is_left=self.is_left, pupil_offset=local_poff, pupil_radius=pupil_r, iris_color=ic, expr=expr, expr_mults=emults, opacity=int(self.opacity), blink=blink, yaw_scale=yaw_sc, head_yaw=float(getattr(self, "head_yaw", 0.0)))
+        _draw_realistic_eye_canvas(
+            canvas_eye, cx, cy_draw, prx, pry,
+            is_left=self.is_left, pupil_offset=local_poff, pupil_radius=pupil_r,
+            iris_color=ic, expr=expr, expr_mults=emults, opacity=int(self.opacity),
+            blink=blink, yaw_scale=yaw_sc, head_yaw=float(getattr(self, "head_yaw", 0.0)),
+            eye_tilt=float(getattr(cfg, "eye_tilt", 0.0)) if cfg else 0.0,
+            lash_weight=float(getattr(cfg, "lash_weight", 0.0)) if cfg else 0.0,
+            eyeliner_intensity=float(getattr(cfg, "eyeliner_intensity", 0.0)) if cfg else 0.0,
+        )
         if abs(eye_rot) > 0.01:
             canvas_eye.restore()
 
 
-def _get_eyebrow_path(w: float, h: float, is_left: bool = True) -> skia.Path:
-    """Builds and caches a tapered arched eyebrow `skia.Path`."""
-    key = (round(float(w), 1), round(float(h), 1), is_left)
+def _get_eyebrow_path(w: float, h: float, is_left: bool = True, arch: float = 0.35) -> skia.Path:
+    """Builds and caches a tapered arched eyebrow `skia.Path` with configurable arch curvature."""
+    arch_c = max(0.0, min(1.0, float(arch)))
+    key = (round(float(w), 1), round(float(h), 1), is_left, round(arch_c, 2))
     if key in _EYEBROW_PATH_CACHE:
         return _EYEBROW_PATH_CACHE[key]
+    # arch=0.35 reproduces the exact canonical 0.22 arch curvature; 0.0 flattens, 1.0 gives a high sculpted arch
+    arch_amp = 0.22 + (arch_c - 0.35) * 0.56
     pts: List[Tuple[float, float]] = []
     for i in range(48):
         theta = 2.0 * math.pi * i / 48.0
         ct, st = math.cos(theta), math.sin(theta)
         lx = (float(w) / 2.0) * ct * (1.0 if is_left else -1.0)
-        ly = (-float(h) * 0.22 * (1.0 - ct * ct) + float(h) * 0.08 * ct) + (float(h) / 2.0) * (0.725 + 0.375 * ct) * st
+        ly = (-float(h) * arch_amp * (1.0 - ct * ct) + float(h) * 0.08 * ct) + (float(h) / 2.0) * (0.725 + 0.375 * ct) * st
         pts.append((lx, ly))
     path = skia.Path()
     path.moveTo(float(pts[0][0]), float(pts[0][1]))
@@ -309,7 +356,10 @@ class PuppetEyebrow(Node):
             return
         cx, cy, sc = self.resolve_screen_transform(surface, camera)
         yaw_sc = max(0.55, min(1.12, float(getattr(self, "yaw_scale", 1.0))))
-        w, h = max(1.0, float(self.width * sc * yaw_sc)), max(0.6, float(self.height * sc))
+        cfg = getattr(self, "config", None)
+        b_thick = max(0.55, min(1.60, float(getattr(cfg, "brow_thickness", 1.0)) if cfg else 1.0))
+        b_arch = float(getattr(cfg, "brow_arch", 0.35)) if cfg else 0.35
+        w, h = max(1.0, float(self.width * sc * yaw_sc)), max(0.6, float(self.height * sc * b_thick))
         if w <= 0.2 or h <= 0.2:
             return
         canvas = surface.canvas if hasattr(surface, "canvas") else surface
@@ -317,7 +367,7 @@ class PuppetEyebrow(Node):
         canvas.translate(float(cx), float(cy))
         if abs(self.rotation) > 0.01:
             canvas.rotate(-self.rotation)
-        canvas.drawPath(_get_eyebrow_path(w, h, self.is_left), skia.Paint(Color=_parse_color(self.color, self.opacity / 255.0), Style=skia.Paint.kFill_Style, AntiAlias=True))
+        canvas.drawPath(_get_eyebrow_path(w, h, self.is_left, arch=b_arch), skia.Paint(Color=_parse_color(self.color, self.opacity / 255.0), Style=skia.Paint.kFill_Style, AntiAlias=True))
         canvas.restore()
 
 
@@ -517,30 +567,35 @@ def _draw_head_25d_volume(
                 cb_alpha = clamp_u8(hi_a * 0.86 * (0.40 + 0.60 * cb_sc) * (0.38 + 0.62 * cb_ndotl))
                 _draw_feathered_oval(cb_x, cb_y, cb_rx, h * 0.042, lit_rgb, cb_alpha)
 
-        # Subtle warm cheek tint centered along zygomatic cheek apple with true spherical normal foreshortening
+        # Subtle warm cheek tint + optional cosmetic blush anchored to 3D zygomatic volume
         lum_h = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
-        blush_a = clamp_u8((26 + 8 * (1.0 - 0.35 * lum_h)) * d * eff_a)
+        extra_blush = max(0.0, min(1.0, float(getattr(config, "blush_intensity", 0.0)) if config else 0.0))
+        blush_a = clamp_u8(((26 + 8 * (1.0 - 0.35 * lum_h)) * d + 62.0 * extra_blush) * eff_a)
         if blush_a > 1:
             shape_val = getattr(config, "face_shape", None) if config else None
             shape_name = shape_val.value if hasattr(shape_val, "value") else str(shape_val or "oval").lower()
             cheek_full = max(0.75, min(1.30, float(getattr(config, "cheek_fullness", 1.0)) if config else 1.0))
             shape_narrow = 0.90 if shape_name in ("heart", "diamond") else (1.03 if shape_name == "round" else 1.0)
             cheek_y = h * (0.144 + (0.008 if shape_name == "round" else 0.0)) + jaw_drop * h * 0.012 + pitch_dy_h * 0.96
-            cheek_ry = h * 0.044
+            cheek_ry = h * (0.044 + 0.016 * extra_blush)
             z_cheek = w * 0.255 * shape_narrow
             cx_base = w * 0.236 * shape_narrow * (0.86 + 0.14 * cheek_full)
-            blush_rgb = (
-                clamp_u8(r * 0.52 + 236.0 * 0.48),
-                clamp_u8(g * 0.44 + 106.0 * 0.56),
-                clamp_u8(b * 0.42 + 94.0 * 0.58),
-            )
+            custom_blush = getattr(config, "blush_color", None) if config else None
+            if custom_blush is not None and extra_blush > 1e-4:
+                blush_rgb = (clamp_u8(custom_blush[0]), clamp_u8(custom_blush[1]), clamp_u8(custom_blush[2]))
+            else:
+                blush_rgb = (
+                    clamp_u8(r * (0.52 - 0.16 * extra_blush) + 236.0 * (0.48 + 0.16 * extra_blush)),
+                    clamp_u8(g * (0.44 - 0.14 * extra_blush) + 106.0 * (0.56 + 0.14 * extra_blush)),
+                    clamp_u8(b * (0.42 - 0.10 * extra_blush) + 94.0 * (0.58 + 0.10 * extra_blush)),
+                )
             phi_bl = 0.46
             sin_bl, cos_bl = math.sin(phi_bl), math.cos(phi_bl)
             for side in (-1.0, 1.0):
                 cx_c = side * cx_base * yc_h + z_cheek * ys_h
                 nz_bl = -side * sin_bl * ys_h + cos_bl * yc_h
                 b_sc = max(0.30, min(1.05, nz_bl / cos_bl))
-                cheek_rx = max(2.2, w * 0.090 * b_sc)
+                cheek_rx = max(2.2, w * (0.090 + 0.025 * extra_blush) * b_sc)
                 _draw_feathered_oval(cx_c, cheek_y, cheek_rx, cheek_ry, blush_rgb, clamp_u8(blush_a * (0.45 + 0.55 * b_sc)))
 
         # 4. Mentolabial fold shadow below lower lip + chin eminence highlight (C-infinity smooth across all yaws!)
@@ -1333,6 +1388,141 @@ class PuppetNose(Node):
         canvas.restore()
 
 
+def _draw_facial_hair(
+    canvas: skia.Canvas,
+    head_path: skia.Path,
+    pts: List[Tuple[float, float]],
+    w: float,
+    h: float,
+    eff_a: float,
+    head_yaw: float,
+    jaw_drop: float,
+    head_pitch: float,
+    cfg: Optional[Any],
+) -> None:
+    """Renders yaw-aware parametric facial hair (stubble, mustache, goatee, short/full beard)."""
+    if cfg is None or eff_a <= 0.01:
+        return
+    style = str(getattr(cfg, "facial_hair_style", "none") or "none").strip().lower()
+    if style in ("", "none"):
+        return
+    raw_dens = float(getattr(cfg, "facial_hair_density", 0.0))
+    dens = max(0.0, min(1.0, raw_dens if raw_dens > 1e-4 else 0.72))
+    if dens <= 0.01:
+        return
+    fh_len = max(0.0, min(1.0, float(getattr(cfg, "facial_hair_length", 0.0))))
+    custom_col = getattr(cfg, "facial_hair_color", None)
+    if custom_col is not None:
+        hr, hg, hb = clamp_u8(custom_col[0]), clamp_u8(custom_col[1]), clamp_u8(custom_col[2])
+    elif hasattr(cfg, "get_hair_rgb"):
+        hr, hg, hb = cfg.get_hair_rgb()
+    else:
+        hr, hg, hb = (55, 38, 25)
+    fh_rgb = (hr, hg, hb)
+    fh_dark = shade_rgb(fh_rgb, 0.76)
+
+    yaw_r = max(-1.0, min(1.0, float(head_yaw))) * 0.48
+    yc, ys = math.cos(yaw_r), math.sin(yaw_r)
+    mouth_off = float(getattr(cfg, "mouth_y_offset", 0.0))
+    pitch_dy = -max(-0.5, min(0.5, float(head_pitch))) * (h * 0.026)
+    mouth_y = h * (0.315 + mouth_off) + pitch_dy
+    jaw_dy = jaw_drop * h * 0.075
+    cx_front = w * 0.335 * ys
+
+    def _draw_mustache_shape(alpha_mul: float) -> None:
+        ma = clamp_u8(232 * dens * alpha_mul * eff_a)
+        if ma <= 2:
+            return
+        mw = w * (0.145 + 0.040 * fh_len) * max(0.68, yc)
+        mh = h * (0.030 + 0.020 * fh_len)
+        my = mouth_y - h * 0.044
+        mx = cx_front
+        mp = skia.Path()
+        mp.moveTo(float(mx), float(my - mh * 0.22))
+        mp.cubicTo(float(mx + mw * 0.36), float(my - mh * 0.75), float(mx + mw * 0.88), float(my - mh * 0.15), float(mx + mw), float(my + mh * (0.65 + 0.45 * fh_len)))
+        mp.cubicTo(float(mx + mw * 0.62), float(my + mh * 0.42), float(mx + mw * 0.24), float(my + mh * 0.18), float(mx), float(my + mh * 0.14))
+        mp.cubicTo(float(mx - mw * 0.24), float(my + mh * 0.18), float(mx - mw * 0.62), float(my + mh * 0.42), float(mx - mw), float(my + mh * (0.65 + 0.45 * fh_len)))
+        mp.cubicTo(float(mx - mw * 0.88), float(my - mh * 0.15), float(mx - mw * 0.36), float(my - mh * 0.75), float(mx), float(my - mh * 0.22))
+        mp.close()
+        grad = skia.GradientShader.MakeLinear(
+            points=[skia.Point(float(mx), float(my - mh)), skia.Point(float(mx), float(my + mh * 1.2))],
+            colors=[_parse_color(fh_rgb, ma / 255.0), _parse_color(fh_dark, ma / 255.0)],
+        )
+        canvas.drawPath(mp, skia.Paint(Shader=grad, Style=skia.Paint.kFill_Style, AntiAlias=True))
+
+    if style == "mustache":
+        _draw_mustache_shape(1.0)
+        return
+
+    # Lower-jaw contour slice used for stubble / short_beard / full_beard
+    if style in ("stubble", "short_beard", "full_beard"):
+        is_stubble = (style == "stubble")
+        is_full = (style == "full_beard")
+        y_top_cut = h * (0.14 if is_full else (0.19 if style == "short_beard" else 0.17)) + pitch_dy * 0.6
+        beard_alpha = dens * (0.34 if is_stubble else (0.86 if style == "short_beard" else 0.96)) * eff_a
+        drop_ext = h * (0.0 if is_stubble else ((0.025 + 0.045 * fh_len) if style == "short_beard" else (0.065 + 0.120 * fh_len)))
+
+        beard_pts: List[Tuple[float, float]] = []
+        for px, py in pts:
+            if py >= y_top_cut:
+                t_low = max(0.0, min(1.0, (py - y_top_cut) / max(1e-4, h * 0.50 + jaw_dy - y_top_cut)))
+                out_w = 1.0 + (0.0 if is_stubble else ((0.02 + 0.025 * fh_len) if style == "short_beard" else (0.045 + 0.045 * fh_len))) * (t_low ** 0.85)
+                beard_pts.append((px * out_w, py + drop_ext * (t_low ** 1.25)))
+
+        if len(beard_pts) >= 6:
+            # Sort lower-jaw perimeter left-to-right along bottom, then close across sculpted cheek/mouth top line
+            bp_path = skia.Path()
+            p_start = beard_pts[0]
+            p_end = beard_pts[-1]
+            bp_path.moveTo(float(p_start[0]), float(p_start[1]))
+            for pt in beard_pts[1:]:
+                bp_path.lineTo(float(pt[0]), float(pt[1]))
+            # Smooth cheek-to-mouth upper beard border dipping cleanly beneath cheekbones
+            cheek_dip_y = mouth_y - h * (0.065 if is_full else 0.045)
+            bp_path.quadTo(float(cx_front), float(cheek_dip_y), float(p_start[0]), float(p_start[1]))
+            bp_path.close()
+
+            canvas.save()
+            if is_stubble:
+                canvas.clipPath(head_path, doAntiAlias=True)
+            grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(float(cx_front), float(y_top_cut)), skia.Point(float(cx_front), float(h * 0.52 + jaw_dy + drop_ext))],
+                colors=[
+                    _parse_color(fh_rgb, beard_alpha * (0.45 if is_stubble else 0.88)),
+                    _parse_color(fh_dark, beard_alpha),
+                ],
+            )
+            paint = skia.Paint(Shader=grad, Style=skia.Paint.kFill_Style, AntiAlias=True)
+            if is_stubble:
+                paint.setMaskFilter(skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.8, w * 0.012)))
+            canvas.drawPath(bp_path, paint)
+            canvas.restore()
+
+            if not is_stubble:
+                _draw_mustache_shape(0.95)
+        return
+
+    if style == "goatee":
+        ga = clamp_u8(230 * dens * eff_a)
+        if ga > 2:
+            gx = cx_front
+            gw = w * (0.140 + 0.038 * fh_len) * max(0.68, yc)
+            gy_top = mouth_y + h * 0.025 + jaw_dy * 0.45
+            gy_bot = h * (0.505 + 0.065 * fh_len) + jaw_dy
+            gp = skia.Path()
+            gp.moveTo(float(gx - gw * 0.82), float(gy_top))
+            gp.quadTo(float(gx), float(gy_top + h * 0.032), float(gx + gw * 0.82), float(gy_top))
+            gp.cubicTo(float(gx + gw * 1.05), float(0.5 * (gy_top + gy_bot)), float(gx + gw * 0.65), float(gy_bot), float(gx), float(gy_bot + h * 0.015))
+            gp.cubicTo(float(gx - gw * 0.65), float(gy_bot), float(gx - gw * 1.05), float(0.5 * (gy_top + gy_bot)), float(gx - gw * 0.82), float(gy_top))
+            gp.close()
+            grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(float(gx), float(gy_top)), skia.Point(float(gx), float(gy_bot))],
+                colors=[_parse_color(fh_rgb, ga / 255.0), _parse_color(fh_dark, ga / 255.0)],
+            )
+            canvas.drawPath(gp, skia.Paint(Shader=grad, Style=skia.Paint.kFill_Style, AntiAlias=True))
+        _draw_mustache_shape(0.92)
+
+
 class PuppetHead(Node):
     """Configurable character cranial shape with 2.5D volume lighting, yaw-aware ears, and jaw drop."""
 
@@ -1408,6 +1598,9 @@ class PuppetHead(Node):
                 head_pitch=head_pitch,
                 config=cfg,
             )
+
+        if not is_back and cfg is not None and getattr(cfg, "facial_hair_style", "none") != "none":
+            _draw_facial_hair(canvas, head_path, pts, w, h, eff_a, head_yaw, jaw_drop, head_pitch, cfg)
 
         if cfg and getattr(cfg, "face_border", False):
             custom = getattr(cfg, "face_border_color", None)

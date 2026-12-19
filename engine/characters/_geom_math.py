@@ -31,6 +31,7 @@ def _eval_face_shape_mod(
     chin_length: float = 1.0,
     cheek_fullness: float = 1.0,
     forehead_height: float = 1.0,
+    jaw_angle: float = 0.5,
 ) -> Tuple[float, float]:
     """Returns `(width_mod, y_coord_term)` for sculpted C1-smooth cranial and jaw silhouettes."""
     if "square" in shape_name:
@@ -69,6 +70,12 @@ def _eval_face_shape_mod(
         if jaw_width != 1.0:
             jaw_band = (st ** 1.35) * (1.0 - 0.35 * (st ** 3))
             mod *= 1.0 + (jaw_width - 1.0) * jaw_band
+        if abs(jaw_angle - 0.5) > 1e-4:
+            # C1-continuous gonial corner modulation (0.5 = identity; >0.5 sharper/squarer, <0.5 softer/rounder)
+            ja_delta = max(-0.5, min(0.5, float(jaw_angle) - 0.5)) * 2.0
+            gonial_w = (st ** 2.6) * ((1.0 - st) ** 1.35) * 4.2
+            mod *= 1.0 + 0.125 * ja_delta * gonial_w
+            y_term += 0.022 * ja_delta * (ct ** 2) * (st ** 1.6)
         if chin_length != 1.0:
             y_term *= 1.0 + (chin_length - 1.0) * (st ** 1.5)
     elif forehead_height != 1.0:
@@ -88,6 +95,7 @@ def get_face_points(
     chin_length: float = 1.0,
     cheek_fullness: float = 1.0,
     forehead_height: float = 1.0,
+    jaw_angle: float = 0.5,
     config: Optional[Any] = None,
 ) -> List[Tuple[float, float]]:
     """Computes C1-smooth contour points for OVAL, ROUND, SQUARE, DIAMOND, or HEART faces with optional 2.5D yaw, jaw articulation, and deformation."""
@@ -100,6 +108,8 @@ def get_face_points(
             cheek_fullness = float(getattr(config, "cheek_fullness", 1.0))
         if forehead_height == 1.0:
             forehead_height = float(getattr(config, "forehead_height", 1.0))
+        if abs(jaw_angle - 0.5) <= 1e-6:
+            jaw_angle = float(getattr(config, "jaw_angle", 0.5))
 
     num_pts = max(360, int(round(math.pi * (w + h) * 0.5)))
     name = face_shape.value if hasattr(face_shape, "value") else str(face_shape).lower()
@@ -127,6 +137,7 @@ def get_face_points(
             chin_length=chin_length,
             cheek_fullness=cheek_fullness,
             forehead_height=forehead_height,
+            jaw_angle=jaw_angle,
         )
         # Smooth lateral width: cranium follows rotated ellipsoid rim; lower jaw softly foreshortens via y_cos toward anterior chin
         st_pos = max(0.0, st)

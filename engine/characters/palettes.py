@@ -48,6 +48,21 @@ def _hsv_to_clamped_rgb(
     )
 
 
+def apply_skin_undertone(
+    face_rgb: Tuple[int, int, int],
+    undertone_shift: float = 0.0,
+) -> Tuple[int, int, int]:
+    """Applies a subtle warm/cool HSV hue shift to a skin RGB color (identity when shift == 0.0)."""
+    r, g, b = int(face_rgb[0]), int(face_rgb[1]), int(face_rgb[2])
+    base = (max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)))
+    sh = max(-0.15, min(0.15, float(undertone_shift)))
+    if abs(sh) <= 1e-6:
+        return base
+    h, s, v = colorsys.rgb_to_hsv(base[0] / 255.0, base[1] / 255.0, base[2] / 255.0)
+    # Positive shifts cooler/rosier slightly; negative shifts warmer/golden subtly
+    return _hsv_to_clamped_rgb(h, s, v, sh * 0.18, 1.0 + abs(sh) * 0.15, 1.0)
+
+
 def derive_skin_triad(face_rgb: Tuple[int, int, int]) -> Dict[str, Tuple[int, int, int]]:
     """Derives studio (face/limb, neck shadow, warm contour line) colors for arbitrary RGB skin tones."""
     r, g, b = int(face_rgb[0]), int(face_rgb[1]), int(face_rgb[2])
@@ -99,4 +114,4 @@ HAIR_COLORS = {
     "light_gray":       (210, 208, 205),
 }
 
-__all__ = ["HAIR_COLORS", "SKIN_TONES", "SKIN_TRIADS", "derive_skin_triad"]
+__all__ = ["HAIR_COLORS", "SKIN_TONES", "SKIN_TRIADS", "apply_skin_undertone", "derive_skin_triad"]

@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, fields
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .types import FaceShape, BodyType, HairStyle, ShirtStyle
-from .palettes import SKIN_TONES, SKIN_TRIADS, HAIR_COLORS, derive_skin_triad
+from .palettes import SKIN_TONES, SKIN_TRIADS, HAIR_COLORS, apply_skin_undertone, derive_skin_triad
 
 
 def _coerce_enum(enum_cls: Any, val: Any, default: Any) -> Any:
@@ -70,6 +70,15 @@ class CharacterConfig:
     limb_thickness: float = 1.0       # multiplier on limb thickness
     arm_thickness: float = 1.0        # multiplier on arm thickness specifically
     leg_thickness: float = 1.0        # multiplier on leg thickness specifically
+    shoulder_width: float = 1.0       # independent biacromial shoulder span multiplier
+    chest_width: float = 1.0          # independent upper-torso / chest breadth multiplier
+    waist_width: float = 1.0          # independent waist taper multiplier
+    hip_width: float = 1.0            # independent pelvis / hip width multiplier
+    neck_length: float = 1.0          # independent neck vertical length multiplier
+    neck_width: float = 1.0           # independent neck diameter multiplier
+    arm_length: float = 1.0           # independent arm length multiplier
+    leg_length: float = 1.0           # independent leg length multiplier
+    muscle_definition: float = 0.0    # anatomical muscle sculpting boost (0.0 = archetype default)
 
     # Face
     face_shape: FaceShape = FaceShape.OVAL
@@ -77,16 +86,23 @@ class CharacterConfig:
     face_width: float = 1.0           # multiplier
     face_height: float = 1.0          # multiplier
     jaw_width: float = 1.0            # multiplier on lower-jaw / gonial contour width
+    jaw_angle: float = 0.5            # jaw contour angularity (0=soft/round, 0.5=shape default, 1=sharp/square)
     chin_length: float = 1.0          # multiplier on chin vertical drop
     cheek_fullness: float = 1.0       # multiplier on mid-face / cheekbone width
     forehead_height: float = 1.0      # multiplier on upper cranial vault height
     eye_size: float = 0.86            # multiplier on eye radius
     pupil_size: float = 1.0           # multiplier on pupil radius
     eye_spacing: float = 1.0          # multiplier on distance between eyes
+    eye_tilt: float = 0.0             # canthal tilt (-0.35 downward .. +0.35 upward)
+    lash_weight: float = 0.0          # upper eyelash prominence boost (0.0..1.0)
     eye_color: Optional[Tuple[int, int, int]] = None  # None = warm natural hazel/chestnut (65, 45, 32)
     brow_spacing: float = 1.0         # multiplier on distance between eyebrows
     brow_y_offset: float = 0.0        # shift eyebrows up/down (negative = up)
+    brow_arch: float = 0.35           # eyebrow arch curvature (0=flat, 0.35=default, 1=high arch)
+    brow_thickness: float = 1.0       # eyebrow thickness multiplier
     mouth_y_offset: float = 0.0       # shift mouth up/down (multiplier of head height)
+    mouth_width: float = 1.0          # resting mouth width multiplier
+    lip_fullness: float = 1.0         # lip thickness / fullness multiplier
     lip_color: Optional[Tuple[int, int, int]] = None  # None = natural skin-harmonized lip tone
     nose_style: str = "sculpted"      # "sculpted" or "button"
     nose_scale: float = 1.0           # multiplier on overall nose prominence
@@ -95,12 +111,20 @@ class CharacterConfig:
     face_border: bool = False          # boundary stroke separating face from neck and ears
     face_border_color: Optional[Tuple[int, int, int]] = None  # None = dynamic warm skin shadow tone
     face_border_width: float = 1.0    # multiplier on default proportional border width
+    blush_intensity: float = 0.0      # zygomatic cheek blush opacity boost (0.0..1.0)
+    blush_color: Optional[Tuple[int, int, int]] = None  # None = skin-harmonized warm rose
+    eyeliner_intensity: float = 0.0   # upper lash-line eyeliner intensity (0.0..1.0)
+    facial_hair_style: str = "none"   # "none", "stubble", "mustache", "goatee", "short_beard", "full_beard"
+    facial_hair_density: float = 0.0  # facial hair opacity (0.0..1.0; 0 with non-"none" style auto-defaults to 0.72)
+    facial_hair_length: float = 0.0   # facial hair fullness / drop (0.0..1.0)
+    facial_hair_color: Optional[Tuple[int, int, int]] = None  # None = character hair RGB
 
     # Skin (3-tier harmonious skin colors: face, neck, and arms/hands)
     skin_tone: str = "light"          # key into SKIN_TONES or "custom"
     skin_color: Tuple[int, int, int] = (255, 224, 189)  # used when skin_tone="custom"
     neck_color: Optional[Tuple[int, int, int]] = None  # None = dynamic warm neck shadow tone
     limb_skin_color: Optional[Tuple[int, int, int]] = None  # None = matched warm hands/arms skin tone
+    undertone_shift: float = 0.0      # subtle warm/cool undertone shift (-0.15..+0.15)
 
     # Clothing
     shirt_style: ShirtStyle = ShirtStyle.T_SHIRT
@@ -159,16 +183,16 @@ class CharacterConfig:
     custom_torso_layers: Tuple[str, ...] = ()
 
     def get_skin(self) -> Tuple[int, int, int]:
-        """Returns the resolved face skin RGB color tuple."""
-        if self.skin_tone == "custom":
-            return self.skin_color
-        return SKIN_TONES.get(self.skin_tone, SKIN_TONES["light"])
+        """Returns the resolved face skin RGB color tuple (with optional undertone shift)."""
+        raw = self.skin_color if self.skin_tone == "custom" else SKIN_TONES.get(self.skin_tone, SKIN_TONES["light"])
+        shift = float(getattr(self, "undertone_shift", 0.0))
+        return apply_skin_undertone(raw, shift) if abs(shift) > 1e-6 else raw
 
     def get_neck_color(self) -> Tuple[int, int, int]:
         """Return a harmonious, realistic subtle ambient shade of face skin tone for the neck."""
         if self.neck_color is not None:
             return self.neck_color[:3]
-        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+        if abs(float(getattr(self, "undertone_shift", 0.0))) <= 1e-6 and self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
             return SKIN_TRIADS[self.skin_tone]["neck"]
         return derive_skin_triad(self.get_skin())["neck"]
 
@@ -176,7 +200,7 @@ class CharacterConfig:
         """Return the base skin tone for bare arms and hands (unified with Skin_Base unless overridden)."""
         if self.limb_skin_color is not None:
             return self.limb_skin_color[:3]
-        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+        if abs(float(getattr(self, "undertone_shift", 0.0))) <= 1e-6 and self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
             return SKIN_TRIADS[self.skin_tone]["limb"]
         return derive_skin_triad(self.get_skin())["limb"]
 
@@ -184,7 +208,7 @@ class CharacterConfig:
         """Return the warm contour stroke color (`Skin_Line`) for hand/skin boundary separation."""
         if self.face_border_color is not None:
             return self.face_border_color[:3]
-        if self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
+        if abs(float(getattr(self, "undertone_shift", 0.0))) <= 1e-6 and self.skin_tone != "custom" and self.skin_tone in SKIN_TRIADS:
             return SKIN_TRIADS[self.skin_tone]["line"]
         return derive_skin_triad(self.get_skin())["line"]
 
@@ -215,8 +239,8 @@ class CharacterConfig:
         p = base.get(self.body_type, base[BodyType.AVERAGE]).copy()
         p["torso_w"] *= self.width_factor
         p["torso_h"] *= self.height_factor
-        p["arm_len"] *= self.height_factor
-        p["leg_len"] *= self.height_factor
+        p["arm_len"] *= self.height_factor * float(getattr(self, "arm_length", 1.0))
+        p["leg_len"] *= self.height_factor * float(getattr(self, "leg_length", 1.0))
         p["head_scale"] *= self.head_scale
         return p
 
@@ -284,6 +308,7 @@ class CharacterConfig:
         }
         optional_rgb_fields = {
             "eye_color", "lip_color", "face_border_color", "neck_color", "limb_skin_color",
+            "blush_color", "facial_hair_color",
         }
         required_rgb_fields = {
             "skin_color", "shirt_color", "pants_color", "shoes_color", "hair_color_rgb",
@@ -291,7 +316,10 @@ class CharacterConfig:
         }
         rgb_fields = optional_rgb_fields | required_rgb_fields
         layer_fields = {"custom_face_layers", "custom_head_layers", "custom_torso_layers"}
-        lower_str_fields = {"skin_tone", "hair_color", "glasses_style", "hat_style", "nose_style", "tie_style"}
+        lower_str_fields = {
+            "skin_tone", "hair_color", "glasses_style", "hat_style", "nose_style", "tie_style",
+            "facial_hair_style",
+        }
         field_objs = {f.name: f for f in fields(cls)}
         valid_fields = set(field_objs)
 
