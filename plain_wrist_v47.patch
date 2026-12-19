@@ -1,0 +1,176 @@
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2461,10 +2461,17 @@
+         sh_pos = rest.bone_heads[uarm_b].astype(np.float64)
+         ax, up_v, fwd_z = _arm_ring_frame(rest.bone_dirs[uarm_b], is_l)
+         ar = rest.arm_r
+-        wri_ru = min(ar * 0.545, max(ar * 0.505, (0.540 * hand_ar_ref) * 0.72))
+-        wri_rz = ar * 0.375
+-        heel_ru = min(ar * 0.620, max(wri_ru * 1.10, (0.540 * hand_ar_ref) * 0.82))
+-        heel_rz = max(ar * 0.335, min(ar * 0.365, (wri_rz + (0.205 * hand_ar_ref) * 1.15) * 0.50))
++        if long_sleeve:
++            wri_ru = min(ar * 0.545, max(ar * 0.505, (0.540 * hand_ar_ref) * 0.72))
++            wri_rz = ar * 0.375
++            heel_ru = min(ar * 0.620, max(wri_ru * 1.10, (0.540 * hand_ar_ref) * 0.82))
++            heel_rz = max(ar * 0.335, min(ar * 0.365, (wri_rz + (0.205 * hand_ar_ref) * 1.15) * 0.50))
++        else:
++            # Plain, monotonic bare-arm wrist contour (zero hourglass V-pinch at the forearm-to-hand join)
++            heel_ru = min(ar * 0.618, max(ar * 0.578, (0.540 * hand_ar_ref) * 0.825))
++            wri_ru = min(heel_ru * 0.985, max(ar * 0.565, (0.540 * hand_ar_ref) * 0.805))
++            wri_rz = ar * 0.420
++            heel_rz = max(ar * 0.365, min(ar * 0.400, (wri_rz + (0.205 * hand_ar_ref) * 1.15) * 0.52))
+         is_suit = (shirt_style == ShirtStyle.SUIT)
+         ul = rest.uarm_len
+         ll_eff = max(ar * 2.0, arm_end_dist - ul)
+@@ -2568,8 +2575,8 @@
+                 (elb_pos + ax * (ll_eff * 0.090),  ar * (0.810 + 0.020 * m_arm), ar * (0.766 + 0.010 * m_arm), ar * (0.73 + 0.015 * m_arm), {uarm_b: 0.22, larm_b: 0.78},  1.00, 0.00, 0.00, ar * 0.015 * m_arm, True),
+                 (elb_pos + ax * (ll_eff * 0.190),  ar * (0.805 + 0.025 * m_arm), ar * (0.752 + 0.012 * m_arm), ar * (0.72 + 0.02 * m_arm),  {uarm_b: 0.04, larm_b: 0.88, twist_b: 0.08}, 1.00, 0.00, 0.00, ar * 0.02 * m_arm, True),
+                 (elb_pos + ax * (ll_eff * 0.420),  ar * (0.715 + 0.018 * m_arm), ar * (0.672 + 0.012 * m_arm), ar * (0.62 + 0.015 * m_arm), _fore_mix(0.42),               1.00, 0.00, 0.00, ar * 0.01 * m_arm,  True),
+-                (elb_pos + ax * (ll_eff * 0.640),  ar * (0.59 + 0.01 * m_arm),  ar * (0.57 + 0.01 * m_arm),  ar * 0.49,                   _fore_mix(0.66),               1.00, 0.00, 0.00, 0.00,               True),
+-                (elb_pos + ax * (ll_eff * 0.785),  max(ar * 0.535, wri_ru * 1.02), max(ar * 0.530, wri_ru * 1.01), ar * 0.415,            _fore_mix(0.84),               1.00, 0.00, 0.00, 0.00,               True),
++                (elb_pos + ax * (ll_eff * 0.640),  max(ar * (0.615 + 0.01 * m_arm), wri_ru * 1.04), max(ar * (0.600 + 0.01 * m_arm), wri_ru * 1.03), ar * 0.505, _fore_mix(0.66), 1.00, 0.00, 0.00, 0.00, True),
++                (elb_pos + ax * (ll_eff * 0.785),  max(ar * 0.585, wri_ru * 1.015), max(ar * 0.580, wri_ru * 1.010), ar * 0.455, _fore_mix(0.84), 1.00, 0.00, 0.00, 0.00, True),
+                 (elb_pos + ax * (ll_eff * 0.885),  wri_ru,                      wri_ru,                      wri_rz,                      {twist_b: 0.80, hand_b: 0.20}, 1.00, 0.00, 0.00, 0.00,               True),
+                 (end_pos,                          heel_ru,                     heel_ru,                     heel_rz,                     {twist_b: 0.50, hand_b: 0.50}, 1.00, 0.00, 0.00, 0.00,               True),
+             ]
+@@ -2734,10 +2741,7 @@
+             ring = []
+             for (ku, kz) in oct_angles:
+                 r_u_eff = r_top if ku >= 0.0 else r_bot
+-                bare_wri_flare = (
+-                    1.09 if (not long_sleeve and idx_s >= len(arm_stations) - 2 and ku > 0.25)
+-                    else (1.05 if (not long_sleeve and idx_s == len(arm_stations) - 3 and ku > 0.25) else 1.00)
+-                )
++                bare_wri_flare = 1.00
+                 pt = c_pt + up_v * (ku * r_u_eff * bare_wri_flare) + fwd_z * (kz * r_z + z_fwd_off * max(0.0, ku + 0.4) * 0.5)
+                 if b_mix is None:
+                     if ku >= 0.2:
+@@ -3155,7 +3159,7 @@
+             perp_w = np.linalg.norm(rel_w - np.outer(d_ax_w, ax_w_s), axis=1)
+             in_w = on_wri & (np.abs(d_ax_w) < wri_band) & (perp_w <= float(rest.arm_r) * 0.95)
+             if np.any(in_w):
+-                w_wri = 0.24 * 0.5 * (1.0 + np.cos(np.pi * np.abs(d_ax_w[in_w]) / wri_band))
++                w_wri = 0.14 * 0.5 * (1.0 + np.cos(np.pi * np.abs(d_ax_w[in_w]) / wri_band))
+                 smooth_weights[in_w] = np.maximum(smooth_weights[in_w], w_wri.astype(np.float32))
+     else:
+         wri_skin_band = float(rest.arm_r) * 0.55
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -131,7 +131,7 @@
+     if hp_e in (HandPose.FIST, HandPose.THUMBS_UP):
+         return (6.0 + 6.0 * min(1.0, cross_l * 1.4), 5.0 - 3.0 * min(1.0, cross_l * 1.4))
+     if hp_e == HandPose.POINT:
+-        return (3.0, 5.0)
++        return (1.5, 0.0)
+     if hp_e == HandPose.GRIP:
+         return (8.0, 3.0)
+     if hp_e == HandPose.OPEN:
+@@ -212,7 +212,7 @@
+     return _quat_mul(q_sw, q_tw), ext_c, uln_c
+ 
+ 
+-_THUMB_IK_CACHE: Dict[Tuple[int, bool, HandPose, Optional[float]], Tuple[float, float, float, float, float]] = {}
++_THUMB_IK_CACHE: Dict[Tuple[Any, ...], Tuple[float, float, float, float, float]] = {}
+ _MAX_THUMB_IK_CACHE = 256
+ 
+ 
+@@ -2094,7 +2094,16 @@
+                 return _clamp_thumb_rom(th_s[0], th_s[1], th_s[2], th_s[3], th_s[4])
+ 
+             open_key = None if open_v is None else round(float(open_v), 3)
+-            cache_k = (id(rest), is_l, pose_e, open_key)
++            # Value-based geometry key prevents stale thumb-IK collisions when Python reuses GC'd `id(rest)` addresses
++            d_cmc = rest.bone_heads[t_cmc_b] - rest.bone_heads[h_b]
++            cache_k = (
++                round(float(rest.arm_r), 3),
++                round(float(palm_len_est), 3),
++                round(float(d_cmc[0]), 3),
++                round(float(d_cmc[1]), 3),
++                round(float(d_cmc[2]), 3),
++                is_l, pose_e, open_key,
++            )
+             cached = _THUMB_IK_CACHE.get(cache_k)
+             if cached is not None:
+                 return cached
+--- a/tests/test_character_3d_invariants.py
++++ b/tests/test_character_3d_invariants.py
+@@ -1426,6 +1426,71 @@
+             assert max_a <= max_deg, f"{nm} {pnm}: sharp armpit crease detected ({max_a:.1f} deg > {max_deg:.1f} deg)"
+ 
+ 
++
++
++def test_plain_wrist_contour_no_pinch() -> None:
++    """Guarantees a plain, natural human wrist silhouette with zero hourglass V-pinch across bare-arm outfits and poses."""
++    cfgs = [
++        ("athlete_tank",  CharacterPresets.athlete()),
++        ("punk_tank",     CharacterPresets.punk()),
++        ("casual_tshirt", CharacterPresets.casual()),
++        ("child_tshirt",  CharacterPresets.child()),
++    ]
++    poses = [
++        ("POINT_R", dict(sr=0.0, er=0.0, sl=98.0, el=92.0, hpr=HandPose.POINT), "R"),
++        ("POINT_L", dict(sr=82.0, er=88.0, sl=180.0, el=180.0, hpl=HandPose.POINT), "L"),
++        ("WAVE_R",  dict(sr=-14.0, er=-102.0, sl=98.0, el=92.0, hpr=HandPose.OPEN), "R"),
++        ("IDLE_R",  dict(sr=82.0, er=88.0, sl=98.0, el=92.0, hpr=HandPose.RELAXED), "R"),
++        ("FIST_R",  dict(sr=82.0, er=88.0, sl=98.0, el=92.0, hpr=HandPose.FIST), "R"),
++    ]
++    fracs = np.array([0.70, 0.78, 0.85, 0.90, 0.95, 0.985], dtype=np.float64)
++
++    for nm, cfg_c in cfgs:
++        hyb = build_connected_torso_arms(cfg_c, scale_factor=100.0, subdiv_levels=2)
++        m = hyb.mesh
++        rp = m.rest_pose
++        assert m.boundary_edges == 0 and m.non_manifold_edges == 0, f"{nm}: non-manifold wrist mesh"
++        for pnm, kw, sfx in poses:
++            arm_bones = [
++                BONE_INDEX[k] for k in (
++                    f"lower_arm_{sfx}", f"forearm_twist_{sfx}", f"hand_{sfx}",
++                    f"metacarpal_ulnar_{sfx}", f"thumb_cmc_{sfx}", f"thumb_{sfx}",
++                    f"index_{sfx}", f"middle_{sfx}", f"ring_{sfx}", f"pinky_{sfx}",
++                )
++            ]
++            b_mask = np.isin(m.bone_ids[:, 0], arm_bones)
++            sv, pp = _eval_posed_mesh(hyb, _make_mock_rig(cfg_c, **kw))
++            p_el = pp[3] if sfx == "R" else pp[1]
++            p_wr = pp[7] if sfx == "R" else pp[6]
++            ax_u = p_wr - p_el
++            l_fa = float(np.linalg.norm(ax_u))
++            ax_u = ax_u / max(1e-5, l_fa)
++            up_2d = np.array([-ax_u[1], ax_u[0], 0.0], dtype=np.float32)
++            if up_2d[1] < 0.0:
++                up_2d = -up_2d
++            up_2d /= max(1e-5, float(np.linalg.norm(up_2d)))
++
++            rel = sv[b_mask] - p_el[None, :]
++            s_ax = rel @ ax_u
++            u_sc = rel @ up_2d
++            ts_w = np.empty(len(fracs), dtype=np.float64)
++            bs_w = np.empty(len(fracs), dtype=np.float64)
++            for idx_f, f_v in enumerate(fracs):
++                sb = l_fa * float(f_v)
++                in_b = (s_ax >= sb - 0.75) & (s_ax <= sb + 0.75)
++                ts_w[idx_f] = float(u_sc[in_b].max())
++                bs_w[idx_f] = float(u_sc[in_b].min())
++
++            t_lin = ts_w[0] + (ts_w[-1] - ts_w[0]) * (fracs - 0.70) / 0.285
++            b_lin = bs_w[0] + (bs_w[-1] - bs_w[0]) * (fracs - 0.70) / 0.285
++            top_dip = float(np.max(t_lin - ts_w))
++            bot_dip = float(np.max(bs_w - b_lin))
++            max_allowed = 0.032 * float(rp.arm_r)
++            assert top_dip <= max_allowed and bot_dip <= max_allowed, (
++                f"{nm} {pnm}: wrist V-pinch detected (top_dip={top_dip:.2f}u, bot_dip={bot_dip:.2f}u > {max_allowed:.2f}u)"
++            )
++
++
+ if __name__ == "__main__":
+     for _fn in (
+         test_all_presets_and_body_shirt_matrix_level0_invariants,
+@@ -1442,6 +1507,7 @@
+         test_rigid_eyes_and_glasses_yaw_math,
+         test_crossed_arms_zero_interpenetration_all_archetypes,
+         test_armpit_and_shoulder_smooth_all_poses_garments,
++        test_plain_wrist_contour_no_pinch,
+     ):
+         _fn()
+         print(f"  [PASS] {_fn.__name__}")

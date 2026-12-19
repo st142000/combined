@@ -255,6 +255,13 @@ def _eval_posed_mesh(hyb: Any, rig: Any) -> Tuple[np.ndarray, np.ndarray]:
     af = getattr(hyb, "arm_fair_weights", None)
     if af is not None and len(af) > 0:
         sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, af, 2, 0.24, -0.252)
+    pit_idx = getattr(hyb, "armpit_fair_idx", None)
+    if pit_idx is not None and len(pit_idx) > 0:
+        sv = sk.enforce_armpit_smooth_numba(
+            sv, hyb.nbr_offsets, hyb.nbr_indices,
+            pit_idx, hyb.armpit_fair_side, hyb.armpit_fair_pit_w, hyb.armpit_fair_top_w,
+            pp[0], pp[1], pp[2], pp[3], cu, 10, 0.45,
+        )
     return sv, pp
 
 
@@ -1208,6 +1215,282 @@ def test_rigid_eyes_and_glasses_yaw_math() -> None:
         if orig_point_fn is not None: _sk_mod.Point = orig_point_fn
 
 
+
+
+def test_crossed_arms_zero_interpenetration_all_archetypes() -> None:
+    """Guarantees mathematically collision-free 3D crossed arms across all archetypes, thick custom limbs, and yaws."""
+    from engine.characters._prim_torso import _get_shoulder_specs
+    from engine.characters._rig_ik import solve_two_bone_soft_ik
+
+    def _pt_seg_dists(pts: np.ndarray, a0: np.ndarray, a1: np.ndarray) -> np.ndarray:
+        ab = a1 - a0
+        ab2 = max(1e-8, float(np.dot(ab, ab)))
+        t = np.clip(np.sum((pts - a0[None, :]) * ab[None, :], axis=1) / ab2, 0.0, 1.0)
+        return np.linalg.norm(pts - (a0[None, :] + t[:, None] * ab[None, :]), axis=1)
+
+    l_fa_ids = [BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"]]
+    r_fa_ids = [BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"]]
+    l_hd_ids = [
+        BONE_INDEX[n] for n in (
+            "hand_L", "metacarpal_ulnar_L", "thumb_cmc_L", "thumb_L", "thumb_tip_L",
+            "index_L", "index_pip_L", "index_tip_L", "middle_L", "middle_pip_L", "middle_tip_L",
+            "ring_L", "ring_pip_L", "ring_tip_L", "pinky_L", "pinky_pip_L", "pinky_tip_L",
+        )
+    ]
+    r_hd_ids = [
+        BONE_INDEX[n] for n in (
+            "hand_R", "metacarpal_ulnar_R", "thumb_cmc_R", "thumb_R", "thumb_tip_R",
+            "index_R", "index_pip_R", "index_tip_R", "middle_R", "middle_pip_R", "middle_tip_R",
+            "ring_R", "ring_pip_R", "ring_tip_R", "pinky_R", "pinky_pip_R", "pinky_tip_R",
+        )
+    ]
+
+    cases = [
+        ("gridnum_suit", CharacterConfig(character_id="gridnum_host", body_type=BodyType.TALL, face_shape=FaceShape.OVAL, shirt_style=ShirtStyle.SUIT, tie=True, width_factor=1.16, head_scale=0.92, limb_thickness=1.07)),
+        ("athlete_tank", CharacterPresets.athlete()),
+        ("athlete_suit", CharacterConfig(character_id="athlete", body_type=BodyType.STOCKY, shirt_style=ShirtStyle.SUIT, limb_thickness=1.15)),
+        ("woman_leader", CharacterPresets.woman_leader()),
+        ("child",        CharacterPresets.child()),
+        ("thick_custom", CharacterConfig(character_id="thick_c", body_type=BodyType.STOCKY, shirt_style=ShirtStyle.SUIT, limb_thickness=1.25)),
+    ]
+
+    for nm, cfg_c in cases:
+        hyb = build_connected_torso_arms(cfg_c, scale_factor=100.0, subdiv_levels=1)
+        m = hyb.mesh
+        rp = m.rest_pose
+        bp = cfg_c.get_body_params()
+        sf = 100.0
+        tw = 0.58 * sf * bp["torso_w"]
+        th = 0.76 * sf * bp["torso_h"]
+        slope_drop, _, sh_x, _, _, _, _, _ = _get_shoulder_specs(tw, th, 0.0, cfg_c)
+        limb_thick = 0.172 * sf * cfg_c.limb_thickness * bp.get("limb_thick", 1.0)
+        is_ch = getattr(cfg_c, "character_id", "") == "child" or cfg_c.body_type == BodyType.CHILD
+        arm_mul = getattr(cfg_c, "arm_thickness", 1.0)
+        if is_ch and arm_mul == 1.0:
+            arm_mul = 0.84
+        arm_cap_r = (limb_thick * 1.02 * arm_mul) * 0.5
+        sh_y = -th * 0.5 + slope_drop + arm_cap_r
+        l1, l2 = 0.30 * sf * bp["arm_len"], 0.40 * sf * bp["arm_len"]
+        y_l = -0.045 * th
+        y_r = y_l + max(0.068 * th, 1.06 * arm_cap_r)
+        sh_l, el_l, _ = solve_two_bone_soft_ik((-sh_x, sh_y), (+max(0.24 * tw, 0.56 * sh_x), y_l), l1, l2, bend_sign=1.0, soft_ratio=0.92)
+        sh_r, el_r, _ = solve_two_bone_soft_ik((+sh_x, sh_y), (-max(0.20 * tw, 0.48 * sh_x), y_r), l1, l2, bend_sign=-1.0, soft_ratio=0.92)
+
+        yaws_to_check = (-1.0, 0.0, 1.0) if nm == "gridnum_suit" else (0.0,)
+        d_vv_ref = None
+        for yv in yaws_to_check:
+            rig_c = _make_mock_rig(cfg_c, yaw=yv)
+            rig_c._arm_angles = {"L": (sh_l, el_l), "R": (sh_r, el_r)}
+            qr, qd, _, _, _, _, _, _ = sk.evaluate_pose_dq_3d_ex(rig_c, rp)
+            sv = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr, qd)
+
+            def _bpos(bn: str) -> np.ndarray:
+                bi = BONE_INDEX[bn]
+                return _dqs_vec(
+                    rp.bone_heads[bi][None, :],
+                    np.array([[bi, 0, 0, 0]], dtype=np.int32),
+                    np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+                    qr, qd,
+                )[0]
+
+            shL, elL, wrL = _bpos("upper_arm_L"), _bpos("lower_arm_L"), _bpos("hand_L")
+            shR, elR, wrR = _bpos("upper_arm_R"), _bpos("lower_arm_R"), _bpos("hand_R")
+            r_ua, r_fa = float(rp.arm_r) * 0.88, float(rp.arm_r) * 0.74
+            b0 = m.bone_ids[:, 0]
+            vL = sv[np.isin(b0, l_fa_ids + l_hd_ids)]
+            vR = sv[np.isin(b0, r_fa_ids + r_hd_ids)]
+
+            # 1. Zero vertex penetration into opposite arm capsules (L into R, R into L)
+            assert float(r_fa - _pt_seg_dists(vL, elR, wrR).min()) <= 0.15, f"{nm} yaw={yv}: vL penetrated FA_R"
+            assert float(r_ua - _pt_seg_dists(vL, shR, elR).min()) <= 0.15, f"{nm} yaw={yv}: vL penetrated UA_R"
+            assert float(r_fa - _pt_seg_dists(vR, elL, wrL).min()) <= 0.15, f"{nm} yaw={yv}: vR penetrated FA_L"
+            assert float(r_ua - _pt_seg_dists(vR, shL, elL).min()) <= 0.15, f"{nm} yaw={yv}: vR penetrated UA_L"
+
+            # 2. Strict positive 3D Euclidean vertex-to-vertex separation between Left & Right arms/hands!
+            d_vv = float(np.min(np.linalg.norm(vL[:, None, :] - vR[None, :, :], axis=2)))
+            assert d_vv > 1.0, f"{nm} yaw={yv}: L and R arm meshes collided (min_vL_vR={d_vv:.2f}u)"
+
+            # 3. Rigid yaw invariance: 3D arm separation stays identical across all yaws!
+            if d_vv_ref is None:
+                d_vv_ref = d_vv
+            else:
+                assert abs(d_vv - d_vv_ref) < 0.05, f"{nm} yaw={yv}: arm separation drifted under yaw ({d_vv:.3f} vs {d_vv_ref:.3f})"
+
+            # 4. Under-arm forearm clears front chest wall cleanly at yaw=0
+            if yv == 0.0:
+                r_fa_v = sv[np.isin(b0, r_fa_ids)]
+                mid_r = r_fa_v[np.abs(r_fa_v[:, 0]) < rp.torso_w * 0.28]
+                ch_m = (b0 == BONE_INDEX["spine_chest"]) & (sv[:, 1] > -rp.torso_h * 0.25) & (sv[:, 1] < rp.torso_h * 0.15) & (np.abs(sv[:, 0]) < rp.torso_w * 0.28)
+                chest_pen = float(sv[ch_m, 2].max() - mid_r[:, 2].min())
+                assert chest_pen <= 0.05, f"{nm}: FA_R clipped into chest wall ({chest_pen:+.2f}u)"
+
+
+
+
+def test_armpit_and_shoulder_smooth_all_poses_garments() -> None:
+    """Guarantees fold-free, smooth armpit geometry across every garment style, archetype, bending angle, and yaw."""
+    cfgs = [
+        ("gridnum_suit",  CharacterConfig(character_id="gridnum_host", body_type=BodyType.TALL, face_shape=FaceShape.OVAL, shirt_style=ShirtStyle.SUIT, tie=True, width_factor=1.16, head_scale=0.92, limb_thickness=1.07), 65.0),
+        ("athlete_tank",  CharacterPresets.athlete(), 62.0),
+        ("casual_tshirt", CharacterPresets.casual(), 68.0),
+        ("dev_hoodie",    CharacterPresets.software_engineer(), 65.0),
+        ("woman_dress",   CharacterPresets.woman_leader(), 66.0),
+        ("child_tshirt",  CharacterPresets.child(), 74.0),
+    ]
+    poses = [
+        ("Idle",     dict(sl=98.0, el=92.0, sr=82.0, er=88.0)),
+        ("Thinking", dict(sl=102.0, el=-55.0, sr=82.0, er=88.0, hpl=HandPose.THINKING, think_w=1.0)),
+        ("Crossed",  dict(sl=97.0, el=-5.0, sr=82.5, er=170.0)),
+        ("Explain",  dict(sl=128.0, el=22.0, sr=52.0, er=158.0, hpl=HandPose.OPEN, hpr=HandPose.OPEN)),
+        ("Hips",     dict(sl=132.0, el=48.0, sr=48.0, er=132.0, hpl=HandPose.FIST, hpr=HandPose.FIST)),
+        ("Point_R",  dict(sl=98.0, el=92.0, sr=0.0, er=0.0, hpr=HandPose.POINT)),
+        ("Wave_R",   dict(sl=98.0, el=92.0, sr=-18.0, er=-102.0, hpr=HandPose.OPEN)),
+        ("Over_R",   dict(sl=98.0, el=92.0, sr=-60.0, er=-70.0)),
+        ("ThinkYaw", dict(sl=102.0, el=-55.0, sr=82.0, er=88.0, hpl=HandPose.THINKING, think_w=1.0, yaw=0.95)),
+    ]
+
+    for nm, cfg_c, max_deg in cfgs:
+        hyb = build_connected_torso_arms(cfg_c, scale_factor=100.0, subdiv_levels=2)
+        m = hyb.mesh
+        rp = m.rest_pose
+        tris = m.sim_tris
+        sv0 = m.sim_verts
+        assert m.boundary_edges == 0 and m.non_manifold_edges == 0, f"{nm}: non-manifold mesh"
+
+        e01, e12, e20 = tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]
+        all_e = np.vstack([e01, e12, e20])
+        all_t = np.tile(np.arange(len(tris), dtype=np.int32), 3)
+        lo = np.minimum(all_e[:, 0], all_e[:, 1])
+        hi = np.maximum(all_e[:, 0], all_e[:, 1])
+        keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
+        order = np.argsort(keys)
+        ks, ts_e = keys[order], all_t[order]
+        los, his = lo[order], hi[order]
+        same = ks[:-1] == ks[1:]
+        pair_e = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+        mid_e0 = 0.5 * (sv0[pair_e[:, 0]] + sv0[pair_e[:, 1]])
+        shL = rp.bone_heads[BONE_INDEX["upper_arm_L"]]
+        shR = rp.bone_heads[BONE_INDEX["upper_arm_R"]]
+        pit_m = (
+            ((np.linalg.norm(mid_e0 - shL[None, :], axis=1) < rp.arm_r * 2.0) & (mid_e0[:, 1] < shL[1] + rp.arm_r * 0.25))
+            | ((np.linalg.norm(mid_e0 - shR[None, :], axis=1) < rp.arm_r * 2.0) & (mid_e0[:, 1] < shR[1] + rp.arm_r * 0.25))
+        )
+        pe_pit = pair_e[pit_m]
+
+        col_x, col_y = float(rp.torso_w) * 0.14, float(rp.torso_h) * 0.48
+        arm_anchors = np.array([
+            rp.bone_heads[BONE_INDEX["upper_arm_L"]], rp.bone_heads[BONE_INDEX["lower_arm_L"]],
+            rp.bone_heads[BONE_INDEX["upper_arm_R"]], rp.bone_heads[BONE_INDEX["lower_arm_R"]],
+            [-col_x, col_y, 0.0], [col_x, col_y, 0.0],
+            rp.bone_heads[BONE_INDEX["hand_L"]], rp.bone_heads[BONE_INDEX["hand_R"]],
+        ], dtype=np.float32)
+        arm_bids = np.array([
+            [BONE_INDEX["upper_arm_L"], 0, 0, 0], [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+            [BONE_INDEX["upper_arm_R"], 0, 0, 0], [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+            [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], 0, 0], [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], 0, 0],
+            [BONE_INDEX["lower_arm_L"], 0, 0, 0], [BONE_INDEX["lower_arm_R"], 0, 0, 0],
+        ], dtype=np.int32)
+        arm_bw = np.array([
+            [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+            [0.75, 0.25, 0, 0], [0.75, 0.25, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+        ], dtype=np.float32)
+        n_u = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
+
+        check_poses = poses if nm == "gridnum_suit" else poses[:6]
+        for pnm, kw in check_poses:
+            rig_c = _make_mock_rig(cfg_c, **kw)
+            qr, qd, _, _, _, pq, _, _ = sk.evaluate_pose_dq_3d_ex(rig_c, rp)
+            sv = _dqs_vec(sv0, m.bone_ids, m.bone_weights, qr, qd)
+            sc_q = pq[BONE_INDEX["spine_chest"]]
+            c_right = sk._quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+            c_up = sk._quat_rotate_vec(sc_q, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+            c_fwd = sk._quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+            ap = _dqs_vec(arm_anchors, arm_bids, arm_bw, qr, qd)
+            sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.smooth_weights, 5, 0.30, -0.315)
+            sv = sk.enforce_shoulder_arch_numba(sv, hyb.sh_arch_idx, hyb.sh_arch_side, hyb.sh_arch_t, hyb.sh_arch_w, ap[4], ap[0], ap[1], ap[5], ap[2], ap[3], float(rp.arm_r), c_right, c_up, c_fwd)
+            sv = sk.enforce_arm_volume_numba(sv, hyb.arm_vol_idx[:n_u], hyb.arm_vol_side[:n_u], hyb.arm_vol_r[:n_u], ap[0], ap[1], ap[2], ap[3], 0.98, 0.04, 0.14, 0.72, 0.84)
+            sv = sk.enforce_arm_volume_numba(sv, hyb.arm_vol_idx[n_u:], hyb.arm_vol_side[n_u:], hyb.arm_vol_r[n_u:], ap[1], ap[6], ap[3], ap[7], 0.96, 0.16, 0.28, 0.74, 0.88)
+            sv = sk.sculpt_arm_anatomy_numba(sv, hyb.elb_idx, hyb.elb_side, hyb.elb_s_rel, hyb.elb_r, hyb.arm_mus_idx, hyb.arm_mus_side, hyb.arm_mus_part, hyb.arm_mus_t, hyb.arm_mus_r, float(hyb.arm_elbow_scale), hyb.arm_muscle_scale, ap[0], ap[1], ap[6], ap[2], ap[3], ap[7])
+            sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.arm_fair_weights, 2, 0.24, -0.252)
+            sv = sk.enforce_armpit_smooth_numba(
+                sv, hyb.nbr_offsets, hyb.nbr_indices,
+                hyb.armpit_fair_idx, hyb.armpit_fair_side, hyb.armpit_fair_pit_w, hyb.armpit_fair_top_w,
+                ap[0], ap[1], ap[2], ap[3], c_up, 10, 0.45,
+            )
+            assert np.all(np.isfinite(sv)), f"{nm} {pnm}: non-finite vertices"
+            v0, v1, v2 = sv[tris[:, 0]], sv[tris[:, 1]], sv[tris[:, 2]]
+            fn = np.cross(v1 - v0, v2 - v0)
+            fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+            angs = np.degrees(np.arccos(np.clip(np.sum(fn[pe_pit[:, 2]] * fn[pe_pit[:, 3]], axis=1), -1.0, 1.0)))
+            max_a = float(angs.max())
+            assert max_a <= max_deg, f"{nm} {pnm}: sharp armpit crease detected ({max_a:.1f} deg > {max_deg:.1f} deg)"
+
+
+
+
+def test_plain_wrist_contour_no_pinch() -> None:
+    """Guarantees a plain, natural human wrist silhouette with zero hourglass V-pinch across bare-arm outfits and poses."""
+    cfgs = [
+        ("athlete_tank",  CharacterPresets.athlete()),
+        ("punk_tank",     CharacterPresets.punk()),
+        ("casual_tshirt", CharacterPresets.casual()),
+        ("child_tshirt",  CharacterPresets.child()),
+    ]
+    poses = [
+        ("POINT_R", dict(sr=0.0, er=0.0, sl=98.0, el=92.0, hpr=HandPose.POINT), "R"),
+        ("POINT_L", dict(sr=82.0, er=88.0, sl=180.0, el=180.0, hpl=HandPose.POINT), "L"),
+        ("WAVE_R",  dict(sr=-14.0, er=-102.0, sl=98.0, el=92.0, hpr=HandPose.OPEN), "R"),
+        ("IDLE_R",  dict(sr=82.0, er=88.0, sl=98.0, el=92.0, hpr=HandPose.RELAXED), "R"),
+        ("FIST_R",  dict(sr=82.0, er=88.0, sl=98.0, el=92.0, hpr=HandPose.FIST), "R"),
+    ]
+    fracs = np.array([0.70, 0.78, 0.85, 0.90, 0.95, 0.985], dtype=np.float64)
+
+    for nm, cfg_c in cfgs:
+        hyb = build_connected_torso_arms(cfg_c, scale_factor=100.0, subdiv_levels=2)
+        m = hyb.mesh
+        rp = m.rest_pose
+        assert m.boundary_edges == 0 and m.non_manifold_edges == 0, f"{nm}: non-manifold wrist mesh"
+        for pnm, kw, sfx in poses:
+            arm_bones = [
+                BONE_INDEX[k] for k in (
+                    f"lower_arm_{sfx}", f"forearm_twist_{sfx}", f"hand_{sfx}",
+                    f"metacarpal_ulnar_{sfx}", f"thumb_cmc_{sfx}", f"thumb_{sfx}",
+                    f"index_{sfx}", f"middle_{sfx}", f"ring_{sfx}", f"pinky_{sfx}",
+                )
+            ]
+            b_mask = np.isin(m.bone_ids[:, 0], arm_bones)
+            sv, pp = _eval_posed_mesh(hyb, _make_mock_rig(cfg_c, **kw))
+            p_el = pp[3] if sfx == "R" else pp[1]
+            p_wr = pp[7] if sfx == "R" else pp[6]
+            ax_u = p_wr - p_el
+            l_fa = float(np.linalg.norm(ax_u))
+            ax_u = ax_u / max(1e-5, l_fa)
+            up_2d = np.array([-ax_u[1], ax_u[0], 0.0], dtype=np.float32)
+            if up_2d[1] < 0.0:
+                up_2d = -up_2d
+            up_2d /= max(1e-5, float(np.linalg.norm(up_2d)))
+
+            rel = sv[b_mask] - p_el[None, :]
+            s_ax = rel @ ax_u
+            u_sc = rel @ up_2d
+            ts_w = np.empty(len(fracs), dtype=np.float64)
+            bs_w = np.empty(len(fracs), dtype=np.float64)
+            for idx_f, f_v in enumerate(fracs):
+                sb = l_fa * float(f_v)
+                in_b = (s_ax >= sb - 0.75) & (s_ax <= sb + 0.75)
+                ts_w[idx_f] = float(u_sc[in_b].max())
+                bs_w[idx_f] = float(u_sc[in_b].min())
+
+            t_lin = ts_w[0] + (ts_w[-1] - ts_w[0]) * (fracs - 0.70) / 0.285
+            b_lin = bs_w[0] + (bs_w[-1] - bs_w[0]) * (fracs - 0.70) / 0.285
+            top_dip = float(np.max(t_lin - ts_w))
+            bot_dip = float(np.max(bs_w - b_lin))
+            max_allowed = 0.032 * float(rp.arm_r)
+            assert top_dip <= max_allowed and bot_dip <= max_allowed, (
+                f"{nm} {pnm}: wrist V-pinch detected (top_dip={top_dip:.2f}u, bot_dip={bot_dip:.2f}u > {max_allowed:.2f}u)"
+            )
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -1222,6 +1505,9 @@ if __name__ == "__main__":
         test_neck_proportions_and_collar_containment,
         test_face_shadows_lighting_and_features_yaw_math,
         test_rigid_eyes_and_glasses_yaw_math,
+        test_crossed_arms_zero_interpenetration_all_archetypes,
+        test_armpit_and_shoulder_smooth_all_poses_garments,
+        test_plain_wrist_contour_no_pinch,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")

@@ -40,6 +40,7 @@ from ._skinning_3d import (
     compute_hand_contact_ao_numba,
     compute_normals_numba,
     enforce_arm_volume_numba,
+    enforce_armpit_smooth_numba,
     enforce_shoulder_arch_numba,
     evaluate_pose_dq_3d_ex,
     sculpt_arm_anatomy_numba,
@@ -2315,6 +2316,24 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         s_verts = taubin_smooth_numba(
             s_verts, hyb.nbr_offsets, hyb.nbr_indices, arm_fair, 2, 0.24, -0.252,
         )
+    pit_idx = getattr(hyb, "armpit_fair_idx", None)
+    if pit_idx is not None and len(pit_idx) > 0:
+        s_verts = enforce_armpit_smooth_numba(
+            s_verts,
+            hyb.nbr_offsets,
+            hyb.nbr_indices,
+            pit_idx,
+            hyb.armpit_fair_side,
+            hyb.armpit_fair_pit_w,
+            hyb.armpit_fair_top_w,
+            posed_arm_pts[0],
+            posed_arm_pts[1],
+            posed_arm_pts[2],
+            posed_arm_pts[3],
+            chest_up,
+            10,
+            0.45,
+        )
     s_verts = apply_hand_psd_numba(
         s_verts,
         posed_quats,
@@ -2427,6 +2446,37 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             occ_pow = 2.0 if is_cloth_elbow else 2.2
             occ_e = occ_amp * bend_s * (bell_e ** occ_pow) * in_w
             sim_occ[v_sd] = np.maximum(sim_occ[v_sd], occ_e.astype(np.float32))
+        # Soft inter-arm contact shadow when arms cross in front of chest (separates overlapping sleeves cleanly)
+        p_shL, p_elL, p_wrL = posed_arm_pts[0], posed_arm_pts[1], posed_arm_pts[6]
+        p_shR, p_elR, p_wrR = posed_arm_pts[2], posed_arm_pts[3], posed_arm_pts[7]
+        faL_v = p_wrL - p_elL
+        faR_v = p_wrR - p_elR
+        faL_l = max(1e-4, float(np.linalg.norm(faL_v)))
+        faR_l = max(1e-4, float(np.linalg.norm(faR_v)))
+        if float(np.dot(faL_v / faL_l, faR_v / faR_l)) < -0.55 and float(p_wrL[2] - p_wrR[2]) > float(m_data.rest_pose.arm_r) * 0.40:
+            r_arm_ao = float(m_data.rest_pose.arm_r)
+            r_near = r_arm_ao * 0.72
+            r_far = r_arm_ao * 2.15
+            b0_sim = m_data.bone_ids[:, 0]
+            under_mask = (b0_sim == BONE_INDEX["lower_arm_R"]) | (b0_sim == BONE_INDEX["forearm_twist_R"]) | (b0_sim == BONE_INDEX["upper_arm_R"])
+            if np.any(under_mask):
+                u_idx = np.nonzero(under_mask)[0]
+                u_pts = s_verts[u_idx]
+                # Project under-arm vertices onto over-arm forearm + hand segment
+                p_tipL = p_wrL + (faL_v / faL_l) * (r_arm_ao * 1.45)
+                seg_v = p_tipL - p_elL
+                seg_l2 = max(1e-6, float(np.dot(seg_v, seg_v)))
+                t_c = np.clip(np.sum((u_pts - p_elL[None, :]) * seg_v[None, :], axis=1) / seg_l2, 0.0, 1.0)
+                c_pts = p_elL[None, :] + t_c[:, None] * seg_v[None, :]
+                d_vec = c_pts - u_pts
+                d_arm = np.linalg.norm(d_vec, axis=1)
+                prox = np.clip((r_far - d_arm) / max(1e-4, r_far - r_near), 0.0, 1.0)
+                prox = prox * prox * (3.0 - 2.0 * prox)
+                # Only darken faces oriented toward the occluding over-arm
+                u_nrm = s_norms[u_idx]
+                nd_arm = np.clip(np.sum(u_nrm * d_vec, axis=1) / np.maximum(1e-4, d_arm), 0.0, 1.0)
+                occ_cross = (0.24 if is_cloth_elbow else 0.18) * prox * (0.35 + 0.65 * nd_arm)
+                sim_occ[u_idx] = np.maximum(sim_occ[u_idx], occ_cross.astype(np.float32))
         ren_occ_e = sim_occ[m_data.render_sim_idx]
         if float(np.max(ren_occ_e)) > 1e-4:
             if is_cloth_elbow:

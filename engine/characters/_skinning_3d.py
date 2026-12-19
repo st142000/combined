@@ -131,7 +131,7 @@ def _pose_wrist_align_deg(hp_e: HandPose, cross_l: float) -> Tuple[float, float]
     if hp_e in (HandPose.FIST, HandPose.THUMBS_UP):
         return (6.0 + 6.0 * min(1.0, cross_l * 1.4), 5.0 - 3.0 * min(1.0, cross_l * 1.4))
     if hp_e == HandPose.POINT:
-        return (3.0, 5.0)
+        return (1.5, 0.0)
     if hp_e == HandPose.GRIP:
         return (8.0, 3.0)
     if hp_e == HandPose.OPEN:
@@ -212,7 +212,7 @@ def _build_pure_wrist_swing(
     return _quat_mul(q_sw, q_tw), ext_c, uln_c
 
 
-_THUMB_IK_CACHE: Dict[Tuple[int, bool, HandPose, Optional[float]], Tuple[float, float, float, float, float]] = {}
+_THUMB_IK_CACHE: Dict[Tuple[Any, ...], Tuple[float, float, float, float, float]] = {}
 _MAX_THUMB_IK_CACHE = 256
 
 
@@ -1147,6 +1147,105 @@ def enforce_shoulder_arch_numba(
 
 
 @jit_fast(cache=True)
+def enforce_armpit_smooth_numba(
+    verts: np.ndarray,
+    nbr_offsets: np.ndarray,
+    nbr_indices: np.ndarray,
+    pit_idx: np.ndarray,
+    pit_side: np.ndarray,
+    pit_w: np.ndarray,
+    top_w: np.ndarray,
+    sh_l: np.ndarray,
+    elb_l: np.ndarray,
+    sh_r: np.ndarray,
+    elb_r: np.ndarray,
+    chest_up: np.ndarray,
+    n_iters: int = 10,
+    lam: float = 0.45,
+) -> np.ndarray:
+    """Pose-adaptive sparse Laplacian fairing eliminating sharp armpit & upper-shoulder creases across all bending angles."""
+    m = pit_idx.shape[0]
+    if m <= 0 or n_iters <= 0:
+        return verts
+    cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
+
+    lx, ly, lz = elb_l[0] - sh_l[0], elb_l[1] - sh_l[1], elb_l[2] - sh_l[2]
+    ll = max(1e-5, math.sqrt(lx * lx + ly * ly + lz * lz))
+    lift_l = (lx * cux + ly * cuy + lz * cuz) / ll
+
+    rx, ry, rz = elb_r[0] - sh_r[0], elb_r[1] - sh_r[1], elb_r[2] - sh_r[2]
+    rl = max(1e-5, math.sqrt(rx * rx + ry * ry + rz * rz))
+    lift_r = (rx * cux + ry * cuy + rz * cuz) / rl
+
+    u_pl = max(0.0, min(1.0, (0.15 - lift_l) / 0.55))
+    act_pit_l = u_pl * u_pl * (3.0 - 2.0 * u_pl)
+    u_pr = max(0.0, min(1.0, (0.15 - lift_r) / 0.55))
+    act_pit_r = u_pr * u_pr * (3.0 - 2.0 * u_pr)
+
+    u_tl = max(0.0, min(1.0, (lift_l + 0.05) / 0.55))
+    act_top_l = 0.60 * u_tl * u_tl * (3.0 - 2.0 * u_tl)
+    u_tr = max(0.0, min(1.0, (lift_r + 0.05) / 0.55))
+    act_top_r = 0.60 * u_tr * u_tr * (3.0 - 2.0 * u_tr)
+
+    if act_pit_l <= 1e-4 and act_pit_r <= 1e-4 and act_top_l <= 1e-4 and act_top_r <= 1e-4:
+        return verts
+
+    w_eff = np.empty(m, dtype=np.float32)
+    any_act = False
+    for k in range(m):
+        if pit_side[k] == 0:
+            wp = pit_w[k] * act_pit_l
+            wt = top_w[k] * act_top_l
+        else:
+            wp = pit_w[k] * act_pit_r
+            wt = top_w[k] * act_top_r
+        w_k = wp if wp >= wt else wt
+        w_eff[k] = lam * w_k
+        if w_k > 1e-4:
+            any_act = True
+    if not any_act:
+        return verts
+
+    out = verts.copy()
+    tmp = np.empty((m, 3), dtype=np.float32)
+    for _ in range(n_iters):
+        for k in range(m):
+            vi = pit_idx[k]
+            wk = w_eff[k]
+            if wk <= 1e-5:
+                tmp[k, 0] = out[vi, 0]
+                tmp[k, 1] = out[vi, 1]
+                tmp[k, 2] = out[vi, 2]
+                continue
+            s = nbr_offsets[vi]
+            e = nbr_offsets[vi + 1]
+            deg = e - s
+            if deg <= 0:
+                tmp[k, 0] = out[vi, 0]
+                tmp[k, 1] = out[vi, 1]
+                tmp[k, 2] = out[vi, 2]
+                continue
+            ax = 0.0
+            ay = 0.0
+            az = 0.0
+            for j in range(s, e):
+                nb = nbr_indices[j]
+                ax += out[nb, 0]
+                ay += out[nb, 1]
+                az += out[nb, 2]
+            inv_d = 1.0 / deg
+            tmp[k, 0] = out[vi, 0] + wk * (ax * inv_d - out[vi, 0])
+            tmp[k, 1] = out[vi, 1] + wk * (ay * inv_d - out[vi, 1])
+            tmp[k, 2] = out[vi, 2] + wk * (az * inv_d - out[vi, 2])
+        for k in range(m):
+            vi = pit_idx[k]
+            out[vi, 0] = tmp[k, 0]
+            out[vi, 1] = tmp[k, 1]
+            out[vi, 2] = tmp[k, 2]
+    return out
+
+
+@jit_fast(cache=True)
 def taubin_smooth_numba(
     verts: np.ndarray,
     nbr_offsets: np.ndarray,
@@ -1647,7 +1746,8 @@ def evaluate_pose_dq_3d_ex(
         cross_chest = max(0.0, -sx_sign * float(u_vec_plane[0]))
         dep_v = max(0.0, min(1.0, (-uy_local - 0.45) / 0.55))
         clav_elev = (19.0 * comp_v + 12.0 * over_v - 7.0 * dep_v) * sx_sign
-        clav_prot = (-12.0 * cross_chest) * sx_sign  # Gentle protraction during cross-body reach without crushing armpit
+        # Natural bilateral shoulder protraction during crossed arms brings glenohumeral sockets forward smoothly
+        clav_prot = (-15.0 * max(cross_chest, both_cross_w)) * sx_sign
         q_clav_elev = _quat_from_axis_angle(fwd_axis, math.radians(clav_elev))
         q_clav_prot = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), math.radians(clav_prot))
         q_clav_world = _quat_mul(sc_q, _quat_mul(q_clav_prot, q_clav_elev))
@@ -1678,14 +1778,32 @@ def evaluate_pose_dq_3d_ex(
         )
         rest_hang_t = max(0.0, min(1.0, (-uy_local - 0.55) / 0.40)) * max(0.0, min(1.0, 1.0 - max(0.0, elb_bend_rad - 0.68) * 1.6))
         rest_poise_u = -0.025 * rest_hang_t + 0.025 * max(0.0, 1.0 - comp_v) * (1.0 - rest_hang_t)
-        z_arm_fwd = (
+        # Physical 3D crossed-arms layering scaled directly to each character's real arm radius & chest front depth
+        cross_t_arm = _quintic_smoothstep(both_cross_w)
+        r_fa_c = float(rest.arm_r) * 0.74
+        z_chest_c = float(rest.torso_w) * 0.165
+        z_elR_tgt = z_chest_c + 0.88 * r_fa_c
+        z_wrR_tgt = z_chest_c + 1.50 * r_fa_c
+        z_elL_tgt = z_wrR_tgt + 1.20 * r_fa_c
+        z_wrL_tgt = z_wrR_tgt + 2.02 * r_fa_c
+        l_ua_c = max(1e-4, float(rest.uarm_len))
+        l_fa_c = max(1e-4, float(np.linalg.norm(rest.bone_heads[h_b] - rest.bone_heads[l_b])))
+        z_el_tgt = z_elL_tgt if is_l else z_elR_tgt
+        z_wr_tgt = z_wrL_tgt if is_l else z_wrR_tgt
+        sh_z_loc = float(np.dot(posed_sh - t_pos, torso_fwd))
+        dz_u_tgt = max(0.0, min(l_ua_c * 0.86, z_el_tgt - sh_z_loc))
+        zu_cross = dz_u_tgt / max(1e-4, math.sqrt(max(1.0, l_ua_c * l_ua_c - dz_u_tgt * dz_u_tgt)))
+        dz_l_tgt = max(0.0, min(l_fa_c * 0.76, z_wr_tgt - (sh_z_loc + dz_u_tgt)))
+        zl_cross = dz_l_tgt / max(1e-4, math.sqrt(max(1.0, l_fa_c * l_fa_c - dz_l_tgt * dz_l_tgt)))
+
+        z_arm_std = (
             rest_poise_u
             + 0.14 * max(0.0, over_v)
             + 0.24 * cross_chest
-            + 0.22 * both_cross_w
             + (0.44 * think_w if is_l else 0.0)
             + 0.06 * math.sin(elb_bend_rad * 0.5)
         )
+        z_arm_fwd = z_arm_std * (1.0 - cross_t_arm) + zu_cross * cross_t_arm
         u_dir = _quat_rotate_vec(q_torso_base, np.array([u_vec_plane[0], u_vec_plane[1], z_arm_fwd], dtype=np.float32))
         u_dir /= max(1e-6, float(np.linalg.norm(u_dir)))
 
@@ -1697,14 +1815,13 @@ def evaluate_pose_dq_3d_ex(
         posed_heads[l_b] = posed_elb
 
         cross_chest_l = max(0.0, -sx_sign * float(l_vec_plane[0]))
-        cross_z_sep = (0.26 if is_l else -0.12) * both_cross_w
-        z_fore_base = (
-            max(z_arm_fwd, 0.26 * cross_chest_l)
+        z_fore_std = (
+            max(z_arm_std, 0.26 * cross_chest_l)
             + 0.16 * rest_hang_t
             + 0.18 * math.sin(elb_bend_rad * 0.5)
-            + cross_z_sep
             + 0.95 * present_w
         )
+        z_fore_base = z_fore_std * (1.0 - cross_t_arm) + zl_cross * cross_t_arm
         z_fore_fwd = (z_fore_base * (1.0 - think_w) + 0.46 * think_w) if is_l else z_fore_base
         l_dir = _quat_rotate_vec(q_torso_base, np.array([l_vec_plane[0], l_vec_plane[1], z_fore_fwd], dtype=np.float32))
         l_dir /= max(1e-6, float(np.linalg.norm(l_dir)))
@@ -1789,8 +1906,11 @@ def evaluate_pose_dq_3d_ex(
 
         # Compose all anatomical 2-DOF wrist curls/deviations cleanly in tangent space & clamp to human elliptical ROM
         # Convention: +ext = dorsal extension, -ext = palmar curl (+user_flex_deg); +uln = ulnar dev, -uln = radial dev
-        total_ext_deg = ext_tilt + wri_ext_deg + talk_ext_eff - 4.0 * cradle_w - user_flex_deg
-        total_uln_deg = uln_tilt + wri_uln_deg + user_dev_deg
+        # In crossed-arms pose: top (L) hand curves softly over R bicep; under (R) hand tucks ulnarly down beneath L forearm
+        cross_wri_flex = (12.0 if is_l else 10.0) * cross_t_arm
+        cross_wri_uln = (0.0 if is_l else 18.0) * cross_t_arm
+        total_ext_deg = ext_tilt + wri_ext_deg + talk_ext_eff - 4.0 * cradle_w - cross_wri_flex - user_flex_deg
+        total_uln_deg = uln_tilt + wri_uln_deg + cross_wri_uln + user_dev_deg
         q_hand_pure, eff_ext_deg, _ = _build_pure_wrist_swing(
             q_tw, rest.bone_dirs[h_b], sx_sign, total_ext_deg, total_uln_deg,
         )
@@ -1974,7 +2094,16 @@ def evaluate_pose_dq_3d_ex(
                 return _clamp_thumb_rom(th_s[0], th_s[1], th_s[2], th_s[3], th_s[4])
 
             open_key = None if open_v is None else round(float(open_v), 3)
-            cache_k = (id(rest), is_l, pose_e, open_key)
+            # Value-based geometry key prevents stale thumb-IK collisions when Python reuses GC'd `id(rest)` addresses
+            d_cmc = rest.bone_heads[t_cmc_b] - rest.bone_heads[h_b]
+            cache_k = (
+                round(float(rest.arm_r), 3),
+                round(float(palm_len_est), 3),
+                round(float(d_cmc[0]), 3),
+                round(float(d_cmc[1]), 3),
+                round(float(d_cmc[2]), 3),
+                is_l, pose_e, open_key,
+            )
             cached = _THUMB_IK_CACHE.get(cache_k)
             if cached is not None:
                 return cached
@@ -2542,6 +2671,7 @@ __all__ = [
     "compute_normals_numba",
     "deform_watertight_body",
     "enforce_arm_volume_numba",
+    "enforce_armpit_smooth_numba",
     "enforce_shoulder_arch_numba",
     "evaluate_pose_dq_3d",
     "evaluate_pose_dq_3d_ex",

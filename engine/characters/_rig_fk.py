@@ -1160,9 +1160,14 @@ class _RigFKMixin:
         th = float(self._torso_h) * self.scale
         sh_x = self._get_shoulder_x(tw)
         sh_y = self._get_shoulder_y(th)
-        cross_x = max(0.24 * tw, 0.56 * sh_x)
-        sh_l, el_l, _ = solve_two_bone_soft_ik((-sh_x, sh_y), (+cross_x, -0.06 * th), l1_l, l2_l, bend_sign=1.0, soft_ratio=0.92)
-        sh_r, el_r, _ = solve_two_bone_soft_ik((+sh_x, sh_y), (-cross_x * 0.96, -0.02 * th), l1_r, l2_r, bend_sign=-1.0, soft_ratio=0.92)
+        arm_r_px = float(getattr(self.body_parts["upper_arm_L"], "cap_radius", 0.088 * self.scale_factor)) * self.scale
+        # Stack Left (over) forearm snugly above Right (under) forearm scaled by actual sleeve/arm radius
+        y_l = -0.045 * th
+        y_r = y_l + max(0.068 * th, 1.06 * arm_r_px)
+        cross_x_l = max(0.24 * tw, 0.56 * sh_x)
+        cross_x_r = max(0.20 * tw, 0.48 * sh_x)
+        sh_l, el_l, _ = solve_two_bone_soft_ik((-sh_x, sh_y), (+cross_x_l, y_l), l1_l, l2_l, bend_sign=1.0, soft_ratio=0.92)
+        sh_r, el_r, _ = solve_two_bone_soft_ik((+sh_x, sh_y), (-cross_x_r, y_r), l1_r, l2_r, bend_sign=-1.0, soft_ratio=0.92)
         return sh_l, el_l, sh_r, el_r
 
     def pose_hands_on_hips(self) -> "_RigFKMixin":
