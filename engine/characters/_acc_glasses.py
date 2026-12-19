@@ -14,8 +14,10 @@ from .config import CharacterConfig
 from .types import HairStyle
 
 
-def _draw_lens_glass_effect(canvas: skia.Canvas, lens_openings: skia.Path) -> None:
-    """Applies translucent glass tint and diagonal optical sheen inside all lens openings."""
+def _draw_lens_glass_effect(
+    canvas: skia.Canvas, lens_openings: skia.Path, light_angle: float = -42.0, head_yaw: float = 0.0,
+) -> None:
+    """Applies translucent glass tint and light/yaw-aware diagonal optical sheen inside all lens openings."""
     bounds = lens_openings.getBounds()
     if bounds.isEmpty():
         return
@@ -26,8 +28,14 @@ def _draw_lens_glass_effect(canvas: skia.Canvas, lens_openings: skia.Path) -> No
         positions=[0.0, 0.55, 1.0],
     )
     canvas.drawPath(lens_openings, skia.Paint(Shader=lens_tint, AntiAlias=True))
+    # Orient specular optical sheen cleanly toward fixed key light with subtle yaw shift across glass plane
+    kx_g = math.cos(math.radians(float(light_angle)))
+    l_x, r_x = float(bounds.left()), float(bounds.right())
+    span_x = max(1.0, r_x - l_x)
+    yaw_sh = max(-1.0, min(1.0, float(head_yaw))) * span_x * 0.08
+    p0_x, p1_x = (r_x + yaw_sh, l_x + yaw_sh) if kx_g >= 0.0 else (l_x + yaw_sh, r_x + yaw_sh)
     sheen_grad = skia.GradientShader.MakeLinear(
-        points=[skia.Point(float(bounds.left()), top_g), skia.Point(float(bounds.right()), bot_g)],
+        points=[skia.Point(p0_x, top_g), skia.Point(p1_x, bot_g)],
         colors=[_parse_color((255, 255, 255, 0)), _parse_color((255, 255, 255, 36)), _parse_color((220, 240, 255, 14)), _parse_color((255, 255, 255, 0))],
         positions=[0.12, 0.34, 0.56, 0.85],
     )
@@ -151,8 +159,10 @@ def _aviator_lens_geom(
     }
 
 
-def _build_cranial_mask(cx: float, cy: float, hw: float, hh: float, config: CharacterConfig, head_yaw: float = 0.0) -> skia.Path:
-    """Builds the exact union cranial + front-hair clip mask matching `hair.py` yaw parallax so temples stop flush at the hairline."""
+def _build_head_and_cranial_mask(
+    cx: float, cy: float, hw: float, hh: float, config: CharacterConfig, head_yaw: float = 0.0,
+) -> Tuple[skia.Path, skia.Path]:
+    """Builds `(head_path, cranial_mask)` so frame drop shadows clip strictly to skin and temples clip to head+hair."""
     pts_head = get_face_points(config.face_shape, cx, cy, hw, hh, yaw=head_yaw, config=config)
     head_path = skia.Path()
     head_path.moveTo(float(pts_head[0][0]), float(pts_head[0][1]))
@@ -169,32 +179,54 @@ def _build_cranial_mask(cx: float, cy: float, hw: float, hh: float, config: Char
         )
         if hair_path:
             mask.addPath(hair_path)
-    return mask
+    return head_path, mask
+
+
+def _build_cranial_mask(cx: float, cy: float, hw: float, hh: float, config: CharacterConfig, head_yaw: float = 0.0) -> skia.Path:
+    """Builds the exact union cranial + front-hair clip mask matching `hair.py` yaw parallax so temples stop flush at the hairline."""
+    return _build_head_and_cranial_mask(cx, cy, hw, hh, config, head_yaw=head_yaw)[1]
 
 
 def _draw_glasses_rims(
     surface: Surface, canvas: skia.Canvas, left_cx: float, right_cx: float, lens_cy: float,
     gc: Tuple[int, ...], sw: float, style: str, g: Dict[str, Any], p_conn: skia.Paint,
+    head_clip: Any = None, light_angle: float = -42.0,
 ) -> None:
-    """Draws the frame rims and brow bar on top of the optical lens fill."""
-    sh_dy = max(0.8, sw * 0.35)
+    """Draws light-aware head-clipped frame drop shadows followed by crisp frame rims and brow bar."""
+    ang_g = math.radians(float(light_angle))
+    vx_g, vy_g, vz_g = math.cos(ang_g) * 0.72, math.sin(ang_g) * 0.68, 0.78
+    inv_ng = 1.0 / max(1e-6, math.sqrt(vx_g * vx_g + vy_g * vy_g + vz_g * vz_g))
+    lx_g, ly_g = vx_g * inv_ng, vy_g * inv_ng
+    sh_dx = float(-lx_g * sw * 0.42)
+    sh_dy = float(max(0.8, -ly_g * sw * 0.62))
+
     if style in ("square", "rounded_square"):
         lh = float(g["lens_h"])
-        for is_r, ocx, lw_s, b_s, b_b in (
+        rim_specs = (
             (0, left_cx, float(g["lens_w_l"]), max(1.0, float(g["b_std_l"])), max(1.0, float(g["b_bot_l"]))),
             (1, right_cx, float(g["lens_w_r"]), max(1.0, float(g["b_std_r"])), max(1.0, float(g["b_bot_r"]))),
-        ):
-            r4 = Rect(ocx - lw_s * 0.5, lens_cy - lh * 0.5, lw_s, lh)
-            r_sh = Rect(r4.x, r4.y + sh_dy, r4.width, r4.height)
+        )
+        if head_clip is not None:
+            canvas.save()
+            canvas.clipPath(head_clip, doAntiAlias=True)
+        for is_r, ocx, lw_s, b_s, b_b in rim_specs:
+            r_sh = Rect(ocx - lw_s * 0.5 + sh_dx, lens_cy - lh * 0.5 + sh_dy, lw_s, lh)
             bl, br = (b_b, b_s) if is_r else (b_s, b_b)
             surface.draw_rect(r_sh, (25, 15, 12, 34), width=sw, border_top_left_radius=b_s, border_top_right_radius=b_s, border_bottom_left_radius=bl, border_bottom_right_radius=br)
+        if head_clip is not None:
+            canvas.restore()
+        for is_r, ocx, lw_s, b_s, b_b in rim_specs:
+            r4 = Rect(ocx - lw_s * 0.5, lens_cy - lh * 0.5, lw_s, lh)
+            bl, br = (b_b, b_s) if is_r else (b_s, b_b)
             surface.draw_rect(r4, gc, width=sw, border_top_left_radius=b_s, border_top_right_radius=b_s, border_bottom_left_radius=bl, border_bottom_right_radius=br)
         return
     if style == "aviator":
         p_rim = skia.Paint(Color=_parse_color(gc), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
         p_sh = skia.Paint(Color=_parse_color((20, 22, 28, 32)), Style=skia.Paint.kStroke_Style, StrokeWidth=float(sw), AntiAlias=True, StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
         canvas.save()
-        canvas.translate(0.0, sh_dy)
+        if head_clip is not None:
+            canvas.clipPath(head_clip, doAntiAlias=True)
+        canvas.translate(sh_dx, sh_dy)
         canvas.drawPath(g["path_l"], p_sh)
         canvas.drawPath(g["path_r"], p_sh)
         canvas.restore()
@@ -205,8 +237,13 @@ def _draw_glasses_rims(
     sh_col = (20, 22, 28, 30)
     r_l = Rect(left_cx - g["rx_l"], lens_cy - g["ry_lens"], g["rx_l"] * 2.0, g["ry_lens"] * 2.0)
     r_r = Rect(right_cx - g["rx_r"], lens_cy - g["ry_lens"], g["rx_r"] * 2.0, g["ry_lens"] * 2.0)
-    surface.draw_ellipse(Rect(r_l.x, r_l.y + sh_dy, r_l.width, r_l.height), sh_col, width=sw)
-    surface.draw_ellipse(Rect(r_r.x, r_r.y + sh_dy, r_r.width, r_r.height), sh_col, width=sw)
+    if head_clip is not None:
+        canvas.save()
+        canvas.clipPath(head_clip, doAntiAlias=True)
+    surface.draw_ellipse(Rect(r_l.x + sh_dx, r_l.y + sh_dy, r_l.width, r_l.height), sh_col, width=sw)
+    surface.draw_ellipse(Rect(r_r.x + sh_dx, r_r.y + sh_dy, r_r.width, r_r.height), sh_col, width=sw)
+    if head_clip is not None:
+        canvas.restore()
     surface.draw_ellipse(r_l, gc, width=sw)
     surface.draw_ellipse(r_r, gc, width=sw)
 
@@ -253,7 +290,7 @@ def _draw_glasses(
     bridge.cubicTo(float(g["br_x0"] + br_span * 0.28), float(g["br_apex_y"]), float(g["br_x1"] - br_span * 0.28), float(g["br_apex_y"]), float(g["br_x1"]), float(g["br_y"]))
 
     hw_f, hh_f = float(head_w * sc), float(head_h * sc)
-    cranial_mask = _build_cranial_mask(float(cx), float(cy), hw_f, hh_f, config, head_yaw=head_yaw)
+    head_clip_path, cranial_mask = _build_head_and_cranial_mask(float(cx), float(cy), hw_f, hh_f, config, head_yaw=head_yaw)
     if abs(gx_shift) > 0.01 or abs(g_scale_x - 1.0) > 0.001:
         # Map true cranial+hair silhouette back into the locally yaw-shifted glasses canvas space
         inv_sx = 1.0 / max(0.25, float(g_scale_x))
@@ -262,6 +299,7 @@ def _draw_glasses(
         mat.preScale(float(inv_sx), 1.0)
         mat.preTranslate(float(-(cx + gx_shift)), float(-cy))
         cranial_mask.transform(mat)
+        head_clip_path.transform(mat)
 
     canvas.save()
     canvas.clipPath(lens_openings, skia.ClipOp.kDifference, doAntiAlias=True)
@@ -275,8 +313,12 @@ def _draw_glasses(
         canvas.drawLine(float(g["start_r_x"]), float(g["hinge_y"]), reach_r, ear_y, p_temple)
     canvas.restore()
 
-    _draw_lens_glass_effect(canvas, lens_openings)
-    _draw_glasses_rims(surface, canvas, left_cx, right_cx, lens_cy, gc, sw, config.glasses_style, g, p_conn)
+    l_ang_g = float(getattr(config, "light_angle", -42.0))
+    _draw_lens_glass_effect(canvas, lens_openings, light_angle=l_ang_g, head_yaw=yaw_c)
+    _draw_glasses_rims(
+        surface, canvas, left_cx, right_cx, lens_cy, gc, sw, config.glasses_style, g, p_conn,
+        head_clip=head_clip_path, light_angle=l_ang_g,
+    )
     # Filled endpiece lugs anchoring each temple arm cleanly onto the outer lens rim contour
     lug_w, lug_h = float(sw * 1.10), float(sw * 1.30)
     lug_r = float(min(lug_w, lug_h) * 0.35)

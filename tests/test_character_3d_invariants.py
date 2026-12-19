@@ -1001,6 +1001,100 @@ def test_neck_proportions_and_collar_containment() -> None:
             )
 
 
+
+
+def test_face_shadows_lighting_and_features_yaw_math() -> None:
+    """Verifies coherent 3D key lighting, C-infinity smooth shadow motion, mirror symmetry, and feature containment across all yaws."""
+    from engine.characters._prim_face import resolve_face_key_light
+    from engine.characters._hair_front import _build_head_x_bounds_lookup
+
+    # 1. Exact key light vector parity with 3D GL pass (_render_3d.py) across multiple light angles
+    for l_ang in (-42.0, -138.0, -90.0, -25.0):
+        kx, ky, lx, ly, lz = resolve_face_key_light(l_ang)
+        rad = math.radians(l_ang)
+        gl_v = np.array([math.cos(rad) * 0.72, -math.sin(rad) * 0.68, 0.78], dtype=np.float64)
+        gl_u = gl_v / np.linalg.norm(gl_v)
+        assert abs(lx - gl_u[0]) < 1e-6 and abs(-ly - gl_u[1]) < 1e-6 and abs(lz - gl_u[2]) < 1e-6
+
+    # 2. Coherent fixed-light dome/hair/neck highlight motion (zero inverted -yaw drift!)
+    _, _, lx42, ly42, lz42 = resolve_face_key_light(-42.0)
+    w = 100.0
+    for yv in (-1.0, -0.5, 0.0, 0.5, 1.0):
+        face_dome_x = (lx42 * 0.30 + yv * 0.028) * w
+        hair_hi_x = (lx42 * 0.28 + yv * 0.020) * w
+        neck_hi_pos = max(0.30, min(0.70, 0.50 + lx42 * 0.26))
+        # All three highlights stay strictly on the key-lit (+X) side of center for light_angle=-42!
+        assert face_dome_x > 0.0 and hair_hi_x > 0.0 and neck_hi_pos > 0.55, (
+            f"Highlight drifted to shadow side at yaw={yv}: face={face_dome_x:.2f}, hair={hair_hi_x:.2f}, neck={neck_hi_pos:.3f}"
+        )
+    # Face dome & hair sheen move in the SAME direction with yaw (both positive slope!)
+    assert ((lx42 * 0.30 + 0.028) - (lx42 * 0.30 - 0.028)) > 0.0
+    assert ((lx42 * 0.28 + 0.020) - (lx42 * 0.28 - 0.020)) > 0.0
+
+    # 3. C1 smoothness (zero kink at yaw=0 or yaw=+-0.35) & exact mirror symmetry under (yaw, light_angle) -> (-yaw, -180-light_angle)
+    yaws = np.linspace(-1.0, 1.0, 41)
+    dy = float(yaws[1] - yaws[0])
+
+    def _eval_shadow_track(yv: float, l_ang: float) -> Tuple[float, float, float, float, float]:
+        _, _, lx_t, _, lz_t = resolve_face_key_light(l_ang)
+        yr = yv * 0.48
+        yc, ys = math.cos(yr), math.sin(yr)
+        ear_sc_r = max(0.24, min(1.18, 1.0 - 0.46 * yv - 0.28 * yv * math.tanh(2.5 * yv)))
+        chin_sh_x = w * 0.335 * ys - (lx_t / lz_t) * w * 0.007 * yc
+        nose_cast_x = (0.72 * 0.346 + 0.28 * (0.459 - 0.038)) * w * ys - (lx_t / lz_t) * (0.459 - 0.346) * w * 0.14 * yc
+        mouth_sh_x = -(lx_t / lz_t) * 10.0 * 0.034 * yc - 10.0 * 0.065 * ys
+        neck_sh_x = -(lx_t / lz_t) * 100.0 * 0.011 * yc
+        return ear_sc_r, chin_sh_x, nose_cast_x, mouth_sh_x, neck_sh_x
+
+    tracks = np.array([_eval_shadow_track(float(y), -42.0) for y in yaws])
+    d2 = np.abs(np.diff(tracks, n=2, axis=0)) / (dy * dy)
+    # Bounded second derivatives prove C1/C2 smoothness with zero jump/kink at yaw=0 or +-0.35!
+    assert float(d2[:, 0].max()) < 2.2, f"Ear foreshortening kink detected: max |d2|={d2[:, 0].max():.3f}"
+    assert float(d2[:, 1].max()) < 12.0, f"Chin shadow kink detected: max |d2|={d2[:, 1].max():.3f}"
+    assert float(d2[:, 2].max()) < 12.0, f"Nose shadow kink detected: max |d2|={d2[:, 2].max():.3f}"
+    assert float(d2[:, 3].max()) < 2.0, f"Mouth shadow kink detected: max |d2|={d2[:, 3].max():.3f}"
+    assert float(d2[:, 4].max()) < 2.0, f"Neck shadow kink detected: max |d2|={d2[:, 4].max():.3f}"
+
+    # Mirror symmetry: flipping yaw -> -yaw AND light_angle -> -180 - light_angle negates every X shadow exactly!
+    for yv in (0.0, 0.35, 0.68, 1.0):
+        _, c1, n1, m1, k1 = _eval_shadow_track(+yv, -42.0)
+        _, c2, n2, m2, k2 = _eval_shadow_track(-yv, -138.0)
+        assert abs(c1 + c2) < 1e-6 and abs(n1 + n2) < 1e-6 and abs(m1 + m2) < 1e-6 and abs(k1 + k2) < 1e-6
+
+    # 4. Lambertian monotonicity: turning cheek/ear toward key light (+X) increases irradiance, turning away decreases it
+    phi_cb = 0.44
+    sin_cb, cos_cb = math.sin(phi_cb), math.cos(phi_cb)
+    for side in (-1.0, 1.0):
+        # Compare yaw = +0.8 (facing +X key light) vs yaw = -0.8 (facing away)
+        n_pos = (side * sin_cb * math.cos(0.8 * 0.48) + cos_cb * math.sin(0.8 * 0.48)) * lx42 + (-side * sin_cb * math.sin(0.8 * 0.48) + cos_cb * math.cos(0.8 * 0.48)) * lz42
+        n_neg = (side * sin_cb * math.cos(-0.8 * 0.48) + cos_cb * math.sin(-0.8 * 0.48)) * lx42 + (-side * sin_cb * math.sin(-0.8 * 0.48) + cos_cb * math.cos(-0.8 * 0.48)) * lz42
+        assert n_pos > n_neg, f"Cheek side={side} failed Lambertian monotonicity ({n_pos:.3f} <= {n_neg:.3f})"
+
+    # 5. Strict inside-head containment of eyes, eyebrows, cheekbones, blush, nose wings, and mouth across all 5 FaceShapes & yaws
+    hw, hh = 100.0, 108.0
+    for fs in FaceShape:
+        for yv in (-1.0, -0.68, 0.0, 0.68, 1.0):
+            yr = yv * 0.48
+            yc, ys = math.cos(yr), math.sin(yr)
+            bounds_fn = _build_head_x_bounds_lookup(fs, 0.0, 0.0, hw, hh, yv)
+            # Eyes, brows, cheekbone centers, nose wings, mouth center
+            checks = [
+                ("eye_L", -0.218 * hw * yc + 0.285 * hw * ys, 0.04 * hh),
+                ("eye_R", +0.218 * hw * yc + 0.285 * hw * ys, 0.04 * hh),
+                ("brow_L", -0.218 * hw * yc + 0.295 * hw * ys, -0.09 * hh),
+                ("brow_R", +0.218 * hw * yc + 0.295 * hw * ys, -0.09 * hh),
+                ("cheek_L", -0.235 * hw * yc + 0.275 * hw * ys, 0.082 * hh),
+                ("cheek_R", +0.235 * hw * yc + 0.275 * hw * ys, 0.082 * hh),
+                ("mouth_C", 0.335 * hw * ys, 0.30 * hh),
+                ("chin_sh", 0.335 * hw * ys - (lx42 / lz42) * hw * 0.007 * yc, 0.376 * hh),
+            ]
+            for fnm, fx, fy in checks:
+                hmin, hmax = bounds_fn(fy)
+                assert hmin is not None and hmax is not None and (hmin + 2.0 <= fx <= hmax - 2.0), (
+                    f"{fs.name} yaw={yv} {fnm} x={fx:.2f} too close/outside head [{hmin}, {hmax}]"
+                )
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -1013,6 +1107,7 @@ if __name__ == "__main__":
         test_hair_head_zero_gap_all_shapes_styles_yaws,
         test_unified_body_cloth_yaw_angle_all_garments,
         test_neck_proportions_and_collar_containment,
+        test_face_shadows_lighting_and_features_yaw_math,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")

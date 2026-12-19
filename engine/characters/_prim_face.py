@@ -310,12 +310,21 @@ class PuppetEyebrow(Node):
         canvas.restore()
 
 
+def resolve_face_key_light(light_angle: float = -42.0) -> Tuple[float, float, float, float, float]:
+    """Returns `(kx, ky, lx, ly, lz)` matching the 3D GL studio key light in Skia Y-down coordinates."""
+    ang = math.radians(float(light_angle))
+    kx, ky = math.cos(ang), math.sin(ang)
+    vx, vy, vz = kx * 0.72, ky * 0.68, 0.78
+    inv_n = 1.0 / max(1e-6, math.sqrt(vx * vx + vy * vy + vz * vz))
+    return kx, ky, vx * inv_n, vy * inv_n, vz * inv_n
+
+
 def _draw_head_ears(
     canvas: skia.Canvas, w: float, h: float, rgb: Tuple[int, int, int], opacity: int,
     pts: List[Tuple[float, float]], cfg: Optional[CharacterConfig], is_back: bool,
     head_yaw: float = 0.0,
 ) -> None:
-    """Draws anatomical tilted ears with optional concha shading anchored cleanly with 2.5D yaw."""
+    """Draws anatomical tilted ears with C-infinity smooth 2.5D yaw foreshortening and 3D Lambertian ear shading."""
     ear_w, ear_h, eye_y = w * 0.12, h * 0.24, h * 0.04
     if cfg and cfg.glasses:
         lens_r = max(w * 0.17 * cfg.eye_size * cfg.glasses_scale, 2.0)
@@ -333,17 +342,40 @@ def _draw_head_ears(
     pts_l, pts_r = [p for p in pts if p[0] < 0.0], [p for p in pts if p[0] > 0.0]
     skull_l = min(pts_l, key=lambda p: abs(p[1] - ear_y))[0] if pts_l else -w * 0.5
     skull_r = min(pts_r, key=lambda p: abs(p[1] - ear_y))[0] if pts_r else w * 0.5
-    concha_rgb = (clamp_u8(rgb[0] * 0.82), clamp_u8(rgb[1] * 0.78), clamp_u8(rgb[2] * 0.74))
-    p_base = skia.Paint(Color=_parse_color((clamp_u8(rgb[0] * 0.94), clamp_u8(rgb[1] * 0.91), clamp_u8(rgb[2] * 0.88)), opacity / 255.0), Style=skia.Paint.kFill_Style, AntiAlias=True)
 
     y_val = max(-1.0, min(1.0, float(head_yaw)))
-    # Positive yaw = head turned right: left (near) ear projects slightly forward; right (far) ear foreshortens & tucks behind skull
-    scale_l = max(0.24, min(1.18, 1.0 + 0.18 * y_val if y_val >= 0 else 1.0 + 0.74 * y_val))
-    scale_r = max(0.24, min(1.18, 1.0 - 0.74 * y_val if y_val >= 0 else 1.0 - 0.18 * y_val))
-    off_l = -ear_w * 0.12 * scale_l + max(0.0, -y_val) * ear_w * 0.50
-    off_r = ear_w * 0.12 * scale_r - max(0.0, y_val) * ear_w * 0.50
+    yaw_rad_e = y_val * 0.48
+    yc_e, ys_e = math.cos(yaw_rad_e), math.sin(yaw_rad_e)
+    _, _, lx_e, _, lz_e = resolve_face_key_light(float(getattr(cfg, "light_angle", -42.0)) if cfg else -42.0)
+    # C-infinity smooth ear foreshortening (zero derivative kink at yaw=0; near ear -> ~1.18, far tucked ear -> ~0.26)
+    u_l, u_r = -y_val, y_val
+    scale_l = max(0.24, min(1.18, 1.0 - 0.46 * u_l - 0.28 * u_l * math.tanh(2.5 * u_l)))
+    scale_r = max(0.24, min(1.18, 1.0 - 0.46 * u_r - 0.28 * u_r * math.tanh(2.5 * u_r)))
+    tuck_l = 0.5 * (u_l + math.sqrt(u_l * u_l + 0.02))
+    tuck_r = 0.5 * (u_r + math.sqrt(u_r * u_r + 0.02))
+    off_l = -ear_w * 0.12 * scale_l + tuck_l * ear_w * 0.48
+    off_r = ear_w * 0.12 * scale_r - tuck_r * ear_w * 0.48
 
-    for is_left, ex, ew_sc in ((True, skull_l + off_l, scale_l), (False, skull_r + off_r, scale_r)):
+    for is_left, side, ex, ew_sc in (
+        (True, -1.0, skull_l + off_l, scale_l),
+        (False, 1.0, skull_r + off_r, scale_r),
+    ):
+        # True 3D Lambertian ear shading: key-lit ear catches soft studio light; shadow-side & far-tucked ear deepens
+        nx_ear = side * yc_e * 0.88 + ys_e * 0.47
+        nz_ear = -side * ys_e * 0.88 + yc_e * 0.47
+        ndotl_e = max(0.0, nx_ear * lx_e + nz_ear * lz_e)
+        lit_mul = 0.84 + 0.12 * max(0.0, min(1.0, ndotl_e)) * (0.55 + 0.45 * min(1.0, ew_sc))
+        ear_rgb = (
+            clamp_u8(rgb[0] * (lit_mul + 0.02)),
+            clamp_u8(rgb[1] * lit_mul),
+            clamp_u8(rgb[2] * (lit_mul - 0.025)),
+        )
+        concha_rgb = (
+            clamp_u8(ear_rgb[0] * 0.85),
+            clamp_u8(ear_rgb[1] * 0.83),
+            clamp_u8(ear_rgb[2] * 0.81),
+        )
+        p_base = skia.Paint(Color=_parse_color(ear_rgb, opacity / 255.0), Style=skia.Paint.kFill_Style, AntiAlias=True)
         ew = ear_w * ew_sc
         canvas.save()
         canvas.translate(float(ex), float(ear_y))
@@ -380,17 +412,16 @@ def _draw_head_25d_volume(
     if d <= 0.01 or eff_a <= 0.01:
         return
     r, g, b = skin_rgb
-    ang = math.radians(float(light_angle))
-    kx, ky = math.cos(ang), math.sin(ang)
+    kx, ky, lx, ly, lz = resolve_face_key_light(light_angle)
+    y_val_d = max(-1.0, min(1.0, float(head_yaw)))
     pitch_dy_h = -max(-0.5, min(0.5, float(head_pitch))) * (h * 0.026)
 
     canvas.save()
     canvas.clipPath(head_path, doAntiAlias=True)
 
-    # 1. Spherical 3-point key-to-terminator dome shader tracks rotated cranium under fixed studio key light
-    yaw_rad_d = max(-1.0, min(1.0, float(head_yaw))) * 0.48
-    dome_cx = (kx * 0.20 + math.sin(yaw_rad_d) * 0.07) * w
-    dome_cy = ky * 0.22 * h + pitch_dy_h * 0.55
+    # 1. Fixed world-space 3-point dome shader anchored to rotated cranial envelope center (matches 3D GL key light!)
+    dome_cx = (lx * 0.30 + y_val_d * 0.028) * w
+    dome_cy = ly * 0.34 * h + pitch_dy_h * 0.55
     dome_r = max(w, h) * 0.78
     lit_rgb = (clamp_u8(r + (255 - r) * 0.22), clamp_u8(g + (248 - g) * 0.18), clamp_u8(b + (236 - b) * 0.14))
     sh_rgb = (clamp_u8(r * 0.66), clamp_u8(g * 0.56), clamp_u8(b * 0.50))
@@ -406,7 +437,7 @@ def _draw_head_25d_volume(
     )
     canvas.drawPath(head_path, skia.Paint(Shader=dome_shader, AntiAlias=True))
 
-    # 2. Soft backlit rim edge separation
+    # 2. Soft backlit rim edge separation opposite key light
     rim_alpha = clamp_u8(30 * d * eff_a)
     if rim_alpha > 2:
         rim_paint = skia.Paint(
@@ -422,52 +453,60 @@ def _draw_head_25d_volume(
         canvas.restore()
 
     if not is_back:
-        yaw_rad_h = max(-1.0, min(1.0, float(head_yaw))) * 0.48
+        yaw_rad_h = y_val_d * 0.48
         yc_h = math.cos(yaw_rad_h)
         ys_h = math.sin(yaw_rad_h)
-        # 3. Jawline contour & sub-malar sculpting planes + mentolabial chin shadow
+        env_cx = y_val_d * 0.028 * w
+
+        # 3. Directional jawline & lateral core-shadow terminator anchored to fixed world key light
         jaw_sh_a = clamp_u8(46 * d * eff_a)
         if jaw_sh_a > 2:
             jaw_shader = skia.GradientShader.MakeLinear(
-                points=[(0.0, float(h * 0.16)), (0.0, float(h * 0.52))],
+                points=[(float(env_cx + lx * w * 0.14), float(h * 0.16)), (float(env_cx - lx * w * 0.14), float(h * 0.52))],
                 colors=[_parse_color((*sh_rgb, 0)), _parse_color((*sh_rgb, jaw_sh_a))],
             )
             canvas.drawPath(head_path, skia.Paint(Shader=jaw_shader, AntiAlias=True))
 
-        # Cheekbone highlights & subtle forehead gleam projected on 3D cranial/malar ellipsoid (`z_cheek=0.275w`)
-        w_dir_h = min(1.0, abs(float(head_yaw)) / 0.35)
-        hi_a = clamp_u8(28 * d * eff_a)
-        if hi_a > 1:
-            fh_cx = w * 0.305 * ys_h + kx * w * 0.036 * yc_h
-            fh_cy = -h * 0.24 + pitch_dy_h * 0.72
-            fh_rx = max(4.0, w * 0.28 * yc_h)
-            fh_sh = skia.GradientShader.MakeRadial(
-                center=(float(fh_cx), float(fh_cy)),
-                radius=float(fh_rx),
-                colors=[_parse_color((*lit_rgb, hi_a)), _parse_color((*lit_rgb, 0))],
+        # Subtle elliptical helper so radial gradients always feather smoothly to alpha=0 (zero hard oval clipping!)
+        def _draw_feathered_oval(ox: float, oy: float, rx_o: float, ry_o: float, col_rgb: Tuple[int, int, int], alpha_o: int) -> None:
+            if alpha_o <= 1 or rx_o <= 0.5 or ry_o <= 0.5:
+                return
+            canvas.save()
+            canvas.translate(float(ox), float(oy))
+            canvas.scale(1.0, float(ry_o / rx_o))
+            sh_o = skia.GradientShader.MakeRadial(
+                center=(0.0, 0.0),
+                radius=float(rx_o),
+                colors=[_parse_color((*col_rgb, alpha_o)), _parse_color((*col_rgb, 0))],
                 positions=[0.0, 1.0],
             )
-            canvas.drawOval(
-                skia.Rect.MakeXYWH(float(fh_cx - fh_rx), float(fh_cy - h * 0.14), float(fh_rx * 2.0), float(h * 0.28)),
-                skia.Paint(Shader=fh_sh, AntiAlias=True),
-            )
+            canvas.drawCircle(0.0, 0.0, float(rx_o), skia.Paint(Shader=sh_o, AntiAlias=True))
+            canvas.restore()
+
+        # Cheekbone highlights & forehead gleam with true 3D cranial-sphere normals & Lambertian light response
+        hi_a = clamp_u8(28 * d * eff_a)
+        if hi_a > 1:
+            # Forehead frontal eminence normal rotates with head_yaw -> smooth Lambertian modulation
+            fh_ndotl = max(0.35, min(1.0, ys_h * lx - 0.28 * ly + yc_h * lz))
+            fh_cx = w * 0.305 * ys_h + lx * w * 0.052 * yc_h
+            fh_cy = -h * 0.24 + pitch_dy_h * 0.72
+            fh_rx = max(4.0, w * 0.28 * yc_h)
+            _draw_feathered_oval(fh_cx, fh_cy, fh_rx, h * 0.14, lit_rgb, clamp_u8(hi_a * (0.45 + 0.55 * fh_ndotl)))
+
+            phi_cb = 0.44
+            sin_cb, cos_cb = math.sin(phi_cb), math.cos(phi_cb)
             for side in (-1.0, 1.0):
                 cb_x = side * (w * 0.235) * yc_h + (w * 0.275) * ys_h
                 cb_y = h * 0.082 + pitch_dy_h * 0.96
-                cb_sc = max(0.40, min(1.06, yc_h - side * 0.32 * head_yaw))
+                nx_cb = side * sin_cb * yc_h + cos_cb * ys_h
+                nz_cb = -side * sin_cb * ys_h + cos_cb * yc_h
+                cb_sc = max(0.34, min(1.06, nz_cb / cos_cb))
+                cb_ndotl = max(0.18, min(1.0, nx_cb * lx - 0.12 * ly + nz_cb * lz))
                 cb_rx = max(3.0, w * 0.11 * cb_sc)
-                cb_sh = skia.GradientShader.MakeRadial(
-                    center=(float(cb_x), float(cb_y)),
-                    radius=float(max(3.0, w * 0.11)),
-                    colors=[_parse_color((*lit_rgb, clamp_u8(hi_a * 0.78 * (0.55 + 0.45 * cb_sc)))), _parse_color((*lit_rgb, 0))],
-                    positions=[0.0, 1.0],
-                )
-                canvas.drawOval(
-                    skia.Rect.MakeXYWH(float(cb_x - cb_rx), float(cb_y - h * 0.042), float(cb_rx * 2.0), float(h * 0.084)),
-                    skia.Paint(Shader=cb_sh, AntiAlias=True),
-                )
+                cb_alpha = clamp_u8(hi_a * 0.86 * (0.40 + 0.60 * cb_sc) * (0.38 + 0.62 * cb_ndotl))
+                _draw_feathered_oval(cb_x, cb_y, cb_rx, h * 0.042, lit_rgb, cb_alpha)
 
-        # Subtle warm cheek tint centered along zygomatic cheek apple (clear of eyes & scaled for skin luminance/yaw)
+        # Subtle warm cheek tint centered along zygomatic cheek apple with true spherical normal foreshortening
         lum_h = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
         blush_a = clamp_u8((26 + 8 * (1.0 - 0.35 * lum_h)) * d * eff_a)
         if blush_a > 1:
@@ -484,58 +523,28 @@ def _draw_head_25d_volume(
                 clamp_u8(g * 0.44 + 106.0 * 0.56),
                 clamp_u8(b * 0.42 + 94.0 * 0.58),
             )
+            phi_bl = 0.46
+            sin_bl, cos_bl = math.sin(phi_bl), math.cos(phi_bl)
             for side in (-1.0, 1.0):
                 cx_c = side * cx_base * yc_h + z_cheek * ys_h
-                b_sc = max(0.32, min(1.04, yc_h - side * 0.40 * head_yaw))
+                nz_bl = -side * sin_bl * ys_h + cos_bl * yc_h
+                b_sc = max(0.30, min(1.05, nz_bl / cos_bl))
                 cheek_rx = max(2.2, w * 0.090 * b_sc)
-                blush_sh = skia.GradientShader.MakeRadial(
-                    center=(float(cx_c), float(cheek_y)),
-                    radius=float(max(2.2, cheek_rx)),
-                    colors=[
-                        _parse_color((*blush_rgb, clamp_u8(blush_a * (0.50 + 0.50 * b_sc)))),
-                        _parse_color((*blush_rgb, 0)),
-                    ],
-                    positions=[0.0, 1.0],
-                )
-                canvas.drawOval(
-                    skia.Rect.MakeXYWH(float(cx_c - cheek_rx), float(cheek_y - cheek_ry), float(cheek_rx * 2.0), float(cheek_ry * 2.0)),
-                    skia.Paint(Shader=blush_sh, AntiAlias=True),
-                )
+                _draw_feathered_oval(cx_c, cheek_y, cheek_rx, cheek_ry, blush_rgb, clamp_u8(blush_a * (0.45 + 0.55 * b_sc)))
 
-        # 4. Mentolabial fold shadow below lower lip + chin eminence highlight anchored to 3D mouth/chin axis
+        # 4. Mentolabial fold shadow below lower lip + chin eminence highlight (C-infinity smooth across all yaws!)
         chin_sh_a = clamp_u8(22 * d * eff_a * max(0.25, 1.0 - 0.55 * jaw_drop))
         if chin_sh_a > 2:
-            chin_cx = float(w * 0.335 * ys_h - w_dir_h * kx * w * 0.006 * yc_h)
+            chin_cx = float(w * 0.335 * ys_h - (lx / lz) * w * 0.007 * yc_h)
             chin_cy = float(h * (0.376 + mouth_y_offset) + jaw_drop * h * 0.085 + pitch_dy_h * 1.02)
-            chin_rx = max(2.2, w * 0.070 * yc_h)
-            chin_ry = h * 0.021
-            chin_sh = skia.GradientShader.MakeRadial(
-                center=(chin_cx, chin_cy),
-                radius=float(max(2.0, chin_rx)),
-                colors=[_parse_color((*sh_rgb, chin_sh_a)), _parse_color((*sh_rgb, 0))],
-                positions=[0.0, 1.0],
-            )
-            canvas.drawOval(
-                skia.Rect.MakeXYWH(float(chin_cx - chin_rx), float(chin_cy - chin_ry), float(chin_rx * 2.0), float(chin_ry * 2.0)),
-                skia.Paint(Shader=chin_sh, AntiAlias=True),
-            )
+            _draw_feathered_oval(chin_cx, chin_cy, max(2.2, w * 0.070 * yc_h), h * 0.021, sh_rgb, chin_sh_a)
 
         chin_hi_a = clamp_u8(26 * d * eff_a)
         if chin_hi_a > 2:
-            ce_cx = float(w * 0.340 * ys_h + w_dir_h * kx * w * 0.008 * yc_h)
+            ch_ndotl = max(0.35, min(1.0, ys_h * lx + 0.12 * ly + yc_h * lz))
+            ce_cx = float(w * 0.340 * ys_h + lx * w * 0.011 * yc_h)
             ce_cy = float(h * (0.442 + mouth_y_offset * 0.55) + jaw_drop * h * 0.072 + pitch_dy_h * 1.02)
-            ce_rx = max(2.0, w * 0.062 * yc_h)
-            ce_ry = h * 0.022
-            ce_sh = skia.GradientShader.MakeRadial(
-                center=(ce_cx, ce_cy),
-                radius=float(max(2.0, ce_rx)),
-                colors=[_parse_color((*lit_rgb, chin_hi_a)), _parse_color((*lit_rgb, 0))],
-                positions=[0.0, 1.0],
-            )
-            canvas.drawOval(
-                skia.Rect.MakeXYWH(float(ce_cx - ce_rx), float(ce_cy - ce_ry), float(ce_rx * 2.0), float(ce_ry * 2.0)),
-                skia.Paint(Shader=ce_sh, AntiAlias=True),
-            )
+            _draw_feathered_oval(ce_cx, ce_cy, max(2.0, w * 0.062 * yc_h), h * 0.022, lit_rgb, clamp_u8(chin_hi_a * (0.50 + 0.50 * ch_ndotl)))
 
     canvas.restore()
 
@@ -601,8 +610,7 @@ class PuppetNose(Node):
         yaw = max(-1.0, min(1.0, float(getattr(self, "head_yaw", 0.0))))
         yaw_rad = yaw * 0.48
         yc, ys = math.cos(yaw_rad), math.sin(yaw_rad)
-        ang = math.radians(float(getattr(cfg, "light_angle", -42.0)))
-        kx, ky = math.cos(ang), math.sin(ang)
+        kx, ky, lx, ly, lz = resolve_face_key_light(float(getattr(cfg, "light_angle", -42.0)))
 
         def proj(x3: float, z3: float) -> float:
             return x3 * yc + z3 * ys
@@ -706,7 +714,8 @@ class PuppetNose(Node):
 
         cast_a = clamp_u8((24 if is_btn else 34) * d * eff_a)
         if cast_a > 2:
-            cast_cx = float(0.70 * sub_cx + 0.30 * tip_lob_cx - w_dir * kx * w * 0.008 * yc)
+            # C-infinity continuous 3D ray-cast sub-septum shadow along (-lx/lz) proportional to tip overhang
+            cast_cx = float(0.72 * sub_cx + 0.28 * tip_lob_cx - (lx / lz) * (z_tip - z_sub) * 0.14 * yc)
             cast_cy = float(y_sub + h * 0.004 * nose_sc)
             cast_rx = max(2.8, tip_lob_rx * 0.74 + w * 0.006)
             cast_ry = max(1.5, h * 0.012 * nose_sc)
@@ -747,7 +756,8 @@ class PuppetNose(Node):
         )
         # Slope angle (~48 deg) of left/right nasal bridge walls relative to face Z plane
         sin_n, cos_n = 0.743, 0.669
-        crest_off = w_dir * kx * br_w * 0.14 * yc
+        # C-infinity continuous dorsal crest light shift & Lambertian nasal side-wall shading across ALL yaws
+        crest_off = lx * br_w * 0.18 * yc
         if wall_base > 2:
             for side in (-1.0, 1.0):
                 # Rotate 3D nasal wall normal by head_yaw so Lambertian light & self-occlusion track true geometry
@@ -758,20 +768,19 @@ class PuppetNose(Node):
                 if nz_rot <= 0.14:
                     continue
                 far_fade = max(0.0, min(1.0, (nz_rot - 0.14) / 0.48))
-                ndotl = nx_rot * kx + nz_rot * 0.62
-                lit_s = max(0.0, min(1.0, (ndotl - 0.16) / 0.44))
+                ndotl = nx_rot * lx + nz_rot * lz
+                lit_s = max(0.0, min(1.0, (ndotl - 0.24) / 0.56))
                 lit_t = lit_s * lit_s * (3.0 - 2.0 * lit_s)
-                col_t = w_dir * lit_t
+                col_t = 0.35 + 0.65 * lit_t
                 col_plane = (
                     clamp_u8(sh_rgb[0] * (1.0 - col_t) + lit_wall_rgb[0] * col_t),
                     clamp_u8(sh_rgb[1] * (1.0 - col_t) + lit_wall_rgb[1] * col_t),
                     clamp_u8(sh_rgb[2] * (1.0 - col_t) + lit_wall_rgb[2] * col_t),
                 )
-                mag_lit = 0.72 * (1.0 - w_ext) + 0.50 * w_ext
-                mag_sh_dir = 0.78 + 0.22 * max(0.0, min(1.0, (0.38 - ndotl) / 0.85))
+                mag_lit = 0.70 * (1.0 - w_ext) + 0.52 * w_ext
+                mag_sh_dir = 0.78 + 0.22 * max(0.0, min(1.0, (0.50 - ndotl) / 0.85))
                 mag_lit_dir = mag_lit + 0.10 * max(0.0, min(1.0, 1.0 - ndotl))
-                mag_dir = mag_sh_dir * (1.0 - lit_t) + mag_lit_dir * lit_t
-                mag = 0.78 * (1.0 - w_dir) + mag_dir * w_dir
+                mag = mag_sh_dir * (1.0 - lit_t) + mag_lit_dir * lit_t
                 a_wall = clamp_u8(wall_base * mag * far_fade)
                 if a_wall <= 2:
                     continue
@@ -937,7 +946,8 @@ class PuppetNose(Node):
 
             # 5a. Soft rounded dome light on outer alar wing cushion
             if vis > 0.18:
-                dome_k = 0.88 * (1.0 - w_dir) + (1.0 if side * kx > -0.2 else 0.74) * w_dir
+                # Smooth continuous Lambertian dome brightness on outer alar wing cushions
+                dome_k = 0.86 + 0.14 * max(-1.0, min(1.0, side * lx * 1.45))
                 wing_dome_a = clamp_u8((46 if is_btn else 60) * d * eff_a * vis * skin_lum_fade * dome_k * (1.0 - 0.35 * t_far_s))
                 if wing_dome_a > 2:
                     wd_cx = float(proj(side * wing_base_x, wing_z) - side * w * 0.002 * yc)
@@ -1280,8 +1290,8 @@ class PuppetNose(Node):
                 ),
             )
 
-            # Soft spherical rounded apex (tip) lobule glow + tight skin catchlight (anchored to 3D tip lobule)
-            nt_cx = float(tip_lob_cx + w_dir * kx * w * 0.004 * yc + ys * r_tip_z * 0.45)
+            # Soft spherical rounded apex (tip) lobule glow + tight skin catchlight (C-infinity smooth under key light)
+            nt_cx = float(tip_lob_cx + lx * r_tip_x * 0.16 * yc + ys * r_tip_z * 0.42)
             nt_cy = float(y_tip - h * 0.001 * nose_sc)
             nt_rx = max(2.4, tip_lob_rx * 0.82)
             nt_ry = max(2.2, h * (0.025 if is_btn else 0.024) * nose_sc)
@@ -1297,7 +1307,7 @@ class PuppetNose(Node):
             )
 
             spec_rx, spec_ry = max(1.0, nt_rx * 0.48), max(0.8, nt_ry * 0.46)
-            spec_cx, spec_cy = float(nt_cx + w_dir * kx * w * 0.002), float(nt_cy + ky * h * 0.0015)
+            spec_cx, spec_cy = float(nt_cx + lx * nt_rx * 0.12), float(nt_cy + ly * nt_ry * 0.14)
             spec_sh = skia.GradientShader.MakeRadial(
                 center=(spec_cx, spec_cy),
                 radius=float(spec_rx),
@@ -1427,4 +1437,5 @@ __all__ = [
     "_get_eyebrow_path",
     "blend_eye_expr_mults",
     "create_almond_eye_path",
+    "resolve_face_key_light",
 ]

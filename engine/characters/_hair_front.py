@@ -444,9 +444,13 @@ def _draw_hair_25d_volume(
     if depth <= 0.01:
         return
     ang_rad = math.radians(float(getattr(config, "light_angle", -42.0) if config else -42.0))
-    lx = math.cos(ang_rad)
-    yaw_x = -max(-1.0, min(1.0, float(head_yaw))) * hw4 * 0.12 if not is_back else 0.0
-    hi_x = cx4 + lx * hw4 * 0.14 + yaw_x
+    kx_h, ky_h = math.cos(ang_rad), math.sin(ang_rad)
+    vx_h, vy_h, vz_h = kx_h * 0.72, ky_h * 0.68, 0.78
+    lx_h = vx_h / max(1e-6, math.sqrt(vx_h * vx_h + vy_h * vy_h + vz_h * vz_h))
+    # Fixed world-space studio light tracks rotated cranial envelope center coherently with face dome & 3D suit
+    yaw_c = max(-1.0, min(1.0, float(head_yaw)))
+    yaw_x = (-yaw_c if is_back else yaw_c) * hw4 * 0.020
+    hi_x = cx4 + lx_h * hw4 * 0.28 + yaw_x
     hi_y = head_top4 + hh4 * (0.28 if is_back else 0.14)
     rad = max(4.0, max(hw4, hh4) * (0.68 if is_back else 0.62))
     hi_col = tuple(min(255, int(round(c + (255 - c) * 0.18))) for c in hair_rgb[:3])
@@ -487,16 +491,31 @@ def _draw_hair_front_view(
     )
     if path:
         if getattr(config, "enable_25d", True) and style not in (HairStyle.BALD, HairStyle.MOHAWK, None):
-            # Subtle hairline contact shadow onto forehead only (clipped inside rotated cranial forehead bounds)
+            # Exact rotated head-contour clipped hairline contact shadow cast away from fixed studio key light (0 bleed!)
             yaw = max(-1.0, min(1.0, float(head_yaw)))
-            cx_clip = float(cx4) + yaw * float(hw4) * 0.025
-            clip_w = float(hw4) * 0.92 * (1.0 - 0.050 * (yaw ** 2))
+            ang_s = math.radians(float(getattr(config, "light_angle", -42.0) if config else -42.0))
+            vx_s, vy_s, vz_s = math.cos(ang_s) * 0.72, math.sin(ang_s) * 0.68, 0.78
+            inv_ns = 1.0 / max(1e-6, math.sqrt(vx_s * vx_s + vy_s * vy_s + vz_s * vz_s))
+            lx_s, ly_s = vx_s * inv_ns, vy_s * inv_ns
+            f_shape = getattr(config, "face_shape", FaceShape.OVAL) if config is not None else FaceShape.OVAL
+            h_pts_sh = get_face_points(
+                f_shape, float(cx4), float(head_top4) + float(hh4) * 0.5, float(hw4), float(hh4),
+                yaw=yaw, config=config,
+            )
+            head_clip = skia.Path()
+            if h_pts_sh:
+                head_clip.moveTo(float(h_pts_sh[0][0]), float(h_pts_sh[0][1]))
+                for pt_h in h_pts_sh[1:]:
+                    head_clip.lineTo(float(pt_h[0]), float(pt_h[1]))
+                head_clip.close()
             canvas.save()
+            if h_pts_sh:
+                canvas.clipPath(head_clip, doAntiAlias=True)
             canvas.clipRect(skia.Rect.MakeXYWH(
-                cx_clip - clip_w * 0.5, float(head_top4 + hh4 * 0.06),
-                clip_w, float(hh4 * 0.42),
+                float(cx4) - float(hw4) * 0.70, float(head_top4 + hh4 * 0.04),
+                float(hw4) * 1.40, float(hh4 * 0.56),
             ))
-            canvas.translate(0.0, float(max(0.8, hh4 * 0.012)))
+            canvas.translate(float(-lx_s * hw4 * 0.012), float(max(0.8, -ly_s * hh4 * 0.024)))
             canvas.drawPath(
                 path,
                 skia.Paint(

@@ -513,7 +513,7 @@ class _RigBuilderMixin:
             brow_asym = float(getattr(self, "_talk_brow_asym", 0.0))
             asym_px = brow_asym * 2.4 * self.scale
             asym_rot = brow_asym * 1.40
-            z_brow = hw * 0.305
+            z_brow = hw * 0.295
             blx = self._brow_L_offset[0] * self.scale * y_cos + z_brow * y_sin
             brx = self._brow_R_offset[0] * self.scale * y_cos + z_brow * y_sin
             bl = _rotate_2d(blx, self._brow_L_offset[1] * self.scale - brow_lift - asym_px + pitch_dy * 0.92, h_cos, h_sin)

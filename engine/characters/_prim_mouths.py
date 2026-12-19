@@ -143,7 +143,9 @@ def _draw_under_lip_shadow(
     en_25d = bool(getattr(config, "enable_25d", True)) if config is not None else True
     d = max(0.35, min(1.5, float(getattr(config, "depth_intensity", 1.0)) if (config and en_25d) else 0.55))
     ang = math.radians(float(getattr(config, "light_angle", -42.0)) if config is not None else -42.0)
-    kx = math.cos(ang)
+    vx_m, vy_m, vz_m = math.cos(ang) * 0.72, math.sin(ang) * 0.68, 0.78
+    inv_nm = 1.0 / max(1e-6, math.sqrt(vx_m * vx_m + vy_m * vy_m + vz_m * vz_m))
+    lx_m, lz_m = vx_m * inv_nm, vz_m * inv_nm
 
     skin = None
     if config is not None and hasattr(config, "get_skin"):
@@ -159,10 +161,9 @@ def _draw_under_lip_shadow(
 
     yaw_val = max(-1.0, min(1.0, float(head_yaw)))
     ys_safe = max(0.55, float(yaw_scale))
-    w_dir = min(1.0, abs(yaw_val) / 0.35)
-    # Lower lip peak (+0.06*hw) overhangs recessed mentolabial fold; foreshorten directional cast so left/right yaw stays balanced
+    # C-infinity continuous 3D under-lip cast shadow along (-lx/lz) + lip-overhang parallax (zero kink at yaw=0!)
     yaw_rad_m = yaw_val * 0.48
-    apex_shift_x = (-w_dir * kx * hw * 0.028 * math.cos(yaw_rad_m) - hw * 0.065 * math.sin(yaw_rad_m)) / ys_safe
+    apex_shift_x = (-(lx_m / lz_m) * hw * 0.034 * math.cos(yaw_rad_m) - hw * 0.065 * math.sin(yaw_rad_m)) / ys_safe
 
     mid_x_ref = lo_outer[len(lo_outer) // 2][0]
     sub_pts = [pt for pt in lo_outer if abs(pt[0] - mid_x_ref) <= hw * 0.56]

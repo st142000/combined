@@ -253,8 +253,12 @@ class PuppetNeck(Node):
             canvas.save()
             canvas.clipPath(path, doAntiAlias=True)
             sh_side = tuple(max(0, int(round(line_col[k] * 0.80))) for k in range(3))
-            kx = math.cos(math.radians(float(getattr(cfg, "light_angle", -42.0) if cfg else -42.0)))
-            hi_pos = max(0.30, min(0.70, 0.50 + kx * (0.10 if is_back else 0.14) - neck_yaw_mid * 0.10))
+            ang_nk = math.radians(float(getattr(cfg, "light_angle", -42.0) if cfg else -42.0))
+            vx_nk, vy_nk, vz_nk = math.cos(ang_nk) * 0.72, math.sin(ang_nk) * 0.68, 0.78
+            inv_nk = 1.0 / max(1e-6, math.sqrt(vx_nk * vx_nk + vy_nk * vy_nk + vz_nk * vz_nk))
+            lx_nk, lz_nk = vx_nk * inv_nk, vz_nk * inv_nk
+            # Fixed studio key light keeps cylindrical neck highlight locked coherently with face dome & 3D suit
+            hi_pos = max(0.30, min(0.70, 0.50 + lx_nk * (0.18 if is_back else 0.26)))
             side_a1 = int(round((14 if is_back else 28) * eff_a))
             side_a2 = int(round((18 if is_back else 34) * eff_a))
             mid_shift_x = 0.5 * (neck_base_shift_x + neck_occ_shift_x)
@@ -318,9 +322,9 @@ class PuppetNeck(Node):
 
                 head_yaw = max(-1.0, min(1.0, float(getattr(self, "head_yaw", getattr(cfg, "head_yaw", 0.0) if cfg else 0.0))))
                 head_pitch = max(-0.5, min(0.5, float(getattr(self, "head_pitch", 0.0))))
-                w_dir = min(1.0, abs(head_yaw) / 0.35)
                 pitch_mul = 1.0 + 0.28 * head_pitch
-                cast_dx_scr = -w_dir * kx * sf * 0.010 * y_cos
+                # C-infinity continuous directional cast shadow from jaw onto neck along (-lx/lz)
+                cast_dx_scr = -(lx_nk / lz_nk) * sf * 0.011 * y_cos
                 cast_dy_soft = max(2.8, sf * (0.023 + 0.009 * jaw_drop) * pitch_mul)
                 cast_dy_tight = max(1.2, sf * (0.0080 + 0.0038 * jaw_drop) * pitch_mul)
                 head_rel_rot = float(getattr(self, "_head_rel_rot", 0.0))
