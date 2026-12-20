@@ -1,0 +1,720 @@
+diff --git a/engine/characters/_clothing_casual.py b/engine/characters/_clothing_casual.py
+--- a/engine/characters/_clothing_casual.py
++++ b/engine/characters/_clothing_casual.py
+@@ -504,11 +504,13 @@
+         py = float(top_y) + float(th) * 0.228
+         fold_h = ph * 0.23
+         tip_drop = ph * 0.15
+-        c_pock_hi = shade_rgba(rgb, 1.08, 6)
+-        c_pock_lo = shade_rgba(rgb, 1.01, 2)
+-        c_hem = shade_rgba(rgb, 0.90)
+-        c_ink = shade_rgba(rgb, 0.50, alpha=235)
+-        sw_ink = max(0.85, float(tw) * 0.0085)
++        # Lineless studio tailored chest pocket: soft cotton gradient, subtle tonal seam & fine dashed topstitch
++        c_pock_hi = shade_rgba(rgb, 1.06, 4)
++        c_pock_lo = shade_rgba(rgb, 0.97, 0)
++        c_hem = shade_rgba(rgb, 0.91)
++        c_seam = shade_rgba(rgb, 0.72, alpha=108)
++        c_stitch = shade_rgba(rgb, 0.64, alpha=116)
++        sw_seam = max(0.65, float(tw) * 0.0052)
+ 
+         pock_pts = [
+             (px, py),
+@@ -524,14 +526,14 @@
+                 pp.lineTo(float(pt[0]), float(pt[1]))
+             pp.close()
+ 
+-            # Soft downward fabric shadow under pocket
++            # Soft downward fabric cast shadow under pocket (creates 3D separation without heavy border!)
+             canvas.save()
+-            canvas.translate(0.0, max(0.9, ph * 0.045))
++            canvas.translate(max(0.4, pw * 0.015), max(1.1, ph * 0.052))
+             canvas.drawPath(
+                 pp,
+                 skia.Paint(
+-                    Color=_parse_color((8, 12, 20, 52)),
+-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.7, pw * 0.032)),
++                    Color=_parse_color((8, 14, 20, 48)),
++                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.9, pw * 0.042)),
+                     AntiAlias=True,
+                 ),
+             )
+@@ -544,32 +546,54 @@
+             )
+             canvas.drawPath(pp, skia.Paint(Shader=pock_grad, Style=skia.Paint.kFill_Style, AntiAlias=True))
+ 
+-            # Clean straight folded top hem band
++            # Clean straight folded top hem band + delicate lip highlight
+             canvas.drawRect(
+                 skia.Rect.MakeXYWH(float(px), float(py), float(pw), float(fold_h)),
+                 skia.Paint(Color=_parse_color(c_hem), Style=skia.Paint.kFill_Style, AntiAlias=True),
+             )
+-            # Crisp subtle highlight hairline along the top fold edge
+             canvas.drawLine(
+-                float(px + sw_ink), float(py + sw_ink * 1.1), float(px + pw - sw_ink), float(py + sw_ink * 1.1),
+-                skia.Paint(Color=_parse_color((255, 255, 255, 42)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.5, sw_ink * 0.6), AntiAlias=True),
+-            )
+-
+-            ink_paint = skia.Paint(
+-                Color=_parse_color(c_ink),
++                float(px + sw_seam), float(py + sw_seam * 1.1), float(px + pw - sw_seam), float(py + sw_seam * 1.1),
++                skia.Paint(Color=_parse_color((255, 255, 255, 48)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.5, sw_seam * 0.7), AntiAlias=True),
++            )
++
++            # Tonal folded-hem crease + soft perimeter seam (lineless — zero black box!)
++            seam_paint = skia.Paint(
++                Color=_parse_color(c_seam),
+                 Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=sw_ink,
+-                StrokeJoin=skia.Paint.kMiter_Join,
+-                StrokeCap=skia.Paint.kSquare_Cap,
++                StrokeWidth=sw_seam,
++                StrokeJoin=skia.Paint.kRound_Join,
++                StrokeCap=skia.Paint.kRound_Cap,
+                 AntiAlias=True,
+             )
+-            canvas.drawLine(float(px), float(py + fold_h), float(px + pw), float(py + fold_h), ink_paint)
+-            canvas.drawPath(pp, ink_paint)
++            canvas.drawLine(float(px), float(py + fold_h), float(px + pw), float(py + fold_h), seam_paint)
++            canvas.drawPath(pp, seam_paint)
++
++            # Fine inset tonal cotton topstitching around pocket perimeter
++            ins = max(1.0, pw * 0.048)
++            pp_st = skia.Path()
++            pp_st.moveTo(float(px + ins), float(py + fold_h + ins * 0.4))
++            pp_st.lineTo(float(px + ins), float(py + ph - tip_drop - ins * 0.5))
++            pp_st.lineTo(float(px + pw * 0.5), float(py + ph - ins * 0.9))
++            pp_st.lineTo(float(px + pw - ins), float(py + ph - tip_drop - ins * 0.5))
++            pp_st.lineTo(float(px + pw - ins), float(py + fold_h + ins * 0.4))
++            stitch_paint = skia.Paint(
++                Color=_parse_color(c_stitch),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=max(0.55, sw_seam * 0.78),
++                PathEffect=skia.DashPathEffect.Make([max(1.8, pw * 0.055), max(1.4, pw * 0.040)], 0.0),
++                AntiAlias=True,
++            )
++            canvas.drawPath(pp_st, stitch_paint)
++            canvas.drawLine(
++                float(px + ins * 0.5), float(py + fold_h - ins * 0.45),
++                float(px + pw - ins * 0.5), float(py + fold_h - ins * 0.45),
++                stitch_paint,
++            )
+         else:
+             surface.draw_polygon(pock_pts, c_pock_hi)
+             surface.draw_rect((px, py, pw, fold_h), c_hem)
+-            surface.draw_line((px, py + fold_h), (px + pw, py + fold_h), c_ink, width=1)
+-            surface.draw_polygon(pock_pts, c_ink, width=1)
++            surface.draw_line((px, py + fold_h), (px + pw, py + fold_h), c_seam, width=1)
++            surface.draw_polygon(pock_pts, c_seam, width=1)
+     elif is_child:
+         star_cx, star_cy, star_r = itx, top_y + int(th * 0.36), max(2, int(round(tw * 0.20)))
+         star_pts = [(star_cx + math.cos(-math.pi / 2.0 + k * math.pi / 5.0) * (star_r if k % 2 == 0 else star_r * 0.382), star_cy + math.sin(-math.pi / 2.0 + k * math.pi / 5.0) * (star_r if k % 2 == 0 else star_r * 0.382)) for k in range(10)]
+@@ -579,7 +603,37 @@
+         surface.draw_polygon(star_pts, (195, 135, 12, 255), width=1)
+         surface.draw_circle((star_cx, star_cy), max(1, int(star_r * 0.12)), (255, 245, 180, 255))
+ 
+-    if canvas:
++    # Clean double-needle tonal bottom-hem topstitch across all T-shirts (tailored finish without outlines)
++    if canvas is not None:
++        bot_y = p["bot_y"]
++        c_hem_st = shade_rgba(rgb, 0.68, alpha=76)
++        c_hem_hi = (255, 255, 255, 26)
++        hem_sw = max(0.55, float(tw) * 0.0042)
++        hem_span = float(tw) * 0.92
++        hem_dip = float(th) * 0.012
++        for dy_h in (float(th) * 0.044, float(th) * 0.032):
++            yh = float(bot_y) - dy_h
++            hp_st = skia.Path()
++            hp_st.moveTo(float(itx - hem_span), yh)
++            hp_st.quadTo(float(itx), yh + hem_dip, float(itx + hem_span), yh)
++            canvas.drawPath(
++                hp_st,
++                skia.Paint(
++                    Color=_parse_color(c_hem_st),
++                    Style=skia.Paint.kStroke_Style,
++                    StrokeWidth=hem_sw,
++                    PathEffect=skia.DashPathEffect.Make([max(2.0, tw * 0.018), max(1.5, tw * 0.012)], 0.0),
++                    AntiAlias=True,
++                ),
++            )
++        yh_hi = float(bot_y) - float(th) * 0.025
++        hp_hi = skia.Path()
++        hp_hi.moveTo(float(itx - hem_span), yh_hi)
++        hp_hi.quadTo(float(itx), yh_hi + hem_dip, float(itx + hem_span), yh_hi)
++        canvas.drawPath(
++            hp_hi,
++            skia.Paint(Color=_parse_color(c_hem_hi), Style=skia.Paint.kStroke_Style, StrokeWidth=hem_sw * 0.9, AntiAlias=True),
++        )
+         canvas.restore()
+ 
+ 
+diff --git a/engine/characters/_legs_3d.py b/engine/characters/_legs_3d.py
+--- a/engine/characters/_legs_3d.py
++++ b/engine/characters/_legs_3d.py
+@@ -713,18 +713,103 @@
+         )
+         canvas.drawRect(skia.Rect(qx0, qy0, qx1, y_hem1), skia.Paint(Shader=hem_sh, AntiAlias=True))
+ 
+-        # Compositional bottom_style detailing (jeans topstitch, shorts/skirt bare-leg reveal)
+-        if bottom_style == "jeans" and is_front_p:
+-            y_j0 = (v0 + (v1 - v0) * 0.18) * S
+-            stitch_p = skia.Paint(
+-                Color=skia.ColorSetARGB(135, 206, 174, 118),
+-                Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=1.6,
+-                PathEffect=skia.DashPathEffect.Make([6.0, 4.0], 0.0),
+-                AntiAlias=True,
++        # Studio denim jeans tailoring (applies to explicit bottom_style="jeans" AND casual blue denim trousers)
++        is_denim = (bottom_style == "jeans") or (
++            (not is_dress) and bottom_style == "trousers" and (pants_rgb[2] > pants_rgb[0] + 12)
++        )
++        if is_denim:
++            # Soft cylindrical thigh shading + subtle front-thigh denim wash highlight below pelvis seam (nv >= 0.20)
++            y_dg0 = (v0 + (v1 - v0) * 0.200) * S
++            y_dg1 = (v0 + (v1 - v0) * 0.300) * S
++            dg_rect = skia.Rect(qx0, y_dg0, qx1, y_rec)
++            canvas.saveLayer(dg_rect, None)
++            for p_a, p_b, alp in (
++                (skia.Point(u_px0, 0.0), skia.Point(u_px0 + uw_px * 0.26, 0.0), 42),
++                (skia.Point(u_px1, 0.0), skia.Point(u_px1 - uw_px * 0.26, 0.0), 42),
++            ):
++                side_g = skia.GradientShader.MakeLinear(
++                    points=[p_a, p_b],
++                    colors=[_parse_color((8, 12, 24, alp)), _parse_color((8, 12, 24, 0))],
++                    positions=[0.0, 1.0],
++                )
++                canvas.drawRect(dg_rect, skia.Paint(Shader=side_g, AntiAlias=True))
++            if is_front_p:
++                # Subtle lighter denim front-thigh wash
++                wash_r = min(255, pants_rgb[0] + 28)
++                wash_g = min(255, pants_rgb[1] + 34)
++                wash_b = min(255, pants_rgb[2] + 44)
++                wash_g_sh = skia.GradientShader.MakeLinear(
++                    points=[skia.Point(u_px0 + uw_px * 0.25, 0.0), skia.Point(u_px1 - uw_px * 0.25, 0.0)],
++                    colors=[
++                        skia.ColorSetARGB(0, wash_r, wash_g, wash_b),
++                        skia.ColorSetARGB(28, wash_r, wash_g, wash_b),
++                        skia.ColorSetARGB(0, wash_r, wash_g, wash_b),
++                    ],
++                    positions=[0.0, 0.50, 1.0],
++                )
++                canvas.drawRect(dg_rect, skia.Paint(Shader=wash_g_sh, AntiAlias=True))
++            dg_fade = skia.GradientShader.MakeLinear(
++                points=[skia.Point(0.0, y_dg0), skia.Point(0.0, y_dg1)],
++                colors=[_parse_color((255, 255, 255, 0)), _parse_color((255, 255, 255, 255))],
++                positions=[0.0, 1.0],
+             )
+-            for sx_j in (u_px0 + uw_px * 0.085, u_px1 - uw_px * 0.085):
+-                canvas.drawLine(sx_j, y_j0, sx_j, y_rec - 4.0, stitch_p)
++            canvas.drawRect(dg_rect, skia.Paint(Shader=dg_fade, BlendMode=skia.BlendMode.kDstIn, AntiAlias=True))
++            canvas.restore()
++
++            if is_front_p:
++                seam_c = shade_rgb(pants_rgb, 0.56)
++                stitch_col = (196, 168, 122) if bottom_style == "jeans" else (
++                    min(255, int(pants_rgb[0] * 0.65 + 22)),
++                    min(255, int(pants_rgb[1] * 0.65 + 26)),
++                    min(255, int(pants_rgb[2] * 0.65 + 34)),
++                )
++                seam_p = skia.Paint(
++                    Color=skia.ColorSetARGB(120, *seam_c),
++                    Style=skia.Paint.kStroke_Style,
++                    StrokeWidth=2.0,
++                    StrokeCap=skia.Paint.kRound_Cap,
++                    AntiAlias=True,
++                )
++                stitch_p = skia.Paint(
++                    Color=skia.ColorSetARGB(105, *stitch_col),
++                    Style=skia.Paint.kStroke_Style,
++                    StrokeWidth=1.4,
++                    PathEffect=skia.DashPathEffect.Make([5.0, 3.5], 0.0),
++                    AntiAlias=True,
++                )
++                # 1) Front pelvis center fly J-stitch & curved hip pocket openings (strictly inside pelvis UV nv in [0.085..0.156])
++                y_f0 = (v0 + (v1 - v0) * 0.088) * S
++                y_f1 = (v0 + (v1 - v0) * 0.156) * S
++                fly_x = u_mid + uw_px * 0.032
++                fly_p = skia.Path()
++                fly_p.moveTo(u_mid, y_f0)
++                fly_p.lineTo(u_mid, y_f1)
++                canvas.drawPath(fly_p, seam_p)
++                j_st = skia.Path()
++                j_st.moveTo(fly_x, y_f0)
++                j_st.lineTo(fly_x, y_f1 - (y_f1 - y_f0) * 0.25)
++                j_st.quadTo(fly_x, y_f1, u_mid, y_f1)
++                canvas.drawPath(j_st, stitch_p)
++
++                # Curved front hip pockets (symmetric L & R on outer pelvis edges)
++                y_pk0 = (v0 + (v1 - v0) * 0.095) * S
++                y_pk1 = (v0 + (v1 - v0) * 0.146) * S
++                for side_p in (-1.0, 1.0):
++                    x_out = u_mid + side_p * (uw_px * 0.44)
++                    x_in = u_mid + side_p * (uw_px * 0.23)
++                    pk_path = skia.Path()
++                    pk_path.moveTo(x_in, y_pk0)
++                    pk_path.quadTo(x_in + side_p * (uw_px * 0.06), y_pk1, x_out, y_pk1)
++                    canvas.drawPath(pk_path, seam_p)
++                    pk_st = skia.Path()
++                    pk_st.moveTo(x_in - side_p * 3.0, y_pk0)
++                    pk_st.quadTo(x_in + side_p * (uw_px * 0.06 - 2.0), y_pk1 + 3.0, x_out, y_pk1 + 3.0)
++                    canvas.drawPath(pk_st, stitch_p)
++
++                # 2) Clean tonal leg side topstitch lines below hip seam
++                y_j0 = (v0 + (v1 - v0) * 0.205) * S
++                for sx_j in (u_px0 + uw_px * 0.088, u_px1 - uw_px * 0.088):
++                    canvas.drawLine(sx_j, y_j0, sx_j, y_rec - 4.0, stitch_p)
+         elif bottom_style in ("shorts", "skirt_short", "skirt_midi"):
+             hem_frac = 0.46 if bottom_style in ("shorts", "skirt_short") else 0.72
+             y_cut = (v0 + (v1 - v0) * hem_frac) * S
+diff --git a/engine/characters/_manifold_3d.py b/engine/characters/_manifold_3d.py
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2632,7 +2632,14 @@
+         u_cuff = (u_sh - u_len_uv) if is_l else (u_sh + u_len_uv)
+         u_hand_start = (u_cuff - 0.015) if is_l else (u_cuff + 0.015)
+ 
+-        def _arm_uv_sleeve(vid: int) -> Tuple[float, float]:
++        u_ss_split = (
++            (u_sh - (0.43 * ul / max(1e-4, arm_end_dist)) * u_len_uv)
++            if is_l
++            else (u_sh + (0.43 * ul / max(1e-4, arm_end_dist)) * u_len_uv)
++        )
++
++        def _arm_uv_sleeve(vid: int, ss_side: int = 0) -> Tuple[float, float]:
++            """Maps arm vertex UV; `ss_side`: 0=unclamped, +1=strictly short-sleeve cloth, -1=strictly bare skin."""
+             pt = np.asarray(builder.verts[vid], dtype=np.float64) - sh_pos
+             min_d = (ar * 0.04) if is_tank else (-ar * 0.45)
+             d_al = max(min_d, min(arm_end_dist, float(np.dot(pt, ax))))
+@@ -2642,11 +2649,25 @@
+             if is_l:
+                 u_max = (u_sh - 0.004) if is_tank else (au1 - 0.004)
+                 u_pt = max(u_cuff + 0.0025, min(u_max, u_pt))
++                if ss_side > 0:
++                    u_pt = max(u_ss_split + 0.0020, u_pt)
++                elif ss_side < 0:
++                    u_pt = min(u_ss_split - 0.0020, u_pt)
+             else:
+                 u_min = (u_sh + 0.004) if is_tank else (au0 + 0.004)
+                 u_pt = min(u_cuff - 0.0025, max(u_min, u_pt))
++                if ss_side > 0:
++                    u_pt = min(u_ss_split - 0.0020, u_pt)
++                elif ss_side < 0:
++                    u_pt = max(u_ss_split + 0.0020, u_pt)
+             v_pt = v_c_arm - v_up * iso_arm_uv
+             return (float(u_pt), max(av0 + 0.004, min(av1 - 0.004, v_pt)))
++
++        def _arm_uv_fixed(vid: int, u_fixed: float) -> Tuple[float, float]:
++            pt = np.asarray(builder.verts[vid], dtype=np.float64) - sh_pos
++            v_up = float(np.dot(pt, up_v))
++            v_pt = v_c_arm - v_up * iso_arm_uv
++            return (float(u_fixed), max(av0 + 0.004, min(av1 - 0.004, v_pt)))
+ 
+         def _arm_uv_hand(vid: int, is_palmar: Optional[bool] = None) -> Tuple[float, float]:
+             v_xyz = np.asarray(builder.verts[vid], dtype=np.float64)
+@@ -2684,15 +2705,15 @@
+             """Sculpted anatomical upper-arm + smooth elbow bridge + brachioradialis forearm stations."""
+             if has_short_sleeve:
+                 d_br_ss = float(np.dot(delt_origin - sh_pos, ax))
+-                d0_ss = min(ul * 0.62, max(ul * 0.28, d_br_ss + max(ul * 0.07, min(ul * 0.11, ar * 0.22))))
+-                d1_ss = min(ul * 0.68, max(ul * 0.38, d0_ss + max(ul * 0.06, min(ul * 0.10, ar * 0.22))))
+-                d2_ss = min(ul * 0.74, max(ul * 0.48, d1_ss + max(ul * 0.06, min(ul * 0.10, ar * 0.20))))
+-                # Strictly monotonic deltoid-to-bicep taper (zero sleeve-hem spike, zero bicep step!)
++                d0_ss = min(ul * 0.58, max(ul * 0.30, d_br_ss + max(ul * 0.07, min(ul * 0.11, ar * 0.22))))
++                d1_ss = min(ul * 0.65, max(ul * 0.42, d0_ss + max(ul * 0.07, min(ul * 0.11, ar * 0.22))))
++                d2_ss = min(ul * 0.74, max(ul * 0.50, d1_ss + max(ul * 0.07, ar * 0.18)))
++                # Real 3D short-sleeve cloth shell (stations 0..2) gently wider than the bare bicep emerging underneath (station 3+)
+                 top_stations = [
+-                    (delt_origin,         ar * (0.915 + 0.020 * m_arm), ar * 0.860, ar * 0.895, {uarm_b: 0.72, clav_b: 0.22, BONE_INDEX["spine_chest"]: 0.06}, 0.95, 0.00, 0.00, 0.00, False),
+-                    (sh_pos + ax * d0_ss, ar * (0.902 + 0.020 * m_arm), ar * 0.852, ar * 0.885, {uarm_b: 0.90, clav_b: 0.10}, 0.97, 0.00, 0.00, ar * 0.01, False),
+-                    (sh_pos + ax * d1_ss, ar * (0.890 + 0.020 * m_arm), ar * 0.844, ar * 0.872, {uarm_b: 0.98, clav_b: 0.02}, 0.98, 0.00, 0.00, ar * 0.012, False),
+-                    (sh_pos + ax * d2_ss, ar * (0.878 + 0.020 * m_arm), ar * (0.836 + 0.010 * m_arm), ar * (0.858 + 0.015 * m_arm), {uarm_b: 1.00}, 0.99, 0.00, 0.00, ar * 0.015 * m_arm, False),
++                    (delt_origin,         ar * (0.932 + 0.020 * m_arm), ar * 0.888, ar * 0.912, {uarm_b: 0.72, clav_b: 0.22, BONE_INDEX["spine_chest"]: 0.06}, 0.95, 0.00, 0.00, 0.00, False),
++                    (sh_pos + ax * d0_ss, ar * (0.938 + 0.020 * m_arm), ar * 0.898, ar * 0.920, {uarm_b: 0.90, clav_b: 0.10}, 0.97, 0.00, 0.00, ar * 0.01, False),
++                    (sh_pos + ax * d1_ss, ar * (0.945 + 0.020 * m_arm), ar * 0.908, ar * 0.928, {uarm_b: 1.00}, 1.00, 0.00, 0.00, ar * 0.012, False),
++                    (sh_pos + ax * d2_ss, ar * (0.876 + 0.020 * m_arm), ar * (0.838 + 0.010 * m_arm), ar * (0.855 + 0.015 * m_arm), {uarm_b: 1.00}, 1.00, 0.00, 0.00, ar * 0.015 * m_arm, False),
+                 ]
+             else:
+                 top_stations = [
+@@ -2742,7 +2763,7 @@
+             )
+             if short_sleeve:
+                 r_top_t, r_bot_t, r_z_t, z_sh_t = (
+-                    ar * (0.915 + 0.020 * m_arm), ar * 0.860, ar * 0.895, 0.0,
++                    ar * (0.932 + 0.020 * m_arm), ar * 0.888, ar * 0.912, 0.0,
+                 )
+             else:
+                 L_slv_pre = max(1e-4, ul + ll_eff)
+@@ -2828,17 +2849,18 @@
+                 ])
+                 slv_ring_1.append(builder.add_vert(p1_xyz, w_s1, tether=0.90, ao=1.0))
+                 slv_ring_2.append(builder.add_vert(p2_xyz, w_s2, tether=0.94, ao=1.0))
++            ss_br = 1 if short_sleeve else 0
+             for i in range(8):
+                 j = (i + 1) % 8
+                 builder.add_quad(
+                     portal_ring[i], portal_ring[j], slv_ring_1[j], slv_ring_1[i],
+                     zone="hyb_arm",
+-                    uvs=[_arm_uv_sleeve(portal_ring[i]), _arm_uv_sleeve(portal_ring[j]), _arm_uv_sleeve(slv_ring_1[j]), _arm_uv_sleeve(slv_ring_1[i])],
++                    uvs=[_arm_uv_sleeve(portal_ring[i], ss_br), _arm_uv_sleeve(portal_ring[j], ss_br), _arm_uv_sleeve(slv_ring_1[j], ss_br), _arm_uv_sleeve(slv_ring_1[i], ss_br)],
+                 )
+                 builder.add_quad(
+                     slv_ring_1[i], slv_ring_1[j], slv_ring_2[j], slv_ring_2[i],
+                     zone="hyb_arm",
+-                    uvs=[_arm_uv_sleeve(slv_ring_1[i]), _arm_uv_sleeve(slv_ring_1[j]), _arm_uv_sleeve(slv_ring_2[j]), _arm_uv_sleeve(slv_ring_2[i])],
++                    uvs=[_arm_uv_sleeve(slv_ring_1[i], ss_br), _arm_uv_sleeve(slv_ring_1[j], ss_br), _arm_uv_sleeve(slv_ring_2[j], ss_br), _arm_uv_sleeve(slv_ring_2[i], ss_br)],
+                 )
+             prev_ring = slv_ring_2
+             portal_pts_ax = np.asarray([builder.verts[v] for v in prev_ring], dtype=np.float64)
+@@ -3044,17 +3066,94 @@
+                     b_vec[b_sh_slot] = sh_b_w * (0.70 if ku > -0.1 else 0.20)
+                 if el_b > 0.0:
+                     b_vec[b_el_slot] = el_b
+-                ring.append(builder.add_vert(pt, w_v, tether=teth, bulge=tuple(b_vec), ao=1.0))
++                v_ao = 0.86 if (short_sleeve and idx_s == 3) else 1.0
++                ring.append(builder.add_vert(pt, w_v, tether=teth, bulge=tuple(b_vec), ao=v_ao))
+             zone_seg = arm_low_zone if is_low else "hyb_arm"
+             is_seg_skin = (
+                 (short_sleeve and idx_s >= 3)
+                 or ((not short_sleeve) and (not long_sleeve))
+             )
++            ss_side_q = (1 if (short_sleeve and idx_s <= 2) else (-1 if (short_sleeve and idx_s >= 3) else 0))
+             for i in range(8):
+                 j = (i + 1) % 8
+-                uvs_q = [_arm_uv_sleeve(prev_ring[i]), _arm_uv_sleeve(prev_ring[j]), _arm_uv_sleeve(ring[j]), _arm_uv_sleeve(ring[i])]
++                if short_sleeve and idx_s == 2:
++                    # Pin outer hem ring UV right at the cloth side of the short-sleeve split (zero bleed!)
++                    u_hem_c = (u_ss_split + 0.0020) if is_l else (u_ss_split - 0.0020)
++                    uvs_q = [
++                        _arm_uv_sleeve(prev_ring[i], 1),
++                        _arm_uv_sleeve(prev_ring[j], 1),
++                        _arm_uv_fixed(ring[j], u_hem_c),
++                        _arm_uv_fixed(ring[i], u_hem_c),
++                    ]
++                elif short_sleeve and idx_s == 3:
++                    # Bare arm emerging from inside the open 3D short-sleeve cavity (starts strictly in cast-shadow skin UV!)
++                    u_skin_0 = (u_ss_split - 0.0022) if is_l else (u_ss_split + 0.0022)
++                    u_skin_1 = (u_ss_split - 0.0110) if is_l else (u_ss_split + 0.0110)
++                    uvs_q = [
++                        _arm_uv_fixed(prev_ring[i], u_skin_0),
++                        _arm_uv_fixed(prev_ring[j], u_skin_0),
++                        _arm_uv_fixed(ring[j], u_skin_1),
++                        _arm_uv_fixed(ring[i], u_skin_1),
++                    ]
++                else:
++                    uvs_q = [
++                        _arm_uv_sleeve(prev_ring[i], ss_side_q),
++                        _arm_uv_sleeve(prev_ring[j], ss_side_q),
++                        _arm_uv_sleeve(ring[j], ss_side_q),
++                        _arm_uv_sleeve(ring[i], ss_side_q),
++                    ]
+                 builder.add_quad(prev_ring[i], prev_ring[j], ring[j], ring[i], zone=zone_seg, uvs=uvs_q, is_skin=is_seg_skin)
+             prev_ring = ring
++
++            # Watertight 3-step beveled coaxial short-sleeve cuff overhang (0 boundary edges, every rest dihedral <= 62 deg!)
++            # Gives T-shirt/Polo sleeves a real physical 3D open cuff thickness, dark inner lining cavity, and bare arm emerging inside!
++            if short_sleeve and idx_s == 2:
++                ss_cuff_w = {uarm_b: 1.00}
++                u_ss_lip = (u_ss_split + 0.0022) if is_l else (u_ss_split - 0.0022)
++                u_ss_in  = (u_ss_split + 0.0055) if is_l else (u_ss_split - 0.0055)
++                u_ss_sk0 = (u_ss_split - 0.0022) if is_l else (u_ss_split + 0.0022)
++
++                def _make_ss_ring(ax_off: float, rt_s: float, rb_s: float, rz_s: float, ao_v: float) -> List[int]:
++                    c_r = c_pt + ax * ax_off
++                    return [
++                        builder.add_vert(
++                            c_r + up_v * (ku * (rt_s if ku >= 0.0 else rb_s)) + fwd_z * (kz * rz_s + z_fwd_off * max(0.0, ku + 0.4) * 0.45),
++                            ss_cuff_w, tether=1.00, ao=ao_v,
++                        )
++                        for (ku, kz) in oct_angles
++                    ]
++
++                # 6 coaxial beveled rings (every dihedral <= 68 deg):
++                # rounded cotton hem -> inner lip -> dark inner cavity -> 2-step buried U-turn -> bare arm emergence
++                ss_bev  = _make_ss_ring(ar * 0.036,  r_top * 0.972, r_bot * 0.972, r_z * 0.972, 0.90)
++                ss_lip  = _make_ss_ring(ar * 0.016,  r_top * 0.922, r_bot * 0.922, r_z * 0.922, 0.60)
++                ss_in   = _make_ss_ring(-ar * 0.140, ar * 0.880,    ar * 0.846,    ar * 0.865,  0.24)
++                ss_trn1 = _make_ss_ring(-ar * 0.176, ar * 0.864,    ar * 0.830,    ar * 0.849,  0.26)
++                ss_trn2 = _make_ss_ring(-ar * 0.172, ar * 0.836,    ar * 0.804,    ar * 0.822,  0.30)
++                ss_emg  = _make_ss_ring(-ar * 0.118, ar * 0.846,    ar * 0.812,    ar * 0.830,  0.46)
++
++                for r_a, r_b, u_a, u_b_uv, sk_flag in (
++                    (prev_ring, ss_bev,  u_ss_lip, u_ss_lip, False),
++                    (ss_bev,    ss_lip,  u_ss_lip, u_ss_lip, False),
++                    (ss_lip,    ss_in,   u_ss_lip, u_ss_in,  False),
++                    (ss_in,     ss_trn1, u_ss_in,  u_ss_in,  False),
++                    (ss_trn1,   ss_trn2, u_ss_in,  u_ss_in,  False),
++                    (ss_trn2,   ss_emg,  u_ss_sk0, u_ss_sk0, True),
++                ):
++                    for i in range(8):
++                        j = (i + 1) % 8
++                        builder.add_quad(
++                            r_a[i], r_a[j], r_b[j], r_b[i],
++                            zone=zone_seg,
++                            uvs=[
++                                _arm_uv_fixed(r_a[i], u_a),
++                                _arm_uv_fixed(r_a[j], u_a),
++                                _arm_uv_fixed(r_b[j], u_b_uv),
++                                _arm_uv_fixed(r_b[i], u_b_uv),
++                            ],
++                            is_skin=sk_flag,
++                        )
++                prev_ring = ss_emg
+ 
+         # Straight flat barrel cuff (100% twist_b) -> flush rigid skin transition -> 3-ring pure-skin wrist hinge
+         if long_sleeve:
+@@ -3407,16 +3506,23 @@
+             elb_side_l.append(np.full(sel_e.shape[0], s_id, dtype=np.int32))
+             elb_srel_l.append((d_ax_e[sel_e] / elb_band).astype(np.float32))
+             elb_r_l.append(r_e)
++    is_short_slv_pre = (not long_sleeve) and (not is_tank_pre)
+     for u_b_s in (BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_R"]):
+         sh_p_s = rest.bone_heads[u_b_s]
+         ax_s = rest.bone_dirs[u_b_s]
+         on_u = (mesh.bone_ids[:, 0] == u_b_s)
+         ts_u = ((mesh.sim_verts - sh_p_s) @ ax_s) / max(1e-4, float(rest.uarm_len))
+         mid_u = on_u & (ts_u >= 0.10) & (ts_u <= 0.92)
++        if is_short_slv_pre:
++            # Keep the rigid 3D beveled short-sleeve cuff overhang crisp (never collapse inner cuff cavity!)
++            mid_u = mid_u & (mesh.tether_stiffness < 0.995)
+         if np.any(mid_u):
+             fade_u = np.clip((0.92 - ts_u[mid_u]) / 0.14, 0.0, 1.0)
+             s_floor = np.float32(0.18) * (fade_u * fade_u * (3.0 - 2.0 * fade_u)).astype(np.float32)
+             smooth_weights[mid_u] = np.maximum(smooth_weights[mid_u], s_floor)
++        if is_short_slv_pre:
++            ss_cuff_mask = on_u & (ts_u >= 0.28) & (ts_u <= 0.72) & (mesh.tether_stiffness >= 0.995)
++            smooth_weights[ss_cuff_mask] = 0.0
+     if not long_sleeve:
+         wri_band = float(rest.arm_r) * 0.65
+         for tw_b_w, h_b_w in (
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -484,36 +484,49 @@
+                 )
+                 canvas.drawRect(sc_rect, skia.Paint(Shader=sc_grad, AntiAlias=True))
+         else:
+-            # T-shirt / Polo: seamless bare skin (forearm + wrist + 3D hand) & crisp short-sleeve fabric hem
+-            split_x = sh_px + sgn * (ul * 0.35 * sc_arm)
++            # T-shirt / Polo: open 3D short-sleeve overhang cuff (aligned strictly to 0.43 * ul)
++            # with warm cast shadow falling onto bare upper bicep & double-needle tonal cotton hem stitch
++            split_x = sh_px + sgn * (ul * 0.43 * sc_arm)
+             canvas.drawRect(skia.Rect(qx0, qy0, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *skin_col[:3])))
+-            sh_edge_w = max(2.0, half_w_px * 0.06)
++            # Soft warm anatomical cast shadow thrown by the hovering 3D sleeve cuff onto bare skin below
++            sh_edge_w = max(5.5, half_w_px * 0.16)
+             hem_sh_rect = skia.Rect(split_x - sh_edge_w, qy0, split_x, qy1) if is_l else skia.Rect(split_x, qy0, split_x + sh_edge_w, qy1)
+             hem_grad = skia.GradientShader.MakeLinear(
+                 points=[skia.Point(float(split_x), float(sh_py)), skia.Point(float(split_x + sgn * sh_edge_w), float(sh_py))],
+-                colors=[skia.ColorSetARGB(30, 38, 18, 10), skia.ColorSetARGB(0, 38, 18, 10)],
+-                positions=[0.0, 1.0],
++                colors=[
++                    skia.ColorSetARGB(84, 42, 18, 10),
++                    skia.ColorSetARGB(34, 46, 20, 10),
++                    skia.ColorSetARGB(0, 46, 20, 10),
++                ],
++                positions=[0.0, 0.42, 1.0],
+             )
+             canvas.drawRect(hem_sh_rect, skia.Paint(Shader=hem_grad, AntiAlias=True))
++
+             sh_rect = skia.Rect(split_x, qy0, qx1, qy1) if is_l else skia.Rect(qx0, qy0, split_x, qy1)
+             canvas.drawRect(sh_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
+-            stitch_x = split_x - sgn * max(3.0, half_w_px * 0.09)
+-            canvas.drawLine(
+-                float(stitch_x), float(qy0), float(stitch_x), float(qy1),
+-                skia.Paint(
+-                    Color=skia.ColorSetARGB(72, max(0, int(sleeve_rgb[0] * 0.68)), max(0, int(sleeve_rgb[1] * 0.68)), max(0, int(sleeve_rgb[2] * 0.68))),
+-                    StrokeWidth=max(1.0, half_w_px * 0.018),
+-                    AntiAlias=True,
+-                ),
+-            )
+-            canvas.drawLine(
+-                float(split_x), float(qy0), float(split_x), float(qy1),
+-                skia.Paint(
+-                    Color=skia.ColorSetARGB(105, max(0, int(sleeve_rgb[0] * 0.64)), max(0, int(sleeve_rgb[1] * 0.64)), max(0, int(sleeve_rgb[2] * 0.64))),
+-                    StrokeWidth=max(1.2, half_w_px * 0.024),
+-                    AntiAlias=True,
+-                ),
+-            )
++
++            # Subtle hem bevel darkening + double-needle tonal cotton topstitching just above the 3D cuff edge
++            bev_w = max(3.5, half_w_px * 0.08)
++            bev_rect = skia.Rect(split_x, qy0, split_x + bev_w, qy1) if is_l else skia.Rect(split_x - bev_w, qy0, split_x, qy1)
++            bev_grad = skia.GradientShader.MakeLinear(
++                points=[skia.Point(float(split_x - sgn * bev_w), float(sh_py)), skia.Point(float(split_x), float(sh_py))],
++                colors=[skia.ColorSetARGB(0, 8, 14, 18), skia.ColorSetARGB(34, 8, 14, 18)],
++                positions=[0.0, 1.0],
++            )
++            canvas.drawRect(bev_rect, skia.Paint(Shader=bev_grad, AntiAlias=True))
++
++            st_col = (max(0, int(sleeve_rgb[0] * 0.66)), max(0, int(sleeve_rgb[1] * 0.66)), max(0, int(sleeve_rgb[2] * 0.66)))
++            for st_off in (max(4.0, half_w_px * 0.09), max(6.0, half_w_px * 0.13)):
++                stitch_x = split_x - sgn * st_off
++                canvas.drawLine(
++                    float(stitch_x), float(qy0), float(stitch_x), float(qy1),
++                    skia.Paint(
++                        Color=skia.ColorSetARGB(76, *st_col),
++                        StrokeWidth=max(1.0, half_w_px * 0.017),
++                        PathEffect=skia.DashPathEffect.Make([5.0, 3.5], 0.0),
++                        AntiAlias=True,
++                    ),
++                )
+ 
+         # Baked Dorsal / Palmar Hand Lookdev aligned strictly to u_cuff +/- 0.015 (wri_pos origin)
+         u_hand_start_px = ((u_sh - u_len_uv - 0.015) if is_l else (u_sh + u_len_uv + 0.015)) * _ATLAS_SIZE
+@@ -2291,20 +2304,65 @@
+                 # Only darken faces oriented toward the occluding over-arm
+                 u_nrm = s_norms[u_idx]
+                 nd_arm = np.clip(np.sum(u_nrm * d_vec, axis=1) / np.maximum(1e-4, d_arm), 0.0, 1.0)
+-                occ_cross = (0.24 if is_cloth_elbow else 0.18) * prox * (0.35 + 0.65 * nd_arm)
++                occ_cross = (0.34 if is_cloth_elbow else 0.26) * prox * (0.40 + 0.60 * nd_arm)
+                 sim_occ[u_idx] = np.maximum(sim_occ[u_idx], occ_cross.astype(np.float32))
++            # Soft chest contact shadow cast behind both crossed forearms so crossed arms pop cleanly off the torso
++            chest_mask = (b0_sim == BONE_INDEX["spine_chest"]) | (b0_sim == BONE_INDEX["spine_lower"])
++            if np.any(chest_mask):
++                c_idx = np.nonzero(chest_mask)[0]
++                c_pts_t = s_verts[c_idx]
++                c_nrm_t = s_norms[c_idx]
++                r_ch_near = r_arm_ao * 0.85
++                r_ch_far = r_arm_ao * 2.45
++                for seg_a, seg_b in ((p_elL, p_wrL), (p_elR, p_wrR)):
++                    sv_ab = seg_b - seg_a
++                    sl2 = max(1e-6, float(np.dot(sv_ab, sv_ab)))
++                    tc_t = np.clip(np.sum((c_pts_t - seg_a[None, :]) * sv_ab[None, :], axis=1) / sl2, 0.0, 1.0)
++                    cp_t = seg_a[None, :] + tc_t[:, None] * sv_ab[None, :]
++                    dv_t = cp_t - c_pts_t
++                    da_t = np.linalg.norm(dv_t, axis=1)
++                    pr_t = np.clip((r_ch_far - da_t) / max(1e-4, r_ch_far - r_ch_near), 0.0, 1.0)
++                    pr_t = pr_t * pr_t * (3.0 - 2.0 * pr_t)
++                    nd_t = np.clip(np.sum(c_nrm_t * dv_t, axis=1) / np.maximum(1e-4, da_t), 0.0, 1.0)
++                    sim_occ[c_idx] = np.maximum(sim_occ[c_idx], (0.20 * pr_t * (0.25 + 0.75 * nd_t)).astype(np.float32))
++
++        # Lineless studio arm-to-torso contact occlusion: softly separates hanging/adjacent arms from torso flanks without ink outlines
++        b0_all = m_data.bone_ids[:, 0]
++        torso_flank_mask = (b0_all == BONE_INDEX["spine_chest"]) | (b0_all == BONE_INDEX["spine_lower"])
++        r_arm_c = float(m_data.rest_pose.arm_r)
++        if np.any(torso_flank_mask):
++            tf_idx = np.nonzero(torso_flank_mask)[0]
++            tf_pts = s_verts[tf_idx]
++            tf_nrm = s_norms[tf_idx]
++            r_tf_near = r_arm_c * 0.88
++            r_tf_far = r_arm_c * 1.95
++            for p_sh_s, p_el_s, p_wr_s in ((p_shL, p_elL, p_wrL), (p_shR, p_elR, p_wrR)):
++                # Measure proximity to lower half of upper arm + upper forearm (avoids darkening shoulder/armpit top)
++                p_u_start = p_sh_s + (p_el_s - p_sh_s) * 0.35
++                for seg_a, seg_b in ((p_u_start, p_el_s), (p_el_s, p_wr_s)):
++                    sv_s = seg_b - seg_a
++                    sl2_s = max(1e-6, float(np.dot(sv_s, sv_s)))
++                    t_s = np.clip(np.sum((tf_pts - seg_a[None, :]) * sv_s[None, :], axis=1) / sl2_s, 0.0, 1.0)
++                    cp_s = seg_a[None, :] + t_s[:, None] * sv_s[None, :]
++                    dv_s = cp_s - tf_pts
++                    d_s = np.linalg.norm(dv_s, axis=1)
++                    pr_s = np.clip((r_tf_far - d_s) / max(1e-4, r_tf_far - r_tf_near), 0.0, 1.0)
++                    pr_s = pr_s * pr_s * (3.0 - 2.0 * pr_s)
++                    nd_s = np.clip(np.sum(tf_nrm * dv_s, axis=1) / np.maximum(1e-4, d_s), 0.0, 1.0)
++                    sim_occ[tf_idx] = np.maximum(sim_occ[tf_idx], (0.19 * pr_s * nd_s).astype(np.float32))
++
+         ren_occ_e = sim_occ[m_data.render_sim_idx]
+         if float(np.max(ren_occ_e)) > 1e-4:
+-            if is_cloth_elbow:
+-                if dyn_cloth_cols is None:
+-                    dyn_cloth_cols = m_data.render_colors.copy()
+-                dyn_cloth_cols[:, 0] *= (1.0 - ren_occ_e * 0.96)
+-                dyn_cloth_cols[:, 1] *= (1.0 - ren_occ_e * 0.98)
+-                dyn_cloth_cols[:, 2] *= (1.0 - ren_occ_e * 1.00)
+-            else:
++            # Apply cloth contact AO to cloth submesh AND warm skin contact AO to skin submesh cleanly
++            if dyn_cloth_cols is None:
++                dyn_cloth_cols = m_data.render_colors.copy()
++            dyn_cloth_cols[:, 0] *= (1.0 - ren_occ_e * 0.96)
++            dyn_cloth_cols[:, 1] *= (1.0 - ren_occ_e * 0.98)
++            dyn_cloth_cols[:, 2] *= (1.0 - ren_occ_e * 1.00)
++            if not is_cloth_elbow:
+                 if dyn_skin_cols is None:
+                     dyn_skin_cols = m_data.render_colors.copy()
+-                # Warm anatomical peach-shadow tint inside bare antecubital elbow crease
++                # Warm anatomical peach-shadow tint inside bare antecubital elbow crease & crossed bare forearms
+                 dyn_skin_cols[:, 0] *= (1.0 - ren_occ_e * 0.82)
+                 dyn_skin_cols[:, 1] *= (1.0 - ren_occ_e * 1.00)
+                 dyn_skin_cols[:, 2] *= (1.0 - ren_occ_e * 1.12)
+diff --git a/engine/characters/_skinning_3d.py b/engine/characters/_skinning_3d.py
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -1847,11 +1847,11 @@
+ 
+         cross_chest_l = max(0.0, -sx_sign * float(l_vec_plane[0]))
+         z_fore_std = (
+-            max(z_arm_std, 0.26 * cross_chest_l * (1.0 - 0.65 * akimbo_w))
++            max(z_arm_std, 0.26 * cross_chest_l * (1.0 - 0.72 * akimbo_w))
+             + 0.16 * rest_hang_t
+-            + 0.18 * math.sin(elb_bend_rad * 0.5) * (1.0 - 0.55 * akimbo_w)
++            + 0.18 * math.sin(elb_bend_rad * 0.5) * (1.0 - 0.68 * akimbo_w)
+             + 0.95 * present_w
+-            + 0.14 * akimbo_w
++            + 0.06 * akimbo_w
+         )
+         z_fore_base = z_fore_std * (1.0 - cross_t_arm) + zl_cross * cross_t_arm
+         z_fore_fwd = (z_fore_base * (1.0 - think_w) + 0.46 * think_w) if is_l else z_fore_base
+@@ -1913,7 +1913,7 @@
+             eff_pronate_deg = float(user_pron_override)
+         else:
+             # Pronate wrists naturally onto the lateral iliac crest in Hands-on-Hips pose
+-            eff_pronate_deg = pronate_deg * (1.0 - akimbo_w) + (-76.0) * akimbo_w
++            eff_pronate_deg = pronate_deg * (1.0 - akimbo_w) + (-70.0) * akimbo_w
+         eff_pronate_deg = max(-160.0, min(60.0, eff_pronate_deg))
+ 
+         q_pronate = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(eff_pronate_deg))
+@@ -1942,7 +1942,7 @@
+         # In crossed-arms pose: top (L) hand curves softly over R bicep; under (R) hand tucks ulnarly down beneath L forearm
+         cross_wri_flex = (12.0 if is_l else 10.0) * cross_t_arm
+         cross_wri_uln = (0.0 if is_l else 18.0) * cross_t_arm
+-        total_ext_deg = ext_tilt + wri_ext_deg + 14.0 * akimbo_w + talk_ext_eff - 4.0 * cradle_w - cross_wri_flex - user_flex_deg
++        total_ext_deg = ext_tilt + wri_ext_deg + 10.0 * akimbo_w + talk_ext_eff - 4.0 * cradle_w - cross_wri_flex - user_flex_deg
+         total_uln_deg = uln_tilt + wri_uln_deg + 8.0 * akimbo_w + cross_wri_uln + user_dev_deg
+         q_hand_pure, eff_ext_deg, _ = _build_pure_wrist_swing(
+             q_tw, rest.bone_dirs[h_b], sx_sign, total_ext_deg, total_uln_deg,
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -323,27 +323,28 @@
+         vec3 L_fill = normalize((u_light_count >= 2) ? u_light_dirs[1] : vec3(-0.45, -0.35, 0.84));
+         float front_f = clamp(abs(raw_ndv), 0.0, 1.0);
+         float dir_lit = clamp(dot(N_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
+-        float form_f = mix(0.82, 1.04, pow(dir_lit, 0.90)) * mix(0.86, 1.00, pow(front_f, 0.46));
++        // Sculpted lineless 3D form contrast: crisp key-side volume + clean edge roll-off (no ink outline needed!)
++        float key_sheen = smoothstep(0.66, 0.96, dir_lit) * 0.032 * smoothstep(0.18, 0.55, front_f);
++        float form_f = mix(0.77, 1.05, pow(dir_lit, 0.92)) * mix(0.84, 1.00, pow(front_f, 0.44)) + key_sheen;
+         // Only rim-light true front-facing, key-lit outer silhouettes (never folded backfaces or bent inner creases)
+-        float front_vis = smoothstep(0.03, 0.26, raw_ndv) * smoothstep(0.22, 0.68, dir_lit);
+-        float rim_25d = pow(1.0 - front_f, 2.8) * u_rim_strength * front_vis;
+-
+-        // High-budget studio matte skin shading: matches face/neck complexion (~98% lit) with soft warm valley separation
++        float front_vis = smoothstep(0.03, 0.26, raw_ndv) * smoothstep(0.18, 0.65, dir_lit);
++        float rim_25d = pow(1.0 - front_f, 2.6) * (u_rim_strength * 1.18) * front_vis;
++
++        // High-budget lineless studio matte skin shading: luminous crown matching 2.5D face + rich warm-amber core shadow
+         float skin_sss = clamp((u_sss_strength - 0.14) / 0.12, 0.0, 1.0);
+         vec3 lit_rgb = baseSrgb * form_f;
+         vec3 sss_25d = vec3(0.0);
+         if (skin_sss > 0.001) {
+-            float k_wrap = clamp((dot(N_2d, L_k) + 0.60) / 1.60, 0.0, 1.0);
+-            float f_wrap = clamp((dot(N_2d, L_fill) + 0.58) / 1.58, 0.0, 1.0);
+-            float lit_key = clamp(0.70 * k_wrap + 0.30 * f_wrap, 0.0, 1.0);
+-            float lit_s = clamp(0.68 * lit_key + 0.32 * pow(front_f, 0.55), 0.0, 1.0);
+-            // Matches face complexion at crown (0.982, 0.974, 0.968) with soft warm peach shadow (0.845, 0.790, 0.752)
+-            vec3 sh_col = vec3(0.845, 0.790, 0.752);
+-            vec3 hi_col = vec3(0.982, 0.974, 0.968);
++            float k_wrap = clamp((dot(N_2d, L_k) + 0.56) / 1.56, 0.0, 1.0);
++            float f_wrap = clamp((dot(N_2d, L_fill) + 0.56) / 1.56, 0.0, 1.0);
++            float lit_key = clamp(0.72 * k_wrap + 0.28 * f_wrap, 0.0, 1.0);
++            float lit_s = clamp(0.68 * lit_key + 0.32 * pow(front_f, 0.52), 0.0, 1.0);
++            vec3 sh_col = vec3(0.805, 0.735, 0.688);
++            vec3 hi_col = vec3(0.990, 0.982, 0.974);
+             vec3 skin_form = mix(sh_col, hi_col, smoothstep(0.0, 1.0, lit_s));
+             lit_rgb = baseSrgb * mix(vec3(form_f), skin_form, skin_sss);
+-            float term_w = pow(clamp(1.0 - abs(dot(N_2d, L_k) + 0.08), 0.0, 1.0), 1.6);
+-            sss_25d = baseSrgb * vec3(1.02, 0.58, 0.42) * term_w * (0.036 * skin_sss);
++            float term_w = pow(clamp(1.0 - abs(dot(N_2d, L_k) + 0.06), 0.0, 1.0), 1.5);
++            sss_25d = baseSrgb * vec3(1.05, 0.56, 0.40) * term_w * (0.048 * skin_sss);
+         } else if (u_sss_strength > 0.001) {
+             float sss_wrap = pow(clamp(1.0 - abs(dot(N_2d, L_k)), 0.0, 1.0), 1.5) * clamp(dot(-V_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
+             sss_25d = baseSrgb * vec3(1.12, 0.48, 0.28) * sss_wrap * u_sss_strength * 0.42;

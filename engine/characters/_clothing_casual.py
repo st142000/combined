@@ -504,11 +504,13 @@ def _draw_tshirt_torso(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[
         py = float(top_y) + float(th) * 0.228
         fold_h = ph * 0.23
         tip_drop = ph * 0.15
-        c_pock_hi = shade_rgba(rgb, 1.08, 6)
-        c_pock_lo = shade_rgba(rgb, 1.01, 2)
-        c_hem = shade_rgba(rgb, 0.90)
-        c_ink = shade_rgba(rgb, 0.50, alpha=235)
-        sw_ink = max(0.85, float(tw) * 0.0085)
+        # Lineless studio tailored chest pocket: soft cotton gradient, subtle tonal seam & fine dashed topstitch
+        c_pock_hi = shade_rgba(rgb, 1.06, 4)
+        c_pock_lo = shade_rgba(rgb, 0.97, 0)
+        c_hem = shade_rgba(rgb, 0.91)
+        c_seam = shade_rgba(rgb, 0.72, alpha=108)
+        c_stitch = shade_rgba(rgb, 0.64, alpha=116)
+        sw_seam = max(0.65, float(tw) * 0.0052)
 
         pock_pts = [
             (px, py),
@@ -524,14 +526,14 @@ def _draw_tshirt_torso(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[
                 pp.lineTo(float(pt[0]), float(pt[1]))
             pp.close()
 
-            # Soft downward fabric shadow under pocket
+            # Soft downward fabric cast shadow under pocket (creates 3D separation without heavy border!)
             canvas.save()
-            canvas.translate(0.0, max(0.9, ph * 0.045))
+            canvas.translate(max(0.4, pw * 0.015), max(1.1, ph * 0.052))
             canvas.drawPath(
                 pp,
                 skia.Paint(
-                    Color=_parse_color((8, 12, 20, 52)),
-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.7, pw * 0.032)),
+                    Color=_parse_color((8, 14, 20, 48)),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.9, pw * 0.042)),
                     AntiAlias=True,
                 ),
             )
@@ -544,32 +546,54 @@ def _draw_tshirt_torso(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[
             )
             canvas.drawPath(pp, skia.Paint(Shader=pock_grad, Style=skia.Paint.kFill_Style, AntiAlias=True))
 
-            # Clean straight folded top hem band
+            # Clean straight folded top hem band + delicate lip highlight
             canvas.drawRect(
                 skia.Rect.MakeXYWH(float(px), float(py), float(pw), float(fold_h)),
                 skia.Paint(Color=_parse_color(c_hem), Style=skia.Paint.kFill_Style, AntiAlias=True),
             )
-            # Crisp subtle highlight hairline along the top fold edge
             canvas.drawLine(
-                float(px + sw_ink), float(py + sw_ink * 1.1), float(px + pw - sw_ink), float(py + sw_ink * 1.1),
-                skia.Paint(Color=_parse_color((255, 255, 255, 42)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.5, sw_ink * 0.6), AntiAlias=True),
+                float(px + sw_seam), float(py + sw_seam * 1.1), float(px + pw - sw_seam), float(py + sw_seam * 1.1),
+                skia.Paint(Color=_parse_color((255, 255, 255, 48)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.5, sw_seam * 0.7), AntiAlias=True),
             )
 
-            ink_paint = skia.Paint(
-                Color=_parse_color(c_ink),
+            # Tonal folded-hem crease + soft perimeter seam (lineless — zero black box!)
+            seam_paint = skia.Paint(
+                Color=_parse_color(c_seam),
                 Style=skia.Paint.kStroke_Style,
-                StrokeWidth=sw_ink,
-                StrokeJoin=skia.Paint.kMiter_Join,
-                StrokeCap=skia.Paint.kSquare_Cap,
+                StrokeWidth=sw_seam,
+                StrokeJoin=skia.Paint.kRound_Join,
+                StrokeCap=skia.Paint.kRound_Cap,
                 AntiAlias=True,
             )
-            canvas.drawLine(float(px), float(py + fold_h), float(px + pw), float(py + fold_h), ink_paint)
-            canvas.drawPath(pp, ink_paint)
+            canvas.drawLine(float(px), float(py + fold_h), float(px + pw), float(py + fold_h), seam_paint)
+            canvas.drawPath(pp, seam_paint)
+
+            # Fine inset tonal cotton topstitching around pocket perimeter
+            ins = max(1.0, pw * 0.048)
+            pp_st = skia.Path()
+            pp_st.moveTo(float(px + ins), float(py + fold_h + ins * 0.4))
+            pp_st.lineTo(float(px + ins), float(py + ph - tip_drop - ins * 0.5))
+            pp_st.lineTo(float(px + pw * 0.5), float(py + ph - ins * 0.9))
+            pp_st.lineTo(float(px + pw - ins), float(py + ph - tip_drop - ins * 0.5))
+            pp_st.lineTo(float(px + pw - ins), float(py + fold_h + ins * 0.4))
+            stitch_paint = skia.Paint(
+                Color=_parse_color(c_stitch),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(0.55, sw_seam * 0.78),
+                PathEffect=skia.DashPathEffect.Make([max(1.8, pw * 0.055), max(1.4, pw * 0.040)], 0.0),
+                AntiAlias=True,
+            )
+            canvas.drawPath(pp_st, stitch_paint)
+            canvas.drawLine(
+                float(px + ins * 0.5), float(py + fold_h - ins * 0.45),
+                float(px + pw - ins * 0.5), float(py + fold_h - ins * 0.45),
+                stitch_paint,
+            )
         else:
             surface.draw_polygon(pock_pts, c_pock_hi)
             surface.draw_rect((px, py, pw, fold_h), c_hem)
-            surface.draw_line((px, py + fold_h), (px + pw, py + fold_h), c_ink, width=1)
-            surface.draw_polygon(pock_pts, c_ink, width=1)
+            surface.draw_line((px, py + fold_h), (px + pw, py + fold_h), c_seam, width=1)
+            surface.draw_polygon(pock_pts, c_seam, width=1)
     elif is_child:
         star_cx, star_cy, star_r = itx, top_y + int(th * 0.36), max(2, int(round(tw * 0.20)))
         star_pts = [(star_cx + math.cos(-math.pi / 2.0 + k * math.pi / 5.0) * (star_r if k % 2 == 0 else star_r * 0.382), star_cy + math.sin(-math.pi / 2.0 + k * math.pi / 5.0) * (star_r if k % 2 == 0 else star_r * 0.382)) for k in range(10)]
@@ -579,7 +603,37 @@ def _draw_tshirt_torso(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[
         surface.draw_polygon(star_pts, (195, 135, 12, 255), width=1)
         surface.draw_circle((star_cx, star_cy), max(1, int(star_r * 0.12)), (255, 245, 180, 255))
 
-    if canvas:
+    # Clean double-needle tonal bottom-hem topstitch across all T-shirts (tailored finish without outlines)
+    if canvas is not None:
+        bot_y = p["bot_y"]
+        c_hem_st = shade_rgba(rgb, 0.68, alpha=76)
+        c_hem_hi = (255, 255, 255, 26)
+        hem_sw = max(0.55, float(tw) * 0.0042)
+        hem_span = float(tw) * 0.92
+        hem_dip = float(th) * 0.012
+        for dy_h in (float(th) * 0.044, float(th) * 0.032):
+            yh = float(bot_y) - dy_h
+            hp_st = skia.Path()
+            hp_st.moveTo(float(itx - hem_span), yh)
+            hp_st.quadTo(float(itx), yh + hem_dip, float(itx + hem_span), yh)
+            canvas.drawPath(
+                hp_st,
+                skia.Paint(
+                    Color=_parse_color(c_hem_st),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=hem_sw,
+                    PathEffect=skia.DashPathEffect.Make([max(2.0, tw * 0.018), max(1.5, tw * 0.012)], 0.0),
+                    AntiAlias=True,
+                ),
+            )
+        yh_hi = float(bot_y) - float(th) * 0.025
+        hp_hi = skia.Path()
+        hp_hi.moveTo(float(itx - hem_span), yh_hi)
+        hp_hi.quadTo(float(itx), yh_hi + hem_dip, float(itx + hem_span), yh_hi)
+        canvas.drawPath(
+            hp_hi,
+            skia.Paint(Color=_parse_color(c_hem_hi), Style=skia.Paint.kStroke_Style, StrokeWidth=hem_sw * 0.9, AntiAlias=True),
+        )
         canvas.restore()
 
 

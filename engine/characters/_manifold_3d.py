@@ -216,6 +216,10 @@ class ConnectedTorsoArmsData:
     armpit_fair_side: Optional[np.ndarray] = None
     armpit_fair_pit_w: Optional[np.ndarray] = None
     armpit_fair_top_w: Optional[np.ndarray] = None
+    ax_arch_idx: Optional[np.ndarray] = None
+    ax_arch_side: Optional[np.ndarray] = None
+    ax_arch_t: Optional[np.ndarray] = None
+    ax_arch_w: Optional[np.ndarray] = None
 
 
 class _QuadCageBuilder:
@@ -2632,7 +2636,14 @@ def build_connected_torso_arms(
         u_cuff = (u_sh - u_len_uv) if is_l else (u_sh + u_len_uv)
         u_hand_start = (u_cuff - 0.015) if is_l else (u_cuff + 0.015)
 
-        def _arm_uv_sleeve(vid: int) -> Tuple[float, float]:
+        u_ss_split = (
+            (u_sh - (0.43 * ul / max(1e-4, arm_end_dist)) * u_len_uv)
+            if is_l
+            else (u_sh + (0.43 * ul / max(1e-4, arm_end_dist)) * u_len_uv)
+        )
+
+        def _arm_uv_sleeve(vid: int, ss_side: int = 0) -> Tuple[float, float]:
+            """Maps arm vertex UV; `ss_side`: 0=unclamped, +1=strictly short-sleeve cloth, -1=strictly bare skin."""
             pt = np.asarray(builder.verts[vid], dtype=np.float64) - sh_pos
             min_d = (ar * 0.04) if is_tank else (-ar * 0.45)
             d_al = max(min_d, min(arm_end_dist, float(np.dot(pt, ax))))
@@ -2642,11 +2653,25 @@ def build_connected_torso_arms(
             if is_l:
                 u_max = (u_sh - 0.004) if is_tank else (au1 - 0.004)
                 u_pt = max(u_cuff + 0.0025, min(u_max, u_pt))
+                if ss_side > 0:
+                    u_pt = max(u_ss_split + 0.0020, u_pt)
+                elif ss_side < 0:
+                    u_pt = min(u_ss_split - 0.0020, u_pt)
             else:
                 u_min = (u_sh + 0.004) if is_tank else (au0 + 0.004)
                 u_pt = min(u_cuff - 0.0025, max(u_min, u_pt))
+                if ss_side > 0:
+                    u_pt = min(u_ss_split - 0.0020, u_pt)
+                elif ss_side < 0:
+                    u_pt = max(u_ss_split + 0.0020, u_pt)
             v_pt = v_c_arm - v_up * iso_arm_uv
             return (float(u_pt), max(av0 + 0.004, min(av1 - 0.004, v_pt)))
+
+        def _arm_uv_fixed(vid: int, u_fixed: float) -> Tuple[float, float]:
+            pt = np.asarray(builder.verts[vid], dtype=np.float64) - sh_pos
+            v_up = float(np.dot(pt, up_v))
+            v_pt = v_c_arm - v_up * iso_arm_uv
+            return (float(u_fixed), max(av0 + 0.004, min(av1 - 0.004, v_pt)))
 
         def _arm_uv_hand(vid: int, is_palmar: Optional[bool] = None) -> Tuple[float, float]:
             v_xyz = np.asarray(builder.verts[vid], dtype=np.float64)
@@ -2684,15 +2709,16 @@ def build_connected_torso_arms(
             """Sculpted anatomical upper-arm + smooth elbow bridge + brachioradialis forearm stations."""
             if has_short_sleeve:
                 d_br_ss = float(np.dot(delt_origin - sh_pos, ax))
-                d0_ss = min(ul * 0.62, max(ul * 0.28, d_br_ss + max(ul * 0.07, min(ul * 0.11, ar * 0.22))))
-                d1_ss = min(ul * 0.68, max(ul * 0.38, d0_ss + max(ul * 0.06, min(ul * 0.10, ar * 0.22))))
-                d2_ss = min(ul * 0.74, max(ul * 0.48, d1_ss + max(ul * 0.06, min(ul * 0.10, ar * 0.20))))
-                # Strictly monotonic deltoid-to-bicep taper (zero sleeve-hem spike, zero bicep step!)
+                d0_ss = min(ul * 0.58, max(ul * 0.30, d_br_ss + max(ul * 0.07, min(ul * 0.11, ar * 0.22))))
+                d1_ss = min(ul * 0.65, max(ul * 0.42, d0_ss + max(ul * 0.07, min(ul * 0.11, ar * 0.22))))
+                d2_ss = min(ul * 0.74, max(ul * 0.50, d1_ss + max(ul * 0.07, ar * 0.18)))
+                # Natural gravity-draped 3D short-sleeve cloth shell (stations 0..2: gentle deltoid-to-hem taper, zero outward flare!)
+                # cleanly overhanging the bare bicep emerging from inside (station 3+)
                 top_stations = [
-                    (delt_origin,         ar * (0.915 + 0.020 * m_arm), ar * 0.860, ar * 0.895, {uarm_b: 0.72, clav_b: 0.22, BONE_INDEX["spine_chest"]: 0.06}, 0.95, 0.00, 0.00, 0.00, False),
-                    (sh_pos + ax * d0_ss, ar * (0.902 + 0.020 * m_arm), ar * 0.852, ar * 0.885, {uarm_b: 0.90, clav_b: 0.10}, 0.97, 0.00, 0.00, ar * 0.01, False),
-                    (sh_pos + ax * d1_ss, ar * (0.890 + 0.020 * m_arm), ar * 0.844, ar * 0.872, {uarm_b: 0.98, clav_b: 0.02}, 0.98, 0.00, 0.00, ar * 0.012, False),
-                    (sh_pos + ax * d2_ss, ar * (0.878 + 0.020 * m_arm), ar * (0.836 + 0.010 * m_arm), ar * (0.858 + 0.015 * m_arm), {uarm_b: 1.00}, 0.99, 0.00, 0.00, ar * 0.015 * m_arm, False),
+                    (delt_origin,         ar * (0.938 + 0.020 * m_arm), ar * 0.892, ar * 0.916, {uarm_b: 0.72, clav_b: 0.22, BONE_INDEX["spine_chest"]: 0.06}, 0.95, 0.00, 0.00, 0.00, False),
+                    (sh_pos + ax * d0_ss, ar * (0.932 + 0.020 * m_arm), ar * 0.888, ar * 0.910, {uarm_b: 0.90, clav_b: 0.10}, 0.97, 0.00, 0.00, ar * 0.01, False),
+                    (sh_pos + ax * d1_ss, ar * (0.926 + 0.020 * m_arm), ar * 0.884, ar * 0.906, {uarm_b: 1.00}, 0.99, 0.00, 0.00, ar * 0.012, False),
+                    (sh_pos + ax * d2_ss, ar * (0.874 + 0.020 * m_arm), ar * (0.836 + 0.010 * m_arm), ar * (0.854 + 0.015 * m_arm), {uarm_b: 1.00}, 1.00, 0.00, 0.00, ar * 0.015 * m_arm, False),
                 ]
             else:
                 top_stations = [
@@ -2742,7 +2768,7 @@ def build_connected_torso_arms(
             )
             if short_sleeve:
                 r_top_t, r_bot_t, r_z_t, z_sh_t = (
-                    ar * (0.915 + 0.020 * m_arm), ar * 0.860, ar * 0.895, 0.0,
+                    ar * (0.938 + 0.020 * m_arm), ar * 0.892, ar * 0.916, 0.0,
                 )
             else:
                 L_slv_pre = max(1e-4, ul + ll_eff)
@@ -2760,12 +2786,12 @@ def build_connected_torso_arms(
             slv_ring_2: List[int] = []
             p_bot_xyz = portal_pts_ax[1]
             t_bot_xyz = target_br_pts[1]
-            # Tight ribcage-hugging ring-1 + smooth quarter-torus ring-2 (0 px Idle hole + 0 keyhole!)
+            # Smooth relaxed quarter-torus armpit transition (keeps child & adult Idle <= 84 deg + smooth Hips arch!)
             dx_tot_b = max(ar * 0.22, abs(float(t_bot_xyz[0] - p_bot_xyz[0])))
             r1_b_x = float(p_bot_xyz[0]) + sx_arm * min(ar * 0.12, dx_tot_b * 0.26)
-            r1_b_y = float(p_bot_xyz[1]) + min(ar * 0.07, dx_tot_b * 0.16)
-            r2_b_x = float(p_bot_xyz[0]) + sx_arm * (dx_tot_b * 0.58)
-            r2_b_y = max(float(t_bot_xyz[1]) + ar * 0.10, 0.48 * r1_b_y + 0.52 * float(t_bot_xyz[1]) + ar * 0.04)
+            r1_b_y = float(p_bot_xyz[1]) + min(ar * 0.062, dx_tot_b * 0.14)
+            r2_b_x = float(p_bot_xyz[0]) + sx_arm * (dx_tot_b * 0.57)
+            r2_b_y = max(float(t_bot_xyz[1]) + ar * 0.09, 0.47 * r1_b_y + 0.53 * float(t_bot_xyz[1]) + ar * 0.03)
 
             for idx_p, (p_vid, p_xyz, t_xyz) in enumerate(zip(portal_ring, portal_pts_ax, target_br_pts)):
                 z_ov = max(0.0, min(1.0, (abs(float(p_xyz[2])) / max(1e-4, float(ar)) - 1.12) / 0.32))
@@ -2786,9 +2812,9 @@ def build_connected_torso_arms(
                         z_min_cvx = abs(float(p_xyz[2])) * (1.0 - frac_x) * 1.06
                         if abs(z1_val) < z_min_cvx:
                             z1_val = math.copysign(z_min_cvx, float(p_xyz[2]))
-                    y1_c = float(p_xyz[1]) + min(ar * 0.07, dx_c * 0.15)
-                    x2_c = float(p_xyz[0]) * 0.40 + float(t_xyz[0]) * 0.60
-                    y2_c = 0.48 * y1_c + 0.52 * float(t_xyz[1]) + ar * 0.03
+                    y1_c = float(p_xyz[1]) + min(ar * 0.060, dx_c * 0.14)
+                    x2_c = float(p_xyz[0]) * 0.41 + float(t_xyz[0]) * 0.59
+                    y2_c = 0.47 * y1_c + 0.53 * float(t_xyz[1]) + ar * 0.025
                     p1_xyz = np.array([x1_c, y1_c, z1_val], dtype=np.float64)
                     p2_xyz = np.array([x2_c, y2_c, z2_val], dtype=np.float64)
                 elif idx_p in (3, 7):
@@ -2828,17 +2854,18 @@ def build_connected_torso_arms(
                 ])
                 slv_ring_1.append(builder.add_vert(p1_xyz, w_s1, tether=0.90, ao=1.0))
                 slv_ring_2.append(builder.add_vert(p2_xyz, w_s2, tether=0.94, ao=1.0))
+            ss_br = 1 if short_sleeve else 0
             for i in range(8):
                 j = (i + 1) % 8
                 builder.add_quad(
                     portal_ring[i], portal_ring[j], slv_ring_1[j], slv_ring_1[i],
                     zone="hyb_arm",
-                    uvs=[_arm_uv_sleeve(portal_ring[i]), _arm_uv_sleeve(portal_ring[j]), _arm_uv_sleeve(slv_ring_1[j]), _arm_uv_sleeve(slv_ring_1[i])],
+                    uvs=[_arm_uv_sleeve(portal_ring[i], ss_br), _arm_uv_sleeve(portal_ring[j], ss_br), _arm_uv_sleeve(slv_ring_1[j], ss_br), _arm_uv_sleeve(slv_ring_1[i], ss_br)],
                 )
                 builder.add_quad(
                     slv_ring_1[i], slv_ring_1[j], slv_ring_2[j], slv_ring_2[i],
                     zone="hyb_arm",
-                    uvs=[_arm_uv_sleeve(slv_ring_1[i]), _arm_uv_sleeve(slv_ring_1[j]), _arm_uv_sleeve(slv_ring_2[j]), _arm_uv_sleeve(slv_ring_2[i])],
+                    uvs=[_arm_uv_sleeve(slv_ring_1[i], ss_br), _arm_uv_sleeve(slv_ring_1[j], ss_br), _arm_uv_sleeve(slv_ring_2[j], ss_br), _arm_uv_sleeve(slv_ring_2[i], ss_br)],
                 )
             prev_ring = slv_ring_2
             portal_pts_ax = np.asarray([builder.verts[v] for v in prev_ring], dtype=np.float64)
@@ -3044,17 +3071,94 @@ def build_connected_torso_arms(
                     b_vec[b_sh_slot] = sh_b_w * (0.70 if ku > -0.1 else 0.20)
                 if el_b > 0.0:
                     b_vec[b_el_slot] = el_b
-                ring.append(builder.add_vert(pt, w_v, tether=teth, bulge=tuple(b_vec), ao=1.0))
+                v_ao = 0.86 if (short_sleeve and idx_s == 3) else 1.0
+                ring.append(builder.add_vert(pt, w_v, tether=teth, bulge=tuple(b_vec), ao=v_ao))
             zone_seg = arm_low_zone if is_low else "hyb_arm"
             is_seg_skin = (
                 (short_sleeve and idx_s >= 3)
                 or ((not short_sleeve) and (not long_sleeve))
             )
+            ss_side_q = (1 if (short_sleeve and idx_s <= 2) else (-1 if (short_sleeve and idx_s >= 3) else 0))
             for i in range(8):
                 j = (i + 1) % 8
-                uvs_q = [_arm_uv_sleeve(prev_ring[i]), _arm_uv_sleeve(prev_ring[j]), _arm_uv_sleeve(ring[j]), _arm_uv_sleeve(ring[i])]
+                if short_sleeve and idx_s == 2:
+                    # Pin outer hem ring UV right at the cloth side of the short-sleeve split (zero bleed!)
+                    u_hem_c = (u_ss_split + 0.0020) if is_l else (u_ss_split - 0.0020)
+                    uvs_q = [
+                        _arm_uv_sleeve(prev_ring[i], 1),
+                        _arm_uv_sleeve(prev_ring[j], 1),
+                        _arm_uv_fixed(ring[j], u_hem_c),
+                        _arm_uv_fixed(ring[i], u_hem_c),
+                    ]
+                elif short_sleeve and idx_s == 3:
+                    # Bare arm emerging from inside the open 3D short-sleeve cavity (starts strictly in cast-shadow skin UV!)
+                    u_skin_0 = (u_ss_split - 0.0022) if is_l else (u_ss_split + 0.0022)
+                    u_skin_1 = (u_ss_split - 0.0110) if is_l else (u_ss_split + 0.0110)
+                    uvs_q = [
+                        _arm_uv_fixed(prev_ring[i], u_skin_0),
+                        _arm_uv_fixed(prev_ring[j], u_skin_0),
+                        _arm_uv_fixed(ring[j], u_skin_1),
+                        _arm_uv_fixed(ring[i], u_skin_1),
+                    ]
+                else:
+                    uvs_q = [
+                        _arm_uv_sleeve(prev_ring[i], ss_side_q),
+                        _arm_uv_sleeve(prev_ring[j], ss_side_q),
+                        _arm_uv_sleeve(ring[j], ss_side_q),
+                        _arm_uv_sleeve(ring[i], ss_side_q),
+                    ]
                 builder.add_quad(prev_ring[i], prev_ring[j], ring[j], ring[i], zone=zone_seg, uvs=uvs_q, is_skin=is_seg_skin)
             prev_ring = ring
+
+            # Watertight 3-step beveled coaxial short-sleeve cuff overhang (0 boundary edges, every rest dihedral <= 62 deg!)
+            # Gives T-shirt/Polo sleeves a real physical 3D open cuff thickness, dark inner lining cavity, and bare arm emerging inside!
+            if short_sleeve and idx_s == 2:
+                ss_cuff_w = {uarm_b: 1.00}
+                u_ss_lip = (u_ss_split + 0.0022) if is_l else (u_ss_split - 0.0022)
+                u_ss_in  = (u_ss_split + 0.0055) if is_l else (u_ss_split - 0.0055)
+                u_ss_sk0 = (u_ss_split - 0.0022) if is_l else (u_ss_split + 0.0022)
+
+                def _make_ss_ring(ax_off: float, rt_s: float, rb_s: float, rz_s: float, ao_v: float, teth_r: float = 1.00) -> List[int]:
+                    c_r = c_pt + ax * ax_off
+                    return [
+                        builder.add_vert(
+                            c_r + up_v * (ku * (rt_s if ku >= 0.0 else rb_s)) + fwd_z * (kz * rz_s + z_fwd_off * max(0.0, ku + 0.4) * 0.45),
+                            ss_cuff_w, tether=teth_r, ao=ao_v,
+                        )
+                        for (ku, kz) in oct_angles
+                    ]
+
+                # 6 coaxial beveled rings (every dihedral <= 68 deg):
+                # outer rounded cotton hem (tether=0.990 rides with outer sleeve) -> buried inner cavity (tether=1.00)
+                ss_bev  = _make_ss_ring(ar * 0.036,  r_top * 0.972, r_bot * 0.972, r_z * 0.972, 0.90, teth_r=0.990)
+                ss_lip  = _make_ss_ring(ar * 0.016,  r_top * 0.922, r_bot * 0.922, r_z * 0.922, 0.60)
+                ss_in   = _make_ss_ring(-ar * 0.140, ar * 0.880,    ar * 0.846,    ar * 0.865,  0.24)
+                ss_trn1 = _make_ss_ring(-ar * 0.176, ar * 0.864,    ar * 0.830,    ar * 0.849,  0.26)
+                ss_trn2 = _make_ss_ring(-ar * 0.172, ar * 0.836,    ar * 0.804,    ar * 0.822,  0.30)
+                ss_emg  = _make_ss_ring(-ar * 0.118, ar * 0.846,    ar * 0.812,    ar * 0.830,  0.46)
+
+                for r_a, r_b, u_a, u_b_uv, sk_flag in (
+                    (prev_ring, ss_bev,  u_ss_lip, u_ss_lip, False),
+                    (ss_bev,    ss_lip,  u_ss_lip, u_ss_lip, False),
+                    (ss_lip,    ss_in,   u_ss_lip, u_ss_in,  False),
+                    (ss_in,     ss_trn1, u_ss_in,  u_ss_in,  False),
+                    (ss_trn1,   ss_trn2, u_ss_in,  u_ss_in,  False),
+                    (ss_trn2,   ss_emg,  u_ss_sk0, u_ss_sk0, True),
+                ):
+                    for i in range(8):
+                        j = (i + 1) % 8
+                        builder.add_quad(
+                            r_a[i], r_a[j], r_b[j], r_b[i],
+                            zone=zone_seg,
+                            uvs=[
+                                _arm_uv_fixed(r_a[i], u_a),
+                                _arm_uv_fixed(r_a[j], u_a),
+                                _arm_uv_fixed(r_b[j], u_b_uv),
+                                _arm_uv_fixed(r_b[i], u_b_uv),
+                            ],
+                            is_skin=sk_flag,
+                        )
+                prev_ring = ss_emg
 
         # Straight flat barrel cuff (100% twist_b) -> flush rigid skin transition -> 3-ring pure-skin wrist hinge
         if long_sleeve:
@@ -3407,16 +3511,23 @@ def build_connected_torso_arms(
             elb_side_l.append(np.full(sel_e.shape[0], s_id, dtype=np.int32))
             elb_srel_l.append((d_ax_e[sel_e] / elb_band).astype(np.float32))
             elb_r_l.append(r_e)
+    is_short_slv_pre = (not long_sleeve) and (not is_tank_pre)
     for u_b_s in (BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_R"]):
         sh_p_s = rest.bone_heads[u_b_s]
         ax_s = rest.bone_dirs[u_b_s]
         on_u = (mesh.bone_ids[:, 0] == u_b_s)
         ts_u = ((mesh.sim_verts - sh_p_s) @ ax_s) / max(1e-4, float(rest.uarm_len))
         mid_u = on_u & (ts_u >= 0.10) & (ts_u <= 0.92)
+        if is_short_slv_pre:
+            # Keep the rigid 3D beveled short-sleeve cuff overhang crisp (never collapse inner cuff cavity!)
+            mid_u = mid_u & (mesh.tether_stiffness < 0.995)
         if np.any(mid_u):
             fade_u = np.clip((0.92 - ts_u[mid_u]) / 0.14, 0.0, 1.0)
             s_floor = np.float32(0.18) * (fade_u * fade_u * (3.0 - 2.0 * fade_u)).astype(np.float32)
             smooth_weights[mid_u] = np.maximum(smooth_weights[mid_u], s_floor)
+        if is_short_slv_pre:
+            ss_cuff_mask = on_u & (ts_u >= 0.28) & (ts_u <= 0.72) & (mesh.tether_stiffness >= 0.995)
+            smooth_weights[ss_cuff_mask] = 0.0
     if not long_sleeve:
         wri_band = float(rest.arm_r) * 0.65
         for tw_b_w, h_b_w in (
@@ -3627,6 +3738,9 @@ def build_connected_torso_arms(
         arm_cl_y = float(sh_y_hyb) + dx_arm * slope_y
         y_lo_f = arm_cl_y + ar_f * (0.02 if is_tank_pre else 0.06)
         on_side = np.isin(b0_arr, valid_b) & ((sv[:, 0] * sx_s) >= x_in_a) & ((sv[:, 0] * sx_s) <= x_out_a) & (sv[:, 1] > y_lo_f)
+        if is_short_slv_pre:
+            # Never push buried rigid short-sleeve inner-cuff rings through the outer sleeve wall on Waving/Overhead!
+            on_side = on_side & (mesh.tether_stiffness < 0.995)
         sel = np.nonzero(on_side)[0].astype(np.int32)
         if sel.size > 0:
             t_vals = np.clip(((sv[sel, 0] * sx_s) - x_in_a) / x_span_a, 0.0, 1.0).astype(np.float32)
@@ -3647,6 +3761,56 @@ def build_connected_torso_arms(
     sh_arch_side = np.concatenate(arch_side_l) if arch_side_l else np.zeros(0, dtype=np.int32)
     sh_arch_t = np.concatenate(arch_t_l) if arch_t_l else np.zeros(0, dtype=np.float32)
     sh_arch_w = np.concatenate(arch_w_l) if arch_w_l else np.zeros(0, dtype=np.float32)
+
+    # Precompute rest-parameterized underside axillary arch indices (mirror of sh_arch_* on armpit bottom!)
+    # Enables exact C2 tangent-continuous raised-arm armpit fairing (eliminates boxy Pointing/Waving underarm sag!)
+    ax_idx_l: List[np.ndarray] = []
+    ax_side_l: List[np.ndarray] = []
+    ax_t_l: List[np.ndarray] = []
+    ax_w_l: List[np.ndarray] = []
+    for s_id, sx_s, u_b, c_b in (
+        (0, -1.0, BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"]),
+        (1,  1.0, BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"]),
+    ):
+        sh_p_ax = rest.bone_heads[u_b]
+        ax_v_ax = rest.bone_dirs[u_b]
+        _, up_v_ax, _ = _arm_ring_frame(ax_v_ax, is_left=(s_id == 0))
+        rel_ax = sv - sh_p_ax[None, :]
+        s_proj = rel_ax @ ax_v_ax
+        u_proj = rel_ax @ up_v_ax
+        z_abs = np.abs(sv[:, 2])
+        # Compute total arm weight (upper_arm + clavicle) so lower ribcage vertices are strictly excluded
+        w_ua_ax = np.sum(np.where(mesh.bone_ids == u_b, mesh.bone_weights, 0.0), axis=1)
+        w_cl_ax = np.sum(np.where(mesh.bone_ids == c_b, mesh.bone_weights, 0.0), axis=1)
+        s_lo_ax = ar_f * 0.12
+        s_hi_ax = float(rest.uarm_len) * (0.34 if is_short_slv_pre else 0.44)
+        cand_ax = (
+            (w_ua_ax > 0.10)
+            & ((w_ua_ax + w_cl_ax) > 0.26)
+            & ((sv[:, 0] * sx_s) >= float(sh_x_hyb) * 0.86)
+            & (s_proj >= s_lo_ax)
+            & (s_proj <= s_hi_ax)
+            & (u_proj < -ar_f * 0.15)
+            & (z_abs < ar_f * 1.02)
+            & (mesh.tether_stiffness < 0.995)
+        )
+        sel_ax = np.nonzero(cand_ax)[0].astype(np.int32)
+        if sel_ax.size > 0:
+            t_ax_v = np.clip((s_proj[sel_ax] - s_lo_ax) / max(1e-4, s_hi_ax - s_lo_ax), 0.0, 1.0)
+            # Smooth circumferential weight: 1.0 at bottom armpit meridian (z=0), smoothly 0.0 at front/back flanks
+            z_norm = np.clip(z_abs[sel_ax] / max(1e-4, ar_f * 0.96), 0.0, 1.0)
+            wz_ax = np.sqrt(np.maximum(0.0, 1.0 - z_norm * z_norm))
+            u_bot = np.clip((-u_proj[sel_ax] - ar_f * 0.15) / max(1e-4, ar_f * 0.55), 0.0, 1.0)
+            wb_ax = u_bot * u_bot * (3.0 - 2.0 * u_bot)
+            w_ax_v = (wz_ax * wb_ax).astype(np.float32)
+            ax_idx_l.append(sel_ax)
+            ax_side_l.append(np.full(sel_ax.shape[0], s_id, dtype=np.int32))
+            ax_t_l.append(t_ax_v.astype(np.float32))
+            ax_w_l.append(w_ax_v)
+    ax_arch_idx = np.concatenate(ax_idx_l) if ax_idx_l else np.zeros(0, dtype=np.int32)
+    ax_arch_side = np.concatenate(ax_side_l) if ax_side_l else np.zeros(0, dtype=np.int32)
+    ax_arch_t = np.concatenate(ax_t_l) if ax_t_l else np.zeros(0, dtype=np.float32)
+    ax_arch_w = np.concatenate(ax_w_l) if ax_w_l else np.zeros(0, dtype=np.float32)
 
     # Precompute lightweight Pose-Space Deformation (PSD) vertex masks on knuckles, palmar creases & thenar pad
     psd_kn_idx_l: List[int] = []
@@ -3991,6 +4155,10 @@ def build_connected_torso_arms(
         armpit_fair_side=armpit_fair_side,
         armpit_fair_pit_w=armpit_fair_pit_w,
         armpit_fair_top_w=armpit_fair_top_w,
+        ax_arch_idx=ax_arch_idx,
+        ax_arch_side=ax_arch_side,
+        ax_arch_t=ax_arch_t,
+        ax_arch_w=ax_arch_w,
     )
 
 

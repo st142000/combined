@@ -484,36 +484,49 @@ def _draw_hybrid_atlas(
                 )
                 canvas.drawRect(sc_rect, skia.Paint(Shader=sc_grad, AntiAlias=True))
         else:
-            # T-shirt / Polo: seamless bare skin (forearm + wrist + 3D hand) & crisp short-sleeve fabric hem
-            split_x = sh_px + sgn * (ul * 0.35 * sc_arm)
+            # T-shirt / Polo: open 3D short-sleeve overhang cuff (aligned strictly to 0.43 * ul)
+            # with warm cast shadow falling onto bare upper bicep & double-needle tonal cotton hem stitch
+            split_x = sh_px + sgn * (ul * 0.43 * sc_arm)
             canvas.drawRect(skia.Rect(qx0, qy0, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *skin_col[:3])))
-            sh_edge_w = max(2.0, half_w_px * 0.06)
+            # Soft warm anatomical cast shadow thrown by the hovering 3D sleeve cuff onto bare skin below
+            sh_edge_w = max(5.5, half_w_px * 0.16)
             hem_sh_rect = skia.Rect(split_x - sh_edge_w, qy0, split_x, qy1) if is_l else skia.Rect(split_x, qy0, split_x + sh_edge_w, qy1)
             hem_grad = skia.GradientShader.MakeLinear(
                 points=[skia.Point(float(split_x), float(sh_py)), skia.Point(float(split_x + sgn * sh_edge_w), float(sh_py))],
-                colors=[skia.ColorSetARGB(30, 38, 18, 10), skia.ColorSetARGB(0, 38, 18, 10)],
-                positions=[0.0, 1.0],
+                colors=[
+                    skia.ColorSetARGB(84, 42, 18, 10),
+                    skia.ColorSetARGB(34, 46, 20, 10),
+                    skia.ColorSetARGB(0, 46, 20, 10),
+                ],
+                positions=[0.0, 0.42, 1.0],
             )
             canvas.drawRect(hem_sh_rect, skia.Paint(Shader=hem_grad, AntiAlias=True))
+
             sh_rect = skia.Rect(split_x, qy0, qx1, qy1) if is_l else skia.Rect(qx0, qy0, split_x, qy1)
             canvas.drawRect(sh_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
-            stitch_x = split_x - sgn * max(3.0, half_w_px * 0.09)
-            canvas.drawLine(
-                float(stitch_x), float(qy0), float(stitch_x), float(qy1),
-                skia.Paint(
-                    Color=skia.ColorSetARGB(72, max(0, int(sleeve_rgb[0] * 0.68)), max(0, int(sleeve_rgb[1] * 0.68)), max(0, int(sleeve_rgb[2] * 0.68))),
-                    StrokeWidth=max(1.0, half_w_px * 0.018),
-                    AntiAlias=True,
-                ),
+
+            # Subtle hem bevel darkening + double-needle tonal cotton topstitching just above the 3D cuff edge
+            bev_w = max(3.5, half_w_px * 0.08)
+            bev_rect = skia.Rect(split_x, qy0, split_x + bev_w, qy1) if is_l else skia.Rect(split_x - bev_w, qy0, split_x, qy1)
+            bev_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(float(split_x - sgn * bev_w), float(sh_py)), skia.Point(float(split_x), float(sh_py))],
+                colors=[skia.ColorSetARGB(0, 8, 14, 18), skia.ColorSetARGB(34, 8, 14, 18)],
+                positions=[0.0, 1.0],
             )
-            canvas.drawLine(
-                float(split_x), float(qy0), float(split_x), float(qy1),
-                skia.Paint(
-                    Color=skia.ColorSetARGB(105, max(0, int(sleeve_rgb[0] * 0.64)), max(0, int(sleeve_rgb[1] * 0.64)), max(0, int(sleeve_rgb[2] * 0.64))),
-                    StrokeWidth=max(1.2, half_w_px * 0.024),
-                    AntiAlias=True,
-                ),
-            )
+            canvas.drawRect(bev_rect, skia.Paint(Shader=bev_grad, AntiAlias=True))
+
+            st_col = (max(0, int(sleeve_rgb[0] * 0.66)), max(0, int(sleeve_rgb[1] * 0.66)), max(0, int(sleeve_rgb[2] * 0.66)))
+            for st_off in (max(4.0, half_w_px * 0.09), max(6.0, half_w_px * 0.13)):
+                stitch_x = split_x - sgn * st_off
+                canvas.drawLine(
+                    float(stitch_x), float(qy0), float(stitch_x), float(qy1),
+                    skia.Paint(
+                        Color=skia.ColorSetARGB(76, *st_col),
+                        StrokeWidth=max(1.0, half_w_px * 0.017),
+                        PathEffect=skia.DashPathEffect.Make([5.0, 3.5], 0.0),
+                        AntiAlias=True,
+                    ),
+                )
 
         # Baked Dorsal / Palmar Hand Lookdev aligned strictly to u_cuff +/- 0.015 (wri_pos origin)
         u_hand_start_px = ((u_sh - u_len_uv - 0.015) if is_l else (u_sh + u_len_uv + 0.015)) * _ATLAS_SIZE
@@ -2291,20 +2304,65 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
                 # Only darken faces oriented toward the occluding over-arm
                 u_nrm = s_norms[u_idx]
                 nd_arm = np.clip(np.sum(u_nrm * d_vec, axis=1) / np.maximum(1e-4, d_arm), 0.0, 1.0)
-                occ_cross = (0.24 if is_cloth_elbow else 0.18) * prox * (0.35 + 0.65 * nd_arm)
+                occ_cross = (0.34 if is_cloth_elbow else 0.26) * prox * (0.40 + 0.60 * nd_arm)
                 sim_occ[u_idx] = np.maximum(sim_occ[u_idx], occ_cross.astype(np.float32))
+            # Soft chest contact shadow cast behind both crossed forearms so crossed arms pop cleanly off the torso
+            chest_mask = (b0_sim == BONE_INDEX["spine_chest"]) | (b0_sim == BONE_INDEX["spine_lower"])
+            if np.any(chest_mask):
+                c_idx = np.nonzero(chest_mask)[0]
+                c_pts_t = s_verts[c_idx]
+                c_nrm_t = s_norms[c_idx]
+                r_ch_near = r_arm_ao * 0.85
+                r_ch_far = r_arm_ao * 2.45
+                for seg_a, seg_b in ((p_elL, p_wrL), (p_elR, p_wrR)):
+                    sv_ab = seg_b - seg_a
+                    sl2 = max(1e-6, float(np.dot(sv_ab, sv_ab)))
+                    tc_t = np.clip(np.sum((c_pts_t - seg_a[None, :]) * sv_ab[None, :], axis=1) / sl2, 0.0, 1.0)
+                    cp_t = seg_a[None, :] + tc_t[:, None] * sv_ab[None, :]
+                    dv_t = cp_t - c_pts_t
+                    da_t = np.linalg.norm(dv_t, axis=1)
+                    pr_t = np.clip((r_ch_far - da_t) / max(1e-4, r_ch_far - r_ch_near), 0.0, 1.0)
+                    pr_t = pr_t * pr_t * (3.0 - 2.0 * pr_t)
+                    nd_t = np.clip(np.sum(c_nrm_t * dv_t, axis=1) / np.maximum(1e-4, da_t), 0.0, 1.0)
+                    sim_occ[c_idx] = np.maximum(sim_occ[c_idx], (0.20 * pr_t * (0.25 + 0.75 * nd_t)).astype(np.float32))
+
+        # Lineless studio arm-to-torso contact occlusion: softly separates hanging/adjacent arms from torso flanks without ink outlines
+        b0_all = m_data.bone_ids[:, 0]
+        torso_flank_mask = (b0_all == BONE_INDEX["spine_chest"]) | (b0_all == BONE_INDEX["spine_lower"])
+        r_arm_c = float(m_data.rest_pose.arm_r)
+        if np.any(torso_flank_mask):
+            tf_idx = np.nonzero(torso_flank_mask)[0]
+            tf_pts = s_verts[tf_idx]
+            tf_nrm = s_norms[tf_idx]
+            r_tf_near = r_arm_c * 0.88
+            r_tf_far = r_arm_c * 1.95
+            for p_sh_s, p_el_s, p_wr_s in ((p_shL, p_elL, p_wrL), (p_shR, p_elR, p_wrR)):
+                # Measure proximity to lower half of upper arm + upper forearm (avoids darkening shoulder/armpit top)
+                p_u_start = p_sh_s + (p_el_s - p_sh_s) * 0.35
+                for seg_a, seg_b in ((p_u_start, p_el_s), (p_el_s, p_wr_s)):
+                    sv_s = seg_b - seg_a
+                    sl2_s = max(1e-6, float(np.dot(sv_s, sv_s)))
+                    t_s = np.clip(np.sum((tf_pts - seg_a[None, :]) * sv_s[None, :], axis=1) / sl2_s, 0.0, 1.0)
+                    cp_s = seg_a[None, :] + t_s[:, None] * sv_s[None, :]
+                    dv_s = cp_s - tf_pts
+                    d_s = np.linalg.norm(dv_s, axis=1)
+                    pr_s = np.clip((r_tf_far - d_s) / max(1e-4, r_tf_far - r_tf_near), 0.0, 1.0)
+                    pr_s = pr_s * pr_s * (3.0 - 2.0 * pr_s)
+                    nd_s = np.clip(np.sum(tf_nrm * dv_s, axis=1) / np.maximum(1e-4, d_s), 0.0, 1.0)
+                    sim_occ[tf_idx] = np.maximum(sim_occ[tf_idx], (0.19 * pr_s * nd_s).astype(np.float32))
+
         ren_occ_e = sim_occ[m_data.render_sim_idx]
         if float(np.max(ren_occ_e)) > 1e-4:
-            if is_cloth_elbow:
-                if dyn_cloth_cols is None:
-                    dyn_cloth_cols = m_data.render_colors.copy()
-                dyn_cloth_cols[:, 0] *= (1.0 - ren_occ_e * 0.96)
-                dyn_cloth_cols[:, 1] *= (1.0 - ren_occ_e * 0.98)
-                dyn_cloth_cols[:, 2] *= (1.0 - ren_occ_e * 1.00)
-            else:
+            # Apply cloth contact AO to cloth submesh AND warm skin contact AO to skin submesh cleanly
+            if dyn_cloth_cols is None:
+                dyn_cloth_cols = m_data.render_colors.copy()
+            dyn_cloth_cols[:, 0] *= (1.0 - ren_occ_e * 0.96)
+            dyn_cloth_cols[:, 1] *= (1.0 - ren_occ_e * 0.98)
+            dyn_cloth_cols[:, 2] *= (1.0 - ren_occ_e * 1.00)
+            if not is_cloth_elbow:
                 if dyn_skin_cols is None:
                     dyn_skin_cols = m_data.render_colors.copy()
-                # Warm anatomical peach-shadow tint inside bare antecubital elbow crease
+                # Warm anatomical peach-shadow tint inside bare antecubital elbow crease & crossed bare forearms
                 dyn_skin_cols[:, 0] *= (1.0 - ren_occ_e * 0.82)
                 dyn_skin_cols[:, 1] *= (1.0 - ren_occ_e * 1.00)
                 dyn_skin_cols[:, 2] *= (1.0 - ren_occ_e * 1.12)

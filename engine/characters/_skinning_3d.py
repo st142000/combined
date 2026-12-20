@@ -727,8 +727,8 @@ def enforce_arm_volume_numba(
             elif dist > max_r:
                 # Start cap smoothly right over the deltoid transition on lowered/forward-swung arms (Thinking/Crossed/Idle)
                 # while keeping raised shoulder fillets (Waving/Pointing) completely unclipped
-                cap_t0 = 0.06 + 0.36 * side_lift_w
-                cap_t1 = 0.20 + 0.36 * side_lift_w
+                cap_t0 = 0.02 + 0.38 * side_lift_w
+                cap_t1 = 0.12 + 0.38 * side_lift_w
                 u_cap = max(0.0, min(1.0, (t - cap_t0) / max(1e-4, cap_t1 - cap_t0)))
                 w_cap = u_cap * u_cap * u_cap * (10.0 + u_cap * (-15.0 + 6.0 * u_cap))
                 if w_cap > 1e-4:
@@ -1156,6 +1156,166 @@ def enforce_shoulder_arch_numba(
             out[vi, 0] += dx_c * crx + dy_c * cux + dz_c * cfx
             out[vi, 1] += dx_c * cry + dy_c * cuy + dz_c * cfy
             out[vi, 2] += dx_c * crz + dy_c * cuz + dz_c * cfz
+    return out
+
+
+
+
+@jit_fast(cache=True)
+def enforce_axilla_arch_numba(
+    verts: np.ndarray,
+    ax_arch_idx: np.ndarray,
+    ax_arch_side: np.ndarray,
+    ax_arch_t: np.ndarray,
+    ax_arch_w: np.ndarray,
+    sh_l: np.ndarray,
+    elb_l: np.ndarray,
+    sh_r: np.ndarray,
+    elb_r: np.ndarray,
+    arm_r: float,
+    chest_right: np.ndarray,
+    chest_up: np.ndarray,
+    chest_fwd: np.ndarray,
+) -> np.ndarray:
+    """
+    Exact rest-parameterized C2 tangent-continuous quadratic Bezier fillet along the raised-arm armpit underside.
+
+    Mirror of `enforce_shoulder_arch_numba` on the inferior axillary fold: connects the vertical ribcage wall
+    tangentially into the posed underside of the upper arm when the arm raises (`Pointing`, `Waving`),
+    eliminating sagging rectangular underarm webs while staying strictly 0 on `Idle`/`Hips`/`Thinking`/`Crossed`
+    and fading cleanly out on steep overhead poses (`lift > 0.55`).
+    """
+    out = verts.copy()
+    n = ax_arch_idx.shape[0]
+    if n <= 0:
+        return out
+
+    crx, cry, crz = chest_right[0], chest_right[1], chest_right[2]
+    cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
+    cfx, cfy, cfz = chest_fwd[0], chest_fwd[1], chest_fwd[2]
+
+    # Left (-X_chest) arm axis in chest-local frame
+    lw_x, lw_y, lw_z = elb_l[0] - sh_l[0], elb_l[1] - sh_l[1], elb_l[2] - sh_l[2]
+    l_ax = lw_x * crx + lw_y * cry + lw_z * crz
+    l_ay = lw_x * cux + lw_y * cuy + lw_z * cuz
+    l_len = max(1e-5, math.sqrt(l_ax * l_ax + l_ay * l_ay + (lw_x * cfx + lw_y * cfy + lw_z * cfz) ** 2))
+    l_xy = max(1e-5, math.sqrt(l_ax * l_ax + l_ay * l_ay))
+    l_ux, l_uy = l_ax / l_xy, l_ay / l_xy
+    # Outward-downward underside normal for Left (-X_chest) arm
+    l_bnx, l_bny = -l_uy, l_ux
+    l_lift = l_ay / l_len
+    l_out_w = max(0.0, min(1.0, (-l_ax / l_len - 0.35) / 0.35))
+    l_up_u = max(0.0, min(1.0, (l_lift + 0.32) / 0.30))
+    l_ov_u = max(0.0, min(1.0, (l_lift - 0.45) / 0.28))
+    w_l = (l_up_u * l_up_u * (3.0 - 2.0 * l_up_u)) * (1.0 - l_ov_u * l_ov_u * (3.0 - 2.0 * l_ov_u)) * l_out_w
+
+    # Right (+X_chest) arm axis in chest-local frame
+    rw_x, rw_y, rw_z = elb_r[0] - sh_r[0], elb_r[1] - sh_r[1], elb_r[2] - sh_r[2]
+    r_ax = rw_x * crx + rw_y * cry + rw_z * crz
+    r_ay = rw_x * cux + rw_y * cuy + rw_z * cuz
+    r_len = max(1e-5, math.sqrt(r_ax * r_ax + r_ay * r_ay + (rw_x * cfx + rw_y * cfy + rw_z * cfz) ** 2))
+    r_xy = max(1e-5, math.sqrt(r_ax * r_ax + r_ay * r_ay))
+    r_ux, r_uy = r_ax / r_xy, r_ay / r_xy
+    # Outward-downward underside normal for Right (+X_chest) arm
+    r_bnx, r_bny = r_uy, -r_ux
+    r_lift = r_ay / r_len
+    r_out_w = max(0.0, min(1.0, (r_ax / r_len - 0.35) / 0.35))
+    r_up_u = max(0.0, min(1.0, (r_lift + 0.32) / 0.30))
+    r_ov_u = max(0.0, min(1.0, (r_lift - 0.45) / 0.28))
+    w_r = (r_up_u * r_up_u * (3.0 - 2.0 * r_up_u)) * (1.0 - r_ov_u * r_ov_u * (3.0 - 2.0 * r_ov_u)) * r_out_w
+
+    if w_l <= 1e-4 and w_r <= 1e-4:
+        return out
+
+    # Exact tangent-continuous underside Bezier fillet in S-centered chest-local XY:
+    # P0 lies on vertical ribcage flank (`x = +-0.08*arm_r`, tangent `(0, +1)`),
+    # P2 lies on posed upper-arm underside at `0.48 * L1`,
+    # P1 lies at the exact intersection of the vertical ribcage wall and the arm-underside line!
+    r_bot_ref = arm_r * 0.865
+    R_fillet = arm_r * 0.50
+
+    # Left (-X_chest)
+    l_x_rib = arm_r * 0.06
+    l_p2x = l_ax * 0.48 + l_bnx * r_bot_ref
+    l_p2y = l_ay * 0.48 + l_bny * r_bot_ref
+    if -l_ux > 0.25:
+        s_int_l = (l_x_rib - l_bnx * r_bot_ref) / l_ux
+        l_p1x = l_x_rib
+        l_p1y = s_int_l * l_uy + l_bny * r_bot_ref
+    else:
+        l_p1x = l_x_rib
+        l_p1y = -r_bot_ref
+    l_p0x = l_p1x
+    l_p0y = l_p1y - R_fillet
+
+    # Right (+X_chest)
+    r_x_rib = -arm_r * 0.06
+    r_p2x = r_ax * 0.48 + r_bnx * r_bot_ref
+    r_p2y = r_ay * 0.48 + r_bny * r_bot_ref
+    if r_ux > 0.25:
+        s_int_r = (r_x_rib - r_bnx * r_bot_ref) / r_ux
+        r_p1x = r_x_rib
+        r_p1y = s_int_r * r_uy + r_bny * r_bot_ref
+    else:
+        r_p1x = r_x_rib
+        r_p1y = -r_bot_ref
+    r_p0x = r_p1x
+    r_p0y = r_p1y - R_fillet
+
+    for k in range(n):
+        side = ax_arch_side[k]
+        w_act = w_l if side == 0 else w_r
+        if w_act <= 1e-4:
+            continue
+        vi = ax_arch_idx[k]
+        t = ax_arch_t[k]
+        omt = 1.0 - t
+        # C2 quintic flat-top window: zero displacement & zero slope at both ribcage & bicep joins!
+        u_in = max(0.0, min(1.0, t / 0.24))
+        w_in = u_in * u_in * u_in * (10.0 + u_in * (-15.0 + 6.0 * u_in))
+        u_out = max(0.0, min(1.0, (1.0 - t) / 0.22))
+        w_out = u_out * u_out * u_out * (10.0 + u_out * (-15.0 + 6.0 * u_out))
+        blend = min(0.88, w_act * ax_arch_w[k] * w_in * w_out)
+        if blend <= 1e-4:
+            continue
+
+        if side == 0:
+            shx, shy, shz = sh_l[0], sh_l[1], sh_l[2]
+            bx = omt * omt * l_p0x + 2.0 * omt * t * l_p1x + t * t * l_p2x
+            by = omt * omt * l_p0y + 2.0 * omt * t * l_p1y + t * t * l_p2y
+            tx = 2.0 * omt * (l_p1x - l_p0x) + 2.0 * t * (l_p2x - l_p1x)
+            ty = 2.0 * omt * (l_p1y - l_p0y) + 2.0 * t * (l_p2y - l_p1y)
+            tl = max(1e-5, math.sqrt(tx * tx + ty * ty))
+            # Inward-upward normal pointing INTO the raised arm (lifts sagging armpit UP onto fillet!)
+            nx, ny = ty / tl, -tx / tl
+        else:
+            shx, shy, shz = sh_r[0], sh_r[1], sh_r[2]
+            bx = omt * omt * r_p0x + 2.0 * omt * t * r_p1x + t * t * r_p2x
+            by = omt * omt * r_p0y + 2.0 * omt * t * r_p1y + t * t * r_p2y
+            tx = 2.0 * omt * (r_p1x - r_p0x) + 2.0 * t * (r_p2x - r_p1x)
+            ty = 2.0 * omt * (r_p1y - r_p0y) + 2.0 * t * (r_p2y - r_p1y)
+            tl = max(1e-5, math.sqrt(tx * tx + ty * ty))
+            nx, ny = -ty / tl, tx / tl
+
+        dvx, dvy, dvz = out[vi, 0] - shx, out[vi, 1] - shy, out[vi, 2] - shz
+        vx = dvx * crx + dvy * cry + dvz * crz
+        vy = dvx * cux + dvy * cuy + dvz * cuz
+        vz = dvx * cfx + dvy * cfy + dvz * cfz
+
+        # Elliptical Z depth modulation so front/back flanks stay round (never flattened into a 2D sheet!)
+        z_rat = vz / max(1e-4, arm_r * 0.98)
+        z2 = min(0.92, z_rat * z_rat)
+        z_ell = math.sqrt(1.0 - z2)
+        # Signed distance above (+inside arm) vs below (-sagging) the fillet curve
+        s_dist = (vx - bx) * nx + (vy - by) * ny
+        if s_dist < 0.0:
+            corr = blend * z_ell * (-s_dist)
+            dx_c = nx * corr
+            dy_c = ny * corr
+            out[vi, 0] += crx * dx_c + cux * dy_c
+            out[vi, 1] += cry * dx_c + cuy * dy_c
+            out[vi, 2] += crz * dx_c + cuz * dy_c
+
     return out
 
 
@@ -1764,9 +1924,14 @@ def evaluate_pose_dq_3d_ex(
         sx_sign = -1.0 if is_l else 1.0
         cross_chest = max(0.0, -sx_sign * float(u_vec_plane[0]))
         dep_v = max(0.0, min(1.0, (-uy_local - 0.45) / 0.55))
-        clav_elev = (23.0 * comp_v + 15.0 * over_v - 7.0 * dep_v) * sx_sign
-        # Natural bilateral shoulder protraction during crossed arms brings glenohumeral sockets forward smoothly
-        clav_prot = (-15.0 * max(cross_chest, both_cross_w)) * sx_sign
+        # Authentic anatomical scapulohumeral rhythm:
+        # - Gentle -2.5 deg depression on hanging Idle (keeps shoulder aligned under trapezius slope, zero shelf drop!)
+        # - Moderate +4.8 deg elevation at horizontal Pointing (prevents 3-unit armpit vertical tear!)
+        # - Smooth full +15..+31 deg upward shrug on Waving & Overhead lifts
+        clav_elev = (13.0 * comp_v + 18.0 * over_v - 5.0 * dep_v) * sx_sign
+        # Smooth anterior protraction during Crossed Arms & Thinking brings glenohumeral socket forward without chest hollow
+        tw_prot = (0.58 * max(0.0, min(1.0, think_w))) if is_l else 0.0
+        clav_prot = (-14.0 * max(cross_chest, both_cross_w, tw_prot)) * sx_sign
         q_clav_elev = _quat_from_axis_angle(fwd_axis, math.radians(clav_elev))
         q_clav_prot = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), math.radians(clav_prot))
         q_clav_world = _quat_mul(sc_q, _quat_mul(q_clav_prot, q_clav_elev))
@@ -1801,10 +1966,11 @@ def evaluate_pose_dq_3d_ex(
         cross_t_arm = _quintic_smoothstep(both_cross_w)
         r_fa_c = float(rest.arm_r) * 0.74
         z_chest_c = float(rest.torso_w) * 0.165
-        z_elR_tgt = z_chest_c + 0.88 * r_fa_c
-        z_wrR_tgt = z_chest_c + 1.50 * r_fa_c
-        z_elL_tgt = z_wrR_tgt + 1.20 * r_fa_c
-        z_wrL_tgt = z_wrR_tgt + 2.02 * r_fa_c
+        # Tight, natural zero-collision crossed-arms depth stacking (less extreme +Z foreshortening on upper arms!)
+        z_elR_tgt = z_chest_c + 0.86 * r_fa_c
+        z_wrR_tgt = z_chest_c + 1.48 * r_fa_c
+        z_elL_tgt = z_wrR_tgt + 1.10 * r_fa_c
+        z_wrL_tgt = z_wrR_tgt + 1.90 * r_fa_c
         l_ua_c = max(1e-4, float(rest.uarm_len))
         l_fa_c = max(1e-4, float(np.linalg.norm(rest.bone_heads[h_b] - rest.bone_heads[l_b])))
         z_el_tgt = z_elL_tgt if is_l else z_elR_tgt
@@ -1847,11 +2013,11 @@ def evaluate_pose_dq_3d_ex(
 
         cross_chest_l = max(0.0, -sx_sign * float(l_vec_plane[0]))
         z_fore_std = (
-            max(z_arm_std, 0.26 * cross_chest_l * (1.0 - 0.65 * akimbo_w))
+            max(z_arm_std, 0.26 * cross_chest_l * (1.0 - 0.72 * akimbo_w))
             + 0.16 * rest_hang_t
-            + 0.18 * math.sin(elb_bend_rad * 0.5) * (1.0 - 0.55 * akimbo_w)
+            + 0.18 * math.sin(elb_bend_rad * 0.5) * (1.0 - 0.68 * akimbo_w)
             + 0.95 * present_w
-            + 0.14 * akimbo_w
+            + 0.06 * akimbo_w
         )
         z_fore_base = z_fore_std * (1.0 - cross_t_arm) + zl_cross * cross_t_arm
         z_fore_fwd = (z_fore_base * (1.0 - think_w) + 0.46 * think_w) if is_l else z_fore_base
@@ -1913,7 +2079,7 @@ def evaluate_pose_dq_3d_ex(
             eff_pronate_deg = float(user_pron_override)
         else:
             # Pronate wrists naturally onto the lateral iliac crest in Hands-on-Hips pose
-            eff_pronate_deg = pronate_deg * (1.0 - akimbo_w) + (-76.0) * akimbo_w
+            eff_pronate_deg = pronate_deg * (1.0 - akimbo_w) + (-70.0) * akimbo_w
         eff_pronate_deg = max(-160.0, min(60.0, eff_pronate_deg))
 
         q_pronate = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(eff_pronate_deg))
@@ -1942,7 +2108,7 @@ def evaluate_pose_dq_3d_ex(
         # In crossed-arms pose: top (L) hand curves softly over R bicep; under (R) hand tucks ulnarly down beneath L forearm
         cross_wri_flex = (12.0 if is_l else 10.0) * cross_t_arm
         cross_wri_uln = (0.0 if is_l else 18.0) * cross_t_arm
-        total_ext_deg = ext_tilt + wri_ext_deg + 14.0 * akimbo_w + talk_ext_eff - 4.0 * cradle_w - cross_wri_flex - user_flex_deg
+        total_ext_deg = ext_tilt + wri_ext_deg + 10.0 * akimbo_w + talk_ext_eff - 4.0 * cradle_w - cross_wri_flex - user_flex_deg
         total_uln_deg = uln_tilt + wri_uln_deg + 8.0 * akimbo_w + cross_wri_uln + user_dev_deg
         q_hand_pure, eff_ext_deg, _ = _build_pure_wrist_swing(
             q_tw, rest.bone_dirs[h_b], sx_sign, total_ext_deg, total_uln_deg,
@@ -3012,8 +3178,6 @@ def apply_idle_axilla_seal_numba(
     `s > 0.12 * L1`) so armpit dihedral smoothness stays completely untouched while closing any 1px
     vertical ribcage-to-sleeve gap on hanging Idle arms across all body types.
     """
-    if is_tank == 1:
-        return verts
     out = verts.copy()
     crx, cry, crz = chest_axes[0, 0], chest_axes[0, 1], chest_axes[0, 2]
     cux, cuy, cuz = chest_axes[1, 0], chest_axes[1, 1], chest_axes[1, 2]
@@ -3074,14 +3238,15 @@ def apply_idle_axilla_seal_numba(
                     w_arm_tot += wk
                 elif bk != sc_b and bk != c_b:
                     w_other += wk
-            if w_other > 0.01 or w_arm_tot <= 0.42:
+            if w_other > 0.01 or w_arm_tot <= 0.25:
                 continue
 
             rx0 = rest_verts[vi, 0] - S0x
             ry0 = rest_verts[vi, 1] - S0y
             rz0 = rest_verts[vi, 2] - S0z
             s = rx0 * t0x + ry0 * t0y + rz0 * t0z
-            if s <= 0.12 * L1 or s >= 0.74 * L1:
+            s_lo_seal = max(0.05 * L1, 0.28 * arm_r)
+            if s <= s_lo_seal or s >= 0.74 * L1:
                 continue
             v_med = -(rx0 * u0x + ry0 * u0y)
             if v_med <= 0.0:
@@ -3090,7 +3255,7 @@ def apply_idle_axilla_seal_numba(
             if w_med > 1.0:
                 w_med = 1.0
             w_med = w_med * w_med * (3.0 - 2.0 * w_med)
-            u_s0 = (s - 0.12 * L1) / max(1e-4, 0.20 * L1)
+            u_s0 = (s - s_lo_seal) / max(1e-4, max(0.17 * L1, 0.55 * arm_r))
             if u_s0 < 0.0:
                 u_s0 = 0.0
             elif u_s0 > 1.0:
@@ -3101,13 +3266,14 @@ def apply_idle_axilla_seal_numba(
             elif u_s1 > 1.0:
                 u_s1 = 1.0
             w_ax_s = (u_s0 * u_s0 * (3.0 - 2.0 * u_s0)) * (u_s1 * u_s1 * (3.0 - 2.0 * u_s1))
-            u_wa = (w_arm_tot - 0.42) / 0.36
+            u_wa = (w_arm_tot - 0.25) / 0.34
             if u_wa < 0.0:
                 u_wa = 0.0
             elif u_wa > 1.0:
                 u_wa = 1.0
             w_wa = u_wa * u_wa * (3.0 - 2.0 * u_wa)
-            shift_in = 0.22 * arm_r * idle_w * w_med * w_ax_s * w_wa
+            max_shift = (0.24 * arm_r) if is_tank == 1 else min(0.41 * arm_r, 0.118 * L1)
+            shift_in = max_shift * idle_w * w_med * w_ax_s * w_wa
             out[vi, 0] -= xox * shift_in
             out[vi, 1] -= xoy * shift_in
             out[vi, 2] -= xoz * shift_in
@@ -3410,6 +3576,24 @@ def deform_connected_torso_arms(
         chest_up,
         chest_fwd,
     )
+    # 1c. Rest-parameterized C2 tangent-continuous raised-arm armpit arch (fixes boxy Pointing/Waving underarm sag!)
+    ax_idx = getattr(hyb, "ax_arch_idx", None)
+    if ax_idx is not None and len(ax_idx) > 0:
+        s_verts = enforce_axilla_arch_numba(
+            s_verts,
+            ax_idx,
+            hyb.ax_arch_side,
+            hyb.ax_arch_t,
+            hyb.ax_arch_w,
+            posed_arm_pts[0],
+            posed_arm_pts[1],
+            posed_arm_pts[2],
+            posed_arm_pts[3],
+            ar,
+            chest_right,
+            chest_up,
+            chest_fwd,
+        )
     # 2. Smooth proximal upper-arm radial guard (eliminates DQS deltoid bloat in Thinking/Crossed without touching elbow!)
     n_uarm_vol = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
     if n_uarm_vol > 0:
@@ -3500,6 +3684,7 @@ __all__ = [
     "deform_watertight_body",
     "enforce_arm_volume_numba",
     "enforce_armpit_smooth_numba",
+    "enforce_axilla_arch_numba",
     "enforce_shoulder_arch_numba",
     "evaluate_pose_dq_3d",
     "evaluate_pose_dq_3d_ex",

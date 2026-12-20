@@ -713,18 +713,103 @@ def draw_legs_3d_atlas(atlas: Surface, cfg: Any) -> None:
         )
         canvas.drawRect(skia.Rect(qx0, qy0, qx1, y_hem1), skia.Paint(Shader=hem_sh, AntiAlias=True))
 
-        # Compositional bottom_style detailing (jeans topstitch, shorts/skirt bare-leg reveal)
-        if bottom_style == "jeans" and is_front_p:
-            y_j0 = (v0 + (v1 - v0) * 0.18) * S
-            stitch_p = skia.Paint(
-                Color=skia.ColorSetARGB(135, 206, 174, 118),
-                Style=skia.Paint.kStroke_Style,
-                StrokeWidth=1.6,
-                PathEffect=skia.DashPathEffect.Make([6.0, 4.0], 0.0),
-                AntiAlias=True,
+        # Studio denim jeans tailoring (applies to explicit bottom_style="jeans" AND casual blue denim trousers)
+        is_denim = (bottom_style == "jeans") or (
+            (not is_dress) and bottom_style == "trousers" and (pants_rgb[2] > pants_rgb[0] + 12)
+        )
+        if is_denim:
+            # Soft cylindrical thigh shading + subtle front-thigh denim wash highlight below pelvis seam (nv >= 0.20)
+            y_dg0 = (v0 + (v1 - v0) * 0.200) * S
+            y_dg1 = (v0 + (v1 - v0) * 0.300) * S
+            dg_rect = skia.Rect(qx0, y_dg0, qx1, y_rec)
+            canvas.saveLayer(dg_rect, None)
+            for p_a, p_b, alp in (
+                (skia.Point(u_px0, 0.0), skia.Point(u_px0 + uw_px * 0.26, 0.0), 42),
+                (skia.Point(u_px1, 0.0), skia.Point(u_px1 - uw_px * 0.26, 0.0), 42),
+            ):
+                side_g = skia.GradientShader.MakeLinear(
+                    points=[p_a, p_b],
+                    colors=[_parse_color((8, 12, 24, alp)), _parse_color((8, 12, 24, 0))],
+                    positions=[0.0, 1.0],
+                )
+                canvas.drawRect(dg_rect, skia.Paint(Shader=side_g, AntiAlias=True))
+            if is_front_p:
+                # Subtle lighter denim front-thigh wash
+                wash_r = min(255, pants_rgb[0] + 28)
+                wash_g = min(255, pants_rgb[1] + 34)
+                wash_b = min(255, pants_rgb[2] + 44)
+                wash_g_sh = skia.GradientShader.MakeLinear(
+                    points=[skia.Point(u_px0 + uw_px * 0.25, 0.0), skia.Point(u_px1 - uw_px * 0.25, 0.0)],
+                    colors=[
+                        skia.ColorSetARGB(0, wash_r, wash_g, wash_b),
+                        skia.ColorSetARGB(28, wash_r, wash_g, wash_b),
+                        skia.ColorSetARGB(0, wash_r, wash_g, wash_b),
+                    ],
+                    positions=[0.0, 0.50, 1.0],
+                )
+                canvas.drawRect(dg_rect, skia.Paint(Shader=wash_g_sh, AntiAlias=True))
+            dg_fade = skia.GradientShader.MakeLinear(
+                points=[skia.Point(0.0, y_dg0), skia.Point(0.0, y_dg1)],
+                colors=[_parse_color((255, 255, 255, 0)), _parse_color((255, 255, 255, 255))],
+                positions=[0.0, 1.0],
             )
-            for sx_j in (u_px0 + uw_px * 0.085, u_px1 - uw_px * 0.085):
-                canvas.drawLine(sx_j, y_j0, sx_j, y_rec - 4.0, stitch_p)
+            canvas.drawRect(dg_rect, skia.Paint(Shader=dg_fade, BlendMode=skia.BlendMode.kDstIn, AntiAlias=True))
+            canvas.restore()
+
+            if is_front_p:
+                seam_c = shade_rgb(pants_rgb, 0.56)
+                stitch_col = (196, 168, 122) if bottom_style == "jeans" else (
+                    min(255, int(pants_rgb[0] * 0.65 + 22)),
+                    min(255, int(pants_rgb[1] * 0.65 + 26)),
+                    min(255, int(pants_rgb[2] * 0.65 + 34)),
+                )
+                seam_p = skia.Paint(
+                    Color=skia.ColorSetARGB(120, *seam_c),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=2.0,
+                    StrokeCap=skia.Paint.kRound_Cap,
+                    AntiAlias=True,
+                )
+                stitch_p = skia.Paint(
+                    Color=skia.ColorSetARGB(105, *stitch_col),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=1.4,
+                    PathEffect=skia.DashPathEffect.Make([5.0, 3.5], 0.0),
+                    AntiAlias=True,
+                )
+                # 1) Front pelvis center fly J-stitch & curved hip pocket openings (strictly inside pelvis UV nv in [0.085..0.156])
+                y_f0 = (v0 + (v1 - v0) * 0.088) * S
+                y_f1 = (v0 + (v1 - v0) * 0.156) * S
+                fly_x = u_mid + uw_px * 0.032
+                fly_p = skia.Path()
+                fly_p.moveTo(u_mid, y_f0)
+                fly_p.lineTo(u_mid, y_f1)
+                canvas.drawPath(fly_p, seam_p)
+                j_st = skia.Path()
+                j_st.moveTo(fly_x, y_f0)
+                j_st.lineTo(fly_x, y_f1 - (y_f1 - y_f0) * 0.25)
+                j_st.quadTo(fly_x, y_f1, u_mid, y_f1)
+                canvas.drawPath(j_st, stitch_p)
+
+                # Curved front hip pockets (symmetric L & R on outer pelvis edges)
+                y_pk0 = (v0 + (v1 - v0) * 0.095) * S
+                y_pk1 = (v0 + (v1 - v0) * 0.146) * S
+                for side_p in (-1.0, 1.0):
+                    x_out = u_mid + side_p * (uw_px * 0.44)
+                    x_in = u_mid + side_p * (uw_px * 0.23)
+                    pk_path = skia.Path()
+                    pk_path.moveTo(x_in, y_pk0)
+                    pk_path.quadTo(x_in + side_p * (uw_px * 0.06), y_pk1, x_out, y_pk1)
+                    canvas.drawPath(pk_path, seam_p)
+                    pk_st = skia.Path()
+                    pk_st.moveTo(x_in - side_p * 3.0, y_pk0)
+                    pk_st.quadTo(x_in + side_p * (uw_px * 0.06 - 2.0), y_pk1 + 3.0, x_out, y_pk1 + 3.0)
+                    canvas.drawPath(pk_st, stitch_p)
+
+                # 2) Clean tonal leg side topstitch lines below hip seam
+                y_j0 = (v0 + (v1 - v0) * 0.205) * S
+                for sx_j in (u_px0 + uw_px * 0.088, u_px1 - uw_px * 0.088):
+                    canvas.drawLine(sx_j, y_j0, sx_j, y_rec - 4.0, stitch_p)
         elif bottom_style in ("shorts", "skirt_short", "skirt_midi"):
             hem_frac = 0.46 if bottom_style in ("shorts", "skirt_short") else 0.72
             y_cut = (v0 + (v1 - v0) * hem_frac) * S

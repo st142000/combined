@@ -323,27 +323,28 @@ void main() {
         vec3 L_fill = normalize((u_light_count >= 2) ? u_light_dirs[1] : vec3(-0.45, -0.35, 0.84));
         float front_f = clamp(abs(raw_ndv), 0.0, 1.0);
         float dir_lit = clamp(dot(N_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
-        float form_f = mix(0.82, 1.04, pow(dir_lit, 0.90)) * mix(0.86, 1.00, pow(front_f, 0.46));
+        // Sculpted lineless 3D form contrast: crisp key-side volume + clean edge roll-off (no ink outline needed!)
+        float key_sheen = smoothstep(0.66, 0.96, dir_lit) * 0.032 * smoothstep(0.18, 0.55, front_f);
+        float form_f = mix(0.77, 1.05, pow(dir_lit, 0.92)) * mix(0.84, 1.00, pow(front_f, 0.44)) + key_sheen;
         // Only rim-light true front-facing, key-lit outer silhouettes (never folded backfaces or bent inner creases)
-        float front_vis = smoothstep(0.03, 0.26, raw_ndv) * smoothstep(0.22, 0.68, dir_lit);
-        float rim_25d = pow(1.0 - front_f, 2.8) * u_rim_strength * front_vis;
+        float front_vis = smoothstep(0.03, 0.26, raw_ndv) * smoothstep(0.18, 0.65, dir_lit);
+        float rim_25d = pow(1.0 - front_f, 2.6) * (u_rim_strength * 1.18) * front_vis;
 
-        // High-budget studio matte skin shading: matches face/neck complexion (~98% lit) with soft warm valley separation
+        // High-budget lineless studio matte skin shading: luminous crown matching 2.5D face + rich warm-amber core shadow
         float skin_sss = clamp((u_sss_strength - 0.14) / 0.12, 0.0, 1.0);
         vec3 lit_rgb = baseSrgb * form_f;
         vec3 sss_25d = vec3(0.0);
         if (skin_sss > 0.001) {
-            float k_wrap = clamp((dot(N_2d, L_k) + 0.60) / 1.60, 0.0, 1.0);
-            float f_wrap = clamp((dot(N_2d, L_fill) + 0.58) / 1.58, 0.0, 1.0);
-            float lit_key = clamp(0.70 * k_wrap + 0.30 * f_wrap, 0.0, 1.0);
-            float lit_s = clamp(0.68 * lit_key + 0.32 * pow(front_f, 0.55), 0.0, 1.0);
-            // Matches face complexion at crown (0.982, 0.974, 0.968) with soft warm peach shadow (0.845, 0.790, 0.752)
-            vec3 sh_col = vec3(0.845, 0.790, 0.752);
-            vec3 hi_col = vec3(0.982, 0.974, 0.968);
+            float k_wrap = clamp((dot(N_2d, L_k) + 0.56) / 1.56, 0.0, 1.0);
+            float f_wrap = clamp((dot(N_2d, L_fill) + 0.56) / 1.56, 0.0, 1.0);
+            float lit_key = clamp(0.72 * k_wrap + 0.28 * f_wrap, 0.0, 1.0);
+            float lit_s = clamp(0.68 * lit_key + 0.32 * pow(front_f, 0.52), 0.0, 1.0);
+            vec3 sh_col = vec3(0.805, 0.735, 0.688);
+            vec3 hi_col = vec3(0.990, 0.982, 0.974);
             vec3 skin_form = mix(sh_col, hi_col, smoothstep(0.0, 1.0, lit_s));
             lit_rgb = baseSrgb * mix(vec3(form_f), skin_form, skin_sss);
-            float term_w = pow(clamp(1.0 - abs(dot(N_2d, L_k) + 0.08), 0.0, 1.0), 1.6);
-            sss_25d = baseSrgb * vec3(1.02, 0.58, 0.42) * term_w * (0.036 * skin_sss);
+            float term_w = pow(clamp(1.0 - abs(dot(N_2d, L_k) + 0.06), 0.0, 1.0), 1.5);
+            sss_25d = baseSrgb * vec3(1.05, 0.56, 0.40) * term_w * (0.048 * skin_sss);
         } else if (u_sss_strength > 0.001) {
             float sss_wrap = pow(clamp(1.0 - abs(dot(N_2d, L_k)), 0.0, 1.0), 1.5) * clamp(dot(-V_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
             sss_25d = baseSrgb * vec3(1.12, 0.48, 0.28) * sss_wrap * u_sss_strength * 0.42;
