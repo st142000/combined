@@ -254,16 +254,21 @@ def _draw_hybrid_atlas(
                             AntiAlias=True,
                         ),
                     )
-                # Subtle abdominal midline & ribcage contour
-                canvas.drawLine(
-                    float(ox), float(oy - th_px * 0.14), float(ox), float(oy + th_px * 0.32),
-                    skia.Paint(
-                        Color=skia.ColorSetARGB(22, *warm_sh),
-                        Style=skia.Paint.kStroke_Style,
-                        StrokeWidth=max(2.0, tw_px * 0.016),
-                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(3.5, tw_px * 0.028)),
-                        AntiAlias=True,
-                    ),
+                # Soft under-chin ambient cast shadow across the upper 3D neck (zero 2D/3D seam!)
+                y_nk_top_px = oy - th_px * 0.62
+                y_nk_bot_px = oy - th_px * 0.46
+                chin_grad = skia.GradientShader.MakeLinear(
+                    points=[skia.Point(float(ox), float(y_nk_top_px)), skia.Point(float(ox), float(y_nk_bot_px))],
+                    colors=[
+                        skia.ColorSetARGB(62, *warm_sh),
+                        skia.ColorSetARGB(24, *warm_sh),
+                        skia.ColorSetARGB(0, *warm_sh),
+                    ],
+                    positions=[0.0, 0.55, 1.0],
+                )
+                canvas.drawRect(
+                    skia.Rect(float(ox - tw_px * 0.30), float(qy0), float(ox + tw_px * 0.30), float(y_nk_bot_px)),
+                    skia.Paint(Shader=chin_grad, AntiAlias=True),
                 )
             else:
                 # Subtle dorsal spine furrow
@@ -2586,7 +2591,8 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         if hp_key in rig.body_parts:
             rig.body_parts[hp_key].is_back_view = is_back
     bridge_neck = (not is_bare_hyb) and should_bridge_collar_neck(rig.config, is_back, surface, is_3d=True)
-    if "neck" in rig.body_parts and not bridge_neck:
+    # In bare-body mode the 3D mesh includes the seamless sculpted neck + trapezius; skip flat 2D PuppetNeck!
+    if "neck" in rig.body_parts and (not bridge_neck) and (not is_bare_hyb):
         rig.body_parts["neck"].draw(surface, camera)
 
     # GL Pass 1: Connected Torso + Arms + Hands (cloth + warm skin) + 3D Legs + 3D Shoes in shared depth buffer
