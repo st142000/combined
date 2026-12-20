@@ -185,6 +185,7 @@ class CharacterConfig:
     enable_25d: bool = True
     enable_3d_body: bool = True       # Procedural watertight 3D DQS + XPBD body via ModernGL
     bare_body_preview: bool = False   # Phase-1 opt-in canonical bare anatomical 3D body preview
+    layered_garments: bool = False    # Phase-2 opt-in independent open-hemmed 3D cloth shell over bare body
     head_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
     body_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
     head_follow_body_yaw: bool = True # True: body_yaw turns head & neck with body; False: head & neck yaw independently

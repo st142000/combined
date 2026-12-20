@@ -147,6 +147,13 @@ from ._body_3d import (
     build_bare_anatomical_body,
     deform_bare_body_3d,
 )
+from ._garment_3d import (
+    GarmentShellData,
+    build_garment_shell,
+)
+from ._cloth_solver_3d import (
+    deform_layered_garment_3d,
+)
 from .rig import PuppetCharacter
 from .studio_comp import draw_studio_composited_character
 from .mocap import (
@@ -272,6 +279,9 @@ __all__ = [
     "BareBodyData",
     "build_bare_anatomical_body",
     "deform_bare_body_3d",
+    "GarmentShellData",
+    "build_garment_shell",
+    "deform_layered_garment_3d",
     "PuppetCharacter",
     "DEFAULT_MEDIAPIPE_MODELS_DIR",
     "MocapClip",
