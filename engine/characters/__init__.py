@@ -142,6 +142,11 @@ from .feet import (
     render_character_leg_and_foot,
 )
 
+from ._body_3d import (
+    BareBodyData,
+    build_bare_anatomical_body,
+    deform_bare_body_3d,
+)
 from .rig import PuppetCharacter
 from .studio_comp import draw_studio_composited_character
 from .mocap import (
@@ -264,6 +269,9 @@ __all__ = [
     "render_character_arm_and_hand",
     "render_character_leg_and_foot",
     # Rig, Mocap & Archetypes
+    "BareBodyData",
+    "build_bare_anatomical_body",
+    "deform_bare_body_3d",
     "PuppetCharacter",
     "DEFAULT_MEDIAPIPE_MODELS_DIR",
     "MocapClip",

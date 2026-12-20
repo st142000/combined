@@ -16,6 +16,11 @@ from engine.geometry.three_d.gl_material import GL3DMaterial
 from engine.geometry.three_d.gl_mesh import GL3DMesh
 from engine.geometry.three_d.gl_renderer import get_shared_gl3d_renderer
 from engine.shaders import shared_gl_context
+from ._body_3d import (
+    BareBodyData,
+    build_bare_anatomical_body,
+    deform_bare_body_3d,
+)
 from ._legs_3d import (
     ConnectedLegsData,
     _LEGS_ATLAS_SIZE,
@@ -208,7 +213,72 @@ def _draw_hybrid_atlas(
     th_2d = max(1e-4, float(hyb_data.torso_h_2d))
     tor_uv_span = 0.84
 
-    if torso_part is not None:
+    is_bare_body = bool(getattr(hyb_data, "is_bare_body", False))
+    if is_bare_body:
+        # Clean anatomical skin atlas for Phase-1 bare body inspection (subtle collarbone/sternum/shoulder warmth)
+        for is_back_q, box in ((False, UV_HYB_TORSO_F), (True, UV_HYB_TORSO_B)):
+            u0, v0, u1, v1 = box
+            qx0 = max(0.0, u0 * _ATLAS_SIZE - 40.0)
+            qy0 = max(0.0, v0 * _ATLAS_SIZE - 40.0)
+            qx1 = min(float(_ATLAS_SIZE), u1 * _ATLAS_SIZE + 40.0)
+            qy1 = min(float(_ATLAS_SIZE), v1 * _ATLAS_SIZE + 40.0)
+            ox = 0.5 * (u0 + u1) * _ATLAS_SIZE
+            oy = 0.5 * (v0 + v1) * _ATLAS_SIZE
+            sc_torso = ((u1 - u0) * _ATLAS_SIZE * tor_uv_span) / max(tw_2d, th_2d)
+            tw_px = tw_2d * sc_torso
+            th_px = th_2d * sc_torso
+            canvas.save()
+            canvas.clipRect(skia.Rect(qx0, qy0, qx1, qy1))
+            canvas.drawRect(skia.Rect(qx0, qy0, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *skin_col[:3])))
+            # Subtle anatomical warm skin shading: gentle collarbone/pectoral/spine cues without harsh lines
+            warm_sh = (
+                max(0, int(skin_col[0] * 0.72)),
+                max(0, int(skin_col[1] * 0.64)),
+                max(0, int(skin_col[2] * 0.58)),
+            )
+            if not is_back_q:
+                # Subtle clavicular fossa & pectoral lower contour hint
+                y_clav = oy - th_px * 0.405
+                for sx_c in (-1.0, 1.0):
+                    cp = skia.Path()
+                    cp.moveTo(float(ox + sx_c * tw_px * 0.06), float(y_clav + th_px * 0.02))
+                    cp.quadTo(float(ox + sx_c * tw_px * 0.22), float(y_clav - th_px * 0.015), float(ox + sx_c * tw_px * 0.36), float(y_clav + th_px * 0.005))
+                    canvas.drawPath(
+                        cp,
+                        skia.Paint(
+                            Color=skia.ColorSetARGB(34, *warm_sh),
+                            Style=skia.Paint.kStroke_Style,
+                            StrokeWidth=max(2.0, tw_px * 0.014),
+                            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(2.2, tw_px * 0.018)),
+                            StrokeCap=skia.Paint.kRound_Cap,
+                            AntiAlias=True,
+                        ),
+                    )
+                # Subtle abdominal midline & ribcage contour
+                canvas.drawLine(
+                    float(ox), float(oy - th_px * 0.14), float(ox), float(oy + th_px * 0.32),
+                    skia.Paint(
+                        Color=skia.ColorSetARGB(22, *warm_sh),
+                        Style=skia.Paint.kStroke_Style,
+                        StrokeWidth=max(2.0, tw_px * 0.016),
+                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(3.5, tw_px * 0.028)),
+                        AntiAlias=True,
+                    ),
+                )
+            else:
+                # Subtle dorsal spine furrow
+                canvas.drawLine(
+                    float(ox), float(oy - th_px * 0.36), float(ox), float(oy + th_px * 0.36),
+                    skia.Paint(
+                        Color=skia.ColorSetARGB(28, *warm_sh),
+                        Style=skia.Paint.kStroke_Style,
+                        StrokeWidth=max(2.2, tw_px * 0.018),
+                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(4.0, tw_px * 0.030)),
+                        AntiAlias=True,
+                    ),
+                )
+            canvas.restore()
+    elif torso_part is not None:
         saved_state = (
             torso_part.visible,
             torso_part.rotation,
@@ -406,7 +476,9 @@ def _draw_hybrid_atlas(
 
         canvas.save()
         canvas.clipRect(skia.Rect(qx0, qy0, qx1, qy1))
-        if shirt_style == ShirtStyle.TANK_TOP:
+        if is_bare_body:
+            canvas.drawRect(skia.Rect(qx0, qy0, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *skin_col[:3])))
+        elif shirt_style == ShirtStyle.TANK_TOP:
             cid_t = getattr(cfg, "character_id", "") if cfg else ""
             body_t = getattr(cfg, "body_type", None) if cfg else None
             trim_fill, trim_edge = tank_trim_palette(cid_t, body_t, fill_rgb)
@@ -1665,7 +1737,10 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     if state is not None:
         _release_hybrid_state(state)
 
-    hyb = build_connected_torso_arms(cfg, scale_factor=sf, subdiv_levels=2)
+    if getattr(cfg, "bare_body_preview", False):
+        hyb = build_bare_anatomical_body(cfg, scale_factor=sf, subdiv_levels=2)
+    else:
+        hyb = build_connected_torso_arms(cfg, scale_factor=sf, subdiv_levels=2)
     atlas = Surface(_ATLAS_SIZE, _ATLAS_SIZE)
     _draw_hybrid_atlas(atlas, rig, hyb, cfg)
 
@@ -2187,9 +2262,15 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
 
     # Run Numba DQS + XPBD Soft-Tissue Physics on connected torso + arms (XPBD gated off distal hand)
     rp = m_data.rest_pose
-    s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp = deform_connected_torso_arms(
-        hyb, rig, tilt_wrist_bone=True, apply_hand_psd=True,
-    )
+    is_bare_hyb = bool(getattr(hyb, "is_bare_body", False))
+    if is_bare_hyb:
+        s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp = deform_bare_body_3d(
+            hyb, rig, tilt_wrist_bone=True, apply_hand_psd=True,
+        )
+    else:
+        s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp = deform_connected_torso_arms(
+            hyb, rig, tilt_wrist_bone=True, apply_hand_psd=True,
+        )
     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
 
     light_ang = float(getattr(rig.config, "light_angle", -42.0))
@@ -2504,7 +2585,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     for hp_key in ("neck", "head"):
         if hp_key in rig.body_parts:
             rig.body_parts[hp_key].is_back_view = is_back
-    bridge_neck = should_bridge_collar_neck(rig.config, is_back, surface, is_3d=True)
+    bridge_neck = (not is_bare_hyb) and should_bridge_collar_neck(rig.config, is_back, surface, is_3d=True)
     if "neck" in rig.body_parts and not bridge_neck:
         rig.body_parts["neck"].draw(surface, camera)
 
@@ -2527,9 +2608,9 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         if mesh_rarm_skin is not None:
             pass2_meshes.append(mesh_rarm_skin)
 
-    bridge_dress = should_bridge_dress_neck(rig.config, is_back, surface)
-    bridge_vneck = should_bridge_open_vneck(rig.config, is_back, surface)
-    has_bowtie_3d = (not is_back) and bool(getattr(rig.config, "bowtie", False))
+    bridge_dress = (not is_bare_hyb) and should_bridge_dress_neck(rig.config, is_back, surface)
+    bridge_vneck = (not is_bare_hyb) and should_bridge_open_vneck(rig.config, is_back, surface)
+    has_bowtie_3d = (not is_bare_hyb) and (not is_back) and bool(getattr(rig.config, "bowtie", False))
     if ((bridge_neck or bridge_dress or bridge_vneck) and "neck" in rig.body_parts) or has_bowtie_3d:
         masked_bridge = bool(pass2_meshes and canvas is not None)
         if masked_bridge:

@@ -227,29 +227,34 @@ def generate_hand_pose_report(
     outfit: str = "suit",
     fmt: str = "both",
     out_dir: str = "hand_checks",
+    bare_body: bool = False,
 ) -> List[str]:
     """Generates PNG and/or PDF hand-pose inspection sheets for the given character."""
     slug, cfg = resolve_character(character, outfit=outfit)
+    if bare_body:
+        cfg = replace(cfg, bare_body_preview=True)
     out_abs = os.path.abspath(os.path.join(ROOT, out_dir) if not os.path.isabs(out_dir) else out_dir)
     os.makedirs(out_abs, exist_ok=True)
+    mode_lbl = "bare_body_phase1 (16-gon/12-gon harmonic)" if bare_body else f"shirt_style={cfg.shirt_style.value}"
+    file_tag = f"{slug}_bare_body_poses" if bare_body else f"{slug}_hand_poses"
 
     p1 = _render_sheet(
         title=f"3D Hand & Pose Sheet — {slug} (Page 1/3: Idle & Core Poses)",
-        subtitle=f"shirt_style={cfg.shirt_style.value} | 1920x1080 | full-body turnarounds & key poses",
+        subtitle=f"{mode_lbl} | 1920x1080 | full-body turnarounds & key poses",
         cfg=cfg,
         panels=_build_page1_panels(),
         start_idx=1,
     )
     p2 = _render_sheet(
         title=f"3D Hand & Pose Sheet — {slug} (Page 2/3: Action Poses & Idle Hand Zooms)",
-        subtitle=f"shirt_style={cfg.shirt_style.value} | 1920x1080 | waving, crossed, fist hang & sideways idle close-ups",
+        subtitle=f"{mode_lbl} | 1920x1080 | waving, crossed, fist hang & sideways idle close-ups",
         cfg=cfg,
         panels=_build_page2_panels(),
         start_idx=9,
     )
     p3 = _render_sheet(
         title=f"3D Hand & Pose Sheet — {slug} (Page 3/3: Gesture, Thumb & Fist Close-Ups)",
-        subtitle=f"shirt_style={cfg.shirt_style.value} | 1920x1080 | zoomed pointing, waving, thinking, hips & fists",
+        subtitle=f"{mode_lbl} | 1920x1080 | zoomed pointing, waving, thinking, hips & fists",
         cfg=cfg,
         panels=_build_page3_panels(),
         start_idx=17,
@@ -258,12 +263,12 @@ def generate_hand_pose_report(
     written: List[str] = []
     if fmt in ("png", "both"):
         for idx, surf in enumerate((p1, p2, p3), start=1):
-            png_path = os.path.join(out_abs, f"{slug}_hand_poses_p{idx}.png")
+            png_path = os.path.join(out_abs, f"{file_tag}_p{idx}.png")
             surf.skia_surface.makeImageSnapshot().save(png_path, skia.kPNG)
             written.append(png_path)
 
     if fmt in ("pdf", "both"):
-        pdf_path = os.path.join(out_abs, f"{slug}_hand_poses.pdf")
+        pdf_path = os.path.join(out_abs, f"{file_tag}.pdf")
         export_pdf([p1, p2, p3], pdf_path)
         written.append(pdf_path)
 
@@ -280,6 +285,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--outfit", default="suit", choices=("suit", "casual"), help="Wardrobe when character is 'gridnum'.")
     parser.add_argument("--format", default="both", choices=("both", "png", "pdf"), help="Output file format.")
     parser.add_argument("--out-dir", default="hand_checks", help="Output directory relative to repo root.")
+    parser.add_argument("--bare-body", action="store_true", help="Render Phase-1 bare anatomical 3D body without upper-body clothing.")
     args = parser.parse_args(argv)
 
     paths = generate_hand_pose_report(
@@ -287,6 +293,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         outfit=args.outfit,
         fmt=args.format,
         out_dir=args.out_dir,
+        bare_body=args.bare_body,
     )
     for p in paths:
         print("Saved:", p)
