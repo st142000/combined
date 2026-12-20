@@ -1,0 +1,1196 @@
+diff --git a/engine/characters/_manifold_3d.py b/engine/characters/_manifold_3d.py
+--- a/engine/characters/_manifold_3d.py
++++ b/engine/characters/_manifold_3d.py
+@@ -2687,10 +2687,10 @@
+                 d1_ss = min(ul * 0.70, max(ul * 0.34, d0_ss + max(ul * 0.06, min(ul * 0.11, ar * 0.22))))
+                 d2_ss = min(ul * 0.76, max(ul * 0.44, d1_ss + max(ul * 0.05, min(ul * 0.09, ar * 0.16))))
+                 top_stations = [
+-                    (delt_origin,         ar * (0.96 + 0.02 * m_arm), ar * 0.88, ar * 0.93, {uarm_b: 0.68, clav_b: 0.25, BONE_INDEX["spine_chest"]: 0.07}, 0.94, 0.00, 0.00, 0.00, False),
+-                    (sh_pos + ax * d0_ss, ar * (0.99 + 0.02 * m_arm), ar * 0.91, ar * 0.95, {uarm_b: 0.88, clav_b: 0.12}, 0.97, 0.00, 0.00, ar * 0.01, False),
+-                    (sh_pos + ax * d1_ss, ar * (1.01 + 0.015 * m_arm), ar * 0.95, ar * 0.97, {uarm_b: 0.96, clav_b: 0.04}, 0.97, 0.00, 0.00, ar * 0.015, False),
+-                    (sh_pos + ax * d2_ss, ar * (0.91 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), {uarm_b: 0.98, clav_b: 0.02}, 0.98, 0.00, 0.00, ar * 0.015 * m_arm, False),
++                    (delt_origin,         ar * (0.95 + 0.02 * m_arm), ar * 0.88, ar * 0.92, {uarm_b: 0.68, clav_b: 0.25, BONE_INDEX["spine_chest"]: 0.07}, 0.94, 0.00, 0.00, 0.00, False),
++                    (sh_pos + ax * d0_ss, ar * (0.965 + 0.018 * m_arm), ar * 0.90, ar * 0.935, {uarm_b: 0.88, clav_b: 0.12}, 0.97, 0.00, 0.00, ar * 0.01, False),
++                    (sh_pos + ax * d1_ss, ar * (0.955 + 0.015 * m_arm), ar * 0.905, ar * 0.93, {uarm_b: 0.96, clav_b: 0.04}, 0.97, 0.00, 0.00, ar * 0.012, False),
++                    (sh_pos + ax * d2_ss, ar * (0.905 + 0.015 * m_arm), ar * (0.855 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), {uarm_b: 0.98, clav_b: 0.02}, 0.98, 0.00, 0.00, ar * 0.015 * m_arm, False),
+                 ]
+             else:
+                 top_stations = [
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -39,6 +39,7 @@
+     build_hand_ao_capsules,
+     compute_hand_contact_ao_numba,
+     compute_normals_numba,
++    deform_connected_torso_arms,
+     enforce_arm_volume_numba,
+     enforce_armpit_smooth_numba,
+     enforce_shoulder_arch_numba,
+@@ -2172,195 +2173,10 @@
+     mesh_legs: GL3DMesh = state["mesh_legs"]
+ 
+     # Run Numba DQS + XPBD Soft-Tissue Physics on connected torso + arms (XPBD gated off distal hand)
+-    dq_r, dq_d, bulge_factors, c_p0, c_p1, posed_quats, joint_flex_sin, thenar_opp = evaluate_pose_dq_3d_ex(
+-        rig, m_data.rest_pose, tilt_wrist_bone=True,
++    rp = m_data.rest_pose
++    s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp = deform_connected_torso_arms(
++        hyb, rig, tilt_wrist_bone=True, apply_hand_psd=True,
+     )
+-    dqs_verts = skin_dqs_numba(
+-        m_data.sim_verts, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d,
+-    )
+-    rp = m_data.rest_pose
+-    sc_q = posed_quats[BONE_INDEX["spine_chest"]]
+-    chest_right = _quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+-    chest_up = _quat_rotate_vec(sc_q, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+-    chest_fwd = _quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+-    s_verts = xpbd_solve_numba(
+-        dqs_verts,
+-        m_data.sim_tris,
+-        m_data.edge_pairs,
+-        m_data.edge_rest_len,
+-        m_data.edge_compliance,
+-        m_data.tether_stiffness,
+-        m_data.bulge_weights,
+-        bulge_factors,
+-        float(rp.arm_r * 0.25),
+-        c_p0,
+-        c_p1,
+-        float(rp.torso_w * 0.30),
+-        float(rp.torso_h * 0.14),
+-        chest_right,
+-        chest_fwd,
+-        m_data.bone_ids,
+-        5,
+-    )
+-    # Transform shoulder, elbow, wrist & collarbone roof anchors through DQS for exact arch & full-arm volume
+-    col_x = float(rp.torso_w) * 0.19
+-    col_y = float(rp.torso_h) * 0.48
+-    arm_anchors = np.array([
+-        rp.bone_heads[BONE_INDEX["upper_arm_L"]],
+-        rp.bone_heads[BONE_INDEX["lower_arm_L"]],
+-        rp.bone_heads[BONE_INDEX["upper_arm_R"]],
+-        rp.bone_heads[BONE_INDEX["lower_arm_R"]],
+-        [-col_x, col_y, 0.0],
+-        [col_x, col_y, 0.0],
+-        rp.bone_heads[BONE_INDEX["hand_L"]],
+-        rp.bone_heads[BONE_INDEX["hand_R"]],
+-    ], dtype=np.float32)
+-    arm_bids = np.array([
+-        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+-        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+-        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+-        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+-        [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], 0, 0],
+-        [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], 0, 0],
+-        [BONE_INDEX["lower_arm_L"], 0, 0, 0],
+-        [BONE_INDEX["lower_arm_R"], 0, 0, 0],
+-    ], dtype=np.int32)
+-    arm_bw = np.array([
+-        [1.0, 0.0, 0.0, 0.0],
+-        [1.0, 0.0, 0.0, 0.0],
+-        [1.0, 0.0, 0.0, 0.0],
+-        [1.0, 0.0, 0.0, 0.0],
+-        [0.75, 0.25, 0.0, 0.0],
+-        [0.75, 0.25, 0.0, 0.0],
+-        [1.0, 0.0, 0.0, 0.0],
+-        [1.0, 0.0, 0.0, 0.0],
+-    ], dtype=np.float32)
+-    posed_arm_pts = skin_dqs_numba(arm_anchors, arm_bids, arm_bw, dq_r, dq_d)
+-    # 1. Taubin fairing first (cleans shoulder/chest DQS seams without blurring elbow anatomy)
+-    s_verts = taubin_smooth_numba(
+-        s_verts,
+-        hyb.nbr_offsets,
+-        hyb.nbr_indices,
+-        hyb.smooth_weights,
+-        5,
+-        0.30,
+-        -0.315,
+-    )
+-    # 2. Shoulder arch & cylindrical shaft volume guards
+-    sh_arch_w = hyb.sh_arch_w if getattr(hyb, "sh_arch_w", None) is not None else np.ones_like(hyb.sh_arch_t)
+-    s_verts = enforce_shoulder_arch_numba(
+-        s_verts,
+-        hyb.sh_arch_idx,
+-        hyb.sh_arch_side,
+-        hyb.sh_arch_t,
+-        sh_arch_w,
+-        posed_arm_pts[4],
+-        posed_arm_pts[0],
+-        posed_arm_pts[1],
+-        posed_arm_pts[5],
+-        posed_arm_pts[2],
+-        posed_arm_pts[3],
+-        float(rp.arm_r),
+-        chest_right,
+-        chest_up,
+-        chest_fwd,
+-    )
+-    n_uarm_vol = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
+-    s_verts = enforce_arm_volume_numba(
+-        s_verts,
+-        hyb.arm_vol_idx[:n_uarm_vol],
+-        hyb.arm_vol_side[:n_uarm_vol],
+-        hyb.arm_vol_r[:n_uarm_vol],
+-        posed_arm_pts[0],
+-        posed_arm_pts[1],
+-        posed_arm_pts[2],
+-        posed_arm_pts[3],
+-        0.98, 0.04, 0.14, 0.72, 0.84,
+-    )
+-    if len(hyb.arm_vol_idx) > n_uarm_vol:
+-        s_verts = enforce_arm_volume_numba(
+-            s_verts,
+-            hyb.arm_vol_idx[n_uarm_vol:],
+-            hyb.arm_vol_side[n_uarm_vol:],
+-            hyb.arm_vol_r[n_uarm_vol:],
+-            posed_arm_pts[1],
+-            posed_arm_pts[6],
+-            posed_arm_pts[3],
+-            posed_arm_pts[7],
+-            0.96, 0.16, 0.28, 0.74, 0.88,
+-        )
+-    # 3. Crisp pose-space elbow & muscle anatomy (AFTER Taubin so olecranon/crease/bicep stay sharp!)
+-    if len(hyb.elb_idx) > 0:
+-        s_verts = sculpt_arm_anatomy_numba(
+-            s_verts,
+-            hyb.elb_idx,
+-            hyb.elb_side,
+-            hyb.elb_s_rel,
+-            hyb.elb_r,
+-            hyb.arm_mus_idx,
+-            hyb.arm_mus_side,
+-            hyb.arm_mus_part,
+-            hyb.arm_mus_t,
+-            hyb.arm_mus_r,
+-            float(getattr(hyb, "arm_elbow_scale", 1.0)),
+-            hyb.arm_muscle_scale,
+-            posed_arm_pts[0],
+-            posed_arm_pts[1],
+-            posed_arm_pts[6],
+-            posed_arm_pts[2],
+-            posed_arm_pts[3],
+-            posed_arm_pts[7],
+-        )
+-    arm_fair = getattr(hyb, "arm_fair_weights", None)
+-    if arm_fair is not None and len(arm_fair) > 0:
+-        s_verts = taubin_smooth_numba(
+-            s_verts, hyb.nbr_offsets, hyb.nbr_indices, arm_fair, 2, 0.24, -0.252,
+-        )
+-    pit_idx = getattr(hyb, "armpit_fair_idx", None)
+-    if pit_idx is not None and len(pit_idx) > 0:
+-        s_verts = enforce_armpit_smooth_numba(
+-            s_verts,
+-            hyb.nbr_offsets,
+-            hyb.nbr_indices,
+-            pit_idx,
+-            hyb.armpit_fair_side,
+-            hyb.armpit_fair_pit_w,
+-            hyb.armpit_fair_top_w,
+-            posed_arm_pts[0],
+-            posed_arm_pts[1],
+-            posed_arm_pts[2],
+-            posed_arm_pts[3],
+-            chest_up,
+-            16,
+-            0.45,
+-        )
+-    s_verts = apply_hand_psd_numba(
+-        s_verts,
+-        posed_quats,
+-        joint_flex_sin,
+-        hyb.psd_knuckle_idx,
+-        hyb.psd_knuckle_parent,
+-        hyb.psd_knuckle_bone,
+-        hyb.psd_knuckle_dir,
+-        hyb.psd_knuckle_w,
+-        hyb.psd_crease_idx,
+-        hyb.psd_crease_parent,
+-        hyb.psd_crease_bone,
+-        hyb.psd_crease_dir,
+-        hyb.psd_crease_w,
+-        hyb.psd_thenar_idx,
+-        hyb.psd_thenar_side,
+-        hyb.psd_thenar_dir,
+-        hyb.psd_thenar_w,
+-        thenar_opp,
+-        BONE_INDEX["hand_L"],
+-        BONE_INDEX["hand_R"],
+-    )
+-    hand_fair = getattr(hyb, "hand_fair_weights", None)
+-    if hand_fair is not None and len(hand_fair) > 0:
+-        s_verts = taubin_smooth_numba(
+-            s_verts, hyb.nbr_offsets, hyb.nbr_indices, hand_fair, 1, 0.22, -0.23,
+-        )
+     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
+ 
+     light_ang = float(getattr(rig.config, "light_angle", -42.0))
+diff --git a/engine/characters/_skinning_3d.py b/engine/characters/_skinning_3d.py
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -14,7 +14,7 @@
+ from engine.utils.jit import jit_fast
+ 
+ from ._manifold_3d import BONE_INDEX, NUM_BONES, SkeletonRestPose, WatertightHumanoidData, compute_head_center_y
+-from .types import HandPose
++from .types import HandPose, ShirtStyle
+ 
+ 
+ def _quat_mul(q1: np.ndarray, q2: np.ndarray) -> np.ndarray:
+@@ -2683,11 +2683,737 @@
+     return out_cols
+ 
+ 
++
++@jit_fast(cache=True)
++def _q_rot_s(qw: float, qx: float, qy: float, qz: float, vx: float, vy: float, vz: float) -> Tuple[float, float, float]:
++    """Numba scalar quaternion vector rotation `q * v * conj(q)`."""
++    cx1 = qy * vz - qz * vy + qw * vx
++    cy1 = qz * vx - qx * vz + qw * vy
++    cz1 = qx * vy - qy * vx + qw * vz
++    return (
++        vx + 2.0 * (qy * cz1 - qz * cy1),
++        vy + 2.0 * (qz * cx1 - qx * cz1),
++        vz + 2.0 * (qx * cy1 - qy * cx1),
++    )
++
++
++@jit_fast(cache=True)
++def _q_slerp_s(
++    w0: float, x0: float, y0: float, z0: float,
++    w1: float, x1: float, y1: float, z1: float,
++    t: float,
++) -> Tuple[float, float, float, float]:
++    """Numba scalar shortest-arc quaternion SLERP."""
++    dot = w0 * w1 + x0 * x1 + y0 * y1 + z0 * z1
++    if dot < 0.0:
++        w1, x1, y1, z1 = -w1, -x1, -y1, -z1
++        dot = -dot
++    if dot > 0.9995:
++        rw = w0 + t * (w1 - w0)
++        rx = x0 + t * (x1 - x0)
++        ry = y0 + t * (y1 - y0)
++        rz = z0 + t * (z1 - z0)
++    else:
++        th0 = math.acos(min(1.0, dot))
++        s0 = math.sin(th0)
++        a = math.sin((1.0 - t) * th0) / s0
++        b = math.sin(t * th0) / s0
++        rw = a * w0 + b * w1
++        rx = a * x0 + b * x1
++        ry = a * y0 + b * y1
++        rz = a * z0 + b * z1
++    inv_n = 1.0 / max(1e-7, math.sqrt(rw * rw + rx * rx + ry * ry + rz * rz))
++    return rw * inv_n, rx * inv_n, ry * inv_n, rz * inv_n
++
++
++@jit_fast(cache=True)
++def deform_analytical_arms_numba(
++    dqs_verts: np.ndarray,
++    rest_verts: np.ndarray,
++    bone_ids: np.ndarray,
++    bone_weights: np.ndarray,
++    side_vidx_l: np.ndarray,
++    side_vidx_r: np.ndarray,
++    arm_params: np.ndarray,
++    arm_quats: np.ndarray,
++    chest_axes: np.ndarray,
++    bone_cfg: np.ndarray,
++    arm_r: float,
++    is_long: int,
++    is_tank: int,
++) -> np.ndarray:
++    """
++    Exact differential-geometry arm, elbow, and shoulder deformer (Numba-jitted).
++
++    Replaces heuristic post-processing warps on arms with four exact analytical invariants:
++    1. Rigid Bishop parallel-transported upper-arm & forearm shafts with C2 forearm pronation
++       -> zero waviness, zero DQS thickness bumps across all poses.
++    2. Inscribed circular-arc elbow diffeomorphism (`C_arc`, `R_c = d_bend / tan(theta/2)`)
++       with exact C1 entry/exit tangency and guaranteed positive inner radius floor (`>= 0.26*ar`)
++       -> zero origami crimps, zero triangle inversions from 0..145 deg flexion.
++    3. Pivot-centered spherical SLERP around the glenohumeral joint `S`
++       -> eliminates non-coincident 3-bone DQS screw-translation deltoid mushroom bulges.
++    4. Yaw- & roll-invariant chest-local analytical shoulder roof + tight axillary underside fillet
++       -> eliminates concave Waving/Pointing craters and hanging armpit webs on all garments.
++    """
++    out = dqs_verts.copy()
++
++    crx, cry, crz = chest_axes[0, 0], chest_axes[0, 1], chest_axes[0, 2]
++    cux, cuy, cuz = chest_axes[1, 0], chest_axes[1, 1], chest_axes[1, 2]
++    cfx, cfy, cfz = chest_axes[2, 0], chest_axes[2, 1], chest_axes[2, 2]
++
++    sc_b = bone_cfg[0]
++    qsc_w, qsc_x, qsc_y, qsc_z = arm_quats[0, 0], arm_quats[0, 1], arm_quats[0, 2], arm_quats[0, 3]
++
++    for sd in range(2):
++        v_list = side_vidx_l if sd == 0 else side_vidx_r
++        m_v = v_list.shape[0]
++        c_b = bone_cfg[1 + sd * 5]
++        u_b = bone_cfg[2 + sd * 5]
++        l_b = bone_cfg[3 + sd * 5]
++        tw_b = bone_cfg[4 + sd * 5]
++        sx = -1.0 if sd == 0 else 1.0
++
++        base_r = sd * 18
++        S0x, S0y, S0z = arm_params[base_r + 0, 0], arm_params[base_r + 0, 1], arm_params[base_r + 0, 2]
++        t0x, t0y, t0z = arm_params[base_r + 1, 0], arm_params[base_r + 1, 1], arm_params[base_r + 1, 2]
++        o0x, o0y, o0z = arm_params[base_r + 2, 0], arm_params[base_r + 2, 1], arm_params[base_r + 2, 2]
++        h0x, h0y, h0z = arm_params[base_r + 3, 0], arm_params[base_r + 3, 1], arm_params[base_r + 3, 2]
++
++        Sx, Sy, Sz = arm_params[base_r + 4, 0], arm_params[base_r + 4, 1], arm_params[base_r + 4, 2]
++        Ex, Ey, Ez = arm_params[base_r + 5, 0], arm_params[base_r + 5, 1], arm_params[base_r + 5, 2]
++        t1x, t1y, t1z = arm_params[base_r + 6, 0], arm_params[base_r + 6, 1], arm_params[base_r + 6, 2]
++        t2x, t2y, t2z = arm_params[base_r + 7, 0], arm_params[base_r + 7, 1], arm_params[base_r + 7, 2]
++        o1x, o1y, o1z = arm_params[base_r + 8, 0], arm_params[base_r + 8, 1], arm_params[base_r + 8, 2]
++        o2x, o2y, o2z = arm_params[base_r + 9, 0], arm_params[base_r + 9, 1], arm_params[base_r + 9, 2]
++        hax, hay, haz = arm_params[base_r + 10, 0], arm_params[base_r + 10, 1], arm_params[base_r + 10, 2]
++        eb2x, eb2y, eb2z = arm_params[base_r + 11, 0], arm_params[base_r + 11, 1], arm_params[base_r + 11, 2]
++        mbx, mby, mbz = arm_params[base_r + 12, 0], arm_params[base_r + 12, 1], arm_params[base_r + 12, 2]
++        box, boy, boz = arm_params[base_r + 13, 0], arm_params[base_r + 13, 1], arm_params[base_r + 13, 2]
++
++        L1 = arm_params[base_r + 14, 0]
++        L2 = arm_params[base_r + 14, 1]
++        L1p = arm_params[base_r + 14, 2]
++        L2p = arm_params[base_r + 15, 0]
++        theta = arm_params[base_r + 15, 1]
++        fore_tw = arm_params[base_r + 15, 2]
++        col_dx = arm_params[base_r + 16, 0]
++        col_dy = arm_params[base_r + 16, 1]
++        raise_w = arm_params[base_r + 16, 2]
++        p1_top_x = arm_params[base_r + 17, 0]
++        p1_top_y = arm_params[base_r + 17, 1]
++        p2_top_x = arm_params[base_r + 17, 2]
++
++        qcl_w, qcl_x, qcl_y, qcl_z = arm_quats[1 + sd * 2, 0], arm_quats[1 + sd * 2, 1], arm_quats[1 + sd * 2, 2], arm_quats[1 + sd * 2, 3]
++        qu_w, qu_x, qu_y, qu_z = arm_quats[2 + sd * 2, 0], arm_quats[2 + sd * 2, 1], arm_quats[2 + sd * 2, 2], arm_quats[2 + sd * 2, 3]
++
++        xox, xoy, xoz = sx * crx, sx * cry, sx * crz
++        t1_x = t1x * xox + t1y * xoy + t1z * xoz
++        t1_y = t1x * cux + t1y * cuy + t1z * cuz
++        t1_xy = max(1e-5, math.sqrt(t1_x * t1_x + t1_y * t1_y))
++        ux_arm = t1_x / t1_xy
++        uy_arm = t1_y / t1_xy
++        n1_up_x = -uy_arm
++        n1_up_y = ux_arm
++
++        r_top_ref = arm_r * (0.88 if is_long == 1 else 0.90)
++        r_bot_ref = arm_r * (0.85 if is_long == 1 else 0.86)
++        p2_top_y = t1_y * (0.46 * L1p) + n1_up_y * r_top_ref
++
++        x_rib_loc = -arm_r * (0.28 if is_tank == 1 else 0.34)
++        if ux_arm > 0.25:
++            s_int = (x_rib_loc + r_bot_ref * n1_up_x) / ux_arm
++            y_corner = s_int * uy_arm - r_bot_ref * n1_up_y
++        else:
++            y_corner = -r_bot_ref
++        R_ax = arm_r * 0.42
++        ax_p0_y = y_corner - R_ax
++        ax_p1_y = y_corner
++        ax_p2_x = x_rib_loc + R_ax * ux_arm
++        ax_p2_y = y_corner + R_ax * uy_arm
++
++        sin_h = max(1e-4, math.sin(0.5 * theta))
++        tan_h = math.tan(min(1.22, 0.5 * theta))
++        d_bend = max(arm_r * 0.92, arm_r * 1.10 * tan_h)
++        if d_bend > L1 * 0.44:
++            d_bend = L1 * 0.44
++        if d_bend > L2 * 0.40:
++            d_bend = L2 * 0.40
++        R_c = d_bend / max(1e-4, tan_h)
++        Cax = Ex - (d_bend / sin_h) * box
++        Cay = Ey - (d_bend / sin_h) * boy
++        Caz = Ez - (d_bend / sin_h) * boz
++
++        h_dot_eb2 = hax * eb2x + hay * eb2y + haz * eb2z
++        arm_end_s = L1 + L2 * 0.84
++        wri_fade_s0 = L1 + L2 * 0.72
++        wri_fade_span = max(1e-4, L2 * 0.12)
++        olec_gain = 0.20 if is_long == 1 else 0.13
++        r_in_floor = 0.26 * arm_r
++
++        for ii in range(m_v):
++            vi = v_list[ii]
++            w_sc = 0.0
++            w_cl = 0.0
++            w_ua = 0.0
++            w_la = 0.0
++            w_tw = 0.0
++            w_other = 0.0
++            for k in range(4):
++                wk = bone_weights[vi, k]
++                if wk <= 1e-6:
++                    continue
++                bk = bone_ids[vi, k]
++                if bk == sc_b:
++                    w_sc += wk
++                elif bk == c_b:
++                    w_cl += wk
++                elif bk == u_b:
++                    w_ua += wk
++                elif bk == l_b:
++                    w_la += wk
++                elif bk == tw_b:
++                    w_tw += wk
++                else:
++                    w_other += wk
++
++            if w_other > 0.01:
++                continue
++            w_arm_tot = w_ua + w_la + w_tw
++
++            rx0 = rest_verts[vi, 0] - S0x
++            ry0 = rest_verts[vi, 1] - S0y
++            rz0 = rest_verts[vi, 2] - S0z
++            s = rx0 * t0x + ry0 * t0y + rz0 * t0z
++
++            # 1. Exact analytical arm shaft + inscribed circular-arc elbow + pivot-centered shoulder SLERP
++            if w_arm_tot > 0.01 and s <= arm_end_s:
++                rpx = rx0 - s * t0x
++                rpy = ry0 - s * t0y
++                rpz = rz0 - s * t0z
++
++                w_wri_fade = 1.0
++                if s > wri_fade_s0:
++                    uf = (s - wri_fade_s0) / wri_fade_span
++                    if uf < 0.0:
++                        uf = 0.0
++                    elif uf > 1.0:
++                        uf = 1.0
++                    w_wri_fade = 1.0 - uf * uf * (3.0 - 2.0 * uf)
++
++                d = s - L1
++                p_out = rpx * o0x + rpy * o0y + rpz * o0z
++                p_lat = rpx * h0x + rpy * h0y + rpz * h0z
++                r_loc = math.sqrt(p_out * p_out + p_lat * p_lat)
++
++                if theta < 0.03 or abs(d) >= d_bend:
++                    if d <= 0.0:
++                        s_sc = s * (L1p / L1)
++                        pax = Sx + s_sc * t1x + p_out * o1x + p_lat * hax
++                        pay = Sy + s_sc * t1y + p_out * o1y + p_lat * hay
++                        paz = Sz + s_sc * t1z + p_out * o1z + p_lat * haz
++                    else:
++                        f_frac = d / max(1e-5, L2)
++                        if f_frac < 0.0:
++                            f_frac = 0.0
++                        elif f_frac > 1.0:
++                            f_frac = 1.0
++                        tw_u = (f_frac - 0.12) / 0.68
++                        if tw_u < 0.0:
++                            tw_u = 0.0
++                        elif tw_u > 1.0:
++                            tw_u = 1.0
++                        tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
++                        ang_tw = fore_tw * tw_w
++                        ct = math.cos(ang_tw)
++                        st = math.sin(ang_tw)
++                        cb_lat = h_dot_eb2 * p_lat
++                        c_o2 = p_out * ct - cb_lat * st
++                        c_eb = p_out * st + cb_lat * ct
++                        d_sc = d * (L2p / L2)
++                        pax = Ex + d_sc * t2x + c_o2 * o2x + c_eb * eb2x
++                        pay = Ey + d_sc * t2y + c_o2 * o2y + c_eb * eb2y
++                        paz = Ez + d_sc * t2z + c_o2 * o2z + c_eb * eb2z
++                else:
++                    u_e = d / d_bend
++                    phi_arc = u_e * (0.5 * theta)
++                    cp = math.cos(phi_arc)
++                    sp = math.sin(phi_arc)
++                    nox = cp * box + sp * mbx
++                    noy = cp * boy + sp * mby
++                    noz = cp * boz + sp * mbz
++                    bell_o = 0.5 * (1.0 + math.cos(math.pi * u_e))
++                    if p_out >= 0.0:
++                        w_out_ang = math.pow(p_out / max(1e-5, r_loc), 1.5)
++                        olec_bump = olec_gain * r_loc * sin_h * math.pow(bell_o, 1.5) * w_out_ang
++                        r_eff_arc = R_c + p_out + olec_bump
++                    else:
++                        r_raw = R_c + p_out
++                        if r_raw < r_in_floor:
++                            r_tgt = r_in_floor + 0.12 * arm_r * (1.0 - bell_o)
++                            r_eff_arc = r_raw * (1.0 - bell_o) + r_tgt * bell_o
++                            if r_eff_arc < r_in_floor:
++                                r_eff_arc = r_in_floor
++                        else:
++                            r_eff_arc = r_raw
++                    pax = Cax + r_eff_arc * nox + p_lat * hax
++                    pay = Cay + r_eff_arc * noy + p_lat * hay
++                    paz = Caz + r_eff_arc * noz + p_lat * haz
++
++                w_tc = w_sc + w_cl
++                if w_tc > 1e-4:
++                    qtc_w, qtc_x, qtc_y, qtc_z = _q_slerp_s(
++                        qsc_w, qsc_x, qsc_y, qsc_z,
++                        qcl_w, qcl_x, qcl_y, qcl_z,
++                        w_cl / w_tc,
++                    )
++                    wa = w_arm_tot
++                    if wa > 1.0:
++                        wa = 1.0
++                    wa_s = wa * wa * (3.0 - 2.0 * wa)
++                    qsh_w, qsh_x, qsh_y, qsh_z = _q_slerp_s(
++                        qtc_w, qtc_x, qtc_y, qtc_z,
++                        qu_w, qu_x, qu_y, qu_z,
++                        wa_s,
++                    )
++                    rsx, rsy, rsz = _q_rot_s(qsh_w, qsh_x, qsh_y, qsh_z, rx0, ry0, rz0)
++                    psx, psy, psz = Sx + rsx, Sy + rsy, Sz + rsz
++
++                    up = (w_arm_tot - 0.15) / 0.35
++                    if up < 0.0:
++                        up = 0.0
++                    elif up > 1.0:
++                        up = 1.0
++                    w_port = up * up * (3.0 - 2.0 * up)
++                    pmx = out[vi, 0] * (1.0 - w_port) + psx * w_port
++                    pmy = out[vi, 1] * (1.0 - w_port) + psy * w_port
++                    pmz = out[vi, 2] * (1.0 - w_port) + psz * w_port
++
++                    us2 = (w_arm_tot - 0.55) / 0.45
++                    if us2 < 0.0:
++                        us2 = 0.0
++                    elif us2 > 1.0:
++                        us2 = 1.0
++                    w_s2a = us2 * us2 * (3.0 - 2.0 * us2)
++                    pnx = pmx * (1.0 - w_s2a) + pax * w_s2a
++                    pny = pmy * (1.0 - w_s2a) + pay * w_s2a
++                    pnz = pmz * (1.0 - w_s2a) + paz * w_s2a
++                else:
++                    pnx, pny, pnz = pax, pay, paz
++
++                out[vi, 0] = out[vi, 0] * (1.0 - w_wri_fade) + pnx * w_wri_fade
++                out[vi, 1] = out[vi, 1] * (1.0 - w_wri_fade) + pny * w_wri_fade
++                out[vi, 2] = out[vi, 2] * (1.0 - w_wri_fade) + pnz * w_wri_fade
++
++            # 2. Yaw-invariant analytical upper-shoulder roof & tight axillary underside fillet on raised arms
++            if raise_w > 1e-3 and s < 0.54 * L1:
++                dvx = out[vi, 0] - Sx
++                dvy = out[vi, 1] - Sy
++                dvz = out[vi, 2] - Sz
++                vx = dvx * xox + dvy * xoy + dvz * xoz
++                vy = dvx * cux + dvy * cuy + dvz * cuz
++                vz = dvx * cfx + dvy * cfy + dvz * cfz
++                if vx > col_dx - 0.10 * arm_r and vx < p2_top_x + 0.15 * arm_r:
++                    z_ratio = vz / max(1e-4, arm_r * 0.96)
++                    z2 = z_ratio * z_ratio
++                    if z2 > 0.96:
++                        z2 = 0.96
++                    z_ell = math.sqrt(1.0 - z2)
++
++                    if vx > col_dx and vx < p2_top_x and vy > -0.05 * arm_r:
++                        t_top = (vx - col_dx) / max(1e-4, p2_top_x - col_dx)
++                        if t_top < 0.0:
++                            t_top = 0.0
++                        elif t_top > 1.0:
++                            t_top = 1.0
++                        omt = 1.0 - t_top
++                        roof_y = omt * omt * col_dy + 2.0 * omt * t_top * p1_top_y + t_top * t_top * p2_top_y
++                        cl_y_est = max(0.0, t_top * (t1_y * 0.46 * L1p))
++                        target_y = cl_y_est + (roof_y - cl_y_est) * max(0.28, z_ell)
++                        u_in = min(1.0, t_top / 0.14)
++                        u_out = min(1.0, (1.0 - t_top) / 0.18)
++                        w_end = (u_in * u_in * (3.0 - 2.0 * u_in)) * (u_out * u_out * (3.0 - 2.0 * u_out))
++                        u_vy = (vy - 0.05 * arm_r) / max(1e-4, arm_r * 0.45)
++                        if u_vy < 0.0:
++                            u_vy = 0.0
++                        elif u_vy > 1.0:
++                            u_vy = 1.0
++                        w_vy = u_vy * u_vy * (3.0 - 2.0 * u_vy)
++                        if vy < target_y and w_vy > 1e-4:
++                            lift_y = raise_w * w_end * w_vy * (target_y - vy)
++                            out[vi, 0] += cux * lift_y
++                            out[vi, 1] += cuy * lift_y
++                            out[vi, 2] += cuz * lift_y
++                            vy += lift_y
++
++                    if (w_arm_tot + w_cl) > 0.01 and vx > x_rib_loc and vx < 0.50 * L1p and vy < arm_r * 0.15:
++                        if vx <= ax_p2_x:
++                            t_ax = (vx - x_rib_loc) / max(1e-4, ax_p2_x - x_rib_loc)
++                            if t_ax < 0.0:
++                                t_ax = 0.0
++                            elif t_ax > 1.0:
++                                t_ax = 1.0
++                            oma = 1.0 - t_ax
++                            fillet_y = oma * oma * ax_p0_y + 2.0 * oma * t_ax * ax_p1_y + t_ax * t_ax * ax_p2_y
++                        else:
++                            s_here = (vx + r_bot_ref * n1_up_x) / max(0.25, ux_arm)
++                            fillet_y = s_here * uy_arm - r_bot_ref * n1_up_y
++                        cl_y_u = (vx / max(0.25, ux_arm)) * uy_arm if vx > 0.0 else 0.0
++                        if cl_y_u < -0.2 * arm_r:
++                            cl_y_u = -0.2 * arm_r
++                        min_y_z = cl_y_u + (fillet_y - cl_y_u) * max(0.35, z_ell)
++                        if vy < min_y_z:
++                            w_in_a = (vx - x_rib_loc) / max(1e-4, arm_r * 0.25)
++                            if w_in_a < 0.0:
++                                w_in_a = 0.0
++                            elif w_in_a > 1.0:
++                                w_in_a = 1.0
++                            w_out_a = (0.48 * L1p - vx) / max(1e-4, arm_r * 0.60)
++                            if w_out_a < 0.0:
++                                w_out_a = 0.0
++                            elif w_out_a > 1.0:
++                                w_out_a = 1.0
++                            w_ax = (w_in_a * w_in_a * (3.0 - 2.0 * w_in_a)) * (w_out_a * w_out_a * (3.0 - 2.0 * w_out_a))
++                            dy_ax = raise_w * w_ax * (min_y_z - vy)
++                            out[vi, 0] += cux * dy_ax
++                            out[vi, 1] += cuy * dy_ax
++                            out[vi, 2] += cuz * dy_ax
++
++    return out
++
++
++def _get_cached_arm_vert_lists(hyb: Any) -> Tuple[np.ndarray, np.ndarray]:
++    """Returns cached `(side_vidx_l, side_vidx_r)` selecting only shoulder & arm shaft vertices (skips lower torso & fingers)."""
++    cached = getattr(hyb, "_cached_analytical_arm_vidx", None)
++    if cached is not None:
++        return cached
++    m = hyb.mesh
++    rp = m.rest_pose
++    rv = m.sim_verts
++    b_ids = m.bone_ids
++    b_ws = m.bone_weights
++    sc_b = BONE_INDEX["spine_chest"]
++    lists = []
++    for is_l, c_k, u_k, l_k, tw_k in (
++        (True,  "clavicle_L", "upper_arm_L", "lower_arm_L", "forearm_twist_L"),
++        (False, "clavicle_R", "upper_arm_R", "lower_arm_R", "forearm_twist_R"),
++    ):
++        sx = -1.0 if is_l else 1.0
++        allowed = (sc_b, BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k])
++        arm_only = (BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k])
++        has_arm = np.any(np.isin(b_ids, arm_only) & (b_ws > 1e-4), axis=1)
++        is_up_sh = (b_ids[:, 0] == sc_b) & ((rv[:, 0] * sx) > float(rp.torso_w) * 0.14) & (rv[:, 1] > float(rp.torso_h) * 0.22)
++        no_other = ~np.any((~np.isin(b_ids, allowed)) & (b_ws > 0.01), axis=1)
++        idx = np.nonzero((has_arm | is_up_sh) & no_other)[0].astype(np.int32)
++        lists.append(idx)
++    res = (lists[0], lists[1])
++    try:
++        setattr(hyb, "_cached_analytical_arm_vidx", res)
++    except AttributeError:
++        pass
++    return res
++
++
++def deform_connected_torso_arms(
++    hyb: Any,
++    rig: Any,
++    *,
++    tilt_wrist_bone: bool = True,
++    apply_hand_psd: bool = True,
++) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
++    """
++    Canonical single-source-of-truth 3D deformation for `ConnectedTorsoArmsData`.
++
++    Returns `(s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp)`.
++    """
++    m_data = hyb.mesh
++    rp = m_data.rest_pose
++    dq_r, dq_d, _, _, _, posed_quats, joint_flex_sin, thenar_opp = evaluate_pose_dq_3d_ex(
++        rig, rp, tilt_wrist_bone=tilt_wrist_bone,
++    )
++    dqs_verts = skin_dqs_numba(
++        m_data.sim_verts, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d,
++    )
++
++    sc_b = BONE_INDEX["spine_chest"]
++    sc_q = posed_quats[sc_b]
++    chest_right = _quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
++    chest_up = _quat_rotate_vec(sc_q, np.array([0.0, 1.0, 0.0], dtype=np.float32))
++    chest_fwd = _quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
++
++    col_x = float(rp.torso_w) * 0.19
++    col_y = float(rp.torso_h) * 0.48
++    arm_anchors = np.array([
++        rp.bone_heads[BONE_INDEX["upper_arm_L"]],
++        rp.bone_heads[BONE_INDEX["lower_arm_L"]],
++        rp.bone_heads[BONE_INDEX["upper_arm_R"]],
++        rp.bone_heads[BONE_INDEX["lower_arm_R"]],
++        [-col_x, col_y, 0.0],
++        [col_x, col_y, 0.0],
++        rp.bone_heads[BONE_INDEX["hand_L"]],
++        rp.bone_heads[BONE_INDEX["hand_R"]],
++    ], dtype=np.float32)
++    arm_bids = np.array([
++        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
++        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
++        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
++        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
++        [sc_b, BONE_INDEX["clavicle_L"], 0, 0],
++        [sc_b, BONE_INDEX["clavicle_R"], 0, 0],
++        [BONE_INDEX["lower_arm_L"], 0, 0, 0],
++        [BONE_INDEX["lower_arm_R"], 0, 0, 0],
++    ], dtype=np.int32)
++    arm_bw = np.array([
++        [1.0, 0.0, 0.0, 0.0],
++        [1.0, 0.0, 0.0, 0.0],
++        [1.0, 0.0, 0.0, 0.0],
++        [1.0, 0.0, 0.0, 0.0],
++        [0.75, 0.25, 0.0, 0.0],
++        [0.75, 0.25, 0.0, 0.0],
++        [1.0, 0.0, 0.0, 0.0],
++        [1.0, 0.0, 0.0, 0.0],
++    ], dtype=np.float32)
++    posed_arm_pts = skin_dqs_numba(arm_anchors, arm_bids, arm_bw, dq_r, dq_d)
++
++    cfg = getattr(rig, "config", None)
++    eff_style = (
++        cfg.effective_shirt_style()
++        if (cfg is not None and hasattr(cfg, "effective_shirt_style"))
++        else getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT)
++    )
++    is_long = 1 if eff_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT, ShirtStyle.HOODIE) else 0
++    is_tank = 1 if eff_style == ShirtStyle.TANK_TOP else 0
++    ar = float(rp.arm_r)
++
++    arm_params = np.zeros((36, 3), dtype=np.float32)
++    arm_quats = np.zeros((5, 4), dtype=np.float32)
++    arm_quats[0] = sc_q
++    chest_axes = np.vstack([chest_right, chest_up, chest_fwd]).astype(np.float32)
++    bone_cfg = np.array([
++        sc_b,
++        BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["hand_L"],
++        BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["hand_R"],
++    ], dtype=np.int32)
++
++    cr64 = chest_right.astype(np.float64)
++    cu64 = chest_up.astype(np.float64)
++    f0 = np.array([0.0, 0.0, 1.0], dtype=np.float64)
++
++    for sd, is_l, c_k, u_k, l_k, tw_k, h_k, sh_i, el_i, wr_i, col_i in (
++        (0, True,  "clavicle_L", "upper_arm_L", "lower_arm_L", "forearm_twist_L", "hand_L", 0, 1, 6, 4),
++        (1, False, "clavicle_R", "upper_arm_R", "lower_arm_R", "forearm_twist_R", "hand_R", 2, 3, 7, 5),
++    ):
++        sx = -1.0 if is_l else 1.0
++        c_b, u_b, l_b, tw_b, h_b = BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k], BONE_INDEX[h_k]
++        arm_quats[1 + sd * 2] = posed_quats[c_b]
++        arm_quats[2 + sd * 2] = posed_quats[u_b]
++
++        S0 = rp.bone_heads[u_b].astype(np.float64)
++        E0 = rp.bone_heads[l_b].astype(np.float64)
++        W0 = rp.bone_heads[h_b].astype(np.float64)
++        t0 = E0 - S0
++        L1 = max(1e-5, float(np.linalg.norm(t0)))
++        t0 /= L1
++        L2 = max(1e-5, float(np.linalg.norm(W0 - E0)))
++
++        u0 = np.cross(t0, f0) if is_l else np.cross(f0, t0)
++        u0 /= max(1e-8, float(np.linalg.norm(u0)))
++        if u0[1] < 0.0:
++            u0 = -u0
++
++        S = posed_arm_pts[sh_i].astype(np.float64)
++        E = posed_arm_pts[el_i].astype(np.float64)
++        W = posed_arm_pts[wr_i].astype(np.float64)
++        t1 = E - S
++        L1p = max(1e-5, float(np.linalg.norm(t1)))
++        t1 /= L1p
++        t2 = W - E
++        L2p = max(1e-5, float(np.linalg.norm(t2)))
++        t2 /= L2p
++
++        q_u = posed_quats[u_b].astype(np.float64)
++        q_l = posed_quats[l_b].astype(np.float64)
++        q_tw = posed_quats[tw_b].astype(np.float64)
++
++        cos_th = float(np.clip(np.dot(t1, t2), -0.96, 1.0))
++        theta = math.acos(cos_th)
++        h_vec = np.cross(t1, t2)
++        h_norm = float(np.linalg.norm(h_vec))
++        if h_norm > 1e-4:
++            h_ax = h_vec / h_norm
++            o1 = np.cross(h_ax, t1)
++            o1 /= max(1e-8, float(np.linalg.norm(o1)))
++            o2 = np.cross(h_ax, t2)
++            o2 /= max(1e-8, float(np.linalg.norm(o2)))
++            if float(np.dot(o1, t1 - t2)) < 0.0:
++                h_ax = -h_ax
++                o1 = -o1
++                o2 = -o2
++        else:
++            h_ax = np.array([0.0, 0.0, 1.0], dtype=np.float64)
++            o1 = _quat_rotate_vec(q_u.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
++            o2 = o1.copy()
++
++        q_u_inv = np.array([q_u[0], -q_u[1], -q_u[2], -q_u[3]], dtype=np.float32)
++        o0_rest = _quat_rotate_vec(q_u_inv, o1.astype(np.float32)).astype(np.float64)
++        o0_rest -= t0 * float(np.dot(o0_rest, t0))
++        o0_rest /= max(1e-8, float(np.linalg.norm(o0_rest)))
++        h0_rest = np.cross(t0, o0_rest)
++        if float(np.dot(_quat_rotate_vec(q_u.astype(np.float32), h0_rest.astype(np.float32)), h_ax)) < 0.0:
++            h0_rest = -h0_rest
++        h0_rest /= max(1e-8, float(np.linalg.norm(h0_rest)))
++
++        u_l_ref = _quat_rotate_vec(q_l.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
++        u_tw_ref = _quat_rotate_vec(q_tw.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
++        u_l_ref -= t2 * float(np.dot(u_l_ref, t2))
++        u_l_ref /= max(1e-8, float(np.linalg.norm(u_l_ref)))
++        u_tw_ref -= t2 * float(np.dot(u_tw_ref, t2))
++        u_tw_ref /= max(1e-8, float(np.linalg.norm(u_tw_ref)))
++        fore_tw = math.atan2(
++            float(np.dot(np.cross(u_l_ref, u_tw_ref), t2)),
++            float(np.clip(np.dot(u_l_ref, u_tw_ref), -1.0, 1.0)),
++        )
++
++        eb2 = np.cross(t2, o2)
++        eb2 /= max(1e-8, float(np.linalg.norm(eb2)))
++        m_bis = t1 + t2
++        m_bis /= max(1e-8, float(np.linalg.norm(m_bis)))
++        b_out = o1 + o2
++        b_out /= max(1e-8, float(np.linalg.norm(b_out)))
++
++        x_out = sx * cr64
++        t1_x = float(np.dot(t1, x_out))
++        t1_y = float(np.dot(t1, cu64))
++        t1_xy = max(1e-5, math.hypot(t1_x, t1_y))
++        ux_arm, uy_arm = t1_x / t1_xy, t1_y / t1_xy
++        n1_up_x, n1_up_y = -uy_arm, ux_arm
++
++        raise_w = max(0.0, min(1.0, (t1_y + 0.45) / 0.45)) * max(0.0, min(1.0, (t1_x - 0.15) / 0.45))
++        raise_w = raise_w * raise_w * (3.0 - 2.0 * raise_w)
++
++        col_p = posed_arm_pts[col_i].astype(np.float64)
++        col_dx = float(np.dot(col_p - S, x_out))
++        col_dy = float(np.dot(col_p - S, cu64))
++        r_top_ref = ar * (0.88 if is_long == 1 else 0.90)
++        p2_top_x = t1_x * (0.46 * L1p) + n1_up_x * r_top_ref
++        p2_top_y = t1_y * (0.46 * L1p) + n1_up_y * r_top_ref
++
++        d0x, d0y = 0.998, -0.045
++        det_top = d0x * uy_arm - d0y * ux_arm
++        ch_x, ch_y = p2_top_x - col_dx, p2_top_y - col_dy
++        ch_len = max(1e-4, math.hypot(ch_x, ch_y))
++        if det_top > 0.05:
++            alp = max(0.25 * ch_len, min(0.76 * ch_len, (ch_x * uy_arm - ch_y * ux_arm) / det_top))
++            p1_top_x = col_dx + alp * d0x
++            p1_top_y = col_dy + alp * d0y
++        else:
++            p1_top_x = 0.5 * (col_dx + p2_top_x)
++            p1_top_y = max(min(col_dy, p2_top_y), 0.5 * (col_dy + p2_top_y) + ar * 0.04)
++
++        b_r = sd * 18
++        arm_params[b_r + 0] = S0
++        arm_params[b_r + 1] = t0
++        arm_params[b_r + 2] = o0_rest
++        arm_params[b_r + 3] = h0_rest
++        arm_params[b_r + 4] = S
++        arm_params[b_r + 5] = E
++        arm_params[b_r + 6] = t1
++        arm_params[b_r + 7] = t2
++        arm_params[b_r + 8] = o1
++        arm_params[b_r + 9] = o2
++        arm_params[b_r + 10] = h_ax
++        arm_params[b_r + 11] = eb2
++        arm_params[b_r + 12] = m_bis
++        arm_params[b_r + 13] = b_out
++        arm_params[b_r + 14] = (L1, L2, L1p)
++        arm_params[b_r + 15] = (L2p, theta, fore_tw)
++        arm_params[b_r + 16] = (col_dx, col_dy, raise_w)
++        arm_params[b_r + 17] = (p1_top_x, p1_top_y, p2_top_x)
++
++    vidx_l, vidx_r = _get_cached_arm_vert_lists(hyb)
++    s_verts = deform_analytical_arms_numba(
++        dqs_verts,
++        m_data.sim_verts,
++        m_data.bone_ids,
++        m_data.bone_weights,
++        vidx_l,
++        vidx_r,
++        arm_params,
++        arm_quats,
++        chest_axes,
++        bone_cfg,
++        ar,
++        is_long,
++        is_tank,
++    )
++
++    s_verts = taubin_smooth_numba(
++        s_verts,
++        hyb.nbr_offsets,
++        hyb.nbr_indices,
++        hyb.smooth_weights,
++        3,
++        0.26,
++        -0.272,
++    )
++    pit_idx = getattr(hyb, "armpit_fair_idx", None)
++    if pit_idx is not None and len(pit_idx) > 0:
++        s_verts = enforce_armpit_smooth_numba(
++            s_verts,
++            hyb.nbr_offsets,
++            hyb.nbr_indices,
++            pit_idx,
++            hyb.armpit_fair_side,
++            hyb.armpit_fair_pit_w,
++            hyb.armpit_fair_top_w,
++            posed_arm_pts[0],
++            posed_arm_pts[1],
++            posed_arm_pts[2],
++            posed_arm_pts[3],
++            chest_up,
++            10,
++            0.38,
++        )
++
++    if apply_hand_psd:
++        s_verts = apply_hand_psd_numba(
++            s_verts,
++            posed_quats,
++            joint_flex_sin,
++            hyb.psd_knuckle_idx,
++            hyb.psd_knuckle_parent,
++            hyb.psd_knuckle_bone,
++            hyb.psd_knuckle_dir,
++            hyb.psd_knuckle_w,
++            hyb.psd_crease_idx,
++            hyb.psd_crease_parent,
++            hyb.psd_crease_bone,
++            hyb.psd_crease_dir,
++            hyb.psd_crease_w,
++            hyb.psd_thenar_idx,
++            hyb.psd_thenar_side,
++            hyb.psd_thenar_dir,
++            hyb.psd_thenar_w,
++            thenar_opp,
++            BONE_INDEX["hand_L"],
++            BONE_INDEX["hand_R"],
++        )
++        hand_fair = getattr(hyb, "hand_fair_weights", None)
++        if hand_fair is not None and len(hand_fair) > 0:
++            s_verts = taubin_smooth_numba(
++                s_verts, hyb.nbr_offsets, hyb.nbr_indices, hand_fair, 1, 0.22, -0.23,
++            )
++
++    return s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
++
++
+ __all__ = [
+     "apply_hand_psd_numba",
+     "build_hand_ao_capsules",
+     "compute_hand_contact_ao_numba",
+     "compute_normals_numba",
++    "deform_analytical_arms_numba",
++    "deform_connected_torso_arms",
+     "deform_watertight_body",
+     "enforce_arm_volume_numba",
+     "enforce_armpit_smooth_numba",
+diff --git a/tests/test_character_3d_invariants.py b/tests/test_character_3d_invariants.py
+--- a/tests/test_character_3d_invariants.py
++++ b/tests/test_character_3d_invariants.py
+@@ -193,75 +193,7 @@
+ 
+ 
+ def _eval_posed_mesh(hyb: Any, rig: Any) -> Tuple[np.ndarray, np.ndarray]:
+-    m = hyb.mesh
+-    rp = m.rest_pose
+-    ar = float(rp.arm_r)
+-    qr, qd, _, _, _, pq, _, _ = sk.evaluate_pose_dq_3d_ex(rig, rp)
+-    sv = _dqs_vec(m.sim_verts, m.bone_ids, m.bone_weights, qr, qd)
+-    scq = pq[BONE_INDEX["spine_chest"]]
+-    cr = sk._quat_rotate_vec(scq, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+-    cu = sk._quat_rotate_vec(scq, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+-    cf = sk._quat_rotate_vec(scq, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+-    cx, cy = float(rp.torso_w) * 0.19, float(rp.torso_h) * 0.48
+-    anc = np.array([
+-        rp.bone_heads[BONE_INDEX["upper_arm_L"]],
+-        rp.bone_heads[BONE_INDEX["lower_arm_L"]],
+-        rp.bone_heads[BONE_INDEX["upper_arm_R"]],
+-        rp.bone_heads[BONE_INDEX["lower_arm_R"]],
+-        [-cx, cy, 0.0],
+-        [cx, cy, 0.0],
+-        rp.bone_heads[BONE_INDEX["hand_L"]],
+-        rp.bone_heads[BONE_INDEX["hand_R"]],
+-    ], dtype=np.float32)
+-    ab = np.array([
+-        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+-        [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+-        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+-        [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+-        [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], 0, 0],
+-        [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], 0, 0],
+-        [BONE_INDEX["lower_arm_L"], 0, 0, 0],
+-        [BONE_INDEX["lower_arm_R"], 0, 0, 0],
+-    ], dtype=np.int32)
+-    aw = np.array([
+-        [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+-        [0.75, 0.25, 0, 0], [0.75, 0.25, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+-    ], dtype=np.float32)
+-    pp = _dqs_vec(anc, ab, aw, qr, qd)
+-    sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.smooth_weights, 5, 0.30, -0.315)
+-    sh_w = hyb.sh_arch_w if getattr(hyb, "sh_arch_w", None) is not None else np.ones_like(hyb.sh_arch_t)
+-    sv = sk.enforce_shoulder_arch_numba(
+-        sv, hyb.sh_arch_idx, hyb.sh_arch_side, hyb.sh_arch_t, sh_w,
+-        pp[4], pp[0], pp[1], pp[5], pp[2], pp[3], ar, cr, cu, cf,
+-    )
+-    nu = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
+-    if nu > 0:
+-        sv = sk.enforce_arm_volume_numba(
+-            sv, hyb.arm_vol_idx[:nu], hyb.arm_vol_side[:nu], hyb.arm_vol_r[:nu],
+-            pp[0], pp[1], pp[2], pp[3], 0.98, 0.04, 0.14, 0.72, 0.84,
+-        )
+-    if len(hyb.arm_vol_idx) > nu:
+-        sv = sk.enforce_arm_volume_numba(
+-            sv, hyb.arm_vol_idx[nu:], hyb.arm_vol_side[nu:], hyb.arm_vol_r[nu:],
+-            pp[1], pp[6], pp[3], pp[7], 0.96, 0.16, 0.28, 0.74, 0.88,
+-        )
+-    if len(hyb.elb_idx) > 0:
+-        sv = sk.sculpt_arm_anatomy_numba(
+-            sv, hyb.elb_idx, hyb.elb_side, hyb.elb_s_rel, hyb.elb_r,
+-            hyb.arm_mus_idx, hyb.arm_mus_side, hyb.arm_mus_part, hyb.arm_mus_t, hyb.arm_mus_r,
+-            float(getattr(hyb, "arm_elbow_scale", 1.0)), hyb.arm_muscle_scale,
+-            pp[0], pp[1], pp[6], pp[2], pp[3], pp[7],
+-        )
+-    af = getattr(hyb, "arm_fair_weights", None)
+-    if af is not None and len(af) > 0:
+-        sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, af, 2, 0.24, -0.252)
+-    pit_idx = getattr(hyb, "armpit_fair_idx", None)
+-    if pit_idx is not None and len(pit_idx) > 0:
+-        sv = sk.enforce_armpit_smooth_numba(
+-            sv, hyb.nbr_offsets, hyb.nbr_indices,
+-            pit_idx, hyb.armpit_fair_side, hyb.armpit_fair_pit_w, hyb.armpit_fair_top_w,
+-            pp[0], pp[1], pp[2], pp[3], cu, 16, 0.45,
+-        )
++    sv, pp, _, _, _, _, _ = sk.deform_connected_torso_arms(hyb, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+     return sv, pp
+ 
+ 
+@@ -1399,24 +1331,9 @@
+         check_poses = poses if nm == "gridnum_suit" else poses[:6]
+         for pnm, kw in check_poses:
+             rig_c = _make_mock_rig(cfg_c, **kw)
+-            qr, qd, _, _, _, pq, _, _ = sk.evaluate_pose_dq_3d_ex(rig_c, rp)
+-            sv = _dqs_vec(sv0, m.bone_ids, m.bone_weights, qr, qd)
++            sv, ap, _, _, pq, _, _ = sk.deform_connected_torso_arms(hyb, rig_c, tilt_wrist_bone=True, apply_hand_psd=False)
+             sc_q = pq[BONE_INDEX["spine_chest"]]
+-            c_right = sk._quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+-            c_up = sk._quat_rotate_vec(sc_q, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+             c_fwd = sk._quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+-            ap = _dqs_vec(arm_anchors, arm_bids, arm_bw, qr, qd)
+-            sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.smooth_weights, 5, 0.30, -0.315)
+-            sv = sk.enforce_shoulder_arch_numba(sv, hyb.sh_arch_idx, hyb.sh_arch_side, hyb.sh_arch_t, hyb.sh_arch_w, ap[4], ap[0], ap[1], ap[5], ap[2], ap[3], float(rp.arm_r), c_right, c_up, c_fwd)
+-            sv = sk.enforce_arm_volume_numba(sv, hyb.arm_vol_idx[:n_u], hyb.arm_vol_side[:n_u], hyb.arm_vol_r[:n_u], ap[0], ap[1], ap[2], ap[3], 0.98, 0.04, 0.14, 0.72, 0.84)
+-            sv = sk.enforce_arm_volume_numba(sv, hyb.arm_vol_idx[n_u:], hyb.arm_vol_side[n_u:], hyb.arm_vol_r[n_u:], ap[1], ap[6], ap[3], ap[7], 0.96, 0.16, 0.28, 0.74, 0.88)
+-            sv = sk.sculpt_arm_anatomy_numba(sv, hyb.elb_idx, hyb.elb_side, hyb.elb_s_rel, hyb.elb_r, hyb.arm_mus_idx, hyb.arm_mus_side, hyb.arm_mus_part, hyb.arm_mus_t, hyb.arm_mus_r, float(hyb.arm_elbow_scale), hyb.arm_muscle_scale, ap[0], ap[1], ap[6], ap[2], ap[3], ap[7])
+-            sv = _taubin_vec(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.arm_fair_weights, 2, 0.24, -0.252)
+-            sv = sk.enforce_armpit_smooth_numba(
+-                sv, hyb.nbr_offsets, hyb.nbr_indices,
+-                hyb.armpit_fair_idx, hyb.armpit_fair_side, hyb.armpit_fair_pit_w, hyb.armpit_fair_top_w,
+-                ap[0], ap[1], ap[2], ap[3], c_up, 16, 0.45,
+-            )
+             assert np.all(np.isfinite(sv)), f"{nm} {pnm}: non-finite vertices"
+             v0, v1, v2 = sv[tris[:, 0]], sv[tris[:, 1]], sv[tris[:, 2]]
+             fn = np.cross(v1 - v0, v2 - v0)
+@@ -1902,63 +1819,7 @@
+             return float(self.joint_angles["shoulder_R"]), float(self.joint_angles["elbow_R"])
+ 
+     def _run_deform(hyb: Any, rig: _Rig) -> Tuple[np.ndarray, np.ndarray]:
+-        m = hyb.mesh
+-        rp = m.rest_pose
+-        dq_r, dq_d, bulge, c_p0, c_p1, pq, _, _ = evaluate_pose_dq_3d_ex(rig, rp, tilt_wrist_bone=True)
+-        sv = skin_dqs_numba(m.sim_verts, m.bone_ids, m.bone_weights, dq_r, dq_d)
+-        sc_q = pq[BONE_INDEX["spine_chest"]]
+-        cr = _quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+-        cu = _quat_rotate_vec(sc_q, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+-        cf = _quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+-        sv = xpbd_solve_numba(
+-            sv, m.sim_tris, m.edge_pairs, m.edge_rest_len, m.edge_compliance, m.tether_stiffness,
+-            m.bulge_weights, bulge, float(rp.arm_r * 0.25), c_p0, c_p1,
+-            float(rp.torso_w * 0.30), float(rp.torso_h * 0.14), cr, cf, m.bone_ids, 5,
+-        )
+-        col_x, col_y = float(rp.torso_w) * 0.19, float(rp.torso_h) * 0.48
+-        anc = np.array([
+-            rp.bone_heads[BONE_INDEX["upper_arm_L"]], rp.bone_heads[BONE_INDEX["lower_arm_L"]],
+-            rp.bone_heads[BONE_INDEX["upper_arm_R"]], rp.bone_heads[BONE_INDEX["lower_arm_R"]],
+-            [-col_x, col_y, 0.0], [col_x, col_y, 0.0],
+-            rp.bone_heads[BONE_INDEX["hand_L"]], rp.bone_heads[BONE_INDEX["hand_R"]],
+-        ], dtype=np.float32)
+-        abid = np.array([
+-            [BONE_INDEX["upper_arm_L"], 0, 0, 0], [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+-            [BONE_INDEX["upper_arm_R"], 0, 0, 0], [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+-            [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], 0, 0],
+-            [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], 0, 0],
+-            [BONE_INDEX["lower_arm_L"], 0, 0, 0], [BONE_INDEX["lower_arm_R"], 0, 0, 0],
+-        ], dtype=np.int32)
+-        abw = np.array([
+-            [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+-            [0.75, 0.25, 0, 0], [0.75, 0.25, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+-        ], dtype=np.float32)
+-        pa = skin_dqs_numba(anc, abid, abw, dq_r, dq_d)
+-        sv = taubin_smooth_numba(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.smooth_weights, 5, 0.30, -0.315)
+-        sv = enforce_shoulder_arch_numba(
+-            sv, hyb.sh_arch_idx, hyb.sh_arch_side, hyb.sh_arch_t, hyb.sh_arch_w,
+-            pa[4], pa[0], pa[1], pa[5], pa[2], pa[3], float(rp.arm_r), cr, cu, cf,
+-        )
+-        nu = int(hyb.n_uarm_vol)
+-        sv = enforce_arm_volume_numba(
+-            sv, hyb.arm_vol_idx[:nu], hyb.arm_vol_side[:nu], hyb.arm_vol_r[:nu],
+-            pa[0], pa[1], pa[2], pa[3], 0.98, 0.04, 0.14, 0.72, 0.84,
+-        )
+-        sv = enforce_arm_volume_numba(
+-            sv, hyb.arm_vol_idx[nu:], hyb.arm_vol_side[nu:], hyb.arm_vol_r[nu:],
+-            pa[1], pa[6], pa[3], pa[7], 0.96, 0.16, 0.28, 0.74, 0.88,
+-        )
+-        sv = sculpt_arm_anatomy_numba(
+-            sv, hyb.elb_idx, hyb.elb_side, hyb.elb_s_rel, hyb.elb_r,
+-            hyb.arm_mus_idx, hyb.arm_mus_side, hyb.arm_mus_part, hyb.arm_mus_t, hyb.arm_mus_r,
+-            float(hyb.arm_elbow_scale), hyb.arm_muscle_scale,
+-            pa[0], pa[1], pa[6], pa[2], pa[3], pa[7],
+-        )
+-        sv = taubin_smooth_numba(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.arm_fair_weights, 2, 0.24, -0.252)
+-        sv = enforce_armpit_smooth_numba(
+-            sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.armpit_fair_idx, hyb.armpit_fair_side,
+-            hyb.armpit_fair_pit_w, hyb.armpit_fair_top_w, pa[0], pa[1], pa[2], pa[3], cu, 16, 0.45,
+-        )
++        sv, pa, _, _, _, _, _ = sk.deform_connected_torso_arms(hyb, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+         return sv, pa
+ 
+     for nm, cfg in (
+@@ -1988,16 +1849,27 @@
+             for p, q in ((a, b), (b, c), (c, d), (d, a)):
+                 ef.setdefault((min(int(p), int(q)), max(int(p), int(q))), []).append(qi)
+         elb_wv = max((math.degrees(math.acos(float(np.clip(np.dot(qn[ql[0]], qn[ql[1]]), -1.0, 1.0)))) for ql in ef.values() if len(ql) == 2), default=0.0)
+-        assert elb_wv <= 95.0, f"{nm} Waving elbow crimp detected ({elb_wv:.1f} deg > 95 deg)"
+-
+-        if cfg.shirt_style != ShirtStyle.TANK_TOP:
+-            up_mask = np.isin(b0, (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"]))
+-            xs = np.linspace(float(pa_wv[5][0]) + 1.0, float(pa_wv[2][0]) + 0.55 * (float(pa_wv[3][0]) - float(pa_wv[2][0])), 11)
+-            ys = [float(sv_wv[up_mask & (sv_wv[:, 0] >= xs[k]) & (sv_wv[:, 0] <= xs[k + 1]) & (sv_wv[:, 1] > rp.torso_h * 0.10), 1].max())
+-                  for k in range(len(xs) - 1)
+-                  if np.any(up_mask & (sv_wv[:, 0] >= xs[k]) & (sv_wv[:, 0] <= xs[k + 1]) & (sv_wv[:, 1] > rp.torso_h * 0.10))]
+-            valley = max((min(max(ys[:k]), max(ys[k + 1:])) - ys[k] for k in range(1, len(ys) - 1)), default=0.0) / float(rp.arm_r)
+-            assert valley <= 0.08, f"{nm} Waving shoulder crater detected ({valley:.3f}r > 0.08r)"
++        assert elb_wv <= 55.0, f"{nm} Waving elbow crimp detected ({elb_wv:.1f} deg > 55 deg)"
++
++        # Exact upper-edge silhouette height along mesh edges (all 3 garment types!)
++        up_mask = np.isin(b0, (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"]))
++        x_start = float(pa_wv[5][0]) + 1.0
++        x_end = float(pa_wv[2][0]) + 0.55 * (float(pa_wv[3][0]) - float(pa_wv[2][0]))
++        xs_s = np.linspace(x_start, x_end, 16)
++        ys_s = []
++        edge_a = sq[:, [0, 1, 2, 3]].reshape(-1)
++        edge_b = sq[:, [1, 2, 3, 0]].reshape(-1)
++        keep_e = up_mask[edge_a] & up_mask[edge_b] & (sv_wv[edge_a, 1] > rp.torso_h * 0.15) & (sv_wv[edge_b, 1] > rp.torso_h * 0.15)
++        ea_x, eb_x = sv_wv[edge_a[keep_e], 0], sv_wv[edge_b[keep_e], 0]
++        ea_y, eb_y = sv_wv[edge_a[keep_e], 1], sv_wv[edge_b[keep_e], 1]
++        lo_x, hi_x = np.minimum(ea_x, eb_x), np.maximum(ea_x, eb_x)
++        for xv in xs_s:
++            hit = (lo_x <= xv) & (hi_x >= xv) & ((hi_x - lo_x) > 1e-4)
++            if np.any(hit):
++                tt = (xv - ea_x[hit]) / (eb_x[hit] - ea_x[hit])
++                ys_s.append(float(np.max(ea_y[hit] + tt * (eb_y[hit] - ea_y[hit]))))
++        valley = max((min(max(ys_s[:k]), max(ys_s[k + 1:])) - ys_s[k] for k in range(1, len(ys_s) - 1)), default=0.0) / float(rp.arm_r)
++        assert valley <= 0.05, f"{nm} Waving shoulder crater detected ({valley:.3f}r > 0.05r)"
+ 
+         # 2. Hands on Hips: smooth elbow arc + natural rearward (-Z) elbow stance
+         rig.joint_angles = {"shoulder_L": 152.0, "elbow_L": 54.0, "shoulder_R": 28.0, "elbow_R": 126.0}
+@@ -2015,7 +1887,7 @@
+             for p, q in ((a, b), (b, c), (c, d), (d, a)):
+                 ef.setdefault((min(int(p), int(q)), max(int(p), int(q))), []).append(qi)
+         elb_hp = max((math.degrees(math.acos(float(np.clip(np.dot(qn[ql[0]], qn[ql[1]]), -1.0, 1.0)))) for ql in ef.values() if len(ql) == 2), default=0.0)
+-        assert elb_hp <= 95.0, f"{nm} Hands-on-Hips elbow crimp detected ({elb_hp:.1f} deg > 95 deg)"
++        assert elb_hp <= 55.0, f"{nm} Hands-on-Hips elbow crimp detected ({elb_hp:.1f} deg > 55 deg)"
+ 
+         # 3. Thinking & Crossed Arms: bounded proximal deltoid radial smoothness
+         for pnm, ja, hl, tw_v in (

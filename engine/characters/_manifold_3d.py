@@ -2687,10 +2687,10 @@ def build_connected_torso_arms(
                 d1_ss = min(ul * 0.70, max(ul * 0.34, d0_ss + max(ul * 0.06, min(ul * 0.11, ar * 0.22))))
                 d2_ss = min(ul * 0.76, max(ul * 0.44, d1_ss + max(ul * 0.05, min(ul * 0.09, ar * 0.16))))
                 top_stations = [
-                    (delt_origin,         ar * (0.96 + 0.02 * m_arm), ar * 0.88, ar * 0.93, {uarm_b: 0.68, clav_b: 0.25, BONE_INDEX["spine_chest"]: 0.07}, 0.94, 0.00, 0.00, 0.00, False),
-                    (sh_pos + ax * d0_ss, ar * (0.99 + 0.02 * m_arm), ar * 0.91, ar * 0.95, {uarm_b: 0.88, clav_b: 0.12}, 0.97, 0.00, 0.00, ar * 0.01, False),
-                    (sh_pos + ax * d1_ss, ar * (1.01 + 0.015 * m_arm), ar * 0.95, ar * 0.97, {uarm_b: 0.96, clav_b: 0.04}, 0.97, 0.00, 0.00, ar * 0.015, False),
-                    (sh_pos + ax * d2_ss, ar * (0.91 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), {uarm_b: 0.98, clav_b: 0.02}, 0.98, 0.00, 0.00, ar * 0.015 * m_arm, False),
+                    (delt_origin,         ar * (0.95 + 0.02 * m_arm), ar * 0.88, ar * 0.92, {uarm_b: 0.68, clav_b: 0.25, BONE_INDEX["spine_chest"]: 0.07}, 0.94, 0.00, 0.00, 0.00, False),
+                    (sh_pos + ax * d0_ss, ar * (0.965 + 0.018 * m_arm), ar * 0.90, ar * 0.935, {uarm_b: 0.88, clav_b: 0.12}, 0.97, 0.00, 0.00, ar * 0.01, False),
+                    (sh_pos + ax * d1_ss, ar * (0.955 + 0.015 * m_arm), ar * 0.905, ar * 0.93, {uarm_b: 0.96, clav_b: 0.04}, 0.97, 0.00, 0.00, ar * 0.012, False),
+                    (sh_pos + ax * d2_ss, ar * (0.905 + 0.015 * m_arm), ar * (0.855 + 0.015 * m_arm), ar * (0.86 + 0.015 * m_arm), {uarm_b: 0.98, clav_b: 0.02}, 0.98, 0.00, 0.00, ar * 0.015 * m_arm, False),
                 ]
             else:
                 top_stations = [
