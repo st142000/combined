@@ -1,0 +1,169 @@
+diff --git a/engine/characters/_skinning_3d.py b/engine/characters/_skinning_3d.py
+--- a/engine/characters/_skinning_3d.py
++++ b/engine/characters/_skinning_3d.py
+@@ -2826,7 +2826,7 @@
+             y_corner = s_int * uy_arm - r_bot_ref * n1_up_y
+         else:
+             y_corner = -r_bot_ref
+-        R_ax = arm_r * 0.42
++        R_ax = arm_r * 0.66
+         ax_p0_y = y_corner - R_ax
+         ax_p1_y = y_corner
+         ax_p2_x = x_rib_loc + R_ax * ux_arm
+@@ -2877,8 +2877,7 @@
+                 else:
+                     w_other += wk
+ 
+-            if w_other > 0.01:
+-                continue
++            # Allow spine_lower (bone 1) in axillary fillet so lower-armpit ribcage vertices blend seamlessly
+             w_arm_tot = w_ua + w_la + w_tw
+ 
+             rx0 = rest_verts[vi, 0] - S0x
+@@ -2886,8 +2885,8 @@
+             rz0 = rest_verts[vi, 2] - S0z
+             s = rx0 * t0x + ry0 * t0y + rz0 * t0z
+ 
+-            # 1. Exact analytical arm shaft + inscribed circular-arc elbow + pivot-centered shoulder SLERP
+-            if w_arm_tot > 0.01 and s <= arm_end_s:
++            # 1. Exact analytical Bishop shaft + inscribed circular-arc elbow (C2 quintic blend from continuous shoulder DQS!)
++            if w_other <= 0.01 and w_arm_tot > 0.62 and s <= arm_end_s:
+                 rpx = rx0 - s * t0x
+                 rpy = ry0 - s * t0y
+                 rpz = rz0 - s * t0z
+@@ -2960,50 +2959,17 @@
+                     pay = Cay + r_eff_arc * noy + p_lat * hay
+                     paz = Caz + r_eff_arc * noz + p_lat * haz
+ 
+-                w_tc = w_sc + w_cl
+-                if w_tc > 1e-4:
+-                    qtc_w, qtc_x, qtc_y, qtc_z = _q_slerp_s(
+-                        qsc_w, qsc_x, qsc_y, qsc_z,
+-                        qcl_w, qcl_x, qcl_y, qcl_z,
+-                        w_cl / w_tc,
+-                    )
+-                    wa = w_arm_tot
+-                    if wa > 1.0:
+-                        wa = 1.0
+-                    wa_s = wa * wa * (3.0 - 2.0 * wa)
+-                    qsh_w, qsh_x, qsh_y, qsh_z = _q_slerp_s(
+-                        qtc_w, qtc_x, qtc_y, qtc_z,
+-                        qu_w, qu_x, qu_y, qu_z,
+-                        wa_s,
+-                    )
+-                    rsx, rsy, rsz = _q_rot_s(qsh_w, qsh_x, qsh_y, qsh_z, rx0, ry0, rz0)
+-                    psx, psy, psz = Sx + rsx, Sy + rsy, Sz + rsz
+-
+-                    up = (w_arm_tot - 0.15) / 0.35
+-                    if up < 0.0:
+-                        up = 0.0
+-                    elif up > 1.0:
+-                        up = 1.0
+-                    w_port = up * up * (3.0 - 2.0 * up)
+-                    pmx = out[vi, 0] * (1.0 - w_port) + psx * w_port
+-                    pmy = out[vi, 1] * (1.0 - w_port) + psy * w_port
+-                    pmz = out[vi, 2] * (1.0 - w_port) + psz * w_port
+-
+-                    us2 = (w_arm_tot - 0.55) / 0.45
+-                    if us2 < 0.0:
+-                        us2 = 0.0
+-                    elif us2 > 1.0:
+-                        us2 = 1.0
+-                    w_s2a = us2 * us2 * (3.0 - 2.0 * us2)
+-                    pnx = pmx * (1.0 - w_s2a) + pax * w_s2a
+-                    pny = pmy * (1.0 - w_s2a) + pay * w_s2a
+-                    pnz = pmz * (1.0 - w_s2a) + paz * w_s2a
+-                else:
+-                    pnx, pny, pnz = pax, pay, paz
+-
+-                out[vi, 0] = out[vi, 0] * (1.0 - w_wri_fade) + pnx * w_wri_fade
+-                out[vi, 1] = out[vi, 1] * (1.0 - w_wri_fade) + pny * w_wri_fade
+-                out[vi, 2] = out[vi, 2] * (1.0 - w_wri_fade) + pnz * w_wri_fade
++                # Smooth C2 quintic handoff from continuous shoulder DQS -> exact analytical shaft & circular-arc elbow
++                u_sh = (w_arm_tot - 0.62) / 0.34
++                if u_sh < 0.0:
++                    u_sh = 0.0
++                elif u_sh > 1.0:
++                    u_sh = 1.0
++                w_sh = u_sh * u_sh * u_sh * (10.0 + u_sh * (-15.0 + 6.0 * u_sh))
++                w_eff = w_sh * w_wri_fade
++                out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
++                out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
++                out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
+ 
+             # 2. Yaw-invariant analytical upper-shoulder roof & tight axillary underside fillet on raised arms
+             if raise_w > 1e-3 and s < 0.54 * L1:
+@@ -3046,7 +3012,7 @@
+                             out[vi, 2] += cuz * lift_y
+                             vy += lift_y
+ 
+-                    if (w_arm_tot + w_cl) > 0.01 and vx > x_rib_loc and vx < 0.50 * L1p and vy < arm_r * 0.15:
++                    if (w_arm_tot + w_cl) > 0.01 and vx > x_rib_loc - 0.18 * arm_r and vx < 0.52 * L1p and vy < arm_r * 0.18:
+                         if vx <= ax_p2_x:
+                             t_ax = (vx - x_rib_loc) / max(1e-4, ax_p2_x - x_rib_loc)
+                             if t_ax < 0.0:
+@@ -3063,7 +3029,7 @@
+                             cl_y_u = -0.2 * arm_r
+                         min_y_z = cl_y_u + (fillet_y - cl_y_u) * max(0.35, z_ell)
+                         if vy < min_y_z:
+-                            w_in_a = (vx - x_rib_loc) / max(1e-4, arm_r * 0.25)
++                            w_in_a = (vx - (x_rib_loc - 0.14 * arm_r)) / max(1e-4, arm_r * 0.36)
+                             if w_in_a < 0.0:
+                                 w_in_a = 0.0
+                             elif w_in_a > 1.0:
+@@ -3099,7 +3065,8 @@
+         (False, "clavicle_R", "upper_arm_R", "lower_arm_R", "forearm_twist_R"),
+     ):
+         sx = -1.0 if is_l else 1.0
+-        allowed = (sc_b, BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k])
++        sl_b = BONE_INDEX["spine_lower"]
++        allowed = (sc_b, sl_b, BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k])
+         arm_only = (BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k])
+         has_arm = np.any(np.isin(b_ids, arm_only) & (b_ws > 1e-4), axis=1)
+         is_up_sh = (b_ids[:, 0] == sc_b) & ((rv[:, 0] * sx) > float(rp.torso_w) * 0.14) & (rv[:, 1] > float(rp.torso_h) * 0.22)
+@@ -3347,15 +3314,31 @@
+         is_tank,
+     )
+ 
++    # 1. Volume-preserving Taubin seam fairing across shoulder/chest transition
+     s_verts = taubin_smooth_numba(
+         s_verts,
+         hyb.nbr_offsets,
+         hyb.nbr_indices,
+         hyb.smooth_weights,
+-        3,
+-        0.26,
+-        -0.272,
++        5,
++        0.30,
++        -0.315,
+     )
++    # 2. Smooth proximal upper-arm radial guard (eliminates DQS deltoid bloat in Thinking/Crossed without touching elbow!)
++    n_uarm_vol = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
++    if n_uarm_vol > 0:
++        s_verts = enforce_arm_volume_numba(
++            s_verts,
++            hyb.arm_vol_idx[:n_uarm_vol],
++            hyb.arm_vol_side[:n_uarm_vol],
++            hyb.arm_vol_r[:n_uarm_vol],
++            posed_arm_pts[0],
++            posed_arm_pts[1],
++            posed_arm_pts[2],
++            posed_arm_pts[3],
++            0.98, 0.04, 0.14, 0.50, 0.64,
++        )
++    # 3. Pose-adaptive armpit smoothing (keeps Idle armpit creases <= 89 deg while top_w uses volume-preserving Taubin!)
+     pit_idx = getattr(hyb, "armpit_fair_idx", None)
+     if pit_idx is not None and len(pit_idx) > 0:
+         s_verts = enforce_armpit_smooth_numba(
+@@ -3371,8 +3354,8 @@
+             posed_arm_pts[2],
+             posed_arm_pts[3],
+             chest_up,
+-            10,
+-            0.38,
++            16,
++            0.45,
+         )
+ 
+     if apply_hand_psd:

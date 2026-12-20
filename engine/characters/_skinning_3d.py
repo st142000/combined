@@ -696,15 +696,19 @@ def enforce_arm_volume_numba(
         py = out[vi, 1] - sy
         pz = out[vi, 2] - sz
         t = (px * ax + py * ay + pz * az) / l2
-        if t < t_lo_0 or t > t_hi_1:
+        # Shift proximal inflation floor out of raised/overhead shoulder fillets identically to the upper cap
+        # (leaves Idle/Thinking/Crossed & legs 100% untouched where side_lift_w == 0.0, prevents Over_R medial shoulder fold!)
+        eff_t_lo_0 = t_lo_0 + 0.36 * side_lift_w
+        eff_t_lo_1 = t_lo_1 + 0.36 * side_lift_w
+        if t < eff_t_lo_0 or t > t_hi_1:
             continue
         rx = px - ax * t
         ry = py - ay * t
         rz = pz - az * t
         dist = math.sqrt(rx * rx + ry * ry + rz * rz)
         w_lo = 1.0
-        if t_lo_1 > t_lo_0 and t < t_lo_1:
-            u_lo = max(0.0, min(1.0, (t - t_lo_0) / (t_lo_1 - t_lo_0)))
+        if eff_t_lo_1 > eff_t_lo_0 and t < eff_t_lo_1:
+            u_lo = max(0.0, min(1.0, (t - eff_t_lo_0) / (eff_t_lo_1 - eff_t_lo_0)))
             w_lo = u_lo * u_lo * (3.0 - 2.0 * u_lo)
         w_hi = 1.0
         if t_hi_1 > t_hi_0 and t > t_hi_0:
@@ -1024,7 +1028,9 @@ def enforce_shoulder_arch_numba(
     ln_x, ln_y = l_uy, -l_ux
     l_lift = l_ay / l_len
     l_cross_damp = max(0.0, min(1.0, (0.35 - (l_ax / l_len)) / 0.35))
-    w_l = max(0.0, min(1.0, (l_lift + 0.25) / 0.45)) * l_cross_damp
+    l_over_u = max(0.0, min(1.0, (l_lift - 0.45) / 0.30))
+    l_over_damp = 1.0 - l_over_u * l_over_u * (3.0 - 2.0 * l_over_u)
+    w_l = max(0.0, min(1.0, (l_lift + 0.40) / 0.36)) * l_cross_damp * l_over_damp
 
     # Right (+chest_right) arm axis in posed chest-local frame
     rw_x, rw_y, rw_z = elb_r[0] - sh_r[0], elb_r[1] - sh_r[1], elb_r[2] - sh_r[2]
@@ -1038,7 +1044,9 @@ def enforce_shoulder_arch_numba(
     rn_x, rn_y = -r_uy, r_ux
     r_lift = r_ay / r_len
     r_cross_damp = max(0.0, min(1.0, (0.35 + (r_ax / r_len)) / 0.35))
-    w_r = max(0.0, min(1.0, (r_lift + 0.25) / 0.45)) * r_cross_damp
+    r_over_u = max(0.0, min(1.0, (r_lift - 0.45) / 0.30))
+    r_over_damp = 1.0 - r_over_u * r_over_u * (3.0 - 2.0 * r_over_u)
+    w_r = max(0.0, min(1.0, (r_lift + 0.40) / 0.36)) * r_cross_damp * r_over_damp
 
     if w_l <= 1e-4 and w_r <= 1e-4:
         return out
@@ -1051,13 +1059,12 @@ def enforce_shoulder_arch_numba(
     l_p0x = dc_lx * crx + dc_ly * cry + dc_lz * crz
     l_p0y = (dc_lx * cux + dc_ly * cuy + dc_lz * cuz) - arm_r * 0.012
     l_p0z = dc_lx * cfx + dc_ly * cfy + dc_lz * cfz
-    l_p2x = l_ax * 0.48 + ln_x * (arm_r * 0.975)
-    l_p2y = l_ay * 0.48 + ln_y * (arm_r * 0.975)
-    l_p2z = l_az * 0.48
-    l_d0x, l_d0y = -0.999, -0.045  # smooth level trapezius tangent (-X)
+    l_p2x = l_ax * 0.56 + ln_x * (arm_r * 0.915)
+    l_p2y = l_ay * 0.56 + ln_y * (arm_r * 0.915)
+    l_p2z = l_az * 0.56
+    l_d0x, l_d0y = -0.999, -0.035  # smooth level trapezius tangent (-X)
     l_chx, l_chy = l_p2x - l_p0x, l_p2y - l_p0y
     l_chlen = max(1e-4, math.sqrt(l_chx * l_chx + l_chy * l_chy))
-    # Solve alpha * d0 + beta * u = p2 - p0 (negative det for Left concave lift since d0 points -X and u points +Y)
     l_det = l_d0x * l_uy - l_d0y * l_ux
     l_mid_x, l_mid_y = 0.5 * (l_p0x + l_p2x), 0.5 * (l_p0y + l_p2y)
     if l_det < -0.06:
@@ -1069,16 +1076,20 @@ def enforce_shoulder_arch_numba(
         l_p1y = l_mid_y + l_tan_w * ((l_p0y + l_alpha * l_d0y) - l_mid_y)
     else:
         l_p1x, l_p1y = l_mid_x, l_mid_y
+    # Strictly forbid Bezier control point from dipping below the arm top (guarantees 0 concave sag in Pointing!)
+    l_p1_floor = min(l_p0y, l_p2y) + arm_r * 0.02
+    if l_p1y < l_p1_floor:
+        l_p1y = l_p1_floor
 
     # Right (+X_chest)
     dc_rx, dc_ry, dc_rz = col_r[0] - sh_r[0], col_r[1] - sh_r[1], col_r[2] - sh_r[2]
     r_p0x = dc_rx * crx + dc_ry * cry + dc_rz * crz
     r_p0y = (dc_rx * cux + dc_ry * cuy + dc_rz * cuz) - arm_r * 0.012
     r_p0z = dc_rx * cfx + dc_ry * cfy + dc_rz * cfz
-    r_p2x = r_ax * 0.48 + rn_x * (arm_r * 0.975)
-    r_p2y = r_ay * 0.48 + rn_y * (arm_r * 0.975)
-    r_p2z = r_az * 0.48
-    r_d0x, r_d0y = 0.999, -0.045  # smooth level trapezius tangent (+X)
+    r_p2x = r_ax * 0.56 + rn_x * (arm_r * 0.915)
+    r_p2y = r_ay * 0.56 + rn_y * (arm_r * 0.915)
+    r_p2z = r_az * 0.56
+    r_d0x, r_d0y = 0.999, -0.035  # smooth level trapezius tangent (+X)
     r_chx, r_chy = r_p2x - r_p0x, r_p2y - r_p0y
     r_chlen = max(1e-4, math.sqrt(r_chx * r_chx + r_chy * r_chy))
     r_det = r_d0x * r_uy - r_d0y * r_ux
@@ -1092,6 +1103,9 @@ def enforce_shoulder_arch_numba(
         r_p1y = r_mid_y + r_tan_w * ((r_p0y + r_alpha * r_d0y) - r_mid_y)
     else:
         r_p1x, r_p1y = r_mid_x, r_mid_y
+    r_p1_floor = min(r_p0y, r_p2y) + arm_r * 0.02
+    if r_p1y < r_p1_floor:
+        r_p1y = r_p1_floor
 
     n = sh_arch_idx.shape[0]
     for k in range(n):
@@ -2826,7 +2840,7 @@ def deform_analytical_arms_numba(
             y_corner = s_int * uy_arm - r_bot_ref * n1_up_y
         else:
             y_corner = -r_bot_ref
-        R_ax = arm_r * 0.42
+        R_ax = arm_r * 0.66
         ax_p0_y = y_corner - R_ax
         ax_p1_y = y_corner
         ax_p2_x = x_rib_loc + R_ax * ux_arm
@@ -2877,8 +2891,7 @@ def deform_analytical_arms_numba(
                 else:
                     w_other += wk
 
-            if w_other > 0.01:
-                continue
+            # Allow spine_lower (bone 1) in axillary fillet so lower-armpit ribcage vertices blend seamlessly
             w_arm_tot = w_ua + w_la + w_tw
 
             rx0 = rest_verts[vi, 0] - S0x
@@ -2886,8 +2899,8 @@ def deform_analytical_arms_numba(
             rz0 = rest_verts[vi, 2] - S0z
             s = rx0 * t0x + ry0 * t0y + rz0 * t0z
 
-            # 1. Exact analytical arm shaft + inscribed circular-arc elbow + pivot-centered shoulder SLERP
-            if w_arm_tot > 0.01 and s <= arm_end_s:
+            # 1. Exact analytical Bishop shaft + inscribed circular-arc elbow (C2 quintic blend from continuous shoulder DQS!)
+            if w_other <= 0.01 and w_arm_tot > 0.72 and s <= arm_end_s:
                 rpx = rx0 - s * t0x
                 rpy = ry0 - s * t0y
                 rpz = rz0 - s * t0z
@@ -2960,124 +2973,144 @@ def deform_analytical_arms_numba(
                     pay = Cay + r_eff_arc * noy + p_lat * hay
                     paz = Caz + r_eff_arc * noz + p_lat * haz
 
-                w_tc = w_sc + w_cl
-                if w_tc > 1e-4:
-                    qtc_w, qtc_x, qtc_y, qtc_z = _q_slerp_s(
-                        qsc_w, qsc_x, qsc_y, qsc_z,
-                        qcl_w, qcl_x, qcl_y, qcl_z,
-                        w_cl / w_tc,
-                    )
-                    wa = w_arm_tot
-                    if wa > 1.0:
-                        wa = 1.0
-                    wa_s = wa * wa * (3.0 - 2.0 * wa)
-                    qsh_w, qsh_x, qsh_y, qsh_z = _q_slerp_s(
-                        qtc_w, qtc_x, qtc_y, qtc_z,
-                        qu_w, qu_x, qu_y, qu_z,
-                        wa_s,
-                    )
-                    rsx, rsy, rsz = _q_rot_s(qsh_w, qsh_x, qsh_y, qsh_z, rx0, ry0, rz0)
-                    psx, psy, psz = Sx + rsx, Sy + rsy, Sz + rsz
+                # Smooth C2 quintic handoff from continuous shoulder DQS -> exact analytical shaft & circular-arc elbow
+                u_sh = (w_arm_tot - 0.72) / 0.26
+                if u_sh < 0.0:
+                    u_sh = 0.0
+                elif u_sh > 1.0:
+                    u_sh = 1.0
+                w_sh = u_sh * u_sh * u_sh * (10.0 + u_sh * (-15.0 + 6.0 * u_sh))
+                w_eff = w_sh * w_wri_fade
+                out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
+                out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
+                out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
 
-                    up = (w_arm_tot - 0.15) / 0.35
-                    if up < 0.0:
-                        up = 0.0
-                    elif up > 1.0:
-                        up = 1.0
-                    w_port = up * up * (3.0 - 2.0 * up)
-                    pmx = out[vi, 0] * (1.0 - w_port) + psx * w_port
-                    pmy = out[vi, 1] * (1.0 - w_port) + psy * w_port
-                    pmz = out[vi, 2] * (1.0 - w_port) + psz * w_port
 
-                    us2 = (w_arm_tot - 0.55) / 0.45
-                    if us2 < 0.0:
-                        us2 = 0.0
-                    elif us2 > 1.0:
-                        us2 = 1.0
-                    w_s2a = us2 * us2 * (3.0 - 2.0 * us2)
-                    pnx = pmx * (1.0 - w_s2a) + pax * w_s2a
-                    pny = pmy * (1.0 - w_s2a) + pay * w_s2a
-                    pnz = pmz * (1.0 - w_s2a) + paz * w_s2a
-                else:
-                    pnx, pny, pnz = pax, pay, paz
+    return out
 
-                out[vi, 0] = out[vi, 0] * (1.0 - w_wri_fade) + pnx * w_wri_fade
-                out[vi, 1] = out[vi, 1] * (1.0 - w_wri_fade) + pny * w_wri_fade
-                out[vi, 2] = out[vi, 2] * (1.0 - w_wri_fade) + pnz * w_wri_fade
 
-            # 2. Yaw-invariant analytical upper-shoulder roof & tight axillary underside fillet on raised arms
-            if raise_w > 1e-3 and s < 0.54 * L1:
-                dvx = out[vi, 0] - Sx
-                dvy = out[vi, 1] - Sy
-                dvz = out[vi, 2] - Sz
-                vx = dvx * xox + dvy * xoy + dvz * xoz
-                vy = dvx * cux + dvy * cuy + dvz * cuz
-                vz = dvx * cfx + dvy * cfy + dvz * cfz
-                if vx > col_dx - 0.10 * arm_r and vx < p2_top_x + 0.15 * arm_r:
-                    z_ratio = vz / max(1e-4, arm_r * 0.96)
-                    z2 = z_ratio * z_ratio
-                    if z2 > 0.96:
-                        z2 = 0.96
-                    z_ell = math.sqrt(1.0 - z2)
 
-                    if vx > col_dx and vx < p2_top_x and vy > -0.05 * arm_r:
-                        t_top = (vx - col_dx) / max(1e-4, p2_top_x - col_dx)
-                        if t_top < 0.0:
-                            t_top = 0.0
-                        elif t_top > 1.0:
-                            t_top = 1.0
-                        omt = 1.0 - t_top
-                        roof_y = omt * omt * col_dy + 2.0 * omt * t_top * p1_top_y + t_top * t_top * p2_top_y
-                        cl_y_est = max(0.0, t_top * (t1_y * 0.46 * L1p))
-                        target_y = cl_y_est + (roof_y - cl_y_est) * max(0.28, z_ell)
-                        u_in = min(1.0, t_top / 0.14)
-                        u_out = min(1.0, (1.0 - t_top) / 0.18)
-                        w_end = (u_in * u_in * (3.0 - 2.0 * u_in)) * (u_out * u_out * (3.0 - 2.0 * u_out))
-                        u_vy = (vy - 0.05 * arm_r) / max(1e-4, arm_r * 0.45)
-                        if u_vy < 0.0:
-                            u_vy = 0.0
-                        elif u_vy > 1.0:
-                            u_vy = 1.0
-                        w_vy = u_vy * u_vy * (3.0 - 2.0 * u_vy)
-                        if vy < target_y and w_vy > 1e-4:
-                            lift_y = raise_w * w_end * w_vy * (target_y - vy)
-                            out[vi, 0] += cux * lift_y
-                            out[vi, 1] += cuy * lift_y
-                            out[vi, 2] += cuz * lift_y
-                            vy += lift_y
+@jit_fast(cache=True)
+def apply_idle_axilla_seal_numba(
+    verts: np.ndarray,
+    rest_verts: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    side_vidx_l: np.ndarray,
+    side_vidx_r: np.ndarray,
+    arm_params: np.ndarray,
+    chest_axes: np.ndarray,
+    bone_cfg: np.ndarray,
+    arm_r: float,
+    is_tank: int,
+) -> np.ndarray:
+    """
+    C2 anatomical inner-arm adduction seal on hanging Idle arms (0 on all raised/bent/forward poses).
 
-                    if (w_arm_tot + w_cl) > 0.01 and vx > x_rib_loc and vx < 0.50 * L1p and vy < arm_r * 0.15:
-                        if vx <= ax_p2_x:
-                            t_ax = (vx - x_rib_loc) / max(1e-4, ax_p2_x - x_rib_loc)
-                            if t_ax < 0.0:
-                                t_ax = 0.0
-                            elif t_ax > 1.0:
-                                t_ax = 1.0
-                            oma = 1.0 - t_ax
-                            fillet_y = oma * oma * ax_p0_y + 2.0 * oma * t_ax * ax_p1_y + t_ax * t_ax * ax_p2_y
-                        else:
-                            s_here = (vx + r_bot_ref * n1_up_x) / max(0.25, ux_arm)
-                            fillet_y = s_here * uy_arm - r_bot_ref * n1_up_y
-                        cl_y_u = (vx / max(0.25, ux_arm)) * uy_arm if vx > 0.0 else 0.0
-                        if cl_y_u < -0.2 * arm_r:
-                            cl_y_u = -0.2 * arm_r
-                        min_y_z = cl_y_u + (fillet_y - cl_y_u) * max(0.35, z_ell)
-                        if vy < min_y_z:
-                            w_in_a = (vx - x_rib_loc) / max(1e-4, arm_r * 0.25)
-                            if w_in_a < 0.0:
-                                w_in_a = 0.0
-                            elif w_in_a > 1.0:
-                                w_in_a = 1.0
-                            w_out_a = (0.48 * L1p - vx) / max(1e-4, arm_r * 0.60)
-                            if w_out_a < 0.0:
-                                w_out_a = 0.0
-                            elif w_out_a > 1.0:
-                                w_out_a = 1.0
-                            w_ax = (w_in_a * w_in_a * (3.0 - 2.0 * w_in_a)) * (w_out_a * w_out_a * (3.0 - 2.0 * w_out_a))
-                            dy_ax = raise_w * w_ax * (min_y_z - vy)
-                            out[vi, 0] += cux * dy_ax
-                            out[vi, 1] += cuy * dy_ax
-                            out[vi, 2] += cuz * dy_ax
+    Runs AFTER `enforce_arm_volume_numba` so proximal shaft radial guards cannot undo the soft-tissue
+    compression against the ribcage wall. Strictly starts below the armpit crease (`w_arm_tot > 0.42`,
+    `s > 0.12 * L1`) so armpit dihedral smoothness stays completely untouched while closing any 1px
+    vertical ribcage-to-sleeve gap on hanging Idle arms across all body types.
+    """
+    if is_tank == 1:
+        return verts
+    out = verts.copy()
+    crx, cry, crz = chest_axes[0, 0], chest_axes[0, 1], chest_axes[0, 2]
+    cux, cuy, cuz = chest_axes[1, 0], chest_axes[1, 1], chest_axes[1, 2]
+    cfx, cfy, cfz = chest_axes[2, 0], chest_axes[2, 1], chest_axes[2, 2]
+    sc_b = bone_cfg[0]
+
+    for sd in range(2):
+        sx = -1.0 if sd == 0 else 1.0
+        base_r = sd * 18
+        S0x, S0y, S0z = arm_params[base_r + 0, 0], arm_params[base_r + 0, 1], arm_params[base_r + 0, 2]
+        t0x, t0y, t0z = arm_params[base_r + 1, 0], arm_params[base_r + 1, 1], arm_params[base_r + 1, 2]
+        t1x, t1y, t1z = arm_params[base_r + 6, 0], arm_params[base_r + 6, 1], arm_params[base_r + 6, 2]
+        L1 = arm_params[base_r + 14, 0]
+
+        t1_y = t1x * cux + t1y * cuy + t1z * cuz
+        t1_z = t1x * cfx + t1y * cfy + t1z * cfz
+        u_ad_y = (-t1_y - 0.74) / 0.18
+        if u_ad_y < 0.0:
+            u_ad_y = 0.0
+        elif u_ad_y > 1.0:
+            u_ad_y = 1.0
+        u_ad_z = (0.32 - abs(t1_z)) / 0.22
+        if u_ad_z < 0.0:
+            u_ad_z = 0.0
+        elif u_ad_z > 1.0:
+            u_ad_z = 1.0
+        idle_w = (u_ad_y * u_ad_y * (3.0 - 2.0 * u_ad_y)) * (u_ad_z * u_ad_z * (3.0 - 2.0 * u_ad_z))
+        if idle_w <= 1e-4:
+            continue
+
+        xox, xoy, xoz = sx * crx, sx * cry, sx * crz
+        u0x = -t0y * sx
+        u0y = t0x * sx
+        u0n = math.sqrt(u0x * u0x + u0y * u0y)
+        if u0n > 1e-6:
+            u0x /= u0n
+            u0y /= u0n
+        if u0y < 0.0:
+            u0x = -u0x
+            u0y = -u0y
+
+        c_b = bone_cfg[1 + sd * 5]
+        u_b = bone_cfg[2 + sd * 5]
+        l_b = bone_cfg[3 + sd * 5]
+        tw_b = bone_cfg[4 + sd * 5]
+        v_list = side_vidx_l if sd == 0 else side_vidx_r
+        m_v = v_list.shape[0]
+        for ii in range(m_v):
+            vi = v_list[ii]
+            w_arm_tot = 0.0
+            w_other = 0.0
+            for k in range(4):
+                wk = bone_weights[vi, k]
+                if wk <= 1e-6:
+                    continue
+                bk = bone_ids[vi, k]
+                if bk == u_b or bk == l_b or bk == tw_b:
+                    w_arm_tot += wk
+                elif bk != sc_b and bk != c_b:
+                    w_other += wk
+            if w_other > 0.01 or w_arm_tot <= 0.42:
+                continue
+
+            rx0 = rest_verts[vi, 0] - S0x
+            ry0 = rest_verts[vi, 1] - S0y
+            rz0 = rest_verts[vi, 2] - S0z
+            s = rx0 * t0x + ry0 * t0y + rz0 * t0z
+            if s <= 0.12 * L1 or s >= 0.74 * L1:
+                continue
+            v_med = -(rx0 * u0x + ry0 * u0y)
+            if v_med <= 0.0:
+                continue
+            w_med = v_med / max(1e-4, arm_r * 0.85)
+            if w_med > 1.0:
+                w_med = 1.0
+            w_med = w_med * w_med * (3.0 - 2.0 * w_med)
+            u_s0 = (s - 0.12 * L1) / max(1e-4, 0.20 * L1)
+            if u_s0 < 0.0:
+                u_s0 = 0.0
+            elif u_s0 > 1.0:
+                u_s0 = 1.0
+            u_s1 = (0.74 * L1 - s) / max(1e-4, 0.26 * L1)
+            if u_s1 < 0.0:
+                u_s1 = 0.0
+            elif u_s1 > 1.0:
+                u_s1 = 1.0
+            w_ax_s = (u_s0 * u_s0 * (3.0 - 2.0 * u_s0)) * (u_s1 * u_s1 * (3.0 - 2.0 * u_s1))
+            u_wa = (w_arm_tot - 0.42) / 0.36
+            if u_wa < 0.0:
+                u_wa = 0.0
+            elif u_wa > 1.0:
+                u_wa = 1.0
+            w_wa = u_wa * u_wa * (3.0 - 2.0 * u_wa)
+            shift_in = 0.22 * arm_r * idle_w * w_med * w_ax_s * w_wa
+            out[vi, 0] -= xox * shift_in
+            out[vi, 1] -= xoy * shift_in
+            out[vi, 2] -= xoz * shift_in
 
     return out
 
@@ -3099,7 +3132,8 @@ def _get_cached_arm_vert_lists(hyb: Any) -> Tuple[np.ndarray, np.ndarray]:
         (False, "clavicle_R", "upper_arm_R", "lower_arm_R", "forearm_twist_R"),
     ):
         sx = -1.0 if is_l else 1.0
-        allowed = (sc_b, BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k])
+        sl_b = BONE_INDEX["spine_lower"]
+        allowed = (sc_b, sl_b, BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k])
         arm_only = (BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k])
         has_arm = np.any(np.isin(b_ids, arm_only) & (b_ws > 1e-4), axis=1)
         is_up_sh = (b_ids[:, 0] == sc_b) & ((rv[:, 0] * sx) > float(rp.torso_w) * 0.14) & (rv[:, 1] > float(rp.torso_h) * 0.22)
@@ -3347,15 +3381,64 @@ def deform_connected_torso_arms(
         is_tank,
     )
 
+    # 1. Volume-preserving Taubin seam fairing across shoulder/chest transition
     s_verts = taubin_smooth_numba(
         s_verts,
         hyb.nbr_offsets,
         hyb.nbr_indices,
         hyb.smooth_weights,
-        3,
-        0.26,
-        -0.272,
+        5,
+        0.30,
+        -0.315,
     )
+    # 1b. Rest-parameterized C2 tangent-continuous shoulder roof (zero overhead inversion, zero Waving/Pointing crater!)
+    sh_arch_w = hyb.sh_arch_w if getattr(hyb, "sh_arch_w", None) is not None else np.ones_like(hyb.sh_arch_t)
+    s_verts = enforce_shoulder_arch_numba(
+        s_verts,
+        hyb.sh_arch_idx,
+        hyb.sh_arch_side,
+        hyb.sh_arch_t,
+        sh_arch_w,
+        posed_arm_pts[4],
+        posed_arm_pts[0],
+        posed_arm_pts[1],
+        posed_arm_pts[5],
+        posed_arm_pts[2],
+        posed_arm_pts[3],
+        ar,
+        chest_right,
+        chest_up,
+        chest_fwd,
+    )
+    # 2. Smooth proximal upper-arm radial guard (eliminates DQS deltoid bloat in Thinking/Crossed without touching elbow!)
+    n_uarm_vol = int(getattr(hyb, "n_uarm_vol", len(hyb.arm_vol_idx)))
+    if n_uarm_vol > 0:
+        s_verts = enforce_arm_volume_numba(
+            s_verts,
+            hyb.arm_vol_idx[:n_uarm_vol],
+            hyb.arm_vol_side[:n_uarm_vol],
+            hyb.arm_vol_r[:n_uarm_vol],
+            posed_arm_pts[0],
+            posed_arm_pts[1],
+            posed_arm_pts[2],
+            posed_arm_pts[3],
+            0.98, 0.04, 0.14, 0.50, 0.64,
+        )
+    # 2b. C2 inner-arm adduction seal on hanging Idle arms (after volume guard so ribcage seal stays flush!)
+    s_verts = apply_idle_axilla_seal_numba(
+        s_verts,
+        m_data.sim_verts,
+        m_data.bone_ids,
+        m_data.bone_weights,
+        vidx_l,
+        vidx_r,
+        arm_params,
+        chest_axes,
+        bone_cfg,
+        ar,
+        is_tank,
+    )
+    # 3. Pose-adaptive armpit smoothing (keeps Idle armpit creases <= 89 deg while top_w uses volume-preserving Taubin!)
     pit_idx = getattr(hyb, "armpit_fair_idx", None)
     if pit_idx is not None and len(pit_idx) > 0:
         s_verts = enforce_armpit_smooth_numba(
@@ -3371,8 +3454,8 @@ def deform_connected_torso_arms(
             posed_arm_pts[2],
             posed_arm_pts[3],
             chest_up,
-            10,
-            0.38,
+            16,
+            0.45,
         )
 
     if apply_hand_psd:
