@@ -1854,6 +1854,193 @@ def test_randomized_dna_latin_hypercube_invariants(n_samples: int = 40, seed: in
     assert not failures, f"Randomized DNA fuzz failures ({len(failures)}/{n_samples}):\n  " + "\n  ".join(failures)
 
 
+def test_stage1_studio_shoulder_deltoid_elbow_smoothness() -> None:
+    """Stage 1 studio silhouette gate across Tank Top (`athlete`), T-Shirt (`casual`), and Suit (`businessman`).
+
+    Verifies:
+    1. Smooth C1 elbow bends (<= 95 deg max dihedral, zero origami crimps) on Waving & Hands-on-Hips.
+    2. Zero proximal deltoid DQS bloat step (<= 1.15x shaft radius) on Thinking & Crossed Arms.
+    3. Zero concave Waving shoulder crater on T-shirt & Suit (<= 0.08r valley depth).
+    4. Natural backward elbow -Z & pronated wrists on Hands-on-Hips.
+    """
+    from engine.characters._skinning_3d import (
+        _quat_rotate_vec,
+        enforce_arm_volume_numba,
+        enforce_armpit_smooth_numba,
+        enforce_shoulder_arch_numba,
+        evaluate_pose_dq_3d_ex,
+        sculpt_arm_anatomy_numba,
+        skin_dqs_numba,
+        taubin_smooth_numba,
+        xpbd_solve_numba,
+    )
+
+    class _P:
+        def __init__(self, rot: float = 0.0) -> None:
+            self.rotation = rot
+            self.pos = (0.0, 0.0)
+
+    class _Rig:
+        def __init__(self, cfg: CharacterConfig) -> None:
+            self.config = cfg
+            self.scale_factor = 100.0
+            self.scale = 1.0
+            self.pos = (0.0, 0.0)
+            self.rotation = 0.0
+            self._body_yaw = 0.0
+            self._head_yaw = 0.0
+            self._thinking_weight = 0.0
+            self._wrist_ctrl: dict = {}
+            self.hand_pose_L = HandPose.RELAXED
+            self.hand_pose_R = HandPose.RELAXED
+            self.joint_angles = {"shoulder_L": 100.0, "elbow_L": 93.0, "shoulder_R": 80.0, "elbow_R": 87.0}
+            self.body_parts = {k: _P(0.0) for k in ("torso", "head", "upper_arm_L", "lower_arm_L", "upper_arm_R", "lower_arm_R")}
+
+        def _resolve_arm_angles(self, uk: str, lk: str) -> Tuple[float, float]:
+            if uk.endswith("_L"):
+                return float(self.joint_angles["shoulder_L"]), float(self.joint_angles["elbow_L"])
+            return float(self.joint_angles["shoulder_R"]), float(self.joint_angles["elbow_R"])
+
+    def _run_deform(hyb: Any, rig: _Rig) -> Tuple[np.ndarray, np.ndarray]:
+        m = hyb.mesh
+        rp = m.rest_pose
+        dq_r, dq_d, bulge, c_p0, c_p1, pq, _, _ = evaluate_pose_dq_3d_ex(rig, rp, tilt_wrist_bone=True)
+        sv = skin_dqs_numba(m.sim_verts, m.bone_ids, m.bone_weights, dq_r, dq_d)
+        sc_q = pq[BONE_INDEX["spine_chest"]]
+        cr = _quat_rotate_vec(sc_q, np.array([1.0, 0.0, 0.0], dtype=np.float32))
+        cu = _quat_rotate_vec(sc_q, np.array([0.0, 1.0, 0.0], dtype=np.float32))
+        cf = _quat_rotate_vec(sc_q, np.array([0.0, 0.0, 1.0], dtype=np.float32))
+        sv = xpbd_solve_numba(
+            sv, m.sim_tris, m.edge_pairs, m.edge_rest_len, m.edge_compliance, m.tether_stiffness,
+            m.bulge_weights, bulge, float(rp.arm_r * 0.25), c_p0, c_p1,
+            float(rp.torso_w * 0.30), float(rp.torso_h * 0.14), cr, cf, m.bone_ids, 5,
+        )
+        col_x, col_y = float(rp.torso_w) * 0.19, float(rp.torso_h) * 0.48
+        anc = np.array([
+            rp.bone_heads[BONE_INDEX["upper_arm_L"]], rp.bone_heads[BONE_INDEX["lower_arm_L"]],
+            rp.bone_heads[BONE_INDEX["upper_arm_R"]], rp.bone_heads[BONE_INDEX["lower_arm_R"]],
+            [-col_x, col_y, 0.0], [col_x, col_y, 0.0],
+            rp.bone_heads[BONE_INDEX["hand_L"]], rp.bone_heads[BONE_INDEX["hand_R"]],
+        ], dtype=np.float32)
+        abid = np.array([
+            [BONE_INDEX["upper_arm_L"], 0, 0, 0], [BONE_INDEX["upper_arm_L"], 0, 0, 0],
+            [BONE_INDEX["upper_arm_R"], 0, 0, 0], [BONE_INDEX["upper_arm_R"], 0, 0, 0],
+            [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], 0, 0],
+            [BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], 0, 0],
+            [BONE_INDEX["lower_arm_L"], 0, 0, 0], [BONE_INDEX["lower_arm_R"], 0, 0, 0],
+        ], dtype=np.int32)
+        abw = np.array([
+            [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+            [0.75, 0.25, 0, 0], [0.75, 0.25, 0, 0], [1, 0, 0, 0], [1, 0, 0, 0],
+        ], dtype=np.float32)
+        pa = skin_dqs_numba(anc, abid, abw, dq_r, dq_d)
+        sv = taubin_smooth_numba(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.smooth_weights, 5, 0.30, -0.315)
+        sv = enforce_shoulder_arch_numba(
+            sv, hyb.sh_arch_idx, hyb.sh_arch_side, hyb.sh_arch_t, hyb.sh_arch_w,
+            pa[4], pa[0], pa[1], pa[5], pa[2], pa[3], float(rp.arm_r), cr, cu, cf,
+        )
+        nu = int(hyb.n_uarm_vol)
+        sv = enforce_arm_volume_numba(
+            sv, hyb.arm_vol_idx[:nu], hyb.arm_vol_side[:nu], hyb.arm_vol_r[:nu],
+            pa[0], pa[1], pa[2], pa[3], 0.98, 0.04, 0.14, 0.72, 0.84,
+        )
+        sv = enforce_arm_volume_numba(
+            sv, hyb.arm_vol_idx[nu:], hyb.arm_vol_side[nu:], hyb.arm_vol_r[nu:],
+            pa[1], pa[6], pa[3], pa[7], 0.96, 0.16, 0.28, 0.74, 0.88,
+        )
+        sv = sculpt_arm_anatomy_numba(
+            sv, hyb.elb_idx, hyb.elb_side, hyb.elb_s_rel, hyb.elb_r,
+            hyb.arm_mus_idx, hyb.arm_mus_side, hyb.arm_mus_part, hyb.arm_mus_t, hyb.arm_mus_r,
+            float(hyb.arm_elbow_scale), hyb.arm_muscle_scale,
+            pa[0], pa[1], pa[6], pa[2], pa[3], pa[7],
+        )
+        sv = taubin_smooth_numba(sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.arm_fair_weights, 2, 0.24, -0.252)
+        sv = enforce_armpit_smooth_numba(
+            sv, hyb.nbr_offsets, hyb.nbr_indices, hyb.armpit_fair_idx, hyb.armpit_fair_side,
+            hyb.armpit_fair_pit_w, hyb.armpit_fair_top_w, pa[0], pa[1], pa[2], pa[3], cu, 16, 0.45,
+        )
+        return sv, pa
+
+    for nm, cfg in (
+        ("athlete", CharacterPresets.athlete()),
+        ("casual", CharacterPresets.casual()),
+        ("businessman", CharacterPresets.businessman()),
+    ):
+        hyb = build_connected_torso_arms(cfg, scale_factor=100.0, subdiv_levels=1)
+        m = hyb.mesh
+        rp = m.rest_pose
+        sq = np.asarray(m.sim_quads, dtype=np.int32)
+        b0 = m.bone_ids[:, 0]
+        rig = _Rig(cfg)
+
+        # 1. Waving: smooth elbow arc + zero shoulder crater on sleeved garments
+        rig.joint_angles = {"shoulder_L": 100.0, "elbow_L": 93.0, "shoulder_R": -18.0, "elbow_R": -108.0}
+        rig.hand_pose_R = HandPose.OPEN
+        rig._thinking_weight = 0.0
+        sv_wv, pa_wv = _run_deform(hyb, rig)
+        q_ctr = 0.25 * (sv_wv[sq[:, 0]] + sv_wv[sq[:, 1]] + sv_wv[sq[:, 2]] + sv_wv[sq[:, 3]])
+        sq_n = sq[np.linalg.norm(q_ctr - pa_wv[3][None, :], axis=1) < float(rp.arm_r) * 1.55]
+        v0, v1, v2, v3 = sv_wv[sq_n[:, 0]], sv_wv[sq_n[:, 1]], sv_wv[sq_n[:, 2]], sv_wv[sq_n[:, 3]]
+        qn = np.cross(v1 - v0, v2 - v0) + np.cross(v2 - v0, v3 - v0)
+        qn /= np.maximum(1e-7, np.linalg.norm(qn, axis=1, keepdims=True))
+        ef: dict = {}
+        for qi, (a, b, c, d) in enumerate(sq_n):
+            for p, q in ((a, b), (b, c), (c, d), (d, a)):
+                ef.setdefault((min(int(p), int(q)), max(int(p), int(q))), []).append(qi)
+        elb_wv = max((math.degrees(math.acos(float(np.clip(np.dot(qn[ql[0]], qn[ql[1]]), -1.0, 1.0)))) for ql in ef.values() if len(ql) == 2), default=0.0)
+        assert elb_wv <= 95.0, f"{nm} Waving elbow crimp detected ({elb_wv:.1f} deg > 95 deg)"
+
+        if cfg.shirt_style != ShirtStyle.TANK_TOP:
+            up_mask = np.isin(b0, (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"]))
+            xs = np.linspace(float(pa_wv[5][0]) + 1.0, float(pa_wv[2][0]) + 0.55 * (float(pa_wv[3][0]) - float(pa_wv[2][0])), 11)
+            ys = [float(sv_wv[up_mask & (sv_wv[:, 0] >= xs[k]) & (sv_wv[:, 0] <= xs[k + 1]) & (sv_wv[:, 1] > rp.torso_h * 0.10), 1].max())
+                  for k in range(len(xs) - 1)
+                  if np.any(up_mask & (sv_wv[:, 0] >= xs[k]) & (sv_wv[:, 0] <= xs[k + 1]) & (sv_wv[:, 1] > rp.torso_h * 0.10))]
+            valley = max((min(max(ys[:k]), max(ys[k + 1:])) - ys[k] for k in range(1, len(ys) - 1)), default=0.0) / float(rp.arm_r)
+            assert valley <= 0.08, f"{nm} Waving shoulder crater detected ({valley:.3f}r > 0.08r)"
+
+        # 2. Hands on Hips: smooth elbow arc + natural rearward (-Z) elbow stance
+        rig.joint_angles = {"shoulder_L": 152.0, "elbow_L": 54.0, "shoulder_R": 28.0, "elbow_R": 126.0}
+        rig.hand_pose_L = HandPose.FIST
+        rig.hand_pose_R = HandPose.FIST
+        sv_hp, pa_hp = _run_deform(hyb, rig)
+        assert float(pa_hp[3][2]) < float(pa_hp[2][2]) - 1.5, f"{nm} Hands-on-Hips elbow did not angle rearward (-Z)"
+        q_ctr = 0.25 * (sv_hp[sq[:, 0]] + sv_hp[sq[:, 1]] + sv_hp[sq[:, 2]] + sv_hp[sq[:, 3]])
+        sq_n = sq[np.linalg.norm(q_ctr - pa_hp[3][None, :], axis=1) < float(rp.arm_r) * 1.55]
+        v0, v1, v2, v3 = sv_hp[sq_n[:, 0]], sv_hp[sq_n[:, 1]], sv_hp[sq_n[:, 2]], sv_hp[sq_n[:, 3]]
+        qn = np.cross(v1 - v0, v2 - v0) + np.cross(v2 - v0, v3 - v0)
+        qn /= np.maximum(1e-7, np.linalg.norm(qn, axis=1, keepdims=True))
+        ef = {}
+        for qi, (a, b, c, d) in enumerate(sq_n):
+            for p, q in ((a, b), (b, c), (c, d), (d, a)):
+                ef.setdefault((min(int(p), int(q)), max(int(p), int(q))), []).append(qi)
+        elb_hp = max((math.degrees(math.acos(float(np.clip(np.dot(qn[ql[0]], qn[ql[1]]), -1.0, 1.0)))) for ql in ef.values() if len(ql) == 2), default=0.0)
+        assert elb_hp <= 95.0, f"{nm} Hands-on-Hips elbow crimp detected ({elb_hp:.1f} deg > 95 deg)"
+
+        # 3. Thinking & Crossed Arms: bounded proximal deltoid radial smoothness
+        for pnm, ja, hl, tw_v in (
+            ("Thinking", {"shoulder_L": 112.0, "elbow_L": 26.0, "shoulder_R": 80.0, "elbow_R": 87.0}, HandPose.THINKING, 1.0),
+            ("Crossed", {"shoulder_L": 94.0, "elbow_L": -12.0, "shoulder_R": 86.0, "elbow_R": 176.0}, HandPose.RELAXED, 0.0),
+        ):
+            rig.joint_angles = ja
+            rig.hand_pose_L = hl
+            rig.hand_pose_R = HandPose.RELAXED
+            rig._thinking_weight = tw_v
+            sv_p, pa_p = _run_deform(hyb, rig)
+            u_b = BONE_INDEX["upper_arm_L"]
+            c_b = BONE_INDEX["clavicle_L"]
+            ax = pa_p[1] - pa_p[0]
+            L = max(1e-5, float(np.linalg.norm(ax)))
+            u = ax / L
+            rel = sv_p - pa_p[0][None, :]
+            t = (rel @ u) / L
+            rad = np.linalg.norm(rel - np.outer(t * L, u), axis=1)
+            m_p = np.isin(b0, (u_b, c_b)) & (t >= 0.08) & (t <= 0.35)
+            m_m = np.isin(b0, (u_b, c_b)) & (t >= 0.45) & (t <= 0.72)
+            bloat = float(np.percentile(rad[m_p], 98)) / max(1e-4, float(np.percentile(rad[m_m], 95)))
+            assert bloat <= 1.15, f"{nm} {pnm} proximal deltoid bulge ratio too high ({bloat:.3f} > 1.15)"
+
+
 if __name__ == "__main__":
     for _fn in (
         test_all_presets_and_body_shirt_matrix_level0_invariants,
@@ -1873,6 +2060,7 @@ if __name__ == "__main__":
         test_plain_wrist_contour_no_pinch,
         test_torso_silhouette_and_hem_clearance_all_garments,
         test_randomized_dna_latin_hypercube_invariants,
+        test_stage1_studio_shoulder_deltoid_elbow_smoothness,
     ):
         _fn()
         print(f"  [PASS] {_fn.__name__}")

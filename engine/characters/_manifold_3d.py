@@ -3525,9 +3525,9 @@ def build_connected_torso_arms(
             w_out = np.clip((end_lim - ds) / max(1e-4, rest.arm_r * 0.55), 0.0, 1.0)
             w_in = w_in * w_in * (3.0 - 2.0 * w_in)
             w_out = w_out * w_out * (3.0 - 2.0 * w_out)
-            # Keep elbow corner & inner crease crisp on BOTH full-sleeve and bare/short-sleeve arms!
-            d_elb = np.abs(ds - u_len_f) / max(1e-4, u_len_f * 0.22)
-            elb_mod = (0.22 + 0.78 * np.clip(d_elb, 0.0, 1.0)) if long_sleeve else (0.24 + 0.76 * np.clip(d_elb, 0.0, 1.0))
+            # Smooth C1 studio elbow arc fairing across BOTH full-sleeve and bare/short-sleeve arms (zero origami crimp!)
+            d_elb = np.abs(ds - u_len_f) / max(1e-4, u_len_f * 0.24)
+            elb_mod = (0.60 + 0.40 * np.clip(d_elb, 0.0, 1.0)) if long_sleeve else (0.64 + 0.36 * np.clip(d_elb, 0.0, 1.0))
             fair_amp = 0.65 if long_sleeve else 0.68
             arm_fair_weights[in_shaft] = np.maximum(
                 arm_fair_weights[in_shaft],
@@ -3641,7 +3641,7 @@ def build_connected_torso_arms(
         slope_y = float(ax_side[1] / max(1e-4, abs(float(ax_side[0]))))
         dx_arm = np.maximum(0.0, (sv[:, 0] * sx_s) - float(sh_x_hyb))
         arm_cl_y = float(sh_y_hyb) + dx_arm * slope_y
-        y_lo_f = arm_cl_y + ar_f * 0.08
+        y_lo_f = arm_cl_y + ar_f * (0.02 if is_tank_pre else 0.06)
         on_side = np.isin(b0_arr, valid_b) & ((sv[:, 0] * sx_s) >= x_in_a) & ((sv[:, 0] * sx_s) <= x_out_a) & (sv[:, 1] > y_lo_f)
         sel = np.nonzero(on_side)[0].astype(np.int32)
         if sel.size > 0:

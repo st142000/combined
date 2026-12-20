@@ -1492,12 +1492,12 @@ def _draw_hybrid_atlas(
                 )
 
             # Natural translucent keratin free-edge crescent (~16-18% distal smile tip) calibrated per skin tone
-            w_edge_l = 0.04 + 0.12 * t_lum_h
-            tip_edge_r = min(255, int(round(nail_tip_r * (1.0 - w_edge_l) + 255 * w_edge_l)))
-            tip_edge_g = min(255, int(round(nail_tip_g * (1.0 - w_edge_l) + 251 * w_edge_l)))
-            tip_edge_b = min(255, int(round(nail_tip_b * (1.0 - w_edge_l) + 244 * w_edge_l)))
-            tip_mid_a = max(96, min(140, int(round(108 + 26 * t_lum_h))))
-            tip_end_a = max(180, min(240, int(round(192 + 44 * t_lum_h))))
+            w_edge_l = 0.02 + 0.07 * t_lum_h
+            tip_edge_r = min(255, int(round(nail_tip_r * (1.0 - w_edge_l) + 246 * w_edge_l)))
+            tip_edge_g = min(255, int(round(nail_tip_g * (1.0 - w_edge_l) + 238 * w_edge_l)))
+            tip_edge_b = min(255, int(round(nail_tip_b * (1.0 - w_edge_l) + 228 * w_edge_l)))
+            tip_mid_a = max(78, min(118, int(round(86 + 22 * t_lum_h))))
+            tip_end_a = max(138, min(186, int(round(148 + 32 * t_lum_h))))
             tip_grad = skia.GradientShader.MakeLinear(
                 points=[skia.Point(0.58, 0.0), skia.Point(1.0, 0.0)],
                 colors=[
@@ -1547,9 +1547,9 @@ def _draw_hybrid_atlas(
                         center=skia.Point(0.0, 0.0),
                         radius=0.66,
                         colors=[
-                            skia.ColorSetARGB(190, 255, 255, 255),
-                            skia.ColorSetARGB(76, 255, 253, 250),
-                            skia.ColorSetARGB(0, 255, 253, 250),
+                            skia.ColorSetARGB(88, 255, 250, 244),
+                            skia.ColorSetARGB(36, 255, 248, 240),
+                            skia.ColorSetARGB(0, 255, 248, 240),
                         ],
                         positions=[0.0, 0.42, 1.0],
                     ),

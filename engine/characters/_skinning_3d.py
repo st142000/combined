@@ -712,8 +712,8 @@ def enforce_arm_volume_numba(
             w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
         blend_w = w_lo * w_hi
         target_r = arm_vol_r[k] * min_ratio
-        max_r = arm_vol_r[k] * 1.018
-        # C1 lower-bound volume floor + upper-bound DQS lag-bloat cap (keeps shoulder/upper-arm dead smooth!)
+        max_r = arm_vol_r[k] * 1.014
+        # C2 lower-bound volume floor + smooth proximal-to-shaft DQS bulge cap (eliminates mushroom-cap deltoid steps!)
         if blend_w > 1e-4 and dist > 1e-4:
             if dist < target_r:
                 scale = 1.0 + blend_w * (target_r / dist - 1.0)
@@ -721,14 +721,14 @@ def enforce_arm_volume_numba(
                 out[vi, 1] = sy + ay * t + ry * scale
                 out[vi, 2] = sz + az * t + rz * scale
             elif dist > max_r:
-                # Smoothly clamp DQS deltoid/upper-arm lag bulge on lowered arms while fading out of
-                # raised shoulder fillets (never chops a flat shelf out of Waving/Overhead shoulders!)
-                cap_t0 = 0.08 + 0.38 * side_lift_w
-                cap_t1 = 0.24 + 0.38 * side_lift_w
+                # Start cap smoothly right over the deltoid transition on lowered/forward-swung arms (Thinking/Crossed/Idle)
+                # while keeping raised shoulder fillets (Waving/Pointing) completely unclipped
+                cap_t0 = 0.06 + 0.36 * side_lift_w
+                cap_t1 = 0.20 + 0.36 * side_lift_w
                 u_cap = max(0.0, min(1.0, (t - cap_t0) / max(1e-4, cap_t1 - cap_t0)))
-                w_cap = u_cap * u_cap * (3.0 - 2.0 * u_cap)
+                w_cap = u_cap * u_cap * u_cap * (10.0 + u_cap * (-15.0 + 6.0 * u_cap))
                 if w_cap > 1e-4:
-                    scale = 1.0 + (0.85 * blend_w * w_cap) * (max_r / dist - 1.0)
+                    scale = 1.0 + (0.88 * blend_w * w_cap) * (max_r / dist - 1.0)
                     out[vi, 0] = sx + ax * t + rx * scale
                     out[vi, 1] = sy + ay * t + ry * scale
                     out[vi, 2] = sz + az * t + rz * scale
@@ -867,55 +867,54 @@ def sculpt_arm_anatomy_numba(
 
         s_out = (rpx * opx + rpy * opy + rpz * opz) / (rp_len * op_len)
         s_rel = elb_s_rel[k]
-        # Tight bell centered strictly at the elbow hinge (|s_rel| <= 0.48 of elb_band -> straight cylinders!)
-        s_sc = max(-1.0, min(1.0, s_rel / 0.48))
+        # Broad studio-smooth bell across the elbow bend (|s_rel| <= 0.80 -> natural olecranon & soft cloth bend, zero crimp!)
+        s_sc = max(-1.0, min(1.0, s_rel / 0.80))
         c_bell = 0.5 * (1.0 + math.cos(math.pi * s_sc))
         r_rest = elb_r[k]
 
         if elbow_scale < 0.60:
-            # Crisp, realistic tailored cloth elbow: true two-cylinder miter corner on outside + sharp V-fold on inside!
-            if s_out > 0.24:
-                u_a = max(0.0, min(1.0, (s_out - 0.24) / 0.76))
-                ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.35)
-                ax_out = math.pow(c_bell, 2.20)
-                push_out = 1.48 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+            # Smooth tailored cloth sleeve bend: natural rounded outer fold + gentle inner crease (zero origami spike!)
+            if s_out > 0.22:
+                u_a = max(0.0, min(1.0, (s_out - 0.22) / 0.78))
+                ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.15)
+                ax_out = math.pow(c_bell, 1.42)
+                push_out = 0.68 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
                 out[vi, 0] += ole_dir[sd, 0] * push_out
                 out[vi, 1] += ole_dir[sd, 1] * push_out
                 out[vi, 2] += ole_dir[sd, 2] * push_out
-            elif s_out < -0.08:
-                u_i = max(0.0, min(1.0, (-s_out - 0.08) / 0.92))
+            elif s_out < -0.10:
+                u_i = max(0.0, min(1.0, (-s_out - 0.10) / 0.90))
                 ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
-                ax_in = math.pow(c_bell, 2.60)
-                tuck_in = min(0.26 * r_rest, 0.46 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+                ax_in = math.pow(c_bell, 1.65)
+                tuck_in = min(0.16 * r_rest, 0.24 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
                 out[vi, 0] += ox * tuck_in
                 out[vi, 1] += oy * tuck_in
                 out[vi, 2] += oz * tuck_in
-        elif s_out > 0.24:
-            # Crisp anatomical bare-arm elbow corner matching full-sleeve two-segment join!
-            u_a = max(0.0, min(1.0, (s_out - 0.24) / 0.76))
-            ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.35)
-            ax_out = math.pow(c_bell, 2.15)
-            push_out = 0.78 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
+        elif s_out > 0.22:
+            # Natural anatomical bare-arm elbow curve (subtle olecranon without sharp spike)
+            u_a = max(0.0, min(1.0, (s_out - 0.22) / 0.78))
+            ang_w = math.pow(u_a * u_a * (3.0 - 2.0 * u_a), 1.15)
+            ax_out = math.pow(c_bell, 1.42)
+            push_out = 0.44 * elbow_scale * eff_exc[sd] * r_rest * ax_out * ang_w * bw
             out[vi, 0] += ole_dir[sd, 0] * push_out
             out[vi, 1] += ole_dir[sd, 1] * push_out
             out[vi, 2] += ole_dir[sd, 2] * push_out
-        elif s_out < -0.06:
-            u_i = max(0.0, min(1.0, (-s_out - 0.06) / 0.94))
+        elif s_out < -0.08:
+            u_i = max(0.0, min(1.0, (-s_out - 0.08) / 0.92))
             ang_i = u_i * u_i * (3.0 - 2.0 * u_i)
-            ax_in = math.pow(c_bell, 2.50)
-            tuck_in = min(0.26 * r_rest, 0.25 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
+            ax_in = math.pow(c_bell, 1.65)
+            tuck_in = min(0.14 * r_rest, 0.16 * elbow_scale * eff_exc[sd] * r_rest * ax_in * ang_i * bw)
             out[vi, 0] += ox * tuck_in
             out[vi, 1] += oy * tuck_in
             out[vi, 2] += oz * tuck_in
 
-        # Razor-tight bisector-plane non-inversion crease barrier: prevents proximal/distal inner rings from
-        # crossing at deep bends (90..145 deg) while preserving a crisp V-fold (never inflating into a curved hose!)
+        # Smooth bisector-plane non-inversion crease barrier: prevents proximal/distal inner rings from
+        # crossing at deep bends (90..145 deg) with gentle separation so inner elbow stays fold-free!
         bnx, bny, bnz = bis_norm[sd, 0], bis_norm[sd, 1], bis_norm[sd, 2]
         if (bnx * bnx + bny * bny + bnz * bnz) > 0.5 and abs(s_rel) > 0.015:
             dvx, dvy, dvz = out[vi, 0] - ex, out[vi, 1] - ey, out[vi, 2] - ez
             s_bis = dvx * bnx + dvy * bny + dvz * bnz
-            # Tight monotonic crease separation (~0.015..0.065 * r) keeps the V-fold razor-crisp with 0 inverted tris!
-            min_clear = r_rest * (0.055 * abs(s_rel) + 0.014) * bw
+            min_clear = r_rest * (0.070 * abs(s_rel) + 0.036) * bw
             viol = 0.0
             corr_s = 0.0
             if s_rel < 0.0 and s_bis > -min_clear:
@@ -1050,12 +1049,12 @@ def enforce_shoulder_arch_numba(
     # Left (-X_chest)
     dc_lx, dc_ly, dc_lz = col_l[0] - sh_l[0], col_l[1] - sh_l[1], col_l[2] - sh_l[2]
     l_p0x = dc_lx * crx + dc_ly * cry + dc_lz * crz
-    l_p0y = (dc_lx * cux + dc_ly * cuy + dc_lz * cuz) - arm_r * 0.06
+    l_p0y = (dc_lx * cux + dc_ly * cuy + dc_lz * cuz) - arm_r * 0.012
     l_p0z = dc_lx * cfx + dc_ly * cfy + dc_lz * cfz
-    l_p2x = l_ax * 0.48 + ln_x * (arm_r * 0.850)
-    l_p2y = l_ay * 0.48 + ln_y * (arm_r * 0.850)
+    l_p2x = l_ax * 0.48 + ln_x * (arm_r * 0.975)
+    l_p2y = l_ay * 0.48 + ln_y * (arm_r * 0.975)
     l_p2z = l_az * 0.48
-    l_d0x, l_d0y = -0.996, -0.085  # gentle outward trapezius tangent (-X)
+    l_d0x, l_d0y = -0.999, -0.045  # smooth level trapezius tangent (-X)
     l_chx, l_chy = l_p2x - l_p0x, l_p2y - l_p0y
     l_chlen = max(1e-4, math.sqrt(l_chx * l_chx + l_chy * l_chy))
     # Solve alpha * d0 + beta * u = p2 - p0 (negative det for Left concave lift since d0 points -X and u points +Y)
@@ -1063,7 +1062,7 @@ def enforce_shoulder_arch_numba(
     l_mid_x, l_mid_y = 0.5 * (l_p0x + l_p2x), 0.5 * (l_p0y + l_p2y)
     if l_det < -0.06:
         l_alpha = (l_chx * l_uy - l_chy * l_ux) / l_det
-        l_alpha = max(0.18 * l_chlen, min(0.76 * l_chlen, l_alpha))
+        l_alpha = max(0.28 * l_chlen, min(0.78 * l_chlen, l_alpha))
         l_tan_w = max(0.0, min(1.0, (-l_det - 0.06) / 0.24))
         l_tan_w = l_tan_w * l_tan_w * (3.0 - 2.0 * l_tan_w)
         l_p1x = l_mid_x + l_tan_w * ((l_p0x + l_alpha * l_d0x) - l_mid_x)
@@ -1074,19 +1073,19 @@ def enforce_shoulder_arch_numba(
     # Right (+X_chest)
     dc_rx, dc_ry, dc_rz = col_r[0] - sh_r[0], col_r[1] - sh_r[1], col_r[2] - sh_r[2]
     r_p0x = dc_rx * crx + dc_ry * cry + dc_rz * crz
-    r_p0y = (dc_rx * cux + dc_ry * cuy + dc_rz * cuz) - arm_r * 0.06
+    r_p0y = (dc_rx * cux + dc_ry * cuy + dc_rz * cuz) - arm_r * 0.012
     r_p0z = dc_rx * cfx + dc_ry * cfy + dc_rz * cfz
-    r_p2x = r_ax * 0.48 + rn_x * (arm_r * 0.850)
-    r_p2y = r_ay * 0.48 + rn_y * (arm_r * 0.850)
+    r_p2x = r_ax * 0.48 + rn_x * (arm_r * 0.975)
+    r_p2y = r_ay * 0.48 + rn_y * (arm_r * 0.975)
     r_p2z = r_az * 0.48
-    r_d0x, r_d0y = 0.996, -0.085  # gentle outward trapezius tangent (+X)
+    r_d0x, r_d0y = 0.999, -0.045  # smooth level trapezius tangent (+X)
     r_chx, r_chy = r_p2x - r_p0x, r_p2y - r_p0y
     r_chlen = max(1e-4, math.sqrt(r_chx * r_chx + r_chy * r_chy))
     r_det = r_d0x * r_uy - r_d0y * r_ux
     r_mid_x, r_mid_y = 0.5 * (r_p0x + r_p2x), 0.5 * (r_p0y + r_p2y)
     if r_det > 0.06:
         r_alpha = (r_chx * r_uy - r_chy * r_ux) / r_det
-        r_alpha = max(0.18 * r_chlen, min(0.76 * r_chlen, r_alpha))
+        r_alpha = max(0.28 * r_chlen, min(0.78 * r_chlen, r_alpha))
         r_tan_w = max(0.0, min(1.0, (r_det - 0.06) / 0.24))
         r_tan_w = r_tan_w * r_tan_w * (3.0 - 2.0 * r_tan_w)
         r_p1x = r_mid_x + r_tan_w * ((r_p0x + r_alpha * r_d0x) - r_mid_x)
@@ -1109,7 +1108,7 @@ def enforce_shoulder_arch_numba(
         u_out = max(0.0, min(1.0, (1.0 - t) / 0.22))
         w_out = u_out * u_out * u_out * (10.0 + u_out * (-15.0 + 6.0 * u_out))
         blend = w_act * sh_arch_w[k] * w_in * w_out
-        blend_c = min(0.92, blend)
+        blend_c = min(0.96, blend)
         if side == 0:
             shx, shy, shz = sh_l[0], sh_l[1], sh_l[2]
             bx = omt * omt * l_p0x + 2.0 * omt * t * l_p1x + t * t * l_p2x
@@ -1190,7 +1189,8 @@ def enforce_armpit_smooth_numba(
     if act_pit_l <= 1e-4 and act_pit_r <= 1e-4 and act_top_l <= 1e-4 and act_top_r <= 1e-4:
         return verts
 
-    w_eff = np.empty(m, dtype=np.float32)
+    w_pit = np.empty(m, dtype=np.float32)
+    w_top = np.empty(m, dtype=np.float32)
     any_act = False
     for k in range(m):
         if pit_side[k] == 0:
@@ -1199,20 +1199,25 @@ def enforce_armpit_smooth_numba(
         else:
             wp = pit_w[k] * act_pit_r
             wt = top_w[k] * act_top_r
-        w_k = wp if wp >= wt else wt
-        w_eff[k] = lam * w_k
-        if w_k > 1e-4:
+        w_pit[k] = lam * wp
+        w_top[k] = 0.34 * wt
+        if wp > 1e-4 or wt > 1e-4:
             any_act = True
     if not any_act:
         return verts
 
+    # Underside armpit crease uses controlled Laplacian fairing; upper shoulder on raised arms uses
+    # volume-preserving Taubin fairing (+lam / -mu) so it smooths edge flow with ZERO inward concave crater!
     out = verts.copy()
     tmp = np.empty((m, 3), dtype=np.float32)
-    for _ in range(n_iters):
+    for it in range(n_iters):
+        taubin_mul = 1.0 if (it % 2 == 0) else -1.045
         for k in range(m):
             vi = pit_idx[k]
-            wk = w_eff[k]
-            if wk <= 1e-5:
+            wp_k = w_pit[k]
+            wt_k = w_top[k] * taubin_mul if it < 8 else 0.0
+            wk = wp_k if abs(wp_k) >= abs(wt_k) else wt_k
+            if abs(wk) <= 1e-5:
                 tmp[k, 0] = out[vi, 0]
                 tmp[k, 1] = out[vi, 1]
                 tmp[k, 2] = out[vi, 2]
@@ -1745,7 +1750,7 @@ def evaluate_pose_dq_3d_ex(
         sx_sign = -1.0 if is_l else 1.0
         cross_chest = max(0.0, -sx_sign * float(u_vec_plane[0]))
         dep_v = max(0.0, min(1.0, (-uy_local - 0.45) / 0.55))
-        clav_elev = (19.0 * comp_v + 12.0 * over_v - 7.0 * dep_v) * sx_sign
+        clav_elev = (23.0 * comp_v + 15.0 * over_v - 7.0 * dep_v) * sx_sign
         # Natural bilateral shoulder protraction during crossed arms brings glenohumeral sockets forward smoothly
         clav_prot = (-15.0 * max(cross_chest, both_cross_w)) * sx_sign
         q_clav_elev = _quat_from_axis_angle(fwd_axis, math.radians(clav_elev))
@@ -1796,12 +1801,24 @@ def evaluate_pose_dq_3d_ex(
         dz_l_tgt = max(0.0, min(l_fa_c * 0.76, z_wr_tgt - (sh_z_loc + dz_u_tgt)))
         zl_cross = dz_l_tgt / max(1e-4, math.sqrt(max(1.0, l_fa_c * l_fa_c - dz_l_tgt * dz_l_tgt)))
 
+        # Continuously detect natural akimbo / Hands-on-Hips pose (outward upper arm + inward FIST forearm)
+        cross_chest_l_pre = max(0.0, -sx_sign * float(l_vec_plane[0]))
+        out_u_pre = max(0.0, sx_sign * float(u_vec_plane[0]))
+        akimbo_w = (
+            (1.0 if hp == HandPose.FIST else 0.0)
+            * _quintic_smoothstep((elb_bend_rad - 0.65) / 0.55)
+            * _quintic_smoothstep((out_u_pre - 0.45) / 0.30)
+            * _quintic_smoothstep((cross_chest_l_pre - 0.25) / 0.35)
+            * (1.0 - both_cross_w)
+            * (1.0 - tw_eff)
+        )
         z_arm_std = (
             rest_poise_u
             + 0.14 * max(0.0, over_v)
             + 0.24 * cross_chest
             + (0.44 * think_w if is_l else 0.0)
-            + 0.06 * math.sin(elb_bend_rad * 0.5)
+            + 0.06 * math.sin(elb_bend_rad * 0.5) * (1.0 - akimbo_w)
+            - 0.16 * akimbo_w
         )
         z_arm_fwd = z_arm_std * (1.0 - cross_t_arm) + zu_cross * cross_t_arm
         u_dir = _quat_rotate_vec(q_torso_base, np.array([u_vec_plane[0], u_vec_plane[1], z_arm_fwd], dtype=np.float32))
@@ -1816,10 +1833,11 @@ def evaluate_pose_dq_3d_ex(
 
         cross_chest_l = max(0.0, -sx_sign * float(l_vec_plane[0]))
         z_fore_std = (
-            max(z_arm_std, 0.26 * cross_chest_l)
+            max(z_arm_std, 0.26 * cross_chest_l * (1.0 - 0.65 * akimbo_w))
             + 0.16 * rest_hang_t
-            + 0.18 * math.sin(elb_bend_rad * 0.5)
+            + 0.18 * math.sin(elb_bend_rad * 0.5) * (1.0 - 0.55 * akimbo_w)
             + 0.95 * present_w
+            + 0.14 * akimbo_w
         )
         z_fore_base = z_fore_std * (1.0 - cross_t_arm) + zl_cross * cross_t_arm
         z_fore_fwd = (z_fore_base * (1.0 - think_w) + 0.46 * think_w) if is_l else z_fore_base
@@ -1880,7 +1898,8 @@ def evaluate_pose_dq_3d_ex(
         if user_pron_override is not None:
             eff_pronate_deg = float(user_pron_override)
         else:
-            eff_pronate_deg = pronate_deg
+            # Pronate wrists naturally onto the lateral iliac crest in Hands-on-Hips pose
+            eff_pronate_deg = pronate_deg * (1.0 - akimbo_w) + (-76.0) * akimbo_w
         eff_pronate_deg = max(-160.0, min(60.0, eff_pronate_deg))
 
         q_pronate = _quat_from_axis_angle(l_dir, -sx_sign * math.radians(eff_pronate_deg))
@@ -1909,8 +1928,8 @@ def evaluate_pose_dq_3d_ex(
         # In crossed-arms pose: top (L) hand curves softly over R bicep; under (R) hand tucks ulnarly down beneath L forearm
         cross_wri_flex = (12.0 if is_l else 10.0) * cross_t_arm
         cross_wri_uln = (0.0 if is_l else 18.0) * cross_t_arm
-        total_ext_deg = ext_tilt + wri_ext_deg + talk_ext_eff - 4.0 * cradle_w - cross_wri_flex - user_flex_deg
-        total_uln_deg = uln_tilt + wri_uln_deg + cross_wri_uln + user_dev_deg
+        total_ext_deg = ext_tilt + wri_ext_deg + 14.0 * akimbo_w + talk_ext_eff - 4.0 * cradle_w - cross_wri_flex - user_flex_deg
+        total_uln_deg = uln_tilt + wri_uln_deg + 8.0 * akimbo_w + cross_wri_uln + user_dev_deg
         q_hand_pure, eff_ext_deg, _ = _build_pure_wrist_swing(
             q_tw, rest.bone_dirs[h_b], sx_sign, total_ext_deg, total_uln_deg,
         )
