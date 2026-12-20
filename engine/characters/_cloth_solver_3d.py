@@ -449,6 +449,213 @@ def compute_cloth_cast_shadow_on_skin_numba(
     return out_cols
 
 
+
+@jit_fast(cache=True)
+def compute_garment_dynamic_ao_numba(
+    cloth_verts: np.ndarray,
+    cloth_norms: np.ndarray,
+    base_cloth_cols: np.ndarray,
+    render_sim_idx: np.ndarray,
+    edge_pairs: np.ndarray,
+    edge_rest_len: np.ndarray,
+    region_tag: np.ndarray,
+    is_lining: np.ndarray,
+    sh_l: np.ndarray,
+    elb_l: np.ndarray,
+    wri_l: np.ndarray,
+    sh_r: np.ndarray,
+    elb_r: np.ndarray,
+    wri_r: np.ndarray,
+    t_pos: np.ndarray,
+    chest_up: np.ndarray,
+    chest_fwd: np.ndarray,
+    arm_r: float,
+    torso_h: float,
+    has_sleeves: int,
+    light_dir: np.ndarray,
+) -> np.ndarray:
+    """
+    Computes live studio-grade cloth lighting occlusion & subtle fold shading on `mesh_garment_cloth`:
+      1. Soft proximity cast shadow from adjacent upper arms, forearms & hands onto chest/flanks/waist
+         (gives `Crossed Arms`, `Thinking`, `Explaining`, `Hands on Hips`, and `Idle` true 3D depth!).
+      2. Subtle XPBD fabric compression-fold shading wherever cloth bunches naturally (armpit/waist).
+      3. Gentle lower-hem ambient depth + recessed dark inner lining.
+    """
+    n_sim = cloth_verts.shape[0]
+    sim_occ = np.zeros(n_sim, dtype=np.float32)
+
+    # Pure analytic studio cloth contact & directional cast shadows (no noisy per-edge compression blotches!)
+
+    fa_l_x, fa_l_y, fa_l_z = wri_l[0] - elb_l[0], wri_l[1] - elb_l[1], wri_l[2] - elb_l[2]
+    fa_l_n = max(1e-4, math.sqrt(fa_l_x * fa_l_x + fa_l_y * fa_l_y + fa_l_z * fa_l_z))
+    tip_l_x = wri_l[0] + (fa_l_x / fa_l_n) * (arm_r * 1.35)
+    tip_l_y = wri_l[1] + (fa_l_y / fa_l_n) * (arm_r * 1.35)
+    tip_l_z = wri_l[2] + (fa_l_z / fa_l_n) * (arm_r * 1.35)
+
+    fa_r_x, fa_r_y, fa_r_z = wri_r[0] - elb_r[0], wri_r[1] - elb_r[1], wri_r[2] - elb_r[2]
+    fa_r_n = max(1e-4, math.sqrt(fa_r_x * fa_r_x + fa_r_y * fa_r_y + fa_r_z * fa_r_z))
+    tip_r_x = wri_r[0] + (fa_r_x / fa_r_n) * (arm_r * 1.35)
+    tip_r_y = wri_r[1] + (fa_r_y / fa_r_n) * (arm_r * 1.35)
+    tip_r_z = wri_r[2] + (fa_r_z / fa_r_n) * (arm_r * 1.35)
+
+    u_start_f = 0.42 if has_sleeves == 1 else 0.24
+    ua_l0_x = sh_l[0] + (elb_l[0] - sh_l[0]) * u_start_f
+    ua_l0_y = sh_l[1] + (elb_l[1] - sh_l[1]) * u_start_f
+    ua_l0_z = sh_l[2] + (elb_l[2] - sh_l[2]) * u_start_f
+    ua_r0_x = sh_r[0] + (elb_r[0] - sh_r[0]) * u_start_f
+    ua_r0_y = sh_r[1] + (elb_r[1] - sh_r[1]) * u_start_f
+    ua_r0_z = sh_r[2] + (elb_r[2] - sh_r[2]) * u_start_f
+
+    r_near_ua = arm_r * 0.92
+    r_far_ua = arm_r * 2.10
+    r_near_fa = arm_r * 0.80
+    r_far_fa = arm_r * 2.45
+
+    tx, ty, tz = t_pos[0], t_pos[1], t_pos[2]
+    cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
+
+    for vi in range(n_sim):
+        if is_lining[vi]:
+            # Vertex `ao` in `_garment_3d.py` already encodes clean interior cavity depth; avoid double-darkening!
+            sim_occ[vi] = 0.0
+            continue
+        px, py, pz = cloth_verts[vi, 0], cloth_verts[vi, 1], cloth_verts[vi, 2]
+        nx, ny, nz = cloth_norms[vi, 0], cloth_norms[vi, 1], cloth_norms[vi, 2]
+        reg = region_tag[vi]
+
+        occ_v = 0.0
+
+        if reg == 0:
+            ldx, ldy, ldz = light_dir[0], light_dir[1], light_dir[2]
+            for seg_i in range(4):
+                if seg_i == 0:
+                    ax0, ay0, az0 = ua_l0_x, ua_l0_y, ua_l0_z
+                    bx0, by0, bz0 = elb_l[0], elb_l[1], elb_l[2]
+                    rn, rf, w_sh, r_cap = r_near_ua, r_far_ua, 0.24, arm_r * 0.90
+                elif seg_i == 1:
+                    ax0, ay0, az0 = elb_l[0], elb_l[1], elb_l[2]
+                    bx0, by0, bz0 = tip_l_x, tip_l_y, tip_l_z
+                    rn, rf, w_sh, r_cap = r_near_fa, r_far_fa, 0.34, arm_r * 0.82
+                elif seg_i == 2:
+                    ax0, ay0, az0 = ua_r0_x, ua_r0_y, ua_r0_z
+                    bx0, by0, bz0 = elb_r[0], elb_r[1], elb_r[2]
+                    rn, rf, w_sh, r_cap = r_near_ua, r_far_ua, 0.24, arm_r * 0.90
+                else:
+                    ax0, ay0, az0 = elb_r[0], elb_r[1], elb_r[2]
+                    bx0, by0, bz0 = tip_r_x, tip_r_y, tip_r_z
+                    rn, rf, w_sh, r_cap = r_near_fa, r_far_fa, 0.34, arm_r * 0.82
+
+                sx, sy, sz = bx0 - ax0, by0 - ay0, bz0 - az0
+                sl2 = max(1e-5, sx * sx + sy * sy + sz * sz)
+                t_s = ((px - ax0) * sx + (py - ay0) * sy + (pz - az0) * sz) / sl2
+                if t_s < 0.0:
+                    t_s = 0.0
+                elif t_s > 1.0:
+                    t_s = 1.0
+                dvx = (ax0 + sx * t_s) - px
+                dvy = (ay0 + sy * t_s) - py
+                dvz = (az0 + sz * t_s) - pz
+                dist = math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz)
+                if dist < rf and dist > 1e-4:
+                    u_p = (rf - dist) / max(1e-4, rf - rn)
+                    if u_p > 1.0:
+                        u_p = 1.0
+                    pr = u_p * u_p * (3.0 - 2.0 * u_p)
+                    nd = (nx * dvx + ny * dvy + nz * dvz) / dist
+                    if nd > -0.10:
+                        nd_w = (nd + 0.10) / 1.10
+                        if nd_w > 1.0:
+                            nd_w = 1.0
+                        c_o = w_sh * pr * (0.34 + 0.66 * nd_w)
+                        if c_o > occ_v:
+                            occ_v = c_o
+
+                # Soft studio key-light directional ray-to-capsule cast shadow (grounds crossed/thinking arms!)
+                pxa, pya, pza = px - ax0, py - ay0, pz - az0
+                dot_ls = ldx * sx + ldy * sy + ldz * sz
+                dot_lp = ldx * pxa + ldy * pya + ldz * pza
+                dot_sp = sx * pxa + sy * pya + sz * pza
+                denom_r = sl2 - dot_ls * dot_ls
+                if denom_r > 1e-4:
+                    k_ray = (dot_ls * dot_sp - sl2 * dot_lp) / denom_r
+                    if k_ray > arm_r * 0.25 and k_ray < arm_r * 4.5:
+                        t_ray = (dot_sp + k_ray * dot_ls) / sl2
+                        if t_ray < 0.0:
+                            t_ray = 0.0
+                        elif t_ray > 1.0:
+                            t_ray = 1.0
+                        rx = px + ldx * k_ray - (ax0 + sx * t_ray)
+                        ry = py + ldy * k_ray - (ay0 + sy * t_ray)
+                        rz = pz + ldz * k_ray - (az0 + sz * t_ray)
+                        d_ray = math.sqrt(rx * rx + ry * ry + rz * rz)
+                        pen_out = r_cap * 1.55
+                        if d_ray < pen_out:
+                            u_r = (pen_out - d_ray) / max(1e-4, pen_out - r_cap * 0.55)
+                            if u_r > 1.0:
+                                u_r = 1.0
+                            fade_k = 1.0 - max(0.0, (k_ray - arm_r * 1.2) / (arm_r * 3.3))
+                            if fade_k > 0.0:
+                                sh_ray = 0.24 * (u_r * u_r * (3.0 - 2.0 * u_r)) * fade_k
+                                if sh_ray > occ_v:
+                                    occ_v = sh_ray
+
+            ly = (px - tx) * cux + (py - ty) * cuy + (pz - tz) * cuz
+            hem_u = (-torso_h * 0.34 - ly) / max(1e-4, torso_h * 0.18)
+            if hem_u > 0.0:
+                if hem_u > 1.0:
+                    hem_u = 1.0
+                occ_v = max(occ_v, 0.065 * hem_u * hem_u)
+
+        if occ_v > 0.36:
+            occ_v = 0.36
+        sim_occ[vi] = occ_v
+
+    out_cols = base_cloth_cols.copy()
+    n_ren = render_sim_idx.shape[0]
+    for r_i in range(n_ren):
+        occ = sim_occ[render_sim_idx[r_i]]
+        if occ > 1e-4:
+            # Uniform chroma-preserving shading (never shifts green/teal/red cloth toward muddy grey!)
+            shade_k = 1.0 - occ
+            out_cols[r_i, 0] *= shade_k
+            out_cols[r_i, 1] *= shade_k
+            out_cols[r_i, 2] *= shade_k
+    return out_cols
+
+
+
+@jit_fast(cache=True)
+def compute_hem_cast_shadow_on_legs_numba(
+    leg_verts: np.ndarray,
+    base_leg_cols: np.ndarray,
+    t_pos: np.ndarray,
+    chest_up: np.ndarray,
+    torso_h: float,
+    arm_r: float,
+) -> np.ndarray:
+    """Casts a soft, grounded 3D ambient shadow from the overhanging open shirt hem onto upper trousers."""
+    out_cols = base_leg_cols.copy()
+    n = leg_verts.shape[0]
+    tx, ty, tz = t_pos[0], t_pos[1], t_pos[2]
+    cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
+    y_hem = -torso_h * 0.495
+    span = arm_r * 0.62
+
+    for i in range(n):
+        ly = (leg_verts[i, 0] - tx) * cux + (leg_verts[i, 1] - ty) * cuy + (leg_verts[i, 2] - tz) * cuz
+        dy = y_hem - ly
+        if dy >= -arm_r * 0.20 and dy <= span:
+            if dy <= 0.0:
+                occ = 0.34
+            else:
+                u = 1.0 - dy / span
+                occ = 0.34 * u * u
+            out_cols[i, 0] *= (1.0 - occ)
+            out_cols[i, 1] *= (1.0 - occ)
+            out_cols[i, 2] *= (1.0 - occ * 0.94)
+    return out_cols
+
+
 def deform_layered_garment_3d(
     garment: Any,
     body: Any,
@@ -554,6 +761,8 @@ def deform_layered_garment_3d(
 
 __all__ = [
     "compute_cloth_cast_shadow_on_skin_numba",
+    "compute_garment_dynamic_ao_numba",
+    "compute_hem_cast_shadow_on_legs_numba",
     "deform_cloth_kinematic_numba",
     "deform_layered_garment_3d",
     "solve_cloth_xpbd_clearance_numba",

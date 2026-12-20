@@ -1,0 +1,369 @@
+diff --git a/engine/characters/_cloth_solver_3d.py b/engine/characters/_cloth_solver_3d.py
+--- a/engine/characters/_cloth_solver_3d.py
++++ b/engine/characters/_cloth_solver_3d.py
+@@ -472,6 +472,7 @@
+     arm_r: float,
+     torso_h: float,
+     has_sleeves: int,
++    light_dir: np.ndarray,
+ ) -> np.ndarray:
+     """
+     Computes live studio-grade cloth lighting occlusion & subtle fold shading on `mesh_garment_cloth`:
+@@ -547,23 +548,24 @@
+             occ_v = 0.11 * c_avg
+ 
+         if reg == 0:
++            ldx, ldy, ldz = light_dir[0], light_dir[1], light_dir[2]
+             for seg_i in range(4):
+                 if seg_i == 0:
+                     ax0, ay0, az0 = ua_l0_x, ua_l0_y, ua_l0_z
+                     bx0, by0, bz0 = elb_l[0], elb_l[1], elb_l[2]
+-                    rn, rf, w_sh = r_near_ua, r_far_ua, 0.20
++                    rn, rf, w_sh, r_cap = r_near_ua, r_far_ua, 0.24, arm_r * 0.90
+                 elif seg_i == 1:
+                     ax0, ay0, az0 = elb_l[0], elb_l[1], elb_l[2]
+                     bx0, by0, bz0 = tip_l_x, tip_l_y, tip_l_z
+-                    rn, rf, w_sh = r_near_fa, r_far_fa, 0.25
++                    rn, rf, w_sh, r_cap = r_near_fa, r_far_fa, 0.34, arm_r * 0.82
+                 elif seg_i == 2:
+                     ax0, ay0, az0 = ua_r0_x, ua_r0_y, ua_r0_z
+                     bx0, by0, bz0 = elb_r[0], elb_r[1], elb_r[2]
+-                    rn, rf, w_sh = r_near_ua, r_far_ua, 0.20
++                    rn, rf, w_sh, r_cap = r_near_ua, r_far_ua, 0.24, arm_r * 0.90
+                 else:
+                     ax0, ay0, az0 = elb_r[0], elb_r[1], elb_r[2]
+                     bx0, by0, bz0 = tip_r_x, tip_r_y, tip_r_z
+-                    rn, rf, w_sh = r_near_fa, r_far_fa, 0.25
++                    rn, rf, w_sh, r_cap = r_near_fa, r_far_fa, 0.34, arm_r * 0.82
+ 
+                 sx, sy, sz = bx0 - ax0, by0 - ay0, bz0 - az0
+                 sl2 = max(1e-5, sx * sx + sy * sy + sz * sz)
+@@ -586,9 +588,38 @@
+                         nd_w = (nd + 0.10) / 1.10
+                         if nd_w > 1.0:
+                             nd_w = 1.0
+-                        c_o = w_sh * pr * (0.28 + 0.72 * nd_w)
++                        c_o = w_sh * pr * (0.34 + 0.66 * nd_w)
+                         if c_o > occ_v:
+                             occ_v = c_o
++
++                # Soft studio key-light directional ray-to-capsule cast shadow (grounds crossed/thinking arms!)
++                pxa, pya, pza = px - ax0, py - ay0, pz - az0
++                dot_ls = ldx * sx + ldy * sy + ldz * sz
++                dot_lp = ldx * pxa + ldy * pya + ldz * pza
++                dot_sp = sx * pxa + sy * pya + sz * pza
++                denom_r = sl2 - dot_ls * dot_ls
++                if denom_r > 1e-4:
++                    k_ray = (dot_ls * dot_sp - sl2 * dot_lp) / denom_r
++                    if k_ray > arm_r * 0.25 and k_ray < arm_r * 4.5:
++                        t_ray = (dot_sp + k_ray * dot_ls) / sl2
++                        if t_ray < 0.0:
++                            t_ray = 0.0
++                        elif t_ray > 1.0:
++                            t_ray = 1.0
++                        rx = px + ldx * k_ray - (ax0 + sx * t_ray)
++                        ry = py + ldy * k_ray - (ay0 + sy * t_ray)
++                        rz = pz + ldz * k_ray - (az0 + sz * t_ray)
++                        d_ray = math.sqrt(rx * rx + ry * ry + rz * rz)
++                        pen_out = r_cap * 1.55
++                        if d_ray < pen_out:
++                            u_r = (pen_out - d_ray) / max(1e-4, pen_out - r_cap * 0.55)
++                            if u_r > 1.0:
++                                u_r = 1.0
++                            fade_k = 1.0 - max(0.0, (k_ray - arm_r * 1.2) / (arm_r * 3.3))
++                            if fade_k > 0.0:
++                                sh_ray = 0.24 * (u_r * u_r * (3.0 - 2.0 * u_r)) * fade_k
++                                if sh_ray > occ_v:
++                                    occ_v = sh_ray
+ 
+             ly = (px - tx) * cux + (py - ty) * cuy + (pz - tz) * cuz
+             hem_u = (-torso_h * 0.34 - ly) / max(1e-4, torso_h * 0.18)
+@@ -609,6 +640,39 @@
+             out_cols[r_i, 0] *= (1.0 - occ * 0.96)
+             out_cols[r_i, 1] *= (1.0 - occ * 1.04)
+             out_cols[r_i, 2] *= (1.0 - occ * 0.92)
++    return out_cols
++
++
++
++@jit_fast(cache=True)
++def compute_hem_cast_shadow_on_legs_numba(
++    leg_verts: np.ndarray,
++    base_leg_cols: np.ndarray,
++    t_pos: np.ndarray,
++    chest_up: np.ndarray,
++    torso_h: float,
++    arm_r: float,
++) -> np.ndarray:
++    """Casts a soft, grounded 3D ambient shadow from the overhanging open shirt hem onto upper trousers."""
++    out_cols = base_leg_cols.copy()
++    n = leg_verts.shape[0]
++    tx, ty, tz = t_pos[0], t_pos[1], t_pos[2]
++    cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
++    y_hem = -torso_h * 0.495
++    span = arm_r * 0.62
++
++    for i in range(n):
++        ly = (leg_verts[i, 0] - tx) * cux + (leg_verts[i, 1] - ty) * cuy + (leg_verts[i, 2] - tz) * cuz
++        dy = y_hem - ly
++        if dy >= -arm_r * 0.20 and dy <= span:
++            if dy <= 0.0:
++                occ = 0.34
++            else:
++                u = 1.0 - dy / span
++                occ = 0.34 * u * u
++            out_cols[i, 0] *= (1.0 - occ)
++            out_cols[i, 1] *= (1.0 - occ)
++            out_cols[i, 2] *= (1.0 - occ * 0.94)
+     return out_cols
+ 
+ 
+@@ -718,6 +782,7 @@
+ __all__ = [
+     "compute_cloth_cast_shadow_on_skin_numba",
+     "compute_garment_dynamic_ao_numba",
++    "compute_hem_cast_shadow_on_legs_numba",
+     "deform_cloth_kinematic_numba",
+     "deform_layered_garment_3d",
+     "solve_cloth_xpbd_clearance_numba",
+diff --git a/engine/characters/_garment_3d.py b/engine/characters/_garment_3d.py
+--- a/engine/characters/_garment_3d.py
++++ b/engine/characters/_garment_3d.py
+@@ -455,22 +455,24 @@
+         chest_td_f,
+     ) = _compute_torso_profile_envelope(config, sh_x_2d, td_base, cc_t=cc_g)
+ 
+-    # Tailored athletic fit: follows the body's real V-taper + gentle hip curve (zero boxy cylinder!)
+-    ease_tor = ar * (0.125 if is_tank else 0.165)
+-    ease_z = ar * (0.125 if is_tank else 0.155)
+-    y_hem = -th * 0.496
+-    axilla_y_g = max(th * 0.11, sh_y_hyb - ar * (1.14 if is_tank else 1.06))
+-    y_sh_top_g = min(th * 0.484, max(th * (0.456 if is_tank else 0.435), sh_y_hyb + ar * (0.98 if is_tank else 1.05)))
++    # Tailored athletic fit: follows the body's real V-taper + snug hip drape (zero boxy tin-can hem!)
++    ease_tor = ar * (0.115 if is_tank else 0.160)
++    ease_z = ar * (0.115 if is_tank else 0.150)
++    y_hem = -th * 0.494
++    axilla_y_g = max(th * 0.10, sh_y_hyb - ar * (1.20 if is_tank else 1.06))
++    y_sh_top_g = min(th * 0.486, max(th * (0.464 if is_tank else 0.435), sh_y_hyb + ar * (0.98 if is_tank else 1.05)))
+ 
+     hw_jeans = hw_hem * hem_turn * 0.945
+-    hw_chest_g = max(hw_chest * 0.985, float(body.sdf_torso_radii[0]) + ease_tor * 0.80)
+-    hw_waist_g = min(hw_chest_g * (0.925 if is_tank else 0.945), max(hw_waist * 0.975, hw_jeans * 0.995 + ease_tor * 0.28))
+-    hw_hip_g = max(hw_waist_g * 1.015, hw_jeans * 1.015 + ease_tor * 0.32)
+-    hw_hem_g = max(hw_jeans * 1.022 + ease_tor * 0.22, hw_hip_g * 0.992)
+-
+-    ax_hw_g = (max(sh_x_hyb * 0.905 * cc_g + ease_tor * 0.48, float(body.sdf_torso_radii[0]) + ease_tor * 0.92)) if is_tank else (sh_x_hyb * 0.935 * cc_g + ease_tor * 0.50)
+-    sh_hw_g = (sh_x_hyb * 0.840 * cc_g + ease_tor * 0.38) if is_tank else (sh_x_hyb * 0.950 * cc_g + ease_tor * 0.50)
+-    top_hw_g = (sh_x_hyb * 0.780 * cc_g + ease_tor * 0.32) if is_tank else (sh_x_hyb * 0.930 * cc_g + ease_tor * 0.42)
++    hw_chest_g = max(hw_chest * 0.975, float(body.sdf_torso_radii[0]) + ease_tor * 0.75)
++    hw_waist_g = min(hw_chest_g * (0.915 if is_tank else 0.940), max(hw_waist * 0.965, hw_jeans * 0.985 + ease_tor * 0.18))
++    hw_hip_g = max(hw_waist_g * 1.012, hw_jeans * 1.005 + ease_tor * 0.22)
++    hw_hem_g = max(hw_jeans * 1.012 + ease_tor * 0.14, hw_hip_g * 0.988)
++
++    # For TANK_TOP: narrow tailored shoulder strap (`top_hw_g ~ 0.66 * sh_x`) sweeping into a smooth parabolic armhole!
++    nk_r_x_pre = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
++    ax_hw_g = (max(sh_x_hyb * 0.895 * cc_g + ease_tor * 0.42, float(body.sdf_torso_radii[0]) + ease_tor * 0.88)) if is_tank else (sh_x_hyb * 0.935 * cc_g + ease_tor * 0.50)
++    sh_hw_g = (max(nk_r_x_pre * 1.88, sh_x_hyb * 0.765 * cc_g)) if is_tank else (sh_x_hyb * 0.950 * cc_g + ease_tor * 0.50)
++    top_hw_g = (max(nk_r_x_pre * 1.72, sh_x_hyb * 0.655 * cc_g)) if is_tank else (sh_x_hyb * 0.930 * cc_g + ease_tor * 0.42)
+ 
+     # Deep, natural U-scoop neckline for TANK_TOP and crisp crew-neck U-dip for T_SHIRT
+     dip_front = th * (0.138 if is_tank else 0.064)
+@@ -530,35 +532,37 @@
+             sc_h = 1.0 if r_i == 0 else 0.55
+             coords = [(px, py + _hem_curve_dy(ci, sc_h), pz) for ci, (px, py, pz) in enumerate(coords)]
+         elif r_i == 5:
+-            z_diag = ar * (0.86 if is_tank else 0.96)
+-            z_side = ar * (0.54 if is_tank else 0.62)
++            z_diag = ar * (0.84 if is_tank else 0.96)
++            z_side = ar * (0.52 if is_tank else 0.62)
+             new_c = []
+             for ci, (px, py, pz) in enumerate(coords):
+                 dy_sc = -dip_front * 0.24 if (is_tank and ci == 0) else (-dip_front * 0.14 if (is_tank and ci in (1, 15)) else 0.0)
+                 if ci in (2, 6, 10, 14):
+                     pz_n = math.copysign(max(abs(pz), z_diag), pz) if abs(pz) > 1e-4 else pz
+-                    dy_ov = ar * (0.14 if is_tank else 0.03)
+-                    new_c.append((px, py + dy_ov, pz_n))
++                    px_ov = px * (1.03 if is_tank else 1.0)
++                    dy_ov = ar * (0.16 if is_tank else 0.03)
++                    new_c.append((px_ov, py + dy_ov, pz_n))
+                 elif ci in (3, 5, 11, 13):
+                     pz_n = math.copysign(min(abs(pz), z_side), pz) if abs(pz) > 1e-4 else pz
+-                    new_c.append((px, py + (ar * 0.04 if is_tank else 0.0), pz_n))
++                    new_c.append((px, py + (ar * 0.03 if is_tank else 0.0), pz_n))
+                 else:
+                     new_c.append((px, py + dy_sc, pz))
+             coords = new_c
+         elif r_i == 6:
+-            z_mid = ar * (0.90 if is_tank else 1.04)
++            z_mid = ar * (0.86 if is_tank else 1.04)
+             new_c = []
+             for ci, (px, py, pz) in enumerate(coords):
+                 dy_sc = -dip_front * 0.56 if ci == 0 else (-dip_front * 0.34 if ci in (1, 15) else (-dip_back * 0.35 if ci == 8 else 0.0))
+                 if ci in (2, 6, 10, 14):
+                     pz_n = math.copysign(max(abs(pz), z_mid), pz) if abs(pz) > 1e-4 else pz
+-                    new_c.append((px, py, pz_n))
++                    px_sc = px * (0.93 if is_tank else 1.0)
++                    new_c.append((px_sc, py, pz_n))
+                 else:
+                     new_c.append((px, py + dy_sc, pz))
+             coords = new_c
+         elif r_i == 7:
+-            z_top_d = ar * (0.72 if is_tank else 0.88)
+-            z_top_s = ar * (0.44 if is_tank else 0.56)
++            z_top_d = ar * (0.66 if is_tank else 0.88)
++            z_top_s = ar * (0.38 if is_tank else 0.56)
+             y_sh_mid = 0.50 * (col_side_y + y_sh_top_g)
+             new_c = []
+             for ci, (px, py, pz) in enumerate(coords):
+@@ -573,13 +577,21 @@
+                     new_c.append((px, col_side_y + dy_nk, -tdb * 0.95))
+                 elif ci in (2, 6, 10, 14):
+                     pz_n = math.copysign(min(max(abs(pz), z_top_d), max(tdf, tdb) * 0.96), pz)
+-                    y_ov = (0.58 * py + 0.42 * y_sh_mid) if is_tank else (0.65 * py + 0.35 * y_sh_mid)
+-                    new_c.append((px, y_ov + dy_nk * 0.50, pz_n))
++                    if is_tank:
++                        new_c.append((px * 1.04, 0.52 * py + 0.48 * y_sh_mid + dy_nk * 0.42, pz_n))
++                    else:
++                        new_c.append((px, 0.65 * py + 0.35 * y_sh_mid + dy_nk * 0.50, pz_n))
+                 elif ci in (3, 5, 11, 13):
+                     pz_n = math.copysign(min(abs(pz), z_top_s), pz)
+-                    new_c.append((px, py, pz_n))
++                    if is_tank:
++                        new_c.append((px * 0.97, 0.62 * py + 0.38 * col_side_y, pz_n))
++                    else:
++                        new_c.append((px, py, pz_n))
+                 else:
+-                    new_c.append((px, py, 0.0))
++                    if is_tank:
++                        new_c.append((px * 0.95, 0.60 * py + 0.40 * col_side_y, 0.0))
++                    else:
++                        new_c.append((px, py, 0.0))
+             coords = new_c
+ 
+         w_base = _torso_weights_at_y(yn)
+@@ -656,7 +668,7 @@
+     top_f_z = float(builder.verts[rings[-1][0]][2])
+     top_b_z = abs(float(builder.verts[rings[-1][8]][2]))
+     nk_zc = min(tw_2d * 0.045, max(0.0, top_f_z * 0.72 - nk_r_z * 1.10))
+-    col_rx = min(top_hw_g * (0.76 if is_tank else 0.70), max(nk_r_x * 1.28, nk_r_x * (1.52 if is_tank else 1.32)))
++    col_rx = min(top_hw_g * (0.74 if is_tank else 0.70), max(nk_r_x * 1.24, nk_r_x * (1.42 if is_tank else 1.32)))
+     col_rz_f = min(max(nk_r_z * 1.16, top_f_z * 0.84 - nk_zc), nk_r_z * (1.42 if is_tank else 1.28))
+     col_rz_b = min(max(nk_r_z * 1.14, top_b_z * 0.80 + nk_zc), nk_r_z * (1.36 if is_tank else 1.24))
+     w_col = {BONE_INDEX["spine_chest"]: 1.0}
+@@ -774,17 +786,21 @@
+             r_arm_bev: List[int] = []
+             r_arm_lip: List[int] = []
+             r_arm_in: List[int] = []
+-            for p_xyz in p_pts:
++            # Compute smooth surface-tangent armhole binding: hugs the tailored strap & chest curve with ZERO shoulder wings!
++            for idx_p, p_xyz in enumerate(p_pts):
+                 rad_v = p_xyz - p_ctr
+                 rad_l = max(1e-4, float(np.linalg.norm(rad_v)))
+                 rad_u = rad_v / rad_l
+-                w_v = {BONE_INDEX["spine_chest"]: 0.86, clav_b: 0.14}
+-                p_b = p_xyz + out_x * (ar * 0.036) + rad_u * (ar * 0.016)
+-                p_l = p_xyz + out_x * (ar * 0.056) - rad_u * (ar * 0.002)
+-                p_i = p_xyz + out_x * (ar * 0.032) - rad_u * (ar * 0.020)
+-                r_arm_bev.append(_add_gvert(p_b, dict(w_v), 0.80, 0.96, 0, False, 0.01))
+-                r_arm_lip.append(_add_gvert(p_l, dict(w_v), 0.84, 0.82, 0, False, 0.0))
+-                r_arm_in.append(_add_gvert(p_i, dict(w_v), 0.88, 0.42, 0, True, 0.0))
++                n_loc = np.array([p_xyz[0] * 0.85, max(0.0, p_xyz[1] - sh_y_hyb) * 0.35, p_xyz[2] * 1.15], dtype=np.float64)
++                n_loc /= max(1e-4, float(np.linalg.norm(n_loc)))
++                w_v = {BONE_INDEX["spine_chest"]: 0.88, clav_b: 0.12}
++                # Low-profile plush binding stepping monotonically along the armhole edge (0 bowties across all builds!)
++                p_b = p_xyz + out_x * (ar * 0.030) + n_loc * (ar * 0.020) + rad_u * (ar * 0.016)
++                p_l = p_xyz + out_x * (ar * 0.044) + n_loc * (ar * 0.010) - rad_u * (ar * 0.002)
++                p_i = p_xyz + out_x * (ar * 0.022) - n_loc * (ar * 0.014) - rad_u * (ar * 0.018)
++                r_arm_bev.append(_add_gvert(p_b, dict(w_v), 0.82, 0.96, 0, False, 0.005))
++                r_arm_lip.append(_add_gvert(p_l, dict(w_v), 0.86, 0.82, 0, False, 0.0))
++                r_arm_in.append(_add_gvert(p_i, dict(w_v), 0.90, 0.42, 0, True, 0.0))
+ 
+             u_trim_se = (au1 - (au1 - au0) * 0.08) if is_l else (au0 + (au1 - au0) * 0.08)
+             u_trim_md = (au1 - (au1 - au0) * 0.05) if is_l else (au0 + (au1 - au0) * 0.05)
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -29,6 +29,7 @@
+ from ._cloth_solver_3d import (
+     compute_cloth_cast_shadow_on_skin_numba,
+     compute_garment_dynamic_ao_numba,
++    compute_hem_cast_shadow_on_legs_numba,
+     deform_layered_garment_3d,
+ )
+ from ._legs_3d import (
+@@ -1974,10 +1975,11 @@
+                 canvas.drawPath(sp_star, skia.Paint(Color=skia.ColorSetARGB(255, 250, 206, 40), AntiAlias=True))
+                 canvas.drawPath(sp_star, skia.Paint(Color=skia.ColorSetARGB(220, 192, 134, 14), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.4, tw_px * 0.006), AntiAlias=True))
+ 
+-        st_col = (max(0, int(r_c * 0.66)), max(0, int(g_c * 0.66)), max(0, int(b_c * 0.66)))
++        # Delicate tonal double-needle coverstitch + soft woven hem-fold sheen (clean even in 3x zoom!)
++        st_col = (max(0, int(r_c * 0.72)), max(0, int(g_c * 0.70)), max(0, int(b_c * 0.72)))
+         hem_span = tw_px * 0.85
+         hem_dip = th_px * 0.024
+-        for dy_s in (th_px * 0.044, th_px * 0.032):
++        for dy_s in (th_px * 0.042, th_px * 0.031):
+             yh = bot_y - dy_s
+             hp = skia.Path()
+             hp.moveTo(float(ox - hem_span), float(yh - hem_dip * 0.5))
+@@ -1985,13 +1987,21 @@
+             canvas.drawPath(
+                 hp,
+                 skia.Paint(
+-                    Color=skia.ColorSetARGB(68, *st_col),
++                    Color=skia.ColorSetARGB(38, *st_col),
+                     Style=skia.Paint.kStroke_Style,
+-                    StrokeWidth=max(1.0, tw_px * 0.0042),
+-                    PathEffect=skia.DashPathEffect.Make([5.0, 3.5], 0.0),
++                    StrokeWidth=max(0.9, tw_px * 0.0034),
++                    PathEffect=skia.DashPathEffect.Make([4.0, 2.5], 0.0),
+                     AntiAlias=True,
+                 ),
+             )
++        yh_hi = bot_y - th_px * 0.022
++        hp_hi = skia.Path()
++        hp_hi.moveTo(float(ox - hem_span), float(yh_hi - hem_dip * 0.5))
++        hp_hi.quadTo(float(ox), float(yh_hi + hem_dip), float(ox + hem_span), float(yh_hi - hem_dip * 0.5))
++        canvas.drawPath(
++            hp_hi,
++            skia.Paint(Color=skia.ColorSetARGB(22, 255, 252, 248), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, tw_px * 0.0038), AntiAlias=True),
++        )
+         if (not is_back_q) and cfg is not None and getattr(cfg, "chest_logo_path", None):
+             try:
+                 from ._clothing_casual import _draw_chest_logo
+@@ -2688,6 +2698,9 @@
+             np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+             dq_r, dq_d,
+         )[0]
++        l_rad_g = math.radians(float(getattr(rig.config, "light_angle", -42.0)))
++        ld_raw = np.array([math.cos(l_rad_g) * 0.72, -math.sin(l_rad_g) * 0.68, 0.78], dtype=np.float32)
++        ld_raw /= max(1e-5, float(np.linalg.norm(ld_raw)))
+         dyn_garment_cols = compute_garment_dynamic_ao_numba(
+             g_sim_v,
+             g_sim_n,
+@@ -2709,6 +2722,7 @@
+             float(rp.arm_r),
+             float(rp.torso_h),
+             1 if garment.has_sleeves else 0,
++            ld_raw,
+         )
+ 
+     light_ang = float(getattr(rig.config, "light_angle", -42.0))
+@@ -3033,7 +3047,17 @@
+         if cross_R:
+             _update_gl_mesh_geom(mesh_rarm_cloth, rarm_cloth_v_idx, ren_v, ren_n)
+             _update_gl_mesh_geom(mesh_rarm_skin, rarm_skin_v_idx, ren_v, ren_n, dyn_skin_cols)
+-        mesh_legs.update_geometry(verts=leg_v, normals=leg_n)
++        dyn_leg_cols = None
++        if garment is not None and is_bare_hyb:
++            dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
++                leg_v,
++                legs_data.mesh.render_colors,
++                t_pos_sh,
++                c_up_sh,
++                float(rp.torso_h),
++                float(rp.arm_r),
++            )
++        mesh_legs.update_geometry(verts=leg_v, normals=leg_n, colors=dyn_leg_cols)
+ 
+     canvas = getattr(surface, "canvas", None)
+     use_cache = getattr(rig, "enable_stamp_cache", True) and (canvas is not None)

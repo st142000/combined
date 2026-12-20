@@ -1,13 +1,13 @@
 """
-Parametric Independent Open-Hemmed 3D Garment Shells (`_garment_3d.py`) — Phase 2.
+Parametric Independent Open-Hemmed 3D Garment Shells (`_garment_3d.py`) — Phase 2 v2 (Studio Tailored Lookdev).
 
-Generates independent, un-welded cloth shells worn over `BareBodyData`:
-- `ShirtStyle.T_SHIRT`: 16-gon tailored cotton torso with rolled crew-neck collar, rolled
-  open waist hem overhanging jeans, and independent 12-gon hollow open short sleeves with
-  rounded cotton cuffs & dark recessed interior lining (never welded to arm skin!).
-- `ShirtStyle.TANK_TOP`: 16-gon athletic sleeveless shell with scooped front/back neckline,
-  smooth shoulder straps, and rolled 3D ribbed armhole cuffs leaving bare deltoids & arms
-  100% free.
+Generates studio-tailored, un-welded cloth shells worn over `BareBodyData`:
+- `ShirtStyle.T_SHIRT`: 16-gon tailored cotton torso with V-taper waist, gently curved shirt-tail
+  hem overhanging jeans, smooth U-dipped crew-neck with dedicated ribbed collar UV band, and
+  independent 12-gon hollow open short sleeves with rounded double-needle cuffs & dark recessed lining.
+- `ShirtStyle.TANK_TOP`: 16-gon athletic sleeveless shell with tailored chest-to-waist taper,
+  deep smooth U-scoop front & back neckline with matching ribbed collar binding, smooth rounded
+  oval armhole curves, and flush-hugging 3D ribbed armhole cuffs (zero sharp shoulder horns!).
 - Exact rest-pose barycentric binding to underlying `BareBodyData` triangles, structural +
   bending XPBD constraints, anisotropic tether/gravity weights, and discrete harmonic cloth
   skinning weights (`L W = 0`).
@@ -37,6 +37,9 @@ from ._manifold_3d import (
 )
 from ._prim_torso import _get_shoulder_specs, get_neck_specs
 from .types import ShirtStyle
+
+# Dedicated horizontal ribbed collar UV band tucked cleanly at the top edge of the atlas (zero bleed into torso/arms!)
+UV_GARMENT_COLLAR = (0.04, 0.004, 0.46, 0.030)
 
 
 @dataclass
@@ -222,7 +225,7 @@ def _bind_cloth_to_body_surface(
             bind_tri[v_chunk] = tri_sub[rows, best_j].astype(np.int32)
             bind_bary[v_chunk] = bary_sub[rows, best_j].astype(np.float32)
 
-    bind_min_clear = np.where(cloth_is_lining, ar * 0.024, ar * 0.055).astype(np.float32)
+    bind_min_clear = np.where(cloth_is_lining, ar * 0.020, ar * 0.048).astype(np.float32)
     return bind_tri, bind_bary, bind_min_clear
 
 
@@ -422,7 +425,7 @@ def build_garment_shell(
     config: Any,
     subdiv_levels: int = 2,
 ) -> GarmentShellData:
-    """Builds an independent open-hemmed 3D garment shell (`T_SHIRT` or `TANK_TOP`) over `body`."""
+    """Builds an independent, studio-tailored open-hemmed 3D garment shell (`T_SHIRT` or `TANK_TOP`) over `body`."""
     shirt_style = _resolve_effective_shirt_style(config)
     is_tank = (shirt_style == ShirtStyle.TANK_TOP) or (
         str(getattr(config, "sleeve_length", "auto") or "auto").strip().lower() == "sleeveless"
@@ -452,30 +455,50 @@ def build_garment_shell(
         chest_td_f,
     ) = _compute_torso_profile_envelope(config, sh_x_2d, td_base, cc_t=cc_g)
 
-    ease_tor = ar * (0.16 if is_tank else 0.19)
-    ease_z = ar * (0.15 if is_tank else 0.17)
-    y_hem = -th * 0.502
-    axilla_y_g = max(th * 0.11, sh_y_hyb - ar * (1.08 if is_tank else 1.06))
-    y_sh_top_g = min(th * 0.486, max(th * (0.456 if is_tank else 0.435), sh_y_hyb + ar * (0.98 if is_tank else 1.06)))
+    # Tailored athletic fit: follows the body's real V-taper + snug hip drape (zero boxy tin-can hem!)
+    ease_tor = ar * (0.115 if is_tank else 0.160)
+    ease_z = ar * (0.115 if is_tank else 0.150)
+    y_hem = -th * 0.494
+    axilla_y_g = max(th * 0.10, sh_y_hyb - ar * (1.20 if is_tank else 1.06))
+    y_sh_top_g = min(th * 0.486, max(th * (0.464 if is_tank else 0.435), sh_y_hyb + ar * (0.98 if is_tank else 1.05)))
 
-    hw_hem_g = max(hw_hem * 1.02, float(body.sdf_torso_radii[0]) + ease_tor * 0.85)
-    hw_hip_g = max(hw_hip * 1.01, float(body.sdf_torso_radii[0]) + ease_tor * 0.78)
-    hw_waist_g = max(hw_waist * 1.01, float(body.sdf_torso_radii[0]) * 0.96 + ease_tor * 0.72)
-    hw_chest_g = max(hw_chest * 1.02, float(body.sdf_torso_radii[0]) + ease_tor)
+    # Match `_legs_3d.py` exact trouser waistband width (`x_hip_straight = hw_hem * 0.945`) + Catmull-Clark clearance
+    # so jeans/trousers NEVER poke through the side of the shirt hem at any yaw angle!
+    hw_jeans = hw_hem * 0.945
+    hw_chest_g = max(hw_chest * 0.985, float(body.sdf_torso_radii[0]) + ease_tor * 0.78)
+    hw_waist_g = max(
+        min(hw_chest_g * (0.935 if is_tank else 0.955), hw_waist * 0.975),
+        hw_jeans * 1.028 + ar * 0.04,
+    )
+    hw_hip_g = max(hw_waist_g * 1.012, hw_jeans * 1.055 + ar * 0.07)
+    hw_hem_g = max(hw_jeans * 1.062 + ar * 0.08, hw_hip_g * 1.004)
 
-    ax_hw_g = (sh_x_hyb * 0.88 * cc_g + ease_tor * 0.52) if is_tank else (sh_x_hyb * 0.94 * cc_g + ease_tor * 0.55)
-    sh_hw_g = (sh_x_hyb * 0.84 * cc_g + ease_tor * 0.45) if is_tank else (sh_x_hyb * 0.955 * cc_g + ease_tor * 0.55)
-    top_hw_g = (sh_x_hyb * 0.78 * cc_g + ease_tor * 0.38) if is_tank else (sh_x_hyb * 0.935 * cc_g + ease_tor * 0.45)
+    # For TANK_TOP: narrow tailored shoulder strap (`top_hw_g ~ 0.66 * sh_x`) sweeping into a smooth parabolic armhole!
+    nk_r_x_pre = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
+    ax_hw_g = (max(sh_x_hyb * 0.895 * cc_g + ease_tor * 0.42, float(body.sdf_torso_radii[0]) + ease_tor * 0.88)) if is_tank else (sh_x_hyb * 0.935 * cc_g + ease_tor * 0.50)
+    sh_hw_g = (max(nk_r_x_pre * 1.88, sh_x_hyb * 0.765 * cc_g)) if is_tank else (sh_x_hyb * 0.950 * cc_g + ease_tor * 0.50)
+    top_hw_g = (max(nk_r_x_pre * 1.72, sh_x_hyb * 0.655 * cc_g)) if is_tank else (sh_x_hyb * 0.930 * cc_g + ease_tor * 0.42)
+
+    # Deep, natural U-scoop neckline for TANK_TOP and crisp crew-neck U-dip for T_SHIRT
+    dip_front = th * (0.138 if is_tank else 0.064)
+    dip_back = th * (0.036 if is_tank else 0.010)
+
+    def _neck_scoop_dy(ci: int) -> float:
+        """Smooth C2 neckline scoop drop shared uniformly across rings[-1] and all collar rings."""
+        c_phi = math.cos(ci * (2.0 * math.pi / 16.0))
+        if c_phi >= 0.0:
+            return -dip_front * (c_phi ** 1.65)
+        return -dip_back * ((-c_phi) ** 1.65)
 
     torso_levels = [
-        (y_hem,           hw_hem_g,         hem_td_f + ease_z * 0.80,   hem_td_b + ease_z * 0.80,   0.00, 0.00, 0.72, 0.20),
-        (-th * 0.445,     hw_hem_g * 0.995, hem_td_f + ease_z * 0.80,   hem_td_b + ease_z * 0.80,   0.00, 0.06, 0.74, 0.14),
-        (-th * 0.32,      hw_hip_g,         hip_td_f + ease_z * 0.78,   hip_td_b + ease_z * 0.78,   0.00, 0.22, 0.72, 0.10),
-        (-th * 0.14,      hw_waist_g,       waist_td_f + ease_z * 0.78, waist_td_b + ease_z * 0.78, 0.00, 0.44, 0.68, 0.08),
-        (th * 0.06,       hw_chest_g,       chest_td_f + ease_z * 0.85, td_base * 0.46 + ease_z,    0.26, 0.66, 0.64, 0.06),
-        (axilla_y_g,      ax_hw_g,          td_base * 0.48 + ease_z,    td_base * 0.47 + ease_z,    0.34, 0.80, 0.40, 0.12),
-        (sh_y_hyb,        sh_hw_g,          td_base * 0.46 + ease_z,    td_base * 0.46 + ease_z,    0.20, 0.90, 0.56, 0.06),
-        (y_sh_top_g,      top_hw_g,         td_base * 0.41 + ease_z * 0.85, td_base * 0.42 + ease_z * 0.85, 0.00, 1.00, 0.84, 0.00),
+        (y_hem,           hw_hem_g,         hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.00, 0.72, 0.18),
+        (-th * 0.435,     hw_hem_g * 0.994, hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.06, 0.74, 0.12),
+        (-th * 0.31,      hw_hip_g,         hip_td_f + ease_z * 0.68,   hip_td_b + ease_z * 0.68,   0.00, 0.22, 0.72, 0.08),
+        (-th * 0.13,      hw_waist_g,       waist_td_f + ease_z * 0.70, waist_td_b + ease_z * 0.70, 0.00, 0.44, 0.68, 0.06),
+        (th * 0.06,       hw_chest_g,       chest_td_f + ease_z * 0.80, td_base * 0.46 + ease_z,    0.28, 0.66, 0.64, 0.05),
+        (axilla_y_g,      ax_hw_g,          td_base * 0.48 + ease_z,    td_base * 0.47 + ease_z,    0.34, 0.80, 0.42, 0.10),
+        (sh_y_hyb,        sh_hw_g,          td_base * 0.46 + ease_z,    td_base * 0.46 + ease_z,    0.20, 0.90, 0.56, 0.05),
+        (y_sh_top_g,      top_hw_g,         td_base * 0.41 + ease_z * 0.82, td_base * 0.42 + ease_z * 0.82, 0.00, 1.00, 0.84, 0.00),
     ]
 
     builder = _QuadCageBuilder()
@@ -501,58 +524,82 @@ def build_garment_shell(
     rings: List[List[int]] = []
     skip_set = {(6, 3), (6, 4), (6, 5), (6, 11), (6, 12), (6, 13)}
     top_c_y = th * (0.484 if is_tank else 0.494)
-    col_side_y = th * (0.488 if is_tank else 0.492)
+    col_side_y = th * (0.486 if is_tank else 0.492)
+
+    def _hem_curve_dy(ci: int, amp_scale: float = 1.0) -> float:
+        """Clean studio-level hem (ultra-gentle 0.15% front drape, zero side-seam saddle notch!)."""
+        c2 = math.cos(2.0 * ci * (2.0 * math.pi / 16.0))
+        return (-0.0015 * th * c2) * amp_scale
 
     for r_i, (y_v, hw_x, tdf, tdb, pec, yn, teth_r, grav_r) in enumerate(torso_levels):
-        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, exp_p=2.18)
-        if r_i == 5:
-            z_diag = ar * (0.88 if is_tank else 0.96)
-            z_side = ar * (0.56 if is_tank else 0.62)
+        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, exp_p=2.12)
+        if r_i in (0, 1):
+            sc_h = 1.0 if r_i == 0 else 0.55
+            coords = [(px, py + _hem_curve_dy(ci, sc_h), pz) for ci, (px, py, pz) in enumerate(coords)]
+        elif r_i == 5:
+            z_diag = ar * (0.84 if is_tank else 0.96)
+            z_side = ar * (0.52 if is_tank else 0.62)
             new_c = []
             for ci, (px, py, pz) in enumerate(coords):
+                dy_sc = -dip_front * 0.24 if (is_tank and ci == 0) else (-dip_front * 0.14 if (is_tank and ci in (1, 15)) else 0.0)
                 if ci in (2, 6, 10, 14):
                     pz_n = math.copysign(max(abs(pz), z_diag), pz) if abs(pz) > 1e-4 else pz
-                    new_c.append((px, py + ar * 0.03, pz_n))
+                    # Smooth continuous oval bottom-front/back transition (zero armpit corner jog!)
+                    px_ov = px * (0.97 if is_tank else 1.0)
+                    dy_ov = ar * (0.28 if is_tank else 0.03)
+                    new_c.append((px_ov, py + dy_ov, pz_n))
                 elif ci in (3, 5, 11, 13):
                     pz_n = math.copysign(min(abs(pz), z_side), pz) if abs(pz) > 1e-4 else pz
-                    new_c.append((px, py, pz_n))
+                    new_c.append((px, py + (ar * 0.05 if is_tank else 0.0), pz_n))
                 else:
-                    new_c.append((px, py, pz))
+                    new_c.append((px, py + dy_sc, pz))
             coords = new_c
         elif r_i == 6:
-            z_mid = ar * (0.94 if is_tank else 1.04)
+            z_mid = ar * (0.86 if is_tank else 1.04)
             new_c = []
             for ci, (px, py, pz) in enumerate(coords):
+                dy_sc = -dip_front * 0.56 if ci == 0 else (-dip_front * 0.34 if ci in (1, 15) else (-dip_back * 0.35 if ci == 8 else 0.0))
                 if ci in (2, 6, 10, 14):
                     pz_n = math.copysign(max(abs(pz), z_mid), pz) if abs(pz) > 1e-4 else pz
-                    new_c.append((px, py, pz_n))
+                    # Smooth mid-pec armhole arc cleanly bridging r5[2] -> r6[2] -> r7[2]
+                    px_sc = px * (0.94 if is_tank else 1.0)
+                    new_c.append((px_sc, py, pz_n))
                 else:
-                    new_c.append((px, py, pz))
+                    new_c.append((px, py + dy_sc, pz))
             coords = new_c
         elif r_i == 7:
-            z_top_d = ar * (0.78 if is_tank else 0.88)
-            z_top_s = ar * (0.48 if is_tank else 0.56)
+            z_top_d = ar * (0.64 if is_tank else 0.88)
+            z_top_s = ar * (0.36 if is_tank else 0.56)
             y_sh_mid = 0.50 * (col_side_y + y_sh_top_g)
             new_c = []
             for ci, (px, py, pz) in enumerate(coords):
+                dy_nk = _neck_scoop_dy(ci)
                 if ci == 0:
-                    y_f = top_c_y - th * (0.026 if is_tank else 0.014)
-                    new_c.append((px, y_f, tdf * 1.04))
+                    new_c.append((px, top_c_y + dy_nk, tdf * 1.04))
                 elif ci == 8:
-                    new_c.append((px, top_c_y + th * 0.004, -tdb * 1.04))
+                    new_c.append((px, top_c_y + dy_nk, -tdb * 1.04))
                 elif ci in (1, 15):
-                    y_fs = col_side_y - th * (0.018 if is_tank else 0.008)
-                    new_c.append((px, y_fs, tdf * 0.95))
+                    new_c.append((px, col_side_y + dy_nk, tdf * 0.95))
                 elif ci in (7, 9):
-                    new_c.append((px, col_side_y + th * 0.002, -tdb * 0.95))
+                    new_c.append((px, col_side_y + dy_nk, -tdb * 0.95))
                 elif ci in (2, 6, 10, 14):
                     pz_n = math.copysign(min(max(abs(pz), z_top_d), max(tdf, tdb) * 0.96), pz)
-                    new_c.append((px, 0.65 * py + 0.35 * y_sh_mid, pz_n))
+                    if is_tank:
+                        # Continuous C2 shoulder strap curve (zero upper-corner kink!)
+                        new_c.append((px * 1.00, 0.45 * py + 0.55 * y_sh_mid + dy_nk * 0.36, pz_n))
+                    else:
+                        new_c.append((px, 0.65 * py + 0.35 * y_sh_mid + dy_nk * 0.50, pz_n))
                 elif ci in (3, 5, 11, 13):
                     pz_n = math.copysign(min(abs(pz), z_top_s), pz)
-                    new_c.append((px, py, pz_n))
+                    if is_tank:
+                        new_c.append((px * 0.96, 0.58 * py + 0.42 * col_side_y, pz_n))
+                    else:
+                        new_c.append((px, py, pz_n))
                 else:
-                    new_c.append((px, py, 0.0))
+                    if is_tank:
+                        new_c.append((px * 0.94, 0.56 * py + 0.44 * col_side_y, 0.0))
+                    else:
+                        new_c.append((px, py, 0.0))
             coords = new_c
 
         w_base = _torso_weights_at_y(yn)
@@ -597,19 +644,19 @@ def build_garment_shell(
                 is_skin=False,
             )
 
-    # Open Rolled Waist Hem (outer r0 -> rounded cotton lip -> dark tucked inner facing)
+    # Open Rolled Waist Hem (recessed inner facing stays strictly tucked behind outer silhouette!)
     w_bot = _torso_weights_at_y(0.0)
     r_hem_lip = [
-        _add_gvert(pt, dict(w_bot), 0.72, 0.74, 0, False, 0.20)
-        for pt in _torso_ring_16_coords(
-            y_hem + th * 0.005, hw_hem_g * 0.978, (hem_td_f + ease_z * 0.80) * 0.972, (hem_td_b + ease_z * 0.80) * 0.972, exp_p=2.18,
-        )
+        _add_gvert((pt[0], pt[1] + _hem_curve_dy(ci, 1.0), pt[2]), dict(w_bot), 0.74, 0.86, 0, False, 0.14)
+        for ci, pt in enumerate(_torso_ring_16_coords(
+            y_hem + th * 0.006, hw_hem_g * 0.976, (hem_td_f + ease_z * 0.68) * 0.970, (hem_td_b + ease_z * 0.68) * 0.970, exp_p=2.12,
+        ))
     ]
     r_hem_in = [
-        _add_gvert(pt, dict(w_bot), 0.76, 0.30, 0, True, 0.16)
-        for pt in _torso_ring_16_coords(
-            y_hem + th * 0.036, hw_hem_g * 0.956, (hem_td_f + ease_z * 0.80) * 0.944, (hem_td_b + ease_z * 0.80) * 0.944, exp_p=2.18,
-        )
+        _add_gvert((pt[0], pt[1] + _hem_curve_dy(ci, 0.85), pt[2]), dict(w_bot), 0.78, 0.56, 0, True, 0.10)
+        for ci, pt in enumerate(_torso_ring_16_coords(
+            y_hem + th * 0.044, hw_hem_g * 0.942, (hem_td_f + ease_z * 0.68) * 0.935, (hem_td_b + ease_z * 0.68) * 0.935, exp_p=2.12,
+        ))
     ]
     for ra, rb in ((rings[0], r_hem_lip), (r_hem_lip, r_hem_in)):
         for i in range(16):
@@ -623,66 +670,77 @@ def build_garment_shell(
                 is_skin=False,
             )
 
-    # Open Rolled Crew / Scoop Neckline Collar Rim (strictly convex inset inside `rings[-1]` -> 0 bowties on all builds!)
+    # ── Open Rolled Ribbed Crew / Scoop Neckline Collar Band (`UV_GARMENT_COLLAR`) ──
     nk_r_x = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
     nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
     top_f_z = float(builder.verts[rings[-1][0]][2])
     top_b_z = abs(float(builder.verts[rings[-1][8]][2]))
     nk_zc = min(tw_2d * 0.045, max(0.0, top_f_z * 0.72 - nk_r_z * 1.10))
-    col_rx = min(top_hw_g * 0.68, nk_r_x * (1.44 if is_tank else 1.24))
-    col_rz_f = min(max(nk_r_z * 1.06, top_f_z * 0.74 - nk_zc), nk_r_z * (1.28 if is_tank else 1.20))
-    col_rz_b = min(max(nk_r_z * 1.06, top_b_z * 0.74 + nk_zc), nk_r_z * (1.26 if is_tank else 1.18))
+    col_rx = min(top_hw_g * (0.74 if is_tank else 0.70), max(nk_r_x * 1.24, nk_r_x * (1.42 if is_tank else 1.32)))
+    col_rz_f = min(max(nk_r_z * 1.16, top_f_z * 0.84 - nk_zc), nk_r_z * (1.42 if is_tank else 1.28))
+    col_rz_b = min(max(nk_r_z * 1.14, top_b_z * 0.80 + nk_zc), nk_r_z * (1.36 if is_tank else 1.24))
     w_col = {BONE_INDEX["spine_chest"]: 1.0}
 
-    def _collar_ring_pts(rx_c: float, rzf_c: float, rzb_c: float, y_base: float, dip_f: float, lift_b: float) -> List[Tuple[float, float, float]]:
-        raw = _torso_ring_16_coords(y_base, rx_c, rzf_c, rzb_c, exp_p=2.0, z_shift=nk_zc)
-        out_c: List[Tuple[float, float, float]] = []
-        for k, (px, py, pz) in enumerate(raw):
-            c_phi = math.cos(k * (2.0 * math.pi / 16.0))
-            dy = (-dip_f * (c_phi ** 1.4)) if c_phi >= 0.0 else (lift_b * ((-c_phi) ** 1.4))
-            out_c.append((px, py + dy, pz))
-        return out_c
+    raw_col_xz = _torso_ring_16_coords(0.0, col_rx, col_rz_f, col_rz_b, exp_p=2.0, z_shift=nk_zc)
+    pts_col_top: List[Tuple[float, float, float]] = []
+    for k in range(16):
+        p_t = builder.verts[rings[-1][k]]
+        y_col_k = max(p_t[1] + th * 0.012, (top_c_y + _neck_scoop_dy(k)) + th * 0.016)
+        y_col_k = p_t[1] + min(th * 0.024, max(th * 0.014, y_col_k - p_t[1]))
+        pts_col_top.append((raw_col_xz[k][0], y_col_k, raw_col_xz[k][2]))
 
-    y_col_base = th * (0.490 if is_tank else 0.496)
-    dip_front = th * (0.030 if is_tank else 0.020)
-    lift_back = th * (0.008 if is_tank else 0.010)
-    pts_col_top = _collar_ring_pts(col_rx, col_rz_f, col_rz_b, y_col_base + th * 0.012, dip_front, lift_back)
-    # Build `r_col_out` strictly on the convex segment `rings[-1] -> r_col_top` (mathematically 0 twist / 0 bowties!)
-    r_col_out = []
+    r_col_out: List[int] = []
     for k in range(16):
         p_t = builder.verts[rings[-1][k]]
         p_c = pts_col_top[k]
         r_col_out.append(_add_gvert(
-            (0.45 * p_t[0] + 0.55 * p_c[0], 0.45 * p_t[1] + 0.55 * p_c[1], 0.45 * p_t[2] + 0.55 * p_c[2]),
-            dict(w_col), 0.88, 0.98, 0, False, 0.0,
+            (0.32 * p_t[0] + 0.68 * p_c[0], 0.32 * p_t[1] + 0.68 * p_c[1], 0.32 * p_t[2] + 0.68 * p_c[2]),
+            dict(w_col), 0.88, 0.99, 0, False, 0.0,
         ))
     r_col_top = [
-        _add_gvert(pt, dict(w_col), 0.92, 0.94, 0, False, 0.0)
+        _add_gvert(pt, dict(w_col), 0.92, 0.95, 0, False, 0.0)
         for pt in pts_col_top
     ]
+    # Keep inner collar lip & facing cleanly hovering outside bare trapezius/neck on even stocky builds!
     r_col_lip = [
         _add_gvert(
-            (pt[0] * 0.94, pt[1] - th * 0.004, nk_zc + (pt[2] - nk_zc) * 0.94),
-            dict(w_col), 0.92, 0.68, 0, True, 0.0,
+            (pt[0] * 0.976, pt[1] + th * 0.008, nk_zc + (pt[2] - nk_zc) * 0.976),
+            dict(w_col), 0.92, 0.94, 0, True, 0.0,
         )
         for pt in pts_col_top
     ]
     r_col_in = [
         _add_gvert(
-            (pt[0] * 0.92, pt[1] - th * 0.026, nk_zc + (pt[2] - nk_zc) * 0.92),
-            dict(w_col), 0.92, 0.34, 0, True, 0.0,
+            (pt[0] * 0.970, pt[1] - th * 0.014, nk_zc + (pt[2] - nk_zc) * 0.970),
+            dict(w_col), 0.92, 0.72, 0, True, 0.0,
         )
         for pt in pts_col_top
     ]
-    for ra, rb in ((rings[-1], r_col_out), (r_col_out, r_col_top), (r_col_top, r_col_lip), (r_col_lip, r_col_in)):
+
+    for i in range(16):
+        j = (i + 1) % 16
+        is_f = i in (12, 13, 14, 15, 0, 1, 2, 3)
+        zn = "hyb_torso_front" if is_f else "hyb_torso_back"
+        builder.add_quad(
+            rings[-1][i], rings[-1][j], r_col_out[j], r_col_out[i],
+            zone=zn,
+            uvs=[_tor_uv(v, is_f) for v in (rings[-1][i], rings[-1][j], r_col_out[j], r_col_out[i])],
+            is_skin=False,
+        )
+
+    cu0, cv0, cu1, cv1 = UV_GARMENT_COLLAR
+    v_col_levels = (cv1 - 0.002, 0.5 * (cv0 + cv1), cv0 + 0.004, cv0 + 0.001)
+    for ring_idx, (ra, rb) in enumerate(((r_col_out, r_col_top), (r_col_top, r_col_lip), (r_col_lip, r_col_in))):
+        va_uv = v_col_levels[ring_idx]
+        vb_uv = v_col_levels[ring_idx + 1]
         for i in range(16):
             j = (i + 1) % 16
-            is_f = i in (12, 13, 14, 15, 0, 1, 2, 3)
-            zn = "hyb_torso_front" if is_f else "hyb_torso_back"
+            ui_uv = cu0 + (i / 16.0) * (cu1 - cu0)
+            uj_uv = cu0 + ((i + 1) / 16.0) * (cu1 - cu0)
             builder.add_quad(
                 ra[i], ra[j], rb[j], rb[i],
-                zone=zn,
-                uvs=[_tor_uv(v, is_f) for v in (ra[i], ra[j], rb[j], rb[i])],
+                zone="hyb_collar",
+                uvs=[(ui_uv, va_uv), (uj_uv, va_uv), (uj_uv, vb_uv), (ui_uv, vb_uv)],
                 is_skin=False,
             )
 
@@ -727,7 +785,7 @@ def build_garment_shell(
             )
 
         if not has_sleeves:
-            # Convex rolled ribbed armhole binding hovering cleanly OUTSIDE the bare torso/deltoid surface (0 bowties!)
+            # Flush-hugging, softly rounded 3D ribbed armhole binding (ZERO protruding shoulder horns!)
             p_pts = np.asarray([builder.verts[v] for v in portal_ring], dtype=np.float64)
             p_ctr = np.mean(p_pts, axis=0)
             sx_o = -1.0 if is_l else 1.0
@@ -736,28 +794,35 @@ def build_garment_shell(
             r_arm_bev: List[int] = []
             r_arm_lip: List[int] = []
             r_arm_in: List[int] = []
-            for p_xyz in p_pts:
+            # Compute smooth surface-tangent armhole binding: hugs the tailored strap & chest curve with ZERO shoulder wings!
+            for idx_p, p_xyz in enumerate(p_pts):
                 rad_v = p_xyz - p_ctr
                 rad_l = max(1e-4, float(np.linalg.norm(rad_v)))
                 rad_u = rad_v / rad_l
-                w_v = {BONE_INDEX["spine_chest"]: 0.86, clav_b: 0.14}
-                # Strictly monotonic outward-then-rolled-rim profile with zero inversion under clearance projection!
-                # Convex outward-then-rolled ribbed armhole lip (strictly monotonic outside bare deltoid root!)
-                p_b = p_xyz + out_x * (ar * 0.060) + rad_u * (ar * 0.025)
-                p_l = p_xyz + out_x * (ar * 0.095) + rad_u * (ar * 0.005)
-                p_i = p_xyz + out_x * (ar * 0.070) - rad_u * (ar * 0.020)
-                r_arm_bev.append(_add_gvert(p_b, dict(w_v), 0.78, 0.94, 0, False, 0.02))
-                r_arm_lip.append(_add_gvert(p_l, dict(w_v), 0.82, 0.76, 0, False, 0.0))
-                r_arm_in.append(_add_gvert(p_i, dict(w_v), 0.86, 0.40, 0, True, 0.0))
+                n_loc = np.array([p_xyz[0] * 0.85, max(0.0, p_xyz[1] - sh_y_hyb) * 0.35, p_xyz[2] * 1.15], dtype=np.float64)
+                n_loc /= max(1e-4, float(np.linalg.norm(n_loc)))
+                w_v = {BONE_INDEX["spine_chest"]: 0.88, clav_b: 0.12}
+                # Low-profile plush binding stepping monotonically along the armhole edge (0 bowties across all builds!)
+                p_b = p_xyz + out_x * (ar * 0.030) + n_loc * (ar * 0.020) + rad_u * (ar * 0.016)
+                p_l = p_xyz + out_x * (ar * 0.044) + n_loc * (ar * 0.010) - rad_u * (ar * 0.002)
+                p_i = p_xyz + out_x * (ar * 0.022) - n_loc * (ar * 0.014) - rad_u * (ar * 0.018)
+                r_arm_bev.append(_add_gvert(p_b, dict(w_v), 0.84, 0.98, 0, False, 0.0))
+                r_arm_lip.append(_add_gvert(p_l, dict(w_v), 0.88, 0.94, 0, False, 0.0))
+                r_arm_in.append(_add_gvert(p_i, dict(w_v), 0.90, 0.76, 0, True, 0.0))
 
-            u_trim = (au1 - (au1 - au0) * 0.05) if is_l else (au0 + (au1 - au0) * 0.05)
-            for ra, rb in ((portal_ring, r_arm_bev), (r_arm_bev, r_arm_lip), (r_arm_lip, r_arm_in)):
+            u_trim_se = (au1 - (au1 - au0) * 0.08) if is_l else (au0 + (au1 - au0) * 0.08)
+            u_trim_md = (au1 - (au1 - au0) * 0.05) if is_l else (au0 + (au1 - au0) * 0.05)
+            u_trim_in = (au1 - (au1 - au0) * 0.02) if is_l else (au0 + (au1 - au0) * 0.02)
+            for (ra, rb), (ua_o, ub_o) in zip(
+                ((portal_ring, r_arm_bev), (r_arm_bev, r_arm_lip), (r_arm_lip, r_arm_in)),
+                ((u_trim_se, u_trim_md), (u_trim_md, u_trim_in), (u_trim_in, u_trim_in)),
+            ):
                 for i in range(12):
                     j = (i + 1) % 12
                     builder.add_quad(
                         ra[i], ra[j], rb[j], rb[i],
                         zone="hyb_arm",
-                        uvs=[_slv_uv(v, u_override=u_trim) for v in (ra[i], ra[j], rb[j], rb[i])],
+                        uvs=[_slv_uv(ra[i], ua_o), _slv_uv(ra[j], ua_o), _slv_uv(rb[j], ub_o), _slv_uv(rb[i], ub_o)],
                         is_skin=False,
                     )
             continue
@@ -767,9 +832,9 @@ def build_garment_shell(
         d_s0 = max(ul * 0.20, min(s_cuff_len * 0.62, max_p_proj + ar * 0.24))
         d_s1 = 0.50 * (d_s0 + s_cuff_len)
 
-        rt0, rb0, rz0 = ar * 1.135, ar * 1.075, ar * 1.105
-        rt1, rb1, rz1 = ar * 1.110, ar * 1.062, ar * 1.085
-        rtc, rbc, rzc = ar * 1.085, ar * 1.050, ar * 1.068
+        rt0, rb0, rz0 = ar * 1.095, ar * 1.052, ar * 1.072
+        rt1, rb1, rz1 = ar * 1.075, ar * 1.040, ar * 1.055
+        rtc, rbc, rzc = ar * 1.058, ar * 1.032, ar * 1.044
 
         c_s0 = sh_pos + ax * d_s0
         s0_pts = [
@@ -796,7 +861,7 @@ def build_garment_shell(
             is_pit = idx_p in (0, 1, 2, 3, 4)
             teth_b1 = 0.26 if is_pit else 0.72
             teth_b2 = 0.34 if is_pit else 0.70
-            grav_b = 0.16 if is_pit else 0.04
+            grav_b = 0.14 if is_pit else 0.04
             ring_br1.append(_add_gvert(_herm(0.36), {BONE_INDEX["spine_chest"]: 0.40, clav_b: 0.34, uarm_b: 0.26}, teth_b1, 1.0, sd_tag, False, grav_b))
             ring_br2.append(_add_gvert(_herm(0.70), {BONE_INDEX["spine_chest"]: 0.14, clav_b: 0.24, uarm_b: 0.62}, teth_b2, 1.0, sd_tag, False, grav_b))
 
@@ -814,12 +879,12 @@ def build_garment_shell(
         u_cuff_in = (u_sh - u_span * 0.92) if is_l else (u_sh + u_span * 0.92)
 
         sleeve_stations = [
-            (c_s0,                        rt0, rb0, rz0, {uarm_b: 0.88, clav_b: 0.12}, 0.58, 0.12, 1.00, False, None),
-            (sh_pos + ax * d_s1,          rt1, rb1, rz1, {uarm_b: 1.00},               0.54, 0.18, 1.00, False, None),
-            (sh_pos + ax * s_cuff_len,    rtc, rbc, rzc, {uarm_b: 1.00},               0.50, 0.24, 0.98, False, u_cuff_edge),
-            (sh_pos + ax * (s_cuff_len + ar * 0.030), rtc * 0.976, rbc * 0.976, rzc * 0.976, {uarm_b: 1.00}, 0.54, 0.24, 0.86, False, u_cuff_edge),
-            (sh_pos + ax * (s_cuff_len + ar * 0.006), rtc * 0.938, rbc * 0.938, rzc * 0.938, {uarm_b: 1.00}, 0.62, 0.20, 0.52, True,  u_cuff_in),
-            (sh_pos + ax * (s_cuff_len - ar * 0.165), rtc * 0.934, rbc * 0.934, rzc * 0.934, {uarm_b: 1.00}, 0.72, 0.12, 0.24, True,  u_cuff_in),
+            (c_s0,                        rt0, rb0, rz0, {uarm_b: 0.88, clav_b: 0.12}, 0.58, 0.10, 1.00, False, None),
+            (sh_pos + ax * d_s1,          rt1, rb1, rz1, {uarm_b: 1.00},               0.54, 0.16, 1.00, False, None),
+            (sh_pos + ax * s_cuff_len,    rtc, rbc, rzc, {uarm_b: 1.00},               0.50, 0.22, 0.98, False, u_cuff_edge),
+            (sh_pos + ax * (s_cuff_len + ar * 0.028), rtc * 0.976, rbc * 0.976, rzc * 0.976, {uarm_b: 1.00}, 0.54, 0.22, 0.86, False, u_cuff_edge),
+            (sh_pos + ax * (s_cuff_len + ar * 0.005), rtc * 0.940, rbc * 0.940, rzc * 0.940, {uarm_b: 1.00}, 0.62, 0.18, 0.52, True,  u_cuff_in),
+            (sh_pos + ax * (s_cuff_len - ar * 0.155), rtc * 0.935, rbc * 0.935, rzc * 0.935, {uarm_b: 1.00}, 0.72, 0.10, 0.44, True,  u_cuff_in),
         ]
 
         prev_slv = ring_br2
@@ -968,5 +1033,6 @@ def build_garment_shell(
 
 __all__ = [
     "GarmentShellData",
+    "UV_GARMENT_COLLAR",
     "build_garment_shell",
 ]

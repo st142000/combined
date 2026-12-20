@@ -1,0 +1,293 @@
+diff --git a/engine/characters/_cloth_solver_3d.py b/engine/characters/_cloth_solver_3d.py
+--- a/engine/characters/_cloth_solver_3d.py
++++ b/engine/characters/_cloth_solver_3d.py
+@@ -536,7 +536,8 @@
+ 
+     for vi in range(n_sim):
+         if is_lining[vi]:
+-            sim_occ[vi] = 0.42
++            # Vertex `ao` in `_garment_3d.py` already encodes clean interior cavity depth; avoid double-darkening!
++            sim_occ[vi] = 0.0
+             continue
+         px, py, pz = cloth_verts[vi, 0], cloth_verts[vi, 1], cloth_verts[vi, 2]
+         nx, ny, nz = cloth_norms[vi, 0], cloth_norms[vi, 1], cloth_norms[vi, 2]
+diff --git a/engine/characters/_garment_3d.py b/engine/characters/_garment_3d.py
+--- a/engine/characters/_garment_3d.py
++++ b/engine/characters/_garment_3d.py
+@@ -522,9 +522,9 @@
+     col_side_y = th * (0.486 if is_tank else 0.492)
+ 
+     def _hem_curve_dy(ci: int, amp_scale: float = 1.0) -> float:
+-        """Gently curved shirt-tail hem: subtle dip at front/back center, soft lift at side seams."""
++        """Clean studio-level hem (ultra-gentle 0.15% front drape, zero side-seam saddle notch!)."""
+         c2 = math.cos(2.0 * ci * (2.0 * math.pi / 16.0))
+-        return (-0.013 * th * c2) * amp_scale
++        return (-0.0015 * th * c2) * amp_scale
+ 
+     for r_i, (y_v, hw_x, tdf, tdb, pec, yn, teth_r, grav_r) in enumerate(torso_levels):
+         coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, exp_p=2.12)
+@@ -539,12 +539,13 @@
+                 dy_sc = -dip_front * 0.24 if (is_tank and ci == 0) else (-dip_front * 0.14 if (is_tank and ci in (1, 15)) else 0.0)
+                 if ci in (2, 6, 10, 14):
+                     pz_n = math.copysign(max(abs(pz), z_diag), pz) if abs(pz) > 1e-4 else pz
+-                    px_ov = px * (1.03 if is_tank else 1.0)
+-                    dy_ov = ar * (0.16 if is_tank else 0.03)
++                    # Smooth continuous oval bottom-front/back transition (zero armpit corner jog!)
++                    px_ov = px * (0.97 if is_tank else 1.0)
++                    dy_ov = ar * (0.28 if is_tank else 0.03)
+                     new_c.append((px_ov, py + dy_ov, pz_n))
+                 elif ci in (3, 5, 11, 13):
+                     pz_n = math.copysign(min(abs(pz), z_side), pz) if abs(pz) > 1e-4 else pz
+-                    new_c.append((px, py + (ar * 0.03 if is_tank else 0.0), pz_n))
++                    new_c.append((px, py + (ar * 0.05 if is_tank else 0.0), pz_n))
+                 else:
+                     new_c.append((px, py + dy_sc, pz))
+             coords = new_c
+@@ -555,14 +556,15 @@
+                 dy_sc = -dip_front * 0.56 if ci == 0 else (-dip_front * 0.34 if ci in (1, 15) else (-dip_back * 0.35 if ci == 8 else 0.0))
+                 if ci in (2, 6, 10, 14):
+                     pz_n = math.copysign(max(abs(pz), z_mid), pz) if abs(pz) > 1e-4 else pz
+-                    px_sc = px * (0.93 if is_tank else 1.0)
++                    # Smooth mid-pec armhole arc cleanly bridging r5[2] -> r6[2] -> r7[2]
++                    px_sc = px * (0.94 if is_tank else 1.0)
+                     new_c.append((px_sc, py, pz_n))
+                 else:
+                     new_c.append((px, py + dy_sc, pz))
+             coords = new_c
+         elif r_i == 7:
+-            z_top_d = ar * (0.66 if is_tank else 0.88)
+-            z_top_s = ar * (0.38 if is_tank else 0.56)
++            z_top_d = ar * (0.64 if is_tank else 0.88)
++            z_top_s = ar * (0.36 if is_tank else 0.56)
+             y_sh_mid = 0.50 * (col_side_y + y_sh_top_g)
+             new_c = []
+             for ci, (px, py, pz) in enumerate(coords):
+@@ -578,18 +580,19 @@
+                 elif ci in (2, 6, 10, 14):
+                     pz_n = math.copysign(min(max(abs(pz), z_top_d), max(tdf, tdb) * 0.96), pz)
+                     if is_tank:
+-                        new_c.append((px * 1.04, 0.52 * py + 0.48 * y_sh_mid + dy_nk * 0.42, pz_n))
++                        # Continuous C2 shoulder strap curve (zero upper-corner kink!)
++                        new_c.append((px * 1.00, 0.45 * py + 0.55 * y_sh_mid + dy_nk * 0.36, pz_n))
+                     else:
+                         new_c.append((px, 0.65 * py + 0.35 * y_sh_mid + dy_nk * 0.50, pz_n))
+                 elif ci in (3, 5, 11, 13):
+                     pz_n = math.copysign(min(abs(pz), z_top_s), pz)
+                     if is_tank:
+-                        new_c.append((px * 0.97, 0.62 * py + 0.38 * col_side_y, pz_n))
++                        new_c.append((px * 0.96, 0.58 * py + 0.42 * col_side_y, pz_n))
+                     else:
+                         new_c.append((px, py, pz_n))
+                 else:
+                     if is_tank:
+-                        new_c.append((px * 0.95, 0.60 * py + 0.40 * col_side_y, 0.0))
++                        new_c.append((px * 0.94, 0.56 * py + 0.44 * col_side_y, 0.0))
+                     else:
+                         new_c.append((px, py, 0.0))
+             coords = new_c
+@@ -636,18 +639,18 @@
+                 is_skin=False,
+             )
+ 
+-    # Open Curved Rolled Waist Hem
++    # Open Rolled Waist Hem (recessed inner facing stays strictly tucked behind outer silhouette!)
+     w_bot = _torso_weights_at_y(0.0)
+     r_hem_lip = [
+-        _add_gvert((pt[0], pt[1] + _hem_curve_dy(ci, 1.0), pt[2]), dict(w_bot), 0.72, 0.80, 0, False, 0.18)
++        _add_gvert((pt[0], pt[1] + _hem_curve_dy(ci, 1.0), pt[2]), dict(w_bot), 0.74, 0.86, 0, False, 0.14)
+         for ci, pt in enumerate(_torso_ring_16_coords(
+-            y_hem + th * 0.005, hw_hem_g * 0.980, (hem_td_f + ease_z * 0.68) * 0.974, (hem_td_b + ease_z * 0.68) * 0.974, exp_p=2.12,
++            y_hem + th * 0.006, hw_hem_g * 0.976, (hem_td_f + ease_z * 0.68) * 0.970, (hem_td_b + ease_z * 0.68) * 0.970, exp_p=2.12,
+         ))
+     ]
+     r_hem_in = [
+-        _add_gvert((pt[0], pt[1] + _hem_curve_dy(ci, 0.85), pt[2]), dict(w_bot), 0.76, 0.30, 0, True, 0.14)
++        _add_gvert((pt[0], pt[1] + _hem_curve_dy(ci, 0.85), pt[2]), dict(w_bot), 0.78, 0.56, 0, True, 0.10)
+         for ci, pt in enumerate(_torso_ring_16_coords(
+-            y_hem + th * 0.036, hw_hem_g * 0.958, (hem_td_f + ease_z * 0.68) * 0.946, (hem_td_b + ease_z * 0.68) * 0.946, exp_p=2.12,
++            y_hem + th * 0.044, hw_hem_g * 0.942, (hem_td_f + ease_z * 0.68) * 0.935, (hem_td_b + ease_z * 0.68) * 0.935, exp_p=2.12,
+         ))
+     ]
+     for ra, rb in ((rings[0], r_hem_lip), (r_hem_lip, r_hem_in)):
+@@ -697,14 +700,14 @@
+     r_col_lip = [
+         _add_gvert(
+             (pt[0] * 0.976, pt[1] + th * 0.008, nk_zc + (pt[2] - nk_zc) * 0.976),
+-            dict(w_col), 0.92, 0.78, 0, True, 0.0,
++            dict(w_col), 0.92, 0.94, 0, True, 0.0,
+         )
+         for pt in pts_col_top
+     ]
+     r_col_in = [
+         _add_gvert(
+             (pt[0] * 0.970, pt[1] - th * 0.014, nk_zc + (pt[2] - nk_zc) * 0.970),
+-            dict(w_col), 0.92, 0.34, 0, True, 0.0,
++            dict(w_col), 0.92, 0.72, 0, True, 0.0,
+         )
+         for pt in pts_col_top
+     ]
+@@ -798,9 +801,9 @@
+                 p_b = p_xyz + out_x * (ar * 0.030) + n_loc * (ar * 0.020) + rad_u * (ar * 0.016)
+                 p_l = p_xyz + out_x * (ar * 0.044) + n_loc * (ar * 0.010) - rad_u * (ar * 0.002)
+                 p_i = p_xyz + out_x * (ar * 0.022) - n_loc * (ar * 0.014) - rad_u * (ar * 0.018)
+-                r_arm_bev.append(_add_gvert(p_b, dict(w_v), 0.82, 0.96, 0, False, 0.005))
+-                r_arm_lip.append(_add_gvert(p_l, dict(w_v), 0.86, 0.82, 0, False, 0.0))
+-                r_arm_in.append(_add_gvert(p_i, dict(w_v), 0.90, 0.42, 0, True, 0.0))
++                r_arm_bev.append(_add_gvert(p_b, dict(w_v), 0.84, 0.98, 0, False, 0.0))
++                r_arm_lip.append(_add_gvert(p_l, dict(w_v), 0.88, 0.94, 0, False, 0.0))
++                r_arm_in.append(_add_gvert(p_i, dict(w_v), 0.90, 0.76, 0, True, 0.0))
+ 
+             u_trim_se = (au1 - (au1 - au0) * 0.08) if is_l else (au0 + (au1 - au0) * 0.08)
+             u_trim_md = (au1 - (au1 - au0) * 0.05) if is_l else (au0 + (au1 - au0) * 0.05)
+@@ -824,9 +827,9 @@
+         d_s0 = max(ul * 0.20, min(s_cuff_len * 0.62, max_p_proj + ar * 0.24))
+         d_s1 = 0.50 * (d_s0 + s_cuff_len)
+ 
+-        rt0, rb0, rz0 = ar * 1.125, ar * 1.070, ar * 1.095
+-        rt1, rb1, rz1 = ar * 1.100, ar * 1.055, ar * 1.075
+-        rtc, rbc, rzc = ar * 1.078, ar * 1.042, ar * 1.058
++        rt0, rb0, rz0 = ar * 1.095, ar * 1.052, ar * 1.072
++        rt1, rb1, rz1 = ar * 1.075, ar * 1.040, ar * 1.055
++        rtc, rbc, rzc = ar * 1.058, ar * 1.032, ar * 1.044
+ 
+         c_s0 = sh_pos + ax * d_s0
+         s0_pts = [
+@@ -876,7 +879,7 @@
+             (sh_pos + ax * s_cuff_len,    rtc, rbc, rzc, {uarm_b: 1.00},               0.50, 0.22, 0.98, False, u_cuff_edge),
+             (sh_pos + ax * (s_cuff_len + ar * 0.028), rtc * 0.976, rbc * 0.976, rzc * 0.976, {uarm_b: 1.00}, 0.54, 0.22, 0.86, False, u_cuff_edge),
+             (sh_pos + ax * (s_cuff_len + ar * 0.005), rtc * 0.940, rbc * 0.940, rzc * 0.940, {uarm_b: 1.00}, 0.62, 0.18, 0.52, True,  u_cuff_in),
+-            (sh_pos + ax * (s_cuff_len - ar * 0.155), rtc * 0.935, rbc * 0.935, rzc * 0.935, {uarm_b: 1.00}, 0.72, 0.10, 0.24, True,  u_cuff_in),
++            (sh_pos + ax * (s_cuff_len - ar * 0.155), rtc * 0.935, rbc * 0.935, rzc * 0.935, {uarm_b: 1.00}, 0.72, 0.10, 0.44, True,  u_cuff_in),
+         ]
+ 
+         prev_slv = ring_br2
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -1787,27 +1787,19 @@
+     else:
+         col_fill = shade_rgba(fill_rgb, 0.88)
+         col_edge = shade_rgba(fill_rgb, 0.66)
++    # Smooth, lineless studio collar band (3D normals sculpt the rounded rim cleanly — zero pixel serration!)
++    col_soft = tuple(int(round(col_fill[k] * 0.90 + col_edge[k] * 0.10)) for k in range(3))
+     col_grad = skia.GradientShader.MakeLinear(
+         points=[skia.Point(0.0, float(cy0)), skia.Point(0.0, float(cy1))],
+         colors=[
+-            _parse_color((*col_edge[:3], 255)),
++            _parse_color((*col_soft, 255)),
+             _parse_color((*col_fill[:3], 255)),
+             _parse_color((*col_fill[:3], 255)),
+-            _parse_color((*col_edge[:3], 255)),
++            _parse_color((*col_soft, 255)),
+         ],
+-        positions=[0.0, 0.28, 0.78, 1.0],
++        positions=[0.0, 0.22, 0.82, 1.0],
+     )
+     canvas.drawRect(col_rect, skia.Paint(Shader=col_grad, AntiAlias=True))
+-    n_ribs = 96
+-    rib_p = skia.Paint(Color=_parse_color((*col_edge[:3], 52)), StrokeWidth=1.4, AntiAlias=True)
+-    for ri in range(n_ribs):
+-        rx_l = cx0 + (ri / float(n_ribs)) * (cx1 - cx0)
+-        canvas.drawLine(float(rx_l), float(cy0), float(rx_l), float(cy1), rib_p)
+-    seam_y = cv1 * _ATLAS_SIZE - 2.0
+-    canvas.drawLine(
+-        float(cx0), float(seam_y), float(cx1), float(seam_y),
+-        skia.Paint(Color=_parse_color((*col_edge[:3], 150)), StrokeWidth=2.0, AntiAlias=True),
+-    )
+     canvas.restore()
+ 
+     # ── 1 & 2. Front & Back Torso Cloth Quadrants (Tailored Cotton Shading + Signature Details) ──
+@@ -1828,36 +1820,8 @@
+         canvas.save()
+         q_rect = skia.Rect(qx0, qy0, qx1, qy1)
+         canvas.clipRect(q_rect)
+-        tor_v_grad = skia.GradientShader.MakeLinear(
+-            points=[skia.Point(float(ox), float(top_y)), skia.Point(float(ox), float(bot_y))],
+-            colors=[
+-                skia.ColorSetARGB(255, *hi_c),
+-                skia.ColorSetARGB(255, *fill_rgb),
+-                skia.ColorSetARGB(255, max(0, int(r_c * 0.94)), max(0, int(g_c * 0.93)), max(0, int(b_c * 0.94))),
+-            ],
+-            positions=[0.0, 0.42, 1.0],
+-        )
+-        canvas.drawRect(q_rect, skia.Paint(Shader=tor_v_grad, AntiAlias=True))
+-
+-        cyl_a = 24 if dark_cloth else 34
+-        cyl_grad = skia.GradientShader.MakeLinear(
+-            points=[skia.Point(float(ox - tw_px * 0.56), float(oy)), skia.Point(float(ox + tw_px * 0.56), float(oy))],
+-            colors=[
+-                skia.ColorSetARGB(cyl_a, *sh_c),
+-                skia.ColorSetARGB(0, *sh_c),
+-                skia.ColorSetARGB(18, 255, 252, 248),
+-                skia.ColorSetARGB(0, *sh_c),
+-                skia.ColorSetARGB(int(cyl_a * 1.15), *sh_c),
+-            ],
+-            positions=[0.0, 0.24, 0.46, 0.76, 1.0],
+-        )
+-        canvas.drawRect(q_rect, skia.Paint(Shader=cyl_grad, AntiAlias=True))
+-
+-        knit_p = skia.Paint(Color=skia.ColorSetARGB(9 if dark_cloth else 11, *sh_c), StrokeWidth=1.0, AntiAlias=False)
+-        y_k = qy0
+-        while y_k < qy1:
+-            canvas.drawLine(float(qx0), float(y_k), float(qx1), float(y_k), knit_p)
+-            y_k += 5.0
++        # Pure unified cotton base albedo matching sleeves 1:1 (real 3D PBR normals + dynamic AO handle all form shading!)
++        canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *fill_rgb)))
+ 
+         if not is_back_q:
+             pec_y = top_y + th_px * 0.34
+@@ -1889,12 +1853,12 @@
+ 
+         if not is_back_q:
+             if is_athlete:
+-                p_tank = {"itx": ox, "tw": tw_px, "th": th_px, "top_y": top_y + th_px * 0.055}
++                p_tank = {"itx": ox, "tw": tw_px, "th": th_px, "top_y": top_y + th_px * 0.036}
+                 _draw_tank_v_chevrons(
+                     atlas, canvas, p_tank,
+                     (
+-                        ((255, 255, 255, 255), (234, 238, 246, 255), (166, 174, 188, 225)),
+-                        ((255, 224, 72, 255), (242, 188, 28, 255), (176, 130, 14, 225)),
++                        ((255, 255, 255, 255), (242, 244, 248, 255), (186, 192, 202, 145)),
++                        ((255, 224, 72, 255), (245, 194, 34, 255), (188, 142, 20, 155)),
+                     ),
+                 )
+             elif is_punk:
+@@ -2022,33 +1986,24 @@
+         canvas.clipRect(q_rect)
+ 
+         if is_tank:
++            # Butter-smooth lineless armhole binding matching the collar band 1:1 (ZERO stippled rib aliasing!)
+             trim_fill, trim_edge = tank_trim_palette(cid, body_t, fill_rgb)
++            trim_soft = tuple(int(round(trim_fill[k] * 0.90 + trim_edge[k] * 0.10)) for k in range(3))
+             u_se = ((au1 - (au1 - au0) * 0.085) if is_l else (au0 + (au1 - au0) * 0.085)) * _ATLAS_SIZE
+             u_in = ((au1 - (au1 - au0) * 0.015) if is_l else (au0 + (au1 - au0) * 0.015)) * _ATLAS_SIZE
+             t_grad = skia.GradientShader.MakeLinear(
+                 points=[skia.Point(float(u_se), 0.0), skia.Point(float(u_in), 0.0)],
+                 colors=[
+-                    _parse_color((*trim_edge[:3], 255)),
++                    _parse_color((*trim_soft, 255)),
+                     _parse_color((*trim_fill[:3], 255)),
+                     _parse_color((*trim_fill[:3], 255)),
+-                    _parse_color((*trim_edge[:3], 255)),
++                    _parse_color((*trim_soft, 255)),
+                 ],
+-                positions=[0.0, 0.25, 0.78, 1.0],
++                positions=[0.0, 0.22, 0.82, 1.0],
+             )
+             canvas.drawRect(q_rect, skia.Paint(Shader=t_grad, AntiAlias=True))
+-            rib_a = skia.Paint(Color=_parse_color((*trim_edge[:3], 48)), StrokeWidth=1.2, AntiAlias=True)
+-            y_r = qy0
+-            while y_r < qy1:
+-                canvas.drawLine(float(qx0), float(y_r), float(qx1), float(y_r), rib_a)
+-                y_r += 6.0
+         else:
+             canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
+-            sl_sh = (max(0, int(sleeve_rgb[0] * 0.64)), max(0, int(sleeve_rgb[1] * 0.62)), max(0, int(sleeve_rgb[2] * 0.68)))
+-            knit_s = skia.Paint(Color=skia.ColorSetARGB(10, *sl_sh), StrokeWidth=1.0, AntiAlias=False)
+-            y_k = qy0
+-            while y_k < qy1:
+-                canvas.drawLine(float(qx0), float(y_k), float(qx1), float(y_k), knit_s)
+-                y_k += 5.0
+             u_sh = (au1 - (au1 - au0) * 0.08) if is_l else (au0 + (au1 - au0) * 0.08)
+             u_span = (au1 - au0) * 0.78
+             cuff_x = ((u_sh - u_span) if is_l else (u_sh + u_span)) * _ATLAS_SIZE

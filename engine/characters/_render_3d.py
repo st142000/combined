@@ -23,10 +23,13 @@ from ._body_3d import (
 )
 from ._garment_3d import (
     GarmentShellData,
+    UV_GARMENT_COLLAR,
     build_garment_shell,
 )
 from ._cloth_solver_3d import (
     compute_cloth_cast_shadow_on_skin_numba,
+    compute_garment_dynamic_ao_numba,
+    compute_hem_cast_shadow_on_legs_numba,
     deform_layered_garment_3d,
 )
 from ._legs_3d import (
@@ -63,7 +66,7 @@ from ._skinning_3d import (
     xpbd_solve_numba,
 )
 from ._skinning_3d import _quat_rotate_vec
-from ._clothing_casual import _draw_hoodie_back_drape
+from ._clothing_casual import _draw_hoodie_back_drape, _draw_tank_v_chevrons
 from ._geom_math import get_face_points
 from ._clothing_neckwear import (
     draw_back_rounded_collar,
@@ -78,7 +81,7 @@ from ._clothing_neckwear import (
 from ._opts import clamp_u8, hoodie_rib_palette, rgb_luminance, shade_rgba, tank_trim_palette
 from .palettes import derive_skin_triad
 from .registry import CharacterLayerContext, draw_registered_layers
-from .types import HairStyle, ShirtStyle
+from .types import BodyType, HairStyle, ShirtStyle
 
 _ATLAS_SIZE = 2048
 
@@ -1740,9 +1743,10 @@ def _draw_layered_garment_atlas(
     cfg: Any,
 ) -> None:
     """
-    Bakes pure-cloth UV atlas for Phase-2 independent open-hemmed 3D garment shells (`T_SHIRT` & `TANK_TOP`).
-    Unlike legacy welded meshes, NO fake skin necklines or sleeve-split skin regions are painted onto the cloth —
-    real bare 3D skin & neck emerge naturally through the physical open collar, open sleeve cuffs, and armholes!
+    Bakes studio-tailored pure-cloth UV atlas for Phase-2 open-hemmed 3D garment shells (`T_SHIRT` & `TANK_TOP`):
+      - Dedicated ribbed collar UV strip (`UV_GARMENT_COLLAR`) matching armhole trim or knit crew rib.
+      - Subtle cotton-jersey fabric depth, pectoral/side-seam tailoring contour & curved double-needle waist hem.
+      - Full preset signature details (athlete twin V-chevrons, punk lightning bolt, casual stitched pocket, child star).
     """
     canvas = atlas.canvas
     canvas.clear(skia.ColorSetARGB(0, 0, 0, 0))
@@ -1753,12 +1757,52 @@ def _draw_layered_garment_atlas(
     fill_base = getattr(torso_part, "color", shirt_col) if torso_part is not None else shirt_col
     fill_rgb = tuple(int(c) for c in fill_base[:3])
     sleeve_rgb = tuple(int(c) for c in (cfg.get_sleeve_color() if (cfg and hasattr(cfg, "get_sleeve_color")) else shirt_col)[:3])
+    cid = str(getattr(cfg, "character_id", "") or "").lower() if cfg else ""
+    body_t = getattr(cfg, "body_type", BodyType.AVERAGE) if cfg else BodyType.AVERAGE
+    is_tank = not garment.has_sleeves
+    is_athlete = is_tank and (cid == "athlete" or body_t == BodyType.STOCKY)
+    is_punk = is_tank and (cid == "punk")
+    is_child = (not is_tank) and (cid == "child" or body_t == BodyType.CHILD)
+    is_casual = (not is_tank) and (cid == "casual")
 
     tw_2d = max(1e-4, float(hyb_data.torso_w_2d))
     th_2d = max(1e-4, float(hyb_data.torso_h_2d))
     tor_uv_span = 0.84
+    r_c, g_c, b_c = fill_rgb
+    dark_cloth = rgb_luminance(fill_rgb) < 85.0
+    sh_c = (max(0, int(r_c * 0.62)), max(0, int(g_c * 0.60)), max(0, int(b_c * 0.68)))
+    hi_c = (min(255, int(r_c * 1.12 + 16)), min(255, int(g_c * 1.12 + 16)), min(255, int(b_c * 1.12 + 18)))
 
-    # 1 & 2. Front & Back Torso Cloth Quadrants
+    # ── 0. Dedicated Ribbed Knit Collar Band (`UV_GARMENT_COLLAR`) ──
+    cu0, cv0, cu1, cv1 = UV_GARMENT_COLLAR
+    cx0, cy0 = max(0.0, cu0 * _ATLAS_SIZE - 16.0), max(0.0, cv0 * _ATLAS_SIZE - 6.0)
+    cx1, cy1 = min(float(_ATLAS_SIZE), cu1 * _ATLAS_SIZE + 16.0), min(float(_ATLAS_SIZE), cv1 * _ATLAS_SIZE + 10.0)
+    canvas.save()
+    col_rect = skia.Rect(cx0, cy0, cx1, cy1)
+    canvas.clipRect(col_rect)
+    if is_tank:
+        col_fill, col_edge = tank_trim_palette(cid, body_t, fill_rgb)
+    elif is_child:
+        col_fill, col_edge = (232, 66, 46, 255), (168, 42, 28, 255)
+    else:
+        col_fill = shade_rgba(fill_rgb, 0.88)
+        col_edge = shade_rgba(fill_rgb, 0.66)
+    # Smooth, lineless studio collar band (3D normals sculpt the rounded rim cleanly — zero pixel serration!)
+    col_soft = tuple(int(round(col_fill[k] * 0.90 + col_edge[k] * 0.10)) for k in range(3))
+    col_grad = skia.GradientShader.MakeLinear(
+        points=[skia.Point(0.0, float(cy0)), skia.Point(0.0, float(cy1))],
+        colors=[
+            _parse_color((*col_soft, 255)),
+            _parse_color((*col_fill[:3], 255)),
+            _parse_color((*col_fill[:3], 255)),
+            _parse_color((*col_soft, 255)),
+        ],
+        positions=[0.0, 0.22, 0.82, 1.0],
+    )
+    canvas.drawRect(col_rect, skia.Paint(Shader=col_grad, AntiAlias=True))
+    canvas.restore()
+
+    # ── 1 & 2. Front & Back Torso Cloth Quadrants (Tailored Cotton Shading + Signature Details) ──
     for is_back_q, box in ((False, UV_HYB_TORSO_F), (True, UV_HYB_TORSO_B)):
         u0, v0, u1, v1 = box
         qx0 = max(0.0, u0 * _ATLAS_SIZE - 40.0)
@@ -1770,27 +1814,136 @@ def _draw_layered_garment_atlas(
         sc_torso = ((u1 - u0) * _ATLAS_SIZE * tor_uv_span) / max(tw_2d, th_2d)
         tw_px = tw_2d * sc_torso
         th_px = th_2d * sc_torso
+        top_y = oy - th_px * 0.50
+        bot_y = oy + th_px * 0.50
 
         canvas.save()
         q_rect = skia.Rect(qx0, qy0, qx1, qy1)
         canvas.clipRect(q_rect)
+        # Pure unified cotton base albedo matching sleeves 1:1 (real 3D PBR normals + dynamic AO handle all form shading!)
         canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *fill_rgb)))
+
+        # Pure clean fabric canvas (zero painted grey vertical smudges or chest blotches — 3D lighting handles volume!)
+
         _apply_hybrid_torso_shading(canvas, q_rect, ox, oy, tw_px, th_px, cfg, is_back_q, shirt_style=shirt_style)
 
-        # Subtle tonal double-needle waist hem topstitching near bottom hem
-        hem_y = oy + th_px * 0.455
-        st_col = (max(0, int(fill_rgb[0] * 0.68)), max(0, int(fill_rgb[1] * 0.68)), max(0, int(fill_rgb[2] * 0.68)))
-        for dy_s in (0.0, max(2.2, th_px * 0.008)):
-            canvas.drawLine(
-                float(qx0), float(hem_y - dy_s), float(qx1), float(hem_y - dy_s),
-                skia.Paint(
-                    Color=skia.ColorSetARGB(72, *st_col),
-                    StrokeWidth=max(1.0, tw_px * 0.0045),
-                    PathEffect=skia.DashPathEffect.Make([5.0, 3.5], 0.0),
+        if not is_back_q:
+            if is_athlete:
+                p_tank = {"itx": ox, "tw": tw_px, "th": th_px, "top_y": top_y + th_px * 0.036}
+                _draw_tank_v_chevrons(
+                    atlas, canvas, p_tank,
+                    (
+                        ((255, 255, 255, 255), (242, 244, 248, 255), (186, 192, 202, 145)),
+                        ((255, 224, 72, 255), (245, 194, 34, 255), (188, 142, 20, 155)),
+                    ),
+                )
+            elif is_punk:
+                lt_cx, lt_cy = ox, top_y + th_px * 0.42
+                lt_w, lt_h = tw_px * 0.25, th_px * 0.28
+                l_pts = [
+                    (lt_cx + lt_w * 0.22, lt_cy - lt_h * 0.50), (lt_cx - lt_w * 0.46, lt_cy - lt_h * 0.02),
+                    (lt_cx - lt_w * 0.06, lt_cy - lt_h * 0.02), (lt_cx - lt_w * 0.22, lt_cy + lt_h * 0.50),
+                    (lt_cx + lt_w * 0.46, lt_cy + lt_h * 0.02), (lt_cx + lt_w * 0.06, lt_cy + lt_h * 0.02),
+                ]
+                for scale_l, col_l in (
+                    (1.0, (255, 30, 140, 255)),
+                    (0.76, (255, 118, 198, 255)),
+                    (0.50, (255, 235, 250, 255)),
+                    (0.26, (255, 255, 255, 255)),
+                ):
+                    lp = skia.Path()
+                    for k_l, (lx_p, ly_p) in enumerate(l_pts):
+                        px_l = lt_cx + (lx_p - lt_cx) * scale_l
+                        py_l = lt_cy + (ly_p - lt_cy) * scale_l
+                        lp.moveTo(float(px_l), float(py_l)) if k_l == 0 else lp.lineTo(float(px_l), float(py_l))
+                    lp.close()
+                    canvas.drawPath(lp, skia.Paint(Color=_parse_color(col_l), AntiAlias=True))
+            elif is_casual:
+                # Positioned strictly inside `hyb_torso_front` (generous margin away from r5[2] sleeve portal!)
+                # with a complete, uninterrupted closed top border & full tonal perimeter + top-hem stitch.
+                pw = tw_px * 0.188
+                ph = pw * 1.12
+                px_k = ox + tw_px * 0.068
+                py_k = top_y + th_px * 0.278
+                fold_h = ph * 0.22
+                tip_drop = ph * 0.15
+                c_pock_hi = shade_rgba(fill_rgb, 1.05, 3)
+                c_pock_lo = shade_rgba(fill_rgb, 0.96, 0)
+                c_hem = shade_rgba(fill_rgb, 0.92)
+                c_seam = shade_rgba(fill_rgb, 0.66, alpha=145)
+                c_stitch = shade_rgba(fill_rgb, 0.60, alpha=120)
+                sw_seam = max(1.2, tw_px * 0.0056)
+                pock_pts = [
+                    (px_k, py_k), (px_k + pw, py_k), (px_k + pw, py_k + ph - tip_drop),
+                    (px_k + pw * 0.5, py_k + ph), (px_k, py_k + ph - tip_drop),
+                ]
+                pp = skia.Path()
+                pp.moveTo(float(pock_pts[0][0]), float(pock_pts[0][1]))
+                for pt_p in pock_pts[1:]:
+                    pp.lineTo(float(pt_p[0]), float(pt_p[1]))
+                pp.close()
+                canvas.save()
+                canvas.translate(max(0.8, pw * 0.015), max(1.8, ph * 0.048))
+                canvas.drawPath(pp, skia.Paint(Color=_parse_color((8, 14, 20, 44)), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.6, pw * 0.040)), AntiAlias=True))
+                canvas.restore()
+                p_grad = skia.GradientShader.MakeLinear(
+                    points=[skia.Point(0.0, float(py_k)), skia.Point(0.0, float(py_k + ph))],
+                    colors=[_parse_color(c_pock_hi), _parse_color(c_pock_lo)],
+                    positions=[0.0, 1.0],
+                )
+                canvas.drawPath(pp, skia.Paint(Shader=p_grad, AntiAlias=True))
+                canvas.drawRect(skia.Rect.MakeXYWH(float(px_k), float(py_k), float(pw), float(fold_h)), skia.Paint(Color=_parse_color(c_hem), AntiAlias=True))
+                # Subtle inner lip highlight placed cleanly BELOW the top border so the top seam is 100% crisp & intact
+                canvas.drawLine(
+                    float(px_k + sw_seam * 1.4), float(py_k + sw_seam * 1.8),
+                    float(px_k + pw - sw_seam * 1.4), float(py_k + sw_seam * 1.8),
+                    skia.Paint(Color=_parse_color((255, 255, 255, 42)), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.8, sw_seam * 0.65), AntiAlias=True),
+                )
+                sp_p = skia.Paint(
+                    Color=_parse_color(c_seam),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=sw_seam,
+                    StrokeJoin=skia.Paint.kRound_Join,
+                    StrokeCap=skia.Paint.kRound_Cap,
                     AntiAlias=True,
-                ),
-            )
-        # Optional custom client chest logo on front torso
+                )
+                canvas.drawLine(float(px_k), float(py_k + fold_h), float(px_k + pw), float(py_k + fold_h), sp_p)
+                # Closed 5-edge pocket perimeter drawn LAST over fills so top, sides & V-bottom are 100% complete!
+                canvas.drawPath(pp, sp_p)
+                ins = max(1.8, pw * 0.052)
+                st_p = skia.Paint(
+                    Color=_parse_color(c_stitch),
+                    Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=max(0.95, sw_seam * 0.78),
+                    PathEffect=skia.DashPathEffect.Make([max(3.0, pw * 0.055), max(2.2, pw * 0.040)], 0.0),
+                    AntiAlias=True,
+                )
+                pp_st = skia.Path()
+                pp_st.moveTo(float(px_k + ins), float(py_k + fold_h + ins * 0.45))
+                pp_st.lineTo(float(px_k + ins), float(py_k + ph - tip_drop - ins * 0.5))
+                pp_st.lineTo(float(px_k + pw * 0.5), float(py_k + ph - ins * 0.9))
+                pp_st.lineTo(float(px_k + pw - ins), float(py_k + ph - tip_drop - ins * 0.5))
+                pp_st.lineTo(float(px_k + pw - ins), float(py_k + fold_h + ins * 0.45))
+                canvas.drawPath(pp_st, st_p)
+                # Complete top folded-hem stitch line matching the perimeter topstitch
+                canvas.drawLine(
+                    float(px_k + ins * 0.7), float(py_k + fold_h - ins * 0.48),
+                    float(px_k + pw - ins * 0.7), float(py_k + fold_h - ins * 0.48),
+                    st_p,
+                )
+            elif is_child:
+                star_cx, star_cy, star_r = ox, top_y + th_px * 0.38, tw_px * 0.19
+                sp_star = skia.Path()
+                for k_s in range(10):
+                    ang_s = -math.pi / 2.0 + k_s * math.pi / 5.0
+                    rad_s = star_r if k_s % 2 == 0 else star_r * 0.382
+                    sx_p, sy_p = star_cx + math.cos(ang_s) * rad_s, star_cy + math.sin(ang_s) * rad_s
+                    sp_star.moveTo(float(sx_p), float(sy_p)) if k_s == 0 else sp_star.lineTo(float(sx_p), float(sy_p))
+                sp_star.close()
+                canvas.drawPath(sp_star, skia.Paint(Color=skia.ColorSetARGB(255, 250, 206, 40), AntiAlias=True))
+                canvas.drawPath(sp_star, skia.Paint(Color=skia.ColorSetARGB(220, 192, 134, 14), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.4, tw_px * 0.006), AntiAlias=True))
+
+        # Clean lineless 3D rolled waist hem (zero painted grey/white horizontal stripes across the bottom!)
         if (not is_back_q) and cfg is not None and getattr(cfg, "chest_logo_path", None):
             try:
                 from ._clothing_casual import _draw_chest_logo
@@ -1799,7 +1952,7 @@ def _draw_layered_garment_atlas(
                 pass
         canvas.restore()
 
-    # 3 & 4. Open Short Sleeves (`T_SHIRT`) or Ribbed Armhole Binding (`TANK_TOP`)
+    # ── 3 & 4. Open Short Sleeves (`T_SHIRT`) or Flush Ribbed Armhole Binding (`TANK_TOP`) ──
     for is_l, box in ((True, UV_HYB_ARM_L), (False, UV_HYB_ARM_R)):
         au0, av0, au1, av1 = box
         qx0 = max(0.0, au0 * _ATLAS_SIZE - 40.0)
@@ -1810,44 +1963,26 @@ def _draw_layered_garment_atlas(
         q_rect = skia.Rect(qx0, qy0, qx1, qy1)
         canvas.clipRect(q_rect)
 
-        if not garment.has_sleeves:
-            cid_t = getattr(cfg, "character_id", "") if cfg else ""
-            body_t = getattr(cfg, "body_type", None) if cfg else None
-            trim_fill, trim_edge = tank_trim_palette(cid_t, body_t, fill_rgb)
-            canvas.drawRect(q_rect, skia.Paint(Color=_parse_color(trim_fill)))
-            seam_u = (au1 - (au1 - au0) * 0.055) if is_l else (au0 + (au1 - au0) * 0.055)
-            seam_px = seam_u * _ATLAS_SIZE
-            canvas.drawLine(
-                float(seam_px), float(qy0), float(seam_px), float(qy1),
-                skia.Paint(Color=_parse_color((*trim_edge[:3], 130)), StrokeWidth=max(1.4, (au1 - au0) * _ATLAS_SIZE * 0.004), AntiAlias=True),
+        if is_tank:
+            # Butter-smooth lineless armhole binding matching the collar band 1:1 (ZERO stippled rib aliasing!)
+            trim_fill, trim_edge = tank_trim_palette(cid, body_t, fill_rgb)
+            trim_soft = tuple(int(round(trim_fill[k] * 0.90 + trim_edge[k] * 0.10)) for k in range(3))
+            u_se = ((au1 - (au1 - au0) * 0.085) if is_l else (au0 + (au1 - au0) * 0.085)) * _ATLAS_SIZE
+            u_in = ((au1 - (au1 - au0) * 0.015) if is_l else (au0 + (au1 - au0) * 0.015)) * _ATLAS_SIZE
+            t_grad = skia.GradientShader.MakeLinear(
+                points=[skia.Point(float(u_se), 0.0), skia.Point(float(u_in), 0.0)],
+                colors=[
+                    _parse_color((*trim_soft, 255)),
+                    _parse_color((*trim_fill[:3], 255)),
+                    _parse_color((*trim_fill[:3], 255)),
+                    _parse_color((*trim_soft, 255)),
+                ],
+                positions=[0.0, 0.22, 0.82, 1.0],
             )
+            canvas.drawRect(q_rect, skia.Paint(Shader=t_grad, AntiAlias=True))
         else:
+            # Pure seamless cotton sleeve albedo matching torso 1:1 (real 3D rolled cuff & skin cast shadow handle cuff depth!)
             canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
-            u_sh = (au1 - (au1 - au0) * 0.08) if is_l else (au0 + (au1 - au0) * 0.08)
-            u_span = (au1 - au0) * 0.78
-            cuff_x = ((u_sh - u_span) if is_l else (u_sh + u_span)) * _ATLAS_SIZE
-            sgn = -1.0 if is_l else 1.0
-            sh_py = 0.5 * (av0 + av1) * _ATLAS_SIZE
-            bev_w = max(8.0, (au1 - au0) * _ATLAS_SIZE * 0.035)
-            bev_rect = skia.Rect(cuff_x, qy0, cuff_x + bev_w, qy1) if is_l else skia.Rect(cuff_x - bev_w, qy0, cuff_x, qy1)
-            bev_grad = skia.GradientShader.MakeLinear(
-                points=[skia.Point(float(cuff_x - sgn * bev_w), float(sh_py)), skia.Point(float(cuff_x), float(sh_py))],
-                colors=[skia.ColorSetARGB(0, 8, 14, 18), skia.ColorSetARGB(36, 8, 14, 18)],
-                positions=[0.0, 1.0],
-            )
-            canvas.drawRect(bev_rect, skia.Paint(Shader=bev_grad, AntiAlias=True))
-            st_col = (max(0, int(sleeve_rgb[0] * 0.66)), max(0, int(sleeve_rgb[1] * 0.66)), max(0, int(sleeve_rgb[2] * 0.66)))
-            for st_off in (bev_w * 0.75, bev_w * 1.15):
-                sx_l = cuff_x - sgn * st_off
-                canvas.drawLine(
-                    float(sx_l), float(qy0), float(sx_l), float(qy1),
-                    skia.Paint(
-                        Color=skia.ColorSetARGB(78, *st_col),
-                        StrokeWidth=max(1.2, (av1 - av0) * _ATLAS_SIZE * 0.0025),
-                        PathEffect=skia.DashPathEffect.Make([5.0, 3.5], 0.0),
-                        AntiAlias=True,
-                    ),
-                )
         canvas.restore()
 
 
@@ -1972,15 +2107,15 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             albedo_texture=garment_atlas,
             shading_mode="2d_srgb",
             cull_backfaces=False,
-            roughness=0.80,
+            roughness=0.84,
             metallic=0.0,
-            ambient=0.25,
-            wrap_diffuse=0.55,
-            sss_strength=0.10,
-            specular_strength=0.045,
-            rim_strength=0.095,
-            rim_color=(1.0, 0.98, 0.95),
-            env_strength=0.04,
+            ambient=0.19,
+            wrap_diffuse=0.46,
+            sss_strength=0.08,
+            specular_strength=0.035,
+            rim_strength=0.11,
+            rim_color=(1.0, 0.98, 0.96),
+            env_strength=0.035,
         )
         mesh_garment_cloth = GL3DMesh(
             g_v0, g_n0, gm_data.render_colors, gm_data.render_tris[:, [0, 2, 1]],
@@ -2454,6 +2589,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
     g_ren_v: Optional[np.ndarray] = None
     g_ren_n: Optional[np.ndarray] = None
+    dyn_garment_cols: Optional[np.ndarray] = None
     if garment is not None and mesh_garment_cloth is not None:
         g_sim_v = deform_layered_garment_3d(
             garment, hyb, s_verts, s_norms, dq_r, dq_d, posed_quats, posed_arm_pts, n_xpbd_iters=6,
@@ -2462,6 +2598,41 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         g_sim_n = compute_normals_numba(g_sim_v, gm_data.sim_tris)
         g_ren_v = g_sim_v[gm_data.render_sim_idx]
         g_ren_n = g_sim_n[gm_data.render_sim_idx]
+        sc_b_g = BONE_INDEX["spine_chest"]
+        c_up_g = _quat_rotate_vec(posed_quats[sc_b_g], np.array([0.0, 1.0, 0.0], dtype=np.float32))
+        c_fw_g = _quat_rotate_vec(posed_quats[sc_b_g], np.array([0.0, 0.0, 1.0], dtype=np.float32))
+        t_pos_g = skin_dqs_numba(
+            np.zeros((1, 3), dtype=np.float32),
+            np.array([[sc_b_g, 0, 0, 0]], dtype=np.int32),
+            np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+            dq_r, dq_d,
+        )[0]
+        l_rad_g = math.radians(float(getattr(rig.config, "light_angle", -42.0)))
+        ld_raw = np.array([math.cos(l_rad_g) * 0.72, -math.sin(l_rad_g) * 0.68, 0.78], dtype=np.float32)
+        ld_raw /= max(1e-5, float(np.linalg.norm(ld_raw)))
+        dyn_garment_cols = compute_garment_dynamic_ao_numba(
+            g_sim_v,
+            g_sim_n,
+            gm_data.render_colors,
+            gm_data.render_sim_idx,
+            gm_data.edge_pairs,
+            gm_data.edge_rest_len,
+            garment.region_tag,
+            garment.is_lining,
+            posed_arm_pts[0],
+            posed_arm_pts[1],
+            posed_arm_pts[6],
+            posed_arm_pts[2],
+            posed_arm_pts[3],
+            posed_arm_pts[7],
+            t_pos_g,
+            c_up_g,
+            c_fw_g,
+            float(rp.arm_r),
+            float(rp.torso_h),
+            1 if garment.has_sleeves else 0,
+            ld_raw,
+        )
 
     light_ang = float(getattr(rig.config, "light_angle", -42.0))
     l_rad = math.radians(light_ang)
@@ -2778,14 +2949,24 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         _update_gl_mesh_geom(mesh_base_cloth, base_cloth_v_idx, ren_v, ren_n, dyn_cloth_cols if dyn_cloth_cols is not None else m_data.render_colors)
         _update_gl_mesh_geom(mesh_base_skin, base_skin_v_idx, ren_v, ren_n, dyn_skin_cols)
         if mesh_garment_cloth is not None and g_ren_v is not None and g_ren_n is not None:
-            mesh_garment_cloth.update_geometry(verts=g_ren_v, normals=g_ren_n)
+            mesh_garment_cloth.update_geometry(verts=g_ren_v, normals=g_ren_n, colors=dyn_garment_cols)
         if cross_L:
             _update_gl_mesh_geom(mesh_larm_cloth, larm_cloth_v_idx, ren_v, ren_n)
             _update_gl_mesh_geom(mesh_larm_skin, larm_skin_v_idx, ren_v, ren_n, dyn_skin_cols)
         if cross_R:
             _update_gl_mesh_geom(mesh_rarm_cloth, rarm_cloth_v_idx, ren_v, ren_n)
             _update_gl_mesh_geom(mesh_rarm_skin, rarm_skin_v_idx, ren_v, ren_n, dyn_skin_cols)
-        mesh_legs.update_geometry(verts=leg_v, normals=leg_n)
+        dyn_leg_cols = None
+        if garment is not None and is_bare_hyb:
+            dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
+                leg_v,
+                legs_data.mesh.render_colors,
+                t_pos_sh,
+                c_up_sh,
+                float(rp.torso_h),
+                float(rp.arm_r),
+            )
+        mesh_legs.update_geometry(verts=leg_v, normals=leg_n, colors=dyn_leg_cols)
 
     canvas = getattr(surface, "canvas", None)
     use_cache = getattr(rig, "enable_stamp_cache", True) and (canvas is not None)

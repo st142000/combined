@@ -41,6 +41,7 @@ from engine.characters._cloth_solver_3d import (
     deform_layered_garment_3d,
 )
 from engine.characters._garment_3d import build_garment_shell
+from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
 from engine.characters._manifold_3d import BONE_INDEX
 from engine.characters._skinning_3d import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
 from engine.characters.config import CharacterConfig
@@ -194,7 +195,46 @@ def test_layered_garment_multipose_zero_pokethrough_and_cast_shadows() -> None:
         assert np.all(np.isfinite(sh_cols)) and float(sh_cols.min()) >= 0.0 and float(sh_cols.max()) <= 1.0 + 1e-5
 
 
+def test_layered_garment_hem_clears_trousers_360_and_pocket_unclipped() -> None:
+    """Verifies shirt hem clears trousers around all 360 deg (zero side notch) & pocket stays strictly inside front torso."""
+    for nm, cfg in (("casual", CharacterPresets.casual()), ("athlete", CharacterPresets.athlete())):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+        g1 = build_garment_shell(b1, cfg, subdiv_levels=1)
+        lg = build_connected_legs(cfg, scale_factor=100.0, subdiv_levels=1)
+        rig = _mock_rig(cfg, sl=98.0, el=92.0, sr=82.0, er=88.0)
+        bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b1, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+        bn = compute_normals_numba(bv, b1.mesh.sim_tris)
+        cv = deform_layered_garment_3d(g1, b1, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
+        lv, _ = deform_connected_legs(lg, rig)
+        th = float(b1.mesh.rest_pose.torso_h)
+
+        sh_pts = cv[(~g1.is_lining) & (cv[:, 1] >= -th * 0.51) & (cv[:, 1] <= -th * 0.44)]
+        jn_pts = lv[(lv[:, 1] >= -th * 0.51) & (lv[:, 1] <= -th * 0.40)]
+        sh_ang = np.arctan2(sh_pts[:, 0], sh_pts[:, 2])
+        jn_ang = np.arctan2(jn_pts[:, 0], jn_pts[:, 2])
+        for deg in range(0, 360, 30):
+            ang = np.deg2rad(deg)
+            m_sh = np.abs(np.arctan2(np.sin(sh_ang - ang), np.cos(sh_ang - ang))) < np.deg2rad(16.0)
+            m_jn = np.abs(np.arctan2(np.sin(jn_ang - ang), np.cos(jn_ang - ang))) < np.deg2rad(16.0)
+            r_sh = float(np.hypot(sh_pts[m_sh, 0], sh_pts[m_sh, 2]).max())
+            r_jn = float(np.hypot(jn_pts[m_jn, 0], jn_pts[m_jn, 2]).max())
+            assert r_sh > r_jn + 0.35, f"{nm} az={deg}: trousers poke through shirt hem ({r_sh:.2f} <= {r_jn:.2f})"
+
+        if nm == "casual":
+            # Verify entire casual chest pocket bounding box sits strictly inside front-torso mesh away from r5[2] portal
+            tw_2d = float(b1.torso_w_2d)
+            pw = tw_2d * 0.188
+            pk_x_max = tw_2d * 0.068 + pw
+            pk_y_top = th * (0.50 - 0.278)
+            g0 = build_garment_shell(b1, cfg, subdiv_levels=0)
+            r5_c2 = g0.mesh.sim_verts[80 + 2]
+            assert pk_x_max < float(r5_c2[0]) - 0.8 and pk_y_top < float(r5_c2[1]) - 0.8, (
+                f"Pocket top-right ({pk_x_max:.2f}, {pk_y_top:.2f}) too close to r5[2] portal ({r5_c2[0]:.2f}, {r5_c2[1]:.2f})"
+            )
+
+
 if __name__ == "__main__":
     test_layered_garment_level0_open_manifold_orientation_and_bowties()
     test_layered_garment_multipose_zero_pokethrough_and_cast_shadows()
+    test_layered_garment_hem_clears_trousers_360_and_pocket_unclipped()
     print("ALL LAYERED GARMENT PHASE-2 TESTS PASSED!")
