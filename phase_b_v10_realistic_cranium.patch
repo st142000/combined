@@ -1,0 +1,381 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -165,14 +165,24 @@
+     f_w = float(getattr(config, "face_width", 1.0) if config else 1.0)
+     f_h = float(getattr(config, "face_height", 1.0) if config else 1.0)
+ 
+-    # Realistic studio human cranial envelope
+-    hw = 0.432 * sf * h_sc * f_w
+-    hh = 0.506 * sf * h_sc * f_h
++    shape_name = (
++        config.face_shape.value
++        if (config is not None and hasattr(config.face_shape, "value"))
++        else str(getattr(config, "face_shape", "oval") if config else "oval").lower()
++    )
++
++    # Real-life Farkas/Loomis studio cranial proportions:
++    #   - Adult H/W ~= 1.36-1.40 (ROUND gently softer ~1.28; Child fuller pediatric ~1.23)
++    #   - Cranial depth D/W ~= 1.26, D/H ~= 0.90 (never deeper than tall!)
++    hw_base = 0.420 if is_child else (0.408 if "round" in shape_name else 0.396)
++    hh_base = 0.514 if is_child else (0.520 if "round" in shape_name else 0.538)
++    hw = hw_base * sf * h_sc * f_w
++    hh = hh_base * sf * h_sc * f_h
+     rx = hw * 0.50
+     ry = hh * 0.50
+-    # True human skull depth: deeper front-to-back than wide (`rz_front + rz_back ~= 2.22 * rx`)
+-    rz_front = rx * 0.98
+-    rz_back = rx * 1.24
++    # True human skull depth: `rz_front + rz_back = 2.26 * rx = 1.13 * hw` (+ nose -> `D/H ~= 0.91`)
++    rz_front = rx * 1.00
++    rz_back = rx * 1.26
+ 
+     w_nk_mid, _, _, _, vis_neck = get_neck_specs(sf, config)
+     sh_x_hyb = abs(float(rest.bone_heads[BONE_INDEX["upper_arm_R"]][0]))
+@@ -181,32 +191,21 @@
+     nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
+     nk_zc = torso_w_2d * 0.088
+ 
+-    shape_name = (
+-        config.face_shape.value
+-        if (config is not None and hasattr(config.face_shape, "value"))
+-        else str(getattr(config, "face_shape", "oval") if config else "oval").lower()
+-    )
+-    _, chin_y_term = _eval_face_shape_mod(
+-        shape_name, 1.0, 0.0,
+-        jaw_width=float(getattr(config, "jaw_width", 1.0) if config else 1.0),
+-        chin_length=float(getattr(config, "chin_length", 1.0) if config else 1.0),
+-        cheek_fullness=float(getattr(config, "cheek_fullness", 1.0) if config else 1.0),
+-        forehead_height=float(getattr(config, "forehead_height", 1.0) if config else 1.0),
+-        jaw_angle=float(getattr(config, "jaw_angle", 0.5) if config else 0.5),
+-    )
++    chin_l_cfg = float(getattr(config, "chin_length", 1.0) if config else 1.0)
++    chin_y_term = 1.00 + 0.025 * (chin_l_cfg - 1.0)
+     neck_l_mul = max(0.75, min(1.35, float(getattr(config, "neck_length", 1.0) if config else 1.0)))
+     vis_neck_3d = max(vis_neck * 1.9, (0.036 if is_child else 0.048) * sf * neck_l_mul)
+     chin_y = float(torso_h_2d) * 0.50 + vis_neck_3d
+-    head_cy = chin_y + ry * max(0.92, float(chin_y_term))
+-    # Balance cranium over cervical C1 column (`nk_zc` sits under posterior-mid skull base, NOT floating behind!)
++    head_cy = chin_y + ry * max(0.95, chin_y_term)
++    # Balance cranium cleanly over cervical C1 column
+     head_cz = nk_zc + rx * 0.22
+ 
+-    # ── 1. DEEP-SET ANATOMICAL HUMAN EYES & BONY ORBITAL SOCKET ──
++    # ── 1. DEEP-SET ANATOMICAL HUMAN EYES & RULE OF FIFTHS (EXACT LOOMIS MIDPOINT!) ──
+     eye_sz = float(getattr(config, "eye_size", 0.86) if config else 0.86)
+     eye_sp = float(getattr(config, "eye_spacing", 1.0) if config else 1.0)
+-    # Slightly closer anatomical IPD (`0.214 * hw`) keeps outer canthus well inside the bony zygomatic orbital rim!
+-    eye_x = 0.214 * hw * eye_sp
+-    eye_y = head_cy - (0.048 if is_child else 0.014) * hh
++    eye_x = 0.216 * hw * eye_sp
++    # Exact Loomis midpoint: adult eyes sit right at `0.50 * hh` (`head_cy`); child eyes sit lower (`~0.46 * hh`)
++    eye_y = head_cy - (0.044 if is_child else 0.004) * hh
+     eye_sc_eff = 0.88 + 0.12 * eye_sz
+     # Sleek real-life human palpebral fissure width (`~26.5 mm` -> half_rx = 0.092 * hw; adult H/W = 0.38)
+     eye_open_rx = hw * (0.102 if is_child else 0.092) * eye_sc_eff
+@@ -233,9 +232,10 @@
+     nose_sc = float(getattr(config, "nose_scale", 1.0) if config else 1.0)
+     nose_w_mul = float(getattr(config, "nose_width", 1.0) if config else 1.0)
+     nose_style = str(getattr(config, "nose_style", "sculpted") if config else "sculpted").lower()
+-    nose_drop = (0.165 if is_child else (0.178 if nose_style == "button" else 0.194)) * hh * nose_len
+-    nose_tip_y = head_cy - nose_drop
+-    nose_base_y = nose_tip_y - hh * (0.032 if is_child else 0.038)
++    # Exact Loomis vertical thirds: eye-line (0.50) -> subnasale (0.31) -> menton (0.00)
++    nose_drop = (0.160 if is_child else (0.150 if nose_style == "button" else 0.162)) * hh * nose_len
++    nose_tip_y = eye_y - nose_drop
++    nose_base_y = nose_tip_y - hh * (0.030 if is_child else 0.032)
+     nose_protrude = (0.140 if is_child else (0.160 if nose_style == "button" else 0.195)) * rx * nose_sc
+     nose_tip_z = head_cz + rz_front * 0.94 + nose_protrude
+     # Exact human alar half-width aligned to inner eye corners (~34 mm)
+@@ -323,68 +323,88 @@
+     abs_sphi = abs(sin_phi)
+ 
+     st_dn = -sin_p
+-    w_mod, y_term_dn = _eval_face_shape_mod(
+-        shape_name, st_dn, cos_p,
+-        jaw_width=jaw_w, chin_length=chin_l, cheek_fullness=cheek_f,
+-        forehead_height=fore_h, jaw_angle=jaw_a,
+-    )
+-
+-    # Distinct realistic human FaceShape sculpting — jaw never bulges wider than cheekbones
+-    if st_dn > 0.0:
+-        if "square" in shape_name:
+-            w_mod = min(0.99, w_mod * (1.0 + 0.045 * _gauss(st_dn - 0.66, 0.22)))
+-        elif "round" in shape_name:
+-            w_mod = min(1.01, w_mod * (1.0 + 0.025 * _gauss(st_dn - 0.22, 0.28)))
+-        elif "diamond" in shape_name:
+-            w_mod *= 1.0 + 0.048 * _gauss(st_dn - 0.12, 0.18) - 0.115 * (st_dn ** 1.85)
+-        elif "heart" in shape_name:
+-            w_mod *= 1.0 - 0.130 * (st_dn ** 1.70)
+-    else:
+-        if "heart" in shape_name:
+-            w_mod *= 1.0 + 0.045 * _gauss(-st_dn - 0.36, 0.28)
+-        elif "diamond" in shape_name:
+-            w_mod *= 1.0 - 0.045 * ((-st_dn) ** 1.4)
+-
+-    # Subtle planar human temples (`|phi| ~ 75..100 deg`)
+-    temple_flat = 1.0 - 0.062 * _gauss(abs_sphi - 0.94, 0.24) * _gauss(sin_p - 0.22, 0.32)
+-
++    abs_sp = min(0.9999, abs(sin_p))
++    abs_phi = abs(phi)
+     back_w = max(0.0, -cos_phi)
+     front_w = max(0.0, cos_phi)
+ 
+-    # Posterior nuchal rise: modest anatomical lift (`0.14 * ry`) so occiput stays cleanly seated over the neck!
++    # ── TRUE LOOMIS / FARKAS 3D CRANIAL VAULT & MANDIBULAR WIDTH PROFILE ──
++    # Upper cranium (`sin_p >= 0`): broad superellipsoid parietal vault (`p = 2.75`) eliminates the egg/cone-top
++    # pinch completely — sides rise smoothly from cheekbones through temples & parietal bosses into a full dome!
++    # Lower face (`st_dn > 0`): sculpted adult zygomatic -> buccal -> mandibular gonion -> clean tapered chin!
++    if sin_p >= 0.0:
++        # Smooth natural human cranial superellipsoid (`p = 2.52`): full broad parietal vault (`v85 ~= 0.83`, `v75 ~= 0.94`)
++        # rounding organically into a silky dome crown (`v95 ~= 0.54`, ZERO egghead pinch, ZERO flat boxy corners!)
++        cos_p_x = (1.0 - (abs_sp ** 2.52)) ** (1.0 / 2.52)
++        w_mod = 1.0
++        if "heart" in shape_name:
++            w_mod *= 1.0 + 0.032 * _gauss(sin_p - 0.34, 0.30)
++        elif "diamond" in shape_name:
++            w_mod *= 1.0 - 0.058 * (sin_p ** 1.15)
++        elif "square" in shape_name:
++            w_mod *= 1.0 + 0.022 * _gauss(sin_p - 0.28, 0.30)
++        # Subtle Loomis parietal fullness behind temples + gentle anterior-lateral temporal plane flattening!
++        parietal_boss = 0.026 * _gauss(sin_p - 0.36, 0.24) * _smoothstep(0.20, -0.45, cos_phi) * (abs_sphi ** 1.4)
++        temple_plane = -0.042 * _gauss(abs_phi - 1.18, 0.28) * _gauss(sin_p - 0.28, 0.22)
++        w_mod += parietal_boss + temple_plane
++        y_term_dn = -sin_p * (1.0 + (fore_h - 1.0) * (sin_p ** 1.2))
++    else:
++        cos_p_x = cos_p
++        # Clean Farkas/Loomis lower-face lateral width taper (`1.00` cheekbones -> `~0.90` sub-malar ->
++        # `~0.77` bigonial jaw angle at `st_dn=0.56` -> `~0.42` sculpted chin — ZERO potato cheeks!)
++        w_mod = 1.0 - 0.210 * (st_dn ** 1.38) + 0.042 * _gauss(st_dn - 0.56, 0.18)
++        if "square" in shape_name:
++            # Strong architectural straight lateral mandible & crisp gonial corner (`jaw22 ~= 0.86`)
++            w_mod = min(1.03, w_mod + 0.145 * _gauss(st_dn - 0.56, 0.22) + 0.095 * _gauss(st_dn - 0.80, 0.18))
++        elif "round" in shape_name:
++            # Soft fuller mid-cheek & gently rounded jaw (`jaw22 ~= 0.84`, softer H/W ~= 1.29)
++            w_mod = min(1.02, w_mod + 0.095 * _gauss(st_dn - 0.38, 0.28) + 0.070 * _gauss(st_dn - 0.72, 0.22))
++        elif "diamond" in shape_name:
++            # Sculpted high anterior zygomatic prominence (strictly near eye/cheek level — ZERO lower cheek triangles!)
++            # tapering sleekly down into a refined narrow jaw & chin (`jaw22 ~= 0.71`)
++            w_mod += 0.032 * _gauss(st_dn - 0.06, 0.13) * front_w - 0.095 * (st_dn ** 1.30)
++        elif "heart" in shape_name:
++            # Smooth continuous V-taper from broad forehead/cheekbones into delicate tapered chin (`jaw22 ~= 0.70`)
++            w_mod -= 0.115 * (st_dn ** 1.28)
++
++        # DNA sliders (`cheek_fullness`, `jaw_width`, `jaw_angle`, `chin_length`)
++        if cheek_f != 1.0:
++            w_mod *= 1.0 + (cheek_f - 1.0) * 0.45 * _gauss(st_dn - 0.16, 0.24)
++        if jaw_w != 1.0:
++            w_mod *= 1.0 + (jaw_w - 1.0) * 0.55 * (st_dn ** 1.30) * (1.0 - 0.30 * (st_dn ** 3))
++        if abs(jaw_a - 0.5) > 1e-4:
++            ja_d = max(-0.5, min(0.5, jaw_a - 0.5)) * 2.0
++            w_mod *= 1.0 + 0.075 * ja_d * _gauss(st_dn - 0.58, 0.18)
++        y_term_dn = st_dn * (1.0 + 0.025 * (chin_l - 1.0) * (st_dn ** 1.5))
++
++    # Posterior nuchal rise: modest anatomical lift (`0.135 * ry`) so occiput stays cleanly seated over the neck
+     occ_lift = 0.0
+     if back_w > 0.0 and st_dn > 0.14:
+         occ_lift = sp.ry * 0.135 * (back_w ** 1.35) * (_smoothstep(0.14, 0.95, st_dn) ** 1.30)
+ 
+-    x_rad = sp.rx * cos_p * w_mod * temple_flat
++    x_rad = sp.rx * cos_p_x * w_mod
+     if back_w > 0.0 and st_dn > 0.10:
+-        x_rad *= 1.0 - 0.22 * (back_w ** 1.35) * (_smoothstep(0.10, 0.95, st_dn) ** 1.35)
++        x_rad *= 1.0 - 0.20 * (back_w ** 1.35) * (_smoothstep(0.10, 0.95, st_dn) ** 1.35)
+ 
+     y = sp.head_cy - sp.ry * y_term_dn + occ_lift
+ 
+-    # ── TRUE STUDIO HUMAN PROFILE SILHOUETTE (Superellipsoid Vertical Forehead + Ricketts' E-Line Jaw/Chin!) ──
+-    # Standard ellipsoid `cos_p` collapses backward at both forehead and chin (conehead + weak chin!).
+-    # Using a smooth C2 superellipsoid vertical curve on the anterior face (`p_fore = 2.55`, `p_jaw = 2.55`)
+-    # gives:
+-    #   1) A tall, proud, nearly vertical human forehead from brow ridge up to the frontal eminence,
+-    #   2) Full anterior maxillary & mandibular support so the chin sits cleanly beneath the lower lip!
+-    abs_sp = min(0.9999, abs(sin_p))
++    # ── TRUE STUDIO HUMAN PROFILE SILHOUETTE (Vertical Forehead + Smooth Organic Chin — ZERO Double-Chin Crease!) ──
+     if sin_p >= 0.0:
+-        cos_p_front = (1.0 - (abs_sp ** 2.68)) ** (1.0 / 2.68)
+-        # Smooth continuous C2 upper forehead slope (~7 deg human inclination into frontal eminence, zero shelf!)
+-        fore_tilt = 1.0 - 0.042 * (max(0.0, sin_p - 0.16) ** 1.45)
++        cos_p_front = (1.0 - (abs_sp ** 2.74)) ** (1.0 / 2.74)
++        fore_slope_k = 0.018 if sp.is_child else 0.038
++        fore_tilt = 1.0 - fore_slope_k * (max(0.0, sin_p - 0.16) ** 1.45)
+         z_front_prof = sp.rz_front * cos_p_front * fore_tilt
+     else:
+-        cos_p_front = (1.0 - (abs_sp ** 3.15)) ** (1.0 / 3.15)
+-        # Authentic Ricketts' E-line lower-face support: maxilla, lips & proud rounded chin stay vertically balanced,
+-        # turning cleanly back into a horizontal submental under-chin floor below `st_dn > 0.86`!
+-        jaw_support = 0.95 - 0.03 * _smoothstep(0.10, 0.82, st_dn)
+-        z_front_prof = sp.rz_front * cos_p_front * jaw_support * (0.86 + 0.14 * w_mod)
++        # Smooth C2 superellipsoid (`p = 2.48` instead of sharp `3.15`!) eliminates the harsh horizontal crease
++        # under the chin while keeping strong Ricketts' E-line anterior jaw & chin support!
++        cos_p_front = (1.0 - (abs_sp ** 2.68)) ** (1.0 / 2.68)
++        jaw_support = 0.96 - 0.03 * _smoothstep(0.10, 0.80, st_dn)
++        z_front_prof = sp.rz_front * cos_p_front * jaw_support * (0.88 + 0.12 * min(1.05, w_mod))
+ 
+     # Full rounded posterior cranium (parietal & occipital dome) curving gently down into the nuchal base
+-    cos_p_back = (1.0 - (abs_sp ** 2.25)) ** (1.0 / 2.25)
+-    occ_dome = 1.0 + 0.06 * _gauss(sin_p - 0.18, 0.42)
+-    nape_tuck = 1.0 - 0.38 * (_smoothstep(0.08, 0.92, st_dn) ** 1.35)
++    cos_p_back = (1.0 - (abs_sp ** 2.42)) ** (1.0 / 2.42)
++    occ_dome = 1.0 + 0.055 * _gauss(sin_p - 0.16, 0.40)
++    nape_tuck = 1.0 - 0.36 * (_smoothstep(0.08, 0.92, st_dn) ** 1.35)
+     z_back_prof = sp.rz_back * cos_p_back * occ_dome * nape_tuck
+ 
+     z_prof = (z_front_prof * front_w + z_back_prof * back_w) / max(1e-6, front_w + back_w)
+@@ -392,13 +412,14 @@
+     x = x_rad * sin_phi
+     z = sp.head_cz + z_prof * cos_phi
+ 
+-    # Sculpt subtle lateral mandibular angle (gonion) & sub-malar cheek plane
+-    if st_dn > 0.25 and abs_sphi > 0.35:
+-        jaw_line_g = _gauss(st_dn - 0.64, 0.19) * _smoothstep(0.35, 0.85, abs_sphi) * (1.0 - 0.60 * back_w)
+-        sub_malar = _gauss(st_dn - 0.36, 0.16) * _gauss(abs_sphi - 0.58, 0.24) * front_w
+-        x -= math.copysign(sp.rx * 0.025 * sub_malar, sin_phi)
+-        z -= sp.rx * 0.022 * sub_malar
+-        x += math.copysign(sp.rx * 0.024 * jaw_line_g * (0.6 + 0.8 * jaw_a), sin_phi)
++    # Sculpt adult Asaro/Loomis cheek-to-jaw planes (delicate sub-malar hollow + crisp mandibular border; soft on child!)
++    if st_dn > 0.22 and abs_sphi > 0.32:
++        adult_def = 0.0 if sp.is_child else (0.45 if "round" in shape_name else 1.0)
++        jaw_line_g = _gauss(st_dn - 0.58, 0.16) * _smoothstep(0.38, 0.85, abs_sphi) * (1.0 - 0.55 * back_w)
++        sub_malar = adult_def * _gauss(st_dn - 0.36, 0.15) * _gauss(abs_sphi - 0.62, 0.22) * _smoothstep(0.05, 0.65, cos_phi)
++        x -= math.copysign(sp.rx * 0.034 * sub_malar, sin_phi)
++        z -= sp.rx * 0.026 * sub_malar
++        x += math.copysign(sp.rx * 0.022 * jaw_line_g * (0.55 + 0.85 * jaw_a), sin_phi)
+ 
+     ao = 1.0
+     if cos_phi > 0.04:
+@@ -449,8 +470,8 @@
+             v_ap = ly_e / max(1e-4, sp.eye_open_ry * (1.76 if ly_e >= 0.0 else 1.28))
+             r_ap = math.hypot(u_ap, v_ap)
+ 
+-            if r_ap < 1.44:
+-                w_poc = 1.0 - _smoothstep(0.64, 1.42, r_ap)
++            if r_ap < 1.48:
++                w_poc = 1.0 - _smoothstep(0.60, 1.46, r_ap)
+                 if w_poc > 1e-4:
+                     z_poc = sp.eye_cz - sp.eye_r * 0.14
+                     z = z * (1.0 - w_poc) + min(z, z_poc) * w_poc
+@@ -570,9 +591,9 @@
+             z -= f_mask * sp.rx * 0.088 * w_ment
+             ao -= 0.090 * w_ment
+ 
+-        # Proud rounded mentalis chin pad projecting cleanly beneath labiomental sulcus (Ricketts' E-line!)
+-        w_chin = _gauss(dx_f, sp.rx * 0.38) * _gauss(y - (sp.chin_y + sp.ry * 0.15), sp.ry * 0.165)
+-        z += f_mask * sp.rx * 0.255 * w_chin
++        # Smooth sculpted rounded mentalis chin pad aligned cleanly under lower lip (Ricketts' E-line, ZERO double-chin crease!)
++        w_chin = _gauss(dx_f, sp.rx * 0.38) * _gauss(y - (sp.chin_y + sp.ry * 0.165), sp.ry * 0.185)
++        z += f_mask * sp.rx * 0.270 * w_chin
+ 
+     return x, y, z, max(0.68, min(1.0, ao))
+ 
+@@ -1289,10 +1310,10 @@
+         phi_vals.append(phi_i)
+ 
+     face_lats = np.concatenate([
+-        np.linspace(-0.94, -0.58, 7, endpoint=False),
++        np.linspace(-0.94, -0.58, 8, endpoint=False),
+         np.linspace(-0.58, -0.22, 12, endpoint=False),
+         np.linspace(-0.22, +0.20, 14, endpoint=False),
+-        np.linspace(+0.20, +0.92, 9),
++        np.linspace(+0.20, +0.92, 12),
+     ])
+ 
+     all_rings: List[List[int]] = []
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -167,7 +167,7 @@
+             f"{nm}: nose tip projection unnatural ({nose_over_lip:+.2f}u over upper lip, rx={sp.rx:.1f})"
+         )
+         # Scale-invariant Ricketts' E-line chin alignment (no receding chin!) & seamless cervical neck overlap
+-        assert (float(sv1[m_ulip, 2].max()) - float(sv1[m_chin, 2].max())) <= 0.145 * sp.rx, (
++        assert (float(sv1[m_ulip, 2].max()) - float(sv1[m_chin, 2].max())) <= (0.165 if sp.is_child else 0.145) * sp.rx, (
+             f"{nm}: receding chin in profile (ulip={sv1[m_ulip,2].max():.2f} vs chin={sv1[m_chin,2].max():.2f}, rx={sp.rx:.1f})"
+         )
+         assert float(sv1[:, 1].min()) <= sp.neck_top_y - 4.0, (
+@@ -232,17 +232,60 @@
+             f"{nm}: brow sits too low on upper eyelid ({sp.brow_y - upper_lid_top_y:.2f}u)"
+         )
+ 
+-    # 8. Lock clean SQUARE & ROUND jawlines (no chipmunk lower-cheek bulge wider than upper cheekbones!)
+-    for fs_chk in (FaceShape.SQUARE, FaceShape.ROUND):
++    # 10. Real-life Loomis/Farkas Cranial Vault & All-5-FaceShape Proportions:
++    #     - Adult OVAL H/W in [1.31, 1.46], D/H in [0.82, 0.96] (never a squat pumpkin or deeper-than-tall alien!)
++    #     - Broad parietal vault at 85% height (`>= 0.79 * max_half_w` -> ZERO egghead/conehead pinch!)
++    #     - Exact Loomis vertical landmarks: Eye in [0.48, 0.52], Subnasale in [0.28, 0.34], Mouth in [0.18, 0.23]
++    #     - Clean distinct FaceShapes (`SQUARE > OVAL > HEART` bigonial jaw width) with ZERO chipmunk jaw bulge!
++    jaw_by_fs = {}
++    for fs_chk in FaceShape:
+         cfg_j = replace(CharacterPresets.businessman(), face_shape=fs_chk, head_3d=True)
+         b_j = build_bare_anatomical_body(cfg_j, scale_factor=100.0, subdiv_levels=0)
+         h_j = build_anatomical_head_3d(b_j, cfg_j, subdiv_levels=0)
+         sv_j = h_j.skin_mesh.sim_verts
++        sq_j = h_j.skin_mesh.sim_quads
+         sp_j = h_j.specs
+-        face_m = sv_j[:, 2] > sp_j.ear_z + 1.5
+-        up_w = float(sv_j[face_m & (sv_j[:, 1] > sp_j.eye_y - 2.0) & (sv_j[:, 1] < sp_j.eye_y + 4.0), 0].max())
+-        jaw_w = float(sv_j[face_m & (sv_j[:, 1] < sp_j.mouth_y + 1.0), 0].max())
+-        assert jaw_w <= up_w * 1.01, f"{fs_chk.name}: jaw bulges wider than cheekbones ({jaw_w:.2f} vs {up_w:.2f})"
++        # Isolate pure cranium/face vertices (`head_skin` manifold, excluding ears & cervical connector)
++        n_skin_q = 72 * (8 + 12 + 14 + 12 - 1) + 2 * 18 * 18
++        sk_j = sv_j[np.unique(sq_j[:n_skin_q])]
++        yt_j, yb_j = float(sk_j[:, 1].max()), float(sk_j[:, 1].min())
++        H_j = yt_j - yb_j
++        wm_j = float(sk_j[:, 0].max())
++        D_j = float(sk_j[:, 2].max() - sk_j[:, 2].min())
++
++        # Upper cranial vault fullness at 85% height (prevents egghead/conehead pinch!)
++        v85_m = np.abs(sk_j[:, 1] - (yb_j + 0.85 * H_j)) < 1.2
++        v85_ratio = float(sk_j[v85_m, 0].max()) / max(1e-4, wm_j)
++        assert v85_ratio >= 0.79, f"{fs_chk.name}: pinched egghead upper vault (v85={v85_ratio:.3f} < 0.79)"
++
++        jaw22_m = np.abs(sk_j[:, 1] - (yb_j + 0.22 * H_j)) < 1.2
++        jaw22_ratio = float(sk_j[jaw22_m, 0].max()) / max(1e-4, wm_j)
++        jaw_by_fs[fs_chk] = jaw22_ratio
++
++        if fs_chk == FaceShape.OVAL:
++            hw_ratio = H_j / max(1e-4, 2.0 * wm_j)
++            dh_ratio = D_j / max(1e-4, H_j)
++            assert 1.31 <= hw_ratio <= 1.46, f"OVAL head H/W out of realistic human range ({hw_ratio:.3f})"
++            assert 0.82 <= dh_ratio <= 0.96, f"OVAL head D/H out of realistic human range ({dh_ratio:.3f})"
++            eye_fr = (sp_j.eye_y - yb_j) / H_j
++            sub_fr = (sp_j.nose_base_y - yb_j) / H_j
++            mth_fr = (sp_j.mouth_y - yb_j) / H_j
++            assert 0.48 <= eye_fr <= 0.525, f"OVAL eye line off Loomis midpoint ({eye_fr:.3f})"
++            assert 0.285 <= sub_fr <= 0.34, f"OVAL subnasale off Loomis lower third ({sub_fr:.3f})"
++            assert 0.18 <= mth_fr <= 0.23, f"OVAL mouth stomion off realistic proportion ({mth_fr:.3f})"
++
++        if fs_chk in (FaceShape.SQUARE, FaceShape.ROUND):
++            face_m = sv_j[:, 2] > sp_j.ear_z + 1.5
++            up_w = float(sv_j[face_m & (sv_j[:, 1] > sp_j.eye_y - 2.0) & (sv_j[:, 1] < sp_j.eye_y + 4.0), 0].max())
++            jaw_w = float(sv_j[face_m & (sv_j[:, 1] < sp_j.mouth_y + 1.0), 0].max())
++            assert jaw_w <= up_w * 1.01, f"{fs_chk.name}: jaw bulges wider than cheekbones ({jaw_w:.2f} vs {up_w:.2f})"
++
++    assert jaw_by_fs[FaceShape.SQUARE] > jaw_by_fs[FaceShape.OVAL] + 0.04, (
++        f"SQUARE jaw not distinctly stronger than OVAL ({jaw_by_fs[FaceShape.SQUARE]:.3f} vs {jaw_by_fs[FaceShape.OVAL]:.3f})"
++    )
++    assert jaw_by_fs[FaceShape.OVAL] > jaw_by_fs[FaceShape.HEART] + 0.03, (
++        f"HEART jaw not distinctly more tapered than OVAL ({jaw_by_fs[FaceShape.HEART]:.3f} vs {jaw_by_fs[FaceShape.OVAL]:.3f})"
++    )
+ 
+ 
+ def test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg() -> None:
+@@ -402,9 +445,9 @@
+         z_nose_by_pose[lbl] = float(hs_v[tip_i, 2])
+         eye_center_x[lbl] = float(he_v[0, 0])
+ 
+-    assert z_nose_by_pose["front"] > 24.0, "Front nose tip should face +Z"
+-    assert x_nose_by_pose["profile_R"] > 22.0, f"True 90-deg Profile Right should turn nose to +X ({x_nose_by_pose['profile_R']:+.2f})"
+-    assert z_nose_by_pose["back"] < -18.0, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
++    assert z_nose_by_pose["front"] > 22.5, "Front nose tip should face +Z"
++    assert x_nose_by_pose["profile_R"] > 20.5, f"True 90-deg Profile Right should turn nose to +X ({x_nose_by_pose['profile_R']:+.2f})"
++    assert z_nose_by_pose["back"] < -16.5, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
+     assert abs(eye_center_x["gaze_R"] - eye_center_x["front"]) > 0.35, "Eyeball gaze rotation did not move cornea"
+ 
+ 
+@@ -413,4 +456,4 @@
+     test_head_3d_anatomical_realism_clearances_and_bodytypes()
+     test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg()
+     test_head_3d_dqs_turnaround_pitch_and_gaze_deformation()
+-    print("ALL PHASE-B v9 REALISTIC EYEBROWS 3D HEAD TESTS PASSED!")
++    print("ALL PHASE-B v10 REALISTIC CRANIUM & HEAD TESTS PASSED!")

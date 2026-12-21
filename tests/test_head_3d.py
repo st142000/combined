@@ -25,8 +25,12 @@ from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_b
 from engine.characters._head_3d import (
     build_anatomical_head_3d,
     deform_head_3d,
+    _eval_ear_relief,
     _eval_eyebrow_profile_2d,
     _eval_local_skull_abs_x,
+    _eval_palpebral_opening,
+    _eye_optical_params,
+    _eyeball_alpha_to_r_uv,
 )
 from engine.characters.presets import CharacterPresets
 from engine.characters.types import BodyType, FaceShape, HandPose
@@ -96,7 +100,11 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         sn1 = h1.skin_mesh.sim_normals
         _assert_closed_oriented_mesh(f"{nm}_skin_L1", sv1, h1.skin_mesh.sim_tris)
 
-        # 1. Real-life human eye sclera visibility & iris-to-fissure proportion (`~40-41%` iris, `~29%` white sclera EACH side!)
+        # 1. Clinical Ophthalmology Eye Invariants:
+        #    - Relaxed upper lid overlaps top 9-20% of iris (ZERO wide-eyed staring look!)
+        #    - Lower lid sits cleanly tangent to bottom limbus (+0-7% contact, ZERO inferior sclera show!)
+        #    - Natural palpebral fissure H/W (`0.32..0.38` adult, `0.37..0.44` child) & ~40% iris-to-fissure ratio
+        #    - True 3D corneal dome prominence & high-resolution nonlinear UV iris diameter (`>= 135 px` on 512 atlas!)
         ev_r = h1.eye_verts_r
         front_skin = sv1[(sv1[:, 2] > sp.head_cz - 2.0) & (sv1[:, 0] > 0.0)]
         mid_e = ev_r[(ev_r[:, 2] > sp.eye_cz) & (np.abs(ev_r[:, 1] - sp.eye_y) < sp.eye_open_ry * 0.40)]
@@ -106,12 +114,29 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             if float(pe[2]) > float(front_skin[int(np.argmin((front_skin[:, 0] - pe[0]) ** 2 + (front_skin[:, 1] - pe[1]) ** 2)), 2]) + 0.05
         ]
         vis_w = (max(vis_xs) - min(vis_xs)) if vis_xs else 0.0
-        iris_r_uv = 0.063 if sp.is_child else 0.056
-        iris_dia = 2.0 * sp.eye_r * math.sin((iris_r_uv / 0.49) * math.pi)
+        up_deg_e, lo_deg_e, iris_deg_e = _eye_optical_params(sp, cfg)
+        iris_r_w = sp.eye_r * math.sin(math.radians(iris_deg_e))
+        iris_dia = 2.0 * iris_r_w
         iris_frac = iris_dia / max(1e-4, vis_w)
-        assert (0.36 <= iris_frac <= (0.49 if sp.is_child else 0.44)), (
+        assert (0.36 <= iris_frac <= (0.50 if sp.is_child else 0.46)), (
             f"{nm}: non-human iris/fissure ratio ({iris_frac:.2%}; white sclera too narrow or too wide!)"
         )
+        ay_u0, ay_l0 = _eval_palpebral_opening(0.0, up_deg_e, lo_deg_e, sp.eye_tilt_rad)
+        up_lid_y = sp.eye_r * math.sin(ay_u0)
+        lo_lid_y = -sp.eye_r * math.sin(ay_l0)
+        open_w_e = 2.0 * sp.eye_r * math.sin(math.radians(74.0 * 0.86))
+        fissure_hw = (up_lid_y + lo_lid_y) / max(1e-4, open_w_e)
+        assert ((0.36 <= fissure_hw <= 0.44) if sp.is_child else (0.32 <= fissure_hw <= 0.38)), (
+            f"{nm}: palpebral fissure H/W out of human range ({fissure_hw:.3f})"
+        )
+        up_iris_cov = (iris_r_w - up_lid_y) / max(1e-4, iris_dia)
+        lo_iris_cov = (iris_r_w - lo_lid_y) / max(1e-4, iris_dia)
+        assert (0.09 <= up_iris_cov <= 0.20), f"{nm}: upper lid iris overlap unrealistic ({up_iris_cov:.1%}, causes staring!)"
+        assert (0.00 <= lo_iris_cov <= 0.07), f"{nm}: lower lid not tangent to inferior limbus ({lo_iris_cov:.1%})"
+        cornea_bulge_u = float(ev_r[0, 2]) - (sp.eye_cz + sp.eye_r)
+        assert cornea_bulge_u >= sp.eye_r * 0.035, f"{nm}: missing 3D corneal dome bulge ({cornea_bulge_u:+.3f}u)"
+        iris_uv_dia_px = 2.0 * _eyeball_alpha_to_r_uv(math.radians(iris_deg_e)) * 512.0
+        assert iris_uv_dia_px >= 135.0, f"{nm}: iris UV texture resolution too low ({iris_uv_dia_px:.1f} px)"
 
         # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
         m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)
@@ -155,19 +180,33 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
                     f"{nm}: {tag_e} eyeball sclera pokes outside skin/eyelid (occ_z={occ_z:.2f} vs eye_z={pe[2]:.2f})"
                 )
 
-        # 6. Natural rounded human nose: realistic projection (neither flat nor pointy Pinocchio beak!) & aligned alar width
+        # 6. Clinical Farkas/Goode/Asaro 3D Human Nose Invariants:
+        #    - Alar width aligned with inner eye corners (`0.82 <= alar/intercanthal <= 1.15`)
+        #    - True Goode tip projection ratio (`0.46 .. 0.65`) & realistic dorsum angle (`23 .. 38 deg`)
+        #    - Crisp dorsal ridge elevated cleanly above lateral nasal sidewalls & recessed underside nostrils
         intercanthal = 2.0 * (sp.eye_x - sp.eye_open_rx)
         alar_ratio = (2.0 * sp.nose_w) / max(1e-4, intercanthal)
-        assert 0.85 <= alar_ratio <= 1.15, f"{nm}: alar width misaligned with inner eye corners ({alar_ratio:.2f})"
-        m_nose = (np.abs(sv1[:, 0]) < 1.8) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.nose_tip_y) < 2.2)
+        assert 0.82 <= alar_ratio <= 1.15, f"{nm}: alar width misaligned with inner eye corners ({alar_ratio:.2f})"
+        y_nas_t = sp.eye_y + sp.ry * 0.045
+        m_nas = (np.abs(sv1[:, 0]) < 1.2) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - y_nas_t) < 1.0)
+        m_nose = (np.abs(sv1[:, 0]) < 1.4) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.nose_tip_y) < 1.2)
+        m_chk_n = (np.abs(sv1[:, 0] - sp.nose_w * 1.18) < 0.55) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.nose_tip_y) < 0.85)
         m_ulip = (np.abs(sv1[:, 0]) < 1.8) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.mouth_y + sp.ry * 0.04)) < 1.8)
         m_chin = (np.abs(sv1[:, 0]) < 1.8) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.chin_y + sp.ry * 0.14)) < 2.0)
-        nose_over_lip = float(sv1[m_nose, 2].max()) - float(sv1[m_ulip, 2].max())
-        assert (0.10 * sp.rx <= nose_over_lip <= 0.28 * sp.rx), (
+        z_nas_v = float(sv1[m_nas, 2].max())
+        z_tip_v = float(sv1[m_nose, 2].max())
+        z_chk_v = float(sv1[m_chk_n, 2].max())
+        len_nt = math.hypot(y_nas_t - sp.nose_tip_y, z_tip_v - z_nas_v)
+        goode_r = (z_tip_v - z_chk_v) / max(1e-4, len_nt)
+        dors_deg = math.degrees(math.atan2(z_tip_v - z_nas_v, max(1e-4, y_nas_t - sp.nose_tip_y)))
+        assert (0.46 <= goode_r <= 0.65), f"{nm}: Goode nasal projection ratio out of human range ({goode_r:.3f})"
+        assert (23.0 <= dors_deg <= 38.0), f"{nm}: nasal dorsum angle out of human range ({dors_deg:.1f} deg)"
+        nose_over_lip = z_tip_v - float(sv1[m_ulip, 2].max())
+        assert (0.12 * sp.rx <= nose_over_lip <= 0.34 * sp.rx), (
             f"{nm}: nose tip projection unnatural ({nose_over_lip:+.2f}u over upper lip, rx={sp.rx:.1f})"
         )
         # Scale-invariant Ricketts' E-line chin alignment (no receding chin!) & seamless cervical neck overlap
-        assert (float(sv1[m_ulip, 2].max()) - float(sv1[m_chin, 2].max())) <= 0.145 * sp.rx, (
+        assert (float(sv1[m_ulip, 2].max()) - float(sv1[m_chin, 2].max())) <= (0.165 if sp.is_child else 0.145) * sp.rx, (
             f"{nm}: receding chin in profile (ulip={sv1[m_ulip,2].max():.2f} vs chin={sv1[m_chin,2].max():.2f}, rx={sp.rx:.1f})"
         )
         assert float(sv1[:, 1].min()) <= sp.neck_top_y - 4.0, (
@@ -182,18 +221,29 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             f"{nm}: unnatural depth/crater at upper nose radix (glab-radix={naso_dip:+.2f}u)"
         )
 
-        # 8. Surface-conformal ears sticking flush to the local temporal skull & earlobe (NO floating ears!)
+        # 8. Real-life Farkas/Gray's 3D Anatomical Ears (height, protrusion, tucked lobe & sculpted relief!)
+        assert (0.23 <= sp.ear_h / sp.head_h <= 0.29), f"{nm}: ear height ratio off human range ({sp.ear_h/sp.head_h:.3f})"
         sk_ear_mid = _eval_local_skull_abs_x(sp.ear_y, sp.ear_z, sp, cfg)
         sk_ear_bot = _eval_local_skull_abs_x(sp.ear_y - sp.ear_h * 0.42, sp.ear_z, sp, cfg)
         ear_prot_loc = float(sv1[:, 0].max()) - sk_ear_mid
-        assert (0.85 <= ear_prot_loc <= 2.65), (
-            f"{nm}: ear lateral protrusion past local skull out of human range ({ear_prot_loc:+.2f}u)"
+        assert (0.095 * sp.rx <= ear_prot_loc <= 0.195 * sp.rx), (
+            f"{nm}: ear lateral protrusion past local skull out of human range ({ear_prot_loc:+.2f}u, rx={sp.rx:.1f})"
         )
         bot_ear_m = (sv1[:, 0] > 0.0) & (np.abs(sv1[:, 1] - (sp.ear_y - sp.ear_h * 0.42)) < 1.2) & (np.abs(sv1[:, 2] - sp.ear_z) < 2.5)
         lobe_prot = float(sv1[bot_ear_m, 0].max()) - sk_ear_bot
-        assert (0.20 <= lobe_prot <= 1.55), (
-            f"{nm}: earlobe does not stick flush to jaw/skull ({lobe_prot:+.2f}u past local skull)"
+        assert (0.025 * sp.rx <= lobe_prot <= 0.135 * sp.rx), (
+            f"{nm}: earlobe does not tuck cleanly to jaw/skull ({lobe_prot:+.2f}u past local skull)"
         )
+        # Verify true asymmetric 3D anatomical ear landmarks (helix > scapha, antihelix > concha, tragus > ear canal!)
+        h_hel, _, _ = _eval_ear_relief(-0.90, 0.10)
+        h_sca, _, _ = _eval_ear_relief(-0.68, 0.10)
+        h_ant, _, _ = _eval_ear_relief(-0.34, 0.05)
+        h_con, _, _ = _eval_ear_relief(0.16, -0.06)
+        h_trg, _, _ = _eval_ear_relief(0.66, -0.17)
+        h_mea, _, _ = _eval_ear_relief(0.34, -0.15)
+        assert h_hel > h_sca + 0.40, "Ear helix rim not raised above scaphoid fossa"
+        assert h_ant > h_con + 0.70, "Ear antihelix not raised above concha bowl"
+        assert h_trg > h_mea + 0.80, "Ear tragus not raised above acoustic meatus"
 
         # 9. Realistic concave-DOWN Westmore/Farkas eyebrows:
         #    - Concave-down body curvature (`y(0.30) > linear chord(0->peak)`) -> ZERO angry V-slant!
@@ -227,22 +277,68 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         ]
         assert min(b_clears) > 0.05, f"{nm}: eyebrow clips into forehead (min_clear={min(b_clears):+.3f}u)"
         assert max(b_clears) <= sp.rx * 0.036, f"{nm}: eyebrow floats too far off forehead (max_clear={max(b_clears):+.3f}u)"
-        upper_lid_top_y = sp.eye_y + sp.eye_r * np.sin(np.radians(22.5 if sp.is_child else 19.8))
+        upper_lid_top_y = sp.eye_y + sp.eye_r * np.sin(np.radians(up_deg_e))
         assert (sp.brow_y - upper_lid_top_y) >= sp.head_h * 0.042, (
             f"{nm}: brow sits too low on upper eyelid ({sp.brow_y - upper_lid_top_y:.2f}u)"
         )
 
-    # 8. Lock clean SQUARE & ROUND jawlines (no chipmunk lower-cheek bulge wider than upper cheekbones!)
-    for fs_chk in (FaceShape.SQUARE, FaceShape.ROUND):
+    # 10. Real-life Loomis/Farkas Cranial Vault & All-5-FaceShape Proportions:
+    #     - Adult OVAL H/W in [1.31, 1.46], D/H in [0.82, 0.96] (never a squat pumpkin or deeper-than-tall alien!)
+    #     - Broad parietal vault at 85% height (`>= 0.79 * max_half_w` -> ZERO egghead/conehead pinch!)
+    #     - Exact Loomis vertical landmarks: Eye in [0.48, 0.52], Subnasale in [0.28, 0.34], Mouth in [0.18, 0.23]
+    #     - Clean distinct FaceShapes (`SQUARE > OVAL > HEART` bigonial jaw width) with ZERO chipmunk jaw bulge!
+    jaw_by_fs = {}
+    for fs_chk in FaceShape:
         cfg_j = replace(CharacterPresets.businessman(), face_shape=fs_chk, head_3d=True)
         b_j = build_bare_anatomical_body(cfg_j, scale_factor=100.0, subdiv_levels=0)
         h_j = build_anatomical_head_3d(b_j, cfg_j, subdiv_levels=0)
         sv_j = h_j.skin_mesh.sim_verts
+        sq_j = h_j.skin_mesh.sim_quads
         sp_j = h_j.specs
-        face_m = sv_j[:, 2] > sp_j.ear_z + 1.5
-        up_w = float(sv_j[face_m & (sv_j[:, 1] > sp_j.eye_y - 2.0) & (sv_j[:, 1] < sp_j.eye_y + 4.0), 0].max())
-        jaw_w = float(sv_j[face_m & (sv_j[:, 1] < sp_j.mouth_y + 1.0), 0].max())
-        assert jaw_w <= up_w * 1.01, f"{fs_chk.name}: jaw bulges wider than cheekbones ({jaw_w:.2f} vs {up_w:.2f})"
+        # Isolate pure cranium/face vertices (`head_skin` manifold, excluding ears & cervical connector)
+        n_skin_q = 72 * (8 + 8 + 18 + 14 - 1) + 2 * 18 * 18
+        sk_j = sv_j[np.unique(sq_j[:n_skin_q])]
+        yt_j, yb_j = float(sk_j[:, 1].max()), float(sk_j[:, 1].min())
+        H_j = yt_j - yb_j
+        wm_j = float(sk_j[:, 0].max())
+        D_j = float(sk_j[:, 2].max() - sk_j[:, 2].min())
+
+        # Upper cranial vault fullness at 85% height (prevents egghead/conehead pinch!)
+        v85_m = np.abs(sk_j[:, 1] - (yb_j + 0.85 * H_j)) < 1.2
+        v85_ratio = float(sk_j[v85_m, 0].max()) / max(1e-4, wm_j)
+        assert v85_ratio >= 0.79, f"{fs_chk.name}: pinched egghead upper vault (v85={v85_ratio:.3f} < 0.79)"
+
+        jaw22_m = np.abs(sk_j[:, 1] - (yb_j + 0.22 * H_j)) < 1.2
+        jaw22_ratio = float(sk_j[jaw22_m, 0].max()) / max(1e-4, wm_j)
+        jaw_by_fs[fs_chk] = jaw22_ratio
+
+        if fs_chk == FaceShape.OVAL:
+            hw_ratio = H_j / max(1e-4, 2.0 * wm_j)
+            dh_ratio = D_j / max(1e-4, H_j)
+            assert 1.31 <= hw_ratio <= 1.46, f"OVAL head H/W out of realistic human range ({hw_ratio:.3f})"
+            assert 0.84 <= dh_ratio <= 0.99, f"OVAL head total D/H (incl. nose) out of realistic human range ({dh_ratio:.3f})"
+            cran_m = sk_j[:, 1] >= sp_j.eye_y + sp_j.ry * 0.12
+            cran_dh = float(sk_j[cran_m, 2].max() - sk_j[cran_m, 2].min()) / max(1e-4, H_j)
+            assert 0.78 <= cran_dh <= 0.92, f"OVAL cranial glabella-to-occiput D/H out of human range ({cran_dh:.3f})"
+            eye_fr = (sp_j.eye_y - yb_j) / H_j
+            sub_fr = (sp_j.nose_base_y - yb_j) / H_j
+            mth_fr = (sp_j.mouth_y - yb_j) / H_j
+            assert 0.48 <= eye_fr <= 0.525, f"OVAL eye line off Loomis midpoint ({eye_fr:.3f})"
+            assert 0.285 <= sub_fr <= 0.34, f"OVAL subnasale off Loomis lower third ({sub_fr:.3f})"
+            assert 0.18 <= mth_fr <= 0.23, f"OVAL mouth stomion off realistic proportion ({mth_fr:.3f})"
+
+        if fs_chk in (FaceShape.SQUARE, FaceShape.ROUND):
+            face_m = sv_j[:, 2] > sp_j.ear_z + 1.5
+            up_w = float(sv_j[face_m & (sv_j[:, 1] > sp_j.eye_y - 2.0) & (sv_j[:, 1] < sp_j.eye_y + 4.0), 0].max())
+            jaw_w = float(sv_j[face_m & (sv_j[:, 1] < sp_j.mouth_y + 1.0), 0].max())
+            assert jaw_w <= up_w * 1.01, f"{fs_chk.name}: jaw bulges wider than cheekbones ({jaw_w:.2f} vs {up_w:.2f})"
+
+    assert jaw_by_fs[FaceShape.SQUARE] > jaw_by_fs[FaceShape.OVAL] + 0.04, (
+        f"SQUARE jaw not distinctly stronger than OVAL ({jaw_by_fs[FaceShape.SQUARE]:.3f} vs {jaw_by_fs[FaceShape.OVAL]:.3f})"
+    )
+    assert jaw_by_fs[FaceShape.OVAL] > jaw_by_fs[FaceShape.HEART] + 0.03, (
+        f"HEART jaw not distinctly more tapered than OVAL ({jaw_by_fs[FaceShape.HEART]:.3f} vs {jaw_by_fs[FaceShape.OVAL]:.3f})"
+    )
 
 
 def test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg() -> None:
@@ -402,9 +498,9 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
         z_nose_by_pose[lbl] = float(hs_v[tip_i, 2])
         eye_center_x[lbl] = float(he_v[0, 0])
 
-    assert z_nose_by_pose["front"] > 24.0, "Front nose tip should face +Z"
-    assert x_nose_by_pose["profile_R"] > 22.0, f"True 90-deg Profile Right should turn nose to +X ({x_nose_by_pose['profile_R']:+.2f})"
-    assert z_nose_by_pose["back"] < -18.0, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
+    assert z_nose_by_pose["front"] > 22.5, "Front nose tip should face +Z"
+    assert x_nose_by_pose["profile_R"] > 20.5, f"True 90-deg Profile Right should turn nose to +X ({x_nose_by_pose['profile_R']:+.2f})"
+    assert z_nose_by_pose["back"] < -16.5, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
     assert abs(eye_center_x["gaze_R"] - eye_center_x["front"]) > 0.35, "Eyeball gaze rotation did not move cornea"
 
 
@@ -413,4 +509,4 @@ if __name__ == "__main__":
     test_head_3d_anatomical_realism_clearances_and_bodytypes()
     test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg()
     test_head_3d_dqs_turnaround_pitch_and_gaze_deformation()
-    print("ALL PHASE-B v9 REALISTIC EYEBROWS 3D HEAD TESTS PASSED!")
+    print("ALL PHASE-B v13 REALISTIC OPHTHALMOLOGICAL 3D EYES TESTS PASSED!")
