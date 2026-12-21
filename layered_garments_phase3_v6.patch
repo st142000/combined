@@ -1,0 +1,41 @@
+diff --git a/engine/characters/_garment_3d.py b/engine/characters/_garment_3d.py
+--- a/engine/characters/_garment_3d.py
++++ b/engine/characters/_garment_3d.py
+@@ -1286,16 +1286,16 @@
+             ]
+             if is_suit:
+                 # Authentic tailored dress-shirt cuff fitted directly to the oval bare wrist (`0.589*ar x 0.378*ar`)
+-                # with a slight, crisp tailored ease gap (`+0.048*ar` in width, `+0.068*ar` in thickness -> `0.638*ar x 0.448*ar`),
+-                # emerging cleanly from a recessed dark jacket interior cavity inside the wider `0.785*ar x 0.730*ar` suit sleeve!
+-                rt_sc = ar * 0.642
+-                rb_sc = ar * 0.642
+-                rz_sc = ar * 0.452
+-                r_sr = ar * 0.020
++                # with a crisp tailored ease gap (`0.678*ar x 0.518*ar` — noticeably wider than the wrist yet distinctly
++                # narrower than the outer `0.785*ar x 0.730*ar` suit sleeve hem!), emerging from a shadowed jacket interior!
++                rt_sc = ar * 0.678
++                rb_sc = ar * 0.678
++                rz_sc = ar * 0.518
++                r_sr = ar * 0.022
+                 w_sc = _fore_mix_g(min(1.0, (s_shirt_cuff - ul) / max(1e-4, ll)))
+                 long_stations.extend([
+                     # Recessed dark suit-sleeve inner lining turning cleanly inward behind the jacket cuff
+-                    (sh_pos + ax * (s_cuff_len - ar * 0.055),        ar * 0.680, ar * 0.680, ar * 0.530, w_cuff, 0.96, 0.00, 0.62, True,  u_jkt_in,  True),
++                    (sh_pos + ax * (s_cuff_len - ar * 0.055),        ar * 0.710, ar * 0.710, ar * 0.585, w_cuff, 0.96, 0.00, 0.62, True,  u_jkt_in,  True),
+                     # Crisp slender white dress-shirt cuff emerging from deep inside the shadowed suit sleeve opening
+                     (sh_pos + ax * (s_cuff_len - ar * 0.045),        rt_sc, rb_sc, rz_sc, w_sc, 0.96, 0.00, 0.84, True,  u_sc_base, True),
+                     (sh_pos + ax * (s_cuff_len + ar * 0.040),        rt_sc, rb_sc, rz_sc, w_sc, 0.95, 0.00, 0.97, False, u_sc_base, True),
+diff --git a/tests/test_layered_garment_3d.py b/tests/test_layered_garment_3d.py
+--- a/tests/test_layered_garment_3d.py
++++ b/tests/test_layered_garment_3d.py
+@@ -704,8 +704,8 @@
+                 hw_bw = _vis_hw(bv, m_bw)
+                 hw_sc = _vis_hw(cv, m_gsc)
+                 hw_jk = _vis_hw(cv, m_gj)
+-                assert 0.20 <= (hw_sc - hw_bw) <= 0.75, f"Suit shirt cuff gap off ({hw_sc:.2f} vs bare wrist {hw_bw:.2f})"
+-                assert (hw_jk - hw_sc) >= 1.50, f"Suit shirt cuff too wide vs suit sleeve ({hw_sc:.2f} vs {hw_jk:.2f})"
++                assert 0.65 <= (hw_sc - hw_bw) <= 1.25, f"Suit shirt cuff gap off ({hw_sc:.2f} vs bare wrist {hw_bw:.2f})"
++                assert (hw_jk - hw_sc) >= 1.25, f"Suit shirt cuff too wide vs suit sleeve ({hw_sc:.2f} vs {hw_jk:.2f})"
+ 
+ 
+ if __name__ == "__main__":

@@ -458,7 +458,7 @@ def _draw_hybrid_atlas(
     ul = float(rest.uarm_len)
     arm_end_dist = float(hyb_data.arm_end_dist)
     arm_thick_u = float(rest.arm_r) * 2.0
-    long_sleeve = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT, ShirtStyle.HOODIE)
+    long_sleeve = (not is_bare_body) and (shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT, ShirtStyle.HOODIE))
 
     for is_l, box in ((True, UV_HYB_ARM_L), (False, UV_HYB_ARM_R)):
         au0, av0, au1, av1 = box
@@ -1711,13 +1711,19 @@ def _draw_hybrid_atlas(
 
 
 def _should_use_layered_garments(cfg: Any) -> bool:
-    """Returns True when Phase-2 independent cloth shells over bare anatomical body are active."""
+    """Returns True when independent layered 3D cloth shells over bare anatomical body are active (Phase 2 & 3)."""
     if cfg is None or getattr(cfg, "bare_body_preview", False):
         return False
     if not getattr(cfg, "layered_garments", False):
         return False
     st = cfg.effective_shirt_style() if hasattr(cfg, "effective_shirt_style") else getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT)
-    return st in (ShirtStyle.T_SHIRT, ShirtStyle.TANK_TOP)
+    return st in (
+        ShirtStyle.T_SHIRT,
+        ShirtStyle.TANK_TOP,
+        ShirtStyle.SUIT,
+        ShirtStyle.DRESS_SHIRT,
+        ShirtStyle.HOODIE,
+    )
 
 
 def _draw_layered_garment_atlas(
@@ -1745,10 +1751,14 @@ def _draw_layered_garment_atlas(
     cid = str(getattr(cfg, "character_id", "") or "").lower() if cfg else ""
     body_t = getattr(cfg, "body_type", BodyType.AVERAGE) if cfg else BodyType.AVERAGE
     is_tank = not garment.has_sleeves
+    is_long_slv = bool(getattr(garment, "is_long_sleeve", False))
+    is_suit = is_long_slv and (shirt_style == ShirtStyle.SUIT)
+    is_dress = is_long_slv and (shirt_style == ShirtStyle.DRESS_SHIRT)
+    is_hoodie = is_long_slv and (shirt_style == ShirtStyle.HOODIE)
     is_athlete = is_tank and (cid == "athlete" or body_t == BodyType.STOCKY)
     is_punk = is_tank and (cid == "punk")
-    is_child = (not is_tank) and (cid == "child" or body_t == BodyType.CHILD)
-    is_casual = (not is_tank) and (cid == "casual")
+    is_child = (not is_tank) and (not is_long_slv) and (cid == "child" or body_t == BodyType.CHILD)
+    is_casual = (not is_tank) and (not is_long_slv) and (cid == "casual")
 
     tw_2d = max(1e-4, float(hyb_data.torso_w_2d))
     th_2d = max(1e-4, float(hyb_data.torso_h_2d))
@@ -1769,14 +1779,23 @@ def _draw_layered_garment_atlas(
         col_fill, col_edge = tank_trim_palette(cid, body_t, fill_rgb)
     elif is_child:
         col_fill, col_edge = (232, 66, 46, 255), (192, 54, 38, 255)
+    elif is_suit:
+        # Crisp 360-deg white dress-shirt collar stand rising cleanly ABOVE & BEHIND the dark suit jacket collar!
+        # (Delicate recessed seam shadow at `v=cv1` where the suit collar overlaps it; bright white crown & inner roll!)
+        col_fill = (248, 250, 254, 255)
+        col_edge = (206, 212, 224, 255)
+    elif is_dress:
+        col_fill = shade_rgba(fill_rgb, 1.01, 2)
+        col_edge = shade_rgba(fill_rgb, 0.88)
+    elif is_hoodie:
+        col_fill = shade_rgba(fill_rgb, 0.94)
+        col_edge = shade_rgba(fill_rgb, 0.84)
     else:
-        # Matched dyed-cotton crew-neck rib (ultra-subtle 0.97x tone — zero jarring darker bib strip!)
         col_fill = shade_rgba(fill_rgb, 0.97)
         col_edge = shade_rgba(fill_rgb, 0.94)
-    # Plush rounded tubular binding shading (delicate seam shadow -> bright rounded crown -> soft inner roll)
     col_seam = tuple(int(round(col_fill[k] * 0.84 + col_edge[k] * 0.16)) for k in range(3))
     col_soft = tuple(int(round(col_fill[k] * 0.93 + col_edge[k] * 0.07)) for k in range(3))
-    col_hi = tuple(min(255, int(col_fill[k] + 8)) for k in range(3)) if is_tank else col_fill[:3]
+    col_hi = tuple(min(255, int(col_fill[k] + 8)) for k in range(3)) if (is_tank or is_suit) else col_fill[:3]
     col_grad = skia.GradientShader.MakeLinear(
         points=[skia.Point(0.0, float(cy0)), skia.Point(0.0, float(cy1))],
         colors=[
@@ -1813,7 +1832,72 @@ def _draw_layered_garment_atlas(
 
         # Pure clean fabric canvas (zero painted grey vertical smudges, neck blotches, or collar shadows!)
 
-        if not is_back_q:
+        if is_long_slv:
+            # Bake crisp vector apparel details (suit lapels/tie/collar wings/buttons/pockets, dress shirt placket,
+            # hoodie waistband/pockets/drawstrings & back hood drape) directly onto the independent 3D garment atlas!
+            if not is_back_q and torso_part is not None and hasattr(rig, "_draw_shirt_details"):
+                saved_st_g = (
+                    torso_part.visible,
+                    torso_part.rotation,
+                    torso_part.body_yaw,
+                    torso_part.sh_lift_l,
+                    torso_part.sh_lift_r,
+                    torso_part.spine_bend,
+                    torso_part.pelvis_tilt,
+                )
+                saved_yaw_g = getattr(rig, "_body_yaw", 0.0)
+                saved_op_g = getattr(rig, "opacity", 255)
+                try:
+                    torso_part.visible = True
+                    torso_part.rotation = 0.0
+                    torso_part.body_yaw = 0.0
+                    torso_part.sh_lift_l = 0.0
+                    torso_part.sh_lift_r = 0.0
+                    torso_part.spine_bend = 0.0
+                    torso_part.pelvis_tilt = 0.0
+                    rig._body_yaw = 0.0
+                    rig.opacity = 255
+                    rig._draw_shirt_details(
+                        atlas, ox, oy, float(sc_torso), body_yaw=0.0,
+                        sh_lift_l=0.0, sh_lift_r=0.0, spine_bend=0.0, pelvis_tilt=0.0,
+                        is_3d_atlas=True,
+                    )
+                finally:
+                    (
+                        torso_part.visible,
+                        torso_part.rotation,
+                        torso_part.body_yaw,
+                        torso_part.sh_lift_l,
+                        torso_part.sh_lift_r,
+                        torso_part.spine_bend,
+                        torso_part.pelvis_tilt,
+                    ) = saved_st_g
+                    rig._body_yaw = saved_yaw_g
+                    rig.opacity = saved_op_g
+            elif is_back_q and is_hoodie:
+                band_top_b = oy + th_px * 0.405
+                bot_pad_b = min(float(_ATLAS_SIZE), qy1)
+                rect_back_band = skia.Rect(qx0, band_top_b, qx1, bot_pad_b)
+                rib_pal = hoodie_rib_palette(fill_rgb)
+                canvas.drawRect(
+                    rect_back_band,
+                    skia.Paint(
+                        Shader=skia.GradientShader.MakeLinear(
+                            points=[skia.Point(0.0, float(band_top_b)), skia.Point(0.0, float(oy + th_px * 0.50))],
+                            colors=[skia.ColorSetARGB(255, *c) for c in rib_pal["stops"]],
+                            positions=[0.0, 0.38, 1.0],
+                        ),
+                        Style=skia.Paint.kFill_Style,
+                        AntiAlias=True,
+                    ),
+                )
+                canvas.drawLine(float(qx0), float(band_top_b), float(qx1), float(band_top_b), skia.Paint(Color=skia.ColorSetARGB(128, *rib_pal["seam"]), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, tw_px * 0.005), AntiAlias=True))
+                canvas.drawLine(float(qx0), float(band_top_b + 1.0), float(qx1), float(band_top_b + 1.0), skia.Paint(Color=skia.ColorSetARGB(44, *rib_pal["hi"]), Style=skia.Paint.kStroke_Style, StrokeWidth=max(0.8, tw_px * 0.0045), AntiAlias=True))
+                _draw_hoodie_back_drape(
+                    canvas, int(round(ox)), int(round(tw_px)), int(round(th_px)),
+                    int(round(oy - th_px * 0.5)), fill_rgb, is_3d_atlas=True,
+                )
+        elif not is_back_q:
             if is_athlete:
                 p_tank = {"itx": ox, "tw": tw_px, "th": th_px, "top_y": top_y + th_px * 0.036}
                 _draw_tank_v_chevrons(
@@ -1968,8 +2052,53 @@ def _draw_layered_garment_atlas(
                 positions=[0.0, 0.32, 0.68, 1.0],
             )
             canvas.drawRect(q_rect, skia.Paint(Shader=t_grad, AntiAlias=True))
+        elif is_long_slv:
+            canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
+            u_sh_px = ((au1 - (au1 - au0) * 0.08) if is_l else (au0 + (au1 - au0) * 0.08)) * _ATLAS_SIZE
+            u_sp_px = (au1 - au0) * 0.78 * _ATLAS_SIZE
+            sgn_a = -1.0 if is_l else 1.0
+            if is_suit:
+                u_split_px = u_sh_px + sgn_a * (u_sp_px * 0.878)
+                u_end_px = u_sh_px + sgn_a * (u_sp_px * 1.08)
+                sc_rect = skia.Rect(float(min(u_split_px, u_end_px)), float(qy0), float(max(u_split_px, u_end_px)), float(qy1))
+                sc_grad = skia.GradientShader.MakeLinear(
+                    points=[skia.Point(float(u_split_px), 0.0), skia.Point(float(u_sh_px + sgn_a * u_sp_px), 0.0)],
+                    colors=[
+                        skia.ColorSetARGB(255, 198, 206, 220),
+                        skia.ColorSetARGB(255, 240, 244, 250),
+                        skia.ColorSetARGB(255, 250, 252, 255),
+                    ],
+                    positions=[0.0, 0.25, 1.0],
+                )
+                canvas.drawRect(sc_rect, skia.Paint(Shader=sc_grad, AntiAlias=True))
+            elif is_dress:
+                u_c0 = u_sh_px + sgn_a * (u_sp_px * 0.905)
+                u_c1 = u_sh_px + sgn_a * (u_sp_px * 1.08)
+                cuff_c = tuple(int(c) for c in shade_rgba(sleeve_rgb, 1.05, 5)[:3])
+                canvas.drawRect(
+                    skia.Rect(float(min(u_c0, u_c1)), float(qy0), float(max(u_c0, u_c1)), float(qy1)),
+                    skia.Paint(Color=skia.ColorSetARGB(255, *cuff_c), AntiAlias=True),
+                )
+                canvas.drawLine(
+                    float(u_c0), float(qy0), float(u_c0), float(qy1),
+                    skia.Paint(
+                        Color=skia.ColorSetARGB(100, max(0, int(sleeve_rgb[0] * 0.65)), max(0, int(sleeve_rgb[1] * 0.65)), max(0, int(sleeve_rgb[2] * 0.65))),
+                        StrokeWidth=max(1.5, (av1 - av0) * _ATLAS_SIZE * 0.008), AntiAlias=True,
+                    ),
+                )
+            elif is_hoodie:
+                u_c0 = u_sh_px + sgn_a * (u_sp_px * 0.885)
+                u_c1 = u_sh_px + sgn_a * (u_sp_px * 1.08)
+                rib_h = hoodie_rib_palette(sleeve_rgb)
+                canvas.drawRect(
+                    skia.Rect(float(min(u_c0, u_c1)), float(qy0), float(max(u_c0, u_c1)), float(qy1)),
+                    skia.Paint(Color=skia.ColorSetARGB(255, *rib_h["stops"][1]), AntiAlias=True),
+                )
+                canvas.drawLine(
+                    float(u_c0), float(qy0), float(u_c0), float(qy1),
+                    skia.Paint(Color=skia.ColorSetARGB(120, *rib_h["seam"]), StrokeWidth=max(1.8, (av1 - av0) * _ATLAS_SIZE * 0.009), AntiAlias=True),
+                )
         else:
-            # Pure seamless cotton sleeve albedo matching torso 1:1 (real 3D rolled cuff & skin cast shadow handle cuff depth!)
             canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
         canvas.restore()
 
@@ -1980,6 +2109,8 @@ def _release_hybrid_state(state: Dict[str, Any]) -> None:
         "mesh_base_cloth",
         "mesh_base_skin",
         "mesh_garment_cloth",
+        "mesh_garment_larm_low",
+        "mesh_garment_rarm_low",
         "mesh_larm_cloth",
         "mesh_larm_skin",
         "mesh_rarm_cloth",
@@ -2086,6 +2217,10 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     mesh_rarm_skin, rarm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & skin_tri, mat_skin)
 
     mesh_garment_cloth: Optional[GL3DMesh] = None
+    mesh_garment_larm_low: Optional[GL3DMesh] = None
+    mesh_garment_rarm_low: Optional[GL3DMesh] = None
+    garment_larm_v_idx = np.zeros((0,), dtype=np.int32)
+    garment_rarm_v_idx = np.zeros((0,), dtype=np.int32)
     if garment is not None and garment_atlas is not None:
         gm_data = garment.mesh
         g_v0 = gm_data.sim_verts[gm_data.render_sim_idx]
@@ -2095,20 +2230,36 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             albedo_texture=garment_atlas,
             shading_mode="2d_srgb",
             cull_backfaces=False,
-            roughness=0.84,
+            roughness=0.76 if dark_cloth else 0.84,
             metallic=0.0,
-            ambient=0.19,
-            wrap_diffuse=0.46,
-            sss_strength=0.08,
-            specular_strength=0.035,
+            ambient=0.23 if dark_cloth else 0.19,
+            wrap_diffuse=0.50 if dark_cloth else 0.46,
+            sss_strength=0.06 if dark_cloth else 0.08,
+            specular_strength=0.06 if dark_cloth else 0.035,
             rim_strength=0.11,
-            rim_color=(1.0, 0.98, 0.96),
-            env_strength=0.035,
+            rim_color=(0.55, 0.62, 0.78) if dark_cloth else (1.0, 0.98, 0.96),
+            env_strength=0.045 if dark_cloth else 0.035,
         )
         mesh_garment_cloth = GL3DMesh(
             g_v0, g_n0, gm_data.render_colors, gm_data.render_tris[:, [0, 2, 1]],
             uvs=gm_data.render_uvs, material=mat_garment,
         )
+        if getattr(garment, "is_long_sleeve", False):
+            def _build_garment_submesh(tri_m: Optional[np.ndarray]) -> Tuple[Optional[GL3DMesh], np.ndarray]:
+                if tri_m is None or not np.any(tri_m):
+                    return None, np.zeros((0,), dtype=np.int32)
+                st_g = gm_data.render_tris[tri_m][:, [0, 2, 1]]
+                vi_g, inv_g = np.unique(st_g, return_inverse=True)
+                vi_g = vi_g.astype(np.int32)
+                rem_g = inv_g.reshape(st_g.shape).astype(np.uint32)
+                sm_g = GL3DMesh(
+                    g_v0[vi_g], g_n0[vi_g], gm_data.render_colors[vi_g], rem_g,
+                    uvs=gm_data.render_uvs[vi_g], material=mat_garment,
+                )
+                return sm_g, vi_g
+
+            mesh_garment_larm_low, garment_larm_v_idx = _build_garment_submesh(garment.tri_mask_larm_low)
+            mesh_garment_rarm_low, garment_rarm_v_idx = _build_garment_submesh(garment.tri_mask_rarm_low)
 
     legs_data = build_connected_legs(cfg, scale_factor=sf, subdiv_levels=2)
     legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
@@ -2149,6 +2300,10 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         "mesh_base_cloth": mesh_base_cloth,
         "mesh_base_skin": mesh_base_skin,
         "mesh_garment_cloth": mesh_garment_cloth,
+        "mesh_garment_larm_low": mesh_garment_larm_low,
+        "mesh_garment_rarm_low": mesh_garment_rarm_low,
+        "garment_larm_v_idx": garment_larm_v_idx,
+        "garment_rarm_v_idx": garment_rarm_v_idx,
         "base_cloth_v_idx": base_cloth_v_idx,
         "base_skin_v_idx": base_skin_v_idx,
         "mesh_larm_cloth": mesh_larm_cloth,
@@ -2551,6 +2706,10 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     mesh_base_cloth: Optional[GL3DMesh] = state["mesh_base_cloth"]
     mesh_base_skin: Optional[GL3DMesh] = state["mesh_base_skin"]
     mesh_garment_cloth: Optional[GL3DMesh] = state.get("mesh_garment_cloth")
+    mesh_garment_larm_low: Optional[GL3DMesh] = state.get("mesh_garment_larm_low")
+    mesh_garment_rarm_low: Optional[GL3DMesh] = state.get("mesh_garment_rarm_low")
+    garment_larm_v_idx: np.ndarray = state.get("garment_larm_v_idx", np.zeros((0,), dtype=np.int32))
+    garment_rarm_v_idx: np.ndarray = state.get("garment_rarm_v_idx", np.zeros((0,), dtype=np.int32))
     base_cloth_v_idx: np.ndarray = state["base_cloth_v_idx"]
     base_skin_v_idx: np.ndarray = state["base_skin_v_idx"]
     mesh_larm_cloth: Optional[GL3DMesh] = state["mesh_larm_cloth"]
@@ -2628,6 +2787,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             float(rp.torso_h),
             1 if garment.has_sleeves else 0,
             ld_raw,
+            1 if getattr(garment, "is_long_sleeve", False) else 0,
         )
 
     light_ang = float(getattr(rig.config, "light_angle", -42.0))
@@ -2938,7 +3098,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             c_up_sh,
             float(rp.arm_r),
             float(garment.sleeve_cuff_frac),
-            1 if garment.has_sleeves else 0,
+            1 if (garment.has_sleeves and not getattr(garment, "is_long_sleeve", False)) else 0,
         )
 
     with shared_gl_context():
@@ -2949,9 +3109,13 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         if cross_L:
             _update_gl_mesh_geom(mesh_larm_cloth, larm_cloth_v_idx, ren_v, ren_n)
             _update_gl_mesh_geom(mesh_larm_skin, larm_skin_v_idx, ren_v, ren_n, dyn_skin_cols)
+            if mesh_garment_larm_low is not None and g_ren_v is not None and g_ren_n is not None:
+                _update_gl_mesh_geom(mesh_garment_larm_low, garment_larm_v_idx, g_ren_v, g_ren_n, dyn_garment_cols)
         if cross_R:
             _update_gl_mesh_geom(mesh_rarm_cloth, rarm_cloth_v_idx, ren_v, ren_n)
             _update_gl_mesh_geom(mesh_rarm_skin, rarm_skin_v_idx, ren_v, ren_n, dyn_skin_cols)
+            if mesh_garment_rarm_low is not None and g_ren_v is not None and g_ren_n is not None:
+                _update_gl_mesh_geom(mesh_garment_rarm_low, garment_rarm_v_idx, g_ren_v, g_ren_n, dyn_garment_cols)
         dyn_leg_cols = None
         if garment is not None and is_bare_hyb:
             dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
@@ -3001,15 +3165,24 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             pass2_meshes.append(mesh_larm_cloth)
         if mesh_larm_skin is not None:
             pass2_meshes.append(mesh_larm_skin)
+        if mesh_garment_larm_low is not None:
+            pass2_meshes.append(mesh_garment_larm_low)
     if cross_R:
         if mesh_rarm_cloth is not None:
             pass2_meshes.append(mesh_rarm_cloth)
         if mesh_rarm_skin is not None:
             pass2_meshes.append(mesh_rarm_skin)
+        if mesh_garment_rarm_low is not None:
+            pass2_meshes.append(mesh_garment_rarm_low)
 
     bridge_dress = (not is_bare_hyb) and should_bridge_dress_neck(rig.config, is_back, surface)
     bridge_vneck = (not is_bare_hyb) and should_bridge_open_vneck(rig.config, is_back, surface)
-    has_bowtie_3d = (not is_bare_hyb) and (not is_back) and bool(getattr(rig.config, "bowtie", False))
+    has_bowtie_3d = ((not is_bare_hyb) or (garment is not None)) and (not is_back) and bool(getattr(rig.config, "bowtie", False))
+    bowtie_proj_3d = (
+        (g_ren_v, garment.mesh.render_uvs, garment.mesh.render_tris[garment.tri_mask_torso], uv_box_proj, _ATLAS_SIZE, tx_scr, ty_scr, px_per_unit)
+        if (garment is not None and g_ren_v is not None)
+        else mesh_proj_3d
+    )
     if ((bridge_neck or bridge_dress or bridge_vneck) and "neck" in rig.body_parts) or has_bowtie_3d:
         masked_bridge = bool(pass2_meshes and canvas is not None)
         if masked_bridge:
@@ -3046,7 +3219,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             if has_bowtie_3d:
                 draw_bowtie_overlay_3d(
                     surface, rig.config, float(hyb.torso_w_2d), float(hyb.torso_h_2d),
-                    mesh_proj_3d, opacity=rig.opacity,
+                    bowtie_proj_3d, opacity=rig.opacity,
                 )
             if masked_bridge:
                 # Punch out crossing foreground arms so the neck collar rim never draws in front of a raised arm

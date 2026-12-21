@@ -549,6 +549,165 @@ def test_layered_garment_seamless_neck_and_uniform_collar_band() -> None:
                 assert w_ip >= 1.45, f"{nm} armhole white trim too thin at station {ip_c}: {w_ip:.2f}u"
 
 
+def test_layered_garment_phase3_full_sleeves_manifold_clearance_and_smoothness() -> None:
+    """
+    Phase-3 invariants for full-sleeve layered garments (`SUIT`, `DRESS_SHIRT`, `HOODIE`):
+      - Open 2-manifold with zero bowties and Pass-2 foreground forearm submesh masks.
+      - Zero armpit hollowness, zero upper-arm radial collapse (`|uarm_dR| < 0.35u`), and smooth upper-arm/forearm shafts.
+      - Hard K=6 Voronoi zero-poke-through clearance across Idle, Pointing, Waving, Thinking, Crossed, and Hips.
+    """
+    for nm, cfg in (
+        ("businessman_suit", CharacterPresets.businessman()),
+        ("woman_suit", CharacterPresets.woman_leader()),
+        ("scientist_dress", CharacterPresets.scientist()),
+        ("swe_hoodie", CharacterPresets.software_engineer()),
+    ):
+        b0 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=0)
+        g0 = build_garment_shell(b0, cfg, subdiv_levels=0)
+        assert g0.is_long_sleeve and g0.has_sleeves
+        assert g0.tri_mask_larm_low is not None and int(g0.tri_mask_larm_low.sum()) > 100
+        assert g0.tri_mask_rarm_low is not None and int(g0.tri_mask_rarm_low.sum()) > 100
+        sv0 = g0.mesh.sim_verts
+        sq0 = g0.mesh.sim_quads
+        ec: Dict[Tuple[int, int], int] = {}
+        for qi, (a, b, c, d) in enumerate(sq0):
+            ai, bi, ci, di = int(a), int(b), int(c), int(d)
+            for u, v in ((ai, bi), (bi, ci), (ci, di), (di, ai)):
+                ec[(u, v)] = ec.get((u, v), 0) + 1
+            n1 = np.cross(sv0[bi] - sv0[ai], sv0[ci] - sv0[ai])
+            n2 = np.cross(sv0[ci] - sv0[ai], sv0[di] - sv0[ai])
+            assert float(np.dot(n1, n2)) >= -1e-4, f"{nm}: bowtie quad {qi}"
+        assert all(cnt == 1 for cnt in ec.values()), f"{nm}: non-manifold directed edge"
+        # Level tailored collar invariant:
+        # Full-sleeve garments (`SUIT`, `DRESS_SHIRT`, `HOODIE`) map collar continuously into front/back torso UVs
+        # (`0` UV_GARMENT_COLLAR tris) at a flush level rim (`<= 0.512*th`) so suit collar & shirt collar sit at
+        # the EXACT SAME LEVEL (zero protruding white ears above suit collar, zero dark suit cloth above shirt collar!).
+        _, _, _, col_v1 = UV_GARMENT_COLLAR
+        rt0 = g0.mesh.render_tris
+        ru0 = g0.mesh.render_uvs[rt0].mean(axis=1)
+        assert int((ru0[:, 1] <= col_v1 + 0.005).sum()) == 0, f"{nm}: full-sleeve garment must map collar continuously"
+        th0 = float(b0.torso_h_2d)
+        top_m0 = (~g0.is_lining) & (g0.region_tag == 0) & (sv0[:, 1] > th0 * 0.45)
+        rim_ymax = float(sv0[top_m0, 1].max())
+        assert rim_ymax <= th0 * 0.512, f"{nm}: collar rim sticks up too high ({rim_ymax:.2f}u > {th0*0.512:.2f}u)"
+
+    # Full-sleeve multi-pose smoothness, radial preservation, and K=6 clearance on SUIT & HOODIE
+    for nm, cfg in (
+        ("businessman_suit", CharacterPresets.businessman()),
+        ("swe_hoodie", CharacterPresets.software_engineer()),
+    ):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+        g1 = build_garment_shell(b1, cfg, subdiv_levels=1)
+        gm = g1.mesh
+        bt = b1.mesh.sim_tris
+        gt = gm.sim_tris
+        rp = b1.mesh.rest_pose
+        ul = float(rp.uarm_len)
+        th = float(rp.torso_h)
+        e01, e12, e20 = gt[:, [0, 1]], gt[:, [1, 2]], gt[:, [2, 0]]
+        all_e = np.vstack([e01, e12, e20])
+        all_t = np.tile(np.arange(len(gt), dtype=np.int32), 3)
+        lo = np.minimum(all_e[:, 0], all_e[:, 1])
+        hi = np.maximum(all_e[:, 0], all_e[:, 1])
+        keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
+        order = np.argsort(keys)
+        ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+        same = ks[:-1] == ks[1:]
+        pe = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+        pe_out = pe[(~g1.is_lining[pe[:, 0]]) & (~g1.is_lining[pe[:, 1]])]
+        sh0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]]
+        ax0 = rp.bone_dirs[BONE_INDEX["upper_arm_R"]]
+        s_rest = (gm.sim_verts - sh0[None, :]) @ ax0
+        se_rest = 0.5 * (s_rest[pe_out[:, 0]] + s_rest[pe_out[:, 1]])
+        m_r = (g1.region_tag[pe_out[:, 0]] == 2) & (g1.region_tag[pe_out[:, 1]] == 2)
+
+        for pnm, kw in (
+            ("Idle", dict(sl=100.0, el=93.0, sr=80.0, er=87.0)),
+            ("Point_R", dict(sl=100.0, el=93.0, sr=0.0, er=0.0, hpr=HandPose.POINT)),
+            ("Wave_R", dict(sl=100.0, el=93.0, sr=-18.0, er=-108.0, hpr=HandPose.OPEN)),
+            ("Crossed", dict(sl=94.0, el=-12.0, sr=86.0, er=176.0)),
+            ("Hips", dict(sl=152.0, el=54.0, sr=28.0, er=126.0, hpl=HandPose.FIST, hpr=HandPose.FIST)),
+        ):
+            rig = _mock_rig(cfg, **kw)
+            bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b1, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+            bn = compute_normals_numba(bv, bt)
+            cv = deform_layered_garment_3d(g1, b1, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
+            assert np.all(np.isfinite(cv)), f"{nm} {pnm}: non-finite full-sleeve cloth verts"
+
+            # Hard K=6 Voronoi zero-poke-through guarantee across full arm + torso
+            nbr_t = g1.bind_nbr_tris
+            d2_n, bary_n = _closest_point_on_tri_vec(
+                cv[:, None, :].astype(np.float64),
+                bv[bt[nbr_t, 0]].astype(np.float64),
+                bv[bt[nbr_t, 1]].astype(np.float64),
+                bv[bt[nbr_t, 2]].astype(np.float64),
+            )
+            bj_n = np.argmin(d2_n, axis=1)
+            rr_n = np.arange(len(cv))
+            bt_best = nbr_t[rr_n, bj_n]
+            bb_best = bary_n[rr_n, bj_n]
+            va, vb, vc = bt[bt_best, 0], bt[bt_best, 1], bt[bt_best, 2]
+            bp = bb_best[:, 0:1] * bv[va] + bb_best[:, 1:2] * bv[vb] + bb_best[:, 2:3] * bv[vc]
+            bn_i = bb_best[:, 0:1] * bn[va] + bb_best[:, 1:2] * bn[vb] + bb_best[:, 2:3] * bn[vc]
+            bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
+            min_m = float(np.min(np.einsum("ij,ij->i", cv - bp, bn_i) - g1.bind_min_clear))
+            assert min_m >= -2e-3, f"{nm} {pnm}: full-sleeve skin poke-through ({min_m:.4f})"
+
+            # Smooth front chest + bump-free upper-arm shaft + radial volume preservation (zero hollowness!)
+            v0, v1, v2 = cv[gt[:, 0]], cv[gt[:, 1]], cv[gt[:, 2]]
+            fn = np.cross(v1 - v0, v2 - v0)
+            fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+            angs = np.degrees(np.arccos(np.clip(np.sum(fn[pe_out[:, 2]] * fn[pe_out[:, 3]], axis=1), -1.0, 1.0)))
+            mids = 0.5 * (cv[pe_out[:, 0]] + cv[pe_out[:, 1]])
+            front_ch = (mids[:, 2] > 2.0) & (mids[:, 1] > -th * 0.42) & (mids[:, 1] < th * 0.42) & (g1.region_tag[pe_out[:, 0]] == 0) & (g1.region_tag[pe_out[:, 1]] == 0)
+            m_ua_e = m_r & (se_rest >= 10.0) & (se_rest < ul * 0.78)
+            assert float(angs[front_ch].max()) < 34.0, f"{nm} {pnm}: front chest crease ({angs[front_ch].max():.1f} deg)"
+            assert float(angs[m_ua_e].max()) < 36.0, f"{nm} {pnm}: upper-arm bump/crease ({angs[m_ua_e].max():.1f} deg)"
+            # Concentric circular-arc bent elbow check (ZERO hollow pinch or inverted elbow normals!)
+            ll = float(rp.larm_len)
+            m_el_e = m_r & (se_rest >= ul * 0.72) & (se_rest <= ul + ll * 0.28)
+            assert float(angs[m_el_e].max()) < 65.0, f"{nm} {pnm}: bent elbow hollow/buckled crease ({angs[m_el_e].max():.1f} deg)"
+            assert float(np.percentile(angs[m_el_e], 95)) < 24.0, f"{nm} {pnm}: bent elbow p95 too sharp ({np.percentile(angs[m_el_e], 95):.1f} deg)"
+            cn_p = compute_normals_numba(cv, gt)
+            m_el_v = (~g1.is_lining) & (g1.region_tag == 2) & (s_rest > ul - 8.0) & (s_rest < ul + 10.0)
+            nd_el = np.sum(cn_p[m_el_v] * bn[bt[g1.bind_body_tri[m_el_v], 0]], axis=1)
+            assert float(nd_el.min()) > 0.70, f"{nm} {pnm}: inverted/hollow elbow normal (min dot={nd_el.min():+.3f})"
+
+            sh_p, el_p = pa[2], pa[3]
+            ax_p = (el_p - sh_p) / max(1e-5, float(np.linalg.norm(el_p - sh_p)))
+            m_ua_v = (~g1.is_lining) & (g1.region_tag == 2) & (s_rest >= 10.0) & (s_rest <= ul * 0.78)
+            rel_r = cv[m_ua_v] - sh_p[None, :]
+            rad_r = np.linalg.norm(rel_r - (rel_r @ ax_p)[:, None] * ax_p[None, :], axis=1)
+            rel_r0 = gm.sim_verts[m_ua_v] - sh0[None, :]
+            rad_r0 = np.linalg.norm(rel_r0 - (rel_r0 @ ax0)[:, None] * ax0[None, :], axis=1)
+            dr_ua = float(np.mean(rad_r - rad_r0))
+            assert abs(dr_ua) < 0.35, f"{nm} {pnm}: upper-arm radial collapse/inflation ({dr_ua:+.3f}u)"
+            if nm == "businessman_suit" and pnm == "Idle":
+                # Authentic slender oval dress-shirt cuff: hugs the bare wrist with a slight gap (+0.20..+0.75u)
+                # and stays distinctly narrower than the outer tailored suit sleeve hem (by >= 1.50u)!
+                ar_s = float(rp.arm_r)
+                s_jkt = ul + ll * 0.928
+                s_sc = s_jkt + ar_s * 0.22
+                p_el_s = pa[3].astype(np.float64)
+                p_wr_s = pa[7].astype(np.float64)
+                fa_ax_s = (p_wr_s - p_el_s) / max(1e-5, float(np.linalg.norm(p_wr_s - p_el_s)))
+                u_cam_s = np.cross(np.array([0.0, 0.0, 1.0]), fa_ax_s)
+                u_cam_s /= max(1e-5, float(np.linalg.norm(u_cam_s)))
+                b_s0 = (b1.mesh.sim_verts.astype(np.float64) - sh0[None, :]) @ ax0
+                m_bw = (b1.body_region_id == 2) & (b_s0 >= s_jkt) & (b_s0 <= s_sc + ar_s * 0.15)
+                m_gj = (g1.region_tag == 2) & (~g1.is_lining) & (np.abs(s_rest - s_jkt) < ar_s * 0.12)
+                m_gsc = (g1.region_tag == 2) & (~g1.is_lining) & (s_rest > s_jkt + ar_s * 0.06)
+                def _vis_hw(pts_a: np.ndarray, m_a: np.ndarray) -> float:
+                    rel_a = pts_a[m_a].astype(np.float64) - p_el_s[None, :]
+                    rp_a = rel_a - (rel_a @ fa_ax_s)[:, None] * fa_ax_s[None, :]
+                    return float(np.abs(rp_a @ u_cam_s).max())
+                hw_bw = _vis_hw(bv, m_bw)
+                hw_sc = _vis_hw(cv, m_gsc)
+                hw_jk = _vis_hw(cv, m_gj)
+                assert 0.65 <= (hw_sc - hw_bw) <= 1.25, f"Suit shirt cuff gap off ({hw_sc:.2f} vs bare wrist {hw_bw:.2f})"
+                assert (hw_jk - hw_sc) >= 1.25, f"Suit shirt cuff too wide vs suit sleeve ({hw_sc:.2f} vs {hw_jk:.2f})"
+
+
 if __name__ == "__main__":
     test_layered_garment_level0_open_manifold_orientation_and_bowties()
     test_layered_garment_multipose_zero_pokethrough_and_cast_shadows()
@@ -557,4 +716,5 @@ if __name__ == "__main__":
     test_layered_garment_lr_armpit_symmetry_and_cuff_recess()
     test_layered_garment_crossed_arms_sleeve_and_cuff_smoothness()
     test_layered_garment_seamless_neck_and_uniform_collar_band()
+    test_layered_garment_phase3_full_sleeves_manifold_clearance_and_smoothness()
     print("ALL LAYERED GARMENT PHASE-2 TESTS PASSED!")

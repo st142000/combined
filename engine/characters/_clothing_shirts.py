@@ -179,6 +179,10 @@ def _draw_neck_separation_underpaint(
         return
     itx, th, top_y, cfg = p["itx"], p["th"], p["top_y"], p["cfg"]
     is_3d = bool(p.get("is_3d_atlas"))
+    if is_3d and cfg is not None and bool(getattr(cfg, "layered_garments", False)):
+        # Layered 3D garments have an open anatomical collar V around the real 3D sculpted neck —
+        # never paint flat skin color onto the collar rim!
+        return
     top_pad = max(2, int(round(th * 0.025))) if is_3d else 0
     neck_def = cfg.get_neck_color() if (cfg and hasattr(cfg, "get_neck_color")) else (205, 167, 129)
     skin_base = cfg.get_skin() if (cfg and hasattr(cfg, "get_skin")) else neck_def
@@ -221,7 +225,8 @@ def _draw_shirt_collar_wings(
     sh_alpha = 86 if has_tie else 56
     sw_edge = max(0.55, float(tw) * 0.0046)
 
-    y_neck = float(top_y) + m["neck_y_off"]
+    is_layered_w = bool(is_3d and in_suit and cfg is not None and getattr(cfg, "layered_garments", False))
+    y_neck = (float(top_y) - float(th) * 0.022) if is_layered_w else (float(top_y) + m["neck_y_off"])
     y_out_neck = y_neck + float(th) * (0.003 if in_suit else 0.0025)
     y_meet = float(top_y) + m["meet_y_off"]
 
@@ -316,7 +321,11 @@ def _draw_suit_collar_and_lapels(
         if cfg is not None else False
     )
     is_3d = bool(p.get("is_3d_atlas"))
-    top_pad = max(2, int(round(th * 0.026))) if is_3d else 0
+    is_layered = bool(cfg is not None and getattr(cfg, "layered_garments", False))
+    has_inner_shirt = not (open_suit_front and not has_tie and not has_bow)
+    # On layered 3D suits, extend BOTH suit upper collar (`|x| >= gorge_w`) AND white shirt gorge (`|x| <= gorge_w`)
+    # smoothly up over the level 3D collar rim (`0.503*th`) so suit collar & shirt collar sit at the EXACT SAME LEVEL!
+    top_pad = max(2, int(round(th * (0.048 if is_layered else 0.026)))) if is_3d else 0
     has_tie = bool(p["is_necktie"])
     has_bow = bool(p["is_bowtie"])
 
@@ -362,8 +371,14 @@ def _draw_suit_collar_and_lapels(
 
         if canvas is not None:
             p_col = skia.Path()
-            p_col.moveTo(gx_neck, float(top_y - top_pad))
-            p_col.lineTo(col_out_x, col_out_y)
+            if is_3d and is_layered and has_inner_shirt:
+                # Extend dark suit upper collar cleanly UP to the level 3D collar rim strictly OUTSIDE `gx` (`|x| >= gorge_w`)
+                # so it stands at the EXACT SAME LEVEL as the white shirt collar without ever crossing above it!
+                p_col.moveTo(gx, float(top_y - top_pad))
+                p_col.lineTo(col_out_x, float(top_y - top_pad))
+            else:
+                p_col.moveTo(gx_neck, float(top_y - top_pad))
+                p_col.lineTo(col_out_x, col_out_y)
             p_col.lineTo(col_tip_x, step_y)
             p_col.lineTo(float(notch_in[0]), float(notch_in[1]))
             p_col.lineTo(gx_in, gorge_y)
@@ -433,7 +448,7 @@ def _draw_suit_collar_and_lapels(
                 AntiAlias=True,
             )
             p_col_edge = skia.Path()
-            p_col_edge.moveTo(col_out_x, col_out_y)
+            p_col_edge.moveTo(col_out_x, float(top_y - top_pad) if (is_3d and is_layered and has_inner_shirt) else col_out_y)
             p_col_edge.lineTo(col_tip_x, step_y)
             p_col_edge.lineTo(float(notch_in[0]), float(notch_in[1]))
             p_col_edge.lineTo(gx_in, gorge_y)
@@ -562,7 +577,23 @@ def _draw_suit_torso(surface: Surface, canvas: Optional[skia.Canvas], p: Dict[st
     v_top_y = int(round(float(top_y) + m["neck_y_off"]))
     shirt_rgb = (250, 251, 254)
     if not (open_suit_front and not has_tie and not has_bow):
-        surface.draw_polygon([(itx - gorge_w, float(v_top_y)), (itx + gorge_w, float(v_top_y)), (itx, button_y)], (246, 248, 252, 255))
+        is_layered_s = bool(is_3d and cfg is not None and getattr(cfg, "layered_garments", False))
+        if is_layered_s and canvas is not None:
+            # Fill crisp white dress-shirt band cleanly up to the 3D white shirt collar seam (`r_col_out`)
+            # so zero dark suit cloth ever peeks between the folded collar wings and the 3D standing white collar!
+            y_sh_pad = float(top_y) - float(th) * 0.048
+            sh_gorge = skia.Path()
+            # Keep white shirt gorge strictly inside `|x| <= gorge_w` so suit collar (`|x| >= gorge_w`) and shirt collar
+            # meet cleanly along a razor-sharp vertical seam at the EXACT SAME LEVEL!
+            sh_gorge.moveTo(float(itx - gorge_w), y_sh_pad)
+            sh_gorge.lineTo(float(itx + gorge_w), y_sh_pad)
+            sh_gorge.lineTo(float(itx + gorge_w), float(v_top_y))
+            sh_gorge.lineTo(float(itx), float(button_y))
+            sh_gorge.lineTo(float(itx - gorge_w), float(v_top_y))
+            sh_gorge.close()
+            canvas.drawPath(sh_gorge, skia.Paint(Color=skia.ColorSetARGB(255, 246, 248, 252), AntiAlias=True))
+        else:
+            surface.draw_polygon([(itx - gorge_w, float(v_top_y)), (itx + gorge_w, float(v_top_y)), (itx, button_y)], (246, 248, 252, 255))
         _draw_neck_separation_underpaint(canvas, p, m)
     if has_tie:
         _draw_suit_necktie(surface, canvas, p, gorge_w, v_top_y, button_y, draw_blade=True, draw_knot=True, clip_v=True)
