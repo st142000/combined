@@ -1294,11 +1294,14 @@ def build_garment_shell(
                 r_sr = ar * 0.022
                 w_sc = _fore_mix_g(min(1.0, (s_shirt_cuff - ul) / max(1e-4, ll)))
                 long_stations.extend([
-                    # Recessed dark suit-sleeve inner lining turning cleanly inward behind the jacket cuff
-                    (sh_pos + ax * (s_cuff_len - ar * 0.055),        ar * 0.710, ar * 0.710, ar * 0.585, w_cuff, 0.96, 0.00, 0.62, True,  u_jkt_in,  True),
-                    # Crisp slender white dress-shirt cuff emerging from deep inside the shadowed suit sleeve opening
-                    (sh_pos + ax * (s_cuff_len - ar * 0.045),        rt_sc, rb_sc, rz_sc, w_sc, 0.96, 0.00, 0.84, True,  u_sc_base, True),
-                    (sh_pos + ax * (s_cuff_len + ar * 0.040),        rt_sc, rb_sc, rz_sc, w_sc, 0.95, 0.00, 0.97, False, u_sc_base, True),
+                    # Deep dark suit-sleeve inner lining turning radially inward behind the jacket cuff (100% dark navy!)
+                    (sh_pos + ax * (s_cuff_len - ar * 0.200),        rtc_l - r_roll * 2.10, rbc_l - r_roll * 2.10, rzc_l - r_roll * 2.10, w_cuff, 0.96, 0.00, 0.56, True,  u_jkt_in,  True),
+                    (sh_pos + ax * (s_cuff_len - ar * 0.210),        rt_sc, rb_sc, rz_sc, w_sc, 0.97, 0.00, 0.44, True,  u_jkt_in,  True),
+                    # Pure constant-radius straight white dress-shirt cuff emerging cleanly from deep inside the dark suit sleeve
+                    # (ZERO radial flange, ZERO extra white ring/circle beneath the suit sleeve hem!)
+                    (sh_pos + ax * (s_cuff_len - ar * 0.130),        rt_sc, rb_sc, rz_sc, w_sc, 0.96, 0.00, 0.76, True,  u_sc_base, True),
+                    (sh_pos + ax * (s_cuff_len - ar * 0.035),        rt_sc, rb_sc, rz_sc, w_sc, 0.96, 0.00, 0.92, True,  u_sc_base, True),
+                    (sh_pos + ax * (s_cuff_len + ar * 0.045),        rt_sc, rb_sc, rz_sc, w_sc, 0.95, 0.00, 0.98, False, u_sc_base, True),
                     (sh_pos + ax * s_shirt_cuff,                     rt_sc, rb_sc, rz_sc, w_sc, 0.95, 0.00, 1.00, False, u_sc_edge, True),
                     (sh_pos + ax * (s_shirt_cuff + r_sr * 0.707),    rt_sc - r_sr * 0.293, rb_sc - r_sr * 0.293, rz_sc - r_sr * 0.293, w_sc, 0.96, 0.00, 0.97, False, u_sc_edge, True),
                     (sh_pos + ax * (s_shirt_cuff + r_sr * 1.000),    rt_sc - r_sr * 1.000, rb_sc - r_sr * 1.000, rz_sc - r_sr * 1.000, w_sc, 0.96, 0.00, 0.88, True,  u_sc_edge, True),

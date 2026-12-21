@@ -42,7 +42,7 @@ from engine.characters._cloth_solver_3d import (
     smooth_garment_normals_numba,
 )
 from engine.characters._garment_3d import UV_GARMENT_COLLAR, UV_HYB_ARM_R, _closest_point_on_tri_vec, build_garment_shell
-from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
+from engine.characters._legs_3d import build_connected_legs, deform_connected_legs, draw_legs_3d_atlas
 from engine.characters._manifold_3d import BONE_INDEX, UV_HYB_ARM_L, UV_HYB_TORSO_F
 from engine.characters._skinning_3d import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
 from engine.characters.config import CharacterConfig
@@ -706,6 +706,126 @@ def test_layered_garment_phase3_full_sleeves_manifold_clearance_and_smoothness()
                 hw_jk = _vis_hw(cv, m_gj)
                 assert 0.65 <= (hw_sc - hw_bw) <= 1.25, f"Suit shirt cuff gap off ({hw_sc:.2f} vs bare wrist {hw_bw:.2f})"
                 assert (hw_jk - hw_sc) >= 1.25, f"Suit shirt cuff too wide vs suit sleeve ({hw_sc:.2f} vs {hw_jk:.2f})"
+                # Verify white shirt cuff is a pure constant-radius cylinder (ZERO extra outer white ring/flange!)
+                au0_r, av0_r, au1_r, av1_r = UV_HYB_ARM_R
+                u_white_th = au0_r + (au1_r - au0_r) * (0.08 + 0.78 * 0.878)
+                rt_g1 = gm.render_tris
+                ru_g1 = gm.render_uvs[rt_g1].mean(axis=1)
+                in_arm_r1 = (ru_g1[:, 0] >= au0_r - 0.01) & (ru_g1[:, 0] <= au1_r + 0.01) & (ru_g1[:, 1] >= av0_r - 0.01) & (ru_g1[:, 1] <= av1_r + 0.01)
+                wc_v = np.unique(gm.render_sim_idx[rt_g1[in_arm_r1 & (ru_g1[:, 0] >= u_white_th)].ravel()])
+                rel_wc = cv[wc_v].astype(np.float64) - p_el_s[None, :]
+                rp_wc = rel_wc - (rel_wc @ fa_ax_s)[:, None] * fa_ax_s[None, :]
+                hw_wc_all = float(np.abs(rp_wc @ u_cam_s).max())
+                assert (hw_wc_all - hw_sc) < 0.25, f"Extra white flange/ring around suit shirt cuff ({hw_wc_all:.2f} vs {hw_sc:.2f})"
+
+
+def test_pants_atlas_clean_no_painted_lines() -> None:
+    """Verifies `draw_legs_3d_atlas` renders pure clean lineless trousers (zero fly/pocket/stitch/crease strokes)."""
+    from dataclasses import replace as _dc_replace
+
+    class _SpyCanvas:
+        def __init__(self) -> None:
+            self.clip_box = None
+            self.pant_strokes = 0
+
+        def clear(self, *a, **kw) -> None:
+            pass
+
+        def save(self) -> None:
+            pass
+
+        def restore(self) -> None:
+            self.clip_box = None
+
+        def saveLayer(self, *a, **kw) -> None:
+            pass
+
+        def clipRect(self, r) -> None:
+            self.clip_box = r
+
+        def drawRect(self, *a, **kw) -> None:
+            pass
+
+        def drawCircle(self, *a, **kw) -> None:
+            pass
+
+        def _in_pants_quadrant(self) -> bool:
+            # Pants quadrants occupy the top half of the 1024x1024 legs atlas (y < 512)
+            r = self.clip_box
+            if r is None:
+                return False
+            top = getattr(r, "fTop", None)
+            if top is None and isinstance(r, tuple) and len(r) >= 4:
+                top = r[1]
+            return top is not None and float(top) < 500.0
+
+        def drawLine(self, *a, **kw) -> None:
+            if self._in_pants_quadrant():
+                self.pant_strokes += 1
+
+        def drawPath(self, *a, **kw) -> None:
+            if self._in_pants_quadrant():
+                self.pant_strokes += 1
+
+    class _SpySurface:
+        def __init__(self) -> None:
+            self.canvas = _SpyCanvas()
+
+    import engine.characters._legs_3d as l3d
+    orig_rect = getattr(l3d.skia, "Rect", None)
+    orig_pt = getattr(l3d.skia, "Point", None)
+    orig_paint = getattr(l3d.skia, "Paint", None)
+    orig_grad = getattr(l3d.skia, "GradientShader", None)
+    orig_col = getattr(l3d.skia, "ColorSetARGB", None)
+    orig_path = getattr(l3d.skia, "Path", None)
+    orig_bm = getattr(l3d.skia, "BlendMode", None)
+    orig_dp = getattr(l3d.skia, "DashPathEffect", None)
+    orig_mf = getattr(l3d.skia, "MaskFilter", None)
+    # Only mock skia primitives if skia is a dummy stub without real Rect.fTop
+    try:
+        use_stub = not hasattr(l3d.skia.Rect(0, 0, 1, 1), "fTop")
+    except Exception:
+        use_stub = True
+    if use_stub:
+        class _StubObj:
+            def __init__(self, *a, **kw): pass
+            def __call__(self, *a, **kw): return _StubObj()
+            def __getattr__(self, n):
+                if n.startswith("__"): raise AttributeError(n)
+                return _StubObj()
+        l3d.skia.Rect = lambda x0, y0, x1, y1: (x0, y0, x1, y1)
+        l3d.skia.Point = lambda x, y: (x, y)
+        l3d.skia.Paint = _StubObj()
+        l3d.skia.GradientShader = _StubObj()
+        l3d.skia.ColorSetARGB = lambda *a: a
+        l3d.skia.Path = _StubObj()
+        l3d.skia.BlendMode = _StubObj()
+        l3d.skia.DashPathEffect = _StubObj()
+        l3d.skia.MaskFilter = _StubObj()
+    try:
+        for nm, cfg in (
+            ("casual_jeans", CharacterPresets.casual()),
+            ("businessman_suit", CharacterPresets.businessman()),
+            ("athlete_trousers", CharacterPresets.athlete()),
+            ("swe_hoodie", CharacterPresets.software_engineer()),
+            ("scientist_dress", CharacterPresets.scientist()),
+            ("explicit_jeans", _dc_replace(CharacterPresets.casual(), bottom_style="jeans")),
+            ("explicit_shorts", _dc_replace(CharacterPresets.athlete(), bottom_style="shorts")),
+        ):
+            surf = _SpySurface()
+            draw_legs_3d_atlas(surf, cfg)
+            assert surf.canvas.pant_strokes == 0, f"{nm}: unexpected painted pant lines ({surf.canvas.pant_strokes})"
+    finally:
+        if use_stub:
+            l3d.skia.Rect = orig_rect
+            l3d.skia.Point = orig_pt
+            l3d.skia.Paint = orig_paint
+            l3d.skia.GradientShader = orig_grad
+            l3d.skia.ColorSetARGB = orig_col
+            l3d.skia.Path = orig_path
+            l3d.skia.BlendMode = orig_bm
+            l3d.skia.DashPathEffect = orig_dp
+            l3d.skia.MaskFilter = orig_mf
 
 
 if __name__ == "__main__":
@@ -717,4 +837,5 @@ if __name__ == "__main__":
     test_layered_garment_crossed_arms_sleeve_and_cuff_smoothness()
     test_layered_garment_seamless_neck_and_uniform_collar_band()
     test_layered_garment_phase3_full_sleeves_manifold_clearance_and_smoothness()
+    test_pants_atlas_clean_no_painted_lines()
     print("ALL LAYERED GARMENT PHASE-2 TESTS PASSED!")

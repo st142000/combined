@@ -655,53 +655,6 @@ def draw_legs_3d_atlas(atlas: Surface, cfg: Any) -> None:
             )
             canvas.drawRect(sg_rect, skia.Paint(Shader=sg_fade, BlendMode=skia.BlendMode.kDstIn, AntiAlias=True))
             canvas.restore()
-            if is_front_p:
-                # Hair-thin front center trouser crease highlight & subtle tonal side stitch
-                hi_r = min(255, pants_rgb[0] + 44)
-                hi_g = min(255, pants_rgb[1] + 48)
-                hi_b = min(255, pants_rgb[2] + 58)
-                y_cr0 = (v0 + (v1 - v0) * 0.210) * S
-                y_cr1 = y_rec - 6.0
-                crease_grad = skia.GradientShader.MakeLinear(
-                    points=[skia.Point(u_mid, y_cr0), skia.Point(u_mid, y_cr1)],
-                    colors=[
-                        skia.ColorSetARGB(0, hi_r, hi_g, hi_b),
-                        skia.ColorSetARGB(18, hi_r, hi_g, hi_b),
-                        skia.ColorSetARGB(16, hi_r, hi_g, hi_b),
-                        skia.ColorSetARGB(0, hi_r, hi_g, hi_b),
-                    ],
-                    positions=[0.0, 0.14, 0.88, 1.0],
-                )
-                canvas.drawLine(
-                    u_mid, y_cr0, u_mid, y_cr1,
-                    skia.Paint(
-                        Shader=crease_grad,
-                        Style=skia.Paint.kStroke_Style,
-                        StrokeWidth=4.0,
-                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 2.5),
-                        AntiAlias=True,
-                    ),
-                )
-                seam_grad = skia.GradientShader.MakeLinear(
-                    points=[skia.Point(0.0, y_cr0), skia.Point(0.0, y_cr1)],
-                    colors=[
-                        _parse_color((8, 10, 18, 0)),
-                        _parse_color((8, 10, 18, 28)),
-                        _parse_color((8, 10, 18, 28)),
-                        _parse_color((8, 10, 18, 0)),
-                    ],
-                    positions=[0.0, 0.14, 0.88, 1.0],
-                )
-                for seam_x in (u_px0 + uw_px * 0.095, u_px1 - uw_px * 0.095):
-                    canvas.drawLine(
-                        seam_x, y_cr0, seam_x, y_cr1,
-                        skia.Paint(
-                            Shader=seam_grad,
-                            Style=skia.Paint.kStroke_Style,
-                            StrokeWidth=1.5,
-                            AntiAlias=True,
-                        ),
-                    )
 
         # Downward jacket/shirt overhang cast shadow strictly on upper trouser top (0..16% UV)
         y_hem0 = (v0 + (v1 - v0) * 0.072) * S
@@ -755,69 +708,10 @@ def draw_legs_3d_atlas(atlas: Surface, cfg: Any) -> None:
             )
             canvas.drawRect(dg_rect, skia.Paint(Shader=dg_fade, BlendMode=skia.BlendMode.kDstIn, AntiAlias=True))
             canvas.restore()
-
-            if is_front_p:
-                seam_c = shade_rgb(pants_rgb, 0.56)
-                stitch_col = (196, 168, 122) if bottom_style == "jeans" else (
-                    min(255, int(pants_rgb[0] * 0.65 + 22)),
-                    min(255, int(pants_rgb[1] * 0.65 + 26)),
-                    min(255, int(pants_rgb[2] * 0.65 + 34)),
-                )
-                seam_p = skia.Paint(
-                    Color=skia.ColorSetARGB(120, *seam_c),
-                    Style=skia.Paint.kStroke_Style,
-                    StrokeWidth=2.0,
-                    StrokeCap=skia.Paint.kRound_Cap,
-                    AntiAlias=True,
-                )
-                stitch_p = skia.Paint(
-                    Color=skia.ColorSetARGB(105, *stitch_col),
-                    Style=skia.Paint.kStroke_Style,
-                    StrokeWidth=1.4,
-                    PathEffect=skia.DashPathEffect.Make([5.0, 3.5], 0.0),
-                    AntiAlias=True,
-                )
-                # 1) Front pelvis center fly J-stitch & curved hip pocket openings (strictly inside pelvis UV nv in [0.085..0.156])
-                y_f0 = (v0 + (v1 - v0) * 0.088) * S
-                y_f1 = (v0 + (v1 - v0) * 0.156) * S
-                fly_x = u_mid + uw_px * 0.032
-                fly_p = skia.Path()
-                fly_p.moveTo(u_mid, y_f0)
-                fly_p.lineTo(u_mid, y_f1)
-                canvas.drawPath(fly_p, seam_p)
-                j_st = skia.Path()
-                j_st.moveTo(fly_x, y_f0)
-                j_st.lineTo(fly_x, y_f1 - (y_f1 - y_f0) * 0.25)
-                j_st.quadTo(fly_x, y_f1, u_mid, y_f1)
-                canvas.drawPath(j_st, stitch_p)
-
-                # Curved front hip pockets (symmetric L & R on outer pelvis edges)
-                y_pk0 = (v0 + (v1 - v0) * 0.095) * S
-                y_pk1 = (v0 + (v1 - v0) * 0.146) * S
-                for side_p in (-1.0, 1.0):
-                    x_out = u_mid + side_p * (uw_px * 0.44)
-                    x_in = u_mid + side_p * (uw_px * 0.23)
-                    pk_path = skia.Path()
-                    pk_path.moveTo(x_in, y_pk0)
-                    pk_path.quadTo(x_in + side_p * (uw_px * 0.06), y_pk1, x_out, y_pk1)
-                    canvas.drawPath(pk_path, seam_p)
-                    pk_st = skia.Path()
-                    pk_st.moveTo(x_in - side_p * 3.0, y_pk0)
-                    pk_st.quadTo(x_in + side_p * (uw_px * 0.06 - 2.0), y_pk1 + 3.0, x_out, y_pk1 + 3.0)
-                    canvas.drawPath(pk_st, stitch_p)
-
-                # 2) Clean tonal leg side topstitch lines below hip seam
-                y_j0 = (v0 + (v1 - v0) * 0.205) * S
-                for sx_j in (u_px0 + uw_px * 0.088, u_px1 - uw_px * 0.088):
-                    canvas.drawLine(sx_j, y_j0, sx_j, y_rec - 4.0, stitch_p)
         elif bottom_style in ("shorts", "skirt_short", "skirt_midi"):
             hem_frac = 0.46 if bottom_style in ("shorts", "skirt_short") else 0.72
             y_cut = (v0 + (v1 - v0) * hem_frac) * S
             canvas.drawRect(skia.Rect(qx0, y_cut, qx1, qy1), skia.Paint(Color=skia.ColorSetARGB(255, *limb_skin)))
-            canvas.drawLine(
-                qx0, y_cut, qx1, y_cut,
-                skia.Paint(Color=skia.ColorSetARGB(140, *shade_rgb(pants_rgb, 0.48)), Style=skia.Paint.kStroke_Style, StrokeWidth=3.0, AntiAlias=True),
-            )
             hem_sh_b = skia.GradientShader.MakeLinear(
                 points=[skia.Point(0.0, y_cut), skia.Point(0.0, y_cut + 14.0)],
                 colors=[_parse_color((20, 12, 10, 62)), _parse_color((20, 12, 10, 0))],
