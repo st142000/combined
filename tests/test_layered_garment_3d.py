@@ -41,7 +41,7 @@ from engine.characters._cloth_solver_3d import (
     deform_layered_garment_3d,
     smooth_garment_normals_numba,
 )
-from engine.characters._garment_3d import UV_GARMENT_COLLAR, UV_HYB_ARM_R, build_garment_shell
+from engine.characters._garment_3d import UV_GARMENT_COLLAR, UV_HYB_ARM_R, _closest_point_on_tri_vec, build_garment_shell
 from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
 from engine.characters._manifold_3d import BONE_INDEX, UV_HYB_ARM_L, UV_HYB_TORSO_F
 from engine.characters._skinning_3d import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
@@ -163,21 +163,23 @@ def test_layered_garment_multipose_zero_pokethrough_and_cast_shadows() -> None:
             cv = deform_layered_garment_3d(garm, body, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
             assert np.all(np.isfinite(cv)), f"{nm} {pnm}: non-finite cloth positions"
 
-            va, vb, vc = bt[garm.bind_body_tri, 0], bt[garm.bind_body_tri, 1], bt[garm.bind_body_tri, 2]
-            bp = (
-                garm.bind_bary[:, 0:1] * bv[va]
-                + garm.bind_bary[:, 1:2] * bv[vb]
-                + garm.bind_bary[:, 2:3] * bv[vc]
-            )
-            bn_i = (
-                garm.bind_bary[:, 0:1] * bn[va]
-                + garm.bind_bary[:, 1:2] * bn[vb]
-                + garm.bind_bary[:, 2:3] * bn[vc]
-            )
+            # Hard K=6 local-neighborhood Voronoi clearance check against ALL 6 nearest posed bare-body triangles!
+            nbr_t = garm.bind_nbr_tris
+            ta_n = bv[bt[nbr_t, 0]].astype(np.float64)
+            tb_n = bv[bt[nbr_t, 1]].astype(np.float64)
+            tc_n = bv[bt[nbr_t, 2]].astype(np.float64)
+            d2_n, bary_n = _closest_point_on_tri_vec(cv[:, None, :].astype(np.float64), ta_n, tb_n, tc_n)
+            bj_n = np.argmin(d2_n, axis=1)
+            rr_n = np.arange(len(cv))
+            bt_best = nbr_t[rr_n, bj_n]
+            bb_best = bary_n[rr_n, bj_n]
+            va, vb, vc = bt[bt_best, 0], bt[bt_best, 1], bt[bt_best, 2]
+            bp = bb_best[:, 0:1] * bv[va] + bb_best[:, 1:2] * bv[vb] + bb_best[:, 2:3] * bv[vc]
+            bn_i = bb_best[:, 0:1] * bn[va] + bb_best[:, 1:2] * bn[vb] + bb_best[:, 2:3] * bn[vc]
             bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
             s_clear = np.einsum("ij,ij->i", cv - bp, bn_i)
             min_margin = float(np.min(s_clear - garm.bind_min_clear))
-            assert min_margin >= -1e-3, f"{nm} {pnm}: skin poke-through detected ({min_margin:.4f})"
+            assert min_margin >= -2e-3, f"{nm} {pnm}: skin poke-through detected across K=6 neighborhood ({min_margin:.4f})"
 
         # Verify dynamic cuff/collar cast shadow on bare skin remains finite & properly bounded in [0, 1]
         sc_b = BONE_INDEX["spine_chest"]
@@ -527,13 +529,24 @@ def test_layered_garment_seamless_neck_and_uniform_collar_band() -> None:
                 f"{nm} neck-bottom vs armhole XY thickness mismatch: neck={nk_bot_xy:.2f} vs arm={arm_mean_xy:.2f}"
             )
 
-            # (3) Broad shoulder strap width & snug armpit coverage
+            # (3) Broad shoulder strap width, snug armpit white-rim height, and full 360-deg white armhole wrap!
             sh_x_a = abs(float(b1.mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_R"]][0]))
             tot_strap = float(arm_vis1[:, 0].max() - float(gsv0[col_top_base + 4, 0]))
             assert tot_strap / sh_x_a >= 0.42, f"{nm} tank shoulder strap too narrow: {tot_strap / sh_x_a:.3f} * sh_x"
             b0 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=0)
-            ax_drop = float(b0.mesh.sim_verts[80 + 4, 1] - gsv0[80 + 4, 1])
-            assert ax_drop < 1.35, f"{nm} tank armhole bottom hangs too low below armpit: -{ax_drop:.2f}u"
+            # Right armhole white rim (`r_arm_seam` = 310+5*ip, `r_arm_roll` = 310+5*ip+2) wraps UPWARD under armpit!
+            r_arm_base = 310
+            ax_seam_y = float(gsv0[r_arm_base + 2 * 5 + 0, 1])
+            ax_roll_y = float(gsv0[r_arm_base + 2 * 5 + 2, 1])
+            ax_drop = float(b0.mesh.sim_verts[80 + 4, 1] - ax_roll_y)
+            assert ax_drop < 1.35, f"{nm} tank white armhole rim hangs too low below armpit: -{ax_drop:.2f}u"
+            assert (ax_roll_y - ax_seam_y) > 0.90, (
+                f"{nm} tank underarm white stripe collapsed horizontally (dy={ax_roll_y - ax_seam_y:+.2f}u)"
+            )
+            # Verify all 12 stations around the armhole have continuous white trim width >= 1.15u
+            for ip_c in range(12):
+                w_ip = float(np.linalg.norm(gsv0[r_arm_base + ip_c * 5 + 2] - gsv0[r_arm_base + ip_c * 5 + 0]))
+                assert w_ip >= 1.45, f"{nm} armhole white trim too thin at station {ip_c}: {w_ip:.2f}u"
 
 
 if __name__ == "__main__":

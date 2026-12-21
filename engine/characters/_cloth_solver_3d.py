@@ -74,6 +74,56 @@ def deform_cloth_kinematic_numba(
 
 
 @jit_fast(cache=True)
+def _closest_pt_on_tri_scalar(
+    px: float, py: float, pz: float,
+    ax: float, ay: float, az: float,
+    bx: float, by: float, bz: float,
+    cx: float, cy: float, cz: float,
+) -> Tuple[float, float, float, float, float, float]:
+    """Exact Voronoi closest point `(qx, qy, qz)` & barycentric weights `(u, v, w)` on triangle ABC."""
+    abx, aby, abz = bx - ax, by - ay, bz - az
+    acx, acy, acz = cx - ax, cy - ay, cz - az
+    apx, apy, apz = px - ax, py - ay, pz - az
+    d1 = abx * apx + aby * apy + abz * apz
+    d2 = acx * apx + acy * apy + acz * apz
+    if d1 <= 0.0 and d2 <= 0.0:
+        return ax, ay, az, 1.0, 0.0, 0.0
+
+    bpx, bpy, bpz = px - bx, py - by, pz - bz
+    d3 = abx * bpx + aby * bpy + abz * bpz
+    d4 = acx * bpx + acy * bpy + acz * bpz
+    if d3 >= 0.0 and d4 <= d3:
+        return bx, by, bz, 0.0, 1.0, 0.0
+
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+        v = d1 / max(1e-12, d1 - d3)
+        return ax + v * abx, ay + v * aby, az + v * abz, 1.0 - v, v, 0.0
+
+    cpx, cpy, cpz = px - cx, py - cy, pz - cz
+    d5 = abx * cpx + aby * cpy + abz * cpz
+    d6 = acx * cpx + acy * cpy + acz * cpz
+    if d6 >= 0.0 and d5 <= d6:
+        return cx, cy, cz, 0.0, 0.0, 1.0
+
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+        w = d2 / max(1e-12, d2 - d6)
+        return ax + w * acx, ay + w * acy, az + w * acz, 1.0 - w, 0.0, w
+
+    va = d3 * d6 - d5 * d4
+    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+        w = (d4 - d3) / max(1e-12, (d4 - d3) + (d5 - d6))
+        return bx + w * (cx - bx), by + w * (cy - by), bz + w * (cz - bz), 0.0, 1.0 - w, w
+
+    denom = 1.0 / max(1e-12, va + vb + vc)
+    v = vb * denom
+    w = vc * denom
+    u = 1.0 - v - w
+    return ax + v * abx + w * acx, ay + v * aby + w * acy, az + v * abz + w * acz, u, v, w
+
+
+@jit_fast(cache=True)
 def _project_cloth_vertex_clearance(
     px: float,
     py: float,
@@ -190,6 +240,7 @@ def solve_cloth_xpbd_clearance_numba(
     bind_body_tri: np.ndarray,
     bind_bary: np.ndarray,
     bind_min_clear: np.ndarray,
+    bind_nbr_tris: np.ndarray,
     body_verts: np.ndarray,
     body_norms: np.ndarray,
     body_tris: np.ndarray,
@@ -388,6 +439,45 @@ def solve_cloth_xpbd_clearance_numba(
                     sh_l, elb_l, sh_r, elb_r, arm_r, s_cuff_frac, has_sleeves,
                 )
             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+
+    # Final exact K-triangle local neighborhood hard-clearance pass:
+    # Projects every cloth vertex strictly outside ALL `K = 6` nearest posed bare-body triangles
+    # (prevents neighboring bulging axilla/chest/shoulder triangles from EVER peeking through cloth in any pose!)
+    k_nbr = bind_nbr_tris.shape[1]
+    for _kp in range(6):
+        for i in range(n):
+            px, py, pz = p[i, 0], p[i, 1], p[i, 2]
+            h_req = bind_min_clear[i]
+            best_d2 = 1e20
+            best_qx, best_qy, best_qz = 0.0, 0.0, 0.0
+            best_nx, best_ny, best_nz = 0.0, 0.0, 1.0
+            for kk in range(k_nbr):
+                ti = bind_nbr_tris[i, kk]
+                ia = body_tris[ti, 0]
+                ib = body_tris[ti, 1]
+                ic = body_tris[ti, 2]
+                qx, qy, qz, u_b, v_b, w_b = _closest_pt_on_tri_scalar(
+                    px, py, pz,
+                    body_verts[ia, 0], body_verts[ia, 1], body_verts[ia, 2],
+                    body_verts[ib, 0], body_verts[ib, 1], body_verts[ib, 2],
+                    body_verts[ic, 0], body_verts[ic, 1], body_verts[ic, 2],
+                )
+                ddx, ddy, ddz = px - qx, py - qy, pz - qz
+                d2 = ddx * ddx + ddy * ddy + ddz * ddz
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best_qx, best_qy, best_qz = qx, qy, qz
+                    nx = u_b * body_norms[ia, 0] + v_b * body_norms[ib, 0] + w_b * body_norms[ic, 0]
+                    ny = u_b * body_norms[ia, 1] + v_b * body_norms[ib, 1] + w_b * body_norms[ic, 1]
+                    nz = u_b * body_norms[ia, 2] + v_b * body_norms[ib, 2] + w_b * body_norms[ic, 2]
+                    nl = max(1e-6, math.sqrt(nx * nx + ny * ny + nz * nz))
+                    best_nx, best_ny, best_nz = nx / nl, ny / nl, nz / nl
+            sd_k = (px - best_qx) * best_nx + (py - best_qy) * best_ny + (pz - best_qz) * best_nz
+            if sd_k < h_req:
+                corr_k = (h_req - sd_k) * 1.06
+                p[i, 0] = px + best_nx * corr_k
+                p[i, 1] = py + best_ny * corr_k
+                p[i, 2] = pz + best_nz * corr_k
 
     return p
 
@@ -791,6 +881,7 @@ def deform_layered_garment_3d(
         garment.bind_body_tri,
         garment.bind_bary,
         garment.bind_min_clear,
+        garment.bind_nbr_tris,
         body_verts,
         body_norms,
         body.mesh.sim_tris,
