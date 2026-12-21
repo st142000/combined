@@ -228,24 +228,29 @@ def generate_hand_pose_report(
     fmt: str = "both",
     out_dir: str = "hand_checks",
     bare_body: bool = False,
-    layered: bool = False,
+    layered: bool = True,
+    sleeve_length: str = "auto",
 ) -> List[str]:
     """Generates PNG and/or PDF hand-pose inspection sheets for the given character."""
     slug, cfg = resolve_character(character, outfit=outfit)
+    if sleeve_length and sleeve_length != "auto":
+        cfg = replace(cfg, sleeve_length=sleeve_length)
+        slug = f"{slug}_{sleeve_length}"
     if bare_body:
         cfg = replace(cfg, bare_body_preview=True, layered_garments=False)
-    elif layered:
-        cfg = replace(cfg, layered_garments=True)
+    else:
+        cfg = replace(cfg, layered_garments=bool(layered))
     out_abs = os.path.abspath(os.path.join(ROOT, out_dir) if not os.path.isabs(out_dir) else out_dir)
     os.makedirs(out_abs, exist_ok=True)
     if bare_body:
         mode_lbl = "bare_body_phase1 (16-gon/12-gon harmonic)"
         file_tag = f"{slug}_bare_body_poses"
     elif layered:
-        mode_lbl = f"layered_phase2 (open-hem {cfg.shirt_style.value} + XPBD clearance)"
+        slv_tag = f", sleeve={sleeve_length}" if sleeve_length != "auto" else ""
+        mode_lbl = f"layered_3d (open-hem {cfg.shirt_style.value}{slv_tag} + XPBD clearance)"
         file_tag = f"{slug}_layered_poses"
     else:
-        mode_lbl = f"shirt_style={cfg.shirt_style.value}"
+        mode_lbl = f"legacy_monolithic shirt_style={cfg.shirt_style.value}"
         file_tag = f"{slug}_hand_poses"
 
     p1 = _render_sheet(
@@ -296,7 +301,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser.add_argument("--format", default="both", choices=("both", "png", "pdf"), help="Output file format.")
     parser.add_argument("--out-dir", default="hand_checks", help="Output directory relative to repo root.")
     parser.add_argument("--bare-body", action="store_true", help="Render Phase-1 bare anatomical 3D body without upper-body clothing.")
-    parser.add_argument("--layered", action="store_true", help="Render Phase-2 independent open-hemmed 3D garment shell over bare body.")
+    parser.add_argument("--layered", action="store_true", default=True, help="Render layered 3D garment shell over bare body (default).")
+    parser.add_argument(
+        "--sleeve-length",
+        default="auto",
+        choices=("auto", "sleeveless", "cap", "short", "three_quarter", "rolled", "long"),
+        help="Override decoupled 3D sleeve length on any character/torso style.",
+    )
     args = parser.parse_args(argv)
 
     paths = generate_hand_pose_report(
@@ -306,6 +317,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         out_dir=args.out_dir,
         bare_body=args.bare_body,
         layered=args.layered,
+        sleeve_length=args.sleeve_length,
     )
     for p in paths:
         print("Saved:", p)

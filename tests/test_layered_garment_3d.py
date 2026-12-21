@@ -828,6 +828,122 @@ def test_pants_atlas_clean_no_painted_lines() -> None:
             l3d.skia.MaskFilter = orig_mf
 
 
+def test_phase_a_decoupled_sleeve_matrix_and_layered_default() -> None:
+    """
+    Phase A invariants:
+      1. `CharacterConfig().layered_garments` defaults to `True`.
+      2. Decoupled `(torso_style, sleeve_mode)` supports all 6 sleeve lengths (`sleeveless`, `cap`,
+         `short`, `three_quarter`, `rolled`, `long`) on arbitrary torso archetypes (`T_SHIRT`,
+         `DRESS_SHIRT`, `HOODIE`, `SUIT`) WITHOUT collapsing torso tailoring to `T_SHIRT`.
+      3. Every decoupled combination builds an oriented 0-bowtie manifold with monotonic axial cuff
+         termination, hard K=6 zero-poke-through clearance on bent poses (`Hips`, `Wave_R`), and
+         smooth concentric circular-arc elbows on `three_quarter` & `rolled` sleeves.
+    """
+    from dataclasses import replace as _dc_replace
+
+    assert CharacterConfig().layered_garments is True, "layered_garments must default to True"
+
+    # 1. Verify decoupled `(torso_style, sleeve_mode)` topology across all 6 sleeve lengths on DRESS_SHIRT & T_SHIRT
+    base_dress = CharacterPresets.scientist()
+    b0_d = build_bare_anatomical_body(base_dress, scale_factor=100.0, subdiv_levels=0)
+    rp_d = b0_d.mesh.rest_pose
+    ul_d, ll_d, ar_d = float(rp_d.uarm_len), float(rp_d.larm_len), float(rp_d.arm_r)
+
+    end_dists = {}
+    for slv in ("sleeveless", "cap", "short", "three_quarter", "rolled", "long"):
+        cfg_s = _dc_replace(base_dress, sleeve_length=slv)
+        g0 = build_garment_shell(b0_d, cfg_s, subdiv_levels=0)
+        assert g0.shirt_style == ShirtStyle.DRESS_SHIRT, f"sleeve_length={slv} overwrote DRESS_SHIRT torso style ({g0.shirt_style})"
+        assert g0.sleeve_mode == slv, f"sleeve_mode mismatch: {g0.sleeve_mode} != {slv}"
+        sv0 = g0.mesh.sim_verts
+        sq0 = g0.mesh.sim_quads
+        ec = {}
+        for qi, (a, b, c, d) in enumerate(sq0):
+            ai, bi, ci, di = int(a), int(b), int(c), int(d)
+            for u, v in ((ai, bi), (bi, ci), (ci, di), (di, ai)):
+                ec[(u, v)] = ec.get((u, v), 0) + 1
+            n1 = np.cross(sv0[bi] - sv0[ai], sv0[ci] - sv0[ai])
+            n2 = np.cross(sv0[ci] - sv0[ai], sv0[di] - sv0[ai])
+            assert float(np.dot(n1, n2)) >= -1e-4, f"DRESS_SHIRT/{slv}: bowtie quad {qi}"
+        assert all(cnt == 1 for cnt in ec.values()), f"DRESS_SHIRT/{slv}: non-manifold directed edge"
+        end_dists[slv] = float(g0.sleeve_end_dist)
+
+    assert end_dists["sleeveless"] == 0.0
+    assert end_dists["cap"] < end_dists["short"] < ul_d
+    assert ul_d < end_dists["three_quarter"] < end_dists["rolled"] < end_dists["long"]
+    assert abs(end_dists["three_quarter"] - (ul_d + ll_d * 0.50)) < 1e-3
+    assert abs(end_dists["rolled"] - (ul_d + ll_d * 0.56)) < 1e-3
+
+    # Verify long-sleeve T_SHIRT and sleeveless HOODIE preserve their exact torso style
+    b0_c = build_bare_anatomical_body(CharacterPresets.casual(), scale_factor=100.0, subdiv_levels=0)
+    g_long_tee = build_garment_shell(b0_c, _dc_replace(CharacterPresets.casual(), sleeve_length="long"), subdiv_levels=0)
+    assert g_long_tee.shirt_style == ShirtStyle.T_SHIRT and g_long_tee.sleeve_mode == "long" and g_long_tee.is_long_sleeve
+    b0_h = build_bare_anatomical_body(CharacterPresets.software_engineer(), scale_factor=100.0, subdiv_levels=0)
+    g_slvl_h = build_garment_shell(b0_h, _dc_replace(CharacterPresets.software_engineer(), sleeve_length="sleeveless"), subdiv_levels=0)
+    assert g_slvl_h.shirt_style == ShirtStyle.HOODIE and g_slvl_h.sleeve_mode == "sleeveless" and (not g_slvl_h.has_sleeves)
+
+    # 2. Subdiv=1 posed clearance & concentric bent-elbow check on `three_quarter` & `rolled` sleeves + `short` DRESS_SHIRT
+    b1_d = build_bare_anatomical_body(base_dress, scale_factor=100.0, subdiv_levels=1)
+    bt = b1_d.mesh.sim_tris
+    sh0 = b1_d.mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    ax0 = b1_d.mesh.rest_pose.bone_dirs[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    for slv in ("short", "three_quarter", "rolled"):
+        cfg_s = _dc_replace(base_dress, sleeve_length=slv)
+        g1 = build_garment_shell(b1_d, cfg_s, subdiv_levels=1)
+        gm = g1.mesh
+        gt = gm.sim_tris
+        s_rest = (gm.sim_verts.astype(np.float64) - sh0[None, :]) @ ax0
+        for pnm, kw in (
+            ("Idle", dict(sl=100, el=93, sr=80, er=87)),
+            ("Hips", dict(sl=152, el=54, sr=28, er=126, hpl=HandPose.FIST, hpr=HandPose.FIST)),
+            ("Wave_R", dict(sl=100, el=93, sr=-18, er=-108, hpr=HandPose.OPEN)),
+        ):
+            rig = _mock_rig(cfg_s, **kw)
+            bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b1_d, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+            bn = compute_normals_numba(bv, bt)
+            cv = deform_layered_garment_3d(g1, b1_d, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
+            assert np.all(np.isfinite(cv)), f"DRESS_SHIRT/{slv} {pnm}: non-finite verts"
+            nbr_t = g1.bind_nbr_tris
+            d2_n, bary_n = _closest_point_on_tri_vec(
+                cv[:, None, :].astype(np.float64),
+                bv[bt[nbr_t, 0]].astype(np.float64),
+                bv[bt[nbr_t, 1]].astype(np.float64),
+                bv[bt[nbr_t, 2]].astype(np.float64),
+            )
+            bj_n = np.argmin(d2_n, axis=1)
+            rr_n = np.arange(len(cv))
+            bt_best = nbr_t[rr_n, bj_n]
+            bb_best = bary_n[rr_n, bj_n]
+            va, vb, vc = bt[bt_best, 0], bt[bt_best, 1], bt[bt_best, 2]
+            bp = bb_best[:, 0:1] * bv[va] + bb_best[:, 1:2] * bv[vb] + bb_best[:, 2:3] * bv[vc]
+            bn_i = bb_best[:, 0:1] * bn[va] + bb_best[:, 1:2] * bn[vb] + bb_best[:, 2:3] * bn[vc]
+            bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
+            min_m = float(np.min(np.einsum("ij,ij->i", cv - bp, bn_i) - g1.bind_min_clear))
+            assert min_m >= -0.02, f"DRESS_SHIRT/{slv} {pnm}: K=6 poke-through ({min_m:+.4f})"
+            if g1.is_long_sleeve:
+                cn_p = compute_normals_numba(cv, gt)
+                m_el_v = (~g1.is_lining) & (g1.region_tag == 2) & (s_rest > ul_d - 8.0) & (s_rest < ul_d + 10.0)
+                nd_el = np.sum(cn_p[m_el_v] * bn[bt[g1.bind_body_tri[m_el_v], 0]], axis=1)
+                assert float(nd_el.min()) > 0.70, f"DRESS_SHIRT/{slv} {pnm}: inverted elbow normal ({nd_el.min():+.3f})"
+            if slv in ("three_quarter", "rolled") and pnm == "Idle":
+                # Verify open forearm cuff casts a warm shadow onto the exposed bare forearm skin!
+                sc_b = BONE_INDEX["spine_chest"]
+                c_up = _quat_rotate_vec(pq[sc_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
+                t_pos = skin_dqs_numba(
+                    np.zeros((1, 3), dtype=np.float32),
+                    np.array([[sc_b, 0, 0, 0]], dtype=np.int32),
+                    np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+                    dq_r, dq_d,
+                )[0]
+                sh_cols = compute_cloth_cast_shadow_on_skin_numba(
+                    bv, bn, b1_d.body_region_id, b1_d.mesh.render_sim_idx, b1_d.mesh.render_colors,
+                    pa[1], pa[6], pa[3], pa[7], float(b1_d.neck_base_y), t_pos, c_up, ar_d,
+                    float(g1.forearm_cuff_frac), 1,
+                )
+                min_sh = float(np.min(sh_cols[:, :3] / np.maximum(1e-4, b1_d.mesh.render_colors[:, :3])))
+                assert min_sh < 0.85, f"DRESS_SHIRT/{slv}: missing forearm cuff cast shadow (min_ratio={min_sh:.3f})"
+
+
 if __name__ == "__main__":
     test_layered_garment_level0_open_manifold_orientation_and_bowties()
     test_layered_garment_multipose_zero_pokethrough_and_cast_shadows()
@@ -838,4 +954,5 @@ if __name__ == "__main__":
     test_layered_garment_seamless_neck_and_uniform_collar_band()
     test_layered_garment_phase3_full_sleeves_manifold_clearance_and_smoothness()
     test_pants_atlas_clean_no_painted_lines()
-    print("ALL LAYERED GARMENT PHASE-2 TESTS PASSED!")
+    test_phase_a_decoupled_sleeve_matrix_and_layered_default()
+    print("ALL LAYERED GARMENT TESTS PASSED!")

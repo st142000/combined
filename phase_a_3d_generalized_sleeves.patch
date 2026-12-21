@@ -1,0 +1,935 @@
+diff --git a/engine/characters/_cloth_solver_3d.py b/engine/characters/_cloth_solver_3d.py
+--- a/engine/characters/_cloth_solver_3d.py
++++ b/engine/characters/_cloth_solver_3d.py
+@@ -281,6 +281,7 @@
+     s_cuff_frac: float,
+     has_sleeves: int,
+     is_long_sleeve: int,
++    forearm_cuff_frac: float = 1.0,
+ ) -> Tuple[float, float, float]:
+     """
+     Projects a single cloth vertex strictly outside BOTH:
+@@ -357,9 +358,11 @@
+             fsx, fsy, fsz = wx0 - fx0, wy0 - fy0, wz0 - fz0
+             fl2 = max(1e-5, fsx * fsx + fsy * fsy + fsz * fsz)
+             tf = ((px - fx0) * fsx + (py - fy0) * fsy + (pz - fz0) * fsz) / fl2
+-            # Stop circular forearm capsule cleanly before the oval wrist (`tf <= 0.84`) so snug oval
+-            # dress-shirt cuffs keep their authentic slender wrist profile (K=6 Voronoi enforces exact wrist clearance!)
+-            if tf >= 0.28 and tf <= 0.84:
++            # Stop circular forearm capsule cleanly before the oval wrist (`<= 0.84`) or open 3/4/rolled cuff!
++            tf_max = 0.84
++            if forearm_cuff_frac > 0.0 and forearm_cuff_frac + 0.06 < tf_max:
++                tf_max = forearm_cuff_frac + 0.06
++            if tf >= 0.28 and tf <= tf_max:
+                 tf_cl = 0.0 if tf < 0.0 else (1.0 if tf > 1.0 else tf)
+                 cpx, cpy, cpz = fx0 + fsx * tf_cl, fy0 + fsy * tf_cl, fz0 + fsz * tf_cl
+                 vx, vy, vz = px - cpx, py - cpy, pz - cpz
+@@ -422,6 +425,7 @@
+     fair_nbrs: np.ndarray,
+     fair_weight: np.ndarray,
+     n_iters: int = 6,
++    forearm_cuff_frac: float = 1.0,
+ ) -> np.ndarray:
+     """Quasi-static Numba XPBD fabric solver with guaranteed hard body clearance projection."""
+     n = target_pos.shape[0]
+@@ -460,7 +464,7 @@
+             b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+             bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
+             t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+-            sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve,
++            sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+         )
+         p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+ 
+@@ -532,7 +536,7 @@
+                 b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+                 bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
+                 t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+-                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve,
++                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+             )
+             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+ 
+@@ -597,7 +601,7 @@
+                     b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+                     bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
+                     t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+-                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve,
++                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+                 )
+             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+ 
+@@ -682,9 +686,17 @@
+             for vi in range(n_sim):
+                 if body_region_id[vi] != reg_t:
+                     continue
+-                s = (body_verts[vi, 0] - shx) * ux + (body_verts[vi, 1] - shy) * uy + (body_verts[vi, 2] - shz) * uz
++                vx_b = body_verts[vi, 0] - shx
++                vy_b = body_verts[vi, 1] - shy
++                vz_b = body_verts[vi, 2] - shz
++                s = vx_b * ux + vy_b * uy + vz_b * uz
+                 ds = s - s_cuff
+                 if ds >= -arm_r * 0.15 and ds <= sh_span:
++                    rx_p = vx_b - s * ux
++                    ry_p = vy_b - s * uy
++                    rz_p = vz_b - s * uz
++                    if (rx_p * rx_p + ry_p * ry_p + rz_p * rz_p) > (arm_r * 1.45) * (arm_r * 1.45):
++                        continue
+                     if ds <= 0.0:
+                         occ = 0.24
+                     else:
+@@ -1208,6 +1220,7 @@
+         garment.fair_nbrs,
+         garment.fair_weight,
+         n_iters=int(n_xpbd_iters),
++        forearm_cuff_frac=float(getattr(garment, "forearm_cuff_frac", 1.0 if bool(getattr(garment, "is_long_sleeve", False)) else 0.0)),
+     )
+ 
+ 
+diff --git a/engine/characters/_garment_3d.py b/engine/characters/_garment_3d.py
+--- a/engine/characters/_garment_3d.py
++++ b/engine/characters/_garment_3d.py
+@@ -68,6 +68,8 @@
+     sleeve_end_dist: float = 0.0
+     tri_mask_larm_low: Optional[np.ndarray] = None
+     tri_mask_rarm_low: Optional[np.ndarray] = None
++    sleeve_mode: str = "short"
++    forearm_cuff_frac: float = 0.0
+ 
+ 
+ def _closest_point_on_tri_vec(
+@@ -240,12 +242,13 @@
+             for kk in range(k_nbr):
+                 bind_nbr_tris[v_chunk, kk] = tri_sub[rows, ord_j[:, min(kk, k_fill - 1)]].astype(np.int32)
+ 
+-    # Generous K-triangle clearance (`0.082*ar` outer / `0.044*ar` trim lining on TANK_TOP; `0.056*ar` / `0.014*ar` on sleeved;
+-    # and snug tailored `0.042*ar` on distal full-sleeve wrist cuffs so peeking dress-shirt cuffs hug the oval wrist cleanly!)
++    # Generous K-triangle clearance (`0.082*ar` outer / `0.044*ar` trim lining on sleeveless; `0.056*ar` / `0.014*ar` on sleeved;
++    # and snug tailored `0.042*ar` strictly on full-wrist cuffs so peeking dress-shirt cuffs hug the oval wrist cleanly!)
++    ll = float(rp.larm_len)
+     outer_clear = ar * (0.056 if has_sleeves else 0.082)
+     lining_clear = ar * (0.014 if has_sleeves else 0.044)
+     bind_min_clear = np.where(cloth_is_lining, lining_clear, outer_clear).astype(np.float32)
+-    if has_sleeves and sleeve_end_dist > ul * 0.80:
++    if has_sleeves and sleeve_end_dist > ul + ll * 0.80:
+         s_cl_l = (cv64 - sh_l[None, :]) @ ax_l
+         s_cl_r = (cv64 - sh_r[None, :]) @ ax_r
+         in_wri_cuff = (
+@@ -493,13 +496,41 @@
+     return 0.44
+ 
+ 
++def _resolve_garment_spec(config: Any) -> Tuple[ShirtStyle, str]:
++    """
++    Decouples torso tailoring (`ShirtStyle`) from sleeve length (`sleeve_mode`) so any
++    sleeve family (`sleeveless`, `cap`, `short`, `three_quarter`, `rolled`, `long`) works
++    parametrically on any torso style (`T_SHIRT`, `TANK_TOP`, `SUIT`, `DRESS_SHIRT`, `HOODIE`).
++    """
++    if config is None:
++        return ShirtStyle.T_SHIRT, "short"
++    torso_style = (
++        config.effective_shirt_style()
++        if hasattr(config, "effective_shirt_style")
++        else getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
++    )
++    slv = str(getattr(config, "sleeve_length", "auto") or "auto").strip().lower()
++    if slv in ("sleeveless", "cap", "short", "three_quarter", "rolled", "long"):
++        sleeve_mode = slv
++    else:
++        if torso_style == ShirtStyle.TANK_TOP:
++            sleeve_mode = "sleeveless"
++        elif torso_style == ShirtStyle.T_SHIRT:
++            sleeve_mode = "short"
++        else:
++            sleeve_mode = "long"
++    return torso_style, sleeve_mode
++
++
+ def _eval_layered_long_sleeve_radii(
+     s_norm: float,
+     shirt_style: ShirtStyle,
++    *,
++    is_full_wrist: bool = True,
+ ) -> Tuple[float, float, float]:
+     """
+-    Strictly monotonic, C2-smooth tailored full-sleeve radii `(rt, rb, rz)` in `arm_r` units from
+-    deltoid cap (`s_norm=0`) to wrist cuff (`s_norm=1`). Guarantees >= +0.13*ar clearance over the
++    Strictly monotonic, C2-smooth tailored sleeve radii `(rt, rb, rz)` in `arm_r` units from
++    deltoid cap (`s_norm=0`) to full wrist (`s_norm=1`). Guarantees >= +0.13*ar clearance over the
+     anatomical bare arm everywhere with ZERO shoulder bumps, ZERO upper-arm dents, and ZERO elbow pinch!
+     """
+     s = max(0.0, min(1.0, float(s_norm)))
+@@ -511,13 +542,16 @@
+     elif shirt_style == ShirtStyle.DRESS_SHIRT:
+         r_top0, r_bot0, r_z0 = 1.090, 1.050, 1.070
+         r_end, z_end = 0.725, 0.665
+-    else:  # HOODIE
++    elif shirt_style == ShirtStyle.HOODIE:
+         r_top0, r_bot0, r_z0 = 1.135, 1.088, 1.112
+         r_end, z_end = 0.755, 0.695
++    else:  # Long/3-4/rolled T_SHIRT or TANK_TOP override
++        r_top0, r_bot0, r_z0 = 1.095, 1.052, 1.072
++        r_end, z_end = 0.715, 0.655
+     rt = r_top0 - (r_top0 - r_end) * tc
+     rb = r_bot0 - (r_bot0 - r_end) * tc
+     rz = r_z0 - (r_z0 - z_end) * tc
+-    if shirt_style == ShirtStyle.HOODIE and s > 0.84:
++    if is_full_wrist and shirt_style == ShirtStyle.HOODIE and s > 0.84:
+         ug = (s - 0.84) / 0.16
+         g_rib = 0.028 * (ug * ug * (3.0 - 2.0 * ug))
+         rt -= g_rib
+@@ -531,21 +565,36 @@
+     config: Any,
+     subdiv_levels: int = 2,
+ ) -> GarmentShellData:
+-    """Builds an independent, studio-tailored open-hemmed 3D garment shell (`T_SHIRT`, `TANK_TOP`, `SUIT`, `DRESS_SHIRT`, `HOODIE`) over `body`."""
+-    shirt_style = _resolve_effective_shirt_style(config)
+-    slv_override = str(getattr(config, "sleeve_length", "auto") or "auto").strip().lower()
+-    is_tank = (shirt_style == ShirtStyle.TANK_TOP) or (slv_override == "sleeveless")
++    """
++    Builds an independent, studio-tailored open-hemmed 3D garment shell over `body` for any
++    combination of torso style (`T_SHIRT`, `TANK_TOP`, `SUIT`, `DRESS_SHIRT`, `HOODIE`) and
++    decoupled sleeve mode (`sleeveless`, `cap`, `short`, `three_quarter`, `rolled`, `long`).
++    """
++    shirt_style, sleeve_mode = _resolve_garment_spec(config)
++    is_tank = (sleeve_mode == "sleeveless")
+     has_sleeves = not is_tank
+-    is_long_sleeve = has_sleeves and (shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT, ShirtStyle.HOODIE))
+-    is_suit = is_long_sleeve and (shirt_style == ShirtStyle.SUIT)
+-    is_hoodie = is_long_sleeve and (shirt_style == ShirtStyle.HOODIE)
+-    is_dress = is_long_sleeve and (shirt_style == ShirtStyle.DRESS_SHIRT)
+-    has_suit_inner_shirt = is_suit and not (
+-        (config.is_open_blazer() if (config is not None and hasattr(config, "is_open_blazer")) else bool(getattr(config, "open_suit_front", False)))
+-        and not bool(getattr(config, "tie", False))
+-        and not bool(getattr(config, "bowtie", False))
++    is_long_sleeve = sleeve_mode in ("three_quarter", "rolled", "long")
++    is_full_wrist = (sleeve_mode == "long")
++    is_rolled_cuff = (sleeve_mode == "rolled")
++    is_suit = (shirt_style == ShirtStyle.SUIT)
++    is_hoodie = (shirt_style == ShirtStyle.HOODIE)
++    is_dress = (shirt_style == ShirtStyle.DRESS_SHIRT)
++    is_tailored_torso = is_suit or is_hoodie or is_dress
++    is_tank_neck = (shirt_style == ShirtStyle.TANK_TOP) or (is_tank and not is_tailored_torso)
++    has_suit_shirt_cuff = is_suit and is_full_wrist
++    s_cuff_frac = (
++        _resolve_short_sleeve_frac(config)
++        if (has_sleeves and not is_long_sleeve)
++        else (1.0 if is_long_sleeve else 0.0)
+     )
+-    s_cuff_frac = _resolve_short_sleeve_frac(config) if (has_sleeves and not is_long_sleeve) else (1.0 if is_long_sleeve else 0.0)
++    if sleeve_mode == "three_quarter":
++        forearm_cuff_frac = 0.50
++    elif sleeve_mode == "rolled":
++        forearm_cuff_frac = 0.56
++    elif sleeve_mode == "long":
++        forearm_cuff_frac = 0.928 if is_suit else 0.968
++    else:
++        forearm_cuff_frac = 0.0
+ 
+     rp = body.mesh.rest_pose
+     sf = float(rp.scale_factor)
+@@ -576,8 +625,8 @@
+     y_hem = -th * 0.494
+     axilla_y_g = max(th * 0.10, sh_y_hyb - ar * (1.28 if is_tank else (1.06 if is_suit else 1.10)))
+     y_sh_top_g = min(
+-        th * (0.460 if is_tank else (0.492 if is_long_sleeve else 0.486)),
+-        max(th * (0.448 if is_tank else (0.448 if is_long_sleeve else 0.435)), sh_y_hyb + ar * (0.90 if is_tank else (1.07 if is_suit else 1.05))),
++        th * (0.460 if is_tank else (0.492 if is_tailored_torso else 0.486)),
++        max(th * (0.448 if is_tank else (0.448 if is_tailored_torso else 0.435)), sh_y_hyb + ar * (0.90 if is_tank else (1.07 if is_suit else 1.05))),
+     )
+ 
+     # Match `_legs_3d.py` exact trouser waistband width (`x_hip_straight = hw_hem * 0.945`) + Catmull-Clark clearance
+@@ -601,13 +650,13 @@
+ 
+     # Neckline drop: anatomical collar-V dip for SUIT/DRESS_SHIRT (opening right at tie-knot `y_meet` while sides/back stand
+     # cleanly around the neck!), soft cowl for HOODIE, crew for T_SHIRT, U-scoop for TANK_TOP
+-    dip_front = th * (0.122 if is_tank else (0.014 if (is_suit or is_dress) else (0.040 if is_hoodie else 0.064)))
+-    dip_back = th * (0.030 if is_tank else (0.002 if (is_suit or is_dress) else (0.006 if is_hoodie else 0.010)))
++    dip_front = th * (0.122 if is_tank_neck else (0.014 if (is_suit or is_dress) else (0.040 if is_hoodie else 0.064)))
++    dip_back = th * (0.030 if is_tank_neck else (0.002 if (is_suit or is_dress) else (0.006 if is_hoodie else 0.010)))
+ 
+     def _neck_scoop_dy(ci: int) -> float:
+         """Smooth C2 neckline scoop drop shared uniformly across rings[-1] and all collar rings."""
+         c_phi = math.cos(ci * (2.0 * math.pi / 16.0))
+-        if is_tank:
++        if is_tank_neck:
+             # Pure smooth sinusoidal U-curve (`cos^2` front, `cos^2` back) -> zero trapezoidal corner at ci=1..2!
+             if c_phi >= 0.0:
+                 return -dip_front * (c_phi * c_phi)
+@@ -649,8 +698,8 @@
+ 
+     rings: List[List[int]] = []
+     skip_set = {(6, 3), (6, 4), (6, 5), (6, 11), (6, 12), (6, 13)}
+-    top_c_y = th * (0.484 if is_tank else 0.494)
+-    col_side_y = th * (0.486 if is_tank else 0.492)
++    top_c_y = th * (0.484 if is_tank_neck else 0.494)
++    col_side_y = th * (0.486 if is_tank_neck else 0.492)
+ 
+     def _hem_curve_dy(ci: int, amp_scale: float = 1.0) -> float:
+         """Clean studio-level hem (ultra-gentle 0.15% front drape, zero side-seam saddle notch!)."""
+@@ -667,7 +716,7 @@
+             z_side = ar * (0.52 if is_tank else 0.62)
+             new_c = []
+             for ci, (px, py, pz) in enumerate(coords):
+-                dy_sc = -dip_front * 0.24 if (is_tank and ci == 0) else (-dip_front * 0.14 if (is_tank and ci in (1, 15)) else 0.0)
++                dy_sc = -dip_front * 0.24 if (is_tank_neck and ci == 0) else (-dip_front * 0.14 if (is_tank_neck and ci in (1, 15)) else 0.0)
+                 if ci in (2, 6, 10, 14):
+                     pz_n = math.copysign(max(abs(pz), z_diag), pz) if abs(pz) > 1e-4 else pz
+                     # Smooth rounded lower-pec oval curve leading cleanly up into the ribbon strap!
+@@ -701,7 +750,7 @@
+             z_top_s = ar * (0.48 if is_tank else 0.56)
+             y_sh_mid = 0.50 * (col_side_y + y_sh_top_g)
+             # On TANK_TOP, drop front/back r7 cleanly to fit the equal-width red buffer + thicker white collar trim (`2*w_trim`)!
+-            y_r7_margin = th * (0.060 if is_tank else 0.026)
++            y_r7_margin = th * (0.060 if is_tank_neck else 0.026)
+             new_c = []
+             for ci, (px, py, pz) in enumerate(coords):
+                 dy_nk = _neck_scoop_dy(ci)
+@@ -812,17 +861,17 @@
+     top_f_z = float(builder.verts[rings[-1][0]][2])
+     top_b_z = abs(float(builder.verts[rings[-1][8]][2]))
+     nk_zc = min(tw_2d * 0.056, max(0.0, top_f_z * 0.74 - nk_r_z * 1.08))
+-    col_rx = min(top_hw_g * (0.54 if is_tank else 0.66), max(nk_r_x * 1.12, nk_r_x * (1.20 if is_tank else (1.12 if (is_suit or is_dress) else (1.22 if is_hoodie else 1.28)))))
++    col_rx = min(top_hw_g * (0.54 if is_tank else 0.66), max(nk_r_x * 1.12, nk_r_x * (1.20 if is_tank_neck else (1.12 if (is_suit or is_dress) else (1.22 if is_hoodie else 1.28)))))
+     # On TANK_TOP, the deep U-scoop sits across the upper pectoral front (`top_f_z * 0.98`), so match front Z cleanly
+     # so `r_col_top` and `r_col_roll` NEVER separate during bare-body clearance projection!
+     col_rz_f = (
+         max(nk_r_z * 1.38, top_f_z * 1.03 - nk_zc)
+-        if is_tank
++        if is_tank_neck
+         else min(max(nk_r_z * 1.20, top_f_z * 0.88 - nk_zc), nk_r_z * 1.34)
+     )
+     col_rz_b = (
+         max(nk_r_z * 1.22, top_b_z * 0.90 + nk_zc)
+-        if is_tank
++        if is_tank_neck
+         else min(max(nk_r_z * 1.14, top_b_z * 0.82 + nk_zc), nk_r_z * 1.24)
+     )
+     w_col = {BONE_INDEX["spine_chest"]: 1.0}
+@@ -832,15 +881,15 @@
+     w_trim_tank = max(ar * 0.222, tw_2d * 0.0328)
+     c_roll = ar * (0.048 if is_tank else 0.048)
+     # Flush rounded crown (`0.018*ar` on TANK_TOP -> plush rounded highlight with zero pointy neck-side ears!)
+-    crown_lift = ar * (0.018 if is_tank else 0.0)
+-    w_rib = (w_trim_tank - c_roll * 0.707) if is_tank else (max(ar * 0.135, tw_2d * 0.019) if (is_suit or is_dress) else max(ar * 0.17, tw_2d * 0.024))
++    crown_lift = ar * (0.018 if is_tank_neck else 0.0)
++    w_rib = (w_trim_tank - c_roll * 0.707) if is_tank_neck else (max(ar * 0.135, tw_2d * 0.019) if (is_suit or is_dress) else max(ar * 0.17, tw_2d * 0.024))
+ 
+     # Collar crest lies on a smooth C-infinity sinusoidal U-curve hugging the bare trapezius flush (zero neck-side horns!)
+     raw_col_xz = _torso_ring_16_coords(0.0, col_rx, col_rz_f, col_rz_b, exp_p=2.0, z_shift=nk_zc)
+     pts_col_top: List[Tuple[float, float, float]] = []
+     for k in range(16):
+         p_t = builder.verts[rings[-1][k]]
+-        if is_tank:
++        if is_tank_neck:
+             # Sit neck-side collar crest flush on bare trapezius (`top_c_y - 0.010*th`, zero floating white ears!),
+             # while lifting front center `k in (0, 1, 15)` smoothly along the rounded U-scoop!
+             y_col_k = top_c_y + _neck_scoop_dy(k) - th * (0.010 if k in (3, 4, 5, 11, 12, 13) else 0.002)
+@@ -868,7 +917,7 @@
+ 
+     # On TANK_TOP: insert an equal-width RED support buffer ring (`r_col_buf` at `2*w_rib`) outside `r_col_out` (`1*w_rib`)
+     # so the red/white UV seam (`r_col_out`) sits between TWO EQUAL-WIDTH strips -> ZERO Catmull-Clark drift (`5px vs 18px` FIXED!)
+-    r_col_buf: Optional[List[int]] = [] if is_tank else None
++    r_col_buf: Optional[List[int]] = [] if is_tank_neck else None
+     r_col_out: List[int] = []
+     pts_col_out: List[Tuple[float, float, float]] = []
+     for k in range(16):
+@@ -876,7 +925,7 @@
+         p_c = np.asarray(pts_col_top[k], dtype=np.float64)
+         dv = p_t - p_c
+         d_len = max(1e-4, float(np.linalg.norm(dv)))
+-        if is_tank:
++        if is_tank_neck:
+             # Foreshortening-compensated physical width so front-center (`k=0`), diagonal, & sides ALL project to exact 1:1 width!
+             w_k = w_rib * (1.42 if k == 0 else (1.22 if k in (1, 15) else (0.94 if k in (3, 4, 5, 11, 12, 13) else 1.00)))
+             f_out = min(0.49, max(0.08, w_k / d_len))
+@@ -943,7 +992,7 @@
+                 is_skin=False,
+             )
+ 
+-    if is_long_sleeve:
++    if is_tailored_torso:
+         # Tailored SUIT / DRESS_SHIRT / HOODIE collars map continuously into front/back torso UVs so suit collar
+         # (`|x| > gorge_w`) and crisp white dress-shirt collar (`|x| <= gorge_w`) sit at the EXACT SAME LEVEL!
+         for ra, rb in ((r_col_out, r_col_top), (r_col_top, r_col_roll), (r_col_roll, r_col_lip), (r_col_lip, r_col_in)):
+@@ -994,10 +1043,10 @@
+ 
+         au0, av0, au1, av1 = UV_HYB_ARM_L if is_l else UV_HYB_ARM_R
+         if is_long_sleeve:
+-            s_cuff_len = (ul + ll * 0.928) if is_suit else (ul + ll * 0.968)
+-            s_shirt_cuff = (s_cuff_len + ar * 0.22) if is_suit else s_cuff_len
++            s_cuff_len = ul + ll * forearm_cuff_frac
++            s_shirt_cuff = (s_cuff_len + ar * 0.22) if has_suit_shirt_cuff else s_cuff_len
+         elif has_sleeves:
+-            s_cuff_len = max(ar * 0.95, ul * s_cuff_frac)
++            s_cuff_len = max(ar * (0.85 if sleeve_mode == "cap" else 0.95), ul * s_cuff_frac)
+             s_shirt_cuff = s_cuff_len
+         else:
+             s_cuff_len = ar * 0.40
+@@ -1172,7 +1221,7 @@
+         max_p_proj = max(float(np.dot(pt - sh_pos, ax)) for pt in portal_pts)
+         if is_long_sleeve:
+             d_s0 = max(ul * 0.22, min(ul * 0.36, max_p_proj + ar * 0.24))
+-            rt0_u, rb0_u, rz0_u = _eval_layered_long_sleeve_radii(0.0, shirt_style)
++            rt0_u, rb0_u, rz0_u = _eval_layered_long_sleeve_radii(0.0, shirt_style, is_full_wrist=is_full_wrist)
+             rt0, rb0, rz0 = ar * rt0_u, ar * rb0_u, ar * rz0_u
+         else:
+             d_s0 = max(ul * 0.20, min(s_cuff_len * 0.62, max_p_proj + ar * 0.24))
+@@ -1230,8 +1279,8 @@
+             return {larm_b: 1.0 - wt, twist_b: wt}
+ 
+         if is_long_sleeve:
+-            # Reserve [0.88..1.00] of `u_span` strictly for the peeking white dress-shirt cuff on SUIT!
+-            u_jkt_span = u_span * (0.86 if is_suit else 1.00)
++            # Reserve [0.88..1.00] of `u_span` strictly for the peeking white dress-shirt cuff on full-length SUIT!
++            u_jkt_span = u_span * (0.86 if has_suit_shirt_cuff else 1.00)
+             u_jkt_edge = (u_sh - u_jkt_span) if is_l else (u_sh + u_jkt_span)
+             u_jkt_in = (u_sh - u_jkt_span * 0.94) if is_l else (u_sh + u_jkt_span * 0.94)
+             u_sc_base = (u_sh - u_span * 0.90) if is_l else (u_sh + u_span * 0.90)
+@@ -1246,10 +1295,15 @@
+                 u_pt = (u_sh - frac * u_jkt_span) if is_l else (u_sh + frac * u_jkt_span)
+                 return _slv_uv(vid, u_override=float(u_pt))
+ 
+-            s_span_l = max(1e-4, s_cuff_len - d_s0)
++            # Normalize radial taper against full wrist length so `three_quarter` & `rolled` sleeves keep their
++            # exact anatomical mid-forearm diameter (never over-tapering down to wrist width at mid-forearm!)
++            s_wrist_ref = (ul + ll * 0.928) if is_suit else (ul + ll * 0.968)
++            s_span_ref = max(1e-4, s_wrist_ref - d_s0)
+ 
+             def _ls_rad(d_pos: float) -> Tuple[float, float, float]:
+-                rt_u, rb_u, rz_u = _eval_layered_long_sleeve_radii((d_pos - d_s0) / s_span_l, shirt_style)
++                rt_u, rb_u, rz_u = _eval_layered_long_sleeve_radii(
++                    (d_pos - d_s0) / s_span_ref, shirt_style, is_full_wrist=is_full_wrist,
++                )
+                 return ar * rt_u, ar * rb_u, ar * rz_u
+ 
+             # Smooth, positive-Jacobian elbow weight spread across `[0.80*ul .. ul+0.24*ll]` so 110 deg elbow bends
+@@ -1260,11 +1314,13 @@
+             d_e1 = ul * 0.90
+             d_f1 = ul + ll * 0.10
+             d_f2 = ul + ll * 0.24
+-            d_f3 = ul + ll * 0.46
+-            d_f4 = ul + ll * 0.68
+-            d_pre_cuff = max(d_f4 + ar * 0.30, s_cuff_len - ar * 0.22)
+             r_roll = ar * 0.036
+             rtc_l, rbc_l, rzc_l = _ls_rad(s_cuff_len)
++            if is_rolled_cuff:
++                # Subtle double-thickness folded cuff band on rolled sleeves (+0.048*ar outer ease)
++                rtc_l += ar * 0.048
++                rbc_l += ar * 0.048
++                rzc_l += ar * 0.044
+             w_cuff = _fore_mix_g(min(1.0, (s_cuff_len - ul) / max(1e-4, ll)))
+ 
+             long_stations = [
+@@ -1276,15 +1332,42 @@
+                 (sh_pos + ax * ul,            *(_ls_rad(ul)),         {uarm_b: 0.50, larm_b: 0.50},                  0.78, 0.04, 1.00, False, None,       True),
+                 (sh_pos + ax * d_f1,          *(_ls_rad(d_f1)),       {uarm_b: 0.28, larm_b: 0.72},                  0.80, 0.04, 1.00, False, None,       True),
+                 (sh_pos + ax * d_f2,          *(_ls_rad(d_f2)),       {uarm_b: 0.08, larm_b: 0.82, twist_b: 0.10},   0.82, 0.04, 1.00, False, None,       True),
+-                (sh_pos + ax * d_f3,          *(_ls_rad(d_f3)),       _fore_mix_g(0.46),                             0.84, 0.04, 1.00, False, None,       True),
+-                (sh_pos + ax * d_f4,          *(_ls_rad(d_f4)),       _fore_mix_g(0.68),                             0.86, 0.04, 1.00, False, None,       True),
+-                (sh_pos + ax * d_pre_cuff,    *(_ls_rad(d_pre_cuff)), _fore_mix_g((d_pre_cuff - ul) / max(1e-4, ll)), 0.88, 0.04, 1.00, False, None,      True),
++            ]
++            if is_full_wrist:
++                d_f3 = ul + ll * 0.46
++                d_f4 = ul + ll * 0.68
++                d_pre_cuff = max(d_f4 + ar * 0.30, s_cuff_len - ar * 0.22)
++                long_stations.extend([
++                    (sh_pos + ax * d_f3,          *(_ls_rad(d_f3)),       _fore_mix_g(0.46),                             0.84, 0.04, 1.00, False, None,       True),
++                    (sh_pos + ax * d_f4,          *(_ls_rad(d_f4)),       _fore_mix_g(0.68),                             0.86, 0.04, 1.00, False, None,       True),
++                    (sh_pos + ax * d_pre_cuff,    *(_ls_rad(d_pre_cuff)), _fore_mix_g((d_pre_cuff - ul) / max(1e-4, ll)), 0.88, 0.04, 1.00, False, None,      True),
++                ])
++            elif is_rolled_cuff:
++                d_roll_base = max(d_f2 + ar * 0.22, s_cuff_len - ar * 0.40)
++                d_f3 = 0.50 * (d_f2 + d_roll_base)
++                d_roll_mid = 0.50 * (d_roll_base + s_cuff_len)
++                rm_rt, rm_rb, rm_rz = _ls_rad(d_roll_mid)
++                long_stations.extend([
++                    (sh_pos + ax * d_f3,          *(_ls_rad(d_f3)),        _fore_mix_g((d_f3 - ul) / max(1e-4, ll)),        0.84, 0.04, 1.00, False, None, True),
++                    (sh_pos + ax * d_roll_base,   *(_ls_rad(d_roll_base)), _fore_mix_g((d_roll_base - ul) / max(1e-4, ll)), 0.86, 0.04, 0.96, False, None, True),
++                    (sh_pos + ax * d_roll_mid,    rm_rt + ar * 0.046, rm_rb + ar * 0.046, rm_rz + ar * 0.042,
++                     _fore_mix_g((d_roll_mid - ul) / max(1e-4, ll)), 0.88, 0.03, 1.00, False, None, True),
++                ])
++            else:  # three_quarter
++                d_pre_cuff = max(d_f2 + ar * 0.24, s_cuff_len - ar * 0.22)
++                d_f3 = 0.50 * (d_f2 + d_pre_cuff)
++                long_stations.extend([
++                    (sh_pos + ax * d_f3,          *(_ls_rad(d_f3)),       _fore_mix_g((d_f3 - ul) / max(1e-4, ll)),       0.84, 0.04, 1.00, False, None, True),
++                    (sh_pos + ax * d_pre_cuff,    *(_ls_rad(d_pre_cuff)), _fore_mix_g((d_pre_cuff - ul) / max(1e-4, ll)), 0.88, 0.04, 1.00, False, None, True),
++                ])
++
++            long_stations.extend([
+                 (sh_pos + ax * s_cuff_len,    rtc_l, rbc_l, rzc_l,    w_cuff,                                        0.90, 0.03, 0.99, False, u_jkt_edge, True),
+                 (sh_pos + ax * (s_cuff_len + r_roll * 0.707), rtc_l - r_roll * 0.293, rbc_l - r_roll * 0.293, rzc_l - r_roll * 0.293, w_cuff, 0.92, 0.02, 0.96, False, u_jkt_edge, True),
+                 (sh_pos + ax * (s_cuff_len + r_roll * 1.000), rtc_l - r_roll * 1.000, rbc_l - r_roll * 1.000, rzc_l - r_roll * 1.000, w_cuff, 0.94, 0.01, 0.88, True,  u_jkt_in,   True),
+                 (sh_pos + ax * (s_cuff_len + r_roll * 0.500), rtc_l - r_roll * 1.800, rbc_l - r_roll * 1.800, rzc_l - r_roll * 1.800, w_cuff, 0.95, 0.00, 0.78, True,  u_jkt_in,   True),
+-            ]
+-            if is_suit:
++            ])
++            if has_suit_shirt_cuff:
+                 # Authentic tailored dress-shirt cuff fitted directly to the oval bare wrist (`0.589*ar x 0.378*ar`)
+                 # with a crisp tailored ease gap (`0.678*ar x 0.518*ar` — noticeably wider than the wrist yet distinctly
+                 # narrower than the outer `0.785*ar x 0.730*ar` suit sleeve hem!), emerging from a shadowed jacket interior!
+@@ -1328,7 +1411,7 @@
+                     for (ku, kz) in ang12
+                 ]
+                 zn_s = arm_low_zone if is_low_z else "hyb_arm"
+-                u_a_ov = u_sc_base if (is_suit and u_ov == u_sc_base and prev_u_ov == u_jkt_in) else prev_u_ov
++                u_a_ov = u_sc_base if (has_suit_shirt_cuff and u_ov == u_sc_base and prev_u_ov == u_jkt_in) else prev_u_ov
+                 for i in range(12):
+                     j = (i + 1) % 12
+                     builder.add_quad(
+@@ -1432,7 +1515,7 @@
+             new_uvs = []
+             for sv_i in sub.quads[fi]:
+                 vx, vy, _ = sub.verts[sv_i]
+-                vy_uv = min(th * (0.514 if is_long_sleeve else 0.494), vy)
++                vy_uv = min(th * (0.514 if is_tailored_torso else 0.494), vy)
+                 u_p = max(u0_b - 0.02, min(u1_b + 0.02, uc_b + sx_b * (vx / tor_uv_ref) * (u1_b - u0_b) * tor_uv_span))
+                 v_p = max(v0_b - 0.02, min(v1_b + 0.02, vc_b - (vy_uv / tor_uv_ref) * (v1_b - v0_b) * tor_uv_span))
+                 new_uvs.append((float(u_p), float(v_p)))
+@@ -1457,7 +1540,11 @@
+     is_lining = np.asarray(cur_lin, dtype=bool)
+     gravity_w = np.asarray(cur_grv, dtype=np.float32)
+ 
+-    sleeve_end_dist = ((ul + ll * 0.928 + ar * 0.22) if is_suit else (ul + ll * 0.968)) if is_long_sleeve else (max(ar * 0.95, ul * s_cuff_frac) if has_sleeves else 0.0)
++    sleeve_end_dist = (
++        (ul + ll * forearm_cuff_frac + (ar * 0.22 if has_suit_shirt_cuff else 0.0))
++        if is_long_sleeve
++        else (max(ar * (0.85 if sleeve_mode == "cap" else 0.95), ul * s_cuff_frac) if has_sleeves else 0.0)
++    )
+     h_ids, h_wts = _solve_harmonic_cloth_weights(
+         mesh.sim_verts, mesh.sim_quads, mesh.bone_ids, mesh.bone_weights,
+         region_tag, body, axilla_y_g, has_sleeves, is_long_sleeve=is_long_sleeve, n_iters=200,
+@@ -1571,11 +1658,11 @@
+     # smooth symmetric 1.0 across the armpit/shoulder bend zone!
+     # Smooth C2 quintic fairing weight fading gently to 0 toward the cuff (zero step cliff behind cuff!)
+     if is_long_sleeve:
+-        s_jkt_end = (ul + ll * 0.928) if is_suit else (ul + ll * 0.968)
++        s_jkt_end = ul + ll * forearm_cuff_frac
+         s_cuff_lim = s_jkt_end - ar * 0.24
+         s_fade_span = max(1e-4, ar * 0.85)
+     elif has_sleeves:
+-        s_cuff_lim = max(ar * 0.95, ul * s_cuff_frac) - ar * 0.14
++        s_cuff_lim = max(ar * (0.85 if sleeve_mode == "cap" else 0.95), ul * s_cuff_frac) - ar * 0.14
+         s_fade_span = max(1e-4, ar * 0.68)
+     else:
+         s_cuff_lim = 0.0
+@@ -1648,6 +1735,8 @@
+         sleeve_end_dist=sleeve_end_dist,
+         tri_mask_larm_low=tri_mask_larm_low,
+         tri_mask_rarm_low=tri_mask_rarm_low,
++        sleeve_mode=sleeve_mode,
++        forearm_cuff_frac=float(forearm_cuff_frac),
+     )
+ 
+ 
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -1750,15 +1750,19 @@
+     sleeve_rgb = tuple(int(c) for c in (cfg.get_sleeve_color() if (cfg and hasattr(cfg, "get_sleeve_color")) else shirt_col)[:3])
+     cid = str(getattr(cfg, "character_id", "") or "").lower() if cfg else ""
+     body_t = getattr(cfg, "body_type", BodyType.AVERAGE) if cfg else BodyType.AVERAGE
++    sleeve_mode = str(getattr(garment, "sleeve_mode", "") or ("sleeveless" if not garment.has_sleeves else ("long" if getattr(garment, "is_long_sleeve", False) else "short")))
+     is_tank = not garment.has_sleeves
+     is_long_slv = bool(getattr(garment, "is_long_sleeve", False))
+-    is_suit = is_long_slv and (shirt_style == ShirtStyle.SUIT)
+-    is_dress = is_long_slv and (shirt_style == ShirtStyle.DRESS_SHIRT)
+-    is_hoodie = is_long_slv and (shirt_style == ShirtStyle.HOODIE)
+-    is_athlete = is_tank and (cid == "athlete" or body_t == BodyType.STOCKY)
+-    is_punk = is_tank and (cid == "punk")
+-    is_child = (not is_tank) and (not is_long_slv) and (cid == "child" or body_t == BodyType.CHILD)
+-    is_casual = (not is_tank) and (not is_long_slv) and (cid == "casual")
++    is_full_wrist = (sleeve_mode == "long")
++    is_rolled_cuff = (sleeve_mode == "rolled")
++    is_suit = (shirt_style == ShirtStyle.SUIT)
++    is_dress = (shirt_style == ShirtStyle.DRESS_SHIRT)
++    is_hoodie = (shirt_style == ShirtStyle.HOODIE)
++    is_tailored_torso = is_suit or is_dress or is_hoodie
++    is_athlete = (shirt_style == ShirtStyle.TANK_TOP) and is_tank and (cid == "athlete" or body_t == BodyType.STOCKY)
++    is_punk = (shirt_style == ShirtStyle.TANK_TOP) and is_tank and (cid == "punk")
++    is_child = (shirt_style == ShirtStyle.T_SHIRT) and (cid == "child" or body_t == BodyType.CHILD)
++    is_casual = (shirt_style == ShirtStyle.T_SHIRT) and (cid == "casual")
+ 
+     tw_2d = max(1e-4, float(hyb_data.torso_w_2d))
+     th_2d = max(1e-4, float(hyb_data.torso_h_2d))
+@@ -1775,7 +1779,7 @@
+     canvas.save()
+     col_rect = skia.Rect(cx0, cy0, cx1, cy1)
+     canvas.clipRect(col_rect)
+-    if is_tank:
++    if (shirt_style == ShirtStyle.TANK_TOP) or (is_tank and not is_tailored_torso):
+         col_fill, col_edge = tank_trim_palette(cid, body_t, fill_rgb)
+     elif is_child:
+         col_fill, col_edge = (232, 66, 46, 255), (192, 54, 38, 255)
+@@ -1832,9 +1836,9 @@
+ 
+         # Pure clean fabric canvas (zero painted grey vertical smudges, neck blotches, or collar shadows!)
+ 
+-        if is_long_slv:
++        if is_tailored_torso:
+             # Bake crisp vector apparel details (suit lapels/tie/collar wings/buttons/pockets, dress shirt placket,
+-            # hoodie waistband/pockets/drawstrings & back hood drape) directly onto the independent 3D garment atlas!
++            # hoodie waistband/pockets/drawstrings & back hood drape) regardless of sleeve length (`sleeveless`..`long`)!
+             if not is_back_q and torso_part is not None and hasattr(rig, "_draw_shirt_details"):
+                 saved_st_g = (
+                     torso_part.visible,
+@@ -2014,12 +2018,46 @@
+                 canvas.drawPath(sp_star, skia.Paint(Color=skia.ColorSetARGB(220, 192, 134, 14), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.4, tw_px * 0.006), AntiAlias=True))
+ 
+         # Clean lineless 3D rolled waist hem (zero painted grey/white horizontal stripes across the bottom!)
+-        if (not is_back_q) and cfg is not None and getattr(cfg, "chest_logo_path", None):
+-            try:
+-                from ._clothing_casual import _draw_chest_logo
+-                _draw_chest_logo(canvas, ox, oy, tw_px, th_px, cfg)
+-            except Exception:
+-                pass
++        if (not is_tailored_torso) and (not is_back_q) and cfg is not None:
++            # Wire compositional DNA (`inner_top_pattern`, `necklace`, standalone neckwear, `custom_torso_layers`)
++            # onto sleeveless & casual/short-sleeve layered 3D atlases too!
++            from ._prim_torso import get_neck_specs
++            from .clothing import (
++                _draw_compositional_inner_top,
++                _draw_necklace,
++                _draw_standalone_neckwear,
++            )
++            _, _, nk_cw_g, _, _ = get_neck_specs(float(hyb_data.mesh.rest_pose.scale_factor) * float(sc_torso), cfg)
++            p_comp_g = {
++                "cx": ox, "cy": oy, "torso_w": tw_2d, "torso_h": th_2d, "sc": float(sc_torso),
++                "tw": int(round(tw_px)), "th": int(round(th_px)),
++                "itx": int(round(ox)), "ity": int(round(oy)),
++                "top_y": int(round(top_y)), "bot_y": int(round(bot_y)),
++                "r": r_c, "g": g_c, "b": b_c, "cfg": cfg, "cid": cid, "body": body_t,
++                "style": shirt_style, "neck_cur_w": nk_cw_g,
++                "is_3d_atlas": True, "is_back": False,
++                "is_necktie": bool(getattr(cfg, "tie", False)),
++                "is_bowtie": bool(getattr(cfg, "bowtie", False)),
++                "tie_col": getattr(cfg, "tie_color", (180, 30, 30)),
++                "torso_path": None,
++            }
++            _draw_standalone_neckwear(atlas, p_comp_g)
++            _draw_compositional_inner_top(canvas, p_comp_g)
++            _draw_necklace(canvas, p_comp_g)
++            custom_torso_g = getattr(cfg, "custom_torso_layers", ()) or ()
++            if custom_torso_g:
++                ctx_g = CharacterLayerContext(
++                    surface=atlas, canvas=canvas, cx=float(ox), cy=float(oy),
++                    width=float(tw_2d), height=float(th_2d), sc=float(sc_torso),
++                    config=cfg, opacity=255, yaw=0.0, is_back=False, is_3d_atlas=True,
++                )
++                draw_registered_layers(tuple(custom_torso_g), ctx_g)
++            if getattr(cfg, "chest_logo_path", None):
++                try:
++                    from ._clothing_casual import _draw_chest_logo
++                    _draw_chest_logo(canvas, ox, oy, tw_px, th_px, cfg)
++                except Exception:
++                    pass
+         canvas.restore()
+ 
+     # ── 3 & 4. Open Short Sleeves (`T_SHIRT`) or Flush Ribbed Armhole Binding (`TANK_TOP`) ──
+@@ -2057,7 +2095,7 @@
+             u_sh_px = ((au1 - (au1 - au0) * 0.08) if is_l else (au0 + (au1 - au0) * 0.08)) * _ATLAS_SIZE
+             u_sp_px = (au1 - au0) * 0.78 * _ATLAS_SIZE
+             sgn_a = -1.0 if is_l else 1.0
+-            if is_suit:
++            if is_suit and is_full_wrist:
+                 u_split_px = u_sh_px + sgn_a * (u_sp_px * 0.878)
+                 u_end_px = u_sh_px + sgn_a * (u_sp_px * 1.08)
+                 sc_rect = skia.Rect(float(min(u_split_px, u_end_px)), float(qy0), float(max(u_split_px, u_end_px)), float(qy1))
+@@ -2071,7 +2109,7 @@
+                     positions=[0.0, 0.25, 1.0],
+                 )
+                 canvas.drawRect(sc_rect, skia.Paint(Shader=sc_grad, AntiAlias=True))
+-            elif is_dress:
++            elif is_dress and is_full_wrist:
+                 u_c0 = u_sh_px + sgn_a * (u_sp_px * 0.905)
+                 u_c1 = u_sh_px + sgn_a * (u_sp_px * 1.08)
+                 cuff_c = tuple(int(c) for c in shade_rgba(sleeve_rgb, 1.05, 5)[:3])
+@@ -2086,7 +2124,7 @@
+                         StrokeWidth=max(1.5, (av1 - av0) * _ATLAS_SIZE * 0.008), AntiAlias=True,
+                     ),
+                 )
+-            elif is_hoodie:
++            elif is_hoodie and is_full_wrist:
+                 u_c0 = u_sh_px + sgn_a * (u_sp_px * 0.885)
+                 u_c1 = u_sh_px + sgn_a * (u_sp_px * 1.08)
+                 rib_h = hoodie_rib_palette(sleeve_rgb)
+@@ -2097,6 +2135,21 @@
+                 canvas.drawLine(
+                     float(u_c0), float(qy0), float(u_c0), float(qy1),
+                     skia.Paint(Color=skia.ColorSetARGB(120, *rib_h["seam"]), StrokeWidth=max(1.8, (av1 - av0) * _ATLAS_SIZE * 0.009), AntiAlias=True),
++                )
++            elif is_rolled_cuff:
++                u_c0 = u_sh_px + sgn_a * (u_sp_px * 0.855)
++                u_c1 = u_sh_px + sgn_a * (u_sp_px * 1.08)
++                roll_c = tuple(int(c) for c in shade_rgba(sleeve_rgb, 1.04, 4)[:3])
++                canvas.drawRect(
++                    skia.Rect(float(min(u_c0, u_c1)), float(qy0), float(max(u_c0, u_c1)), float(qy1)),
++                    skia.Paint(Color=skia.ColorSetARGB(255, *roll_c), AntiAlias=True),
++                )
++                canvas.drawLine(
++                    float(u_c0), float(qy0), float(u_c0), float(qy1),
++                    skia.Paint(
++                        Color=skia.ColorSetARGB(96, max(0, int(sleeve_rgb[0] * 0.60)), max(0, int(sleeve_rgb[1] * 0.60)), max(0, int(sleeve_rgb[2] * 0.60))),
++                        StrokeWidth=max(1.6, (av1 - av0) * _ATLAS_SIZE * 0.009), AntiAlias=True,
++                    ),
+                 )
+         else:
+             canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
+@@ -3083,22 +3136,30 @@
+             dq_r, dq_d,
+         )[0]
+         skin_cols_in = dyn_skin_cols if dyn_skin_cols is not None else m_data.render_colors
++        g_slv_mode = str(getattr(garment, "sleeve_mode", "") or ("long" if getattr(garment, "is_long_sleeve", False) else "short"))
++        is_fore_open_cuff = garment.has_sleeves and g_slv_mode in ("three_quarter", "rolled")
++        is_uarm_open_cuff = garment.has_sleeves and (not getattr(garment, "is_long_sleeve", False))
++        seg_a_l = posed_arm_pts[1] if is_fore_open_cuff else posed_arm_pts[0]
++        seg_b_l = posed_arm_pts[6] if is_fore_open_cuff else posed_arm_pts[1]
++        seg_a_r = posed_arm_pts[3] if is_fore_open_cuff else posed_arm_pts[2]
++        seg_b_r = posed_arm_pts[7] if is_fore_open_cuff else posed_arm_pts[3]
++        cuff_f_sh = float(getattr(garment, "forearm_cuff_frac", 0.50)) if is_fore_open_cuff else float(garment.sleeve_cuff_frac)
+         dyn_skin_cols = compute_cloth_cast_shadow_on_skin_numba(
+             s_verts,
+             s_norms,
+             hyb.body_region_id,
+             m_data.render_sim_idx,
+             skin_cols_in,
+-            posed_arm_pts[0],
+-            posed_arm_pts[1],
+-            posed_arm_pts[2],
+-            posed_arm_pts[3],
++            seg_a_l,
++            seg_b_l,
++            seg_a_r,
++            seg_b_r,
+             float(hyb.neck_base_y),
+             t_pos_sh,
+             c_up_sh,
+             float(rp.arm_r),
+-            float(garment.sleeve_cuff_frac),
+-            1 if (garment.has_sleeves and not getattr(garment, "is_long_sleeve", False)) else 0,
++            cuff_f_sh,
++            1 if (is_uarm_open_cuff or is_fore_open_cuff) else 0,
+         )
+ 
+     with shared_gl_context():
+diff --git a/engine/characters/_rig_render.py b/engine/characters/_rig_render.py
+--- a/engine/characters/_rig_render.py
++++ b/engine/characters/_rig_render.py
+@@ -743,6 +743,10 @@
+         if cfg is not None and getattr(cfg, "enable_3d_body", True) and getattr(cfg, "use_gl", True):
+             if draw_character_3d(self, surface, camera):
+                 return
++            raise RuntimeError(
++                "3D character rendering failed (ModernGL context/renderer unavailable); "
++                "legacy 2D character fallback is disabled."
++            )
+         is_back = self._is_back_view()
+         self._draw_legs(surface, camera)
+         canvas = surface.canvas if hasattr(surface, "canvas") else None
+diff --git a/engine/characters/config.py b/engine/characters/config.py
+--- a/engine/characters/config.py
++++ b/engine/characters/config.py
+@@ -185,7 +185,7 @@
+     enable_25d: bool = True
+     enable_3d_body: bool = True       # Procedural watertight 3D DQS + XPBD body via ModernGL
+     bare_body_preview: bool = False   # Phase-1 opt-in canonical bare anatomical 3D body preview
+-    layered_garments: bool = False    # Phase-2 opt-in independent open-hemmed 3D cloth shell over bare body
++    layered_garments: bool = True     # Default independent open-hemmed 3D cloth shell over bare anatomical body
+     head_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
+     body_yaw: float = 0.0             # -1.0 (left 3/4 turn) .. 0.0 (front) .. +1.0 (right 3/4 turn)
+     head_follow_body_yaw: bool = True # True: body_yaw turns head & neck with body; False: head & neck yaw independently
+diff --git a/test.py b/test.py
+--- a/test.py
++++ b/test.py
+@@ -228,24 +228,29 @@
+     fmt: str = "both",
+     out_dir: str = "hand_checks",
+     bare_body: bool = False,
+-    layered: bool = False,
++    layered: bool = True,
++    sleeve_length: str = "auto",
+ ) -> List[str]:
+     """Generates PNG and/or PDF hand-pose inspection sheets for the given character."""
+     slug, cfg = resolve_character(character, outfit=outfit)
++    if sleeve_length and sleeve_length != "auto":
++        cfg = replace(cfg, sleeve_length=sleeve_length)
++        slug = f"{slug}_{sleeve_length}"
+     if bare_body:
+         cfg = replace(cfg, bare_body_preview=True, layered_garments=False)
+-    elif layered:
+-        cfg = replace(cfg, layered_garments=True)
++    else:
++        cfg = replace(cfg, layered_garments=bool(layered))
+     out_abs = os.path.abspath(os.path.join(ROOT, out_dir) if not os.path.isabs(out_dir) else out_dir)
+     os.makedirs(out_abs, exist_ok=True)
+     if bare_body:
+         mode_lbl = "bare_body_phase1 (16-gon/12-gon harmonic)"
+         file_tag = f"{slug}_bare_body_poses"
+     elif layered:
+-        mode_lbl = f"layered_phase2 (open-hem {cfg.shirt_style.value} + XPBD clearance)"
++        slv_tag = f", sleeve={sleeve_length}" if sleeve_length != "auto" else ""
++        mode_lbl = f"layered_3d (open-hem {cfg.shirt_style.value}{slv_tag} + XPBD clearance)"
+         file_tag = f"{slug}_layered_poses"
+     else:
+-        mode_lbl = f"shirt_style={cfg.shirt_style.value}"
++        mode_lbl = f"legacy_monolithic shirt_style={cfg.shirt_style.value}"
+         file_tag = f"{slug}_hand_poses"
+ 
+     p1 = _render_sheet(
+@@ -296,7 +301,13 @@
+     parser.add_argument("--format", default="both", choices=("both", "png", "pdf"), help="Output file format.")
+     parser.add_argument("--out-dir", default="hand_checks", help="Output directory relative to repo root.")
+     parser.add_argument("--bare-body", action="store_true", help="Render Phase-1 bare anatomical 3D body without upper-body clothing.")
+-    parser.add_argument("--layered", action="store_true", help="Render Phase-2 independent open-hemmed 3D garment shell over bare body.")
++    parser.add_argument("--layered", action="store_true", default=True, help="Render layered 3D garment shell over bare body (default).")
++    parser.add_argument(
++        "--sleeve-length",
++        default="auto",
++        choices=("auto", "sleeveless", "cap", "short", "three_quarter", "rolled", "long"),
++        help="Override decoupled 3D sleeve length on any character/torso style.",
++    )
+     args = parser.parse_args(argv)
+ 
+     paths = generate_hand_pose_report(
+@@ -306,6 +317,7 @@
+         out_dir=args.out_dir,
+         bare_body=args.bare_body,
+         layered=args.layered,
++        sleeve_length=args.sleeve_length,
+     )
+     for p in paths:
+         print("Saved:", p)
+diff --git a/tests/test_layered_garment_3d.py b/tests/test_layered_garment_3d.py
+--- a/tests/test_layered_garment_3d.py
++++ b/tests/test_layered_garment_3d.py
+@@ -828,6 +828,122 @@
+             l3d.skia.MaskFilter = orig_mf
+ 
+ 
++def test_phase_a_decoupled_sleeve_matrix_and_layered_default() -> None:
++    """
++    Phase A invariants:
++      1. `CharacterConfig().layered_garments` defaults to `True`.
++      2. Decoupled `(torso_style, sleeve_mode)` supports all 6 sleeve lengths (`sleeveless`, `cap`,
++         `short`, `three_quarter`, `rolled`, `long`) on arbitrary torso archetypes (`T_SHIRT`,
++         `DRESS_SHIRT`, `HOODIE`, `SUIT`) WITHOUT collapsing torso tailoring to `T_SHIRT`.
++      3. Every decoupled combination builds an oriented 0-bowtie manifold with monotonic axial cuff
++         termination, hard K=6 zero-poke-through clearance on bent poses (`Hips`, `Wave_R`), and
++         smooth concentric circular-arc elbows on `three_quarter` & `rolled` sleeves.
++    """
++    from dataclasses import replace as _dc_replace
++
++    assert CharacterConfig().layered_garments is True, "layered_garments must default to True"
++
++    # 1. Verify decoupled `(torso_style, sleeve_mode)` topology across all 6 sleeve lengths on DRESS_SHIRT & T_SHIRT
++    base_dress = CharacterPresets.scientist()
++    b0_d = build_bare_anatomical_body(base_dress, scale_factor=100.0, subdiv_levels=0)
++    rp_d = b0_d.mesh.rest_pose
++    ul_d, ll_d, ar_d = float(rp_d.uarm_len), float(rp_d.larm_len), float(rp_d.arm_r)
++
++    end_dists = {}
++    for slv in ("sleeveless", "cap", "short", "three_quarter", "rolled", "long"):
++        cfg_s = _dc_replace(base_dress, sleeve_length=slv)
++        g0 = build_garment_shell(b0_d, cfg_s, subdiv_levels=0)
++        assert g0.shirt_style == ShirtStyle.DRESS_SHIRT, f"sleeve_length={slv} overwrote DRESS_SHIRT torso style ({g0.shirt_style})"
++        assert g0.sleeve_mode == slv, f"sleeve_mode mismatch: {g0.sleeve_mode} != {slv}"
++        sv0 = g0.mesh.sim_verts
++        sq0 = g0.mesh.sim_quads
++        ec = {}
++        for qi, (a, b, c, d) in enumerate(sq0):
++            ai, bi, ci, di = int(a), int(b), int(c), int(d)
++            for u, v in ((ai, bi), (bi, ci), (ci, di), (di, ai)):
++                ec[(u, v)] = ec.get((u, v), 0) + 1
++            n1 = np.cross(sv0[bi] - sv0[ai], sv0[ci] - sv0[ai])
++            n2 = np.cross(sv0[ci] - sv0[ai], sv0[di] - sv0[ai])
++            assert float(np.dot(n1, n2)) >= -1e-4, f"DRESS_SHIRT/{slv}: bowtie quad {qi}"
++        assert all(cnt == 1 for cnt in ec.values()), f"DRESS_SHIRT/{slv}: non-manifold directed edge"
++        end_dists[slv] = float(g0.sleeve_end_dist)
++
++    assert end_dists["sleeveless"] == 0.0
++    assert end_dists["cap"] < end_dists["short"] < ul_d
++    assert ul_d < end_dists["three_quarter"] < end_dists["rolled"] < end_dists["long"]
++    assert abs(end_dists["three_quarter"] - (ul_d + ll_d * 0.50)) < 1e-3
++    assert abs(end_dists["rolled"] - (ul_d + ll_d * 0.56)) < 1e-3
++
++    # Verify long-sleeve T_SHIRT and sleeveless HOODIE preserve their exact torso style
++    b0_c = build_bare_anatomical_body(CharacterPresets.casual(), scale_factor=100.0, subdiv_levels=0)
++    g_long_tee = build_garment_shell(b0_c, _dc_replace(CharacterPresets.casual(), sleeve_length="long"), subdiv_levels=0)
++    assert g_long_tee.shirt_style == ShirtStyle.T_SHIRT and g_long_tee.sleeve_mode == "long" and g_long_tee.is_long_sleeve
++    b0_h = build_bare_anatomical_body(CharacterPresets.software_engineer(), scale_factor=100.0, subdiv_levels=0)
++    g_slvl_h = build_garment_shell(b0_h, _dc_replace(CharacterPresets.software_engineer(), sleeve_length="sleeveless"), subdiv_levels=0)
++    assert g_slvl_h.shirt_style == ShirtStyle.HOODIE and g_slvl_h.sleeve_mode == "sleeveless" and (not g_slvl_h.has_sleeves)
++
++    # 2. Subdiv=1 posed clearance & concentric bent-elbow check on `three_quarter` & `rolled` sleeves + `short` DRESS_SHIRT
++    b1_d = build_bare_anatomical_body(base_dress, scale_factor=100.0, subdiv_levels=1)
++    bt = b1_d.mesh.sim_tris
++    sh0 = b1_d.mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    ax0 = b1_d.mesh.rest_pose.bone_dirs[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    for slv in ("short", "three_quarter", "rolled"):
++        cfg_s = _dc_replace(base_dress, sleeve_length=slv)
++        g1 = build_garment_shell(b1_d, cfg_s, subdiv_levels=1)
++        gm = g1.mesh
++        gt = gm.sim_tris
++        s_rest = (gm.sim_verts.astype(np.float64) - sh0[None, :]) @ ax0
++        for pnm, kw in (
++            ("Idle", dict(sl=100, el=93, sr=80, er=87)),
++            ("Hips", dict(sl=152, el=54, sr=28, er=126, hpl=HandPose.FIST, hpr=HandPose.FIST)),
++            ("Wave_R", dict(sl=100, el=93, sr=-18, er=-108, hpr=HandPose.OPEN)),
++        ):
++            rig = _mock_rig(cfg_s, **kw)
++            bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b1_d, rig, tilt_wrist_bone=True, apply_hand_psd=False)
++            bn = compute_normals_numba(bv, bt)
++            cv = deform_layered_garment_3d(g1, b1_d, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
++            assert np.all(np.isfinite(cv)), f"DRESS_SHIRT/{slv} {pnm}: non-finite verts"
++            nbr_t = g1.bind_nbr_tris
++            d2_n, bary_n = _closest_point_on_tri_vec(
++                cv[:, None, :].astype(np.float64),
++                bv[bt[nbr_t, 0]].astype(np.float64),
++                bv[bt[nbr_t, 1]].astype(np.float64),
++                bv[bt[nbr_t, 2]].astype(np.float64),
++            )
++            bj_n = np.argmin(d2_n, axis=1)
++            rr_n = np.arange(len(cv))
++            bt_best = nbr_t[rr_n, bj_n]
++            bb_best = bary_n[rr_n, bj_n]
++            va, vb, vc = bt[bt_best, 0], bt[bt_best, 1], bt[bt_best, 2]
++            bp = bb_best[:, 0:1] * bv[va] + bb_best[:, 1:2] * bv[vb] + bb_best[:, 2:3] * bv[vc]
++            bn_i = bb_best[:, 0:1] * bn[va] + bb_best[:, 1:2] * bn[vb] + bb_best[:, 2:3] * bn[vc]
++            bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
++            min_m = float(np.min(np.einsum("ij,ij->i", cv - bp, bn_i) - g1.bind_min_clear))
++            assert min_m >= -0.02, f"DRESS_SHIRT/{slv} {pnm}: K=6 poke-through ({min_m:+.4f})"
++            if g1.is_long_sleeve:
++                cn_p = compute_normals_numba(cv, gt)
++                m_el_v = (~g1.is_lining) & (g1.region_tag == 2) & (s_rest > ul_d - 8.0) & (s_rest < ul_d + 10.0)
++                nd_el = np.sum(cn_p[m_el_v] * bn[bt[g1.bind_body_tri[m_el_v], 0]], axis=1)
++                assert float(nd_el.min()) > 0.70, f"DRESS_SHIRT/{slv} {pnm}: inverted elbow normal ({nd_el.min():+.3f})"
++            if slv in ("three_quarter", "rolled") and pnm == "Idle":
++                # Verify open forearm cuff casts a warm shadow onto the exposed bare forearm skin!
++                sc_b = BONE_INDEX["spine_chest"]
++                c_up = _quat_rotate_vec(pq[sc_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
++                t_pos = skin_dqs_numba(
++                    np.zeros((1, 3), dtype=np.float32),
++                    np.array([[sc_b, 0, 0, 0]], dtype=np.int32),
++                    np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
++                    dq_r, dq_d,
++                )[0]
++                sh_cols = compute_cloth_cast_shadow_on_skin_numba(
++                    bv, bn, b1_d.body_region_id, b1_d.mesh.render_sim_idx, b1_d.mesh.render_colors,
++                    pa[1], pa[6], pa[3], pa[7], float(b1_d.neck_base_y), t_pos, c_up, ar_d,
++                    float(g1.forearm_cuff_frac), 1,
++                )
++                min_sh = float(np.min(sh_cols[:, :3] / np.maximum(1e-4, b1_d.mesh.render_colors[:, :3])))
++                assert min_sh < 0.85, f"DRESS_SHIRT/{slv}: missing forearm cuff cast shadow (min_ratio={min_sh:.3f})"
++
++
+ if __name__ == "__main__":
+     test_layered_garment_level0_open_manifold_orientation_and_bowties()
+     test_layered_garment_multipose_zero_pokethrough_and_cast_shadows()
+@@ -838,4 +954,5 @@
+     test_layered_garment_seamless_neck_and_uniform_collar_band()
+     test_layered_garment_phase3_full_sleeves_manifold_clearance_and_smoothness()
+     test_pants_atlas_clean_no_painted_lines()
+-    print("ALL LAYERED GARMENT PHASE-2 TESTS PASSED!")
++    test_phase_a_decoupled_sleeve_matrix_and_layered_default()
++    print("ALL LAYERED GARMENT TESTS PASSED!")

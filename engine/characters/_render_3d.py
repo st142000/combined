@@ -1750,15 +1750,19 @@ def _draw_layered_garment_atlas(
     sleeve_rgb = tuple(int(c) for c in (cfg.get_sleeve_color() if (cfg and hasattr(cfg, "get_sleeve_color")) else shirt_col)[:3])
     cid = str(getattr(cfg, "character_id", "") or "").lower() if cfg else ""
     body_t = getattr(cfg, "body_type", BodyType.AVERAGE) if cfg else BodyType.AVERAGE
+    sleeve_mode = str(getattr(garment, "sleeve_mode", "") or ("sleeveless" if not garment.has_sleeves else ("long" if getattr(garment, "is_long_sleeve", False) else "short")))
     is_tank = not garment.has_sleeves
     is_long_slv = bool(getattr(garment, "is_long_sleeve", False))
-    is_suit = is_long_slv and (shirt_style == ShirtStyle.SUIT)
-    is_dress = is_long_slv and (shirt_style == ShirtStyle.DRESS_SHIRT)
-    is_hoodie = is_long_slv and (shirt_style == ShirtStyle.HOODIE)
-    is_athlete = is_tank and (cid == "athlete" or body_t == BodyType.STOCKY)
-    is_punk = is_tank and (cid == "punk")
-    is_child = (not is_tank) and (not is_long_slv) and (cid == "child" or body_t == BodyType.CHILD)
-    is_casual = (not is_tank) and (not is_long_slv) and (cid == "casual")
+    is_full_wrist = (sleeve_mode == "long")
+    is_rolled_cuff = (sleeve_mode == "rolled")
+    is_suit = (shirt_style == ShirtStyle.SUIT)
+    is_dress = (shirt_style == ShirtStyle.DRESS_SHIRT)
+    is_hoodie = (shirt_style == ShirtStyle.HOODIE)
+    is_tailored_torso = is_suit or is_dress or is_hoodie
+    is_athlete = (shirt_style == ShirtStyle.TANK_TOP) and is_tank and (cid == "athlete" or body_t == BodyType.STOCKY)
+    is_punk = (shirt_style == ShirtStyle.TANK_TOP) and is_tank and (cid == "punk")
+    is_child = (shirt_style == ShirtStyle.T_SHIRT) and (cid == "child" or body_t == BodyType.CHILD)
+    is_casual = (shirt_style == ShirtStyle.T_SHIRT) and (cid == "casual")
 
     tw_2d = max(1e-4, float(hyb_data.torso_w_2d))
     th_2d = max(1e-4, float(hyb_data.torso_h_2d))
@@ -1775,7 +1779,7 @@ def _draw_layered_garment_atlas(
     canvas.save()
     col_rect = skia.Rect(cx0, cy0, cx1, cy1)
     canvas.clipRect(col_rect)
-    if is_tank:
+    if (shirt_style == ShirtStyle.TANK_TOP) or (is_tank and not is_tailored_torso):
         col_fill, col_edge = tank_trim_palette(cid, body_t, fill_rgb)
     elif is_child:
         col_fill, col_edge = (232, 66, 46, 255), (192, 54, 38, 255)
@@ -1832,9 +1836,9 @@ def _draw_layered_garment_atlas(
 
         # Pure clean fabric canvas (zero painted grey vertical smudges, neck blotches, or collar shadows!)
 
-        if is_long_slv:
+        if is_tailored_torso:
             # Bake crisp vector apparel details (suit lapels/tie/collar wings/buttons/pockets, dress shirt placket,
-            # hoodie waistband/pockets/drawstrings & back hood drape) directly onto the independent 3D garment atlas!
+            # hoodie waistband/pockets/drawstrings & back hood drape) regardless of sleeve length (`sleeveless`..`long`)!
             if not is_back_q and torso_part is not None and hasattr(rig, "_draw_shirt_details"):
                 saved_st_g = (
                     torso_part.visible,
@@ -2014,12 +2018,46 @@ def _draw_layered_garment_atlas(
                 canvas.drawPath(sp_star, skia.Paint(Color=skia.ColorSetARGB(220, 192, 134, 14), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.4, tw_px * 0.006), AntiAlias=True))
 
         # Clean lineless 3D rolled waist hem (zero painted grey/white horizontal stripes across the bottom!)
-        if (not is_back_q) and cfg is not None and getattr(cfg, "chest_logo_path", None):
-            try:
-                from ._clothing_casual import _draw_chest_logo
-                _draw_chest_logo(canvas, ox, oy, tw_px, th_px, cfg)
-            except Exception:
-                pass
+        if (not is_tailored_torso) and (not is_back_q) and cfg is not None:
+            # Wire compositional DNA (`inner_top_pattern`, `necklace`, standalone neckwear, `custom_torso_layers`)
+            # onto sleeveless & casual/short-sleeve layered 3D atlases too!
+            from ._prim_torso import get_neck_specs
+            from .clothing import (
+                _draw_compositional_inner_top,
+                _draw_necklace,
+                _draw_standalone_neckwear,
+            )
+            _, _, nk_cw_g, _, _ = get_neck_specs(float(hyb_data.mesh.rest_pose.scale_factor) * float(sc_torso), cfg)
+            p_comp_g = {
+                "cx": ox, "cy": oy, "torso_w": tw_2d, "torso_h": th_2d, "sc": float(sc_torso),
+                "tw": int(round(tw_px)), "th": int(round(th_px)),
+                "itx": int(round(ox)), "ity": int(round(oy)),
+                "top_y": int(round(top_y)), "bot_y": int(round(bot_y)),
+                "r": r_c, "g": g_c, "b": b_c, "cfg": cfg, "cid": cid, "body": body_t,
+                "style": shirt_style, "neck_cur_w": nk_cw_g,
+                "is_3d_atlas": True, "is_back": False,
+                "is_necktie": bool(getattr(cfg, "tie", False)),
+                "is_bowtie": bool(getattr(cfg, "bowtie", False)),
+                "tie_col": getattr(cfg, "tie_color", (180, 30, 30)),
+                "torso_path": None,
+            }
+            _draw_standalone_neckwear(atlas, p_comp_g)
+            _draw_compositional_inner_top(canvas, p_comp_g)
+            _draw_necklace(canvas, p_comp_g)
+            custom_torso_g = getattr(cfg, "custom_torso_layers", ()) or ()
+            if custom_torso_g:
+                ctx_g = CharacterLayerContext(
+                    surface=atlas, canvas=canvas, cx=float(ox), cy=float(oy),
+                    width=float(tw_2d), height=float(th_2d), sc=float(sc_torso),
+                    config=cfg, opacity=255, yaw=0.0, is_back=False, is_3d_atlas=True,
+                )
+                draw_registered_layers(tuple(custom_torso_g), ctx_g)
+            if getattr(cfg, "chest_logo_path", None):
+                try:
+                    from ._clothing_casual import _draw_chest_logo
+                    _draw_chest_logo(canvas, ox, oy, tw_px, th_px, cfg)
+                except Exception:
+                    pass
         canvas.restore()
 
     # ── 3 & 4. Open Short Sleeves (`T_SHIRT`) or Flush Ribbed Armhole Binding (`TANK_TOP`) ──
@@ -2057,7 +2095,7 @@ def _draw_layered_garment_atlas(
             u_sh_px = ((au1 - (au1 - au0) * 0.08) if is_l else (au0 + (au1 - au0) * 0.08)) * _ATLAS_SIZE
             u_sp_px = (au1 - au0) * 0.78 * _ATLAS_SIZE
             sgn_a = -1.0 if is_l else 1.0
-            if is_suit:
+            if is_suit and is_full_wrist:
                 u_split_px = u_sh_px + sgn_a * (u_sp_px * 0.878)
                 u_end_px = u_sh_px + sgn_a * (u_sp_px * 1.08)
                 sc_rect = skia.Rect(float(min(u_split_px, u_end_px)), float(qy0), float(max(u_split_px, u_end_px)), float(qy1))
@@ -2071,7 +2109,7 @@ def _draw_layered_garment_atlas(
                     positions=[0.0, 0.25, 1.0],
                 )
                 canvas.drawRect(sc_rect, skia.Paint(Shader=sc_grad, AntiAlias=True))
-            elif is_dress:
+            elif is_dress and is_full_wrist:
                 u_c0 = u_sh_px + sgn_a * (u_sp_px * 0.905)
                 u_c1 = u_sh_px + sgn_a * (u_sp_px * 1.08)
                 cuff_c = tuple(int(c) for c in shade_rgba(sleeve_rgb, 1.05, 5)[:3])
@@ -2086,7 +2124,7 @@ def _draw_layered_garment_atlas(
                         StrokeWidth=max(1.5, (av1 - av0) * _ATLAS_SIZE * 0.008), AntiAlias=True,
                     ),
                 )
-            elif is_hoodie:
+            elif is_hoodie and is_full_wrist:
                 u_c0 = u_sh_px + sgn_a * (u_sp_px * 0.885)
                 u_c1 = u_sh_px + sgn_a * (u_sp_px * 1.08)
                 rib_h = hoodie_rib_palette(sleeve_rgb)
@@ -2097,6 +2135,21 @@ def _draw_layered_garment_atlas(
                 canvas.drawLine(
                     float(u_c0), float(qy0), float(u_c0), float(qy1),
                     skia.Paint(Color=skia.ColorSetARGB(120, *rib_h["seam"]), StrokeWidth=max(1.8, (av1 - av0) * _ATLAS_SIZE * 0.009), AntiAlias=True),
+                )
+            elif is_rolled_cuff:
+                u_c0 = u_sh_px + sgn_a * (u_sp_px * 0.855)
+                u_c1 = u_sh_px + sgn_a * (u_sp_px * 1.08)
+                roll_c = tuple(int(c) for c in shade_rgba(sleeve_rgb, 1.04, 4)[:3])
+                canvas.drawRect(
+                    skia.Rect(float(min(u_c0, u_c1)), float(qy0), float(max(u_c0, u_c1)), float(qy1)),
+                    skia.Paint(Color=skia.ColorSetARGB(255, *roll_c), AntiAlias=True),
+                )
+                canvas.drawLine(
+                    float(u_c0), float(qy0), float(u_c0), float(qy1),
+                    skia.Paint(
+                        Color=skia.ColorSetARGB(96, max(0, int(sleeve_rgb[0] * 0.60)), max(0, int(sleeve_rgb[1] * 0.60)), max(0, int(sleeve_rgb[2] * 0.60))),
+                        StrokeWidth=max(1.6, (av1 - av0) * _ATLAS_SIZE * 0.009), AntiAlias=True,
+                    ),
                 )
         else:
             canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sleeve_rgb)))
@@ -3083,22 +3136,30 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             dq_r, dq_d,
         )[0]
         skin_cols_in = dyn_skin_cols if dyn_skin_cols is not None else m_data.render_colors
+        g_slv_mode = str(getattr(garment, "sleeve_mode", "") or ("long" if getattr(garment, "is_long_sleeve", False) else "short"))
+        is_fore_open_cuff = garment.has_sleeves and g_slv_mode in ("three_quarter", "rolled")
+        is_uarm_open_cuff = garment.has_sleeves and (not getattr(garment, "is_long_sleeve", False))
+        seg_a_l = posed_arm_pts[1] if is_fore_open_cuff else posed_arm_pts[0]
+        seg_b_l = posed_arm_pts[6] if is_fore_open_cuff else posed_arm_pts[1]
+        seg_a_r = posed_arm_pts[3] if is_fore_open_cuff else posed_arm_pts[2]
+        seg_b_r = posed_arm_pts[7] if is_fore_open_cuff else posed_arm_pts[3]
+        cuff_f_sh = float(getattr(garment, "forearm_cuff_frac", 0.50)) if is_fore_open_cuff else float(garment.sleeve_cuff_frac)
         dyn_skin_cols = compute_cloth_cast_shadow_on_skin_numba(
             s_verts,
             s_norms,
             hyb.body_region_id,
             m_data.render_sim_idx,
             skin_cols_in,
-            posed_arm_pts[0],
-            posed_arm_pts[1],
-            posed_arm_pts[2],
-            posed_arm_pts[3],
+            seg_a_l,
+            seg_b_l,
+            seg_a_r,
+            seg_b_r,
             float(hyb.neck_base_y),
             t_pos_sh,
             c_up_sh,
             float(rp.arm_r),
-            float(garment.sleeve_cuff_frac),
-            1 if (garment.has_sleeves and not getattr(garment, "is_long_sleeve", False)) else 0,
+            cuff_f_sh,
+            1 if (is_uarm_open_cuff or is_fore_open_cuff) else 0,
         )
 
     with shared_gl_context():

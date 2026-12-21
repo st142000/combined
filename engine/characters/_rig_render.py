@@ -743,6 +743,10 @@ class _RigRenderMixin:
         if cfg is not None and getattr(cfg, "enable_3d_body", True) and getattr(cfg, "use_gl", True):
             if draw_character_3d(self, surface, camera):
                 return
+            raise RuntimeError(
+                "3D character rendering failed (ModernGL context/renderer unavailable); "
+                "legacy 2D character fallback is disabled."
+            )
         is_back = self._is_back_view()
         self._draw_legs(surface, camera)
         canvas = surface.canvas if hasattr(surface, "canvas") else None

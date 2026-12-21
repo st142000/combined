@@ -281,6 +281,7 @@ def _project_cloth_vertex_clearance(
     s_cuff_frac: float,
     has_sleeves: int,
     is_long_sleeve: int,
+    forearm_cuff_frac: float = 1.0,
 ) -> Tuple[float, float, float]:
     """
     Projects a single cloth vertex strictly outside BOTH:
@@ -357,9 +358,11 @@ def _project_cloth_vertex_clearance(
             fsx, fsy, fsz = wx0 - fx0, wy0 - fy0, wz0 - fz0
             fl2 = max(1e-5, fsx * fsx + fsy * fsy + fsz * fsz)
             tf = ((px - fx0) * fsx + (py - fy0) * fsy + (pz - fz0) * fsz) / fl2
-            # Stop circular forearm capsule cleanly before the oval wrist (`tf <= 0.84`) so snug oval
-            # dress-shirt cuffs keep their authentic slender wrist profile (K=6 Voronoi enforces exact wrist clearance!)
-            if tf >= 0.28 and tf <= 0.84:
+            # Stop circular forearm capsule cleanly before the oval wrist (`<= 0.84`) or open 3/4/rolled cuff!
+            tf_max = 0.84
+            if forearm_cuff_frac > 0.0 and forearm_cuff_frac + 0.06 < tf_max:
+                tf_max = forearm_cuff_frac + 0.06
+            if tf >= 0.28 and tf <= tf_max:
                 tf_cl = 0.0 if tf < 0.0 else (1.0 if tf > 1.0 else tf)
                 cpx, cpy, cpz = fx0 + fsx * tf_cl, fy0 + fsy * tf_cl, fz0 + fsz * tf_cl
                 vx, vy, vz = px - cpx, py - cpy, pz - cpz
@@ -422,6 +425,7 @@ def solve_cloth_xpbd_clearance_numba(
     fair_nbrs: np.ndarray,
     fair_weight: np.ndarray,
     n_iters: int = 6,
+    forearm_cuff_frac: float = 1.0,
 ) -> np.ndarray:
     """Quasi-static Numba XPBD fabric solver with guaranteed hard body clearance projection."""
     n = target_pos.shape[0]
@@ -460,7 +464,7 @@ def solve_cloth_xpbd_clearance_numba(
             b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
             bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
             t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
-            sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve,
+            sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
         )
         p[i, 0], p[i, 1], p[i, 2] = px, py, pz
 
@@ -532,7 +536,7 @@ def solve_cloth_xpbd_clearance_numba(
                 b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
                 bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
                 t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
-                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve,
+                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
             )
             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
 
@@ -597,7 +601,7 @@ def solve_cloth_xpbd_clearance_numba(
                     b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
                     bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
                     t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
-                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve,
+                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
                 )
             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
 
@@ -682,9 +686,17 @@ def compute_cloth_cast_shadow_on_skin_numba(
             for vi in range(n_sim):
                 if body_region_id[vi] != reg_t:
                     continue
-                s = (body_verts[vi, 0] - shx) * ux + (body_verts[vi, 1] - shy) * uy + (body_verts[vi, 2] - shz) * uz
+                vx_b = body_verts[vi, 0] - shx
+                vy_b = body_verts[vi, 1] - shy
+                vz_b = body_verts[vi, 2] - shz
+                s = vx_b * ux + vy_b * uy + vz_b * uz
                 ds = s - s_cuff
                 if ds >= -arm_r * 0.15 and ds <= sh_span:
+                    rx_p = vx_b - s * ux
+                    ry_p = vy_b - s * uy
+                    rz_p = vz_b - s * uz
+                    if (rx_p * rx_p + ry_p * ry_p + rz_p * rz_p) > (arm_r * 1.45) * (arm_r * 1.45):
+                        continue
                     if ds <= 0.0:
                         occ = 0.24
                     else:
@@ -1208,6 +1220,7 @@ def deform_layered_garment_3d(
         garment.fair_nbrs,
         garment.fair_weight,
         n_iters=int(n_xpbd_iters),
+        forearm_cuff_frac=float(getattr(garment, "forearm_cuff_frac", 1.0 if bool(getattr(garment, "is_long_sleeve", False)) else 0.0)),
     )
 
 
