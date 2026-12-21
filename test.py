@@ -222,6 +222,90 @@ def export_pdf(pages: Sequence[Surface], out_pdf_path: str) -> None:
     doc.close()
 
 
+def _build_head_3d_turnaround_panels() -> List[PanelSpec]:
+    """Page 1 for `--head-3d`: 8-angle 360-deg sculpted 3D head turnaround + Thinking chin Z-buffer."""
+    def _yaw_setup(byaw: float, hyaw: float, is_back: bool = False, mode: str = "idle"):
+        def _fn(ch: PuppetCharacter) -> None:
+            _apply_pose_mode(mode, 0.0)(ch)
+            ch.config = replace(ch.config, direction_back=is_back)
+            ch._body_yaw = byaw
+            ch._head_yaw = hyaw
+        return _fn
+
+    z = 560.0
+    return [
+        ("Front (0 deg)",       _yaw_setup(0.0,   0.00), z, 0.0, 0.72),
+        ("1/4 Left (-22 deg)",  _yaw_setup(-0.45, -0.50), z, 0.0, 0.72),
+        ("3/4 Left (-45 deg)",  _yaw_setup(-0.90, -1.00), z, 0.0, 0.72),
+        ("Profile Left (-85)",  _yaw_setup(-1.20, -1.90), z, 0.0, 0.72),
+        ("Back View (180 deg)", _yaw_setup(0.0,   0.00, is_back=True), z, 0.0, 0.72),
+        ("Profile Right (+85)", _yaw_setup(+1.20, +1.90), z, 0.0, 0.72),
+        ("3/4 Right (+45 deg)", _yaw_setup(+0.90, +1.00), z, 0.0, 0.72),
+        ("Thinking 3D Z-Buf",   _yaw_setup(0.0,   0.00, mode="thinking"), 440.0, 0.0, 0.45),
+    ]
+
+
+def _render_head_3d_archetype_sheet(
+    title: str,
+    subtitle: str,
+    base_cfg: CharacterConfig,
+) -> Surface:
+    """Page 2 for `--head-3d`: all 5 FaceShapes + Woman Leader, Athlete, and Child close-ups."""
+    from engine.characters.types import FaceShape
+
+    sheet_w, sheet_h = 1920, 1080
+    surf = Surface(sheet_w, sheet_h)
+    canvas = surf.canvas
+    canvas.clear(skia.Color(255, 255, 255))
+
+    header_h = 74.0
+    canvas.drawRect(skia.Rect.MakeWH(sheet_w, header_h), skia.Paint(Color=skia.Color(15, 23, 42)))
+    _draw_text(canvas, title, 28.0, 34.0, size=24, color=(255, 255, 255), bold=True)
+    _draw_text(canvas, subtitle, 28.0, 58.0, size=14, color=(180, 198, 224), bold=False)
+
+    cards = [
+        ("09. FaceShape: OVAL",    replace(base_cfg, face_shape=FaceShape.OVAL, head_3d=True),    0.0),
+        ("10. FaceShape: ROUND",   replace(base_cfg, face_shape=FaceShape.ROUND, head_3d=True),   0.0),
+        ("11. FaceShape: SQUARE",  replace(base_cfg, face_shape=FaceShape.SQUARE, head_3d=True),  0.0),
+        ("12. FaceShape: DIAMOND", replace(base_cfg, face_shape=FaceShape.DIAMOND, head_3d=True), 0.0),
+        ("13. FaceShape: HEART",   replace(base_cfg, face_shape=FaceShape.HEART, head_3d=True),   0.0),
+        ("14. Woman Leader 3/4",   replace(CharacterPresets.woman_leader(), head_3d=True),        0.65),
+        ("15. Athlete Stocky 3/4", replace(CharacterPresets.athlete(), head_3d=True),             0.65),
+        ("16. Child Proportions",  replace(CharacterPresets.child(), head_3d=True),               0.0),
+    ]
+
+    pad = 14.0
+    cols, rows = 4, 2
+    cw = (sheet_w - pad * (cols + 1)) / cols
+    ch_h = (sheet_h - header_h - pad * (rows + 1)) / rows
+    card_bg = skia.Paint(Color=skia.Color(246, 249, 253), AntiAlias=True)
+    card_border = skia.Paint(Color=skia.Color(200, 210, 226), Style=skia.Paint.kStroke_Style, StrokeWidth=2.0, AntiAlias=True)
+    pill_bg = skia.Paint(Color=skia.Color(226, 234, 245), AntiAlias=True)
+
+    for idx, (lbl, c_cfg, hy_v) in enumerate(cards):
+        c, r = idx % cols, idx // cols
+        px0 = pad + c * (cw + pad)
+        py0 = header_h + pad + r * (ch_h + pad)
+        rect = skia.Rect.MakeXYWH(px0, py0, cw, ch_h)
+        rrect = skia.RRect.MakeRectXY(rect, 12.0, 12.0)
+        canvas.drawRRect(rrect, card_bg)
+        canvas.save()
+        canvas.clipRRect(rrect, doAntiAlias=True)
+        sc = 560.0 if idx < 7 else 660.0
+        cx = px0 + cw * 0.5
+        cy = py0 + 38.0 + (ch_h - 38.0) * 0.5 + 0.72 * sc
+        ch = _make_char(c_cfg, scale=sc, x=cx, y=cy)
+        _apply_pose_mode("idle", 0.0)(ch)
+        ch._body_yaw = hy_v * 0.75
+        ch._head_yaw = hy_v
+        ch.draw(surf)
+        canvas.drawRect(skia.Rect.MakeXYWH(px0, py0, cw, 38.0), pill_bg)
+        _draw_text(canvas, lbl, px0 + 14.0, py0 + 25.0, size=16, color=(28, 38, 58), bold=True)
+        canvas.restore()
+        canvas.drawRRect(rrect, card_border)
+    return surf
+
+
 def generate_hand_pose_report(
     character: str = DEFAULT_CHARACTER,
     outfit: str = "suit",
@@ -230,6 +314,7 @@ def generate_hand_pose_report(
     bare_body: bool = False,
     layered: bool = True,
     sleeve_length: str = "auto",
+    head_3d: bool = False,
 ) -> List[str]:
     """Generates PNG and/or PDF hand-pose inspection sheets for the given character."""
     slug, cfg = resolve_character(character, outfit=outfit)
@@ -237,11 +322,36 @@ def generate_hand_pose_report(
         cfg = replace(cfg, sleeve_length=sleeve_length)
         slug = f"{slug}_{sleeve_length}"
     if bare_body:
-        cfg = replace(cfg, bare_body_preview=True, layered_garments=False)
+        cfg = replace(cfg, bare_body_preview=True, layered_garments=False, head_3d=bool(head_3d))
     else:
-        cfg = replace(cfg, layered_garments=bool(layered))
+        cfg = replace(cfg, layered_garments=bool(layered), head_3d=bool(head_3d))
     out_abs = os.path.abspath(os.path.join(ROOT, out_dir) if not os.path.isabs(out_dir) else out_dir)
     os.makedirs(out_abs, exist_ok=True)
+    if head_3d:
+        file_tag = f"{slug}_head_3d_turnaround"
+        p1 = _render_sheet(
+            title=f"Phase-B Bare 3D Head Turnaround — {slug} (Page 1/2: 360-deg Angles & Z-Buffer)",
+            subtitle="Sculpted 3D Head + Ears + Glossy Eyeballs + Conformal Brows | shared ModernGL depth buffer",
+            cfg=cfg,
+            panels=_build_head_3d_turnaround_panels(),
+            start_idx=1,
+        )
+        p2 = _render_head_3d_archetype_sheet(
+            title=f"Phase-B Bare 3D Head Archetypes — {slug} (Page 2/2: All 5 FaceShapes & BodyTypes)",
+            subtitle="OVAL, ROUND, SQUARE, DIAMOND, HEART + Woman Leader, Athlete & Child 3D heads",
+            base_cfg=cfg,
+        )
+        written: List[str] = []
+        if fmt in ("png", "both"):
+            for idx, surf in enumerate((p1, p2), start=1):
+                png_path = os.path.join(out_abs, f"{file_tag}_p{idx}.png")
+                surf.skia_surface.makeImageSnapshot().save(png_path, skia.kPNG)
+                written.append(png_path)
+        if fmt in ("pdf", "both"):
+            pdf_path = os.path.join(out_abs, f"{file_tag}.pdf")
+            export_pdf([p1, p2], pdf_path)
+            written.append(pdf_path)
+        return written
     if bare_body:
         mode_lbl = "bare_body_phase1 (16-gon/12-gon harmonic)"
         file_tag = f"{slug}_bare_body_poses"
@@ -308,6 +418,11 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         choices=("auto", "sleeveless", "cap", "short", "three_quarter", "rolled", "long"),
         help="Override decoupled 3D sleeve length on any character/torso style.",
     )
+    parser.add_argument(
+        "--head-3d",
+        action="store_true",
+        help="Render Phase-B 2-page 360-deg sculpted bare 3D head turnaround & 5-FaceShape inspection sheet.",
+    )
     args = parser.parse_args(argv)
 
     paths = generate_hand_pose_report(
@@ -318,6 +433,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         bare_body=args.bare_body,
         layered=args.layered,
         sleeve_length=args.sleeve_length,
+        head_3d=args.head_3d,
     )
     for p in paths:
         print("Saved:", p)

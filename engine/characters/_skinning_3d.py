@@ -1805,11 +1805,13 @@ def evaluate_pose_dq_3d_ex(
     spine_bend = float(getattr(torso, "spine_bend", 0.0)) if torso is not None else 0.0
     pelvis_tilt = float(getattr(torso, "pelvis_tilt", 0.0)) if torso is not None else 0.0
 
+    cfg_s = getattr(rig, "config", None)
+    use_head_3d = bool(getattr(cfg_s, "head_3d", False)) if cfg_s is not None else False
     body_yaw = float(rig._effective_body_yaw()) if hasattr(rig, "_effective_body_yaw") else 0.0
     head_yaw = float(rig._effective_head_yaw()) if hasattr(rig, "_effective_head_yaw") else 0.0
     is_back = bool(rig._is_back_view()) if hasattr(rig, "_is_back_view") else False
     yaw_rad = body_yaw * 0.52 + (math.pi if is_back else 0.0)
-    hyaw_rad = head_yaw * 0.48 + (math.pi if is_back else 0.0)
+    hyaw_rad = (head_yaw * (0.785 if use_head_3d else 0.48)) + (math.pi if is_back else 0.0)
 
     q_yaw_body = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), yaw_rad)
     q_rot_2d = _quat_from_axis_angle(np.array([0.0, 0.0, 1.0], dtype=np.float32), -math.radians(rot_deg))
@@ -1830,12 +1832,18 @@ def evaluate_pose_dq_3d_ex(
         posed_quats[bi] = bq
         posed_heads[bi] = t_pos + _quat_rotate_vec(bq, rest.bone_heads[bi])
 
-    # Neck & Head (follow head bone pos relative to torso + 3D head_yaw)
+    # Neck & Head (follow head bone pos relative to torso + true 3D head yaw, pitch & roll)
     head_part = parts.get("head")
     h_rot_deg = float(head_part.rotation) if head_part is not None else rot_deg
     q_h_tilt = _quat_from_axis_angle(np.array([0.0, 0.0, 1.0], dtype=np.float32), -math.radians(h_rot_deg))
     q_h_yaw = _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), hyaw_rad)
-    q_head = _quat_mul(q_h_tilt, q_h_yaw)
+    if use_head_3d:
+        h_pitch_raw = float(getattr(rig, "_talk_head_pitch", 0.0)) + float(getattr(head_part, "head_pitch", 0.0) if head_part is not None else 0.0)
+        h_pitch_rad = max(-0.42, min(0.42, h_pitch_raw * 0.55))
+        q_h_pitch = _quat_from_axis_angle(np.array([1.0, 0.0, 0.0], dtype=np.float32), h_pitch_rad)
+        q_head = _quat_mul(q_h_tilt, _quat_mul(q_h_yaw, q_h_pitch))
+    else:
+        q_head = _quat_mul(q_h_tilt, q_h_yaw)
     q_neck = _quat_mul(
         _quat_from_axis_angle(np.array([0.0, 0.0, 1.0], dtype=np.float32), -math.radians(0.5 * (t_rot_deg + h_rot_deg))),
         _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), 0.5 * (yaw_rad + hyaw_rad)),
@@ -1843,7 +1851,7 @@ def evaluate_pose_dq_3d_ex(
     posed_quats[BONE_INDEX["neck"]] = q_neck
     posed_heads[BONE_INDEX["neck"]] = t_pos + _quat_rotate_vec(sc_q, rest.bone_heads[BONE_INDEX["neck"]])
     posed_quats[BONE_INDEX["head"]] = q_head
-    if head_part is not None:
+    if head_part is not None and not use_head_3d:
         h_ctr = np.array([(float(head_part.pos[0]) - tx_raw) * s_inv, -(float(head_part.pos[1]) - ty_raw) * s_inv, 0.0], dtype=np.float32)
         posed_heads[BONE_INDEX["head"]] = posed_heads[BONE_INDEX["neck"]] + _quat_rotate_vec(q_neck, rest.bone_heads[BONE_INDEX["head"]] - rest.bone_heads[BONE_INDEX["neck"]])
         head_piv_dy = compute_head_center_y(rest) - float(rest.bone_heads[BONE_INDEX["head"]][1])

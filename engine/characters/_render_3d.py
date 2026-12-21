@@ -26,6 +26,15 @@ from ._garment_3d import (
     UV_GARMENT_COLLAR,
     build_garment_shell,
 )
+from ._head_3d import (
+    Head3DData,
+    _EYE_ATLAS_SIZE,
+    _HEAD_ATLAS_SIZE,
+    build_anatomical_head_3d,
+    deform_head_3d,
+    draw_eyeball_3d_atlas,
+    draw_head_3d_atlas,
+)
 from ._cloth_solver_3d import (
     compute_cloth_cast_shadow_on_skin_numba,
     compute_garment_dynamic_ao_numba,
@@ -2169,6 +2178,10 @@ def _release_hybrid_state(state: Dict[str, Any]) -> None:
         "mesh_rarm_cloth",
         "mesh_rarm_skin",
         "mesh_legs",
+        "mesh_head_skin",
+        "mesh_head_eyes",
+        "mesh_head_brows",
+        "mesh_head_mouth",
     ):
         mesh = state.get(key)
         if mesh is not None:
@@ -2190,7 +2203,8 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     use_layered = _should_use_layered_garments(cfg)
     garment: Optional[GarmentShellData] = None
     garment_atlas: Optional[Surface] = None
-    if getattr(cfg, "bare_body_preview", False) or use_layered:
+    use_head_3d = bool(getattr(cfg, "head_3d", False)) if cfg is not None else False
+    if getattr(cfg, "bare_body_preview", False) or use_layered or use_head_3d:
         hyb = build_bare_anatomical_body(cfg, scale_factor=sf, subdiv_levels=2)
     else:
         hyb = build_connected_torso_arms(cfg, scale_factor=sf, subdiv_levels=2)
@@ -2342,6 +2356,103 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         uvs=lm_data.render_uvs, material=mat_legs,
     )
 
+    head_3d: Optional[Head3DData] = None
+    head_atlas: Optional[Surface] = None
+    eye_atlas: Optional[Surface] = None
+    mesh_head_skin: Optional[GL3DMesh] = None
+    mesh_head_eyes: Optional[GL3DMesh] = None
+    mesh_head_brows: Optional[GL3DMesh] = None
+    mesh_head_mouth: Optional[GL3DMesh] = None
+    if use_head_3d and bool(getattr(hyb, "is_bare_body", False)):
+        head_3d = build_anatomical_head_3d(hyb, cfg, subdiv_levels=1)
+        head_atlas = Surface(_HEAD_ATLAS_SIZE, _HEAD_ATLAS_SIZE)
+        draw_head_3d_atlas(head_atlas, head_3d, cfg)
+        eye_atlas = Surface(_EYE_ATLAS_SIZE, _EYE_ATLAS_SIZE)
+        draw_eyeball_3d_atlas(eye_atlas, cfg)
+
+        hm = head_3d.skin_mesh
+        hv0 = hm.sim_verts[hm.render_sim_idx]
+        hn0 = hm.sim_normals[hm.render_sim_idx]
+        mat_head_skin = GL3DMaterial(
+            color=(1.0, 1.0, 1.0, 1.0),
+            albedo_texture=head_atlas,
+            shading_mode="2d_srgb",
+            cull_backfaces=False,
+            roughness=0.68,
+            metallic=0.0,
+            ambient=0.24,
+            wrap_diffuse=0.54,
+            sss_strength=0.24,
+            specular_strength=0.04,
+            rim_strength=0.055,
+            rim_color=(1.0, 0.96, 0.92),
+            env_strength=0.025,
+        )
+        mesh_head_skin = GL3DMesh(
+            hv0, hn0, hm.render_colors, hm.render_tris[:, [0, 2, 1]],
+            uvs=hm.render_uvs, material=mat_head_skin,
+        )
+
+        # Combine L & R glossy 3D eyeballs into one clearcoat PBR mesh
+        n_el = len(head_3d.eye_verts_l)
+        ev0 = np.vstack([head_3d.eye_verts_l, head_3d.eye_verts_r])
+        en0 = np.vstack([head_3d.eye_norms_l, head_3d.eye_norms_r])
+        euv0 = np.vstack([head_3d.eye_uvs_l, head_3d.eye_uvs_r])
+        ec0 = np.vstack([head_3d.eye_colors_l, head_3d.eye_colors_r])
+        et0 = np.vstack([head_3d.eye_tris_l, head_3d.eye_tris_r + np.uint32(n_el)])
+        mat_eye = GL3DMaterial(
+            color=(1.0, 1.0, 1.0, 1.0),
+            albedo_texture=eye_atlas,
+            shading_mode="2d_srgb",
+            cull_backfaces=False,
+            roughness=0.06,
+            metallic=0.0,
+            ambient=0.34,
+            wrap_diffuse=0.44,
+            sss_strength=0.04,
+            specular_strength=0.88,
+            clearcoat=0.95,
+            clearcoat_roughness=0.06,
+            rim_strength=0.08,
+            env_strength=0.30,
+        )
+        mesh_head_eyes = GL3DMesh(
+            ev0, en0, ec0, et0[:, [0, 2, 1]],
+            uvs=euv0, material=mat_eye,
+        )
+
+        mat_brow = GL3DMaterial(
+            color=(1.0, 1.0, 1.0, 1.0),
+            shading_mode="2d_srgb",
+            cull_backfaces=False,
+            roughness=0.78,
+            metallic=0.0,
+            ambient=0.24,
+            wrap_diffuse=0.45,
+            specular_strength=0.06,
+            rim_strength=0.06,
+            env_strength=0.03,
+        )
+        mesh_head_brows = GL3DMesh(
+            head_3d.brow_verts, head_3d.brow_norms, head_3d.brow_colors,
+            head_3d.brow_tris[:, [0, 2, 1]], material=mat_brow,
+        )
+        mat_mouth = GL3DMaterial(
+            color=(1.0, 1.0, 1.0, 1.0),
+            shading_mode="2d_srgb",
+            cull_backfaces=False,
+            roughness=0.28,
+            metallic=0.0,
+            ambient=0.22,
+            wrap_diffuse=0.35,
+            specular_strength=0.35,
+            env_strength=0.08,
+        )
+        mesh_head_mouth = GL3DMesh(
+            head_3d.mouth_verts, head_3d.mouth_norms, head_3d.mouth_colors,
+            head_3d.mouth_tris[:, [0, 2, 1]], material=mat_mouth,
+        )
+
     state = {
         "cfg_sig": cfg_sig,
         "hyb": hyb,
@@ -2368,6 +2479,13 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         "rarm_cloth_v_idx": rarm_cloth_v_idx,
         "rarm_skin_v_idx": rarm_skin_v_idx,
         "mesh_legs": mesh_legs,
+        "head_3d": head_3d,
+        "head_atlas": head_atlas,
+        "eye_atlas": eye_atlas,
+        "mesh_head_skin": mesh_head_skin,
+        "mesh_head_eyes": mesh_head_eyes,
+        "mesh_head_brows": mesh_head_brows,
+        "mesh_head_mouth": mesh_head_mouth,
     }
     rig._state_hybrid_3d = state
     return state
@@ -2774,6 +2892,12 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     rarm_cloth_v_idx: np.ndarray = state["rarm_cloth_v_idx"]
     rarm_skin_v_idx: np.ndarray = state["rarm_skin_v_idx"]
     mesh_legs: GL3DMesh = state["mesh_legs"]
+    head_3d: Optional[Head3DData] = state.get("head_3d")
+    mesh_head_skin: Optional[GL3DMesh] = state.get("mesh_head_skin")
+    mesh_head_eyes: Optional[GL3DMesh] = state.get("mesh_head_eyes")
+    mesh_head_brows: Optional[GL3DMesh] = state.get("mesh_head_brows")
+    mesh_head_mouth: Optional[GL3DMesh] = state.get("mesh_head_mouth")
+    has_head_3d = (head_3d is not None and mesh_head_skin is not None)
 
     # Run Numba DQS + XPBD Soft-Tissue Physics on connected torso + arms (XPBD gated off distal hand)
     rp = m_data.rest_pose
@@ -3043,11 +3167,12 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         )
         sh_y = float(rp.bone_heads[BONE_INDEX["upper_arm_L"]][1])
         arm_reach = float(rp.uarm_len + rp.larm_len + max(float(rp.arm_r) * 3.0, 0.14 * rp.torso_h))
+        head_top_y = float(np.max(head_3d.skin_mesh.sim_verts[:, 1])) if has_head_3d else float(r_max[1])
         rest_env = (
             min(float(r_min[0]), -(sh_x + arm_reach)),
             max(float(r_max[0]), +(sh_x + arm_reach)),
             float(r_min[1]) - float(rp.arm_r) * 2.0,
-            max(float(r_max[1]), sh_y + arm_reach),
+            max(float(r_max[1]), head_top_y + float(rp.arm_r) * 1.5, sh_y + arm_reach),
         )
         try:
             setattr(hyb, "_rest_fbo_bounds", rest_env)
@@ -3188,6 +3313,17 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
                 float(rp.arm_r),
             )
         mesh_legs.update_geometry(verts=leg_v, normals=leg_n, colors=dyn_leg_cols)
+        if has_head_3d:
+            hs_v, hs_n, he_v, he_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+                head_3d, rig, dq_r, dq_d, posed_quats,
+            )
+            mesh_head_skin.update_geometry(verts=hs_v, normals=hs_n)
+            if mesh_head_eyes is not None:
+                mesh_head_eyes.update_geometry(verts=he_v, normals=he_n)
+            if mesh_head_brows is not None:
+                mesh_head_brows.update_geometry(verts=hb_v, normals=hb_n)
+            if mesh_head_mouth is not None:
+                mesh_head_mouth.update_geometry(verts=hm_v, normals=hm_n)
 
     canvas = getattr(surface, "canvas", None)
     use_cache = getattr(rig, "enable_stamp_cache", True) and (canvas is not None)
@@ -3197,7 +3333,8 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     )
 
     # ── Ordered Hybrid Skia + Ortho GL Layer Composition ──
-    rig._draw_hair_back_pass(surface, camera, use_cache, cfg_key, eff_head_rot, is_back)
+    if not has_head_3d:
+        rig._draw_hair_back_pass(surface, camera, use_cache, cfg_key, eff_head_rot, is_back)
 
     uv_box_proj = UV_HYB_TORSO_B if is_back else UV_HYB_TORSO_F
     mesh_proj_3d = (ren_v, m_data.render_uvs, m_data.render_tris[hyb.tri_mask_base], uv_box_proj, _ATLAS_SIZE, tx_scr, ty_scr, px_per_unit)
@@ -3213,22 +3350,26 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     if "neck" in rig.body_parts and (not bridge_neck) and (not is_bare_hyb):
         rig.body_parts["neck"].draw(surface, camera)
 
-    # GL Pass 1: Connected Torso + Arms + Hands + Independent Layered Garment Shell + 3D Legs in shared depth buffer
+    # GL Pass 1: Connected Body + Garments + Legs + Sculpted 3D Head Assembly in ONE shared hardware depth buffer!
+    # When `has_head_3d` is True, raised hands (`Thinking`, `Waving`) naturally Z-buffer in front of the 3D chin & face.
     pass1_meshes: List[GL3DMesh] = [
-        m for m in (mesh_base_cloth, mesh_base_skin, mesh_garment_cloth, mesh_legs) if m is not None
+        m for m in (
+            mesh_base_cloth, mesh_base_skin, mesh_garment_cloth, mesh_legs,
+            mesh_head_skin, mesh_head_eyes, mesh_head_brows, mesh_head_mouth,
+        ) if m is not None
     ]
     if not _composite_gl_pass(renderer, pass1_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity):
         return False
 
     pass2_meshes: List[GL3DMesh] = []
-    if cross_L:
+    if cross_L and not has_head_3d:
         if mesh_larm_cloth is not None:
             pass2_meshes.append(mesh_larm_cloth)
         if mesh_larm_skin is not None:
             pass2_meshes.append(mesh_larm_skin)
         if mesh_garment_larm_low is not None:
             pass2_meshes.append(mesh_garment_larm_low)
-    if cross_R:
+    if cross_R and not has_head_3d:
         if mesh_rarm_cloth is not None:
             pass2_meshes.append(mesh_rarm_cloth)
         if mesh_rarm_skin is not None:
@@ -3292,16 +3433,17 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             if masked_bridge:
                 canvas.restore()
 
-    # Pure 2.5D Skia Head, Facial Features, Hair & Accessories
-    if head_part is not None:
-        head_part.draw(surface, camera)
-    if not is_back:
-        for feat in rig.facial_features.values():
-            feat.draw(surface, camera)
-        if hasattr(rig, "_draw_custom_face_layers"):
-            rig._draw_custom_face_layers(surface, camera, is_back)
-    if head_part is not None:
-        rig._draw_hair_acc_pass(surface, camera, use_cache, cfg_key, eff_head_rot, is_back)
+    # Pure 2.5D Skia Head, Facial Features, Hair & Accessories (skipped when sculpted 3D head is active!)
+    if not has_head_3d:
+        if head_part is not None:
+            head_part.draw(surface, camera)
+        if not is_back:
+            for feat in rig.facial_features.values():
+                feat.draw(surface, camera)
+            if hasattr(rig, "_draw_custom_face_layers"):
+                rig._draw_custom_face_layers(surface, camera, is_back)
+        if head_part is not None:
+            rig._draw_hair_acc_pass(surface, camera, use_cache, cfg_key, eff_head_rot, is_back)
 
     # GL Pass 2 (warm jaw-clipped contact shadow + crossing forearms/hands in front of jaw)
     if pass2_meshes:
