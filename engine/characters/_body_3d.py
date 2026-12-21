@@ -863,8 +863,8 @@ def build_bare_anatomical_body(
     rings: List[List[int]] = []
     skip_set = {(6, 3), (6, 4), (6, 5), (6, 11), (6, 12), (6, 13)}
 
-    top_c_y = th * 0.492
-    col_side_y = th * 0.484
+    top_c_y = th * 0.468
+    col_side_y = th * 0.472
     for r_i, (y_v, hw_x, tdf, tdb, pec, yn, z_sh) in enumerate(torso_levels):
         coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, z_shift=z_sh)
         if r_i == 5:
@@ -900,7 +900,7 @@ def build_bare_anatomical_body(
                 if ci in (0, 8):
                     new_c.append((px, top_c_y, td_base * (0.44 if ci == 0 else -0.42)))
                 elif ci in (1, 7, 9, 15):
-                    new_c.append((px, 0.55 * col_side_y + 0.45 * y_sh_mid, td_base * (0.37 if ci in (1, 15) else -0.37)))
+                    new_c.append((px, 0.55 * col_side_y + 0.45 * y_sh_mid, td_base * (0.405 if ci in (1, 15) else -0.385)))
                 elif ci in (2, 6, 10, 14):
                     pz_n = math.copysign(min(max(abs(pz), z_top_d), td_base * 0.40), pz)
                     new_c.append((px, 0.68 * py + 0.32 * y_sh_mid, pz_n))
@@ -953,45 +953,51 @@ def build_bare_anatomical_body(
                 is_skin=True,
             )
 
-    # ── Integrated Anatomical 3D Trapezius + Cylindrical Neck (locked 1:1 to `get_neck_specs()` & PuppetHead yaw!) ──
+    # ── Integrated Anatomical 3D Trapezius + Seamless Cylindrical Neck (ZERO horizontal neck-to-torso ledge!) ──
     r_top = rings[-1]
     nk_r_x = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
     nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
-    # Match PuppetHead's exact yaw pivot (`x = tw_2d * 0.108 * sin(body_yaw * 0.52)`) via natural forward cervical lean!
-    nk_zc_trap = min(tw_2d * 0.025, max(0.0, td_base * 0.37 - nk_r_z * 1.10))
-    nk_zc_base = min(tw_2d * 0.068, max(nk_zc_trap, td_base * 0.39 - nk_r_z * 0.96))
-    nk_zc_top = tw_2d * 0.106
-    trap_rx = min(sh_x_hyb * 0.62, nk_r_x * 1.36)
-    trap_rz_f = min(td_base * 0.39 - nk_zc_trap, nk_r_z * 1.12)
-    trap_rz_b = min(td_base * 0.39 + nk_zc_trap, nk_r_z * 1.12)
-    y_nk_base = th * 0.498
-    y_nk_mid = th * 0.500 + vis_neck * 0.52
+    # Monotonic Y spacing (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`) and smooth Z sweep
+    # with ZERO inward trench and ZERO downward-facing overhanging shelf across the front throat!
+    nk_zc_top = tw_2d * 0.088
+    nk_zc_trap = nk_zc_top * 0.36
+    nk_zc_base = nk_zc_top * 0.56
+    nk_zc_mid = nk_zc_top * 0.78
+    trap_rx = min(sh_x_hyb * 0.60, nk_r_x * 1.32)
+    z_f_top = td_base * 0.44
+    z_f_base = min(z_f_top * 0.96, max(z_f_top * 0.88, nk_zc_base + nk_r_z * 1.00))
+    z_f_trap = 0.55 * z_f_top + 0.45 * z_f_base
+    trap_rz_f = min(td_base * 0.415 - nk_zc_trap, max(nk_r_z * 1.02, z_f_trap - nk_zc_trap))
+    trap_rz_b = max(nk_r_z * 1.04, min(td_base * 0.40 + nk_zc_trap, nk_r_z * 1.18))
+    y_trap = th * 0.490
+    y_nk_base = th * 0.514
     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
+    y_nk_mid = 0.50 * (y_nk_base + y_nk_top)
     # Align neck bone anchor to exact cervical column center so `yaw_rad = body_yaw * 0.52` matches PuppetHead 1:1!
     rest.bone_heads[BONE_INDEX["neck"]] = np.array([0.0, y_nk_base, nk_zc_top], dtype=np.float32)
 
     ring_trap = [
-        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.88, BONE_INDEX["neck"]: 0.12}, tether=1.00, ao=0.99)
+        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.88, BONE_INDEX["neck"]: 0.12}, tether=1.00, ao=1.00)
         for pt in _torso_ring_16_coords(
-            th * 0.490, trap_rx, trap_rz_f, trap_rz_b, pec=0.0, exp_p=2.0, z_shift=nk_zc_trap,
+            y_trap, trap_rx, trap_rz_f, trap_rz_b, pec=0.0, exp_p=2.0, z_shift=nk_zc_trap,
         )
     ]
     ring_nk_base = [
-        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["neck"]: 0.55}, tether=1.00, ao=0.98)
+        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["neck"]: 0.55}, tether=1.00, ao=1.00)
         for pt in _torso_ring_16_coords(
-            y_nk_base, nk_r_x * 1.10, nk_r_z * 1.04, nk_r_z * 1.04, pec=0.0, exp_p=2.0, z_shift=nk_zc_base,
+            y_nk_base, nk_r_x * 1.08, max(nk_r_z * 1.02, z_f_base - nk_zc_base), nk_r_z * 1.04, pec=0.0, exp_p=2.0, z_shift=nk_zc_base,
         )
     ]
     ring_nk_mid = [
-        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.12, BONE_INDEX["neck"]: 0.88}, tether=1.00, ao=0.96)
+        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.12, BONE_INDEX["neck"]: 0.88}, tether=1.00, ao=0.98)
         for pt in _torso_ring_16_coords(
-            y_nk_mid, nk_r_x * 0.99, nk_r_z * 0.98, nk_r_z * 0.98, pec=0.0, exp_p=2.0, z_shift=0.5 * (nk_zc_base + nk_zc_top),
+            y_nk_mid, nk_r_x * 1.00, nk_r_z * 0.99, nk_r_z * 0.99, pec=0.0, exp_p=2.0, z_shift=nk_zc_mid,
         )
     ]
     ring_nk_top = [
-        builder.add_vert(pt, {BONE_INDEX["neck"]: 1.0}, tether=1.00, ao=0.88)
+        builder.add_vert(pt, {BONE_INDEX["neck"]: 1.0}, tether=1.00, ao=0.92)
         for pt in _torso_ring_16_coords(
-            y_nk_top, nk_r_x * 1.02, nk_r_z * 1.00, nk_r_z * 1.00, pec=0.0, exp_p=2.0, z_shift=nk_zc_top,
+            y_nk_top, nk_r_x * 1.01, nk_r_z * 1.00, nk_r_z * 1.00, pec=0.0, exp_p=2.0, z_shift=nk_zc_top,
         )
     ]
     for ra, rb in ((r_top, ring_trap), (ring_trap, ring_nk_base), (ring_nk_base, ring_nk_mid), (ring_nk_mid, ring_nk_top)):

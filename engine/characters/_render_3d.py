@@ -31,6 +31,7 @@ from ._cloth_solver_3d import (
     compute_garment_dynamic_ao_numba,
     compute_hem_cast_shadow_on_legs_numba,
     deform_layered_garment_3d,
+    smooth_garment_normals_numba,
 )
 from ._legs_3d import (
     ConnectedLegsData,
@@ -248,37 +249,21 @@ def _draw_hybrid_atlas(
                 max(0, int(skin_col[2] * 0.58)),
             )
             if not is_back_q:
-                # Subtle clavicular fossa & pectoral lower contour hint
-                y_clav = oy - th_px * 0.405
-                for sx_c in (-1.0, 1.0):
-                    cp = skia.Path()
-                    cp.moveTo(float(ox + sx_c * tw_px * 0.06), float(y_clav + th_px * 0.02))
-                    cp.quadTo(float(ox + sx_c * tw_px * 0.22), float(y_clav - th_px * 0.015), float(ox + sx_c * tw_px * 0.36), float(y_clav + th_px * 0.005))
-                    canvas.drawPath(
-                        cp,
-                        skia.Paint(
-                            Color=skia.ColorSetARGB(34, *warm_sh),
-                            Style=skia.Paint.kStroke_Style,
-                            StrokeWidth=max(2.0, tw_px * 0.014),
-                            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(2.2, tw_px * 0.018)),
-                            StrokeCap=skia.Paint.kRound_Cap,
-                            AntiAlias=True,
-                        ),
-                    )
-                # Soft under-chin ambient cast shadow across the upper 3D neck (zero 2D/3D seam!)
-                y_nk_top_px = oy - th_px * 0.62
-                y_nk_bot_px = oy - th_px * 0.46
+                # Seamless studio bare-skin neck-to-torso canvas (zero painted collarbone or neck-base crease lines!)
+                # Keep only a soft ambient under-chin shadow confined strictly to the upper neck directly under the jaw.
+                y_nk_top_px = oy - th_px * 0.63
+                y_nk_bot_px = oy - th_px * 0.53
                 chin_grad = skia.GradientShader.MakeLinear(
                     points=[skia.Point(float(ox), float(y_nk_top_px)), skia.Point(float(ox), float(y_nk_bot_px))],
                     colors=[
-                        skia.ColorSetARGB(62, *warm_sh),
-                        skia.ColorSetARGB(24, *warm_sh),
+                        skia.ColorSetARGB(44, *warm_sh),
+                        skia.ColorSetARGB(14, *warm_sh),
                         skia.ColorSetARGB(0, *warm_sh),
                     ],
                     positions=[0.0, 0.55, 1.0],
                 )
                 canvas.drawRect(
-                    skia.Rect(float(ox - tw_px * 0.30), float(qy0), float(ox + tw_px * 0.30), float(y_nk_bot_px)),
+                    skia.Rect(float(ox - tw_px * 0.28), float(qy0), float(ox + tw_px * 0.28), float(y_nk_bot_px)),
                     skia.Paint(Shader=chin_grad, AntiAlias=True),
                 )
             else:
@@ -1773,22 +1758,23 @@ def _draw_layered_garment_atlas(
     sh_c = (max(0, int(r_c * 0.62)), max(0, int(g_c * 0.60)), max(0, int(b_c * 0.68)))
     hi_c = (min(255, int(r_c * 1.12 + 16)), min(255, int(g_c * 1.12 + 16)), min(255, int(b_c * 1.12 + 18)))
 
-    # ── 0. Dedicated Ribbed Knit Collar Band (`UV_GARMENT_COLLAR`) ──
+    # ── 0. Dedicated Ribbed Knit Collar Band (`UV_GARMENT_COLLAR`) — strictly isolated (+13 px dead-zone to torso!) ──
     cu0, cv0, cu1, cv1 = UV_GARMENT_COLLAR
-    cx0, cy0 = max(0.0, cu0 * _ATLAS_SIZE - 16.0), max(0.0, cv0 * _ATLAS_SIZE - 6.0)
-    cx1, cy1 = min(float(_ATLAS_SIZE), cu1 * _ATLAS_SIZE + 16.0), min(float(_ATLAS_SIZE), cv1 * _ATLAS_SIZE + 10.0)
+    cx0, cy0 = max(0.0, cu0 * _ATLAS_SIZE - 16.0), max(0.0, cv0 * _ATLAS_SIZE - 4.0)
+    cx1, cy1 = min(float(_ATLAS_SIZE), cu1 * _ATLAS_SIZE + 16.0), min(float(_ATLAS_SIZE), cv1 * _ATLAS_SIZE + 4.0)
     canvas.save()
     col_rect = skia.Rect(cx0, cy0, cx1, cy1)
     canvas.clipRect(col_rect)
     if is_tank:
         col_fill, col_edge = tank_trim_palette(cid, body_t, fill_rgb)
     elif is_child:
-        col_fill, col_edge = (232, 66, 46, 255), (168, 42, 28, 255)
+        col_fill, col_edge = (232, 66, 46, 255), (192, 54, 38, 255)
     else:
-        col_fill = shade_rgba(fill_rgb, 0.88)
-        col_edge = shade_rgba(fill_rgb, 0.66)
-    # Smooth, lineless studio collar band (3D normals sculpt the rounded rim cleanly — zero pixel serration!)
-    col_soft = tuple(int(round(col_fill[k] * 0.90 + col_edge[k] * 0.10)) for k in range(3))
+        # Matched dyed-cotton crew-neck rib (ultra-subtle 0.97x tone — zero jarring darker bib strip!)
+        col_fill = shade_rgba(fill_rgb, 0.97)
+        col_edge = shade_rgba(fill_rgb, 0.94)
+    # Pure lineless studio collar albedo (real 3D C1 rolled normals sculpt the collar rim seamlessly!)
+    col_soft = tuple(int(round(col_fill[k] * 0.94 + col_edge[k] * 0.06)) for k in range(3))
     col_grad = skia.GradientShader.MakeLinear(
         points=[skia.Point(0.0, float(cy0)), skia.Point(0.0, float(cy1))],
         colors=[
@@ -1797,18 +1783,18 @@ def _draw_layered_garment_atlas(
             _parse_color((*col_fill[:3], 255)),
             _parse_color((*col_soft, 255)),
         ],
-        positions=[0.0, 0.22, 0.82, 1.0],
+        positions=[0.0, 0.25, 0.80, 1.0],
     )
     canvas.drawRect(col_rect, skia.Paint(Shader=col_grad, AntiAlias=True))
     canvas.restore()
 
-    # ── 1 & 2. Front & Back Torso Cloth Quadrants (Tailored Cotton Shading + Signature Details) ──
+    # ── 1 & 2. Front & Back Torso Cloth Quadrants (+13 px clean dead-zone from collar, +115 px from sleeves!) ──
     for is_back_q, box in ((False, UV_HYB_TORSO_F), (True, UV_HYB_TORSO_B)):
         u0, v0, u1, v1 = box
-        qx0 = max(0.0, u0 * _ATLAS_SIZE - 40.0)
-        qy0 = max(0.0, v0 * _ATLAS_SIZE - 40.0)
-        qx1 = min(float(_ATLAS_SIZE), u1 * _ATLAS_SIZE + 40.0)
-        qy1 = min(float(_ATLAS_SIZE), v1 * _ATLAS_SIZE + 40.0)
+        qx0 = max(0.0, u0 * _ATLAS_SIZE - 24.0)
+        qy0 = max(cy1 + 10.0, v0 * _ATLAS_SIZE - 24.0)
+        qx1 = min(float(_ATLAS_SIZE), u1 * _ATLAS_SIZE + 24.0)
+        qy1 = min(float(_ATLAS_SIZE), v1 * _ATLAS_SIZE + 24.0)
         ox = 0.5 * (u0 + u1) * _ATLAS_SIZE
         oy = 0.5 * (v0 + v1) * _ATLAS_SIZE
         sc_torso = ((u1 - u0) * _ATLAS_SIZE * tor_uv_span) / max(tw_2d, th_2d)
@@ -1823,9 +1809,7 @@ def _draw_layered_garment_atlas(
         # Pure unified cotton base albedo matching sleeves 1:1 (real 3D PBR normals + dynamic AO handle all form shading!)
         canvas.drawRect(q_rect, skia.Paint(Color=skia.ColorSetARGB(255, *fill_rgb)))
 
-        # Pure clean fabric canvas (zero painted grey vertical smudges or chest blotches — 3D lighting handles volume!)
-
-        _apply_hybrid_torso_shading(canvas, q_rect, ox, oy, tw_px, th_px, cfg, is_back_q, shirt_style=shirt_style)
+        # Pure clean fabric canvas (zero painted grey vertical smudges, neck blotches, or collar shadows!)
 
         if not is_back_q:
             if is_athlete:
@@ -1955,10 +1939,10 @@ def _draw_layered_garment_atlas(
     # ── 3 & 4. Open Short Sleeves (`T_SHIRT`) or Flush Ribbed Armhole Binding (`TANK_TOP`) ──
     for is_l, box in ((True, UV_HYB_ARM_L), (False, UV_HYB_ARM_R)):
         au0, av0, au1, av1 = box
-        qx0 = max(0.0, au0 * _ATLAS_SIZE - 40.0)
-        qy0 = max(0.0, av0 * _ATLAS_SIZE - 40.0)
-        qx1 = min(float(_ATLAS_SIZE), au1 * _ATLAS_SIZE + 40.0)
-        qy1 = min(float(_ATLAS_SIZE), av1 * _ATLAS_SIZE + 40.0)
+        qx0 = max(0.0, au0 * _ATLAS_SIZE - 24.0)
+        qy0 = max(0.0, av0 * _ATLAS_SIZE - 24.0)
+        qx1 = min(float(_ATLAS_SIZE), au1 * _ATLAS_SIZE + 24.0)
+        qy1 = min(float(_ATLAS_SIZE), av1 * _ATLAS_SIZE + 24.0)
         canvas.save()
         q_rect = skia.Rect(qx0, qy0, qx1, qy1)
         canvas.clipRect(q_rect)
@@ -2596,6 +2580,14 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         )
         gm_data = garment.mesh
         g_sim_n = compute_normals_numba(g_sim_v, gm_data.sim_tris)
+        if garment.has_sleeves:
+            g_sim_n = smooth_garment_normals_numba(
+                g_sim_n,
+                garment.fair_offsets,
+                garment.fair_nbrs,
+                garment.fair_weight,
+                n_iters=20 if len(g_sim_v) >= 3500 else 8,
+            )
         g_ren_v = g_sim_v[gm_data.render_sim_idx]
         g_ren_n = g_sim_n[gm_data.render_sim_idx]
         sc_b_g = BONE_INDEX["spine_chest"]

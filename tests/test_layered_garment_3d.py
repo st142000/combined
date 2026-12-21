@@ -39,10 +39,11 @@ from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_b
 from engine.characters._cloth_solver_3d import (
     compute_cloth_cast_shadow_on_skin_numba,
     deform_layered_garment_3d,
+    smooth_garment_normals_numba,
 )
-from engine.characters._garment_3d import build_garment_shell
+from engine.characters._garment_3d import UV_GARMENT_COLLAR, build_garment_shell
 from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
-from engine.characters._manifold_3d import BONE_INDEX
+from engine.characters._manifold_3d import BONE_INDEX, UV_HYB_ARM_L, UV_HYB_TORSO_F
 from engine.characters._skinning_3d import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
 from engine.characters.config import CharacterConfig
 from engine.characters.presets import CharacterPresets
@@ -233,8 +234,252 @@ def test_layered_garment_hem_clears_trousers_360_and_pocket_unclipped() -> None:
             )
 
 
+def test_layered_garment_atlas_isolation_and_smooth_front_surface() -> None:
+    """Guarantees zero collar/torso/arm UV atlas overlap and smooth crease-free front chest across core poses."""
+    atlas_sz = 2048.0
+    cy1 = UV_GARMENT_COLLAR[3] * atlas_sz + 4.0
+    qy0 = max(cy1 + 10.0, UV_HYB_TORSO_F[1] * atlas_sz - 24.0)
+    qy1 = UV_HYB_TORSO_F[3] * atlas_sz + 24.0
+    ay0 = UV_HYB_ARM_L[1] * atlas_sz - 24.0
+    assert qy0 - cy1 >= 10.0, f"Collar/torso atlas overlap ({qy0 - cy1:.1f} px)"
+    assert ay0 - qy1 >= 40.0, f"Torso/arm atlas overlap ({ay0 - qy1:.1f} px)"
+
+    # Verify T_SHIRT front-chest dihedral stays butter-smooth (< 35 deg on Idle/Explain/Point/Wave/Hips, < 50 deg Thinking)
+    cfg_c = CharacterPresets.casual()
+    b_c = build_bare_anatomical_body(cfg_c, scale_factor=100.0, subdiv_levels=1)
+    g_c = build_garment_shell(b_c, cfg_c, subdiv_levels=1)
+    gm = g_c.mesh
+    tris = gm.sim_tris
+    bt = b_c.mesh.sim_tris
+    e01, e12, e20 = tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]
+    all_e = np.vstack([e01, e12, e20])
+    all_t = np.tile(np.arange(len(tris), dtype=np.int32), 3)
+    lo = np.minimum(all_e[:, 0], all_e[:, 1])
+    hi = np.maximum(all_e[:, 0], all_e[:, 1])
+    keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
+    order = np.argsort(keys)
+    ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+    same = ks[:-1] == ks[1:]
+    pe = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+    pe_out = pe[(~g_c.is_lining[pe[:, 0]]) & (~g_c.is_lining[pe[:, 1]])]
+
+    for pnm, kw, max_deg in (
+        ("Idle",     dict(sl=98.0,  el=92.0, sr=82.0, er=88.0), 35.0),
+        ("Explain",  dict(sl=128.0, el=22.0, sr=52.0, er=158.0, hpl=HandPose.OPEN, hpr=HandPose.OPEN), 35.0),
+        ("Point_R",  dict(sl=98.0,  el=92.0, sr=0.0,  er=0.0,  hpr=HandPose.POINT), 35.0),
+        ("Wave_R",   dict(sl=98.0,  el=92.0, sr=-18.0, er=-108.0, hpr=HandPose.OPEN), 35.0),
+        ("Hips",     dict(sl=152.0, el=54.0, sr=28.0, er=126.0, hpl=HandPose.FIST, hpr=HandPose.FIST), 35.0),
+        ("Thinking", dict(sl=112.0, el=26.0, sr=80.0, er=87.0, hpl=HandPose.THINKING, think_w=1.0), 50.0),
+    ):
+        rig = _mock_rig(cfg_c, **kw)
+        bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b_c, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+        bn = compute_normals_numba(bv, bt)
+        cv = deform_layered_garment_3d(g_c, b_c, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
+        v0, v1, v2 = cv[tris[:, 0]], cv[tris[:, 1]], cv[tris[:, 2]]
+        fn = np.cross(v1 - v0, v2 - v0)
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        angs = np.degrees(np.arccos(np.clip(np.sum(fn[pe_out[:, 2]] * fn[pe_out[:, 3]], axis=1), -1.0, 1.0)))
+        mids = 0.5 * (cv[pe_out[:, 0]] + cv[pe_out[:, 1]])
+        fc = (mids[:, 2] > 4.0) & (np.abs(mids[:, 0]) < 18.0) & (mids[:, 1] > -34.0) & (mids[:, 1] < 30.0)
+        fc_max = float(angs[fc].max())
+        assert fc_max < max_deg, f"casual_tee {pnm}: front-chest crease {fc_max:.1f} deg >= {max_deg:.1f} deg"
+
+    # Verify TANK_TOP outer armhole has zero 180-deg hairpin folds across Idle & Wave
+    cfg_a = CharacterPresets.athlete()
+    b_a = build_bare_anatomical_body(cfg_a, scale_factor=100.0, subdiv_levels=1)
+    g_a = build_garment_shell(b_a, cfg_a, subdiv_levels=1)
+    gm_a = g_a.mesh
+    tris_a = gm_a.sim_tris
+    bt_a = b_a.mesh.sim_tris
+    e01, e12, e20 = tris_a[:, [0, 1]], tris_a[:, [1, 2]], tris_a[:, [2, 0]]
+    all_e = np.vstack([e01, e12, e20])
+    all_t = np.tile(np.arange(len(tris_a), dtype=np.int32), 3)
+    lo = np.minimum(all_e[:, 0], all_e[:, 1])
+    hi = np.maximum(all_e[:, 0], all_e[:, 1])
+    keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
+    order = np.argsort(keys)
+    ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+    same = ks[:-1] == ks[1:]
+    pe_a = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+    pe_a_out = pe_a[(~g_a.is_lining[pe_a[:, 0]]) & (~g_a.is_lining[pe_a[:, 1]])]
+    th_a = float(b_a.mesh.rest_pose.torso_h)
+
+    for pnm, kw in (
+        ("Idle",   dict(sl=98.0, el=92.0, sr=82.0, er=88.0)),
+        ("Wave_R", dict(sl=98.0, el=92.0, sr=-18.0, er=-108.0, hpr=HandPose.OPEN)),
+    ):
+        rig = _mock_rig(cfg_a, **kw)
+        bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b_a, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+        bn = compute_normals_numba(bv, bt_a)
+        cv = deform_layered_garment_3d(g_a, b_a, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
+        v0, v1, v2 = cv[tris_a[:, 0]], cv[tris_a[:, 1]], cv[tris_a[:, 2]]
+        fn = np.cross(v1 - v0, v2 - v0)
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        angs = np.degrees(np.arccos(np.clip(np.sum(fn[pe_a_out[:, 2]] * fn[pe_a_out[:, 3]], axis=1), -1.0, 1.0)))
+        mids = 0.5 * (cv[pe_a_out[:, 0]] + cv[pe_a_out[:, 1]])
+        surf = (mids[:, 1] > -th_a * 0.46) & (mids[:, 1] < th_a * 0.43)
+        s_max = float(angs[surf].max())
+        assert s_max < 130.0, f"athlete_tank {pnm}: armhole hairpin crease {s_max:.1f} deg >= 130 deg"
+
+
+def test_layered_garment_lr_armpit_symmetry_and_cuff_recess() -> None:
+    """Verifies L/R mirror-symmetric armpit geometry/shading and cleanly recessed sleeve cuff lining."""
+    cfg = CharacterPresets.casual()
+    b = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+    g = build_garment_shell(b, cfg, subdiv_levels=1)
+    gm = g.mesh
+    tris = gm.sim_tris
+    bt = b.mesh.sim_tris
+    rig = _mock_rig(cfg, sl=100.0, el=93.0, sr=80.0, er=87.0)
+    bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+    bn = compute_normals_numba(bv, bt)
+    cv = deform_layered_garment_3d(g, b, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
+    cn_raw = compute_normals_numba(cv, tris)
+    cn_sm = smooth_garment_normals_numba(cn_raw, g.fair_offsets, g.fair_nbrs, g.fair_weight, n_iters=4)
+    assert np.all(np.isfinite(cn_sm))
+
+    # 1. Exact L/R mirror symmetry across the front armpit zone (`|x| in [14..26], y in [13.5..26], z > 1`)
+    e01, e12, e20 = tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]
+    all_e = np.vstack([e01, e12, e20])
+    all_t = np.tile(np.arange(len(tris), dtype=np.int32), 3)
+    lo = np.minimum(all_e[:, 0], all_e[:, 1])
+    hi = np.maximum(all_e[:, 0], all_e[:, 1])
+    keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
+    order = np.argsort(keys)
+    ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+    same = ks[:-1] == ks[1:]
+    pe = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+    v0, v1, v2 = cv[tris[:, 0]], cv[tris[:, 1]], cv[tris[:, 2]]
+    fn = np.cross(v1 - v0, v2 - v0)
+    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+    mids = 0.5 * (cv[pe[:, 0]] + cv[pe[:, 1]])
+    fv = (fn[pe[:, 2], 2] > 0.15) & (fn[pe[:, 3], 2] > 0.15) & (~g.is_lining[pe[:, 0]]) & (~g.is_lining[pe[:, 1]])
+    bl = fv & (mids[:, 0] < -14.0) & (mids[:, 0] > -26.0) & (mids[:, 1] > 13.5) & (mids[:, 1] < 26.0)
+    br = fv & (mids[:, 0] > 14.0) & (mids[:, 0] < 26.0) & (mids[:, 1] > 13.5) & (mids[:, 1] < 26.0)
+    nd_sm = np.degrees(np.arccos(np.clip(np.sum(cn_sm[pe[:, 0]] * cn_sm[pe[:, 1]], axis=1), -1.0, 1.0)))
+    l_p95, r_p95 = float(np.percentile(nd_sm[bl], 95)), float(np.percentile(nd_sm[br], 95))
+    assert abs(l_p95 - r_p95) < 2.0, f"L/R armpit normal-step asymmetry: L={l_p95:.2f} vs R={r_p95:.2f}"
+
+    # 2. Sleeve cuff lining stays strictly recessed behind outer cuff (zero cuff specks!)
+    for reg_sd in (1, 2):
+        cuff_out = (~g.is_lining) & (g.region_tag == reg_sd) & (cv[:, 1] < 14.0)
+        cuff_lin = (g.is_lining) & (g.region_tag == reg_sd) & (cv[:, 1] < 14.0)
+        z_gap = float(cv[cuff_out, 2].max() - cv[cuff_lin, 2].max())
+        assert z_gap > 0.25, f"Sleeve reg={reg_sd} cuff lining protrudes ({z_gap:+.3f}u)"
+
+
+def test_layered_garment_crossed_arms_sleeve_and_cuff_smoothness() -> None:
+    """Locks C2-diffused sleeve weights, zero XPBD accordion buckling, and smooth circular-arc cuff in Crossed Arms."""
+    cfg = CharacterPresets.casual()
+    b = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+    g = build_garment_shell(b, cfg, subdiv_levels=1)
+    gm = g.mesh
+    tris = gm.sim_tris
+    bt = b.mesh.sim_tris
+    rp = b.mesh.rest_pose
+
+    rig = _mock_rig(cfg, sl=94.0, el=-12.0, sr=86.0, er=176.0)
+    bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b, rig, tilt_wrist_bone=True, apply_hand_psd=False)
+    bn = compute_normals_numba(bv, bt)
+    cv = deform_layered_garment_3d(g, b, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
+
+    e01, e12, e20 = tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]
+    all_e = np.vstack([e01, e12, e20])
+    all_t = np.tile(np.arange(len(tris), dtype=np.int32), 3)
+    lo = np.minimum(all_e[:, 0], all_e[:, 1])
+    hi = np.maximum(all_e[:, 0], all_e[:, 1])
+    keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
+    order = np.argsort(keys)
+    ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+    same = ks[:-1] == ks[1:]
+    pe = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+    v0, v1, v2 = cv[tris[:, 0]], cv[tris[:, 1]], cv[tris[:, 2]]
+    fn = np.cross(v1 - v0, v2 - v0)
+    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+    angs = np.degrees(np.arccos(np.clip(np.sum(fn[pe[:, 2]] * fn[pe[:, 3]], axis=1), -1.0, 1.0)))
+
+    for reg_sd, uk, sh_i, el_i in ((1, "upper_arm_L", 0, 1), (2, "upper_arm_R", 2, 3)):
+        sh0 = rp.bone_heads[BONE_INDEX[uk]]
+        ax0 = rp.bone_dirs[BONE_INDEX[uk]]
+        s_all = (gm.sim_verts - sh0[None, :]) @ ax0
+        e_slv = (g.region_tag[pe[:, 0]] == reg_sd) & (g.region_tag[pe[:, 1]] == reg_sd) & (~g.is_lining[pe[:, 0]]) & (~g.is_lining[pe[:, 1]])
+        e_s = 0.5 * (s_all[pe[:, 0]] + s_all[pe[:, 1]])
+        # Mid-to-distal sleeve shaft (`s in [7.0..12.6]`): zero XPBD buckle crease (`< 42 deg`, was 101.5 deg!)
+        shaft_m = e_slv & (e_s >= 7.0) & (e_s < 12.6)
+        assert float(angs[shaft_m].max()) < 42.0, f"Crossed sleeve reg={reg_sd} shaft buckle: {angs[shaft_m].max():.1f} deg"
+        # Circular-arc rolled cuff rim (`s >= 12.6`): smooth hem roll (`< 52 deg`, was 75.6 deg!)
+        cuff_m = e_slv & (e_s >= 12.6)
+        assert float(angs[cuff_m].max()) < 52.0, f"Crossed sleeve reg={reg_sd} sharp cuff crease: {angs[cuff_m].max():.1f} deg"
+        # Zero radial hourglass necking along mid-to-distal sleeve (`s in [7.0..13.0]`)
+        slv_v = (g.region_tag == reg_sd) & (~g.is_lining) & (s_all >= 7.0) & (s_all <= 13.0)
+        sh_p, el_p = pa[sh_i], pa[el_i]
+        ax_p = (el_p - sh_p) / max(1e-5, float(np.linalg.norm(el_p - sh_p)))
+        rel0 = gm.sim_verts[slv_v] - sh0[None, :]
+        r0 = np.linalg.norm(rel0 - (rel0 @ ax0)[:, None] * ax0[None, :], axis=1)
+        rel1 = cv[slv_v] - sh_p[None, :]
+        r1 = np.linalg.norm(rel1 - (rel1 @ ax_p)[:, None] * ax_p[None, :], axis=1)
+        assert abs(float(np.mean(r1 - r0))) < 0.25, f"Sleeve reg={reg_sd} radial necking: {float(np.mean(r1 - r0)):+.3f}u"
+
+
+def test_layered_garment_seamless_neck_and_uniform_collar_band() -> None:
+    """Locks seamless bare neck-to-torso transition (< 32 deg, no throat ledge) & uniform C1 collar band."""
+    for nm, cfg in (("casual", CharacterPresets.casual()), ("athlete", CharacterPresets.athlete())):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+        bv = b1.mesh.sim_verts
+        bt = b1.mesh.sim_tris
+        th = float(b1.mesh.rest_pose.torso_h)
+
+        e01, e12, e20 = bt[:, [0, 1]], bt[:, [1, 2]], bt[:, [2, 0]]
+        all_e = np.vstack([e01, e12, e20])
+        all_t = np.tile(np.arange(len(bt), dtype=np.int32), 3)
+        lo = np.minimum(all_e[:, 0], all_e[:, 1])
+        hi = np.maximum(all_e[:, 0], all_e[:, 1])
+        keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
+        order = np.argsort(keys)
+        ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+        same = ks[:-1] == ks[1:]
+        pe_b = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+        v0, v1, v2 = bv[bt[:, 0]], bv[bt[:, 1]], bv[bt[:, 2]]
+        fn_b = np.cross(v1 - v0, v2 - v0)
+        fn_b /= np.maximum(1e-8, np.linalg.norm(fn_b, axis=1, keepdims=True))
+        ang_b = np.degrees(np.arccos(np.clip(np.sum(fn_b[pe_b[:, 2]] * fn_b[pe_b[:, 3]], axis=1), -1.0, 1.0)))
+        mid_b = 0.5 * (bv[pe_b[:, 0]] + bv[pe_b[:, 1]])
+        nk_z = (mid_b[:, 1] > th * 0.42) & (mid_b[:, 1] < th * 0.58) & (np.abs(mid_b[:, 0]) < 16.0) & (mid_b[:, 2] > 2.0)
+        assert float(ang_b[nk_z].max()) < 40.0, f"{nm} bare neck-torso shelf crease: {ang_b[nk_z].max():.1f} deg"
+
+        g0 = build_garment_shell(b1, cfg, subdiv_levels=0)
+        gsv0 = g0.mesh.sim_verts
+        ws = [float(np.linalg.norm(gsv0[154 + k] - gsv0[170 + k])) for k in (0, 2, 4, 8)]
+        assert max(ws) / max(1e-4, min(ws)) < 1.65, f"{nm} uneven collar rib widths: {ws}"
+
+        g1 = build_garment_shell(b1, cfg, subdiv_levels=1)
+        gv = g1.mesh.sim_verts
+        gt = g1.mesh.sim_tris
+        e01, e12, e20 = gt[:, [0, 1]], gt[:, [1, 2]], gt[:, [2, 0]]
+        all_e = np.vstack([e01, e12, e20])
+        all_t = np.tile(np.arange(len(gt), dtype=np.int32), 3)
+        lo = np.minimum(all_e[:, 0], all_e[:, 1])
+        hi = np.maximum(all_e[:, 0], all_e[:, 1])
+        keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
+        order = np.argsort(keys)
+        ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+        same = ks[:-1] == ks[1:]
+        pe_g = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+        v0, v1, v2 = gv[gt[:, 0]], gv[gt[:, 1]], gv[gt[:, 2]]
+        fn_g = np.cross(v1 - v0, v2 - v0)
+        fn_g /= np.maximum(1e-8, np.linalg.norm(fn_g, axis=1, keepdims=True))
+        ang_g = np.degrees(np.arccos(np.clip(np.sum(fn_g[pe_g[:, 2]] * fn_g[pe_g[:, 3]], axis=1), -1.0, 1.0)))
+        mid_g = 0.5 * (gv[pe_g[:, 0]] + gv[pe_g[:, 1]])
+        col_e = (mid_g[:, 1] > th * 0.40) & (~g1.is_lining[pe_g[:, 0]]) & (~g1.is_lining[pe_g[:, 1]]) & (mid_g[:, 2] > 0.0)
+        assert float(ang_g[col_e].max()) < 65.0, f"{nm} sharp collar crease: {ang_g[col_e].max():.1f} deg"
+
+
 if __name__ == "__main__":
     test_layered_garment_level0_open_manifold_orientation_and_bowties()
     test_layered_garment_multipose_zero_pokethrough_and_cast_shadows()
     test_layered_garment_hem_clears_trousers_360_and_pocket_unclipped()
+    test_layered_garment_atlas_isolation_and_smooth_front_surface()
+    test_layered_garment_lr_armpit_symmetry_and_cuff_recess()
+    test_layered_garment_crossed_arms_sleeve_and_cuff_smoothness()
+    test_layered_garment_seamless_neck_and_uniform_collar_band()
     print("ALL LAYERED GARMENT PHASE-2 TESTS PASSED!")

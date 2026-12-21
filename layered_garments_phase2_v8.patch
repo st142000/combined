@@ -1,0 +1,368 @@
+diff --git a/engine/characters/_cloth_solver_3d.py b/engine/characters/_cloth_solver_3d.py
+--- a/engine/characters/_cloth_solver_3d.py
++++ b/engine/characters/_cloth_solver_3d.py
+@@ -58,66 +58,9 @@
+     sc_b = bone_cfg[0]
+     qsc_w, qsc_x, qsc_y, qsc_z = arm_quats[0, 0], arm_quats[0, 1], arm_quats[0, 2], arm_quats[0, 3]
+ 
+-    if has_sleeves == 1:
+-        for sd in range(2):
+-            c_b = bone_cfg[1 + sd * 5]
+-            u_b = bone_cfg[2 + sd * 5]
+-            base_r = sd * 6
+-            S0x, S0y, S0z = arm_params[base_r + 0, 0], arm_params[base_r + 0, 1], arm_params[base_r + 0, 2]
+-            t0x, t0y, t0z = arm_params[base_r + 1, 0], arm_params[base_r + 1, 1], arm_params[base_r + 1, 2]
+-            Sx, Sy, Sz = arm_params[base_r + 2, 0], arm_params[base_r + 2, 1], arm_params[base_r + 2, 2]
+-            L1 = arm_params[base_r + 3, 0]
+-
+-            qcl_w, qcl_x, qcl_y, qcl_z = arm_quats[1 + sd * 2, 0], arm_quats[1 + sd * 2, 1], arm_quats[1 + sd * 2, 2], arm_quats[1 + sd * 2, 3]
+-            qu_w, qu_x, qu_y, qu_z = arm_quats[2 + sd * 2, 0], arm_quats[2 + sd * 2, 1], arm_quats[2 + sd * 2, 2], arm_quats[2 + sd * 2, 3]
+-
+-            for vi in range(n):
+-                w_sc = 0.0
+-                w_cl = 0.0
+-                w_ua = 0.0
+-                w_other = 0.0
+-                for k in range(4):
+-                    wk = bone_weights[vi, k]
+-                    if wk <= 1e-6:
+-                        continue
+-                    bk = bone_ids[vi, k]
+-                    if bk == sc_b:
+-                        w_sc += wk
+-                    elif bk == c_b:
+-                        w_cl += wk
+-                    elif bk == u_b:
+-                        w_ua += wk
+-                    else:
+-                        w_other += wk
+-                if w_other > 0.01 or w_ua <= 0.26:
+-                    continue
+-                rx0 = rest_verts[vi, 0] - S0x
+-                ry0 = rest_verts[vi, 1] - S0y
+-                rz0 = rest_verts[vi, 2] - S0z
+-                s = rx0 * t0x + ry0 * t0y + rz0 * t0z
+-                if s > L1 * 0.78:
+-                    continue
+-
+-                w_tor_c = max(1e-5, w_sc + w_cl)
+-                t_cl = w_cl / w_tor_c
+-                qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
+-                qs_w, qs_x, qs_y, qs_z = _q_slerp_s(qbc_w, qbc_x, qbc_y, qbc_z, qu_w, qu_x, qu_y, qu_z, w_ua)
+-                drx, dry, drz = _q_rot_s(qs_w, qs_x, qs_y, qs_z, rx0, ry0, rz0)
+-                psx = Sx + drx
+-                psy = Sy + dry
+-                psz = Sz + drz
+-
+-                u_sp = (w_ua - 0.26) / 0.54
+-                if u_sp < 0.0:
+-                    u_sp = 0.0
+-                elif u_sp > 1.0:
+-                    u_sp = 1.0
+-                w_sp = u_sp * u_sp * u_sp * (10.0 + u_sp * (-15.0 + 6.0 * u_sp))
+-                out[vi, 0] = out[vi, 0] * (1.0 - w_sp) + psx * w_sp
+-                out[vi, 1] = out[vi, 1] * (1.0 - w_sp) + psy * w_sp
+-                out[vi, 2] = out[vi, 2] * (1.0 - w_sp) + psz * w_sp
+-
+-    g_amp = arm_r * 0.08
++    # C2-diffused harmonic DQS is already twist-free & volume-preserving across the glenohumeral ball
++    # without the discontinuous SLERP transition step at s=[5..7]; apply gentle open-hem gravity drape!
++    g_amp = arm_r * 0.055
+     gux, guy, guz = chest_up[0], chest_up[1], chest_up[2]
+     for vi in range(n):
+         gw = gravity_w[vi]
+@@ -193,7 +136,7 @@
+                 py += nty * push
+                 pz += ntz * push
+ 
+-    # 2. Analytic distal upper-arm capsule strictly on OUTER sleeve past the shoulder/armpit junction (`t_raw >= 0.30`):
++    # 2. Smooth C2 distal upper-arm capsule strictly on OUTER sleeve (calibrated 1:1 to bare-body arm radius!):
+     if has_sleeves == 1 and is_lining_v == 0 and (region_tag == 1 or region_tag == 2):
+         if region_tag == 1:
+             ax0, ay0, az0 = sh_l[0], sh_l[1], sh_l[2]
+@@ -205,17 +148,21 @@
+         sl2 = max(1e-5, sx * sx + sy * sy + sz * sz)
+         t_raw = ((px - ax0) * sx + (py - ay0) * sy + (pz - az0) * sz) / sl2
+         t_max = min(0.95, s_cuff_frac + 0.14)
+-        if t_raw >= 0.30 and t_raw <= t_max:
++        if t_raw > 0.24 and t_raw <= t_max:
++            u_cap = (t_raw - 0.24) / 0.14
++            if u_cap > 1.0:
++                u_cap = 1.0
++            w_cap = u_cap * u_cap * (3.0 - 2.0 * u_cap)
+             cpx, cpy, cpz = ax0 + sx * t_raw, ay0 + sy * t_raw, az0 + sz * t_raw
+             vx, vy, vz = px - cpx, py - cpy, pz - cpz
+             d_cap = math.sqrt(vx * vx + vy * vy + vz * vz)
+-            r_arm_t = arm_r * (0.94 - 0.14 * t_raw)
++            r_arm_t = arm_r * (0.88 - 0.08 * t_raw)
+             req_r = r_arm_t + h_min
+             if d_cap < req_r and d_cap > 1e-5:
+-                scale = req_r / d_cap
+-                px = cpx + vx * scale
+-                py = cpy + vy * scale
+-                pz = cpz + vz * scale
++                push_c = (req_r - d_cap) * w_cap
++                px += (vx / d_cap) * push_c
++                py += (vy / d_cap) * push_c
++                pz += (vz / d_cap) * push_c
+ 
+     # 3. Exact posed barycentric bare-body surface plane clearance (hard mathematical zero-poke-through guarantee!)
+     s_dist = (px - bx) * bnx + (py - by) * bny + (pz - bz) * bnz
+@@ -377,11 +324,11 @@
+             )
+             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+ 
+-    # Targeted post-XPBD Laplacian cloth fairing (smooths armpit/front-chest transition seamlessly!)
++    # Volume-preserving Taubin (lambda=+0.44, mu=-0.41) cloth fairing:
++    # Kills high-frequency creases while preserving sleeve cylinder radius (ZERO hourglass necking behind cuff!)
+     # followed by exact final body clearance projection guaranteeing 0 skin poke-through!
+     tmp = np.empty_like(p)
+-    # Resolution-adaptive fairing: subdiv=2 (~6k verts) uses 24 passes so physical smoothing radius matches subdiv=1!
+-    n_fair = (24 if n >= 3500 else 12) if has_sleeves == 1 else (4 if n >= 3000 else 2)
++    n_fair = (16 if n >= 3500 else 10) if has_sleeves == 1 else (3 if n >= 3000 else 2)
+     for _fp in range(n_fair):
+         for i in range(n):
+             fw = fair_weight[i]
+@@ -400,14 +347,35 @@
+                 ay_m += p[nb, 1]
+                 az_m += p[nb, 2]
+             inv_d = 1.0 / float(deg)
+-            lam = 0.48 * fw
++            lam = 0.44 * fw
+             tmp[i, 0] = p[i, 0] + lam * (ax_m * inv_d - p[i, 0])
+             tmp[i, 1] = p[i, 1] + lam * (ay_m * inv_d - p[i, 1])
+             tmp[i, 2] = p[i, 2] + lam * (az_m * inv_d - p[i, 2])
+-        # Copy + enforce exact hard clearance after every 3rd pass and on the final pass
+-        do_proj = ((_fp + 1) % 3 == 0) or (_fp == n_fair - 1)
++        do_proj = ((_fp + 1) % 4 == 0) or (_fp == n_fair - 1)
+         for i in range(n):
+-            px, py, pz = tmp[i, 0], tmp[i, 1], tmp[i, 2]
++            fw = fair_weight[i]
++            s0 = fair_offsets[i]
++            s1 = fair_offsets[i + 1]
++            deg = s1 - s0
++            if fw <= 1e-4 or deg <= 0:
++                px, py, pz = tmp[i, 0], tmp[i, 1], tmp[i, 2]
++            else:
++                ax_m = 0.0
++                ay_m = 0.0
++                az_m = 0.0
++                for j in range(s0, s1):
++                    nb = fair_nbrs[j]
++                    ax_m += tmp[nb, 0]
++                    ay_m += tmp[nb, 1]
++                    az_m += tmp[nb, 2]
++                inv_d = 1.0 / float(deg)
++                # Damped smoothing in the torso/axilla crease (`reg==0` or high `fw >= 0.85`) keeps Idle front chest < 26 deg,
++                # while volume-preserving Taubin (`-0.42`) along the distal sleeve shaft (`fw < 0.85`) guarantees 0 radial necking!
++                mu_k = -0.18 if (region_tag[i] == 0 or fw >= 0.85) else -0.42
++                mu = mu_k * fw
++                px = tmp[i, 0] + mu * (ax_m * inv_d - tmp[i, 0])
++                py = tmp[i, 1] + mu * (ay_m * inv_d - tmp[i, 1])
++                pz = tmp[i, 2] + mu * (az_m * inv_d - tmp[i, 2])
+             if do_proj:
+                 px, py, pz = _project_cloth_vertex_clearance(
+                     px, py, pz,
+diff --git a/engine/characters/_garment_3d.py b/engine/characters/_garment_3d.py
+--- a/engine/characters/_garment_3d.py
++++ b/engine/characters/_garment_3d.py
+@@ -268,7 +268,8 @@
+     d_v = sim_verts[bp[:, 0]] - sim_verts[bp[:, 1]]
+     rest_l = np.linalg.norm(d_v, axis=1).astype(np.float32)
+     t_min = np.minimum(tether_stiffness[bp[:, 0]], tether_stiffness[bp[:, 1]])
+-    comp = (0.014 + 0.022 * (1.0 - t_min)).astype(np.float32)
++    # Well-conditioned cotton bending compliance (prevents Gauss-Seidel snap-through buckling on high-subdiv sleeves!)
++    comp = (0.18 + 0.24 * (1.0 - t_min)).astype(np.float32)
+     return bp, rest_l, comp
+ 
+ 
+@@ -369,10 +370,10 @@
+     if np.any(valid_p):
+         W[np.nonzero(pinned)[0][valid_p]] /= p_sum[valid_p]
+ 
++    deg = nbr_offsets[1:] - nbr_offsets[:-1]
++    rows_all = np.repeat(np.arange(n_v, dtype=np.int32), deg)
+     free_idx = np.nonzero(~pinned)[0]
+     if free_idx.size > 0:
+-        deg = nbr_offsets[1:] - nbr_offsets[:-1]
+-        rows_all = np.repeat(np.arange(n_v, dtype=np.int32), deg)
+         free_e = ~pinned[rows_all]
+         f_rows = rows_all[free_e]
+         f_cols = nbr_indices[free_e]
+@@ -388,6 +389,36 @@
+             acc.fill(0.0)
+             np.add.at(acc, f_rows_c, W[f_cols] * ew[:, None])
+             W[free_idx] = 0.15 * W[free_idx] + 0.85 * (acc * inv_w[:, None])
++
++    # Post-harmonic C2 boundary diffusion strictly across the sleeve Dirichlet transition (`s_pin_slv`):
++    # Eliminates the C0 derivative kink at `s = s_pin_slv` that caused a 59 deg DQS ring crease in Crossed Arms!
++    if has_sleeves:
++        s_pin_slv = max(ul * 0.34, ar * 1.18)
++        s_cuff_stop = max(ul * 0.42, ar * 1.45)
++        relax_m = np.zeros(n_v, dtype=bool)
++        for sd_tag, u_b in ((1, BONE_INDEX["upper_arm_L"]), (2, BONE_INDEX["upper_arm_R"])):
++            sh_p = rp.bone_heads[u_b]
++            ax_v = rp.bone_dirs[u_b]
++            s_p = (sim_verts - sh_p[None, :]) @ ax_v
++            relax_m |= (region_tag == sd_tag) & (s_p >= s_pin_slv - ar * 0.55) & (s_p <= s_cuff_stop)
++        r_idx = np.nonzero(relax_m)[0]
++        if r_idx.size > 0:
++            r_e = relax_m[rows_all]
++            r_rows = rows_all[r_e]
++            r_cols = nbr_indices[r_e]
++            r_ew = 1.0 / np.maximum(1e-3, np.linalg.norm(sim_verts[r_cols] - sim_verts[r_rows], axis=1).astype(np.float64))
++            g2r = np.full(n_v, -1, dtype=np.int32)
++            g2r[r_idx] = np.arange(r_idx.size, dtype=np.int32)
++            rr_c = g2r[r_rows]
++            rw_sum = np.zeros(r_idx.size, dtype=np.float64)
++            np.add.at(rw_sum, rr_c, r_ew)
++            inv_rw = 1.0 / np.maximum(1e-8, rw_sum)
++            r_acc = np.empty((r_idx.size, n_b), dtype=np.float64)
++            n_diff = 14 if n_v >= 3500 else 6
++            for _ in range(n_diff):
++                r_acc.fill(0.0)
++                np.add.at(r_acc, rr_c, W[r_cols] * r_ew[:, None])
++                W[r_idx] = 0.50 * W[r_idx] + 0.50 * (r_acc * inv_rw[:, None])
+ 
+     new_ids = np.zeros((n_v, 4), dtype=np.int32)
+     new_wts = np.zeros((n_v, 4), dtype=np.float32)
+@@ -884,13 +915,19 @@
+         u_cuff_edge = (u_sh - u_span) if is_l else (u_sh + u_span)
+         u_cuff_in = (u_sh - u_span * 0.92) if is_l else (u_sh + u_span * 0.92)
+ 
++        # True C1-tangent circular-arc rolled cotton sleeve hem (radius `r_roll = 0.036*ar`):
++        # Evenly distributes the 180 deg turn (0 -> 60 -> 120 -> 180 deg) so NO sharp cuff crease ever forms!
++        r_roll = ar * 0.036
++        d_s2 = 0.50 * (d_s1 + s_cuff_len)
++        rt2, rb2, rz2 = 0.5 * (rt1 + rtc), 0.5 * (rb1 + rbc), 0.5 * (rz1 + rzc)
+         sleeve_stations = [
+-            (c_s0,                        rt0, rb0, rz0, {uarm_b: 0.88, clav_b: 0.12}, 0.58, 0.10, 1.00, False, None),
+-            (sh_pos + ax * d_s1,          rt1, rb1, rz1, {uarm_b: 1.00},               0.54, 0.16, 1.00, False, None),
+-            (sh_pos + ax * s_cuff_len,    rtc, rbc, rzc, {uarm_b: 1.00},               0.50, 0.22, 0.98, False, u_cuff_edge),
+-            (sh_pos + ax * (s_cuff_len + ar * 0.022), rtc * 0.976, rbc * 0.976, rzc * 0.976, {uarm_b: 1.00}, 0.56, 0.20, 0.90, False, u_cuff_edge),
+-            (sh_pos + ax * (s_cuff_len - ar * 0.028), rtc * 0.905, rbc * 0.905, rzc * 0.905, {uarm_b: 1.00}, 0.68, 0.12, 0.64, True,  u_cuff_in),
+-            (sh_pos + ax * (s_cuff_len - ar * 0.160), rtc * 0.898, rbc * 0.898, rzc * 0.898, {uarm_b: 1.00}, 0.76, 0.06, 0.54, True,  u_cuff_in),
++            (c_s0,                                        rt0, rb0, rz0, {uarm_b: 0.88, clav_b: 0.12}, 0.58, 0.08, 1.00, False, None),
++            (sh_pos + ax * d_s1,                          rt1, rb1, rz1, {uarm_b: 1.00},               0.56, 0.12, 1.00, False, None),
++            (sh_pos + ax * d_s2,                          rt2, rb2, rz2, {uarm_b: 1.00},               0.56, 0.14, 1.00, False, None),
++            (sh_pos + ax * s_cuff_len,                    rtc, rbc, rzc, {uarm_b: 1.00},               0.58, 0.14, 0.99, False, u_cuff_edge),
++            (sh_pos + ax * (s_cuff_len + r_roll * 0.866), rtc - r_roll * 0.50, rbc - r_roll * 0.50, rzc - r_roll * 0.50, {uarm_b: 1.00}, 0.62, 0.12, 0.94, False, u_cuff_edge),
++            (sh_pos + ax * (s_cuff_len + r_roll * 0.866), rtc - r_roll * 1.50, rbc - r_roll * 1.50, rzc - r_roll * 1.50, {uarm_b: 1.00}, 0.68, 0.08, 0.82, True,  u_cuff_in),
++            (sh_pos + ax * (s_cuff_len - ar * 0.155),     rtc - r_roll * 2.05, rbc - r_roll * 2.05, rzc - r_roll * 2.05, {uarm_b: 1.00}, 0.76, 0.04, 0.68, True,  u_cuff_in),
+         ]
+ 
+         prev_slv = ring_br2
+@@ -979,6 +1016,8 @@
+             sub.quad_uvs[fi] = [uq[1], uq[2], uq[3], uq[0]]
+ 
+     mesh = _compile_quad_manifold_data(sub, rp, subdiv_levels=0)
++    # Scale structural edge compliance smoothly for quasi-static cotton drape (prevents stiff Gauss-Seidel buckling!)
++    mesh.edge_compliance = np.maximum(0.08, mesh.edge_compliance * 24.0).astype(np.float32)
+ 
+     region_tag = np.asarray(cur_reg, dtype=np.int8)
+     is_lining = np.asarray(cur_lin, dtype=bool)
+@@ -1056,7 +1095,9 @@
+ 
+     # Fairing weights: 0 on lining, open rims, hem, collar, AND distal sleeve cuff (prevents cuff shrinkage/specks!);
+     # smooth symmetric 1.0 across the armpit/shoulder bend zone!
+-    s_cuff_lim = max(ar * 0.95, ul * s_cuff_frac) - ar * 0.26 if has_sleeves else 0.0
++    # Smooth C2 quintic fairing weight fading gently to 0 toward the cuff (zero step cliff behind cuff!)
++    s_cuff_lim = max(ar * 0.95, ul * s_cuff_frac) - ar * 0.14 if has_sleeves else 0.0
++    s_fade_span = max(1e-4, ar * 0.68)
+     sh_l_v = rp.bone_heads[BONE_INDEX["upper_arm_L"]]
+     ax_l_v = rp.bone_dirs[BONE_INDEX["upper_arm_L"]]
+     sh_r_v = rp.bone_heads[BONE_INDEX["upper_arm_R"]]
+@@ -1072,20 +1113,16 @@
+             continue
+         if has_sleeves:
+             reg_i = int(region_tag[vi])
+-            if reg_i == 1:
+-                s_ax = float(np.dot(pt_i - sh_l_v, ax_l_v))
++            if reg_i == 1 or reg_i == 2:
++                s_ax = float(np.dot(pt_i - (sh_l_v if reg_i == 1 else sh_r_v), (ax_l_v if reg_i == 1 else ax_r_v)))
+                 if s_ax >= s_cuff_lim:
+                     continue
+-                cuff_fade = min(1.0, max(0.0, (s_cuff_lim - s_ax) / max(1e-4, ar * 0.35)))
+-            elif reg_i == 2:
+-                s_ax = float(np.dot(pt_i - sh_r_v, ax_r_v))
+-                if s_ax >= s_cuff_lim:
+-                    continue
+-                cuff_fade = min(1.0, max(0.0, (s_cuff_lim - s_ax) / max(1e-4, ar * 0.35)))
++                u_cf = min(1.0, max(0.0, (s_cuff_lim - s_ax) / s_fade_span))
++                cuff_fade = u_cf * u_cf * u_cf * (10.0 + u_cf * (-15.0 + 6.0 * u_cf))
+             else:
+                 cuff_fade = 1.0
+             in_axilla = (vx_i > sh_x_hyb * 0.44) and (vy_i > axilla_y_g - ar * 1.40) and (vy_i < sh_y_hyb + ar * 0.95)
+-            base_fw = 1.0 if in_axilla else (0.35 if reg_i != 0 else 0.22)
++            base_fw = 1.0 if in_axilla else (0.45 if reg_i != 0 else 0.22)
+             fair_weight[vi] = float(base_fw * cuff_fade)
+         else:
+             fair_weight[vi] = 0.20
+diff --git a/tests/test_layered_garment_3d.py b/tests/test_layered_garment_3d.py
+--- a/tests/test_layered_garment_3d.py
++++ b/tests/test_layered_garment_3d.py
+@@ -368,10 +368,64 @@
+         assert z_gap > 0.25, f"Sleeve reg={reg_sd} cuff lining protrudes ({z_gap:+.3f}u)"
+ 
+ 
++def test_layered_garment_crossed_arms_sleeve_and_cuff_smoothness() -> None:
++    """Locks C2-diffused sleeve weights, zero XPBD accordion buckling, and smooth circular-arc cuff in Crossed Arms."""
++    cfg = CharacterPresets.casual()
++    b = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
++    g = build_garment_shell(b, cfg, subdiv_levels=1)
++    gm = g.mesh
++    tris = gm.sim_tris
++    bt = b.mesh.sim_tris
++    rp = b.mesh.rest_pose
++
++    rig = _mock_rig(cfg, sl=94.0, el=-12.0, sr=86.0, er=176.0)
++    bv, pa, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b, rig, tilt_wrist_bone=True, apply_hand_psd=False)
++    bn = compute_normals_numba(bv, bt)
++    cv = deform_layered_garment_3d(g, b, bv, bn, dq_r, dq_d, pq, pa, n_xpbd_iters=6)
++
++    e01, e12, e20 = tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]
++    all_e = np.vstack([e01, e12, e20])
++    all_t = np.tile(np.arange(len(tris), dtype=np.int32), 3)
++    lo = np.minimum(all_e[:, 0], all_e[:, 1])
++    hi = np.maximum(all_e[:, 0], all_e[:, 1])
++    keys = lo.astype(np.int64) * 100000 + hi.astype(np.int64)
++    order = np.argsort(keys)
++    ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
++    same = ks[:-1] == ks[1:]
++    pe = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
++    v0, v1, v2 = cv[tris[:, 0]], cv[tris[:, 1]], cv[tris[:, 2]]
++    fn = np.cross(v1 - v0, v2 - v0)
++    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
++    angs = np.degrees(np.arccos(np.clip(np.sum(fn[pe[:, 2]] * fn[pe[:, 3]], axis=1), -1.0, 1.0)))
++
++    for reg_sd, uk, sh_i, el_i in ((1, "upper_arm_L", 0, 1), (2, "upper_arm_R", 2, 3)):
++        sh0 = rp.bone_heads[BONE_INDEX[uk]]
++        ax0 = rp.bone_dirs[BONE_INDEX[uk]]
++        s_all = (gm.sim_verts - sh0[None, :]) @ ax0
++        e_slv = (g.region_tag[pe[:, 0]] == reg_sd) & (g.region_tag[pe[:, 1]] == reg_sd) & (~g.is_lining[pe[:, 0]]) & (~g.is_lining[pe[:, 1]])
++        e_s = 0.5 * (s_all[pe[:, 0]] + s_all[pe[:, 1]])
++        # Mid-to-distal sleeve shaft (`s in [7.0..12.6]`): zero XPBD buckle crease (`< 42 deg`, was 101.5 deg!)
++        shaft_m = e_slv & (e_s >= 7.0) & (e_s < 12.6)
++        assert float(angs[shaft_m].max()) < 42.0, f"Crossed sleeve reg={reg_sd} shaft buckle: {angs[shaft_m].max():.1f} deg"
++        # Circular-arc rolled cuff rim (`s >= 12.6`): smooth hem roll (`< 52 deg`, was 75.6 deg!)
++        cuff_m = e_slv & (e_s >= 12.6)
++        assert float(angs[cuff_m].max()) < 52.0, f"Crossed sleeve reg={reg_sd} sharp cuff crease: {angs[cuff_m].max():.1f} deg"
++        # Zero radial hourglass necking along mid-to-distal sleeve (`s in [7.0..13.0]`)
++        slv_v = (g.region_tag == reg_sd) & (~g.is_lining) & (s_all >= 7.0) & (s_all <= 13.0)
++        sh_p, el_p = pa[sh_i], pa[el_i]
++        ax_p = (el_p - sh_p) / max(1e-5, float(np.linalg.norm(el_p - sh_p)))
++        rel0 = gm.sim_verts[slv_v] - sh0[None, :]
++        r0 = np.linalg.norm(rel0 - (rel0 @ ax0)[:, None] * ax0[None, :], axis=1)
++        rel1 = cv[slv_v] - sh_p[None, :]
++        r1 = np.linalg.norm(rel1 - (rel1 @ ax_p)[:, None] * ax_p[None, :], axis=1)
++        assert abs(float(np.mean(r1 - r0))) < 0.25, f"Sleeve reg={reg_sd} radial necking: {float(np.mean(r1 - r0)):+.3f}u"
++
++
+ if __name__ == "__main__":
+     test_layered_garment_level0_open_manifold_orientation_and_bowties()
+     test_layered_garment_multipose_zero_pokethrough_and_cast_shadows()
+     test_layered_garment_hem_clears_trousers_360_and_pocket_unclipped()
+     test_layered_garment_atlas_isolation_and_smooth_front_surface()
+     test_layered_garment_lr_armpit_symmetry_and_cuff_recess()
++    test_layered_garment_crossed_arms_sleeve_and_cuff_smoothness()
+     print("ALL LAYERED GARMENT PHASE-2 TESTS PASSED!")
