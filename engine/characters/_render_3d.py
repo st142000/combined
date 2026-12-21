@@ -1773,17 +1773,19 @@ def _draw_layered_garment_atlas(
         # Matched dyed-cotton crew-neck rib (ultra-subtle 0.97x tone — zero jarring darker bib strip!)
         col_fill = shade_rgba(fill_rgb, 0.97)
         col_edge = shade_rgba(fill_rgb, 0.94)
-    # Pure lineless studio collar albedo (real 3D C1 rolled normals sculpt the collar rim seamlessly!)
-    col_soft = tuple(int(round(col_fill[k] * 0.94 + col_edge[k] * 0.06)) for k in range(3))
+    # Plush rounded tubular binding shading (delicate seam shadow -> bright rounded crown -> soft inner roll)
+    col_seam = tuple(int(round(col_fill[k] * 0.84 + col_edge[k] * 0.16)) for k in range(3))
+    col_soft = tuple(int(round(col_fill[k] * 0.93 + col_edge[k] * 0.07)) for k in range(3))
+    col_hi = tuple(min(255, int(col_fill[k] + 8)) for k in range(3)) if is_tank else col_fill[:3]
     col_grad = skia.GradientShader.MakeLinear(
         points=[skia.Point(0.0, float(cy0)), skia.Point(0.0, float(cy1))],
         colors=[
             _parse_color((*col_soft, 255)),
             _parse_color((*col_fill[:3], 255)),
-            _parse_color((*col_fill[:3], 255)),
-            _parse_color((*col_soft, 255)),
+            _parse_color((*col_hi, 255)),
+            _parse_color((*col_seam, 255)),
         ],
-        positions=[0.0, 0.25, 0.80, 1.0],
+        positions=[0.0, 0.32, 0.68, 1.0],
     )
     canvas.drawRect(col_rect, skia.Paint(Shader=col_grad, AntiAlias=True))
     canvas.restore()
@@ -1948,20 +1950,22 @@ def _draw_layered_garment_atlas(
         canvas.clipRect(q_rect)
 
         if is_tank:
-            # Butter-smooth lineless armhole binding matching the collar band 1:1 (ZERO stippled rib aliasing!)
+            # Plush rounded tubular armhole binding matching the collar band 1:1 (seam shadow -> bright crown -> inner roll!)
             trim_fill, trim_edge = tank_trim_palette(cid, body_t, fill_rgb)
-            trim_soft = tuple(int(round(trim_fill[k] * 0.90 + trim_edge[k] * 0.10)) for k in range(3))
+            trim_seam = tuple(int(round(trim_fill[k] * 0.84 + trim_edge[k] * 0.16)) for k in range(3))
+            trim_soft = tuple(int(round(trim_fill[k] * 0.93 + trim_edge[k] * 0.07)) for k in range(3))
+            trim_hi = tuple(min(255, int(trim_fill[k] + 8)) for k in range(3))
             u_se = ((au1 - (au1 - au0) * 0.085) if is_l else (au0 + (au1 - au0) * 0.085)) * _ATLAS_SIZE
             u_in = ((au1 - (au1 - au0) * 0.015) if is_l else (au0 + (au1 - au0) * 0.015)) * _ATLAS_SIZE
             t_grad = skia.GradientShader.MakeLinear(
                 points=[skia.Point(float(u_se), 0.0), skia.Point(float(u_in), 0.0)],
                 colors=[
-                    _parse_color((*trim_soft, 255)),
-                    _parse_color((*trim_fill[:3], 255)),
+                    _parse_color((*trim_seam, 255)),
+                    _parse_color((*trim_hi, 255)),
                     _parse_color((*trim_fill[:3], 255)),
                     _parse_color((*trim_soft, 255)),
                 ],
-                positions=[0.0, 0.22, 0.82, 1.0],
+                positions=[0.0, 0.32, 0.68, 1.0],
             )
             canvas.drawRect(q_rect, skia.Paint(Shader=t_grad, AntiAlias=True))
         else:

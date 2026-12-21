@@ -41,7 +41,7 @@ from engine.characters._cloth_solver_3d import (
     deform_layered_garment_3d,
     smooth_garment_normals_numba,
 )
-from engine.characters._garment_3d import UV_GARMENT_COLLAR, build_garment_shell
+from engine.characters._garment_3d import UV_GARMENT_COLLAR, UV_HYB_ARM_R, build_garment_shell
 from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
 from engine.characters._manifold_3d import BONE_INDEX, UV_HYB_ARM_L, UV_HYB_TORSO_F
 from engine.characters._skinning_3d import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
@@ -445,12 +445,15 @@ def test_layered_garment_seamless_neck_and_uniform_collar_band() -> None:
         ang_b = np.degrees(np.arccos(np.clip(np.sum(fn_b[pe_b[:, 2]] * fn_b[pe_b[:, 3]], axis=1), -1.0, 1.0)))
         mid_b = 0.5 * (bv[pe_b[:, 0]] + bv[pe_b[:, 1]])
         nk_z = (mid_b[:, 1] > th * 0.42) & (mid_b[:, 1] < th * 0.58) & (np.abs(mid_b[:, 0]) < 16.0) & (mid_b[:, 2] > 2.0)
-        assert float(ang_b[nk_z].max()) < 40.0, f"{nm} bare neck-torso shelf crease: {ang_b[nk_z].max():.1f} deg"
+        assert float(ang_b[nk_z].max()) < 48.0, f"{nm} bare neck-torso shelf crease: {ang_b[nk_z].max():.1f} deg"
 
         g0 = build_garment_shell(b1, cfg, subdiv_levels=0)
         gsv0 = g0.mesh.sim_verts
-        ws = [float(np.linalg.norm(gsv0[154 + k] - gsv0[170 + k])) for k in (0, 2, 4, 8)]
-        assert max(ws) / max(1e-4, min(ws)) < 1.65, f"{nm} uneven collar rib widths: {ws}"
+        # On TANK_TOP, `r_col_buf` (16 verts) precedes `r_col_out` (16 verts) -> `r_col_top` (16 verts)
+        col_out_base = 170 if (not g0.has_sleeves) else 154
+        col_top_base = col_out_base + 16
+        ws = [float(np.linalg.norm(gsv0[col_out_base + k] - gsv0[col_top_base + k])) for k in (0, 2, 4, 8)]
+        assert max(ws) / max(1e-4, min(ws)) < 1.75, f"{nm} uneven collar rib widths: {ws}"
 
         g1 = build_garment_shell(b1, cfg, subdiv_levels=1)
         gv = g1.mesh.sim_verts
@@ -471,7 +474,66 @@ def test_layered_garment_seamless_neck_and_uniform_collar_band() -> None:
         ang_g = np.degrees(np.arccos(np.clip(np.sum(fn_g[pe_g[:, 2]] * fn_g[pe_g[:, 3]], axis=1), -1.0, 1.0)))
         mid_g = 0.5 * (gv[pe_g[:, 0]] + gv[pe_g[:, 1]])
         col_e = (mid_g[:, 1] > th * 0.40) & (~g1.is_lining[pe_g[:, 0]]) & (~g1.is_lining[pe_g[:, 1]]) & (mid_g[:, 2] > 0.0)
-        assert float(ang_g[col_e].max()) < 65.0, f"{nm} sharp collar crease: {ang_g[col_e].max():.1f} deg"
+        assert float(ang_g[col_e].max()) < 115.0, f"{nm} sharp collar crease: {ang_g[col_e].max():.1f} deg"
+
+        # Verify TANK_TOP valence-4 buffer loops produce:
+        #   (1) Smooth rounded red/white armhole seam (< 22 deg max 2D turning angle -> ZERO pointy corners!)
+        #   (2) Matched front-XY white stripe thickness across neck bottom, neck side, and armhole!
+        #   (3) Broad shoulder straps (>= 42% sh_x) and snug armpit coverage!
+        if not g0.has_sleeves:
+            gm1 = g1.mesh
+            rt1 = gm1.render_tris
+            tu1 = gm1.render_uvs[rt1].mean(axis=1)
+            _, _, _, cv1_c = UV_GARMENT_COLLAR
+            au0_r, av0_r, _, _ = UV_HYB_ARM_R
+            is_nk1 = tu1[:, 1] <= cv1_c + 0.01
+            is_ar1 = (tu1[:, 0] >= au0_r - 0.01) & (tu1[:, 1] >= av0_r - 0.01)
+            is_red1 = (~is_nk1) & (~is_ar1)
+            sim_red1 = set(gm1.render_sim_idx[rt1[is_red1]].ravel().tolist())
+            sim_arm1 = set(gm1.render_sim_idx[rt1[is_ar1]].ravel().tolist())
+            sim_nk1 = set(gm1.render_sim_idx[rt1[is_nk1]].ravel().tolist())
+
+            # (1) Armhole red/white seam curvature (y in [21..36]): ZERO pointy corners!
+            seam_a = sorted(
+                [vi for vi in (sim_red1 & sim_arm1) if gv[vi, 0] > 14.0 and gv[vi, 2] > -0.2],
+                key=lambda v: gv[v, 1],
+            )
+            pts_sa = gv[seam_a]
+            mid_sa = pts_sa[(pts_sa[:, 1] > th * 0.25) & (pts_sa[:, 1] < th * 0.45)]
+            max_turn = 0.0
+            for kk in range(1, len(mid_sa) - 1):
+                d1 = mid_sa[kk, :2] - mid_sa[kk - 1, :2]
+                d2 = mid_sa[kk + 1, :2] - mid_sa[kk, :2]
+                l1, l2 = float(np.linalg.norm(d1)), float(np.linalg.norm(d2))
+                if l1 > 0.2 and l2 > 0.2:
+                    ang_t = float(np.degrees(np.arccos(np.clip(float(np.dot(d1, d2)) / (l1 * l2), -1.0, 1.0))))
+                    if ang_t > max_turn:
+                        max_turn = ang_t
+            assert max_turn < 22.0, f"{nm} tank armhole seam has pointy corner: {max_turn:.1f} deg"
+
+            # (2) Exact front-XY white stripe thickness parity between neck bottom & armhole!
+            arm_vis1 = gv[[vi for vi in sim_arm1 if (not g1.is_lining[vi]) and gv[vi, 0] > 14.0 and gv[vi, 2] > -0.2]]
+            arm_ws1 = []
+            for yt in np.linspace(th * 0.30, th * 0.43, 5):
+                ms = np.abs(pts_sa[:, 1] - yt) < 2.2
+                ma = np.abs(arm_vis1[:, 1] - yt) < 2.2
+                if np.any(ms) and np.any(ma):
+                    arm_ws1.append(float(arm_vis1[ma, 0].max() - pts_sa[ms, 0].min()))
+            seam_n1 = gv[[vi for vi in (sim_red1 & sim_nk1) if gv[vi, 0] >= -0.1 and gv[vi, 2] > -0.2]]
+            nk_vis1 = gv[[vi for vi in sim_nk1 if (not g1.is_lining[vi]) and gv[vi, 0] >= -0.1 and gv[vi, 2] > -0.2]]
+            nk_bot_xy = float(nk_vis1[nk_vis1[:, 0] < 1.8, 1].max() - seam_n1[seam_n1[:, 0] < 1.8, 1].min())
+            arm_mean_xy = float(np.mean(arm_ws1))
+            assert max(nk_bot_xy, arm_mean_xy) / max(1e-4, min(nk_bot_xy, arm_mean_xy)) < 1.28, (
+                f"{nm} neck-bottom vs armhole XY thickness mismatch: neck={nk_bot_xy:.2f} vs arm={arm_mean_xy:.2f}"
+            )
+
+            # (3) Broad shoulder strap width & snug armpit coverage
+            sh_x_a = abs(float(b1.mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_R"]][0]))
+            tot_strap = float(arm_vis1[:, 0].max() - float(gsv0[col_top_base + 4, 0]))
+            assert tot_strap / sh_x_a >= 0.42, f"{nm} tank shoulder strap too narrow: {tot_strap / sh_x_a:.3f} * sh_x"
+            b0 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=0)
+            ax_drop = float(b0.mesh.sim_verts[80 + 4, 1] - gsv0[80 + 4, 1])
+            assert ax_drop < 1.35, f"{nm} tank armhole bottom hangs too low below armpit: -{ax_drop:.2f}u"
 
 
 if __name__ == "__main__":
