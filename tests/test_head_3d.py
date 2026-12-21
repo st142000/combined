@@ -22,7 +22,12 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
-from engine.characters._head_3d import build_anatomical_head_3d, deform_head_3d
+from engine.characters._head_3d import (
+    build_anatomical_head_3d,
+    deform_head_3d,
+    _eval_eyebrow_profile_2d,
+    _eval_local_skull_abs_x,
+)
 from engine.characters.presets import CharacterPresets
 from engine.characters.types import BodyType, FaceShape, HandPose
 
@@ -169,19 +174,61 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             f"{nm}: cervical neck connector fails to overlap BareBodyData neck (min_y={sv1[:,1].min():.2f} vs neck_top={sp.neck_top_y:.2f})"
         )
 
-        # 7. Sleek anatomical ear protrusion & positive brow clearance with open upper-lid space
-        ear_prot = float(sv1[:, 0].max()) - sp.rx
-        assert 0.45 <= ear_prot <= 2.90, f"{nm}: unrealistic ear lateral protrusion ({ear_prot:+.2f}u)"
+        # 7. Smooth realistic glabella-to-radix-to-forehead transition (NO deep notch/crater at upper nose!)
+        m_glab = (np.abs(sv1[:, 0]) < 1.2) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.brow_y + sp.ry * 0.02)) < 1.3)
+        m_rad = (np.abs(sv1[:, 0]) < 1.2) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.eye_y + sp.ry * 0.045)) < 1.2)
+        naso_dip = float(sv1[m_glab, 2].max()) - float(sv1[m_rad, 2].max())
+        assert (-0.25 <= naso_dip <= 1.10), (
+            f"{nm}: unnatural depth/crater at upper nose radix (glab-radix={naso_dip:+.2f}u)"
+        )
+
+        # 8. Surface-conformal ears sticking flush to the local temporal skull & earlobe (NO floating ears!)
+        sk_ear_mid = _eval_local_skull_abs_x(sp.ear_y, sp.ear_z, sp, cfg)
+        sk_ear_bot = _eval_local_skull_abs_x(sp.ear_y - sp.ear_h * 0.42, sp.ear_z, sp, cfg)
+        ear_prot_loc = float(sv1[:, 0].max()) - sk_ear_mid
+        assert (0.85 <= ear_prot_loc <= 2.65), (
+            f"{nm}: ear lateral protrusion past local skull out of human range ({ear_prot_loc:+.2f}u)"
+        )
+        bot_ear_m = (sv1[:, 0] > 0.0) & (np.abs(sv1[:, 1] - (sp.ear_y - sp.ear_h * 0.42)) < 1.2) & (np.abs(sv1[:, 2] - sp.ear_z) < 2.5)
+        lobe_prot = float(sv1[bot_ear_m, 0].max()) - sk_ear_bot
+        assert (0.20 <= lobe_prot <= 1.55), (
+            f"{nm}: earlobe does not stick flush to jaw/skull ({lobe_prot:+.2f}u past local skull)"
+        )
+
+        # 9. Realistic concave-DOWN Westmore/Farkas eyebrows:
+        #    - Concave-down body curvature (`y(0.30) > linear chord(0->peak)`) -> ZERO angry V-slant!
+        #    - Smooth outer-third apex (`peak_t in [0.54, 0.74]`), calm non-drooping orbital tail, realistic fullness, tight fit!
+        bv_r = h1.brow_verts[h1.brow_verts[:, 0] > 0.0]
+        med_x, lat_x = float(bv_r[:, 0].min()), float(bv_r[:, 0].max())
+        med_y = float(bv_r[int(np.argmin(bv_r[:, 0])), 1])
+        lat_y = float(bv_r[int(np.argmax(bv_r[:, 0])), 1])
+        peak_x = float(bv_r[int(np.argmax(bv_r[:, 1])), 0])
+        peak_t = (peak_x - med_x) / max(1e-4, lat_x - med_x)
+        assert (0.54 <= peak_t <= 0.76), f"{nm}: eyebrow arch peak misplaced (t={peak_t:.2f})"
+        assert (lat_y >= med_y - 0.25), f"{nm}: eyebrow lateral tail droops below medial head ({lat_y - med_y:+.2f}u)"
+        # Strict concave-DOWN check on centerline (`t=0.30` MUST sit strictly ABOVE straight chord `0 -> peak`)!
+        _, y_b0, _, _ = _eval_eyebrow_profile_2d(0.0, sp, cfg)
+        _, y_b30, hh_b30, _ = _eval_eyebrow_profile_2d(0.30, sp, cfg)
+        _, y_bpk, _, _ = _eval_eyebrow_profile_2d(0.64, sp, cfg)
+        chord_30 = y_b0 + (0.30 / 0.64) * (y_bpk - y_b0)
+        assert y_b30 > chord_30 + 0.05, f"{nm}: eyebrow inner body is concave-up/angry (y30={y_b30:.2f} vs chord={chord_30:.2f})"
+        assert (2.0 * hh_b30) >= sp.eye_open_ry * 0.70, f"{nm}: eyebrow body too thin/pencil-like ({2*hh_b30:.2f}u)"
+        eye_in_x = sp.eye_x - sp.eye_open_rx
+        eye_out_x = sp.eye_x + sp.eye_open_rx
+        assert abs(med_x - eye_in_x) <= sp.eye_open_rx * 0.35, f"{nm}: medial brow head misaligned with inner eye corner"
+        assert lat_x >= eye_out_x + sp.eye_open_rx * 0.15, f"{nm}: lateral brow tail too short past outer eye corner"
+
         fh_m = (sv1[:, 2] > sp.head_cz) & (sv1[:, 1] > sp.eye_y)
         fh_v, fh_n = sv1[fh_m], sn1[fh_m]
-        min_bc = min(
+        b_clears = [
             float(np.dot(pb - fh_v[int(np.argmin(np.sum((fh_v - pb[None, :]) ** 2, axis=1)))],
                          fh_n[int(np.argmin(np.sum((fh_v - pb[None, :]) ** 2, axis=1)))]))
             for pb in h1.brow_verts
-        )
-        assert min_bc > 0.05, f"{nm}: eyebrow clips into forehead (min_clear={min_bc:+.3f}u)"
+        ]
+        assert min(b_clears) > 0.05, f"{nm}: eyebrow clips into forehead (min_clear={min(b_clears):+.3f}u)"
+        assert max(b_clears) <= sp.rx * 0.036, f"{nm}: eyebrow floats too far off forehead (max_clear={max(b_clears):+.3f}u)"
         upper_lid_top_y = sp.eye_y + sp.eye_r * np.sin(np.radians(22.5 if sp.is_child else 19.8))
-        assert (sp.brow_y - upper_lid_top_y) >= sp.head_h * 0.055, (
+        assert (sp.brow_y - upper_lid_top_y) >= sp.head_h * 0.042, (
             f"{nm}: brow sits too low on upper eyelid ({sp.brow_y - upper_lid_top_y:.2f}u)"
         )
 
@@ -366,4 +413,4 @@ if __name__ == "__main__":
     test_head_3d_anatomical_realism_clearances_and_bodytypes()
     test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg()
     test_head_3d_dqs_turnaround_pitch_and_gaze_deformation()
-    print("ALL PHASE-B v7 FLAWLESS 3D HEAD TESTS PASSED!")
+    print("ALL PHASE-B v9 REALISTIC EYEBROWS 3D HEAD TESTS PASSED!")
