@@ -234,13 +234,13 @@ def _build_head_3d_turnaround_panels() -> List[PanelSpec]:
 
     z = 560.0
     return [
-        ("Front (0 deg)",       _yaw_setup(0.0,   0.00), z, 0.0, 0.72),
-        ("1/4 Left (-22 deg)",  _yaw_setup(-0.45, -0.50), z, 0.0, 0.72),
-        ("3/4 Left (-45 deg)",  _yaw_setup(-0.90, -1.00), z, 0.0, 0.72),
-        ("Profile Left (-85)",  _yaw_setup(-1.20, -1.90), z, 0.0, 0.72),
-        ("Back View (180 deg)", _yaw_setup(0.0,   0.00, is_back=True), z, 0.0, 0.72),
-        ("Profile Right (+85)", _yaw_setup(+1.20, +1.90), z, 0.0, 0.72),
-        ("3/4 Right (+45 deg)", _yaw_setup(+0.90, +1.00), z, 0.0, 0.72),
+        ("Front (0 deg)",       _yaw_setup(0.0,   0.00), z, 0.0, 0.76),
+        ("1/4 Left (-22 deg)",  _yaw_setup(-0.45, -0.50), z, 0.0, 0.76),
+        ("3/4 Left (-45 deg)",  _yaw_setup(-0.90, -1.00), z, 0.0, 0.76),
+        ("Profile Left (-88)",  _yaw_setup(-1.70, -1.96), z, 0.0, 0.76),
+        ("Back View (180 deg)", _yaw_setup(0.0,   0.00, is_back=True), z, 0.0, 0.76),
+        ("Profile Right (+88)", _yaw_setup(+1.70, +1.96), z, 0.0, 0.76),
+        ("3/4 Right (+45 deg)", _yaw_setup(+0.90, +1.00), z, 0.0, 0.76),
         ("Thinking 3D Z-Buf",   _yaw_setup(0.0,   0.00, mode="thinking"), 440.0, 0.0, 0.45),
     ]
 
@@ -293,7 +293,8 @@ def _render_head_3d_archetype_sheet(
         canvas.clipRRect(rrect, doAntiAlias=True)
         sc = 560.0 if idx < 7 else 660.0
         cx = px0 + cw * 0.5
-        cy = py0 + 38.0 + (ch_h - 38.0) * 0.5 + 0.72 * sc
+        y_off_sc = 0.54 if idx == 7 else 0.76
+        cy = py0 + 38.0 + (ch_h - 38.0) * 0.5 + y_off_sc * sc
         ch = _make_char(c_cfg, scale=sc, x=cx, y=cy)
         _apply_pose_mode("idle", 0.0)(ch)
         ch._body_yaw = hy_v * 0.75

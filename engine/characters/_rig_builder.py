@@ -324,10 +324,11 @@ class _RigBuilderMixin:
         return sh_x + dx_tuck, sh_y + dy_lift, comp
 
     def _effective_head_yaw(self) -> float:
-        """Returns clamped combined head yaw in ``[-1.0, 1.0]`` including talking sway."""
+        """Returns clamped combined head yaw (up to ``[-2.0, 2.0]`` for full 3D profile turnarounds)."""
         base = float(getattr(self, "_head_yaw", getattr(self.config, "head_yaw", 0.0)))
         sway = float(getattr(self, "_talk_yaw_offset", 0.0))
-        return max(-1.0, min(1.0, base + sway))
+        lim = 2.0 if bool(getattr(getattr(self, "config", None), "head_3d", False)) else 1.0
+        return max(-lim, min(lim, base + sway))
 
     def _arm_torso_coupling(self) -> Tuple[float, float, float, float]:
         """Returns arm elevation and forward-reach asymmetry ``(abd_l, abd_r, reach_l, reach_r)``."""
@@ -349,11 +350,12 @@ class _RigBuilderMixin:
         return abd_l, abd_r, reach_l, reach_r
 
     def _effective_body_yaw(self) -> float:
-        """Returns clamped torso yaw in ``[-1.0, 1.0]`` with arm-coupled and speech spine follow-through."""
+        """Returns clamped torso yaw (up to ``[-2.0, 2.0]`` for full 3D profile turnarounds)."""
         base = float(getattr(self, "_body_yaw", getattr(self.config, "body_yaw", 0.0)))
         _, _, reach_l, reach_r = self._arm_torso_coupling()
         talk_y = float(getattr(self, "_talk_torso_yaw", 0.0))
-        return max(-1.0, min(1.0, base + (reach_l - reach_r) * 0.11 + talk_y))
+        lim = 2.0 if bool(getattr(getattr(self, "config", None), "head_3d", False)) else 1.0
+        return max(-lim, min(lim, base + (reach_l - reach_r) * 0.11 + talk_y))
 
     def _sync_talking_mouth(self, sf_head: float, m_y: float) -> None:
         """Swaps or updates the parametric 2.5D talking mouth and cranial jaw drop."""

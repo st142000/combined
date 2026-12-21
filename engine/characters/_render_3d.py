@@ -2180,6 +2180,7 @@ def _release_hybrid_state(state: Dict[str, Any]) -> None:
         "mesh_legs",
         "mesh_head_skin",
         "mesh_head_eyes",
+        "mesh_head_eyelids",
         "mesh_head_brows",
         "mesh_head_mouth",
     ):
@@ -2361,6 +2362,7 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     eye_atlas: Optional[Surface] = None
     mesh_head_skin: Optional[GL3DMesh] = None
     mesh_head_eyes: Optional[GL3DMesh] = None
+    mesh_head_eyelids: Optional[GL3DMesh] = None
     mesh_head_brows: Optional[GL3DMesh] = None
     mesh_head_mouth: Optional[GL3DMesh] = None
     if use_head_3d and bool(getattr(hyb, "is_bare_body", False)):
@@ -2419,6 +2421,25 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         mesh_head_eyes = GL3DMesh(
             ev0, en0, ec0, et0[:, [0, 2, 1]],
             uvs=euv0, material=mat_eye,
+        )
+
+        mat_eyelid = GL3DMaterial(
+            color=(1.0, 1.0, 1.0, 1.0),
+            shading_mode="2d_srgb",
+            cull_backfaces=False,
+            roughness=0.68,
+            metallic=0.0,
+            ambient=0.24,
+            wrap_diffuse=0.54,
+            sss_strength=0.24,
+            specular_strength=0.04,
+            rim_strength=0.055,
+            rim_color=(1.0, 0.96, 0.92),
+            env_strength=0.025,
+        )
+        mesh_head_eyelids = GL3DMesh(
+            head_3d.eyelid_verts, head_3d.eyelid_norms, head_3d.eyelid_colors,
+            head_3d.eyelid_tris[:, [0, 2, 1]], material=mat_eyelid,
         )
 
         mat_brow = GL3DMaterial(
@@ -2484,6 +2505,7 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         "eye_atlas": eye_atlas,
         "mesh_head_skin": mesh_head_skin,
         "mesh_head_eyes": mesh_head_eyes,
+        "mesh_head_eyelids": mesh_head_eyelids,
         "mesh_head_brows": mesh_head_brows,
         "mesh_head_mouth": mesh_head_mouth,
     }
@@ -2895,6 +2917,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     head_3d: Optional[Head3DData] = state.get("head_3d")
     mesh_head_skin: Optional[GL3DMesh] = state.get("mesh_head_skin")
     mesh_head_eyes: Optional[GL3DMesh] = state.get("mesh_head_eyes")
+    mesh_head_eyelids: Optional[GL3DMesh] = state.get("mesh_head_eyelids")
     mesh_head_brows: Optional[GL3DMesh] = state.get("mesh_head_brows")
     mesh_head_mouth: Optional[GL3DMesh] = state.get("mesh_head_mouth")
     has_head_3d = (head_3d is not None and mesh_head_skin is not None)
@@ -3314,12 +3337,14 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             )
         mesh_legs.update_geometry(verts=leg_v, normals=leg_n, colors=dyn_leg_cols)
         if has_head_3d:
-            hs_v, hs_n, he_v, he_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+            hs_v, hs_n, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
                 head_3d, rig, dq_r, dq_d, posed_quats,
             )
             mesh_head_skin.update_geometry(verts=hs_v, normals=hs_n)
             if mesh_head_eyes is not None:
                 mesh_head_eyes.update_geometry(verts=he_v, normals=he_n)
+            if mesh_head_eyelids is not None:
+                mesh_head_eyelids.update_geometry(verts=hl_v, normals=hl_n)
             if mesh_head_brows is not None:
                 mesh_head_brows.update_geometry(verts=hb_v, normals=hb_n)
             if mesh_head_mouth is not None:
@@ -3355,7 +3380,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     pass1_meshes: List[GL3DMesh] = [
         m for m in (
             mesh_base_cloth, mesh_base_skin, mesh_garment_cloth, mesh_legs,
-            mesh_head_skin, mesh_head_eyes, mesh_head_brows, mesh_head_mouth,
+            mesh_head_skin, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
         ) if m is not None
     ]
     if not _composite_gl_pass(renderer, pass1_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity):

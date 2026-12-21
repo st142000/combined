@@ -1,0 +1,348 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -187,29 +187,29 @@
+     )
+     # Give authentic visible human neck length between shirt collar (`th*0.50`) and sculpted chin!
+     neck_l_mul = max(0.75, min(1.35, float(getattr(config, "neck_length", 1.0) if config else 1.0)))
+-    vis_neck_3d = max(vis_neck * 2.2, (0.042 if is_child else 0.056) * sf * neck_l_mul)
++    vis_neck_3d = max(vis_neck * 2.0, (0.036 if is_child else 0.048) * sf * neck_l_mul)
+     chin_y = float(torso_h_2d) * 0.50 + vis_neck_3d
+     head_cy = chin_y + ry * max(0.92, float(chin_y_term))
+     # Position cranium cleanly balanced on C1 cervical column (neck enters posterior-center under jaw!)
+     head_cz = nk_zc + rx * 0.14
+ 
+-    # Eyes: natural anatomical sizing (1-eye-width spacing, realistic almond opening, deep orbital seating!)
++    # Eyes: expressive lifelike almond proportions (1-eye-width spacing, deep orbital seating!)
+     eye_sz = float(getattr(config, "eye_size", 0.86) if config else 0.86)
+     eye_sp = float(getattr(config, "eye_spacing", 1.0) if config else 1.0)
+     eye_x = 0.222 * hw * eye_sp
+-    eye_y = head_cy - (0.045 if is_child else 0.015) * hh
+-    eye_sc_eff = 0.78 + 0.22 * eye_sz
+-    eye_open_rx = rx * (0.205 if is_child else 0.185) * eye_sc_eff
+-    eye_open_ry = eye_open_rx * (0.56 if is_child else 0.46)
+-    eye_r = eye_open_rx * 1.12
++    eye_y = head_cy - (0.048 if is_child else 0.018) * hh
++    eye_sc_eff = 0.80 + 0.20 * eye_sz
++    eye_open_rx = rx * (0.218 if is_child else 0.202) * eye_sc_eff
++    eye_open_ry = eye_open_rx * (0.58 if is_child else 0.52)
++    eye_r = eye_open_rx * 1.08
+     eye_tilt = float(getattr(config, "eye_tilt", 0.0) if config else 0.0)
+     eye_tilt_rad = max(-0.35, min(0.35, eye_tilt)) * 0.40
+ 
+-    # Realistic orbital seating: corneal apex sits ~1.3u recessed behind brow ridge & nose bridge (calm human depth!)
++    # Deep anatomical orbital seating: corneal apex sits ~1.5u behind brow ridge & nose bridge (calm human depth!)
+     sin_pe = min(0.70, eye_x / max(1e-4, rx))
+     cos_pe = math.sqrt(max(0.15, 1.0 - sin_pe * sin_pe))
+-    z_orbit_plane = head_cz + rz_front * 0.92 * cos_pe
+-    eye_cz = z_orbit_plane - eye_r * 0.66
++    z_orbit_plane = head_cz + rz_front * 0.90 * cos_pe
++    eye_cz = z_orbit_plane - eye_r * 0.72
+ 
+     # Nose: clean sculpted bridge & realistic profile protrusion (`+0.25 * rx` tip!)
+     nose_len = float(getattr(config, "nose_length", 1.0) if config else 1.0)
+@@ -237,16 +237,17 @@
+     ear_w = hw * 0.088  # Sleek realistic human temporal protrusion (~+1.5u past skull wall)
+     ear_z = head_cz - rx * 0.14
+ 
+-    # Eyebrows: seated naturally along the supraorbital brow ridge (never floating high arches!)
++    # Eyebrows: anchored properly up on the supraorbital brow ridge (`~1.24 * eye_r` above eye center!)
++    # so there is always natural, open upper-eyelid breathing room between the lash line and brow!
+     prof = get_eyebrow_profile(config) if config is not None else {"width_factor": 1.0, "height_factor": 1.0}
+     brow_sp = float(getattr(config, "brow_spacing", 1.0) if config else 1.0)
+     brow_y_off = float(getattr(config, "brow_y_offset", 0.0) if config else 0.0)
+     brow_arch = float(getattr(config, "brow_arch", 0.35) if config else 0.35)
+     brow_th = float(getattr(config, "brow_thickness", 1.0) if config else 1.0)
+-    brow_w = eye_open_rx * 2.28 * float(prof.get("width_factor", 1.0))
+-    brow_h = eye_open_ry * 0.58 * float(prof.get("height_factor", 1.0)) * brow_th
+-    brow_x = eye_x * (0.98 * brow_sp)
+-    brow_y = eye_y + eye_open_ry * 1.68 - brow_y_off * hh
++    brow_w = eye_open_rx * 2.26 * float(prof.get("width_factor", 1.0))
++    brow_h = eye_r * 0.255 * float(prof.get("height_factor", 1.0)) * brow_th
++    brow_x = eye_x * (0.99 * brow_sp)
++    brow_y = eye_y + max(eye_r * 1.24, hh * 0.088) - brow_y_off * hh
+ 
+     return HeadLandmarkSpecs(
+         head_w=hw, head_h=hh, rx=rx, ry=ry, rz_front=rz_front, rz_back=rz_back,
+@@ -304,19 +305,21 @@
+         forehead_height=fore_h, jaw_angle=jaw_a,
+     )
+ 
+-    # Amplify distinct 3D FaceShape character cleanly on jaw, gonial angle, cheekbones & chin!
++    # Distinct, realistic human FaceShape sculpting — jaw NEVER bulges wider than cheekbones/temples!
+     if st_dn > 0.0:
+         if "square" in shape_name:
+-            w_mod *= 1.0 + 0.105 * _gauss(st_dn - 0.62, 0.24)
++            # Straight architectural mandibular drop into crisp gonial corner (`<= 0.99` cap -> zero chipmunk puff!)
++            w_mod = min(0.99, w_mod * (1.0 + 0.045 * _gauss(st_dn - 0.66, 0.22)))
+         elif "round" in shape_name:
+-            w_mod *= 1.0 + 0.085 * _gauss(st_dn - 0.35, 0.36)
++            # Soft balanced cheek fullness & gentle rounded jaw (capped cleanly at cheekbones!)
++            w_mod = min(1.01, w_mod * (1.0 + 0.025 * _gauss(st_dn - 0.22, 0.28)))
+         elif "diamond" in shape_name:
+-            w_mod *= 1.0 + 0.075 * _gauss(st_dn - 0.14, 0.18) - 0.11 * (st_dn ** 1.8)
++            w_mod *= 1.0 + 0.048 * _gauss(st_dn - 0.12, 0.18) - 0.115 * (st_dn ** 1.85)
+         elif "heart" in shape_name:
+-            w_mod *= 1.0 - 0.135 * (st_dn ** 1.65)
++            w_mod *= 1.0 - 0.130 * (st_dn ** 1.70)
+     else:
+         if "heart" in shape_name:
+-            w_mod *= 1.0 + 0.055 * _gauss(-st_dn - 0.38, 0.28)
++            w_mod *= 1.0 + 0.045 * _gauss(-st_dn - 0.36, 0.28)
+         elif "diamond" in shape_name:
+             w_mod *= 1.0 - 0.045 * ((-st_dn) ** 1.4)
+ 
+@@ -378,7 +381,8 @@
+         cheek_g = _gauss(abs(dx_f) - sp.rx * 0.56, sp.rx * 0.25) * _gauss(y - (sp.eye_y - sp.ry * 0.22), sp.ry * 0.18)
+         z += f_mask * sp.rx * 0.062 * cheek_f * cheek_g
+ 
+-        # 2. Deep, Smooth Concave Orbital Sockets (eyeballs + dedicated 3D eyelid hoods sit snugly inside!)
++        # 2. Almond-Locked Orbital Sockets + Hard Peripheral Skin Clearance Over Eyeball Sphere!
++        # Guarantees ZERO white eyeball sclera can EVER poke out below the lower eyelid or at outer corners!
+         ct_e = math.cos(sp.eye_tilt_rad)
+         st_e = math.sin(sp.eye_tilt_rad)
+         for sgn_e in (-1.0, 1.0):
+@@ -388,22 +392,35 @@
+             lx_e = (ex_d * sgn_e) * ct_e + ey_d * st_e
+             ly_e = -(ex_d * sgn_e) * st_e + ey_d * ct_e
+ 
+-            # Broad natural orbital concavity framing brow & upper cheek
+-            r_orb = math.hypot(ex_d / max(1e-4, sp.eye_open_rx * 1.65), (ey_d - sp.eye_open_ry * 0.08) / max(1e-4, sp.eye_open_ry * 2.15))
++            # Gentle orbital concavity strictly above the eye (under the brow ridge) and near inner nasal bridge
++            r_orb = math.hypot(ex_d / max(1e-4, sp.eye_open_rx * 1.55), (ey_d - sp.eye_open_ry * 0.45) / max(1e-4, sp.eye_open_ry * 2.10))
+             orb_dip = math.exp(-0.5 * r_orb * r_orb)
+-            z -= f_mask * sp.rx * 0.145 * orb_dip
+-            ao -= 0.075 * orb_dip * f_mask
+-
+-            # Inner recessed pocket cleanly behind eyeball center (`r_ap < 1.15`) so eyeball + 3D lids never z-fight!
+-            u_ap = lx_e / max(1e-4, sp.eye_open_rx * 1.05)
+-            v_ap = ly_e / max(1e-4, sp.eye_open_ry * 1.25)
++            z -= f_mask * sp.rx * 0.092 * orb_dip
++            ao -= 0.055 * orb_dip * f_mask
++
++            # Smooth C2 elliptical socket coordinate (dedicated 3D eyelids form the crisp almond corners;
++            # smooth elliptical skin socket guarantees bounded curvature & 0 bowties across all 5 FaceShapes!)
++            u_ap = lx_e / max(1e-4, sp.eye_open_rx * 0.96)
++            v_ap = ly_e / max(1e-4, sp.eye_open_ry * (1.02 if ly_e >= 0.0 else 0.88))
+             r_ap = math.hypot(u_ap, v_ap)
+-            if r_ap < 1.50:
+-                w_poc = 1.0 - _smoothstep(0.45, 1.38, r_ap)
++
++            if r_ap < 1.24:
++                # Carve smooth recessed socket pocket strictly INSIDE the eye aperture
++                w_poc = 1.0 - _smoothstep(0.32, 1.22, r_ap)
+                 if w_poc > 1e-4:
+-                    z_poc = sp.eye_cz - sp.eye_r * 0.18
++                    z_poc = sp.eye_cz - sp.eye_r * 0.10
+                     z = z * (1.0 - w_poc) + min(z, z_poc) * w_poc
+-                    ao -= 0.16 * w_poc
++                    ao -= 0.15 * w_poc
++
++            # HARD C2 PERIPHERAL SKIN ENVELOPE: outside the eye aperture (`r_ap >= 1.00`), gently lift
++            # orbital & lower-eyelid cheek skin ABOVE the eyeball sphere -> 0 bowties & 0 white crescent!
++            r_ball_xy = math.hypot(ex_d, ey_d)
++            r_env = sp.eye_r * 1.180
++            if r_ball_xy < r_env and r_ap > 0.98:
++                w_out = _smoothstep(0.98, 1.52, r_ap) * (1.0 - _smoothstep(0.78, 1.00, r_ball_xy / r_env))
++                z_env = sp.eye_cz + sp.eye_r * 1.085 * math.sqrt(max(0.16, 1.0 - min(0.84, (r_ball_xy / r_env) ** 2)))
++                if z_env > z:
++                    z = z + (z_env - z) * w_out
+ 
+         # 3. Realistic Sculpted 3D Nose (radix dip -> clean dorsum -> proud rounded tip -> alae -> subnasale step!)
+         y_nasion = sp.eye_y + sp.ry * 0.035
+@@ -531,7 +548,7 @@
+         ang = 2.0 * math.pi * k / float(n_ang)
+         ca, sa = math.cos(ang), math.sin(ang)
+         # Authentic anatomical ear shape: wider rounded upper helix, slim tapered rounded earlobe
+-        lobe_taper = 0.70 if sa < 0.0 else (1.04 if sa > 0.25 else 0.94)
++        lobe_taper = 0.82 if sa < 0.0 else (1.04 if sa > 0.25 else 0.95)
+         fwd_loc = ca * (eh * 0.30 * lobe_taper) - 0.06 * eh * (1.0 - sa * sa)
+         up_loc = sa * (eh * 0.50)
+         profile_2d.append((up_loc, fwd_loc))
+@@ -636,46 +653,53 @@
+     def _add_lid_shell(
+         cx: float, cy: float, cz: float, sgn: float, is_upper: bool,
+     ) -> None:
+-        # 5 cross-section stations around each lid ribbon forming a closed watertight 3D hood:
+-        #   0: inner margin resting on eyeball (`r = 1.02*r_ball`, lid edge)
+-        #   1: front rounded lip crest (`r = 1.12*r_ball`, lid edge)
+-        #   2: mid-hood dome (`r = 1.15*r_ball`, partway toward orbital rim)
+-        #   3: outer orbital fold tucked back into orbital skin (`r = 1.09*r_ball`, far orbital rim)
+-        #   4: back inner surface tucked behind eyeball (`r = 1.015*r_ball`, far orbital rim)
+-        n_ring = 5
++        # 7 cross-section stations around each lid ribbon:
++        #   - Razor-thin dark upper lash rim strictly confined between stations 1..2 (`~2.0 deg`!),
++        #   - Immediately returns to clean warm skin at station 3 (`+4.5 deg`), with subtle natural
++        #     supratarsal crease shade at station 5, and outer skirt tucked cleanly INSIDE orbital skin!
++        n_ring = 7
+         ring_starts: List[int] = []
+         base_col = lid_up_col if is_upper else lid_lo_col
++        crease_col = (base_col[0] * 0.91, base_col[1] * 0.88, base_col[2] * 0.86, 1.0)
++        lo_rim_col = (base_col[0] * 0.92, base_col[1] * 0.89, base_col[2] * 0.88, 1.0)
+ 
+         for i in range(n_u + 1):
+-            # u in [-1, +1]: -1 = medial (inner nose side), +1 = lateral (outer temple side)
+             u = -1.0 + 2.0 * (i / float(n_u))
+             ax = sgn * (u * ang_x_max)
+-            # Almond aperture curve `ay_edge` (0 at both corners `u = ±1`, smooth arch in middle!)
+-            almond_env = max(0.0, 1.0 - u * u) ** 0.72
+-            # Natural asymmetric human almond: upper lid peaks slightly medially (`u ~ -0.10`), covers top ~18% of iris!
++            almond_env = max(0.0, 1.0 - u * u) ** 0.70
++            # Calm, expressive, realistic almond opening (upper lid rests cleanly across top ~15% of iris!)
+             if is_upper:
+-                ay_edge = math.radians(20.5) * almond_env * (1.0 - 0.08 * u) + sp.eye_tilt_rad * 0.25 * u
+-                ay_mid = ay_edge + math.radians(22.0) * (0.45 + 0.55 * almond_env)
+-                ay_far = ay_edge + math.radians(46.0) * (0.55 + 0.45 * almond_env)
++                ay_edge = math.radians(24.5) * almond_env * (1.0 - 0.08 * u) + sp.eye_tilt_rad * 0.25 * u
++                ay_l1 = ay_edge + math.radians(1.6) * (0.45 + 0.55 * almond_env)
++                ay_l2 = ay_edge + math.radians(4.2) * (0.45 + 0.55 * almond_env)
++                ay_mid = ay_edge + math.radians(16.0) * (0.45 + 0.55 * almond_env)
++                ay_cr = ay_edge + math.radians(25.0) * (0.50 + 0.50 * almond_env)
++                ay_far = ay_edge + math.radians(44.0) * (0.55 + 0.45 * almond_env)
+             else:
+-                ay_edge = -math.radians(17.5) * almond_env * (1.0 + 0.06 * u) + sp.eye_tilt_rad * 0.25 * u
+-                ay_mid = ay_edge - math.radians(17.0) * (0.45 + 0.55 * almond_env)
+-                ay_far = ay_edge - math.radians(36.0) * (0.55 + 0.45 * almond_env)
+-
+-            # Thickness tapers gently at medial/lateral corners so corners merge seamlessly
+-            th_sc = 0.55 + 0.45 * almond_env
+-            r_in = r_ball * 1.022
+-            r_lip = r_ball * (1.022 + (0.115 if is_upper else 0.088) * th_sc)
+-            r_dom = r_ball * (1.022 + (0.140 if is_upper else 0.105) * th_sc)
+-            r_far = r_ball * 1.060
+-
++                ay_edge = -math.radians(20.0) * almond_env * (1.0 + 0.06 * u) + sp.eye_tilt_rad * 0.25 * u
++                ay_l1 = ay_edge - math.radians(1.8) * (0.45 + 0.55 * almond_env)
++                ay_l2 = ay_edge - math.radians(5.0) * (0.45 + 0.55 * almond_env)
++                ay_mid = ay_edge - math.radians(14.0) * (0.45 + 0.55 * almond_env)
++                ay_cr = ay_edge - math.radians(24.0) * (0.50 + 0.50 * almond_env)
++                ay_far = ay_edge - math.radians(42.0) * (0.55 + 0.45 * almond_env)
++
++            th_sc = 0.52 + 0.48 * almond_env
++            r_in = r_ball * 1.016
++            r_l1 = r_ball * (1.016 + (0.072 if is_upper else 0.056) * th_sc)
++            r_l2 = r_ball * (1.016 + (0.086 if is_upper else 0.068) * th_sc)
++            r_dom = r_ball * (1.016 + (0.094 if is_upper else 0.072) * th_sc)
++            r_cr = r_ball * (1.016 + (0.078 if is_upper else 0.060) * th_sc)
++            r_far = r_ball * 1.028
++
++            use_lash = is_upper and (almond_env > 0.14)
+             ring_pts = (
+-                (_sphere_pt(cx, cy, cz, r_in,  ax, ay_edge), (base_col[0] * 0.78, base_col[1] * 0.74, base_col[2] * 0.72, 1.0)),
+-                (_sphere_pt(cx, cy, cz, r_lip, ax, ay_edge + (math.radians(2.5) if is_upper else -math.radians(2.0))),
+-                 lash_col if (is_upper and almond_env > 0.12) else base_col),
+-                (_sphere_pt(cx, cy, cz, r_dom, ax, ay_mid), base_col),
+-                (_sphere_pt(cx, cy, cz, r_far, ax, ay_far), (base_col[0] * 0.96, base_col[1] * 0.95, base_col[2] * 0.94, 1.0)),
+-                (_sphere_pt(cx, cy, cz, r_in,  ax, ay_far), (base_col[0] * 0.80, base_col[1] * 0.78, base_col[2] * 0.76, 1.0)),
++                (_sphere_pt(cx, cy, cz, r_in,  ax, ay_edge), lash_col if use_lash else lo_rim_col),
++                (_sphere_pt(cx, cy, cz, r_l1,  ax, ay_l1),   lash_col if use_lash else base_col),
++                (_sphere_pt(cx, cy, cz, r_l2,  ax, ay_l2),   base_col),
++                (_sphere_pt(cx, cy, cz, r_dom, ax, ay_mid),  base_col),
++                (_sphere_pt(cx, cy, cz, r_cr,  ax, ay_cr),   crease_col if is_upper else base_col),
++                (_sphere_pt(cx, cy, cz, r_far, ax, ay_far),  base_col),
++                (_sphere_pt(cx, cy, cz, r_in,  ax, ay_far),  (base_col[0] * 0.84, base_col[1] * 0.82, base_col[2] * 0.80, 1.0)),
+             )
+             ring_starts.append(len(all_v))
+             for pt_l, col_l in ring_pts:
+@@ -741,11 +765,14 @@
+         alpha = math.pi * (j / float(n_lat))
+         sa, ca = math.sin(alpha), math.cos(alpha)
+         r_uv = min(0.49, (alpha / math.pi) * 0.49)
++        # Gently tuck non-visible peripheral sclera (`alpha > 54 deg`) inward by 7% so white globe
++        # can NEVER poke out behind lower eyelids or outer eye corners during extreme 3D gaze or profile turns!
++        r_eff = radius * (1.0 - 0.075 * _smoothstep(math.radians(52.0), math.radians(88.0), alpha))
+         for i in range(n_mer):
+             beta = 2.0 * math.pi * (i / float(n_mer))
+             cb, sb = math.cos(beta), math.sin(beta)
+             nx, ny, nz = sa * cb, sa * sb, ca
+-            verts.append((cx + radius * nx, cy + radius * ny, cz + radius * nz))
++            verts.append((cx + r_eff * nx, cy + r_eff * ny, cz + r_eff * nz))
+             norms.append((nx, ny, nz))
+             uvs.append((0.5 + r_uv * cb, 0.5 - r_uv * sb))
+ 
+@@ -806,20 +833,20 @@
+ 
+     n_seg = 12
+     n_ring = 8
+-    clear_base = max(0.35, sp.rx * 0.021)
+-    thick_z = max(0.24, sp.brow_h * 0.28)
++    clear_base = max(0.28, sp.rx * 0.017)
++    thick_z = max(0.20, sp.brow_h * 0.24)
+ 
+     for sgn in (-1.0, 1.0):
+         ring_starts: List[int] = []
+         for i in range(n_seg + 1):
+             t = i / float(n_seg)  # 0 = medial head, 1 = lateral tail
+-            x_loc = sgn * (sp.brow_x + (t - 0.46) * sp.brow_w)
+-            # Natural human brow contour: gently rising from medial head to subtle peak at t=0.68, soft tail drop!
+-            arch_amp = sp.brow_h * (0.28 + 0.72 * sp.brow_arch)
+-            y_arch = arch_amp * math.sin(math.pi * (t ** 0.78)) - arch_amp * 0.36 * (t ** 2.6)
++            x_loc = sgn * (sp.brow_x + (t - 0.47) * sp.brow_w)
++            # Graceful human supraorbital brow arch: soft rise to peak at t=0.62, gentle tail taper!
++            arch_amp = sp.brow_h * (0.48 + 0.88 * sp.brow_arch)
++            y_arch = arch_amp * math.sin(math.pi * (t ** 0.76)) - arch_amp * 0.32 * (t ** 2.5)
+             y_loc = sp.brow_y + y_arch
+-            # Fuller medially, sleek tapered lateral tail
+-            h_loc = sp.brow_h * 0.50 * (0.72 + 0.28 * math.sin(math.pi * (0.15 + 0.70 * t))) * (1.0 - 0.68 * (t ** 2.1))
++            # Soft rounded medial brow head tapering cleanly to a sleek lateral tail
++            h_loc = sp.brow_h * 0.52 * (0.68 + 0.32 * math.sin(math.pi * (0.12 + 0.76 * t))) * (1.0 - 0.65 * (t ** 2.0))
+             tz_loc = thick_z * (0.55 + 0.45 * math.sin(math.pi * (0.10 + 0.80 * t))) * (1.0 - 0.45 * (t ** 2.2))
+ 
+             d2 = (fh_v[:, 0] - x_loc) ** 2 + (fh_v[:, 1] - y_loc) ** 2
+@@ -1252,8 +1279,8 @@
+     iris_dark = shade_rgb(iris_rgb, 0.42)
+     p_mul = max(0.70, min(1.35, float(getattr(cfg, "pupil_size", 1.0) if cfg else 1.0)))
+ 
+-    # Realistic iris angular size (~21 deg half-angle from optical pole -> r_iris ~ 0.118 * S)
+-    r_iris = 0.118 * S
++    # Expressive realistic iris angular size (~23.5 deg half-angle from optical pole -> r_iris ~ 0.132 * S)
++    r_iris = 0.132 * S
+     r_pupil = r_iris * 0.44 * p_mul
+ 
+     ir_grad = skia.GradientShader.MakeRadial(
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -110,7 +110,7 @@
+         ear_prot = float(sv1[:, 0].max()) - sp.rx
+         assert 0.45 <= ear_prot <= 2.90, f"{nm}: unrealistic ear lateral protrusion ({ear_prot:+.2f}u)"
+ 
+-        # 5. Conformal 3D eyebrows strictly clear forehead surface
++        # 5. Conformal 3D eyebrows strictly clear forehead surface AND sit up on supraorbital brow ridge (NO squint!)
+         fh_m = (sv1[:, 2] > sp.head_cz) & (sv1[:, 1] > sp.eye_y)
+         fh_v, fh_n = sv1[fh_m], sn1[fh_m]
+         min_bc = min(
+@@ -119,6 +119,33 @@
+             for pb in h1.brow_verts
+         )
+         assert min_bc > 0.05, f"{nm}: eyebrow clips into forehead (min_clear={min_bc:+.3f}u)"
++        upper_lid_top_y = sp.eye_y + sp.eye_r * np.sin(np.radians(24.5))
++        assert (sp.brow_y - upper_lid_top_y) >= sp.head_h * 0.045, (
++            f"{nm}: brow sits too low on upper eyelid ({sp.brow_y - upper_lid_top_y:.2f}u)"
++        )
++
++        # 6. ZERO lower-eyeball white crescent poke-through! Every eyeball vertex below lower lid sits strictly behind skin!
++        ev_r = h1.eye_verts_r
++        below_lid_m = (ev_r[:, 2] > sp.eye_cz) & (ev_r[:, 1] < sp.eye_y - sp.eye_open_ry * 1.18)
++        front_skin = sv1[(sv1[:, 2] > sp.head_cz) & (sv1[:, 0] > 0.0)]
++        for pe in ev_r[below_lid_m]:
++            j_sk = int(np.argmin((front_skin[:, 0] - pe[0]) ** 2 + (front_skin[:, 1] - pe[1]) ** 2))
++            assert float(front_skin[j_sk, 2]) > float(pe[2]) + 0.05, (
++                f"{nm}: lower eyeball sclera pokes through facial skin (skin_z={front_skin[j_sk,2]:.2f} vs eye_z={pe[2]:.2f})"
++            )
++
++    # 7. Lock clean SQUARE & ROUND jawlines (no chipmunk lower-cheek bulge wider than upper cheekbones!)
++    for fs_chk in (FaceShape.SQUARE, FaceShape.ROUND):
++        cfg_j = replace(CharacterPresets.businessman(), face_shape=fs_chk, head_3d=True)
++        b_j = build_bare_anatomical_body(cfg_j, scale_factor=100.0, subdiv_levels=0)
++        h_j = build_anatomical_head_3d(b_j, cfg_j, subdiv_levels=0)
++        sv_j = h_j.skin_mesh.sim_verts
++        sp_j = h_j.specs
++        # Exclude ears (`z > ear_z + 1.5`) when comparing upper face vs lower jaw width
++        face_m = sv_j[:, 2] > sp_j.ear_z + 1.5
++        up_w = float(sv_j[face_m & (sv_j[:, 1] > sp_j.eye_y - 2.0) & (sv_j[:, 1] < sp_j.eye_y + 4.0), 0].max())
++        jaw_w = float(sv_j[face_m & (sv_j[:, 1] < sp_j.mouth_y + 1.0), 0].max())
++        assert jaw_w <= up_w * 1.01, f"{fs_chk.name}: jaw bulges wider than cheekbones ({jaw_w:.2f} vs {up_w:.2f})"
+ 
+ 
+ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:

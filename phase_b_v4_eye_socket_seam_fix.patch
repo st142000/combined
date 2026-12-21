@@ -1,0 +1,126 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -630,10 +630,10 @@
+     """
+     skin_rgb = config.get_skin() if (config and hasattr(config, "get_skin")) else (245, 212, 182)
+     sr, sg, sb = skin_rgb[0] / 255.0, skin_rgb[1] / 255.0, skin_rgb[2] / 255.0
+-    # Warm shaded eyelid crease tone & crisp dark upper lash line tone
+-    lid_up_col = (sr * 0.94, sg * 0.91, sb * 0.89, 1.0)
+-    lid_lo_col = (sr * 0.97, sg * 0.95, sb * 0.93, 1.0)
+-    lash_col = (0.11, 0.085, 0.075, 1.0)
++    # Exact 1:1 skin-matched eyelid hood tone (zero visible darker cap seam!) & warm natural lash margin
++    lid_up_col = (sr, sg, sb, 1.0)
++    lid_lo_col = (sr, sg, sb, 1.0)
++    lash_col = (0.14, 0.105, 0.092, 1.0)
+ 
+     all_v: List[Tuple[float, float, float]] = []
+     all_t: List[Tuple[int, int, int]] = []
+@@ -641,8 +641,8 @@
+ 
+     n_u = 18  # horizontal stations from medial canthus (-1) to lateral canthus (+1)
+     r_ball = sp.eye_r
+-    # Angular half-span horizontally across the front hemisphere of the eyeball
+-    ang_x_max = math.radians(58.0)
++    # Angular half-span horizontally across the visible almond opening (wraps cleanly past both canthi!)
++    ang_x_max = math.radians(60.0)
+ 
+     def _sphere_pt(cx: float, cy: float, cz: float, r: float, ax: float, ay: float) -> Tuple[float, float, float]:
+         # Spherical coordinates around eyeball center (ax = yaw from +Z, ay = pitch from +Z)
+@@ -660,8 +660,8 @@
+         n_ring = 7
+         ring_starts: List[int] = []
+         base_col = lid_up_col if is_upper else lid_lo_col
+-        crease_col = (base_col[0] * 0.91, base_col[1] * 0.88, base_col[2] * 0.86, 1.0)
+-        lo_rim_col = (base_col[0] * 0.92, base_col[1] * 0.89, base_col[2] * 0.88, 1.0)
++        crease_col = (base_col[0] * 0.94, base_col[1] * 0.92, base_col[2] * 0.91, 1.0)
++        lo_rim_col = (base_col[0] * 0.95, base_col[1] * 0.93, base_col[2] * 0.92, 1.0)
+ 
+         for i in range(n_u + 1):
+             u = -1.0 + 2.0 * (i / float(n_u))
+@@ -691,10 +691,23 @@
+             r_cr = r_ball * (1.016 + (0.078 if is_upper else 0.060) * th_sc)
+             r_far = r_ball * 1.028
+ 
+-            use_lash = is_upper and (almond_env > 0.14)
++            # Softly feather upper lash line into skin tone at inner & outer canthi (no harsh square ends!)
++            lash_w = _smoothstep(0.14, 0.42, almond_env) if is_upper else 0.0
++            rim_c0 = (
++                base_col[0] * (1.0 - lash_w) + lash_col[0] * lash_w,
++                base_col[1] * (1.0 - lash_w) + lash_col[1] * lash_w,
++                base_col[2] * (1.0 - lash_w) + lash_col[2] * lash_w,
++                1.0,
++            ) if is_upper else lo_rim_col
++            rim_c1 = (
++                base_col[0] * (1.0 - 0.85 * lash_w) + lash_col[0] * (0.85 * lash_w),
++                base_col[1] * (1.0 - 0.85 * lash_w) + lash_col[1] * (0.85 * lash_w),
++                base_col[2] * (1.0 - 0.85 * lash_w) + lash_col[2] * (0.85 * lash_w),
++                1.0,
++            ) if is_upper else base_col
+             ring_pts = (
+-                (_sphere_pt(cx, cy, cz, r_in,  ax, ay_edge), lash_col if use_lash else lo_rim_col),
+-                (_sphere_pt(cx, cy, cz, r_l1,  ax, ay_l1),   lash_col if use_lash else base_col),
++                (_sphere_pt(cx, cy, cz, r_in,  ax, ay_edge), rim_c0),
++                (_sphere_pt(cx, cy, cz, r_l1,  ax, ay_l1),   rim_c1),
+                 (_sphere_pt(cx, cy, cz, r_l2,  ax, ay_l2),   base_col),
+                 (_sphere_pt(cx, cy, cz, r_dom, ax, ay_mid),  base_col),
+                 (_sphere_pt(cx, cy, cz, r_cr,  ax, ay_cr),   crease_col if is_upper else base_col),
+@@ -765,9 +778,11 @@
+         alpha = math.pi * (j / float(n_lat))
+         sa, ca = math.sin(alpha), math.cos(alpha)
+         r_uv = min(0.49, (alpha / math.pi) * 0.49)
+-        # Gently tuck non-visible peripheral sclera (`alpha > 54 deg`) inward by 7% so white globe
+-        # can NEVER poke out behind lower eyelids or outer eye corners during extreme 3D gaze or profile turns!
+-        r_eff = radius * (1.0 - 0.075 * _smoothstep(math.radians(52.0), math.radians(88.0), alpha))
++        # Front optical cornea & visible sclera (`alpha <= 42 deg`) stay 100% true sphere of radius `radius`.
++        # Behind `alpha > 42 deg` (outside the almond opening), taper the posterior eyeball cleanly inward into
++        # the orbital cavity (`0.60 * radius` by equator) so ZERO white sclera can EVER poke out past the
++        # lateral orbital wall at 3/4 or 90-deg profile angles on ANY archetype (Athlete, Woman Leader, Child)!
++        r_eff = radius * (1.0 - 0.40 * _smoothstep(math.radians(42.0), math.radians(86.0), alpha))
+         for i in range(n_mer):
+             beta = 2.0 * math.pi * (i / float(n_mer))
+             cb, sb = math.cos(beta), math.sin(beta)
+@@ -845,8 +860,8 @@
+             arch_amp = sp.brow_h * (0.48 + 0.88 * sp.brow_arch)
+             y_arch = arch_amp * math.sin(math.pi * (t ** 0.76)) - arch_amp * 0.32 * (t ** 2.5)
+             y_loc = sp.brow_y + y_arch
+-            # Soft rounded medial brow head tapering cleanly to a sleek lateral tail
+-            h_loc = sp.brow_h * 0.52 * (0.68 + 0.32 * math.sin(math.pi * (0.12 + 0.76 * t))) * (1.0 - 0.65 * (t ** 2.0))
++            # Natural soft-full medial brow head tapering cleanly to a sleek lateral tail
++            h_loc = sp.brow_h * 0.62 * (0.76 + 0.24 * math.sin(math.pi * (0.12 + 0.76 * t))) * (1.0 - 0.62 * (t ** 2.0))
+             tz_loc = thick_z * (0.55 + 0.45 * math.sin(math.pi * (0.10 + 0.80 * t))) * (1.0 - 0.45 * (t ** 2.2))
+ 
+             d2 = (fh_v[:, 0] - x_loc) ** 2 + (fh_v[:, 1] - y_loc) ** 2
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -124,15 +124,22 @@
+             f"{nm}: brow sits too low on upper eyelid ({sp.brow_y - upper_lid_top_y:.2f}u)"
+         )
+ 
+-        # 6. ZERO lower-eyeball white crescent poke-through! Every eyeball vertex below lower lid sits strictly behind skin!
++        # 6. ZERO lower-eyeball OR lateral-corner sclera poke-through! Every peripheral eyeball vertex sits strictly behind skin!
+         ev_r = h1.eye_verts_r
+         below_lid_m = (ev_r[:, 2] > sp.eye_cz) & (ev_r[:, 1] < sp.eye_y - sp.eye_open_ry * 1.18)
+-        front_skin = sv1[(sv1[:, 2] > sp.head_cz) & (sv1[:, 0] > 0.0)]
+-        for pe in ev_r[below_lid_m]:
+-            j_sk = int(np.argmin((front_skin[:, 0] - pe[0]) ** 2 + (front_skin[:, 1] - pe[1]) ** 2))
+-            assert float(front_skin[j_sk, 2]) > float(pe[2]) + 0.05, (
+-                f"{nm}: lower eyeball sclera pokes through facial skin (skin_z={front_skin[j_sk,2]:.2f} vs eye_z={pe[2]:.2f})"
+-            )
++        lat_out_m = (ev_r[:, 2] > sp.eye_cz - 1.0) & (ev_r[:, 0] > sp.eye_x + sp.eye_open_rx * 0.90)
++        front_skin = sv1[(sv1[:, 2] > sp.head_cz - 2.0) & (sv1[:, 0] > 0.0)]
++        for tag_e, mask_e in (("lower", below_lid_m), ("lateral_canthus", lat_out_m)):
++            for pe in ev_r[mask_e]:
++                j_sk = int(np.argmin((front_skin[:, 0] - pe[0]) ** 2 + (front_skin[:, 1] - pe[1]) ** 2))
++                assert float(front_skin[j_sk, 2]) > float(pe[2]) + 0.05, (
++                    f"{nm}: {tag_e} eyeball sclera pokes through facial skin (skin_z={front_skin[j_sk,2]:.2f} vs eye_z={pe[2]:.2f})"
++                )
++        # Verify eyelid horizontal coverage strictly wraps the entire eyeball width
++        lid_r_x = h1.eyelid_verts[h1.eyelid_verts[:, 0] > 0.0, 0]
++        assert float(lid_r_x.max()) >= float(ev_r[:, 0].max()), (
++            f"{nm}: eyeball extends laterally past 3D eyelid ({ev_r[:,0].max():.2f} > {lid_r_x.max():.2f})"
++        )
+ 
+     # 7. Lock clean SQUARE & ROUND jawlines (no chipmunk lower-cheek bulge wider than upper cheekbones!)
+     for fs_chk in (FaceShape.SQUARE, FaceShape.ROUND):
