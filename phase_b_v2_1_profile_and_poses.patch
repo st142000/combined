@@ -1,0 +1,372 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -400,14 +400,13 @@
+     if back_w > 0.0 and st_dn > 0.14:
+         occ_lift = sp.ry * 0.135 * (back_w ** 1.35) * (_smoothstep(0.14, 0.95, st_dn) ** 1.30)
+ 
+-    # Taut youthful submental floor lift: as the jawline wraps under the chin (`st_dn > 0.84`) back toward the neck
+-    # (`cos_phi` decreasing), lift the underside smoothly upward so the jaw-to-throat silhouette is crisp & taut!
++    # Taut youthful submental floor lift: holds anterior menton crisp at `chin_y`, then turns sharply horizontal
++    # behind the chin (`cos_phi < 0.72`) straight back to the cervicomental throat angle (matching studio profile!)
+     submental_lift = 0.0
+-    if st_dn > 0.82:
+-        t_sub = _smoothstep(0.82, 0.99, st_dn)
+-        # Hold anterior chin menton (`cos_phi > 0.65`) at full `chin_y`; lift smoothly behind the chin toward the throat!
+-        ant_hold = _smoothstep(0.45, 0.85, cos_phi)
+-        submental_lift = sp.ry * (0.040 if sp.is_child else 0.075) * (t_sub ** 1.20) * (1.0 - ant_hold)
++    if st_dn > 0.80:
++        t_sub = _smoothstep(0.80, 0.985, st_dn)
++        ant_hold = _smoothstep(0.35, 0.78, cos_phi)
++        submental_lift = sp.ry * (0.052 if sp.is_child else 0.095) * (t_sub ** 1.15) * (1.0 - ant_hold)
+ 
+     x_rad = sp.rx * cos_p_x * w_mod
+     if back_w > 0.0 and st_dn > 0.10:
+@@ -422,12 +421,12 @@
+         fore_tilt = 1.0 - fore_slope_k * (max(0.0, sin_p - 0.16) ** 1.45)
+         z_front_prof = sp.rz_front * cos_p_front * fore_tilt
+     else:
+-        # Strong architectural mandibular superellipsoid (`p = 3.35` adult, `2.95` child) keeps the chin button
+-        # (`st_dn ~ 0.84`) aligned proudly under the lips, then turns cleanly into the taut submental floor!
+-        p_jaw = 3.35 if sp.is_child else 3.55
++        # Refined studio mandibular superellipsoid (`p = 4.10` adult, `3.75` child): keeps a calm vertical
++        # chin plane (`st_dn ~ 0.86..0.95`) that turns sharply into a flat, taut horizontal under-chin floor!
++        p_jaw = 3.75 if sp.is_child else 4.10
+         cos_p_front = (1.0 - (abs_sp ** p_jaw)) ** (1.0 / p_jaw)
+-        # Strong architectural maxillary & mandibular anterior plane supporting both lips & proud sculpted chin!
+-        jaw_support = 0.96 - 0.025 * _smoothstep(0.15, 0.78, st_dn)
++        # Natural anatomical maxillary-to-mandibular plane slope (`0.96 -> 0.910`) matching ideal studio side profile
++        jaw_support = 0.96 - 0.050 * _smoothstep(0.18, 0.82, st_dn)
+         z_front_prof = sp.rz_front * cos_p_front * jaw_support * (0.90 + 0.10 * min(1.05, w_mod))
+ 
+     # Full rounded posterior cranium (parietal & occipital dome) curving gently down into the nuchal base
+@@ -533,11 +532,11 @@
+             t_cl = max(0.0, min(1.0, t_br))
+             # True Goode projection amplitude (~0.23-0.29 * rx -> 0.54-0.60 Goode ratio & 30-35 deg dorsum!)
+             if sp.is_child:
+-                protrude_base = 0.246 * sp.rx * nose_sc
++                protrude_base = 0.224 * sp.rx * nose_sc
+             elif nose_style == "button" or is_fem_s:
+-                protrude_base = 0.280 * sp.rx * nose_sc
++                protrude_base = 0.270 * sp.rx * nose_sc
+             else:
+-                protrude_base = 0.296 * sp.rx * nose_sc
++                protrude_base = 0.268 * sp.rx * nose_sc
+ 
+             # 3a. Hourglass Dorsal Ridge + Crisp Sloped Lateral Nasal Sidewalls (Asaro 3-plane pyramid!)
+             waist = 1.0 - 0.18 * math.sin(math.pi * (t_cl ** 0.90))
+@@ -562,7 +561,7 @@
+             w_tip = _gauss(dx_f, tip_sig_x) * _gauss(y - (y_ntip + nose_h * 0.020), tip_sig_y)
+             # Gentle rounded infratip cushion right beneath the apex for true circular tip profile!
+             w_infra = _gauss(dx_f, sp.nose_w * 0.34) * _gauss(y - (y_ntip - nose_h * 0.040), nose_h * 0.105)
+-            z += f_mask * protrude_base * (0.58 * w_tip + 0.13 * w_infra)
++            z += f_mask * protrude_base * (0.52 * w_tip + 0.12 * w_infra)
+ 
+             # 3c. Central Columella Pillar (lowest center dip of the Gunter "gull-in-flight" nose base contour!)
+             col_y = y_nbase + nose_h * 0.075
+@@ -598,23 +597,23 @@
+             z -= f_mask * sp.rx * 0.058 * w_nos
+             ao -= 0.11 * w_nos
+ 
+-        # ── 4. Studio Ricketts' E-Line Philtrum, 3D Sculpted Lip Rolls, Labiomental Sulcus & Proud Chin Eminence ──
++        # ── 4. Studio Ideal-Reference S-Curve: Calm Philtrum, Overhanging Upper Lip, Tucked Lower Lip & Vertical Chin ──
+         dy_m = y - sp.mouth_y
+         u_m = dx_f / max(1e-4, sp.mouth_half_w)
+         if abs(u_m) < 1.65 and abs(dy_m) < sp.ry * 0.48:
+-            # Subtle dental-arch cylindrical support behind the lips (never drowning the lip rolls!)
+-            w_barrel = _gauss(u_m, 0.85) * _gauss(dy_m, sp.ry * 0.19)
+-            z += f_mask * sp.rx * 0.032 * w_barrel
+-
+-            # Concave upper philtrum curve sweeping gracefully from subnasale down to the upper vermilion border!
+-            y_phil_c = 0.5 * (y_nbase + sp.mouth_y + sp.ry * 0.090)
++            # Smooth maxillary/dental-arch barrel supporting a calm philtrum-to-lip transition (zero hollow pit!)
++            w_barrel = _gauss(u_m, 0.88) * _gauss(dy_m - sp.ry * 0.02, sp.ry * 0.21)
++            z += f_mask * sp.rx * 0.048 * w_barrel
++
++            # Subtle gentle philtral concavity sweeping cleanly from subnasale to Cupid's bow (never a deep hollow!)
++            y_phil_c = 0.5 * (y_nbase + sp.mouth_y + sp.ry * 0.088)
+             h_phil = max(0.8, 0.5 * (y_nbase - (sp.mouth_y + sp.ry * 0.065)))
+-            w_phil_y = _gauss(y - y_phil_c, max(0.55, h_phil * 0.88))
+-            w_phil_sweep = _gauss(u_m, 0.65) * w_phil_y
++            w_phil_y = _gauss(y - y_phil_c, max(0.55, h_phil * 0.90))
++            w_phil_sweep = _gauss(u_m, 0.62) * w_phil_y
+             w_phil_dip = _gauss(dx_f, sp.mouth_half_w * 0.11) * w_phil_y
+             w_phil_col = _gauss(abs(dx_f) - sp.mouth_half_w * 0.21, sp.mouth_half_w * 0.085) * w_phil_y
+-            z -= f_mask * sp.rx * (0.042 * w_phil_sweep + 0.015 * w_phil_dip)
+-            z += f_mask * sp.rx * 0.014 * w_phil_col
++            z -= f_mask * sp.rx * (0.015 * w_phil_sweep + 0.010 * w_phil_dip)
++            z += f_mask * sp.rx * 0.013 * w_phil_col
+ 
+             # Natural M-shaped lip parting seam (`stomion`)
+             u_cl = max(-1.12, min(1.12, u_m))
+@@ -626,34 +625,34 @@
+             lip_h_up = sp.ry * 0.062 * sp.lip_full * (0.34 + 0.66 * env_m)
+             lip_h_lo = sp.ry * 0.076 * sp.lip_full * (0.30 + 0.70 * env_m)
+ 
+-            # Distinct sculpted 3D Upper Lip Vermilion Roll (projects cleanly ~0.4u ahead of lower lip in side profile!)
++            # Refined sculpted Upper Lip Vermilion Roll overhanging the lower lip by ~0.35-0.55u in side profile
+             cupid = 1.0 + 0.25 * _gauss(abs(u_m) - 0.22, 0.16) - 0.17 * _gauss(u_m, 0.11)
+-            w_up = _gauss(d_part - lip_h_up * 0.62 * cupid, max(0.32, lip_h_up * 0.44)) * env_m
+-            w_tub = _gauss(u_m, 0.18) * _gauss(d_part - lip_h_up * 0.44, max(0.28, lip_h_up * 0.36))
+-            z += f_mask * sp.rx * sp.lip_full * (0.128 * w_up + 0.032 * w_tub)
+-
+-            # Distinct plump 3D Lower Lip Roll tucked cleanly ~0.35u beneath upper lip overhang
++            w_up = _gauss(d_part - lip_h_up * 0.60 * cupid, max(0.36, lip_h_up * 0.50)) * env_m
++            w_tub = _gauss(u_m, 0.18) * _gauss(d_part - lip_h_up * 0.42, max(0.30, lip_h_up * 0.40))
++            z += f_mask * sp.rx * sp.lip_full * (0.088 * w_up + 0.024 * w_tub)
++
++            # Softly rounded Lower Lip Roll tucked naturally BEHIND the upper lip overhang (~0.35-0.55u behind ulip!)
+             lo_pillow = 0.92 + 0.18 * _gauss(abs(u_m) - 0.25, 0.26) - 0.08 * _gauss(u_m, 0.10)
+-            w_lo = _gauss(d_part + lip_h_lo * 0.60, max(0.34, lip_h_lo * 0.46)) * env_m * lo_pillow
+-            z += f_mask * sp.rx * 0.128 * sp.lip_full * w_lo
+-
+-            # Crisp recessed oral parting valley (`stomion`) surviving Catmull-Clark so upper & lower lips separate cleanly in 90-deg profile!
+-            w_line = _gauss(d_part, max(0.28, sp.ry * 0.024)) * (env_m ** 0.72)
+-            z -= f_mask * sp.rx * 0.118 * w_line
+-            ao -= 0.022 * w_line
++            w_lo = _gauss(d_part + lip_h_lo * 0.58, max(0.36, lip_h_lo * 0.50)) * env_m * lo_pillow
++            z += f_mask * sp.rx * (0.076 if sp.is_child else 0.084) * sp.lip_full * w_lo
++
++            # Soft natural oral parting crease (`stomion` ~0.4-0.6u deep — crisp lip separation, zero harsh V-notch!)
++            w_line = _gauss(d_part, max(0.24, sp.ry * 0.021)) * (env_m ** 0.72)
++            z -= f_mask * sp.rx * 0.082 * w_line
++            ao -= 0.020 * w_line
+             w_comm = _gauss(abs(u_m) - 0.99, 0.15) * _gauss(d_part, sp.ry * 0.042)
+-            z -= f_mask * sp.rx * 0.015 * w_comm
+-
+-            # Graceful concave Labiomental Sulcus (`B-point`) separating lower lip from chin pad (ZERO dark AO stain!)
++            z -= f_mask * sp.rx * 0.014 * w_comm
++
++            # Gentle smooth Labiomental Sulcus (`B-point`) separating tucked lower lip from chin wall
+             y_sulc = sp.mouth_y - sp.ry * (0.125 * sp.lip_full + 0.032)
+-            w_ment = _gauss(y - y_sulc, sp.ry * (0.056 if sp.is_child else 0.064)) * _gauss(u_m, 0.78)
+-            z -= f_mask * sp.rx * (0.125 if sp.is_child else 0.122) * w_ment
+-
+-        # Proud, sculpted, studio-grade Chin Eminence (`Pogonion`): steps cleanly FORWARD (+0.8..+1.4u ahead of sulcus!)
+-        # to align within ~0.4-0.9u of the lips (exact Ricketts' E-line / Loomis profile!), then rounds crisply under Menton!
+-        chin_pad_amp = 0.370 if sp.is_child else (0.295 if "heart" in shape_name else 0.320)
+-        chin_pad_y = sp.chin_y + sp.ry * (0.125 if sp.is_child else 0.145)
+-        w_chin = _gauss(dx_f, sp.rx * 0.35) * _gauss(y - chin_pad_y, sp.ry * (0.112 if sp.is_child else 0.128))
++            w_ment = _gauss(y - y_sulc, sp.ry * (0.058 if sp.is_child else 0.066)) * _gauss(u_m, 0.76)
++            z -= f_mask * sp.rx * (0.064 if sp.is_child else 0.072) * w_ment
++
++        # Calm, sculpted, vertical studio Chin Wall (`Pogonion`): steps gently (+0.25..0.55u) ahead of the sulcus
++        # while resting ~1.0-1.5u behind the upper lip (exact ideal studio profile — ZERO bulbous jutting chin!)
++        chin_pad_amp = 0.285 if sp.is_child else (0.200 if "heart" in shape_name else 0.228)
++        chin_pad_y = sp.chin_y + sp.ry * (0.118 if sp.is_child else 0.132)
++        w_chin = _gauss(dx_f, sp.rx * 0.34) * _gauss(y - chin_pad_y, sp.ry * (0.114 if sp.is_child else 0.130))
+         z += f_mask * sp.rx * chin_pad_amp * w_chin
+ 
+     return x, y, z, max(0.68, min(1.0, ao))
+@@ -1827,7 +1826,7 @@
+         rim_cz = float(np.mean(rim_pts[:, 2]))
+         rim_rx = max(1e-4, float(np.max(np.abs(rim_pts[:, 0] - rim_cx))))
+         rim_rz = max(1e-4, float(np.max(np.abs(rim_pts[:, 2] - rim_cz))))
+-        sag = sp.ry * (0.011 if upward else 0.009)
++        sag = sp.ry * (0.011 if upward else 0.002)
+ 
+         for gi in range(1, n_side):
+             u_g = gi / float(n_side)
+@@ -2267,8 +2266,8 @@
+     canvas.drawPath(
+         p_bed,
+         skia.Paint(
+-            Color=skia.ColorSetARGB(82, *hr_dark),
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 14.0),
++            Color=skia.ColorSetARGB(116, *hr_dark),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 12.0),
+             AntiAlias=True,
+         ),
+     )
+@@ -2311,8 +2310,8 @@
+         edge_a = _smoothstep(0.01, 0.14, u0) * (1.0 - _smoothstep(0.84, 0.99, u0)) * _smoothstep(0.06, 0.24, min(v0, 1.0 - v0))
+         tone_r = float(rng.random())
+         base_col = hr_dark if tone_r < 0.44 else (hr_mid if tone_r < 0.82 else hr_hi)
+-        a_root = clamp_u8(int(round((165 + 75 * edge_a) * (0.62 + 0.38 * body_env))))
+-        a_tip = clamp_u8(int(round(a_root * 0.18)))
++        a_root = clamp_u8(int(round((198 + 57 * edge_a) * (0.68 + 0.32 * body_env))))
++        a_tip = clamp_u8(int(round(a_root * 0.24)))
+ 
+         grad = skia.GradientShader.MakeLinear(
+             points=[skia.Point(x0, y0), skia.Point(x1, y1)],
+@@ -2331,7 +2330,7 @@
+             skia.Paint(
+                 Shader=grad,
+                 Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=float(rng.uniform(1.8, 3.6)),
++                StrokeWidth=float(rng.uniform(2.1, 4.0)),
+                 StrokeCap=skia.Paint.kRound_Cap,
+                 AntiAlias=True,
+             ),
+@@ -2712,8 +2711,9 @@
+ 
+     gx_raw, gy_raw = getattr(rig, "_gaze_offset", (0.0, 0.0))
+     egx, egy = getattr(rig, "_expr_gaze", (0.0, 0.0))
+-    gaze_yaw = max(-0.42, min(0.42, float(gx_raw + egx) * 0.08))
+-    gaze_pitch = max(-0.32, min(0.32, -float(gy_raw + egy) * 0.08))
++    # Expressive gaze (`_expr_gaze`, e.g., THINKING look-up-side) uses a livelier angular gain than micro idle drift
++    gaze_yaw = max(-0.42, min(0.42, float(gx_raw) * 0.08 + float(egx) * 0.145))
++    gaze_pitch = max(-0.32, min(0.32, -float(gy_raw) * 0.08 - float(egy) * 0.125))
+     q_gaze = _quat_mul(
+         _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), gaze_yaw),
+         _quat_from_axis_angle(np.array([1.0, 0.0, 0.0], dtype=np.float32), gaze_pitch),
+@@ -2733,8 +2733,40 @@
+     eyes_v = np.vstack([ev_l, ev_r])
+     eyes_n = np.vstack([en_l, en_r])
+ 
++    # Apply live per-expression eyebrow lift & tilt (`THINKING`, `HAPPY`, `SAD`, `SURPRISED`, `ANGRY`) in head space
++    brow_rest_v = head.brow_verts
++    brow_rest_n = head.brow_norms
++    expr_cur = getattr(rig, "expression", None)
++    if expr_cur is not None and len(brow_rest_v) > 0:
++        prof = get_eyebrow_profile(getattr(rig, "config", None))
++        expr_map = prof.get("expressions", {})
++        e_vals = expr_map.get(expr_cur)
++        neu_vals = expr_map.get(next(iter(expr_map.keys()))) if expr_map else None
++        if e_vals is not None and neu_vals is not None:
++            d_lift_l = float(e_vals.get("lift_L", 0.0) - neu_vals.get("lift_L", 0.0))
++            d_lift_r = float(e_vals.get("lift_R", 0.0) - neu_vals.get("lift_R", 0.0))
++            d_rot_l = float(e_vals.get("rot_L", 0.0) - neu_vals.get("rot_L", 0.0))
++            d_rot_r = float(e_vals.get("rot_R", 0.0) - neu_vals.get("rot_R", 0.0))
++            if max(abs(d_lift_l), abs(d_lift_r), abs(d_rot_l), abs(d_rot_r)) > 1e-5:
++                bv_expr = brow_rest_v.copy()
++                hh_b = float(head.specs.head_h)
++                for is_r, d_l, d_r in ((False, d_lift_l, d_rot_l), (True, d_lift_r, d_rot_r)):
++                    mask_s = (bv_expr[:, 0] >= 0.0) if is_r else (bv_expr[:, 0] < 0.0)
++                    if not np.any(mask_s):
++                        continue
++                    pts_s = bv_expr[mask_s]
++                    ctr_s = np.mean(pts_s, axis=0)
++                    ang_z = math.radians(-d_r * 0.55)
++                    ca_z, sa_z = math.cos(ang_z), math.sin(ang_z)
++                    rx_s = pts_s[:, 0] - ctr_s[0]
++                    ry_s = pts_s[:, 1] - ctr_s[1]
++                    bv_expr[mask_s, 0] = ctr_s[0] + rx_s * ca_z - ry_s * sa_z
++                    # Negative `lift_*` in 2D Y-down profiles = raise eyebrow UP (+Y in 3D Y-up!)
++                    bv_expr[mask_s, 1] = ctr_s[1] + rx_s * sa_z + ry_s * ca_z - d_l * hh_b * 1.95
++                brow_rest_v = bv_expr
++
+     eyelid_v, eyelid_n = _xform_rigid(head.eyelid_verts, head.eyelid_norms)
+-    brow_v, brow_n = _xform_rigid(head.brow_verts, head.brow_norms)
++    brow_v, brow_n = _xform_rigid(brow_rest_v, brow_rest_n)
+     mouth_v, mouth_n = _xform_rigid(head.mouth_verts, head.mouth_norms)
+ 
+     return skin_ren_v, skin_ren_n, eyes_v, eyes_n, eyelid_v, eyelid_n, brow_v, brow_n, mouth_v, mouth_n
+diff --git a/engine/characters/_rig_idle.py b/engine/characters/_rig_idle.py
+--- a/engine/characters/_rig_idle.py
++++ b/engine/characters/_rig_idle.py
+@@ -167,8 +167,9 @@
+         tip_above_p2 = ua_t * _SHIRT_THINKING_TIP_SCALE.get(cfg.shirt_style, 0.095)
+         drop_3d = sf * _BODY_THINKING_3D_DROP.get(cfg.body_type, 0.0454)
+         desired_gap = (0.062 * sf_head_unscaled * self.scale) + (gap_adj / 240.0) * sf
++        head_3d_lift = (0.016 * sf * tw_val) if bool(getattr(cfg, "head_3d", False)) else 0.0
+         local_tx = (dx_ratio - 0.032 * tw_val) * sf
+-        local_ty = (mouth_bottom + desired_gap + tip_above_p2 - drop_3d + 0.102 * sf * tw_val) - head_y
++        local_ty = (mouth_bottom + desired_gap + tip_above_p2 - drop_3d + 0.102 * sf * tw_val - head_3d_lift) - head_y
+ 
+         think_tilt = (-2.2 * tw_val) if "head" not in getattr(self, "_pose_override_joints", set()) else 0.0
+         head_tilt = float(self.joint_angles.get("head", 0.0)) + think_tilt
+diff --git a/test.py b/test.py
+--- a/test.py
++++ b/test.py
+@@ -241,7 +241,7 @@
+         ("Back View (180 deg)", _yaw_setup(0.0,   0.00, is_back=True), z, 0.0, 0.76),
+         ("Profile Right (+88)", _yaw_setup(+1.70, +1.96), z, 0.0, 0.76),
+         ("3/4 Right (+45 deg)", _yaw_setup(+0.90, +1.00), z, 0.0, 0.76),
+-        ("Thinking 3D Z-Buf",   _yaw_setup(0.0,   0.00, mode="thinking"), 440.0, 0.0, 0.45),
++        ("Thinking 3D Z-Buf",   _yaw_setup(+0.08, +0.12, mode="thinking"), 440.0, 0.0, 0.45),
+     ]
+ 
+ 
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -45,7 +45,7 @@
+     save_studio_head_npz,
+ )
+ from engine.characters.presets import CharacterPresets
+-from engine.characters.types import BodyType, FaceShape, HandPose
++from engine.characters.types import BodyType, Expression, FaceShape, HandPose
+ 
+ 
+ def _assert_closed_oriented_mesh(name: str, verts: np.ndarray, tris: np.ndarray) -> float:
+@@ -217,8 +217,10 @@
+         assert (0.12 * sp.rx <= nose_over_lip <= 0.34 * sp.rx), (
+             f"{nm}: nose tip projection unnatural ({nose_over_lip:+.2f}u over upper lip, rx={sp.rx:.1f})"
+         )
+-        # 6b. Studio Lower-Face Profile (Ricketts' E-Line): distinct upper/lower lip rolls, recessed stomion &
+-        #     labiomental sulcus, and a proud sculpted Chin Eminence (`Pogonion`) stepping STRICTLY FORWARD ahead of sulcus!
++        # 6b. Ideal-Reference Studio S-Curve Profile (Ricketts' E-Line):
++        #     - Upper lip subtly overhangs tucked lower lip (`ulip > llip + 0.20u`) with soft stomion separation
++        #     - Lower lip sits clearly ahead of labiomental sulcus (`llip > sulc + 0.75u`)
++        #     - Calm vertical chin wall (`Pogonion`) steps gently ahead of sulcus (`+0.15..+0.90u`) without bulbous jutting!
+         m_stom_p = (np.abs(sv1[:, 0]) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.mouth_y) < 0.38)
+         m_llip_p = (np.abs(sv1[:, 0]) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.mouth_y - sp.ry * 0.052)) < 0.55)
+         y_sulc_t = sp.mouth_y - sp.ry * (0.125 * sp.lip_full + 0.032)
+@@ -228,13 +230,14 @@
+         z_llip_v = float(sv1[m_llip_p, 2].max())
+         z_sulc_v = float(sv1[m_sulc_p, 2].max())
+         z_chin_v = float(sv1[m_chin, 2].max())
+-        assert z_ulip_v > z_stom_v + 0.20, f"{nm}: upper lip lacks 3D profile roll over stomion ({z_ulip_v:.2f} vs {z_stom_v:.2f})"
+-        assert z_llip_v > z_sulc_v + 0.80, f"{nm}: lower lip lacks separation over labiomental sulcus ({z_llip_v:.2f} vs {z_sulc_v:.2f})"
+-        assert z_chin_v > z_sulc_v + (0.25 if sp.is_child else 0.70), (
+-            f"{nm}: weak/receding chin fails to step forward ahead of labiomental sulcus (chin={z_chin_v:.2f} vs sulc={z_sulc_v:.2f})"
+-        )
+-        assert (z_ulip_v - z_chin_v) <= (0.165 if sp.is_child else 0.145) * sp.rx, (
+-            f"{nm}: receding chin in profile (ulip={z_ulip_v:.2f} vs chin={z_chin_v:.2f}, rx={sp.rx:.1f})"
++        assert z_ulip_v > z_stom_v + 0.18, f"{nm}: upper lip lacks 3D profile roll over stomion ({z_ulip_v:.2f} vs {z_stom_v:.2f})"
++        assert z_ulip_v > z_llip_v + 0.20, f"{nm}: lower lip juts too far forward relative to upper lip ({z_ulip_v:.2f} vs {z_llip_v:.2f})"
++        assert z_llip_v > z_sulc_v + 0.75, f"{nm}: lower lip lacks separation over labiomental sulcus ({z_llip_v:.2f} vs {z_sulc_v:.2f})"
++        assert (0.15 <= (z_chin_v - z_sulc_v) <= 0.90), (
++            f"{nm}: chin-to-sulcus step out of calm ideal studio range (chin={z_chin_v:.2f} vs sulc={z_sulc_v:.2f})"
++        )
++        assert (0.040 * sp.rx <= (z_ulip_v - z_chin_v) <= (0.145 if sp.is_child else 0.135) * sp.rx), (
++            f"{nm}: chin alignment off ideal studio profile (ulip={z_ulip_v:.2f} vs chin={z_chin_v:.2f}, rx={sp.rx:.1f})"
+         )
+         assert float(sv1[:, 1].min()) <= sp.neck_top_y - 4.0, (
+             f"{nm}: cervical neck connector fails to overlap BareBodyData neck (min_y={sv1[:,1].min():.2f} vs neck_top={sp.neck_top_y:.2f})"
+@@ -494,7 +497,10 @@
+             self.head_pitch = 0.0
+ 
+     class _MockRig:
+-        def __init__(self, byaw: float, hyaw: float, pitch: float, is_back: bool, gx: float):
++        def __init__(
++            self, byaw: float, hyaw: float, pitch: float, is_back: bool, gx: float,
++            expression=None,
++        ):
+             self.config = cfg
+             self.scale = 1.0
+             self.rotation = 0.0
+@@ -504,6 +510,7 @@
+             self._talk_head_pitch = pitch
+             self._gaze_offset = (gx, 0.0)
+             self._expr_gaze = (0.0, 0.0)
++            self.expression = expression
+             self.hand_pose_L = HandPose.RELAXED
+             self.hand_pose_R = HandPose.RELAXED
+             self.body_parts = {
+@@ -552,6 +559,18 @@
+     assert z_nose_by_pose["back"] < -16.5, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
+     assert abs(eye_center_x["gaze_R"] - eye_center_x["front"]) > 0.35, "Eyeball gaze rotation did not move cornea"
+ 
++    # Verify live 3D expression-driven eyebrow articulation (`Expression.THINKING` asymmetrically lifts right brow!)
++    rig_neu = _MockRig(0.0, 0.0, 0.0, False, 0.0, expression=Expression.NEUTRAL)
++    rig_thk = _MockRig(0.0, 0.0, 0.0, False, 0.0, expression=Expression.THINKING)
++    _, _, dq_r0, dq_d0, pq0, _, _ = deform_bare_body_3d(b1, rig_neu, tilt_wrist_bone=True, apply_hand_psd=False)
++    _, _, _, _, _, _, bv_neu, _, _, _ = deform_head_3d(h1, rig_neu, dq_r0, dq_d0, pq0)
++    _, _, _, _, _, _, bv_thk, _, _, _ = deform_head_3d(h1, rig_thk, dq_r0, dq_d0, pq0)
++    r_mask = h1.brow_verts[:, 0] >= 0.0
++    l_mask = h1.brow_verts[:, 0] < 0.0
++    dy_r = float(np.mean(bv_thk[r_mask, 1] - bv_neu[r_mask, 1]))
++    dy_l = float(np.mean(bv_thk[l_mask, 1] - bv_neu[l_mask, 1]))
++    assert dy_r > dy_l + 0.08, f"THINKING expression did not asymmetrically raise right 3D brow (dy_R={dy_r:+.3f} vs dy_L={dy_l:+.3f})"
++
+ 
+ def test_head_3d_studio_pbr_maps_and_feathered_brows() -> None:
+     """
+@@ -700,4 +719,4 @@
+     test_head_3d_dqs_turnaround_pitch_and_gaze_deformation()
+     test_head_3d_studio_pbr_maps_and_feathered_brows()
+     test_head_3d_stage2_npz_blendshape_pipeline()
+-    print("ALL PHASE-B v2.0 STUDIO PBR + ASSET PIPELINE 3D HEAD TESTS PASSED!")
++    print("ALL PHASE-B v2.1 IDEAL PROFILE + THINKING POSE 3D HEAD TESTS PASSED!")

@@ -241,7 +241,7 @@ def _build_head_3d_turnaround_panels() -> List[PanelSpec]:
         ("Back View (180 deg)", _yaw_setup(0.0,   0.00, is_back=True), z, 0.0, 0.76),
         ("Profile Right (+88)", _yaw_setup(+1.70, +1.96), z, 0.0, 0.76),
         ("3/4 Right (+45 deg)", _yaw_setup(+0.90, +1.00), z, 0.0, 0.76),
-        ("Thinking 3D Z-Buf",   _yaw_setup(0.0,   0.00, mode="thinking"), 440.0, 0.0, 0.45),
+        ("Thinking 3D Z-Buf",   _yaw_setup(+0.08, +0.12, mode="thinking"), 440.0, 0.0, 0.45),
     ]
 
 

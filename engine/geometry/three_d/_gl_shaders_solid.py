@@ -132,7 +132,7 @@ uniform float u_shadow_bias;
 
 uniform int u_target_bgra;             // Native Skia BGRA pixel layout match
 uniform int u_is_wireframe;            // Unlit emissive CAD wireframe flag
-uniform int u_shading_mode;            // 0 = ACES PBR, 1 = Exact 2.5D sRGB contour pass
+uniform int u_shading_mode;            // 0 = ACES PBR, 1 = Exact 2.5D sRGB contour pass, 2 = Studio Skin PBR
 uniform int u_tone_map;                // 1 = ACESFilm in-shader, 0 = defer full ACES to post-processor
 uniform int u_fog_enabled;             // 1 = exponential atmospheric depth fog
 uniform vec3 u_fog_color;              // Atmospheric fog color (sRGB [0..1])
@@ -378,6 +378,123 @@ void main() {
             spec_25d += vec3(1.0, 0.995, 0.99) * cc_spec;
         }
         vec3 outSrgb = clamp(lit_rgb + sss_25d + spec_25d + u_rim_color * rim_25d, 0.0, 1.0);
+        if (u_target_bgra != 0) {
+            fragColor = vec4(outSrgb.b, outSrgb.g, outSrgb.r, alpha);
+        } else {
+            fragColor = vec4(outSrgb, alpha);
+        }
+        return;
+    }
+
+    if (u_shading_mode == 2) {
+        // ── High-Budget Studio Skin & Cornea PBR (`shading_mode="studio_skin"`) ──
+        // Combines exact brand sRGB skin fidelity with tangent-space normal maps, glTF-standard roughness
+        // maps, RGB channel-shifted subsurface scattering, dual-lobe GGX satin skin sheen, wet corneal
+        // clearcoat, and soft studio 3-point + bounce contrast (~74-84 luminance span matching studio references).
+        vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
+        vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
+        float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
+        if (u_alpha_pass == 1 && alpha < 0.98) {
+            discard;
+        }
+        if (u_alpha_pass == 2 && (alpha >= 0.98 || alpha <= 0.004)) {
+            discard;
+        }
+        if (u_alpha_pass == 0 && alpha <= 0.004) {
+            discard;
+        }
+
+        float n_len_st = length(v_normal);
+        vec3 N_raw = (n_len_st > 1e-4) ? (v_normal / n_len_st) : vec3(0.0, 0.0, 1.0);
+        vec3 v_vec_st = u_camera_pos - v_world_pos;
+        float v_len_st = length(v_vec_st);
+        vec3 V_st = (v_len_st > 1e-5) ? (v_vec_st / v_len_st) : vec3(0.0, 0.0, 1.0);
+        float raw_ndv = dot(N_raw, V_st);
+        vec3 N_st = (raw_ndv < 0.0) ? -N_raw : N_raw;
+        if (u_use_normal_tex != 0) {
+            N_st = perturbNormal(N_st, v_world_pos, v_uv, texture(u_normal_tex, v_uv).rgb, u_normal_scale);
+        }
+        float NdotV_st = max(dot(N_st, V_st), 1e-4);
+
+        float rough_st = clamp(u_roughness, 0.05, 0.95);
+        if (u_use_roughness_tex != 0) {
+            rough_st = clamp(rough_st * texture(u_roughness_tex, v_uv).r, 0.08, 0.95);
+        }
+
+        vec3 L_key = normalize((u_light_count >= 1) ? u_light_dirs[0] : u_light_dir);
+        vec3 L_fill = normalize((u_light_count >= 2) ? u_light_dirs[1] : vec3(-0.48, -0.22, 0.85));
+        vec3 L_bnc = normalize(vec3(0.0, -0.42, 0.91));
+        vec3 L_rim = normalize(vec3(-0.55, 0.55, -0.62));
+
+        float shadowVis_st = sampleShadowFactor(N_st, L_key);
+        float sss_vis = mix(0.74, 1.0, shadowVis_st);
+
+        vec3 outSrgb;
+        if (u_sss_strength > 0.12) {
+            // Pre-integrated RGB channel-shifted subsurface wrap (red wraps deepest -> warm living shadows)
+            float ndl_k = dot(N_st, L_key);
+            float ndl_f = dot(N_st, L_fill);
+            float ndl_b = dot(N_st, L_bnc);
+            vec3 k_wrap = vec3(
+                clamp((ndl_k + 0.66) / 1.66, 0.0, 1.0),
+                clamp((ndl_k + 0.46) / 1.46, 0.0, 1.0),
+                clamp((ndl_k + 0.34) / 1.34, 0.0, 1.0)
+            ) * sss_vis;
+            vec3 f_wrap = vec3(
+                clamp((ndl_f + 0.68) / 1.68, 0.0, 1.0),
+                clamp((ndl_f + 0.56) / 1.56, 0.0, 1.0),
+                clamp((ndl_f + 0.50) / 1.50, 0.0, 1.0)
+            );
+            float b_wrap = clamp((ndl_b + 0.55) / 1.55, 0.0, 1.0);
+
+            // Studio 3-point key + cool-neutral fill + soft lower reflector bounce + crisp front-plane lift
+            vec3 irr = 0.64 * k_wrap + 0.24 * f_wrap + 0.12 * vec3(b_wrap);
+            vec3 lit_s = clamp(0.80 * irr + 0.20 * vec3(pow(NdotV_st, 0.55)), 0.0, 1.0);
+            vec3 sh_col = vec3(0.705, 0.585, 0.525);
+            vec3 hi_col = vec3(1.038, 1.022, 1.008);
+            vec3 skin_form = mix(sh_col, hi_col, smoothstep(vec3(0.0), vec3(1.0), lit_s));
+            vec3 lit_rgb = baseSrgb * skin_form;
+
+            // Hemoglobin subsurface glow peaking smoothly across the shadow terminator
+            float term_w = pow(clamp(1.0 - abs(ndl_k + 0.04), 0.0, 1.0), 1.75);
+            vec3 sss_glow = baseSrgb * vec3(1.12, 0.46, 0.30) * term_w * (0.072 * clamp(u_sss_strength * 3.2, 0.0, 1.0));
+
+            // Dual-lobe GGX satin skin specular (crisp T-zone micro-oil + broad velvety peach-fuzz sheen)
+            vec3 H_k = normalize(L_key + V_st);
+            float ndh_k = max(dot(N_st, H_k), 0.0);
+            float vdh_k = max(dot(V_st, H_k), 0.0);
+            float ndl_pos = max(ndl_k, 0.0);
+            float F_sk = 0.028 + 0.972 * pow(1.0 - vdh_k, 5.0);
+            float D_lobe1 = D_GGX(ndh_k, rough_st);
+            float D_lobe2 = D_GGX(ndh_k, min(0.92, rough_st + 0.30));
+            float spec_val = (0.62 * D_lobe1 + 0.38 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.48);
+            vec3 spec_st = vec3(1.0, 0.975, 0.955) * clamp(spec_val, 0.0, 0.22);
+
+            // Subtle studio rim separation + delicate peach-fuzz edge scatter
+            float rim_vis = smoothstep(0.03, 0.28, raw_ndv) * (0.55 + 0.45 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0));
+            float rim_f = pow(1.0 - NdotV_st, 2.8) * (u_rim_strength * 1.15) * rim_vis;
+            outSrgb = clamp(lit_rgb + sss_glow + spec_st + u_rim_color * rim_f, 0.0, 1.0);
+        } else {
+            // Non-skin studio head parts (eyeballs with wet corneal clearcoat + alpha-feathered hair brows)
+            float ndl_k = dot(N_st, L_key);
+            float ndl_f = dot(N_st, L_fill);
+            float k_w = clamp((ndl_k + 0.58) / 1.58, 0.0, 1.0) * sss_vis;
+            float f_w = clamp((ndl_f + 0.58) / 1.58, 0.0, 1.0);
+            float lum_f = mix(0.76, 1.03, clamp(0.68 * k_w + 0.32 * f_w, 0.0, 1.0));
+            vec3 lit_rgb = baseSrgb * lum_f;
+            vec3 spec_st = vec3(0.0);
+            if (u_clearcoat > 0.05) {
+                vec3 H_cc = normalize(L_key + V_st);
+                float ndh_cc = max(dot(N_st, H_cc), 0.0);
+                float D_cc = D_GGX(ndh_cc, clamp(u_clearcoat_roughness, 0.03, 0.40));
+                float F_cc = 0.04 + 0.96 * pow(1.0 - max(dot(V_st, H_cc), 0.0), 5.0);
+                float cc_val = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.24);
+                spec_st += vec3(1.0, 0.995, 0.99) * clamp(cc_val, 0.0, 0.55);
+            }
+            float rim_f = pow(1.0 - NdotV_st, 3.0) * (u_rim_strength * 0.75) * smoothstep(0.04, 0.28, raw_ndv);
+            outSrgb = clamp(lit_rgb + spec_st + u_rim_color * rim_f, 0.0, 1.0);
+        }
+
         if (u_target_bgra != 0) {
             fragColor = vec4(outSrgb.b, outSrgb.g, outSrgb.r, alpha);
         } else {

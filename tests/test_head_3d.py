@@ -23,8 +23,15 @@ if ROOT not in sys.path:
 
 from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
 from engine.characters._head_3d import (
+    _BROW_ATLAS_H,
+    _BROW_ATLAS_W,
+    _HEAD_NORM_SIZE,
+    _HEAD_ROUGH_SIZE,
     build_anatomical_head_3d,
+    build_head_3d_normal_map,
+    build_head_3d_roughness_map,
     deform_head_3d,
+    draw_eyebrow_3d_atlas,
     _eval_ear_relief,
     _eval_eyebrow_profile_2d,
     _eval_local_skull_abs_x,
@@ -32,8 +39,13 @@ from engine.characters._head_3d import (
     _eye_optical_params,
     _eyeball_alpha_to_r_uv,
 )
+from engine.characters._head_asset_3d import (
+    CANONICAL_MORPH_KEYS,
+    resolve_head_morph_weights,
+    save_studio_head_npz,
+)
 from engine.characters.presets import CharacterPresets
-from engine.characters.types import BodyType, FaceShape, HandPose
+from engine.characters.types import BodyType, Expression, FaceShape, HandPose
 
 
 def _assert_closed_oriented_mesh(name: str, verts: np.ndarray, tris: np.ndarray) -> float:
@@ -199,30 +211,32 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         len_nt = math.hypot(y_nas_t - sp.nose_tip_y, z_tip_v - z_nas_v)
         goode_r = (z_tip_v - z_chk_v) / max(1e-4, len_nt)
         dors_deg = math.degrees(math.atan2(z_tip_v - z_nas_v, max(1e-4, y_nas_t - sp.nose_tip_y)))
-        assert (0.46 <= goode_r <= 0.65), f"{nm}: Goode nasal projection ratio out of human range ({goode_r:.3f})"
-        assert (23.0 <= dors_deg <= 38.0), f"{nm}: nasal dorsum angle out of human range ({dors_deg:.1f} deg)"
+        assert (0.38 <= goode_r <= 0.58), f"{nm}: Goode nasal projection ratio out of restrained studio range ({goode_r:.3f})"
+        assert (21.0 <= dors_deg <= 34.0), f"{nm}: nasal dorsum angle out of restrained studio range ({dors_deg:.1f} deg)"
         nose_over_lip = z_tip_v - float(sv1[m_ulip, 2].max())
         assert (0.12 * sp.rx <= nose_over_lip <= 0.34 * sp.rx), (
             f"{nm}: nose tip projection unnatural ({nose_over_lip:+.2f}u over upper lip, rx={sp.rx:.1f})"
         )
-        # 6b. Studio Lower-Face Profile (Ricketts' E-Line): distinct upper/lower lip rolls, recessed stomion &
-        #     labiomental sulcus, and a proud sculpted Chin Eminence (`Pogonion`) stepping STRICTLY FORWARD ahead of sulcus!
+        # 6b. Restrained Studio Side Profile (`image_e49e40.png` 1:1):
+        #     - Trim upper lip (`ulip > stom + 0.14u`) cleanly ahead of restrained tucked lower lip (`ulip > llip + 0.45u`)
+        #     - Flat, non-curved-out vertical chin wall (`0.08 <= chin - sulc <= 0.70u`, `ulip - chin in 0.05..0.135*rx`)!
         m_stom_p = (np.abs(sv1[:, 0]) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.mouth_y) < 0.38)
         m_llip_p = (np.abs(sv1[:, 0]) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.mouth_y - sp.ry * 0.052)) < 0.55)
-        y_sulc_t = sp.mouth_y - sp.ry * (0.125 * sp.lip_full + 0.032)
+        y_sulc_t = sp.mouth_y - sp.ry * (0.125 * sp.lip_full + 0.036)
         m_sulc_p = (np.abs(sv1[:, 0]) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - y_sulc_t) < 0.55)
         z_ulip_v = float(sv1[m_ulip, 2].max())
         z_stom_v = float(sv1[m_stom_p, 2].max())
         z_llip_v = float(sv1[m_llip_p, 2].max())
         z_sulc_v = float(sv1[m_sulc_p, 2].max())
         z_chin_v = float(sv1[m_chin, 2].max())
-        assert z_ulip_v > z_stom_v + 0.20, f"{nm}: upper lip lacks 3D profile roll over stomion ({z_ulip_v:.2f} vs {z_stom_v:.2f})"
-        assert z_llip_v > z_sulc_v + 0.80, f"{nm}: lower lip lacks separation over labiomental sulcus ({z_llip_v:.2f} vs {z_sulc_v:.2f})"
-        assert z_chin_v > z_sulc_v + (0.25 if sp.is_child else 0.70), (
-            f"{nm}: weak/receding chin fails to step forward ahead of labiomental sulcus (chin={z_chin_v:.2f} vs sulc={z_sulc_v:.2f})"
+        assert z_ulip_v > z_stom_v + 0.14, f"{nm}: upper lip lacks clean separation over stomion ({z_ulip_v:.2f} vs {z_stom_v:.2f})"
+        assert z_ulip_v > z_llip_v + 0.45, f"{nm}: lower lip juts too far forward relative to upper lip ({z_ulip_v:.2f} vs {z_llip_v:.2f})"
+        assert z_llip_v > z_sulc_v + 0.70, f"{nm}: lower lip lacks separation over labiomental sulcus ({z_llip_v:.2f} vs {z_sulc_v:.2f})"
+        assert (0.08 <= (z_chin_v - z_sulc_v) <= 0.70), (
+            f"{nm}: chin curves too far out or recedes past sulcus (chin={z_chin_v:.2f} vs sulc={z_sulc_v:.2f})"
         )
-        assert (z_ulip_v - z_chin_v) <= (0.165 if sp.is_child else 0.145) * sp.rx, (
-            f"{nm}: receding chin in profile (ulip={z_ulip_v:.2f} vs chin={z_chin_v:.2f}, rx={sp.rx:.1f})"
+        assert (0.050 * sp.rx <= (z_ulip_v - z_chin_v) <= (0.135 if sp.is_child else 0.125) * sp.rx), (
+            f"{nm}: chin alignment off restrained studio profile (ulip={z_ulip_v:.2f} vs chin={z_chin_v:.2f}, rx={sp.rx:.1f})"
         )
         assert float(sv1[:, 1].min()) <= sp.neck_top_y - 4.0, (
             f"{nm}: cervical neck connector fails to overlap BareBodyData neck (min_y={sv1[:,1].min():.2f} vs neck_top={sp.neck_top_y:.2f})"
@@ -482,7 +496,10 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
             self.head_pitch = 0.0
 
     class _MockRig:
-        def __init__(self, byaw: float, hyaw: float, pitch: float, is_back: bool, gx: float):
+        def __init__(
+            self, byaw: float, hyaw: float, pitch: float, is_back: bool, gx: float,
+            expression=None,
+        ):
             self.config = cfg
             self.scale = 1.0
             self.rotation = 0.0
@@ -492,6 +509,7 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
             self._talk_head_pitch = pitch
             self._gaze_offset = (gx, 0.0)
             self._expr_gaze = (0.0, 0.0)
+            self.expression = expression
             self.hand_pose_L = HandPose.RELAXED
             self.hand_pose_R = HandPose.RELAXED
             self.body_parts = {
@@ -540,10 +558,164 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
     assert z_nose_by_pose["back"] < -16.5, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
     assert abs(eye_center_x["gaze_R"] - eye_center_x["front"]) > 0.35, "Eyeball gaze rotation did not move cornea"
 
+    # Verify live 3D expression-driven eyebrow articulation (`Expression.THINKING` asymmetrically lifts right brow!)
+    rig_neu = _MockRig(0.0, 0.0, 0.0, False, 0.0, expression=Expression.NEUTRAL)
+    rig_thk = _MockRig(0.0, 0.0, 0.0, False, 0.0, expression=Expression.THINKING)
+    _, _, dq_r0, dq_d0, pq0, _, _ = deform_bare_body_3d(b1, rig_neu, tilt_wrist_bone=True, apply_hand_psd=False)
+    _, _, _, _, _, _, bv_neu, _, _, _ = deform_head_3d(h1, rig_neu, dq_r0, dq_d0, pq0)
+    _, _, _, _, _, _, bv_thk, _, _, _ = deform_head_3d(h1, rig_thk, dq_r0, dq_d0, pq0)
+    r_mask = h1.brow_verts[:, 0] >= 0.0
+    l_mask = h1.brow_verts[:, 0] < 0.0
+    dy_r = float(np.mean(bv_thk[r_mask, 1] - bv_neu[r_mask, 1]))
+    dy_l = float(np.mean(bv_thk[l_mask, 1] - bv_neu[l_mask, 1]))
+    assert dy_r > dy_l + 0.08, f"THINKING expression did not asymmetrically raise right 3D brow (dy_R={dy_r:+.3f} vs dy_L={dy_l:+.3f})"
+
+
+def test_head_3d_studio_pbr_maps_and_feathered_brows() -> None:
+    """
+    Verifies Phase-B v2.0 Stage-1 Studio Skin PBR maps & feathered brow card UVs:
+      1. `build_head_3d_normal_map`: `(size, size, 3)` uint8 tangent-space normals centered on `(128,128,255)`
+         with genuine pore/lip/alar/ear surface variation and unit-length tangent normals.
+      2. `build_head_3d_roughness_map`: spatially varying glTF roughness where nose tip & lower lip T-zone
+         are strictly smoother (lower roughness) than matte outer jaw/neck/ears.
+      3. `brow_uvs`: front dome spans `[0,1]x[0,1]`, backfaces sample transparent `(0,0)` discard corner,
+         and `draw_eyebrow_3d_atlas()` executes cleanly with 256 deterministic directional hairs.
+    """
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+    h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+    sp = h1.specs
+
+    # 1. Normal map validation
+    nmap = build_head_3d_normal_map(h1, cfg, size=_HEAD_NORM_SIZE)
+    assert nmap.shape == (_HEAD_NORM_SIZE, _HEAD_NORM_SIZE, 3) and nmap.dtype == np.uint8
+    nv = nmap.astype(np.float32) / 255.0 * 2.0 - 1.0
+    n_len = np.linalg.norm(nv, axis=-1)
+    assert np.all((n_len >= 0.90) & (n_len <= 1.10)), "Normal map contains non-unit tangent vectors"
+    assert abs(float(np.mean(nmap[:, :, 2])) - 252.0) < 12.0, "Normal map Z mean drifted from neutral +Z"
+    assert float(np.std(nmap[:, :, 0])) > 1.5 and float(np.std(nmap[:, :, 1])) > 1.5, (
+        "Normal map is completely flat (missing pore/lip/alar/ear relief)"
+    )
+
+    # 2. Roughness map validation (T-zone & lower lip smoother than outer jaw/neck!)
+    rmap = build_head_3d_roughness_map(h1, cfg, size=_HEAD_ROUGH_SIZE)
+    assert rmap.shape == (_HEAD_ROUGH_SIZE, _HEAD_ROUGH_SIZE, 3) and rmap.dtype == np.uint8
+    assert np.array_equal(rmap[:, :, 0], rmap[:, :, 1]) and np.array_equal(rmap[:, :, 1], rmap[:, :, 2])
+
+    def _r_at(xw: float, yw: float) -> float:
+        sin_ph = max(-0.96, min(0.96, xw / max(1e-4, sp.rx)))
+        phi = math.asin(sin_ph)
+        sin_ps = max(-0.98, min(0.98, (yw - sp.head_cy) / max(1e-4, sp.ry)))
+        v_lat = math.asin(sin_ps) / (0.5 * math.pi)
+        u_n = 0.04 + 0.92 * (0.5 + phi / (2.0 * math.pi))
+        v_n = 0.06 + 0.82 * (0.5 * (1.0 - v_lat))
+        ix = max(0, min(_HEAD_ROUGH_SIZE - 1, int(u_n * _HEAD_ROUGH_SIZE)))
+        iy = max(0, min(_HEAD_ROUGH_SIZE - 1, int(v_n * _HEAD_ROUGH_SIZE)))
+        return float(rmap[iy, ix, 0]) / 255.0
+
+    r_ntip = _r_at(0.0, sp.nose_tip_y)
+    r_llip = _r_at(0.0, sp.mouth_y - sp.ry * 0.036 * sp.lip_full)
+    r_jaw = _r_at(sp.rx * 0.92, sp.mouth_y)
+    r_neck = _r_at(0.0, sp.chin_y - sp.ry * 0.22)
+    assert r_ntip < r_jaw - 0.15, f"Nose tip not smoother than matte jaw ({r_ntip:.2f} vs {r_jaw:.2f})"
+    assert r_llip < r_jaw - 0.20, f"Lower lip not smoother than matte jaw ({r_llip:.2f} vs {r_jaw:.2f})"
+    assert r_ntip < r_neck - 0.15, f"Nose tip not smoother than matte neck ({r_ntip:.2f} vs {r_neck:.2f})"
+
+    # 3. Feathered brow UVs + atlas generation smoke test
+    assert h1.brow_uvs is not None and h1.brow_uvs.shape == (len(h1.brow_verts), 2)
+    assert np.all((h1.brow_uvs >= 0.0) & (h1.brow_uvs <= 1.0))
+    front_b = h1.brow_colors[:, 3] >= 0.99
+    back_b = h1.brow_colors[:, 3] <= 0.01
+    assert np.any(front_b) and np.any(back_b), "Eyebrow shell must tag both front hair dome & backface discard verts"
+    assert float(h1.brow_uvs[front_b, 0].max() - h1.brow_uvs[front_b, 0].min()) > 0.90
+    assert np.allclose(h1.brow_uvs[back_b], 0.0), "Backface brow vertices must sample transparent (0,0) corner"
+
+    class _DummyCanvas:
+        def clear(self, *a, **kw): pass
+        def drawPath(self, *a, **kw): pass
+
+    class _DummySurface:
+        def __init__(self): self.canvas = _DummyCanvas()
+
+    draw_eyebrow_3d_atlas(_DummySurface(), h1, cfg)
+
+
+def test_head_3d_stage2_npz_blendshape_pipeline() -> None:
+    """
+    Verifies Phase-B v2.0 Stage-2 unified edge-loop `.npz` blendshape pipeline:
+      1. Saves a procedural base head + `morph_square`, `morph_child`, and `morph_jaw_width` deltas to `.npz`.
+      2. Resolves `CharacterConfig` morph weights accurately across `FaceShape`, archetype & DNA sliders.
+      3. Auto-loads the `.npz` through `build_anatomical_head_3d(config)` with `head_asset_path`, verifying
+         exact morph application, docking onto `BareBodyData` neck, smooth `neck -> head` DQS weights, and finite deformation.
+    """
+    import tempfile
+
+    assert "morph_square" in CANONICAL_MORPH_KEYS and "morph_child" in CANONICAL_MORPH_KEYS
+    base_cfg = replace(CharacterPresets.businessman(), face_shape=FaceShape.OVAL, head_3d=True)
+    b0 = build_bare_anatomical_body(base_cfg, scale_factor=100.0, subdiv_levels=0)
+    h_ref = build_anatomical_head_3d(b0, base_cfg, subdiv_levels=0)
+
+    # Synthesize compact valid closed base head + known additive morph delta along +X
+    bv = h_ref.skin_mesh.sim_verts.copy()
+    bt = h_ref.skin_mesh.sim_tris.astype(np.int32)
+    bq = h_ref.skin_mesh.sim_quads.astype(np.int32)
+    buv = np.zeros((len(bv), 2), dtype=np.float32)
+    buv[:, 0] = np.clip((bv[:, 0] / max(1e-4, float(np.abs(bv[:, 0]).max()))) * 0.4 + 0.5, 0.0, 1.0)
+    buv[:, 1] = np.clip(1.0 - (bv[:, 1] - float(bv[:, 1].min())) / max(1e-4, float(bv[:, 1].max() - bv[:, 1].min())), 0.0, 1.0)
+
+    jaw_mask = (bv[:, 1] < h_ref.specs.mouth_y).astype(np.float32)
+    morph_sq = np.zeros_like(bv)
+    morph_sq[:, 0] = np.sign(bv[:, 0]) * jaw_mask * 2.5
+    morph_ch = np.zeros_like(bv)
+    morph_ch[:, 1] = -0.3 * jaw_mask
+
+    with tempfile.TemporaryDirectory(prefix="head_npz_test_") as td:
+        npz_path = os.path.join(td, "head_base.npz")
+        save_studio_head_npz(
+            npz_path, bv, bt, buv,
+            quads=bq,
+            morphs={"morph_square": morph_sq, "morph_child": morph_ch},
+            landmarks={
+                "crown_y": float(h_ref.specs.chin_y + h_ref.specs.head_h),
+                "chin_y": float(h_ref.specs.chin_y),
+                "head_cz": float(h_ref.specs.head_cz),
+            },
+        )
+
+        # Morph weight resolver checks
+        sq_cfg = replace(base_cfg, face_shape=FaceShape.SQUARE, jaw_width=1.25)
+        w_sq = resolve_head_morph_weights(sq_cfg)
+        assert w_sq["morph_square"] == 1.0 and abs(w_sq["morph_jaw_width"] - 0.25) < 1e-5
+
+        # Auto-load via `head_asset_path` on OVAL vs SQUARE configs
+        class _AssetCfgProxy:
+            def __init__(self, base, path):
+                self._b = base
+                self.head_asset_path = path
+            def __getattr__(self, name):
+                return getattr(self._b, name)
+
+        h_oval = build_anatomical_head_3d(b0, _AssetCfgProxy(base_cfg, npz_path), subdiv_levels=0)
+        h_sq = build_anatomical_head_3d(b0, _AssetCfgProxy(sq_cfg, npz_path), subdiv_levels=0)
+
+        assert h_oval.skin_mesh.boundary_edges == 0 and h_oval.skin_mesh.non_manifold_edges == 0
+        assert h_sq.skin_mesh.boundary_edges == 0 and h_sq.skin_mesh.non_manifold_edges == 0
+        jaw_w_oval = float(np.abs(h_oval.skin_mesh.sim_verts[jaw_mask > 0.5, 0]).max())
+        jaw_w_sq = float(np.abs(h_sq.skin_mesh.sim_verts[jaw_mask > 0.5, 0]).max())
+        assert jaw_w_sq > jaw_w_oval + 2.0, f"morph_square failed to widen jaw ({jaw_w_sq:.2f} vs {jaw_w_oval:.2f})"
+
+        # Smooth cervical-to-head DQS skinning weights sum cleanly to 1.0
+        w_sum = np.sum(h_sq.skin_mesh.bone_weights, axis=1)
+        assert np.allclose(w_sum, 1.0, atol=1e-5)
+        assert float(h_sq.skin_mesh.bone_weights[:, 0].max()) > 0.99
+        assert float(h_sq.skin_mesh.bone_weights[:, 1].max()) > 0.50
+
 
 if __name__ == "__main__":
     test_head_3d_watertight_manifold_and_zero_bowties_all_faceshapes()
     test_head_3d_anatomical_realism_clearances_and_bodytypes()
     test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg()
     test_head_3d_dqs_turnaround_pitch_and_gaze_deformation()
-    print("ALL PHASE-B v15 STUDIO CHIN/MOUTH/PROFILE 3D HEAD TESTS PASSED!")
+    test_head_3d_studio_pbr_maps_and_feathered_brows()
+    test_head_3d_stage2_npz_blendshape_pipeline()
+    print("ALL PHASE-B v2.2 CLEAN STUDIO PROFILE 3D HEAD TESTS PASSED!")

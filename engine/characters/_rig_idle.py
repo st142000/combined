@@ -167,8 +167,9 @@ class _RigIdleMixin:
         tip_above_p2 = ua_t * _SHIRT_THINKING_TIP_SCALE.get(cfg.shirt_style, 0.095)
         drop_3d = sf * _BODY_THINKING_3D_DROP.get(cfg.body_type, 0.0454)
         desired_gap = (0.062 * sf_head_unscaled * self.scale) + (gap_adj / 240.0) * sf
+        head_3d_lift = (0.016 * sf * tw_val) if bool(getattr(cfg, "head_3d", False)) else 0.0
         local_tx = (dx_ratio - 0.032 * tw_val) * sf
-        local_ty = (mouth_bottom + desired_gap + tip_above_p2 - drop_3d + 0.102 * sf * tw_val) - head_y
+        local_ty = (mouth_bottom + desired_gap + tip_above_p2 - drop_3d + 0.102 * sf * tw_val - head_3d_lift) - head_y
 
         think_tilt = (-2.2 * tw_val) if "head" not in getattr(self, "_pose_override_joints", set()) else 0.0
         head_tilt = float(self.joint_angles.get("head", 0.0)) + think_tilt
