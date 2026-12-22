@@ -388,7 +388,9 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         assert (2.0 * hh_b30) >= sp.eye_open_ry * 0.70, f"{nm}: eyebrow body too thin/pencil-like ({2*hh_b30:.2f}u)"
         eye_in_x = sp.eye_x - sp.eye_open_rx
         eye_out_x = sp.eye_x + sp.eye_open_rx
-        assert abs(med_x - eye_in_x) <= sp.eye_open_rx * 0.35, f"{nm}: medial brow head misaligned with inner eye corner"
+        assert abs(med_x - eye_in_x) <= sp.eye_open_rx * 0.52 and med_x >= sp.rx * 0.10, (
+            f"{nm}: medial brow head misaligned with inner eye corner / glabella (med_x={med_x:.2f}, eye_in_x={eye_in_x:.2f})"
+        )
         assert lat_x >= eye_out_x + sp.eye_open_rx * 0.15, f"{nm}: lateral brow tail too short past outer eye corner"
 
         fh_m = (sv1[:, 2] > sp.head_cz) & (sv1[:, 1] > sp.eye_y)
@@ -723,6 +725,12 @@ def test_head_3d_studio_pbr_maps_and_feathered_brows() -> None:
     assert np.any(front_b) and np.any(back_b), "Eyebrow shell must tag both front hair dome & backface discard verts"
     assert float(h1.brow_uvs[front_b, 0].max() - h1.brow_uvs[front_b, 0].min()) > 0.90
     assert np.allclose(h1.brow_uvs[back_b], 0.0), "Backface brow vertices must sample transparent (0,0) corner"
+    # Zero UV-diagonal jump invariant: NO brow triangle may connect a bottom-edge vertex (`u > 0.05, v > 0.80`)
+    # directly to `(0.0, 0.0)` (which would slice across the dark brow center and draw a horizontal line below brows!)
+    bt_uv = h1.brow_uvs[h1.brow_tris]
+    has_bot = np.any((bt_uv[:, :, 0] > 0.05) & (bt_uv[:, :, 1] > 0.80), axis=1)
+    has_org = np.any((bt_uv[:, :, 0] < 0.0005) & (bt_uv[:, :, 1] < 0.0005), axis=1)
+    assert not np.any(has_bot & has_org), "Eyebrow triangle interpolates UV diagonally across dark brow core!"
 
     class _DummyCanvas:
         def clear(self, *a, **kw): pass

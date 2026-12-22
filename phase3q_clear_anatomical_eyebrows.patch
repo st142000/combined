@@ -1,0 +1,181 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -316,18 +316,19 @@
+     is_fem = str(getattr(config, "gender", "")).lower() in ("female", "woman", "f") or (
+         cid in ("woman_leader", "flavia", "female")
+     )
+-    # Classic Westmore / Feature-Film Studio Brow Span (`+17%` longer!):
+-    #   - Medial head (`eye_x - 1.16*open_rx`) aligns cleanly over the nasal alar wall / inner eye corner
+-    #   - Graceful lateral tail (`eye_x + 1.58*open_rx`) wraps smoothly around the lateral orbital rim!
+-    brow_w = eye_open_rx * 2.74 * float(prof.get("width_factor", 1.0))
++    # Real-Life Clinical Human Eyebrow Placement (Farkas / Westmore / Matros):
++    #   - Closer inter-brow glabella spacing: medial head at `eye_x - 1.29*open_rx` (~26 mm inter-brow gap,
++    #     aligned right over the medial supraorbital rim / nasal wall — never pushed wide apart!)
++    #   - Full graceful Westmore lateral tail wrapping around the outer orbital rim (`eye_x + 1.57*open_rx`)!
++    brow_w = eye_open_rx * 2.86 * float(prof.get("width_factor", 1.0))
+     # Realistic human eyebrow fullness (~5.5-6.5 mm male, ~4.5-5.0 mm female/child -> `brow_h` = body half-thickness reference)
+-    brow_h = eye_r * (0.242 if (is_fem or is_child) else 0.278) * float(prof.get("height_factor", 1.0)) * brow_th
+-    brow_x = (eye_x + eye_open_rx * 0.21) * brow_sp
+-    # Calm, relaxed supraorbital height (compensate 2D-Skia-only `brow_y_offset=0.010` on `woman_leader` preset so
+-    # female brows sit gracefully ABOVE male brows, never pulled down!)
++    brow_h = eye_r * (0.245 if (is_fem or is_child) else 0.285) * float(prof.get("height_factor", 1.0)) * brow_th
++    brow_x = (eye_x + eye_open_rx * 0.14) * brow_sp
++    # True human supraorbital rim height above pupil (`~15.5 mm` adult male = `0.068*hh`, `~16.9 mm` female = `0.074*hh`,
++    # `0.080*hh` child — seated right on the bony brow ridge instead of floating high up on the forehead!)
+     eff_y_off = brow_y_off - (0.010 if (cid == "woman_leader" and abs(brow_y_off - 0.010) < 1e-4) else 0.0)
+-    brow_base_h = hh * (0.095 if is_child else (0.092 if is_fem else 0.086))
+-    brow_y = eye_y + max(eye_open_ry * 2.65, brow_base_h) - eff_y_off * hh
++    brow_base_h = hh * (0.080 if is_child else (0.074 if is_fem else 0.068))
++    brow_y = eye_y + max(eye_open_ry * 2.15, brow_base_h) - eff_y_off * hh
+ 
+     return HeadLandmarkSpecs(
+         head_w=hw, head_h=hh, rx=rx, ry=ry, rz_front=rz_front, rz_back=rz_back,
+@@ -2446,6 +2447,11 @@
+     fh_mask = (skin_verts[:, 2] > sp.head_cz) & (skin_verts[:, 1] > sp.eye_y) & (skin_verts[:, 1] < sp.head_cy + sp.ry * 0.85)
+     fh_v = skin_verts[fh_mask].astype(np.float64)
+     fh_n = skin_norms[fh_mask].astype(np.float64)
++    # Exclude downward-facing orbital ceiling vertices (`ny < -0.35`) from brow IDW so the recessed eye socket
++    # never pulls the lower eyebrow border inward into the bony supraorbital rim!
++    outer_fh = fh_n[:, 1] > -0.35
++    fh_bv = fh_v[outer_fh] if np.sum(outer_fh) >= 12 else fh_v
++    fh_bn = fh_n[outer_fh] if np.sum(outer_fh) >= 12 else fh_n
+ 
+     all_v: List[Tuple[float, float, float]] = []
+     all_t: List[Tuple[int, int, int]] = []
+@@ -2469,28 +2475,33 @@
+             x_loc = sgn * x_abs
+             tz_loc = thick_z * (0.52 + 0.48 * math.sin(math.pi * (0.06 + 0.88 * t))) * (1.0 - 0.50 * (t ** 2.2))
+ 
+-            # Smooth 6-nearest IDW surface & normal interpolation across subdivided forehead mesh
+-            d2 = (fh_v[:, 0] - x_loc) ** 2 + (fh_v[:, 1] - y_loc) ** 2
+-            k_nn = min(6, len(d2))
+-            nn_idx = np.argpartition(d2, k_nn - 1)[:k_nn]
+-            w_nn = 1.0 / np.maximum(1e-4, d2[nn_idx])
+-            w_nn /= float(np.sum(w_nn))
+-            z_surf = float(np.sum(fh_v[nn_idx, 2] * w_nn))
+-            n_surf = np.sum(fh_n[nn_idx] * w_nn[:, None], axis=0)
+-            n_surf = n_surf / max(1e-6, float(np.linalg.norm(n_surf)))
+-            c_pt = np.array([x_loc, y_loc, z_surf], dtype=np.float64) + n_surf * (clear_base + tz_loc)
+-
+-            up_vec = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+-            up_vec -= n_surf * float(np.dot(up_vec, n_surf))
+-            up_vec /= max(1e-6, float(np.linalg.norm(up_vec)))
+-
++            # Exact per-ring-vertex conformal supraorbital projection:
++            # projects EVERY point `(x_loc, y_loc + sa * h_card)` directly onto the curved supraorbital
++            # forehead mesh and offsets strictly outward by `clear_base + tz_loc * (0.52 + 0.48 * ca)`!
++            # Guarantees 0.000 clipping AND 0.000 floating even right on top of the curved orbital brow bone!
+             ring_starts.append(len(all_v))
+             end_dens.append(h_dens)
+             for k in range(n_ring):
+                 ang = 2.0 * math.pi * k / float(n_ring)
+                 sa, ca = math.sin(ang), math.cos(ang)
+-                z_off = (ca * tz_loc) if ca >= 0.0 else (ca * tz_loc * 0.52)
+-                pt = c_pt + up_vec * (sa * h_card) + n_surf * z_off
++                yk = y_loc + sa * h_card
++                d2k = (fh_bv[:, 0] - x_loc) ** 2 + (fh_bv[:, 1] - yk) ** 2
++                k_nn = min(6, len(d2k))
++                nn_idx = np.argpartition(d2k, k_nn - 1)[:k_nn]
++                w_nn = 1.0 / np.maximum(1e-4, d2k[nn_idx])
++                w_nn /= float(np.sum(w_nn))
++                zk = float(np.sum(fh_bv[nn_idx, 2] * w_nn))
++                nk = np.sum(fh_bn[nn_idx] * w_nn[:, None], axis=0)
++                nk = nk / max(1e-6, float(np.linalg.norm(nk)))
++                # Strictly positive outward clearance `[clear_base, clear_base + 1.52 * tz_loc]` across entire brow pad
++                out_off = clear_base + tz_loc * ((0.52 + 1.00 * ca) if ca >= 0.0 else (0.52 + 0.36 * ca))
++                pt = np.array([x_loc, yk, zk], dtype=np.float64) + nk * out_off
++                # Exact clearance guard against full subdivided supraorbital rim (zero clipping anywhere!)
++                j_nr = int(np.argmin(np.sum((fh_v - pt[None, :]) ** 2, axis=1)))
++                cur_cl = float(np.dot(pt - fh_v[j_nr], fh_n[j_nr]))
++                min_cl = clear_base * 0.88
++                if cur_cl < min_cl:
++                    pt = pt + fh_n[j_nr] * (min_cl - cur_cl)
+                 all_v.append((float(pt[0]), float(pt[1]), float(pt[2])))
+                 if ca >= -0.05:
+                     # Front hair dome: crisp full-resolution UV mapping into `brow_atlas` (`u=t`, `v=0` top -> `1` bottom)
+@@ -3529,10 +3540,10 @@
+     top_pts, bot_pts = [], []
+     for k in range(41):
+         u = k / 40.0
+-        # Extends cleanly across `u = 0.05..0.95` while staying slender along the central interlocking spine
+-        env_u = _smoothstep(0.03, 0.22, u) * (1.0 - _smoothstep(0.74, 0.98, u))
++        # Extends cleanly across `u = 0.02..0.95` along the central interlocking spine (clear full length & breathable edges!)
++        env_u = _smoothstep(0.01, 0.14, u) * (1.0 - _smoothstep(0.76, 0.98, u))
+         spine_v = 0.50 - 0.04 * math.sin(math.pi * u)
+-        half_v = 0.20 * (env_u ** 0.72) * (1.0 - 0.28 * (u ** 1.7))
++        half_v = 0.23 * (env_u ** 0.68) * (1.0 - 0.28 * (u ** 1.7))
+         top_pts.append((u * W, (spine_v - half_v) * H))
+         bot_pts.append((u * W, (spine_v + half_v) * H))
+     p_bed.moveTo(*top_pts[0])
+@@ -3544,8 +3555,8 @@
+     canvas.drawPath(
+         p_bed,
+         skia.Paint(
+-            Color=skia.ColorSetARGB(72, *hr_deep),
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, W * 0.022),
++            Color=skia.ColorSetARGB(116, *hr_deep),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, W * 0.018),
+             AntiAlias=True,
+         ),
+     )
+@@ -3616,10 +3627,10 @@
+ 
+     layer_specs = (
+         # (name, count, u_min, u_max, v_spread_mul, w_lo, w_hi, len_mul, alpha_mul)
+-        ("deep_root", 240, 0.04, 0.93, 0.62, 2.0, 3.3, 0.86, 0.92),
+-        ("primary",   400, 0.015, 0.965, 0.92, 1.5, 2.7, 1.04, 1.00),
+-        ("spec_hi",   140, 0.05, 0.955, 0.72, 1.0, 1.8, 1.08, 0.80),
+-        ("wispy",      80, 0.01, 0.975, 1.12, 0.85, 1.45, 0.92, 0.56),
++        ("deep_root", 260, 0.02, 0.94, 0.66, 2.2, 3.6, 0.88, 0.98),
++        ("primary",   420, 0.01, 0.97, 0.92, 1.7, 3.0, 1.04, 1.00),
++        ("spec_hi",   140, 0.03, 0.96, 0.72, 1.1, 1.9, 1.08, 0.84),
++        ("wispy",      80, 0.008, 0.98, 1.10, 0.90, 1.55, 0.92, 0.62),
+     )
+ 
+     for layer_name, n_strands, u_lo, u_hi, v_mul, w_lo, w_hi, len_mul, a_mul in layer_specs:
+@@ -3657,10 +3668,10 @@
+             mx = 0.5 * (x0 + x1) - math.sin(ang) * float(rng.uniform(-2.2, 2.2)) * w_scale
+             my = 0.5 * (y0 + y1) - math.cos(ang) * bow
+ 
+-            # Full-span soft edge feathering (`u = 0.01..0.985` stays visibly groomed all the way to the fine tail tip!)
+-            med_fade = 0.52 + 0.48 * _smoothstep(0.01, 0.14, u0)
+-            tail_fade = 1.0 - 0.45 * _smoothstep(0.86, 0.99, u0)
+-            v_fade = _smoothstep(0.04, 0.18, min(v0, 1.0 - v0))
++            # Crisp full-span visibility right from the medial head (`u = 0.01`) all the way to the fine tapered tail tip!
++            med_fade = 0.72 + 0.28 * _smoothstep(0.005, 0.10, u0)
++            tail_fade = 1.0 - 0.42 * _smoothstep(0.88, 0.99, u0)
++            v_fade = _smoothstep(0.04, 0.16, min(v0, 1.0 - v0))
+             vis_e = med_fade * tail_fade * v_fade
+ 
+             if layer_name == "deep_root":
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -2498,20 +2498,22 @@
+         )
+ 
+         # Alpha-feathered multi-strand brow hairs rendered in translucent pass strictly over forehead depth buffer
++        # CRITICAL: keep `opacity=0.96` (< 0.98) so `gl_renderer` routes `mesh_head_brows` to the
++        # alpha-blended translucent pass (setting >= 0.98 triggers `u_alpha_pass=1` & discards all hair texels!).
+         mat_brow = GL3DMaterial(
+             color=(1.0, 1.0, 1.0, 1.0),
+             albedo_texture=brow_atlas,
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            opacity=0.98,
++            opacity=0.96,
+             roughness=0.52,
+             metallic=0.0,
+             ambient=0.24,
+             wrap_diffuse=0.48,
+             sss_strength=0.0,
+-            specular_strength=0.28,
+-            rim_strength=0.075,
+-            env_strength=0.05,
++            specular_strength=0.26,
++            rim_strength=0.07,
++            env_strength=0.04,
+             cast_shadows=False,
+             receive_shadows=False,
+         )

@@ -1,0 +1,651 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -50,7 +50,7 @@
+ from ._skinning_3d import _quat_from_axis_angle, _quat_mul, compute_normals_numba, skin_dqs_numba
+ 
+ _HEAD_ATLAS_SIZE: int = 2048
+-_EYE_ATLAS_SIZE: int = 512
++_EYE_ATLAS_SIZE: int = 1024
+ _BROW_ATLAS_W: int = 512
+ _BROW_ATLAS_H: int = 256
+ _HEAD_NORM_SIZE: int = 1024
+@@ -1961,15 +1961,18 @@
+         canth = tilt_rad * 0.42 * (1.0 if u_ap > 0.0 else -1.0)
+         return canth, canth
+ 
+-    # Skewed S-curve envelopes: upper peak shifted medially (`t^0.84`), lower nadir shifted laterally (`(1-t)^0.84`)
++    # Graceful expressive human almond S-curve envelopes:
++    #   - Higher upper exponent (`0.78`) replaces the stiff flat horizontal upper-lid bar with a sweeping arch
++    #     peaking medially (`t_pos ~ 0.42`) and flowing smoothly into a refined lifted outer canthus!
++    #   - Exact `env_u(0) == 1.0` & `env_l(0) == 1.0` preserves all clinical fissure H/W & iris-coverage ratios!
+     t_pos = 0.5 * (u_ap + 1.0)  # 0 = medial canthus, 1 = lateral canthus
+     s_u = 4.0 * (t_pos ** 0.84) * ((1.0 - t_pos) ** 1.18)
+-    env_u = max(0.0, min(1.0, s_u / 0.965)) ** 0.64
++    env_u = max(0.0, min(1.0, s_u / 0.965)) ** 0.78
+     s_l = 4.0 * (t_pos ** 1.18) * ((1.0 - t_pos) ** 0.84)
+-    env_l = max(0.0, min(1.0, s_l / 0.965)) ** 0.68
+-
+-    # Subtle medial lacrimal dip at inner corner (`u_ap -> -1`) + natural positive canthal tilt (`u_ap -> +1`)
+-    med_dip = -math.radians(1.4) * ((1.0 - t_pos) ** 2.6)
++    env_l = max(0.0, min(1.0, s_l / 0.965)) ** 0.74
++
++    # Refined medial lacrimal tear-duct dip at inner corner (`u_ap -> -1`) + natural positive canthal tilt
++    med_dip = -math.radians(1.8) * ((1.0 - t_pos) ** 2.5)
+     canthal_y = tilt_rad * 0.42 * u_ap + med_dip
+ 
+     ay_u = math.radians(up_deg) * env_u + canthal_y
+@@ -2023,9 +2026,9 @@
+     lash_col = (hr_d[0], hr_d[1], hr_d[2], 1.0)
+     lash_boost = max(0.0, min(1.0, float(getattr(config, "lash_weight", 0.0) if config is not None else 0.0)))
+     liner_boost = max(0.0, min(1.0, float(getattr(config, "eyeliner_intensity", 0.0) if config is not None else 0.0)))
+-    # Sculpted warm-terracotta supratarsal crease & natural lower pretarsal shadow (studio portrait depth)
+-    crease_col = (sr * 0.80, sg * 0.70, sb * 0.66, 1.0)
+-    lo_fold_col = (sr * 0.91, sg * 0.84, sb * 0.82, 1.0)
++    # Warm translucent subsurface terracotta supratarsal crease & delicate lower pretarsal contour (zero muddy gray!)
++    crease_col = (sr * 0.83, sg * 0.70, sb * 0.64, 1.0)
++    lo_fold_col = (sr * 0.92, sg * 0.84, sb * 0.81, 1.0)
+ 
+     up_deg, lo_deg, _ = _eye_optical_params(sp, config)
+ 
+@@ -2033,7 +2036,7 @@
+     all_t: List[Tuple[int, int, int]] = []
+     all_c: List[Tuple[float, float, float, float]] = []
+ 
+-    n_u = 32
++    n_u = 40
+     r_ball = sp.eye_r
+     # Extend eyelid shell past the eyeball's `±66 deg` opening (`±74 deg`) so medial & lateral canthi
+     # anchor solidly INTO the bony orbital skin wall with ZERO exposed white sclera behind the corner!
+@@ -2091,20 +2094,20 @@
+                 r_l1   = r_ball * (1.022 + cornea_pad + 0.068 * th_sc)
+                 r_pt1  = r_ball * (1.022 + cornea_pad + 0.094 * th_sc)
+                 r_pt2  = r_ball * (1.022 + cornea_pad + 0.098 * th_sc)
+-                # Sculpted studio 3D supratarsal crease (`-0.044 * r_ball` crisp fold beneath orbital hood!)
+-                cr_depth = 0.044 * _smoothstep(0.05, 0.35, open_env)
++                # Sculpted studio 3D supratarsal crease (`-0.048 * r_ball` clean fold tucked gracefully beneath upper hood!)
++                cr_depth = 0.048 * _smoothstep(0.05, 0.35, open_env)
+                 r_cr   = r_ball * (1.022 + cornea_pad + (0.098 * th_sc - cr_depth))
+                 r_hd   = r_ball * (1.022 + cornea_pad * 0.65 + 0.108 * th_sc)
+                 r_ob   = r_ball * (1.022 + cornea_pad * 0.25 + 0.072 * th_sc)
+                 r_far  = r_ball * 0.938
+ 
+-                # Rich natural upper lash-root shadow along outer ciliary edge (heavier laterally, scaled by archetype/DNA)
+-                lash_w = _smoothstep(0.10, 0.38, open_env) * (0.62 + 0.38 * _smoothstep(-0.65, 0.45, u_ap))
+-                up_lash_k = min(0.98, (0.92 if (is_fem or sp.is_child) else 0.84) + 0.14 * max(lash_boost, liner_boost))
+-                c_wl  = _mix_c(waterline_col, lash_col, 0.34 * lash_w)
++                # Crisp, refined ciliary lash-root definition (feathered cleanly toward medial corner — zero thick marker band!)
++                lash_w = _smoothstep(0.10, 0.42, open_env) * (0.48 + 0.52 * _smoothstep(-0.55, 0.48, u_ap))
++                up_lash_k = min(0.96, (0.86 if (is_fem or sp.is_child) else 0.78) + 0.16 * max(lash_boost, liner_boost))
++                c_wl  = _mix_c(waterline_col, lash_col, 0.28 * lash_w)
+                 c_l1  = _mix_c(lid_col, lash_col, up_lash_k * lash_w)
+-                c_pt1 = _mix_c(lid_col, lash_col, (0.30 if (is_fem or sp.is_child) else 0.24) * lash_w)
+-                c_cr  = _mix_c(lid_col, crease_col, 0.95 * _smoothstep(0.06, 0.35, open_env))
++                c_pt1 = _mix_c(lid_col, lash_col, (0.20 if (is_fem or sp.is_child) else 0.14) * lash_w)
++                c_cr  = _mix_c(lid_col, crease_col, 0.88 * _smoothstep(0.08, 0.38, open_env))
+                 c_hd  = lid_col
+             else:
+                 ay_edge = ay_l_raw + seal_ov
+@@ -2139,9 +2142,9 @@
+                 c_cr  = _mix_c(lid_col, lo_fold_col, 0.65 * _smoothstep(0.08, 0.38, open_env))
+                 c_hd  = lid_col
+ 
+-            # Subtle moist pink medial lacrimal caruncle tucked inside the inner eye corner (`u_ap < -0.72`)
+-            car_w = (1.0 - _smoothstep(-1.02, -0.72, u_ap)) * _smoothstep(-1.12, -0.96, u_ap)
+-            c_wl_eff = _mix_c(c_wl, caruncle_col, 0.58 * car_w) if car_w > 1e-3 else c_wl
++            # Living moist rose medial lacrimal caruncle (`plica semilunaris`) tucked inside inner eye corner (`u_ap < -0.70`)
++            car_w = (1.0 - _smoothstep(-1.02, -0.70, u_ap)) * _smoothstep(-1.14, -0.95, u_ap)
++            c_wl_eff = _mix_c(c_wl, caruncle_col, 0.76 * car_w) if car_w > 1e-3 else c_wl
+             back_c = (sr * 0.84, sg * 0.82, sb * 0.80, 1.0)
+             ring_pts = (
+                 (_sphere_pt(cx, cy, cz, r_in_b, ax, ay_edge), c_wl_eff),
+@@ -2188,19 +2191,20 @@
+ 
+     def _add_upper_lash_fringe(cx: float, cy: float, cz: float, sgn: float) -> None:
+         """
+-        Appends a watertight, gracefully curved, organically tapered 3D upper eyelash fringe
+-        curling gently forward & upward off the upper ciliary margin (thicker toward the outer
+-        lateral third, creating authentic studio lash definition in front, 3/4, and 90-deg profile!).
++        Appends a high-resolution, organically tapered, softly clumped 3D studio upper eyelash fringe
++        (and a whisper-delicate outer lower ciliary accent) curling gracefully off the lid margins:
++          - Sleeker root tapering to fine wispy tips (`0.14 * l_th`) — ZERO chunky black horizontal visor bar!
++          - Multi-frequency organic tuft modulation along length & upward curl for authentic 3/4 & 88-deg realism!
+         """
+-        n_ls = 20
++        n_ls = 36
+         n_lr = 6
+         l_starts: List[int] = []
+-        lash_len_max = r_ball * ((0.205 if is_fem else (0.185 if sp.is_child else 0.140)) * (1.0 + 0.28 * lash_boost))
+-        lash_th_base = max(0.062, r_ball * ((0.036 if (is_fem or sp.is_child) else 0.027) * (1.0 + 0.24 * max(lash_boost, liner_boost))))
++        lash_len_max = r_ball * ((0.195 if is_fem else (0.165 if sp.is_child else 0.125)) * (1.0 + 0.28 * lash_boost))
++        lash_th_base = max(0.044, r_ball * ((0.025 if (is_fem or sp.is_child) else 0.018) * (1.0 + 0.24 * max(lash_boost, liner_boost))))
+ 
+         for i in range(n_ls + 1):
+             t_l = i / float(n_ls)
+-            u_ap = -0.68 + 1.62 * t_l  # inner-medial to outer lateral corner!
++            u_ap = -0.62 + 1.56 * t_l  # delicate medial start -> gracefully winged outer lateral corner
+             u = u_ap * 0.86
+             ax = sgn * (u * ang_x_max)
+             ay_u_raw, ay_l_raw = _eval_palpebral_opening(u_ap, up_deg, lo_deg, sp.eye_tilt_rad)
+@@ -2208,38 +2212,37 @@
+             cornea_pad = 0.054 * _gauss(u_ap, 0.44)
+             th_sc = 0.58 + 0.42 * (open_env ** 0.72)
+ 
+-            # Anchor root seamlessly inside the upper ciliary margin (`r_l1`)
+-            r_root = r_ball * (1.022 + cornea_pad + 0.058 * th_sc)
+-            ay_root = ay_u_raw + math.radians(1.6) * (0.55 + 0.45 * open_env)
+-
+-            # Organic lash length envelope: shorter medially, fullest & subtly winged across lateral third!
+-            env_l = (math.sin(math.pi * t_l) ** 0.65) * (0.52 + 0.62 * _smoothstep(0.15, 0.78, t_l))
+-            l_len = lash_len_max * env_l
+-            l_th = lash_th_base * (0.35 + 0.65 * env_l)
++            # Anchor root tightly inside upper ciliary margin (`ay_root + 1.1 deg` -> clean crisp lash line!)
++            r_root = r_ball * (1.022 + cornea_pad + 0.052 * th_sc)
++            ay_root = ay_u_raw + math.radians(1.1) * (0.55 + 0.45 * open_env)
++
++            # Organic feathered tuft length & curl modulation (shorter/finer medially, gracefully winged laterally!)
++            tuft_mod = 1.0 + 0.15 * math.sin(t_l * 29.0 + 0.6) + 0.09 * math.cos(t_l * 49.0)
++            env_l = (math.sin(math.pi * t_l) ** 0.72) * (0.42 + 0.68 * _smoothstep(0.18, 0.82, t_l))
++            l_len = lash_len_max * env_l * (0.88 + 0.12 * tuft_mod)
++            l_th = lash_th_base * (0.28 + 0.72 * env_l)
+ 
+             p_root = np.asarray(_sphere_pt(cx, cy, cz, r_root, ax, ay_root), dtype=np.float64)
+-            # Local outward normal & upward curl direction (`forward +Z`, gentle lateral fan, upward curl!)
+             rad_dir = p_root - np.array([cx, cy, cz], dtype=np.float64)
+             rad_dir /= max(1e-6, float(np.linalg.norm(rad_dir)))
+-            # Curl gently outward (`+rad_dir`), slightly upward (`+Y`), and slightly fanned laterally (`+sgn*X`)
+-            curl_dir = rad_dir * 0.84 + np.array([sgn * 0.22 * max(0.0, u_ap), 0.50 + 0.14 * max(0.0, u_ap), 0.18], dtype=np.float64)
++            curl_dir = rad_dir * 0.82 + np.array([sgn * 0.26 * max(0.0, u_ap), 0.54 + 0.16 * max(0.0, u_ap), 0.20], dtype=np.float64)
+             curl_dir /= max(1e-6, float(np.linalg.norm(curl_dir)))
+             up_n = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+             up_n -= curl_dir * float(np.dot(up_n, curl_dir))
+             up_n /= max(1e-6, float(np.linalg.norm(up_n)))
+ 
+-            p_mid = p_root + curl_dir * (l_len * 0.52) - up_n * (l_len * 0.06)
+-            p_tip = p_root + curl_dir * l_len + up_n * (l_len * 0.16)
+-
+-            c_dark = lash_col
+-            c_tip = (lash_col[0] * 0.85, lash_col[1] * 0.85, lash_col[2] * 0.85, 1.0)
++            p_mid = p_root + curl_dir * (l_len * 0.54) - up_n * (l_len * 0.05)
++            p_tip = p_root + curl_dir * l_len + up_n * (l_len * 0.22)
++
++            c_root = lash_col
++            c_tip = (min(1.0, lash_col[0] * 1.18 + 0.04), min(1.0, lash_col[1] * 1.16 + 0.03), min(1.0, lash_col[2] * 1.12 + 0.02), 1.0)
+             ring_6 = (
+-                (p_root - up_n * (l_th * 0.85), c_dark),
+-                (p_mid  - up_n * (l_th * 0.45), c_dark),
++                (p_root - up_n * (l_th * 0.72), c_root),
++                (p_mid  - up_n * (l_th * 0.32), c_root),
+                 (p_tip,                         c_tip),
+-                (p_tip  + up_n * (l_th * 0.28), c_tip),
+-                (p_mid  + up_n * (l_th * 0.65), c_dark),
+-                (p_root + up_n * (l_th * 0.95), c_dark),
++                (p_tip  + up_n * (l_th * 0.14), c_tip),
++                (p_mid  + up_n * (l_th * 0.44), c_root),
++                (p_root + up_n * (l_th * 0.78), c_root),
+             )
+             l_starts.append(len(all_v))
+             for pt_v, col_v in ring_6:
+@@ -3821,12 +3824,15 @@
+ 
+ def draw_eyeball_3d_atlas(atlas: Surface, cfg: Any) -> None:
+     """
+-    Bakes a high-resolution studio-grade 512x512 optical-pole 3D eyeball texture synced 1:1 with
+-    `_eyeball_alpha_to_r_uv()` (~150 px iris diameter!):
+-      - Natural warm porcelain-ivory sclera with subtle peripheral conjunctival warmth & delicate corner blush.
+-      - Softly feathered dark limbal ring, multi-layered radial iris stroma fibers (96 trabeculae),
+-        organic scalloped collarette & peripupillary amber ring, delicate crypts, and lower corneal caustic glow.
+-      - Curved upper-eyelid ambient cast shadow + crisp studio softbox catchlight & secondary bounce glint.
++    Bakes a high-budget feature-film studio 1024x1024 optical-pole 3D eyeball texture synced 1:1 with
++    `_eyeball_alpha_to_r_uv()` (~295 px iris diameter!):
++      - Warm porcelain-ivory sclera with realistic circumferential orbital ambient occlusion, subtle rosy
++        canthal warmth, and whisper-fine peripheral episcleral vessels (never sterile ping-pong white!).
++      - Jewel-like concave translucent iris bowl: crisp dark slate-charcoal limbal ring, 180+ curved
++        multi-scale stroma fibers & radial crypts, concentric contraction furrows, golden-amber scalloped
++        collarette, and luminous opposite-key corneal refraction caustic crescent (alive even on dark brown eyes!).
++      - Arched upper-eyelid cast shadow following the real curved upper lid + crisp unclipped studio
++        softbox window catchlight, secondary fill bounce glint, sky-dome reflection veil & lower tear sparkle!
+     """
+     canvas = atlas.canvas
+     S = float(_EYE_ATLAS_SIZE)
+@@ -3836,106 +3842,177 @@
+         getattr(cfg, "body_type", None) is not None and str(getattr(cfg.body_type, "value", "")).lower() == "child"
+     )
+ 
+-    # 1. Natural porcelain-ivory sclera (never sterile #FFFFFF, gently warming toward outer canthal corners!)
++    # 1. Warm porcelain-ivory sclera with realistic orbital depth falloff toward medial/lateral corners
+     scl_grad = skia.GradientShader.MakeRadial(
+         center=skia.Point(cx, cy), radius=0.49 * S,
+         colors=[
+-            skia.ColorSetARGB(255, 250, 249, 247),
+-            skia.ColorSetARGB(255, 246, 244, 242),
+-            skia.ColorSetARGB(255, 238, 229, 228),
+-            skia.ColorSetARGB(255, 218, 192, 190),
++            skia.ColorSetARGB(255, 250, 248, 245),
++            skia.ColorSetARGB(255, 244, 241, 238),
++            skia.ColorSetARGB(255, 232, 218, 215),
++            skia.ColorSetARGB(255, 206, 174, 172),
+         ],
+-        positions=[0.0, 0.44, 0.68, 1.0],
++        positions=[0.0, 0.36, 0.62, 1.0],
+     )
+     canvas.drawRect(skia.Rect(0.0, 0.0, S, S), skia.Paint(Shader=scl_grad, AntiAlias=True))
+ 
+-    # Ultra-subtle peripheral conjunctival warmth far out near medial/lateral corners (`alpha > 42 deg`)
+-    vein_col = (205, 138, 135)
++    # Soft circumferential orbital ambient occlusion around outer sclera (grounds eyeball cleanly inside wet socket!)
++    orb_ao = skia.GradientShader.MakeRadial(
++        center=skia.Point(cx, cy + 0.015 * S), radius=0.44 * S,
++        colors=[
++            skia.ColorSetARGB(0, 62, 42, 46),
++            skia.ColorSetARGB(18, 62, 42, 46),
++            skia.ColorSetARGB(62, 54, 34, 40),
++        ],
++        positions=[0.0, 0.58, 1.0],
++    )
++    canvas.drawRect(skia.Rect(0.0, 0.0, S, S), skia.Paint(Shader=orb_ao, AntiAlias=True))
++
++    # Whisper-fine branching episcleral micro-vessels strictly in outer canthal periphery (`alpha > 42 deg`)
++    vein_col = (196, 122, 120)
+     vein_p = skia.Paint(
+-        Color=skia.ColorSetARGB(22, *vein_col),
++        Color=skia.ColorSetARGB(20, *vein_col),
+         Style=skia.Paint.kStroke_Style,
+-        StrokeWidth=1.0,
+-        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.9),
++        StrokeWidth=max(1.0, S * 0.0016),
++        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0014 * S),
+         AntiAlias=True,
+     )
+-    r_sc_in = _eyeball_alpha_to_r_uv(math.radians(40.0)) * S
+-    r_sc_out = _eyeball_alpha_to_r_uv(math.radians(66.0)) * S
++    r_sc_in = _eyeball_alpha_to_r_uv(math.radians(42.0)) * S
++    r_sc_out = _eyeball_alpha_to_r_uv(math.radians(68.0)) * S
+     for side_a in (0.0, math.pi):
+         for k_v in (-2, -1, 0, 1, 2):
+-            a0 = side_a + math.radians(k_v * 11.5)
+-            a1 = a0 + math.radians(4.0 * math.sin(k_v * 1.7 + side_a))
+-            canvas.drawLine(
+-                cx + math.cos(a0) * r_sc_out, cy + math.sin(a0) * r_sc_out,
+-                cx + math.cos(a1) * r_sc_in,  cy + math.sin(a1) * r_sc_in,
+-                vein_p,
+-            )
+-
+-    # 2. Exact ophthalmological iris & pupil radii synced 1:1 with `_eyeball_alpha_to_r_uv()`
++            a0 = side_a + math.radians(k_v * 11.0)
++            am = a0 + math.radians(3.5 * math.sin(k_v * 1.9 + side_a))
++            a1 = a0 + math.radians(5.2 * math.cos(k_v * 1.4 + side_a))
++            rm = 0.52 * (r_sc_in + r_sc_out)
++            vp = skia.Path()
++            vp.moveTo(cx + math.cos(a0) * r_sc_out, cy + math.sin(a0) * r_sc_out)
++            vp.quadTo(cx + math.cos(am) * rm, cy + math.sin(am) * rm, cx + math.cos(a1) * r_sc_in, cy + math.sin(a1) * r_sc_in)
++            canvas.drawPath(vp, vein_p)
++
++    # 2. Studio-Calibrated Luminous Iris Palette (ensures even dark brown eyes sparkle with warm honey/chestnut depth!)
+     raw_ec = getattr(cfg, "eye_color", None) if cfg else None
++    base_rgb = (
++        (clamp_u8(raw_ec[0]), clamp_u8(raw_ec[1]), clamp_u8(raw_ec[2]))
++        if raw_ec is not None else (86, 58, 36)
++    )
++    # Gentle studio exposure lift on very dark irises so internal stroma & amber caustics read vividly at all distances
++    lum_e = (0.299 * base_rgb[0] + 0.587 * base_rgb[1] + 0.114 * base_rgb[2]) / 255.0
++    lift = 1.0 + max(0.0, (0.36 - lum_e)) * 1.45
+     iris_rgb = (
+-        (clamp_u8(raw_ec[0]), clamp_u8(raw_ec[1]), clamp_u8(raw_ec[2]))
+-        if raw_ec is not None else (78, 55, 38)
++        clamp_u8(int(base_rgb[0] * lift + 10)),
++        clamp_u8(int(base_rgb[1] * lift + 6)),
++        clamp_u8(int(base_rgb[2] * lift + 2)),
+     )
+     iris_hi = (
+-        min(255, int(iris_rgb[0] * 1.50 + 28)),
+-        min(255, int(iris_rgb[1] * 1.46 + 24)),
+-        min(255, int(iris_rgb[2] * 1.38 + 18)),
+-    )
+-    iris_warm = (
+-        min(255, int(iris_rgb[0] * 1.35 + 36)),
+-        min(255, int(iris_rgb[1] * 1.18 + 20)),
+-        min(255, int(iris_rgb[2] * 0.92 + 8)),
+-    )
+-    iris_dark = shade_rgb(iris_rgb, 0.28)
+-    iris_limbus = shade_rgb(iris_rgb, 0.18)
++        clamp_u8(int(iris_rgb[0] * 1.58 + 38)),
++        clamp_u8(int(iris_rgb[1] * 1.50 + 28)),
++        clamp_u8(int(iris_rgb[2] * 1.32 + 14)),
++    )
++    iris_amber = (
++        clamp_u8(int(min(255, iris_rgb[0] * 1.48 + 64))),
++        clamp_u8(int(min(255, iris_rgb[1] * 1.30 + 42))),
++        clamp_u8(int(min(255, iris_rgb[2] * 0.90 + 12))),
++    )
++    iris_dark = shade_rgb(iris_rgb, 0.30)
++    # Crisp deep slate-charcoal limbal ring (subtle cool depth separates iris cleanly from warm sclera!)
++    iris_limbus = (
++        clamp_u8(int(iris_rgb[0] * 0.18 + 14)),
++        clamp_u8(int(iris_rgb[1] * 0.20 + 17)),
++        clamp_u8(int(iris_rgb[2] * 0.24 + 24)),
++    )
+     p_mul = max(0.70, min(1.35, float(getattr(cfg, "pupil_size", 1.0) if cfg else 1.0)))
+ 
+     alpha_iris_rad = math.radians(24.4 if is_child else 21.8)
+     r_iris = _eyeball_alpha_to_r_uv(alpha_iris_rad) * S
+-    r_pupil = _eyeball_alpha_to_r_uv(alpha_iris_rad * 0.32 * p_mul) * S
+-
+-    # Softly feathered corneal limbal transition halo (`1.04 * r_iris`) so iris blends organically into sclera!
++    # Bright-studio constricted pupil (`0.275 * alpha_iris` -> reveals +16% more jewel-like iris stroma ring!)
++    r_pupil = _eyeball_alpha_to_r_uv(alpha_iris_rad * 0.275 * p_mul) * S
++
++    # Soft translucent corneal-arcus bluish-pearl outer limbal transition (`1.07 * r_iris`)
+     lim_halo = skia.GradientShader.MakeRadial(
+-        center=skia.Point(cx, cy), radius=r_iris * 1.07,
++        center=skia.Point(cx, cy), radius=r_iris * 1.08,
+         colors=[
+             skia.ColorSetARGB(255, *iris_limbus),
+-            skia.ColorSetARGB(220, *iris_limbus),
+-            skia.ColorSetARGB(0, *iris_limbus),
++            skia.ColorSetARGB(230, *iris_limbus),
++            skia.ColorSetARGB(55, 195, 206, 218),
++            skia.ColorSetARGB(0, 195, 206, 218),
+         ],
+-        positions=[0.84, 0.94, 1.0],
+-    )
+-    canvas.drawCircle(cx, cy, r_iris * 1.07, skia.Paint(Shader=lim_halo, AntiAlias=True))
+-
+-    # Rich multi-zone iris base gradient (deep limbal border -> luminous mid-stroma -> warm collarette!)
++        positions=[0.83, 0.92, 0.965, 1.0],
++    )
++    canvas.drawCircle(cx, cy, r_iris * 1.08, skia.Paint(Shader=lim_halo, AntiAlias=True))
++
++    # Rich multi-zone concave iris base (warm golden-amber center -> luminous mid-stroma -> deep limbal border)
+     ir_grad = skia.GradientShader.MakeRadial(
+         center=skia.Point(cx, cy), radius=r_iris,
+         colors=[
+-            skia.ColorSetARGB(255, *iris_warm),
++            skia.ColorSetARGB(255, *iris_amber),
+             skia.ColorSetARGB(255, *iris_hi),
+             skia.ColorSetARGB(255, *iris_rgb),
+             skia.ColorSetARGB(255, *iris_dark),
+             skia.ColorSetARGB(255, *iris_limbus),
+         ],
+-        positions=[0.0, 0.44, 0.68, 0.87, 1.0],
++        positions=[0.0, 0.42, 0.66, 0.85, 1.0],
+     )
+     canvas.drawCircle(cx, cy, r_iris, skia.Paint(Shader=ir_grad, AntiAlias=True))
+ 
+-    # 3. High-detail 96-fiber radial iris stroma trabeculae + delicate dark crypts
+-    fib_hi = skia.Paint(Color=skia.ColorSetARGB(58, *iris_hi), Style=skia.Paint.kStroke_Style, StrokeWidth=1.15, AntiAlias=True)
+-    fib_dk = skia.Paint(Color=skia.ColorSetARGB(46, *iris_dark), Style=skia.Paint.kStroke_Style, StrokeWidth=1.10, AntiAlias=True)
+-    for k in range(96):
+-        ang = 2.0 * math.pi * k / 96.0
++    # 3. High-Budget Multi-Scale Procedural Iris Stroma (crypts + 160 curved radial trabeculae + golden tufts + furrows)
++    canvas.save()
++    clip_ir = skia.Path()
++    clip_ir.addCircle(cx, cy, r_iris * 0.985)
++    canvas.clipPath(clip_ir, doAntiAlias=True)
++
++    # 3a. Deep radial Fuchs' crypt valleys (organic depth texture beneath bright stroma fibers)
++    crypt_p = skia.Paint(
++        Color=skia.ColorSetARGB(64, *iris_dark),
++        Style=skia.Paint.kStroke_Style,
++        StrokeWidth=max(1.8, r_iris * 0.024),
++        StrokeCap=skia.Paint.kRound_Cap,
++        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.8, r_iris * 0.010)),
++        AntiAlias=True,
++    )
++    for k in range(42):
++        ang = 2.0 * math.pi * (k + 0.3 * math.sin(k * 2.7)) / 42.0
++        r0_c = r_pupil * (1.12 + 0.25 * ((k * 5) % 4) / 3.0)
++        r1_c = r_iris * (0.64 + 0.22 * ((k * 7) % 5) / 4.0)
+         ca, sa = math.cos(ang), math.sin(ang)
+-        r0_f = r_pupil * (1.06 + 0.14 * ((k * 7) % 5) / 4.0)
+-        r1_f = r_iris * (0.78 + 0.14 * ((k * 11) % 5) / 4.0)
+-        p_use = fib_hi if (k % 2 == 0) else fib_dk
+-        canvas.drawLine(cx + ca * r0_f, cy + sa * r0_f, cx + ca * r1_f, cy + sa * r1_f, p_use)
+-
+-    # Organic scalloped iris collarette ring (`~0.50 * r_iris`)
++        canvas.drawLine(cx + ca * r0_c, cy + sa * r0_c, cx + ca * r1_c, cy + sa * r1_c, crypt_p)
++
++    # 3b. 160 wavy organic radial stroma fibers (curved quadratic paths — never rigid geometric spokes!)
++    fib_hi = skia.Paint(Color=skia.ColorSetARGB(72, *iris_hi), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, r_iris * 0.012), AntiAlias=True)
++    fib_mid = skia.Paint(Color=skia.ColorSetARGB(58, *iris_amber), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, r_iris * 0.014), AntiAlias=True)
++    fib_dk = skia.Paint(Color=skia.ColorSetARGB(54, *iris_dark), Style=skia.Paint.kStroke_Style, StrokeWidth=max(1.0, r_iris * 0.012), AntiAlias=True)
++    for k in range(160):
++        ang = 2.0 * math.pi * k / 160.0
++        wiggle = math.radians(2.4 * math.sin(k * 3.17) + 1.3 * math.cos(k * 5.41))
++        r0_f = r_pupil * (1.03 + 0.16 * ((k * 7) % 5) / 4.0)
++        r1_f = r_iris * (0.74 + 0.18 * ((k * 11) % 5) / 4.0)
++        rm_f = 0.52 * (r0_f + r1_f)
++        fp = skia.Path()
++        fp.moveTo(cx + math.cos(ang) * r0_f, cy + math.sin(ang) * r0_f)
++        fp.quadTo(
++            cx + math.cos(ang + wiggle) * rm_f, cy + math.sin(ang + wiggle) * rm_f,
++            cx + math.cos(ang - wiggle * 0.35) * r1_f, cy + math.sin(ang - wiggle * 0.35) * r1_f,
++        )
++        p_use = fib_mid if (k % 5 == 0) else (fib_hi if (k % 2 == 0) else fib_dk)
++        canvas.drawPath(fp, p_use)
++
++    # 3c. Subtle concentric iris contraction furrows (`0.72` and `0.83 * r_iris`)
++    for fur_r, fur_a in ((0.72, 34), (0.83, 42)):
++        canvas.drawCircle(
++            cx, cy, r_iris * fur_r,
++            skia.Paint(
++                Color=skia.ColorSetARGB(fur_a, *iris_dark),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=max(1.2, r_iris * 0.012),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.8, r_iris * 0.008)),
++                AntiAlias=True,
++            ),
++        )
++
++    # 3d. Organic scalloped luminous golden-amber collarette ring (`~0.50 * r_iris`)
+     col_p = skia.Path()
+-    for k in range(48):
+-        ang = 2.0 * math.pi * k / 48.0
+-        rr = r_iris * (0.48 + 0.045 * math.sin(ang * 9.0 + 0.4) + 0.025 * math.cos(ang * 15.0))
++    for k in range(64):
++        ang = 2.0 * math.pi * k / 64.0
++        rr = r_iris * (0.49 + 0.052 * math.sin(ang * 11.0 + 0.5) + 0.028 * math.cos(ang * 19.0 - 0.3))
+         px_c, py_c = cx + math.cos(ang) * rr, cy + math.sin(ang) * rr
+         if k == 0:
+             col_p.moveTo(px_c, py_c)
+@@ -3945,54 +4022,119 @@
+     canvas.drawPath(
+         col_p,
+         skia.Paint(
+-            Color=skia.ColorSetARGB(62, *iris_warm),
++            Color=skia.ColorSetARGB(96, *iris_amber),
+             Style=skia.Paint.kStroke_Style,
+-            StrokeWidth=2.0,
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.4),
++            StrokeWidth=max(2.0, r_iris * 0.028),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.2, r_iris * 0.014)),
+             AntiAlias=True,
+         ),
+     )
+ 
+-    # 4. Corneal caustic internal refraction glow (bright luminous crescent on lower-right iris opposite key light!)
++    # 4. Luminous Corneal Refraction Caustic Crescent (opposite upper-left key light -> lower-right iris crystal glow!)
+     caustic_g = skia.GradientShader.MakeRadial(
+-        center=skia.Point(cx + r_iris * 0.14, cy + r_iris * 0.38), radius=r_iris * 0.56,
+-        colors=[skia.ColorSetARGB(108, *iris_hi), skia.ColorSetARGB(36, *iris_warm), skia.ColorSetARGB(0, *iris_hi)],
+-        positions=[0.0, 0.55, 1.0],
+-    )
+-    canvas.drawCircle(cx + r_iris * 0.14, cy + r_iris * 0.38, r_iris * 0.56, skia.Paint(Shader=caustic_g, AntiAlias=True))
+-
+-    # 5. Deep jet-black pupil with subtly feathered pupillary border
++        center=skia.Point(cx + r_iris * 0.22, cy + r_iris * 0.36), radius=r_iris * 0.64,
++        colors=[
++            skia.ColorSetARGB(168, *iris_amber),
++            skia.ColorSetARGB(112, *iris_hi),
++            skia.ColorSetARGB(0, *iris_hi),
++        ],
++        positions=[0.0, 0.50, 1.0],
++    )
++    canvas.drawCircle(cx + r_iris * 0.22, cy + r_iris * 0.36, r_iris * 0.64, skia.Paint(Shader=caustic_g, AntiAlias=True))
++
++    # Extra crisp golden inner-caustic highlight along lower-right collarette edge
++    caustic_hi = skia.GradientShader.MakeRadial(
++        center=skia.Point(cx + r_iris * 0.28, cy + r_iris * 0.38), radius=r_iris * 0.30,
++        colors=[skia.ColorSetARGB(120, 255, 224, 158), skia.ColorSetARGB(0, 255, 224, 158)],
++        positions=[0.0, 1.0],
++    )
++    canvas.drawCircle(cx + r_iris * 0.28, cy + r_iris * 0.38, r_iris * 0.30, skia.Paint(Shader=caustic_hi, AntiAlias=True))
++
++    # Crisp inner limbal vignette inside the clipped iris disc (reinforces deep jewel edge)
++    lim_in = skia.GradientShader.MakeRadial(
++        center=skia.Point(cx, cy), radius=r_iris,
++        colors=[skia.ColorSetARGB(0, *iris_limbus), skia.ColorSetARGB(0, *iris_limbus), skia.ColorSetARGB(190, *iris_limbus)],
++        positions=[0.0, 0.80, 1.0],
++    )
++    canvas.drawCircle(cx, cy, r_iris, skia.Paint(Shader=lim_in, AntiAlias=True))
++    canvas.restore()
++
++    # 5. Deep velvet-black pupil with fine dark pupillary ruff border
+     canvas.drawCircle(
+-        cx, cy, r_pupil * 1.06,
+-        skia.Paint(Color=skia.ColorSetARGB(195, 12, 10, 12), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.2), AntiAlias=True),
+-    )
+-    canvas.drawCircle(cx, cy, r_pupil, skia.Paint(Color=skia.ColorSetARGB(255, 8, 9, 13), AntiAlias=True))
+-
+-    # 6. Soft curved upper-eyelid ambient occlusion cast across upper sclera & upper iris dome!
+-    lid_sh = skia.GradientShader.MakeLinear(
+-        points=[skia.Point(cx, cy - r_iris * 1.30), skia.Point(cx, cy - r_iris * 0.22)],
+-        colors=[
+-            skia.ColorSetARGB(136, 26, 20, 28),
+-            skia.ColorSetARGB(66, 26, 20, 28),
+-            skia.ColorSetARGB(0, 26, 20, 28),
+-        ],
+-        positions=[0.0, 0.48, 1.0],
+-    )
+-    canvas.drawRect(skia.Rect(0.0, 0.0, S, cy), skia.Paint(Shader=lid_sh, AntiAlias=True))
+-
+-    # 7. Crisp studio softbox primary corneal catchlight (tilted rounded window reflection, off-pupil!) + subtle secondary bounce
++        cx, cy, r_pupil * 1.07,
++        skia.Paint(Color=skia.ColorSetARGB(185, 10, 8, 12), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.0, r_iris * 0.012)), AntiAlias=True),
++    )
++    canvas.drawCircle(cx, cy, r_pupil, skia.Paint(Color=skia.ColorSetARGB(255, 6, 7, 11), AntiAlias=True))
++
++    # 6. Arched Curved Upper-Eyelid Cast Shadow (follows the real arched upper eyelid across upper sclera & upper 26% of iris!)
++    lid_arc = skia.Path()
++    lid_arc.moveTo(0.0, 0.0)
++    lid_arc.lineTo(S, 0.0)
++    lid_arc.lineTo(S, cy - r_iris * 0.10)
++    lid_arc.quadTo(cx, cy - r_iris * 0.56, 0.0, cy - r_iris * 0.10)
++    lid_arc.close()
++    canvas.drawPath(
++        lid_arc,
++        skia.Paint(
++            Color=skia.ColorSetARGB(112, 22, 16, 26),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, r_iris * 0.20),
++            AntiAlias=True,
++        ),
++    )
++
++    # 7. Wet Corneal Reflections: subtle upper sky-dome veil + crisp UNCLIPPED studio softbox catchlight + fill glint + tear sparkle!
++    # 7a. Translucent sky-dome glass reflection across upper cornea
++    sky_g = skia.GradientShader.MakeRadial(
++        center=skia.Point(cx - r_iris * 0.14, cy - r_iris * 0.30), radius=r_iris * 0.72,
++        colors=[skia.ColorSetARGB(34, 232, 242, 255), skia.ColorSetARGB(0, 232, 242, 255)],
++        positions=[0.0, 1.0],
++    )
++    canvas.drawCircle(cx - r_iris * 0.14, cy - r_iris * 0.30, r_iris * 0.72, skia.Paint(Shader=sky_g, AntiAlias=True))
++
++    # 7b. Crisp primary curved studio softbox window catchlight positioned cleanly BELOW upper lid margin (`-0.30, -0.22`)!
++    cl_x, cl_y = cx - r_iris * 0.30, cy - r_iris * 0.22
++    # Soft bloom halo behind catchlight
++    bloom_g = skia.GradientShader.MakeRadial(
++        center=skia.Point(cl_x, cl_y), radius=r_iris * 0.34,
++        colors=[skia.ColorSetARGB(72, 255, 255, 255), skia.ColorSetARGB(0, 255, 255, 255)],
++        positions=[0.0, 1.0],
++    )
++    canvas.drawCircle(cl_x, cl_y, r_iris * 0.34, skia.Paint(Shader=bloom_g, AntiAlias=True))
+     canvas.save()
+-    canvas.translate(cx - r_iris * 0.36, cy - r_iris * 0.34)
+-    canvas.rotate(-22.0)
++    canvas.translate(cl_x, cl_y)
++    canvas.rotate(-24.0)
+     canvas.drawRoundRect(
+-        skia.Rect.MakeXYWH(-r_iris * 0.18, -r_iris * 0.13, r_iris * 0.36, r_iris * 0.26),
+-        r_iris * 0.08, r_iris * 0.08,
+-        skia.Paint(Color=skia.ColorSetARGB(252, 255, 255, 255), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.5), AntiAlias=True),
++        skia.Rect.MakeXYWH(-r_iris * 0.21, -r_iris * 0.15, r_iris * 0.42, r_iris * 0.30),
++        r_iris * 0.09, r_iris * 0.09,
++        skia.Paint(Color=skia.ColorSetARGB(255, 255, 255, 255), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.5, S * 0.0007)), AntiAlias=True),
+     )
+     canvas.restore()
++
++    # 7c. Crisp secondary studio fill bounce catchlight inside the lower-right caustic glow
+     canvas.drawCircle(
+-        cx + r_iris * 0.32, cy + r_iris * 0.34, r_iris * 0.068,
+-        skia.Paint(Color=skia.ColorSetARGB(182, 255, 252, 248), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.5), AntiAlias=True),
++        cx + r_iris * 0.34, cy + r_iris * 0.28, r_iris * 0.088,
++        skia.Paint(Color=skia.ColorSetARGB(225, 255, 252, 245), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.5, S * 0.0008)), AntiAlias=True),
++    )
++    # Tiny crisp tertiary rim sparkle at upper-right limbus (high-budget lens realism)
++    canvas.drawCircle(
++        cx + r_iris * 0.46, cy - r_iris * 0.18, r_iris * 0.042,
++        skia.Paint(Color=skia.ColorSetARGB(155, 242, 248, 255), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.4, S * 0.0006)), AntiAlias=True),
++    )
++
++    # 7d. Delicate wet lower tear-meniscus sparkle arc right along lower limbus/sclera margin
++    tear_p = skia.Path()
++    tear_p.moveTo(cx - r_iris * 0.55, cy + r_iris * 0.86)
++    tear_p.quadTo(cx, cy + r_iris * 1.00, cx + r_iris * 0.55, cy + r_iris * 0.86)
++    canvas.drawPath(
++        tear_p,
++        skia.Paint(
++            Color=skia.ColorSetARGB(105, 255, 255, 255),
++            Style=skia.Paint.kStroke_Style,
++            StrokeWidth=max(1.4, r_iris * 0.032),
++            StrokeCap=skia.Paint.kRound_Cap,
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.0, r_iris * 0.022)),
++            AntiAlias=True,
++        ),
+     )
+ 
+ 
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -2458,16 +2458,16 @@
+             albedo_texture=eye_atlas,
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.06,
++            roughness=0.045,
+             metallic=0.0,
+-            ambient=0.34,
++            ambient=0.36,
+             wrap_diffuse=0.44,
+             sss_strength=0.0,
+-            specular_strength=0.88,
+-            clearcoat=0.95,
+-            clearcoat_roughness=0.05,
+-            rim_strength=0.07,
+-            env_strength=0.30,
++            specular_strength=0.95,
++            clearcoat=1.0,
++            clearcoat_roughness=0.035,
++            rim_strength=0.08,
++            env_strength=0.34,
+             cast_shadows=False,
+             receive_shadows=False,
+         )
+@@ -2480,13 +2480,13 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.48,
++            roughness=0.55,
+             metallic=0.0,
+             ambient=0.22,
+             wrap_diffuse=0.46,
+-            sss_strength=0.30,
+-            specular_strength=0.46,
+-            rim_strength=0.085,
++            sss_strength=0.34,
++            specular_strength=0.60,
++            rim_strength=0.095,
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+             cast_shadows=False,
