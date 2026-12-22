@@ -957,6 +957,15 @@ def build_bare_anatomical_body(
     r_top = rings[-1]
     nk_r_x = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
     nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
+    if config is not None and bool(getattr(config, "head_3d", False)):
+        _cid_nk = str(getattr(config, "character_id", "") or "").lower()
+        _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
+        _is_ch_nk = (_cid_nk == "child") or (_bt_nk == "child")
+        _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
+        _rx_mul = 1.00 if _is_ch_nk else (1.14 if _is_ath_nk else 1.09)
+        _rz_mul = 1.10 if _is_ch_nk else (1.18 if _is_ath_nk else 1.16)
+        nk_r_x = min(sh_x_hyb * 0.49, nk_r_x * _rx_mul)
+        nk_r_z = min(td_base * 0.365, nk_r_x * 0.94, nk_r_z * _rz_mul)
     # Monotonic Y spacing (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`) and smooth Z sweep
     # with ZERO inward trench and ZERO downward-facing overhanging shelf across the front throat!
     nk_zc_top = tw_2d * 0.088

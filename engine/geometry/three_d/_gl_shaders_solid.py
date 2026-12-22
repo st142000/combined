@@ -451,11 +451,13 @@ void main() {
             vec3 irr = 0.66 * k_wrap + 0.26 * f_wrap + 0.08 * vec3(b_wrap);
             vec3 lit_s = clamp(0.92 * irr + 0.08 * vec3(pow(NdotV_st, 0.65)), 0.0, 1.0);
 
-            // Luminance-adaptive warm shadow floor (preserves melanin depth on dark skin & rosy depth on fair skin)
+            // Luminance-adaptive warm shadow floor & highlight ceiling (prevents R=255 blowout on light skin
+            // while preserving rich warm melanin contrast on medium & dark complexions)
             float skin_luma = dot(baseSrgb, vec3(0.299, 0.587, 0.114));
-            float dark_t = clamp((0.68 - skin_luma) / 0.34, 0.0, 1.0);
-            vec3 sh_col = mix(vec3(0.545, 0.405, 0.355), vec3(0.440, 0.300, 0.250), dark_t);
-            vec3 hi_col = vec3(1.058, 1.040, 1.024);
+            float dark_t = clamp((0.76 - skin_luma) / 0.38, 0.0, 1.0);
+            float fair_t = clamp((skin_luma - 0.78) / 0.14, 0.0, 1.0);
+            vec3 sh_col = mix(vec3(0.540, 0.402, 0.352), vec3(0.425, 0.285, 0.238), dark_t);
+            vec3 hi_col = mix(vec3(1.042, 1.026, 1.012), vec3(0.968, 0.952, 0.940), fair_t);
             vec3 skin_form = mix(sh_col, hi_col, smoothstep(vec3(0.02), vec3(0.96), lit_s));
             vec3 lit_rgb = baseSrgb * skin_form;
 

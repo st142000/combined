@@ -858,6 +858,15 @@ def build_garment_shell(
     # ── Open Uniform-Width Convex Rolled Crew / Scoop Neckline Collar Band (`UV_GARMENT_COLLAR`) ──
     nk_r_x = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
     nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
+    if config is not None and bool(getattr(config, "head_3d", False)):
+        _cid_nk = str(getattr(config, "character_id", "") or "").lower()
+        _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
+        _is_ch_nk = (_cid_nk == "child") or (_bt_nk == "child")
+        _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
+        _rx_mul = 1.00 if _is_ch_nk else (1.14 if _is_ath_nk else 1.09)
+        _rz_mul = 1.10 if _is_ch_nk else (1.18 if _is_ath_nk else 1.16)
+        nk_r_x = min(sh_x_hyb * 0.49, nk_r_x * _rx_mul)
+        nk_r_z = min(td_base * 0.365, nk_r_x * 0.94, nk_r_z * _rz_mul)
     top_f_z = float(builder.verts[rings[-1][0]][2])
     top_b_z = abs(float(builder.verts[rings[-1][8]][2]))
     nk_zc = min(tw_2d * 0.056, max(0.0, top_f_z * 0.74 - nk_r_z * 1.08))

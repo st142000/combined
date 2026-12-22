@@ -2257,7 +2257,7 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         ambient=0.22 if use_head_3d else 0.23,
         wrap_diffuse=0.46 if use_head_3d else 0.52,
         sss_strength=0.34 if use_head_3d else 0.20,
-        specular_strength=0.62 if use_head_3d else 0.035,
+        specular_strength=0.66 if use_head_3d else 0.035,
         rim_strength=0.095 if use_head_3d else 0.045,
         rim_color=(1.0, 0.96, 0.92) if use_head_3d else (1.0, 0.95, 0.90),
         env_strength=0.04 if use_head_3d else 0.02,

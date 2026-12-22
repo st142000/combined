@@ -198,6 +198,14 @@ def compute_head_landmark_specs(
     td_base = max(min(torso_w_2d * 0.34, sh_x_hyb * 0.85, torso_h_2d * 0.365), torso_h_2d * 0.23)
     nk_r_x = min(sh_x_hyb * 0.46, max(torso_w_2d * 0.135, 0.50 * w_nk_mid * 1.02))
     nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
+    if config is not None and bool(getattr(config, "head_3d", False)):
+        _cid_nk = str(getattr(config, "character_id", "") or "").lower()
+        _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
+        _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
+        _rx_mul = 1.00 if is_child else (1.14 if _is_ath_nk else 1.09)
+        _rz_mul = 1.10 if is_child else (1.18 if _is_ath_nk else 1.16)
+        nk_r_x = min(sh_x_hyb * 0.49, nk_r_x * _rx_mul)
+        nk_r_z = min(td_base * 0.365, nk_r_x * 0.94, nk_r_z * _rz_mul)
     nk_zc = torso_w_2d * 0.088
 
     chin_l_cfg = float(getattr(config, "chin_length", 1.0) if config else 1.0)
@@ -658,7 +666,88 @@ def _eval_craniofacial_surface(
     return x, y, z, max(0.68, min(1.0, ao))
 
 
-def _sample_body_neck_dock(
+def _sample_body_neck_rim_polar(
+    body: Any,
+    sp: HeadLandmarkSpecs,
+    phi_vals: Sequence[float],
+) -> Tuple[float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Samples `BareBodyData`'s EXACT trimmed neck boundary ring (`y_cut = neck_base_y + 0.14 * nk_span`)
+    and tucked skirt ring (`y_skirt`) in polar coordinates at all 72 head meridian angles `phi_vals`.
+    Returns `(y_dock, y_skirt, x_dock, z_dock, w_ch_dock, x_sk, z_sk, w_ch_sk, zc_dock)`.
+    """
+    n_m = len(phi_vals)
+    phi_arr = np.asarray(phi_vals, dtype=np.float64)
+    nk_span = max(1e-4, sp.neck_top_y - sp.neck_base_y)
+    y_cut = sp.neck_base_y + 0.14 * nk_span
+    y_sk_tgt = sp.neck_base_y - 0.12 * nk_span
+    zc_base = sp.neck_zc * 0.56
+
+    # Analytical fallback
+    y_dock = y_cut
+    y_skirt = y_dock - max(1.10, nk_span * 0.22)
+    x_dock = (sp.neck_rx * 1.045) * np.sin(phi_arr)
+    z_dock = zc_base + (sp.neck_rz * 1.02) * np.cos(phi_arr)
+    w_ch_dock = np.full((n_m,), 0.34, dtype=np.float64)
+    x_sk = (sp.neck_rx * 1.08) * np.sin(phi_arr)
+    z_sk = zc_base * 0.80 + (sp.neck_rz * 1.05) * np.cos(phi_arr)
+    w_ch_sk = np.full((n_m,), 0.62, dtype=np.float64)
+    zc_dock = float(zc_base)
+
+    if body is None or not hasattr(body, "mesh") or not hasattr(body, "body_region_id"):
+        return y_dock, y_skirt, x_dock, z_dock, w_ch_dock, x_sk, z_sk, w_ch_sk, zc_dock
+
+    sv = body.mesh.sim_verts
+    st = body.mesh.sim_tris
+    reg = body.body_region_id
+    bw = body.mesh.bone_weights
+    bi = body.mesh.bone_ids
+    b_chest = BONE_INDEX["spine_chest"]
+
+    def _interp_ring(pts: np.ndarray, w_ch_pts: np.ndarray, z_ctr: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        ang = np.arctan2(pts[:, 0], pts[:, 2] - z_ctr)
+        order = np.argsort(ang)
+        a_s = ang[order]
+        x_s = pts[order, 0]
+        z_s = pts[order, 2]
+        w_s = w_ch_pts[order]
+        # Wrap periodically at [-pi, +pi] for exact C0 periodic interpolation
+        a_ext = np.concatenate([a_s[-2:] - 2.0 * math.pi, a_s, a_s[:2] + 2.0 * math.pi])
+        x_ext = np.concatenate([x_s[-2:], x_s, x_s[:2]])
+        z_ext = np.concatenate([z_s[-2:], z_s, z_s[:2]])
+        w_ext = np.concatenate([w_s[-2:], w_s, w_s[:2]])
+        return (
+            np.interp(phi_arr, a_ext, x_ext),
+            np.interp(phi_arr, a_ext, z_ext),
+            np.interp(phi_arr, a_ext, w_ext),
+        )
+
+    st_cy = sv[st, 1].mean(axis=1)
+    st_reg = reg[st[:, 0]]
+    drop_m = (st_reg == 0) & (st_cy > y_cut)
+    if np.any(drop_m):
+        kept_v = np.unique(st[~drop_m])
+        drop_v = np.unique(st[drop_m])
+        bnd_v = np.intersect1d(kept_v, drop_v, assume_unique=True)
+        if len(bnd_v) >= 8:
+            bp = sv[bnd_v]
+            bw_c = np.sum(bw[bnd_v] * (bi[bnd_v] == b_chest), axis=1)
+            y_dock = float(np.mean(bp[:, 1]))
+            zc_dock = float(0.5 * (bp[:, 2].min() + bp[:, 2].max()))
+            x_dock, z_dock, w_ch_dock = _interp_ring(bp, bw_c, zc_dock)
+            y_skirt = y_dock - max(1.10, nk_span * 0.22)
+
+    sk_m = (reg == 0) & (np.abs(sv[:, 1] - y_sk_tgt) < max(0.85, nk_span * 0.16)) & (np.abs(sv[:, 0]) < sp.neck_rx * 1.65)
+    if np.sum(sk_m) >= 8:
+        sp_pts = sv[sk_m]
+        sw_c = np.sum(bw[sk_m] * (bi[sk_m] == b_chest), axis=1)
+        zc_sk = float(0.5 * (sp_pts[:, 2].min() + sp_pts[:, 2].max()))
+        x_sk, z_sk, w_ch_sk = _interp_ring(sp_pts, sw_c, zc_sk)
+
+    return y_dock, y_skirt, x_dock, z_dock, w_ch_dock, x_sk, z_sk, w_ch_sk, zc_dock
+
+
+def _sample_body_neck_dock_legacy(
     body: Any,
     sp: HeadLandmarkSpecs,
 ) -> Tuple[float, float, float, float, float, float, float, float, float]:
@@ -1905,14 +1994,74 @@ def build_anatomical_head_3d(
         np.linspace(+0.08, +0.92, 14),
     ])
 
+    # ── UNIFIED SINGLE-MANIFOLD 72-MERIDIAN HEAD + SUBMENTAL FLOOR + CERVICAL NECK ──
+    # Sample `BareBodyData`'s exact trimmed boundary rim at all 72 meridian angles so the head flows
+    # continuously with ZERO T-junction from crown -> face -> chin/jaw/occiput -> submental/nuchal fillet -> neck -> body!
+    b_chest = BONE_INDEX["spine_chest"]
+    neck_dock_y, y_skirt, x_dock, z_dock, w_ch_dock, x_sk, z_sk, w_ch_sk, zc_dock = _sample_body_neck_rim_polar(
+        body, sp, phi_vals,
+    )
+    # Anatomical upper-cervical throat/SCM/nape target contour (sleekly nested inside mandibular jawline & occiput)
+    jaw_rx_ref = _eval_local_skull_abs_x(sp.chin_y + sp.ry * 0.24, zc_dock + sp.neck_rz * 0.10, sp, config)
+    dock_rx_max = max(1e-4, float(np.max(np.abs(x_dock))))
+    # Keep neck realistically full (~0.94..0.98 * dock_rx) while staying cleanly inside slim/heart jawlines
+    upper_rx_ratio = min(0.985, max(0.86, (jaw_rx_ref * 0.94) / dock_rx_max))
+    zf_dock_max = float(np.max(z_dock))
+    zb_dock_min = float(np.min(z_dock))
+
+    # Precompute upper-cervical transition target (`nk_entry` right below chin/jaw/nuchal hollow) for every meridian `phi_i`
+    nk_entry_x = np.zeros(n_mer, dtype=np.float64)
+    nk_entry_y = np.zeros(n_mer, dtype=np.float64)
+    nk_entry_z = np.zeros(n_mer, dtype=np.float64)
+    for i, phi_i in enumerate(phi_vals):
+        cp = math.cos(phi_i)
+        sp_p = math.sin(phi_i)
+        back_w = max(0.0, -cp)
+        front_w = max(0.0, cp)
+        # Front throat shifts slightly forward toward chin; posterior nape curves gently inward at nuchal hollow
+        x_e = x_dock[i] * upper_rx_ratio
+        # Smooth anatomical elevation: at front (`cp=1`) right at `chin_y + 0.10u`, rising to `chin_y + 0.22*ry` at posterior nuchal base
+        back_el = (0.5 * (1.0 - cp)) ** 1.20
+        y_e = sp.chin_y + 0.12 + (sp.ry * (0.16 if sp.is_child else 0.22)) * back_el
+        # Front throat sits cleanly behind chin menton; back nape sits just slightly forward of occipital dome (concave nuchal curve)
+        z_e = z_dock[i] + (sp.neck_rz * 0.10) * (front_w ** 1.4) + (sp.neck_rz * 0.04) * (back_w ** 1.4)
+        nk_entry_x[i] = x_e
+        nk_entry_y[i] = y_e
+        nk_entry_z[i] = z_e
+
     all_rings: List[List[int]] = []
-    for v_lat in face_lats:
+    for r_idx, v_lat in enumerate(face_lats):
+        v_f = float(v_lat)
         r_ids: List[int] = []
-        for phi_i in phi_vals:
-            px, py, pz, ao_v = _eval_craniofacial_surface(phi_i, float(v_lat), sp, config)
-            if float(v_lat) < -0.74:
-                ao_v *= 1.0 - 0.032 * _smoothstep(-0.74, -0.94, float(v_lat))
-            r_ids.append(builder.add_vert((px, py, pz), dict(w_head), tether=1.0, ao=ao_v))
+        for i, phi_i in enumerate(phi_vals):
+            px, py, pz, ao_v = _eval_craniofacial_surface(phi_i, v_f, sp, config)
+            # Smoothly open the lower-posterior & lateral skull (`v_lat < -0.58`) into the upper-cervical entry loop
+            # instead of collapsing to a south-pole pinch, while keeping the anterior chin wall & menton 100% crisp!
+            if v_f < -0.58:
+                cp = math.cos(phi_i)
+                # Anterior chin (`cp > 0.55`) holds its exact sculpted profile down to `v_lat = -0.86`, then sweeps back onto submental floor
+                front_hold = _smoothstep(0.32, 0.86, cp)
+                t_lat = _smoothstep(-0.58, -0.94, v_f)
+                t_front = _smoothstep(-0.84, -0.94, v_f)
+                # Side & back blend smoothly from skull jaw/occiput into `nk_entry`; front sweeps backward toward hyoid
+                w_open = (1.0 - front_hold) * (t_lat ** 1.45) + front_hold * (0.42 * (t_front ** 1.25))
+                if w_open > 1e-5:
+                    # Target on submental floor (front) or upper cervical neck (side/back)
+                    tx = nk_entry_x[i]
+                    ty = max(sp.chin_y + 0.04, nk_entry_y[i])
+                    tz = nk_entry_z[i]
+                    px = px * (1.0 - w_open) + tx * w_open
+                    py = max(sp.chin_y, py * (1.0 - w_open) + ty * w_open)
+                    pz = pz * (1.0 - w_open) + tz * w_open
+            if v_f < -0.74:
+                ao_v *= 1.0 - 0.024 * _smoothstep(-0.74, -0.94, v_f)
+            # Subtle posterior upper-nape neck bone blend right at the bottom-back ring (`v_lat < -0.82`)
+            w_v = dict(w_head)
+            if v_f < -0.82:
+                bw_n = max(0.0, -math.cos(phi_i)) * _smoothstep(-0.82, -0.94, v_f) * 0.22
+                if bw_n > 1e-4:
+                    w_v = {b_head: 1.0 - bw_n, b_neck: bw_n}
+            r_ids.append(builder.add_vert((px, py, pz), w_v, tether=1.0, ao=ao_v))
         all_rings.append(r_ids)
 
     n_rings = len(all_rings)
@@ -1944,7 +2093,14 @@ def build_anatomical_head_3d(
                 is_skin=True,
             )
 
-    def _cap_72gon(ring72: Sequence[int], upward: bool, uv_c: Tuple[float, float], ao_c: float) -> None:
+    def _cap_72gon(
+        ring72: Sequence[int],
+        upward: bool,
+        uv_c: Tuple[float, float],
+        ao_c: float,
+        w_cap: Optional[Dict[int, float]] = None,
+        zone_name: str = "head_skin",
+    ) -> None:
         n_side = 18
         g_sz = n_side + 1
         grid = [[-1] * g_sz for _ in range(g_sz)]
@@ -1970,6 +2126,7 @@ def build_anatomical_head_3d(
         rim_rx = max(1e-4, float(np.max(np.abs(rim_pts[:, 0] - rim_cx))))
         rim_rz = max(1e-4, float(np.max(np.abs(rim_pts[:, 2] - rim_cz))))
         sag = sp.ry * (0.011 if upward else 0.002)
+        w_use = dict(w_cap) if w_cap is not None else dict(w_head)
 
         for gi in range(1, n_side):
             u_g = gi / float(n_side)
@@ -1988,31 +2145,125 @@ def build_anatomical_head_3d(
                 rn2 = ((p_c[0] - rim_cx) / rim_rx) ** 2 + ((p_c[2] - rim_cz) / rim_rz) ** 2
                 dome_f = math.sqrt(max(0.0, 1.0 - min(1.0, rn2)))
                 p_c[1] += (sag * dome_f) if upward else (-sag * dome_f)
-                grid[gi][gj] = builder.add_vert((float(p_c[0]), float(p_c[1]), float(p_c[2])), dict(w_head), tether=1.0, ao=ao_c)
+                grid[gi][gj] = builder.add_vert((float(p_c[0]), float(p_c[1]), float(p_c[2])), dict(w_use), tether=1.0, ao=ao_c)
 
         for gi in range(n_side):
             for gj in range(n_side):
                 v00, v10, v11, v01 = grid[gi][gj], grid[gi + 1][gj], grid[gi + 1][gj + 1], grid[gi][gj + 1]
                 q = (v00, v10, v11, v01) if upward else (v00, v01, v11, v10)
-                builder.add_quad(*q, zone="head_skin", uvs=[uv_c] * 4, is_skin=True)
+                builder.add_quad(*q, zone=zone_name, uvs=[uv_c] * 4, is_skin=True)
 
-    _cap_72gon(all_rings[0], upward=False, uv_c=(0.50, 0.90), ao_c=0.94)
+    # Emit crown cap immediately after face/cranium strips (preserves exact `n_skin_q` quad ordering!)
     _cap_72gon(all_rings[-1], upward=True, uv_c=(0.50, 0.05), ao_c=1.00)
 
-    # Integrated anatomical Upper-Cervical / Nuchal Neck Sleeve docked 1:1 onto BareBodyData's trimmed neck rim
-    neck_dock_y = _add_cervical_neck_connector(builder, sp, body=body, config=config)
+    # ── WELDED 10-RING CONTINUOUS CERVICAL NECK LOFT (all_rings[0] -> submental/cervicomental fillet -> throat -> y_dock -> y_skirt) ──
+    # Rings 0..4 stay at y >= chin_y - 0.02u (submental horizontal sweep + upper SCM/nuchal curve),
+    # then rings 5..8 descend smoothly down to exact polar-interpolated `BareBodyData` rim `y_dock`!
+    r0_pts = np.asarray([builder.verts[v] for v in all_rings[0]], dtype=np.float64)
+    # Small radial Catmull-Clark subdiv=1 compensation on the 72-gon docking ring (~0.35% on back where phi spacing is widest)
+    neck_ring_specs = (
+        # (s_xz, s_y_front, s_y_back, w_head_f, w_chest_f, ao_v, uv_v, is_skirt)
+        (0.28, -0.02, 0.08, 0.90, 0.00, 0.968, 0.892, False),  # 0: submental under-chin floor (front) / upper nape
+        (0.56, -0.03, 0.16, 0.78, 0.00, 0.972, 0.901, False),  # 1: submental mid-sweep / nuchal curve
+        (0.78, -0.02, 0.26, 0.64, 0.00, 0.976, 0.910, False),  # 2: hyoid / cervicomental concave fillet!
+        (0.92,  0.00, 0.36, 0.48, 0.00, 0.980, 0.919, False),  # 3: upper throat entry (rounded hyoid bend)
+        (0.97,  0.03, 0.46, 0.34, 0.00, 0.984, 0.928, False),  # 4: upper cervical column (y >= chin_y - 0.05!)
+        (0.99,  0.22, 0.60, 0.22, 0.08, 0.988, 0.938, False),  # 5: upper-mid visible throat
+        (1.00,  0.48, 0.74, 0.10, 0.28, 0.992, 0.950, False),  # 6: mid visible throat (subtle SCM)
+        (1.00,  0.76, 0.88, 0.02, 0.62, 0.996, 0.963, False),  # 7: lower throat flaring gently toward trapezius
+        (1.00,  1.00, 1.00, 0.00, 1.00, 1.000, 0.976, False),  # 8: exact polar-welded BareBodyData rim (`y_dock`)!
+        (1.00,  1.00, 1.00, 0.00, 1.00, 1.000, 0.988, True),   # 9: hidden tucked skirt inside trapezius (`y_skirt`)
+    )
+
+    neck_rings: List[List[int]] = []
+    neck_uv_vs: List[float] = []
+    for idx_nr, (s_xz, sy_f, sy_b, wh_f, wch_f, ao_n, uv_v, is_sk) in enumerate(neck_ring_specs):
+        r_ids_n: List[int] = []
+        # Smooth Hermite ease on horizontal sweep
+        t_xz = s_xz * s_xz * (3.0 - 2.0 * s_xz)
+        for i, phi_i in enumerate(phi_vals):
+            cp = math.cos(phi_i)
+            back_blend = 0.5 * (1.0 - cp)
+            if is_sk:
+                # Tucked slightly inside `BareBodyData` trapezius (0.982x radial) so zero pinhole gap at any yaw/pitch
+                px = x_sk[i] * 0.982
+                py = y_skirt
+                pz = zc_dock + (z_sk[i] - zc_dock) * 0.982
+                w_ch_v = float(max(0.0, min(0.95, w_ch_sk[i])))
+                w_hd_v = 0.0
+            else:
+                # Subtle radial CC compensation on docking ring (0.2% front, 0.8% back) so subdiv=1 sits flush on `body`
+                cc_k = 1.0 + (0.002 + 0.006 * (back_blend ** 1.5)) * (1.0 if idx_nr >= 7 else 0.0)
+                # Target XZ smoothly interpolates from sleek upper cervical (`upper_rx_ratio`) down to exact `x_dock, z_dock`!
+                rx_scale_h = upper_rx_ratio + (1.0 - upper_rx_ratio) * (max(0.0, (idx_nr - 2) / 6.0) ** 1.15)
+                tx_d = x_dock[i] * rx_scale_h * cc_k
+                tz_d = (zc_dock + (z_dock[i] - zc_dock) * cc_k)
+                # Subtle concave nuchal curve & organic SCM muscle contour on mid-neck rings
+                scm_bump = 1.0 + 0.016 * math.sin(math.pi * min(1.0, max(0.0, (idx_nr - 2) / 6.0))) * _gauss(abs(abs(phi_i) - 1.05), 0.42)
+                px = (r0_pts[i, 0] * (1.0 - t_xz) + tx_d * t_xz) * scm_bump
+                pz = r0_pts[i, 2] * (1.0 - t_xz) + tz_d * t_xz
+                # Smooth Y curve: front holds horizontal under chin (`y >= chin_y`) through ring 4, then descends to `y_dock`!
+                sy_eff = sy_f * (1.0 - back_blend) + sy_b * back_blend
+                if sy_eff < 0.0:
+                    # Slight gentle upward submental arch (`+0.12..+0.25u`) so under-chin floor looks taut, zero double chin!
+                    py = r0_pts[i, 1] - sy_eff * (sp.ry * 0.25)
+                else:
+                    py = r0_pts[i, 1] + sy_eff * (neck_dock_y - r0_pts[i, 1])
+                if idx_nr <= 4:
+                    py = max(sp.chin_y - 0.04, py)
+                w_ch_v = float(max(0.0, min(0.95, w_ch_dock[i] * wch_f)))
+                w_hd_v = float(max(0.0, min(1.0 - w_ch_v, wh_f)))
+            w_nk_v = max(0.0, 1.0 - w_ch_v - w_hd_v)
+            w_d: Dict[int, float] = {}
+            if w_ch_v > 1e-4:
+                w_d[b_chest] = w_ch_v
+            if w_nk_v > 1e-4:
+                w_d[b_neck] = w_nk_v
+            if w_hd_v > 1e-4:
+                w_d[b_head] = w_hd_v
+            if not w_d:
+                w_d[b_neck] = 1.0
+            r_ids_n.append(builder.add_vert((float(px), float(py), float(pz)), w_d, tether=1.0, ao=ao_n))
+        neck_rings.append(r_ids_n)
+        neck_uv_vs.append(float(uv_v))
+
+    def _neck_u(m_idx: int) -> float:
+        phi_i = phi_vals[m_idx % n_mer]
+        u_raw = 0.5 + (phi_i / (2.0 * math.pi))
+        return 0.24 + 0.52 * max(0.0, min(1.0, u_raw))
+
+    # Connect `all_rings[0]` seamlessly downward through `neck_rings[0..9]` (flipped order `(rb -> ra)` for outward CCW normals!)
+    chain_rings = [all_rings[0]] + neck_rings
+    chain_vs = [0.884] + neck_uv_vs
+    for ci in range(len(chain_rings) - 1):
+        r_hi, r_lo = chain_rings[ci], chain_rings[ci + 1]
+        v_hi, v_lo = chain_vs[ci], chain_vs[ci + 1]
+        for i in range(n_mer):
+            j = (i + 1) % n_mer
+            u_i = _neck_u(i)
+            u_j = 0.76 if j == 0 else _neck_u(j)
+            builder.add_quad(
+                r_lo[i], r_lo[j], r_hi[j], r_hi[i],
+                zone="head_neck",
+                uvs=[(u_i, v_lo), (u_j, v_lo), (u_j, v_hi), (u_i, v_hi)],
+                is_skin=True,
+            )
+
+    w_bot_cap_m = float(np.mean(w_ch_sk))
+    w_bot_cap = {b_chest: max(0.0, min(0.95, w_bot_cap_m)), b_neck: max(0.05, 1.0 - max(0.0, min(0.95, w_bot_cap_m)))}
+    _cap_72gon(neck_rings[-1], upward=False, uv_c=(0.50, 0.988), ao_c=1.00, w_cap=w_bot_cap, zone_name="head_neck")
 
     _add_sculpted_3d_ear(builder, sp, config, is_left=True, w_head=w_head, uv_center=(0.14, 0.945), uv_rad=0.045)
     _add_sculpted_3d_ear(builder, sp, config, is_left=False, w_head=w_head, uv_center=(0.86, 0.945), uv_rad=0.045)
 
     skin_mesh = _compile_quad_manifold_data(builder, rest, subdiv_levels=subdiv_levels, smooth_interior_uvs=False)
 
-    # Identify lower cervical docking vertices on the compiled render mesh for runtime G1 normal stitching to BareBodyData
+    # Identify lower cervical docking vertices on the compiled render mesh for runtime G1 normal & C0 rim stitching
     nk_span_s = max(1e-4, float(sp.neck_top_y) - float(sp.neck_base_y))
     ren_v0 = skin_mesh.sim_verts[skin_mesh.render_sim_idx]
     ren_uv0 = skin_mesh.render_uvs
-    is_nk_uv = (ren_uv0[:, 0] >= 0.295) & (ren_uv0[:, 0] <= 0.705) & (ren_uv0[:, 1] >= 0.900)
-    seam_band = max(1.6, nk_span_s * 0.34)
+    is_nk_uv = (ren_uv0[:, 0] >= 0.235) & (ren_uv0[:, 0] <= 0.765) & (ren_uv0[:, 1] >= 0.880)
+    seam_band = max(1.5, nk_span_s * 0.30)
     in_seam = is_nk_uv & (ren_v0[:, 1] >= neck_dock_y - seam_band * 0.65) & (ren_v0[:, 1] <= neck_dock_y + seam_band)
     neck_seam_v_idx = np.nonzero(in_seam)[0].astype(np.int32)
     if len(neck_seam_v_idx) > 0:
@@ -2356,34 +2607,47 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         ),
     )
 
-    # Studio anterior submental cast shadow & gentle occipital nape shadow across mapped neck strip
-    # (u=0.50 is front throat, u=0.30/0.70 is back nape; fades strictly to alpha=0 by v=0.962 so y_dock matches BareBodyData 1:1!)
+    # Studio parabolic under-chin & mandibular cast shadow across the VISIBLE unified cervical neck strip
+    # (u in [0.24..0.76], u=0.50 = anterior throat; v=0.884 = submental floor -> 0.928 = upper throat -> 0.976 = y_dock!)
     canvas.save()
-    canvas.clipRect(skia.Rect.MakeXYWH(0.28 * S, 0.898 * S, 0.44 * S, 0.095 * S))
+    canvas.clipRect(skia.Rect.MakeXYWH(0.22 * S, 0.880 * S, 0.56 * S, 0.115 * S))
+    # 1. Soft full-circumference upper-neck ambient shadow tapering smoothly to alpha=0 before y_dock (v=0.972)
     nk_amb = skia.GradientShader.MakeLinear(
-        points=[skia.Point(0.50 * S, 0.904 * S), skia.Point(0.50 * S, 0.962 * S)],
+        points=[skia.Point(0.50 * S, 0.884 * S), skia.Point(0.50 * S, 0.972 * S)],
         colors=[
-            skia.ColorSetARGB(64, *skin_warm_sh),
-            skia.ColorSetARGB(28, *skin_warm_sh),
+            skia.ColorSetARGB(96, *skin_warm_sh),
+            skia.ColorSetARGB(62, *skin_warm_sh),
+            skia.ColorSetARGB(18, *skin_warm_sh),
             skia.ColorSetARGB(0, *skin_warm_sh),
         ],
-        positions=[0.0, 0.48, 1.0],
+        positions=[0.0, 0.42, 0.78, 1.0],
     )
-    canvas.drawRect(skia.Rect.MakeXYWH(0.28 * S, 0.898 * S, 0.44 * S, 0.068 * S), skia.Paint(Shader=nk_amb, AntiAlias=True))
+    canvas.drawRect(skia.Rect.MakeXYWH(0.22 * S, 0.880 * S, 0.56 * S, 0.095 * S), skia.Paint(Shader=nk_amb, AntiAlias=True))
+    # 2. Rich warm studio chin-drop parabolic cast shadow on anterior submental floor + upper throat (matches studio refs!)
     canvas.drawOval(
-        skia.Rect.MakeXYWH(0.39 * S, 0.896 * S, 0.22 * S, 0.048 * S),
+        skia.Rect.MakeXYWH(0.35 * S, 0.882 * S, 0.30 * S, 0.072 * S),
         skia.Paint(
-            Color=skia.ColorSetARGB(108, *skin_deep_sh),
-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.011 * S),
+            Color=skia.ColorSetARGB(148, *skin_deep_sh),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.014 * S),
             AntiAlias=True,
         ),
     )
-    for nx_s in (0.41 * S, 0.59 * S):
+    # 3. Soft anterior throat core shadow directly under menton (feathered cleanly above y_dock)
+    canvas.drawOval(
+        skia.Rect.MakeXYWH(0.41 * S, 0.896 * S, 0.18 * S, 0.054 * S),
+        skia.Paint(
+            Color=skia.ColorSetARGB(92, *skin_deep_sh),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.012 * S),
+            AntiAlias=True,
+        ),
+    )
+    # 4. Subtle lateral SCM contour shading framing the throat
+    for nx_s in (0.39 * S, 0.61 * S):
         canvas.drawOval(
-            skia.Rect.MakeXYWH(nx_s - 0.032 * S, 0.916 * S, 0.064 * S, 0.038 * S),
+            skia.Rect.MakeXYWH(nx_s - 0.036 * S, 0.916 * S, 0.072 * S, 0.044 * S),
             skia.Paint(
-                Color=skia.ColorSetARGB(30, *skin_warm_sh),
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.010 * S),
+                Color=skia.ColorSetARGB(36, *skin_warm_sh),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.011 * S),
                 AntiAlias=True,
             ),
         )
@@ -2780,10 +3044,10 @@ def build_head_3d_roughness_map(
         du = (uu - uc_e) / 0.045
         dv = (0.945 - vv) / 0.045
         rough += 0.16 * np.exp(-0.5 * (du * du + dv * dv))
-    nk_strip = ((uu >= 0.28) & (uu <= 0.72) & (vv >= 0.895)).astype(np.float32)
-    # Smoothly transition upper-neck matte shadow (0.64) down to exact BareBodyData skin roughness (0.56) at y_dock (v>=0.964)
-    t_nk_r = np.clip((vv - 0.905) / 0.060, 0.0, 1.0).astype(np.float32)
-    nk_r_tgt = 0.64 - 0.08 * (t_nk_r * t_nk_r * (3.0 - 2.0 * t_nk_r))
+    nk_strip = ((uu >= 0.22) & (uu <= 0.78) & (vv >= 0.880)).astype(np.float32)
+    # Smoothly transition upper-neck matte shadow (0.65) down to exact BareBodyData skin roughness (0.56) at y_dock (v>=0.968)
+    t_nk_r = np.clip((vv - 0.890) / 0.078, 0.0, 1.0).astype(np.float32)
+    nk_r_tgt = 0.65 - 0.09 * (t_nk_r * t_nk_r * (3.0 - 2.0 * t_nk_r))
     rough = rough * (1.0 - nk_strip) + nk_r_tgt * nk_strip
 
     r_u8 = np.clip(rough * 255.0, 44.0, 230.0).astype(np.uint8)
