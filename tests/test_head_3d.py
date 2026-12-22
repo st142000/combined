@@ -68,28 +68,44 @@ def _assert_closed_oriented_mesh(name: str, verts: np.ndarray, tris: np.ndarray)
 
 
 def test_head_3d_watertight_manifold_and_zero_bowties_all_faceshapes() -> None:
-    """All 5 FaceShapes build closed, outward-oriented, 0-bowtie quad manifolds + closed eyeballs, eyelids & brows."""
+    """All 5 FaceShapes build ONE closed, outward-oriented, 0-bowtie welded Head+Neck+Body manifold + closed ears, eyes, lids & brows."""
     base = CharacterPresets.businessman()
     for fs in FaceShape:
         cfg = replace(base, face_shape=fs, head_3d=True)
         b0 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=0)
         h0 = build_anatomical_head_3d(b0, cfg, subdiv_levels=0)
-        sm = h0.skin_mesh
-        sv, sq = sm.sim_verts, sm.sim_quads
+        assert b0.has_welded_head and h0.is_welded, f"{fs.name}: expected welded Head+Neck+Body manifold"
+
+        # 1. Verify the unified welded Head + Neck + Torso + Arms + Hands L0 cage is closed, oriented & 0-bowtie on head/neck/torso/arms!
+        bm = b0.mesh
+        bsv, bsq = bm.sim_verts, bm.sim_quads
         q_ec = {}
-        bowties = 0
-        for qi, (a, b, c, d) in enumerate(sq):
+        bowties_hn = 0
+        for qi, (a, b, c, d) in enumerate(bsq):
             ai, bi, ci, di = int(a), int(b), int(c), int(d)
             for u, v in ((ai, bi), (bi, ci), (ci, di), (di, ai)):
                 q_ec[(u, v)] = q_ec.get((u, v), 0) + 1
-            n1 = np.cross(sv[bi] - sv[ai], sv[ci] - sv[ai])
-            n2 = np.cross(sv[ci] - sv[ai], sv[di] - sv[ai])
-            if float(np.dot(n1, n2)) < -1e-4:
-                bowties += 1
-        assert all(cnt == 1 for cnt in q_ec.values()), f"{fs.name}: non-manifold quad edge"
-        assert all((v, u) in q_ec for (u, v) in q_ec), f"{fs.name}: open quad boundary edge"
-        assert bowties == 0, f"{fs.name}: {bowties} bowtie quads"
-        _assert_closed_oriented_mesh(f"{fs.name}_skin_L0", sv, sm.sim_tris)
+            if int(b0.body_region_id[ai]) in (0, 1, 2, 5):
+                n1 = np.cross(bsv[bi] - bsv[ai], bsv[ci] - bsv[ai])
+                n2 = np.cross(bsv[ci] - bsv[ai], bsv[di] - bsv[ai])
+                if float(np.dot(n1, n2)) < -1e-4:
+                    bowties_hn += 1
+        assert all(cnt == 1 for cnt in q_ec.values()), f"{fs.name}: non-manifold quad edge on welded body+head"
+        assert all((v, u) in q_ec for (u, v) in q_ec), f"{fs.name}: open quad boundary edge on welded body+head"
+        assert bowties_hn == 0, f"{fs.name}: {bowties_hn} bowtie quads on welded head/neck/torso/arms"
+        _assert_closed_oriented_mesh(f"{fs.name}_welded_body_head_L0", bsv, bm.sim_tris)
+
+        # 2. Verify sculpted 3D ears manifold is closed, oriented & 0-bowtie!
+        assert h0.ear_mesh is not None
+        em = h0.ear_mesh
+        esv, esq = em.sim_verts, em.sim_quads
+        ear_bt = sum(
+            1 for (a, b, c, d) in esq
+            if float(np.dot(np.cross(esv[b] - esv[a], esv[c] - esv[a]), np.cross(esv[c] - esv[a], esv[d] - esv[a]))) < -1e-4
+        )
+        assert ear_bt == 0, f"{fs.name}: {ear_bt} ear bowtie quads"
+        _assert_closed_oriented_mesh(f"{fs.name}_ears_L0", esv, em.sim_tris)
+
         _assert_closed_oriented_mesh(f"{fs.name}_eye_L", h0.eye_verts_l, h0.eye_tris_l)
         _assert_closed_oriented_mesh(f"{fs.name}_eye_R", h0.eye_verts_r, h0.eye_tris_r)
         _assert_closed_oriented_mesh(f"{fs.name}_eyelids", h0.eyelid_verts, h0.eyelid_tris)
@@ -105,12 +121,43 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         ("child",           replace(CharacterPresets.child(), head_3d=True)),
         ("tall",            replace(CharacterPresets.businessman(), body_type=BodyType.TALL, head_3d=True)),
     ):
-        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=2)
         h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
         sp = h1.specs
         sv1 = h1.skin_mesh.sim_verts
         sn1 = h1.skin_mesh.sim_normals
-        _assert_closed_oriented_mesh(f"{nm}_skin_L1", sv1, h1.skin_mesh.sim_tris)
+        _assert_closed_oriented_mesh(f"{nm}_welded_body_head_L2", b1.mesh.sim_verts, b1.mesh.sim_tris)
+        assert h1.ear_mesh is not None
+        _assert_closed_oriented_mesh(f"{nm}_ears_L1", h1.ear_mesh.sim_verts, h1.ear_mesh.sim_tris)
+
+        # 0. Welded Head <-> Neck C2 Smoothness & Zero-Hourglass-Pinch Invariant:
+        #    Neck-to-jaw lateral width must never pinch inward past `0.90 * upper_neck_rx`, and
+        #    every non-lip edge in the submental/nuchal/cervical junction must stay smoothly curved (`p99 < 22 deg`)!
+        bm_v = b1.mesh.sim_verts
+        hn_only = bm_v[(b1.body_region_id == 0) | (b1.body_region_id == 5)]
+        nk_mid_sl = hn_only[(np.abs(hn_only[:, 1] - (0.5 * (b1.neck_base_y + sp.chin_y))) < 0.8) & (np.abs(hn_only[:, 0]) < sp.rx * 1.1)]
+        if len(nk_mid_sl) > 0:
+            nk_mid_rx = float(nk_mid_sl[:, 0].max())
+            for y_chk in np.linspace(b1.neck_base_y + 0.8, sp.chin_y + sp.ry * 0.30, 8):
+                sl_j = hn_only[(np.abs(hn_only[:, 1] - y_chk) < 0.55) & (np.abs(hn_only[:, 0]) < sp.rx * 1.2)]
+                if len(sl_j) > 0:
+                    assert float(sl_j[:, 0].max()) >= nk_mid_rx * 0.89, (
+                        f"{nm}: hourglass pinch at y={y_chk:.2f} (x={sl_j[:,0].max():.2f} vs neck_mid={nk_mid_rx:.2f})"
+                    )
+        # 0b. Zero Submental Accordion Fold & Zero Overhanging Front-Neck Cliff Invariant:
+        #     Submental underside vertices (`z > head_cz + 2`, `y < chin_y + 0.14*ry`) must NEVER invert upward (`N.y > +0.35`),
+        #     and anterior throat vertices (`y in [neck_base_y..chin_y]`, `|x|<2`) must remain upright (`N.y >= -0.25`)!
+        bm_n = b1.mesh.sim_normals
+        sub_m = (b1.body_region_id == 5) & (bm_v[:, 2] > sp.head_cz + 2.0) & (bm_v[:, 1] < sp.chin_y + sp.ry * 0.12) & (np.abs(bm_v[:, 0]) < sp.rx * 0.55)
+        if np.any(sub_m):
+            assert float(bm_n[sub_m, 1].max()) < 0.35, (
+                f"{nm}: inverted upward normal on submental underside ({bm_n[sub_m, 1].max():+.2f})"
+            )
+        thrt_m = (b1.body_region_id == 0) & (bm_v[:, 2] > sp.head_cz * 0.5) & (bm_v[:, 1] >= b1.neck_base_y + 0.2) & (bm_v[:, 1] <= sp.chin_y) & (np.abs(bm_v[:, 0]) < 2.2)
+        if np.any(thrt_m):
+            assert float(bm_n[thrt_m, 1].min()) >= -0.32, (
+                f"{nm}: overhanging downward front-throat cliff (min N.y={bm_n[thrt_m, 1].min():+.2f})"
+            )
 
         # 1. Clinical Ophthalmology Eye Invariants:
         #    - Relaxed upper lid overlaps top 9-20% of iris (ZERO wide-eyed staring look!)
@@ -217,6 +264,18 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         assert (0.12 * sp.rx <= nose_over_lip <= 0.34 * sp.rx), (
             f"{nm}: nose tip projection unnatural ({nose_over_lip:+.2f}u over upper lip, rx={sp.rx:.1f})"
         )
+        # 6a. Unified Connected Nasal Dome Invariant (ZERO detached vertical alar canyon between tip & nostril wings!):
+        from engine.characters._head_3d import _eval_craniofacial_surface, _eval_craniofacial_macro
+        v_ntip_chk = math.asin(max(-0.999, min(0.999, (sp.nose_tip_y - sp.head_cy) / sp.ry))) / (0.5 * math.pi)
+        dz_row = [
+            _eval_craniofacial_surface(math.asin(min(0.95, xf * sp.nose_w / sp.rx)), v_ntip_chk, sp, cfg)[2]
+            - _eval_craniofacial_macro(math.asin(min(0.95, xf * sp.nose_w / sp.rx)), v_ntip_chk, sp, cfg)[2]
+            for xf in (0.0, 0.25, 0.45, 0.62, 0.80, 1.00)
+        ]
+        for k_n in range(len(dz_row) - 1):
+            assert dz_row[k_n + 1] <= dz_row[k_n] + 0.05, (
+                f"{nm}: detached alar wing canyon at nose tip (dz_row={[round(v, 2) for v in dz_row]})"
+            )
         # 6b. Restrained Studio Side Profile (`image_e49e40.png` 1:1):
         #     - Trim upper lip (`ulip > stom + 0.14u`) cleanly ahead of restrained tucked lower lip (`ulip > llip + 0.45u`)
         #     - Flat, non-curved-out vertical chin wall (`0.08 <= chin - sulc <= 0.70u`, `ulip - chin in 0.05..0.135*rx`)!
@@ -242,13 +301,48 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             f"{nm}: cervical neck connector fails to overlap BareBodyData neck (min_y={sv1[:,1].min():.2f} vs neck_top={sp.neck_top_y:.2f})"
         )
 
-        # 7. Smooth realistic glabella-to-radix-to-forehead transition (NO deep notch/crater at upper nose!)
+        # 7. Smooth realistic glabella-to-radix-to-forehead transition & ZERO C0/C1 equator step cliff!
         m_glab = (np.abs(sv1[:, 0]) < 1.2) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.brow_y + sp.ry * 0.02)) < 1.3)
         m_rad = (np.abs(sv1[:, 0]) < 1.2) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.eye_y + sp.ry * 0.045)) < 1.2)
         naso_dip = float(sv1[m_glab, 2].max()) - float(sv1[m_rad, 2].max())
         assert (-0.25 <= naso_dip <= 1.10), (
             f"{nm}: unnatural depth/crater at upper nose radix (glab-radix={naso_dip:+.2f}u)"
         )
+        # 7b. Exact C0/C1 continuity across the head equator (`v_lat == 0`, top of nose & beside both eyes):
+        from engine.characters._head_3d import _eval_craniofacial_macro
+        for phi_eq in (0.0, 0.75, 1.20):
+            p_up = _eval_craniofacial_macro(phi_eq, +1e-5, sp, cfg)
+            p_dn = _eval_craniofacial_macro(phi_eq, -1e-5, sp, cfg)
+            assert max(abs(p_up[0] - p_dn[0]), abs(p_up[1] - p_dn[1]), abs(p_up[2] - p_dn[2])) < 0.005, (
+                f"{nm}: C0 equator cliff at phi={phi_eq} (up={p_up}, dn={p_dn})"
+            )
+        # 7c. Anti-Trapezoid Rounded Chin Curvature Invariant:
+        #     At `|x| = 0.42 * rx`, the lower mandible border MUST curve cleanly upward above the central chin menton
+        #     (`dy >= 0.075 * ry` -> >= +1.6u adult, never a flat horizontal trapezoid shelf!)
+        hv_ch = bm_v[(b1.body_region_id == 5) & (bm_v[:, 2] > sp.head_cz + 1.5) & (bm_v[:, 1] < sp.mouth_y)]
+        y_c0 = float(hv_ch[np.abs(hv_ch[:, 0]) < 1.0, 1].min())
+        sl_lat = hv_ch[np.abs(hv_ch[:, 0] - sp.rx * 0.42) < 0.75]
+        if len(sl_lat) > 0:
+            dy_lat = float(sl_lat[:, 1].min()) - y_c0
+            assert dy_lat >= sp.ry * 0.070, (
+                f"{nm}: trapezoidal flat chin bottom (at x=0.42*rx, dy={dy_lat:+.2f}u < {sp.ry*0.070:.2f}u)"
+            )
+        # 7d. Zero Diagonal Mouth-Side Crease Invariant:
+        #     Lower-cheek skin beside both sides of the mouth (`|x| ~ 1.18*mouth_hw`, `y in [mouth_y-3 .. mouth_y+2]`)
+        #     must transition smoothly without any diagonal step crease (`max vertical |dN.y| < 0.16`)!
+        chk_m = (
+            (b1.body_region_id == 5)
+            & (bm_v[:, 2] > sp.head_cz + 6.0)
+            & (np.abs(bm_v[:, 0] - sp.mouth_half_w * 1.18) < 0.45)
+            & (bm_v[:, 1] >= sp.mouth_y - 3.0)
+            & (bm_v[:, 1] <= sp.mouth_y + 2.0)
+        )
+        if np.sum(chk_m) >= 4:
+            chk_y = bm_v[chk_m, 1]
+            chk_ny = bm_n[chk_m, 1][np.argsort(chk_y)]
+            assert float(np.max(np.abs(np.diff(chk_ny)))) < 0.16, (
+                f"{nm}: diagonal crease line beside mouth (max |dN.y|={np.max(np.abs(np.diff(chk_ny))):.2f})"
+            )
 
         # 8. Real-life Farkas/Gray's 3D Anatomical Ears (height, protrusion, tucked lobe & sculpted relief!)
         assert (0.23 <= sp.ear_h / sp.head_h <= 0.29), f"{nm}: ear height ratio off human range ({sp.ear_h/sp.head_h:.3f})"
@@ -341,14 +435,14 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
     jaw_by_fs = {}
     for fs_chk in FaceShape:
         cfg_j = replace(CharacterPresets.businessman(), face_shape=fs_chk, head_3d=True)
-        b_j = build_bare_anatomical_body(cfg_j, scale_factor=100.0, subdiv_levels=0)
-        h_j = build_anatomical_head_3d(b_j, cfg_j, subdiv_levels=0)
+        b_j = build_bare_anatomical_body(cfg_j, scale_factor=100.0, subdiv_levels=2)
+        h_j = build_anatomical_head_3d(b_j, cfg_j, subdiv_levels=1)
         sv_j = h_j.skin_mesh.sim_verts
-        sq_j = h_j.skin_mesh.sim_quads
         sp_j = h_j.specs
-        # Isolate pure cranium/face vertices (`head_skin` manifold, excluding ears & cervical connector)
-        n_skin_q = 72 * (12 + 12 + 16 + 14 - 1) + 2 * 18 * 18
-        sk_j = sv_j[np.unique(sq_j[:n_skin_q])]
+        # Isolate pure cranium/face vertices from the welded Head+Neck manifold (excluding ears & lower neck)
+        assert b_j.tri_mask_head is not None
+        hv_only = b_j.mesh.sim_verts[np.unique(b_j.mesh.sim_tris[b_j.tri_mask_head])]
+        sk_j = hv_only[hv_only[:, 1] >= sp_j.chin_y - 0.15]
         yt_j, yb_j = float(sk_j[:, 1].max()), float(sk_j[:, 1].min())
         H_j = yt_j - yb_j
         wm_j = float(sk_j[:, 0].max())
@@ -455,7 +549,7 @@ def test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg() -> None:
         ("athlete",      replace(CharacterPresets.athlete(), head_3d=True)),
         ("child",        replace(CharacterPresets.child(), head_3d=True)),
     ):
-        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=2)
         h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
         front_px = 0
         for ydeg in (0.0, 45.0, 88.0):

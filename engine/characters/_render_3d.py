@@ -38,6 +38,7 @@ from ._head_3d import (
     build_head_3d_normal_map,
     build_head_3d_roughness_map,
     deform_head_3d,
+    deform_head_3d_ears,
     draw_eyeball_3d_atlas,
     draw_eyebrow_3d_atlas,
     draw_head_3d_atlas,
@@ -2187,6 +2188,7 @@ def _release_hybrid_state(state: Dict[str, Any]) -> None:
         "mesh_rarm_skin",
         "mesh_legs",
         "mesh_head_skin",
+        "mesh_head_ears",
         "mesh_head_eyes",
         "mesh_head_eyelids",
         "mesh_head_brows",
@@ -2273,7 +2275,7 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     # neck cylinder above the clean `y_cut` ring so ONLY the body-conformal 3D cervical neck renders (ZERO double-tube clipping!).
     body_neck_rim_v_idx = np.zeros((0,), dtype=np.int32)
     base_skin_mask = all_pass1_mask & skin_tri
-    if use_head_3d and bool(getattr(hyb, "is_bare_body", False)) and hasattr(hyb, "body_region_id"):
+    if use_head_3d and (not bool(getattr(hyb, "has_welded_head", False))) and bool(getattr(hyb, "is_bare_body", False)) and hasattr(hyb, "body_region_id"):
         nk_span_b = max(1e-4, float(hyb.neck_top_y) - float(hyb.neck_base_y))
         neck_cut_y = float(hyb.neck_base_y) + 0.14 * nk_span_b
         r_reg = hyb.body_region_id[m_data.render_sim_idx]
@@ -2389,6 +2391,8 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     head_norm_map: Optional[np.ndarray] = None
     head_rough_map: Optional[np.ndarray] = None
     mesh_head_skin: Optional[GL3DMesh] = None
+    mesh_head_ears: Optional[GL3DMesh] = None
+    head_skin_v_idx = np.zeros((0,), dtype=np.int32)
     mesh_head_eyes: Optional[GL3DMesh] = None
     mesh_head_eyelids: Optional[GL3DMesh] = None
     mesh_head_brows: Optional[GL3DMesh] = None
@@ -2404,9 +2408,6 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         head_norm_map = build_head_3d_normal_map(head_3d, cfg, size=_HEAD_NORM_SIZE)
         head_rough_map = build_head_3d_roughness_map(head_3d, cfg, size=_HEAD_ROUGH_SIZE)
 
-        hm = head_3d.skin_mesh
-        hv0 = hm.sim_verts[hm.render_sim_idx]
-        hn0 = hm.sim_normals[hm.render_sim_idx]
         mat_head_skin = GL3DMaterial(
             color=(1.0, 1.0, 1.0, 1.0),
             albedo_texture=head_atlas,
@@ -2420,15 +2421,30 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             ambient=0.22,
             wrap_diffuse=0.46,
             sss_strength=0.34,
-            specular_strength=0.68,
+            specular_strength=0.66,
             rim_strength=0.095,
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
         )
-        mesh_head_skin = GL3DMesh(
-            hv0, hn0, hm.render_colors, hm.render_tris[:, [0, 2, 1]],
-            uvs=hm.render_uvs, material=mat_head_skin,
-        )
+        if bool(getattr(head_3d, "is_welded", False)) and getattr(hyb, "tri_mask_head", None) is not None:
+            # Share exact `ren_v` & `ren_n` vertices with `mesh_base_skin` along `ring_nk_base` (0.000u C0 & 0.000deg G1!)
+            mesh_head_skin, head_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_head, mat_head_skin)
+            if head_3d.ear_mesh is not None:
+                em = head_3d.ear_mesh
+                ev_e0 = em.sim_verts[em.render_sim_idx]
+                en_e0 = em.sim_normals[em.render_sim_idx]
+                mesh_head_ears = GL3DMesh(
+                    ev_e0, en_e0, em.render_colors, em.render_tris[:, [0, 2, 1]],
+                    uvs=em.render_uvs, material=mat_head_skin,
+                )
+        else:
+            hm = head_3d.skin_mesh
+            hv0 = hm.sim_verts[hm.render_sim_idx]
+            hn0 = hm.sim_normals[hm.render_sim_idx]
+            mesh_head_skin = GL3DMesh(
+                hv0, hn0, hm.render_colors, hm.render_tris[:, [0, 2, 1]],
+                uvs=hm.render_uvs, material=mat_head_skin,
+            )
 
         # Combine L & R glossy 3D eyeballs into one wet-cornea clearcoat Studio Skin PBR mesh
         n_el = len(head_3d.eye_verts_l)
@@ -2557,6 +2573,8 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         "head_norm_map": head_norm_map,
         "head_rough_map": head_rough_map,
         "mesh_head_skin": mesh_head_skin,
+        "mesh_head_ears": mesh_head_ears,
+        "head_skin_v_idx": head_skin_v_idx,
         "mesh_head_eyes": mesh_head_eyes,
         "mesh_head_eyelids": mesh_head_eyelids,
         "mesh_head_brows": mesh_head_brows,
@@ -2977,6 +2995,8 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     mesh_legs: GL3DMesh = state["mesh_legs"]
     head_3d: Optional[Head3DData] = state.get("head_3d")
     mesh_head_skin: Optional[GL3DMesh] = state.get("mesh_head_skin")
+    mesh_head_ears: Optional[GL3DMesh] = state.get("mesh_head_ears")
+    head_skin_v_idx: Optional[np.ndarray] = state.get("head_skin_v_idx")
     mesh_head_eyes: Optional[GL3DMesh] = state.get("mesh_head_eyes")
     mesh_head_eyelids: Optional[GL3DMesh] = state.get("mesh_head_eyelids")
     mesh_head_brows: Optional[GL3DMesh] = state.get("mesh_head_brows")
@@ -3416,15 +3436,25 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             )
         mesh_legs.update_geometry(verts=leg_v, normals=leg_n, colors=dyn_leg_cols)
         if has_head_3d:
-            rim_idx = state.get("body_neck_rim_v_idx")
-            rim_v = ren_v[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
-            rim_n = ren_n[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
-            hs_v, hs_n, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
-                head_3d, rig, dq_r, dq_d, posed_quats,
-                body_rim_verts=rim_v,
-                body_rim_norms=rim_n,
-            )
-            mesh_head_skin.update_geometry(verts=hs_v, normals=hs_n)
+            is_w_head = bool(getattr(head_3d, "is_welded", False)) and (head_skin_v_idx is not None) and (len(head_skin_v_idx) > 0)
+            if is_w_head:
+                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n)
+                _, _, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+                    head_3d, rig, dq_r, dq_d, posed_quats, skip_skin=True,
+                )
+                if mesh_head_ears is not None:
+                    ear_v, ear_n = deform_head_3d_ears(head_3d, dq_r, dq_d, posed_quats)
+                    mesh_head_ears.update_geometry(verts=ear_v, normals=ear_n)
+            else:
+                rim_idx = state.get("body_neck_rim_v_idx")
+                rim_v = ren_v[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
+                rim_n = ren_n[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
+                hs_v, hs_n, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+                    head_3d, rig, dq_r, dq_d, posed_quats,
+                    body_rim_verts=rim_v,
+                    body_rim_norms=rim_n,
+                )
+                mesh_head_skin.update_geometry(verts=hs_v, normals=hs_n)
             if mesh_head_eyes is not None:
                 mesh_head_eyes.update_geometry(verts=he_v, normals=he_n)
             if mesh_head_eyelids is not None:
@@ -3464,7 +3494,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     pass1_meshes: List[GL3DMesh] = [
         m for m in (
             mesh_base_cloth, mesh_base_skin, mesh_garment_cloth, mesh_legs,
-            mesh_head_skin, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
+            mesh_head_skin, mesh_head_ears, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
         ) if m is not None
     ]
     if not _composite_gl_pass(

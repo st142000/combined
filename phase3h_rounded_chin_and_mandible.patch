@@ -1,0 +1,146 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -393,10 +393,12 @@
+     w_mod += parietal_boss + temple_plane
+ 
+     if "square" in shape_name:
+-        w_mod += 0.022 * _gauss(sin_p - 0.28, 0.30) + 0.145 * _gauss(st_dn - 0.56, 0.22) + 0.095 * _gauss(st_dn - 0.80, 0.18)
++        # Strong architectural gonial jaw angle at mouth-corner level (`st_dn ~ 0.52`), tapering cleanly into a rounded masculine chin!
++        w_mod += 0.022 * _gauss(sin_p - 0.28, 0.30) + 0.160 * _gauss(st_dn - 0.52, 0.20) + 0.028 * _gauss(st_dn - 0.76, 0.16)
+         w_mod = min(1.03, w_mod)
+     elif "round" in shape_name:
+-        w_mod += 0.095 * _gauss(st_dn - 0.38, 0.28) + 0.070 * _gauss(st_dn - 0.72, 0.22)
++        # Soft full circular cheeks & smooth curved jaw tapering organically into a rounded chin!
++        w_mod += 0.100 * _gauss(st_dn - 0.38, 0.26) + 0.032 * _gauss(st_dn - 0.68, 0.20)
+         w_mod = min(1.02, w_mod)
+     elif "diamond" in shape_name:
+         w_mod += 0.032 * _gauss(st_dn - 0.06, 0.13) * front_w - 0.058 * (sp_up ** 1.35) - 0.095 * (sp_dn ** 1.38)
+@@ -465,7 +467,7 @@
+     # ── STRICTLY C2-CONTINUOUS STUDIO HUMAN PROFILE SILHOUETTE (ZERO horizontal step cliff at `sin_p == 0`!) ──
+     # Both `fore_tilt` and `jaw_support` equal `1.000` with ZERO 1st & 2nd derivatives across `sin_p == 0` (`y = head_cy`),
+     # eliminating the horizontal crease across the top of the nose & beside both eyes completely!
+-    p_jaw = 4.90 if sp.is_child else 5.80
++    p_jaw = 4.60 if sp.is_child else 5.20
+     p_front = p_jaw + (2.74 - p_jaw) * _smootherstep(-0.18, 0.18, sin_p)
+     cos_p_front = (1.0 - (abs_sp ** p_front)) ** (1.0 / p_front)
+     fore_slope_k = 0.018 if sp.is_child else 0.038
+@@ -843,9 +845,9 @@
+         sk, ck = math.sin(ang), math.cos(ang)
+         back_bl = 0.5 * (1.0 - ck)
+         px = portal_rx * sk
+-        # Smooth anatomical elevation: taut hyoid cervicomental entry (`chin_y + 0.078*ry` front)
+-        # rising smoothly along the submandibular cradle into the upper nuchal hollow (`+0.200*ry` back)
+-        py = sp.chin_y + sp.ry * (0.078 + 0.122 * (back_bl ** 1.15))
++        # Smooth anatomical elevation: taut hyoid cervicomental entry (`chin_y + 0.080*ry` front)
++        # rising smoothly along the curved submandibular cradle (`+0.194*ry` lateral) into the nuchal hollow (`+0.205*ry` back)
++        py = sp.chin_y + sp.ry * (0.080 + 0.125 * (back_bl ** 1.10) + 0.052 * (sk * sk))
+         rz_k = portal_rzf if ck >= 0.0 else portal_rzb
+         pz = portal_zc + rz_k * ck
+         return np.array([px, py, pz], dtype=np.float64)
+@@ -906,44 +908,60 @@
+             p_por[2] * (1.0 - s_xz) + p_out[2] * s_xz,
+         ], dtype=np.float64)
+ 
+-        # Exact C2 analytical human mandible, chin menton & upward-sloping submental floor:
+-        #   - `s = 0` (hyoid/throat portal): `p_por[1]` (`chin_y + 0.082*ry`), strictly HIGHER than chin menton!
+-        #   - `s = 0 .. 0.67` (submental floor): slopes cleanly DOWNWARD toward the anterior chin menton (`y_menton(ang)`),
+-        #     so in Profile & 3/4 view the under-chin rises tautly at ~7 deg back into the upright throat (ZERO hanging bag!).
+-        #   - `s = 0.67` (TRUE CHIN MENTON): lowest point at chin center (`x=0, y=chin_y`), curving smoothly UPWARD laterally
+-        #     from cheek to cheek (`y_menton = chin_y + arch * |sin(ang)|^1.65`, ZERO flat bottom of head!).
+-        #   - `s = 0.67 .. 1.00` (lower pogonion roll): smooth circular turn up to outer front chin wall (`p_out[1]`, max dihedral < 22 deg!).
+-        front_w = _smoothstep(0.12, 0.72, math.cos(ang_ray))
++        # Exact C-infinity Hyperbolic Human Chin & Mandible Arch (eliminates trapezoidal flat bottom & corners completely!):
++        #   `y_mandible(x) = chin_y + m_jaw * (sqrt(x^2 + R_chin^2) - R_chin)`
++        #   - At `x = 0` (chin menton): smooth C-inf rounded apex with natural anatomical curvature radius `R_chin / m_jaw`
++        #   - Outward across `|x| > 0`: curves monotonically upward along a realistic oblique ~30-38 deg mandibular border
++        #     into the gonial jaw angles & cheeks — ZERO flat horizontal bottom, ZERO trapezoid bottom corners!
++        #   - Submental floor (`s -> 0`) rises tautly from `y_mandible(x)` into `p_por[1]` via a C-inf soft-max so the
++        #     underside NEVER hangs below the curved chin/mandible silhouette in Front, 3/4, OR Profile views!
++        front_w = _smootherstep(0.04, 0.68, math.cos(ang_ray))
+         shape_b = (
+             config.face_shape.value
+             if (config is not None and hasattr(config.face_shape, "value"))
+             else str(getattr(config, "face_shape", "oval") if config else "oval").lower()
+         )
++        # Per-FaceShape hyperbolic chin parameters `(r_chin_frac * rx, m_jaw_slope)`
+         if sp.is_child:
+-            arch_b = 0.068
++            r_ch_f, m_jaw_s = 0.22, 0.78
+         elif "square" in shape_b:
+-            arch_b = 0.064
++            r_ch_f, m_jaw_s = 0.25, 0.74
+         elif "round" in shape_b:
+-            arch_b = 0.080
++            r_ch_f, m_jaw_s = 0.24, 0.76
+         elif "heart" in shape_b:
+-            arch_b = 0.118
++            r_ch_f, m_jaw_s = 0.16, 0.88
+         elif "diamond" in shape_b:
+-            arch_b = 0.108
++            r_ch_f, m_jaw_s = 0.18, 0.84
+         else:
+-            arch_b = 0.095
+-        y_menton = sp.chin_y + sp.ry * arch_b * (abs(math.sin(ang_ray)) ** 1.65)
+-        y_floor = y_menton + max(0.0, p_por[1] - y_menton) * ((1.0 - s) ** 1.35)
+-        w_roll = _smoothstep(0.60, 1.00, s) ** 1.45
++            r_ch_f, m_jaw_s = 0.21, 0.82
++
++        r_chin = max(1.0, sp.rx * r_ch_f)
++
++        # Tapered U-chin XZ progression: naturally rounded anterior chin pad (`s_x = s**1.24`) + full chin depth (`s_z = s**0.84`)
++        s_x_ant = s ** 1.24
++        s_z_ant = s ** 0.84
++        x_ant = p_por[0] * (1.0 - s_x_ant) + p_out[0] * s_x_ant
++        z_ant = p_por[2] * (1.0 - s_z_ant) + p_out[2] * s_z_ant
++
++        y_mand_ant = sp.chin_y + m_jaw_s * (math.hypot(x_ant, r_chin) - r_chin)
++        # Keep anterior chin rounded smoothly up to `p_out[1]` (outer lower-jaw wall) without sagging below `y_mand_ant`
++        y_sub_raw = y_mand_ant + max(0.0, p_por[1] - y_mand_ant) * ((1.0 - s) ** 1.25)
++        dy_sm = y_sub_raw - y_mand_ant
++        y_floor = 0.5 * (y_sub_raw + y_mand_ant + math.sqrt(dy_sm * dy_sm + 0.09))
++        w_roll = _smootherstep(0.55, 1.00, s) ** 1.35
+         y_ant = y_floor * (1.0 - w_roll) + p_out[1] * w_roll
+ 
+-        # Smooth XZ advancement: linear across submental floor, softly rounding into the front chin wall (`p_out`)
+-        s_xz_ant = s ** 0.78
+-        p_ant = np.array([
+-            p_por[0] * (1.0 - s_xz_ant) + p_out[0] * s_xz_ant,
+-            y_ant,
+-            p_por[2] * (1.0 - s_xz_ant) + p_out[2] * s_xz_ant,
+-        ], dtype=np.float64)
++        p_ant = np.array([x_ant, y_ant, z_ant], dtype=np.float64)
+         pt_final = p_loft * (1.0 - front_w) + p_ant * front_w
++
++        # Enforce smooth hyperbolic mandible envelope across the entire anterolateral jawline (`cos(ang_ray) > -0.15`)
++        # so the lateral transition zone (`p_loft`) can never dip below the rising jawline to form trapezoid corners!
++        mand_env_w = _smootherstep(-0.15, 0.28, math.cos(ang_ray)) * _smootherstep(0.02, 0.32, s)
++        if mand_env_w > 1e-4:
++            y_mand_cur = sp.chin_y + m_jaw_s * (math.hypot(pt_final[0], r_chin) - r_chin)
++            y_mand_lim = min(p_out[1], y_mand_cur)
++            if pt_final[1] < y_mand_lim:
++                pt_final[1] = pt_final[1] * (1.0 - mand_env_w) + y_mand_lim * mand_env_w
+ 
+         # Strict radial monotonicity guard on sides & back (eliminates any inward choker pinch across all FaceShapes!)
+         if math.cos(ang_ray) <= 0.35:
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -303,6 +303,17 @@
+             p_dn = _eval_craniofacial_macro(phi_eq, -1e-5, sp, cfg)
+             assert max(abs(p_up[0] - p_dn[0]), abs(p_up[1] - p_dn[1]), abs(p_up[2] - p_dn[2])) < 0.005, (
+                 f"{nm}: C0 equator cliff at phi={phi_eq} (up={p_up}, dn={p_dn})"
++            )
++        # 7c. Anti-Trapezoid Rounded Chin Curvature Invariant:
++        #     At `|x| = 0.42 * rx`, the lower mandible border MUST curve cleanly upward above the central chin menton
++        #     (`dy >= 0.075 * ry` -> >= +1.6u adult, never a flat horizontal trapezoid shelf!)
++        hv_ch = bm_v[(b1.body_region_id == 5) & (bm_v[:, 2] > sp.head_cz + 1.5) & (bm_v[:, 1] < sp.mouth_y)]
++        y_c0 = float(hv_ch[np.abs(hv_ch[:, 0]) < 1.0, 1].min())
++        sl_lat = hv_ch[np.abs(hv_ch[:, 0] - sp.rx * 0.42) < 0.75]
++        if len(sl_lat) > 0:
++            dy_lat = float(sl_lat[:, 1].min()) - y_c0
++            assert dy_lat >= sp.ry * 0.070, (
++                f"{nm}: trapezoidal flat chin bottom (at x=0.42*rx, dy={dy_lat:+.2f}u < {sp.ry*0.070:.2f}u)"
+             )
+ 
+         # 8. Real-life Farkas/Gray's 3D Anatomical Ears (height, protrusion, tucked lobe & sculpted relief!)

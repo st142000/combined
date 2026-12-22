@@ -141,6 +141,9 @@ class BareBodyData:
     neck_base_y: float = 0.0
     neck_top_y: float = 0.0
     is_bare_body: bool = True
+    has_welded_head: bool = False
+    tri_mask_head: Optional[np.ndarray] = None
+    welded_head_specs: Optional[Any] = None
 
 
 def _torso_ring_16_coords(
@@ -978,6 +981,18 @@ def build_bare_anatomical_body(
     z_f_trap = 0.55 * z_f_top + 0.45 * z_f_base
     trap_rz_f = min(td_base * 0.415 - nk_zc_trap, max(nk_r_z * 1.02, z_f_trap - nk_zc_trap))
     trap_rz_b = max(nk_r_z * 1.04, min(td_base * 0.40 + nk_zc_trap, nk_r_z * 1.18))
+    nb_rz_f = max(nk_r_z * 1.02, z_f_base - nk_zc_base)
+    nb_rz_b = nk_r_z * 1.04
+    nb_zc_eff = nk_zc_base
+    if config is not None and bool(getattr(config, "head_3d", False)):
+        # Smooth anatomical chest -> sternal-notch -> neck-base Z flow (`r_top >= ring_trap >= ring_nk_base`):
+        # fills the tailored collar front cleanly (`0.992 * z_f_top`) with zero empty gap and zero overhanging chest ledge!
+        z_f_trap_3d = z_f_top * 0.996
+        z_f_base_3d = z_f_top * 0.992
+        trap_rz_f = max(nk_r_z * 0.94, z_f_trap_3d - nk_zc_trap)
+        nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 1.00)
+        nb_rz_f = max(1.0, z_f_base_3d - nb_zc_eff)
+        nb_rz_b = nk_r_z * 1.00
     y_trap = th * 0.490
     y_nk_base = th * 0.514
     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
@@ -994,22 +1009,36 @@ def build_bare_anatomical_body(
     ring_nk_base = [
         builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["neck"]: 0.55}, tether=1.00, ao=1.00)
         for pt in _torso_ring_16_coords(
-            y_nk_base, nk_r_x * 1.08, max(nk_r_z * 1.02, z_f_base - nk_zc_base), nk_r_z * 1.04, pec=0.0, exp_p=2.0, z_shift=nk_zc_base,
+            y_nk_base, nk_r_x * 1.08, nb_rz_f, nb_rz_b, pec=0.0, exp_p=2.0, z_shift=nb_zc_eff,
         )
     ]
-    ring_nk_mid = [
-        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.12, BONE_INDEX["neck"]: 0.88}, tether=1.00, ao=0.98)
-        for pt in _torso_ring_16_coords(
-            y_nk_mid, nk_r_x * 1.00, nk_r_z * 0.99, nk_r_z * 0.99, pec=0.0, exp_p=2.0, z_shift=nk_zc_mid,
-        )
-    ]
-    ring_nk_top = [
-        builder.add_vert(pt, {BONE_INDEX["neck"]: 1.0}, tether=1.00, ao=0.92)
-        for pt in _torso_ring_16_coords(
-            y_nk_top, nk_r_x * 1.01, nk_r_z * 1.00, nk_r_z * 1.00, pec=0.0, exp_p=2.0, z_shift=nk_zc_top,
-        )
-    ]
-    for ra, rb in ((r_top, ring_trap), (ring_trap, ring_nk_base), (ring_nk_base, ring_nk_mid), (ring_nk_mid, ring_nk_top)):
+
+    # Check whether Phase-3 single-manifold welded Head + Neck + Body is active (`head_3d=True` & no external `.npz` override)
+    use_welded_head = False
+    welded_head_specs: Optional[Any] = None
+    if config is not None and bool(getattr(config, "head_3d", False)):
+        from ._head_asset_3d import resolve_head_asset_path
+        if resolve_head_asset_path(config) is None:
+            use_welded_head = True
+
+    if use_welded_head:
+        nk_ring_pairs: Tuple[Tuple[List[int], List[int]], ...] = ((r_top, ring_trap), (ring_trap, ring_nk_base))
+    else:
+        ring_nk_mid = [
+            builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.12, BONE_INDEX["neck"]: 0.88}, tether=1.00, ao=0.98)
+            for pt in _torso_ring_16_coords(
+                y_nk_mid, nk_r_x * 1.00, nk_r_z * 0.99, nk_r_z * 0.99, pec=0.0, exp_p=2.0, z_shift=nk_zc_mid,
+            )
+        ]
+        ring_nk_top = [
+            builder.add_vert(pt, {BONE_INDEX["neck"]: 1.0}, tether=1.00, ao=0.92)
+            for pt in _torso_ring_16_coords(
+                y_nk_top, nk_r_x * 1.01, nk_r_z * 1.00, nk_r_z * 1.00, pec=0.0, exp_p=2.0, z_shift=nk_zc_top,
+            )
+        ]
+        nk_ring_pairs = ((r_top, ring_trap), (ring_trap, ring_nk_base), (ring_nk_base, ring_nk_mid), (ring_nk_mid, ring_nk_top))
+
+    for ra, rb in nk_ring_pairs:
         for i in range(16):
             j = (i + 1) % 16
             is_f = i in (12, 13, 14, 15, 0, 1, 2, 3)
@@ -1048,7 +1077,12 @@ def build_bare_anatomical_body(
                     is_skin=True,
                 )
 
-    _cap_16gon(ring_nk_top, y_nk_top, nk_r_x * 1.02, nk_r_z * 1.00, nk_zc_top, {BONE_INDEX["neck"]: 1.0}, upward=True, ao_c=0.88)
+    if use_welded_head:
+        from ._head_3d import append_welded_head_and_neck_l0, compute_head_landmark_specs
+        welded_head_specs = compute_head_landmark_specs(rest, config, tw_2d, th, y_nk_base, y_nk_top)
+        append_welded_head_and_neck_l0(builder, ring_nk_base, rest, welded_head_specs, config)
+    else:
+        _cap_16gon(ring_nk_top, y_nk_top, nk_r_x * 1.02, nk_r_z * 1.00, nk_zc_top, {BONE_INDEX["neck"]: 1.0}, upward=True, ao_c=0.88)
     _cap_16gon(rings[0], y_hem, hw_bot_b, z_jeans_f * 0.78, 0.0, _torso_weights_at_y(0.0), upward=False, ao_c=0.82)
 
     # ── Welded 12-gon Bare Arms (Spherical Deltoid -> Muscular Upper Arm -> Circular Elbow -> 12->8 -> Sculpted Hands) ──
@@ -1294,6 +1328,8 @@ def build_bare_anatomical_body(
     n_q = len(sub.quad_zones)
     is_l_low = np.zeros(n_q * 2, dtype=bool)
     is_r_low = np.zeros(n_q * 2, dtype=bool)
+    is_head_skin_tri = np.zeros(n_q * 2, dtype=bool)
+    is_head_neck_tri = np.zeros(n_q * 2, dtype=bool)
     for fi, zn in enumerate(sub.quad_zones):
         if zn == "arm_L_lower":
             is_l_low[fi * 2] = True
@@ -1301,7 +1337,14 @@ def build_bare_anatomical_body(
         elif zn == "arm_R_lower":
             is_r_low[fi * 2] = True
             is_r_low[fi * 2 + 1] = True
-    is_base = ~(is_l_low | is_r_low)
+        elif zn == "head_skin":
+            is_head_skin_tri[fi * 2] = True
+            is_head_skin_tri[fi * 2 + 1] = True
+        elif zn == "head_neck":
+            is_head_neck_tri[fi * 2] = True
+            is_head_neck_tri[fi * 2 + 1] = True
+    is_head_tri = is_head_skin_tri | is_head_neck_tri
+    is_base = ~(is_l_low | is_r_low | is_head_tri)
     is_skin_tri = np.ones(n_q * 2, dtype=bool)
 
     n_sv = len(mesh.sim_verts)
@@ -1329,6 +1372,21 @@ def build_bare_anatomical_body(
     mesh.bone_ids = h_ids
     mesh.bone_weights = h_wts
 
+    is_head_skin_sim = np.zeros(n_sv, dtype=bool)
+    is_head_neck_sim = np.zeros(n_sv, dtype=bool)
+    if use_welded_head and welded_head_specs is not None:
+        if np.any(is_head_skin_tri):
+            is_head_skin_sim[np.unique(mesh.sim_tris[is_head_skin_tri])] = True
+        if np.any(is_head_neck_tri):
+            is_head_neck_sim[np.unique(mesh.sim_tris[is_head_neck_tri])] = True
+        # Portal rim vertices belong to neck-to-head transition; exclude `head_neck` from front-face snap
+        is_head_skin_pure = is_head_skin_sim & (~is_head_neck_sim)
+        from ._head_3d import apply_welded_head_detail_and_harmonic_neck
+        apply_welded_head_detail_and_harmonic_neck(
+            mesh, is_head_skin_pure, is_head_neck_sim, is_head_skin_tri,
+            nbr_offsets, nbr_indices, welded_head_specs, config, subdiv_levels, th,
+        )
+
     b0_arr = mesh.bone_ids[:, 0]
     hand_l_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_L") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
     hand_r_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_R") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
@@ -1339,6 +1397,9 @@ def build_bare_anatomical_body(
     body_region_id[np.isin(b0_arr, list(arm_r_bones))] = 2
     body_region_id[np.isin(b0_arr, list(hand_l_bones))] = 3
     body_region_id[np.isin(b0_arr, list(hand_r_bones))] = 4
+    if use_welded_head:
+        # Tag welded Head + Neck strictly above `y_nk_base` as region 5 so torso cloth binding (`reg == 0`) stays untouched!
+        body_region_id[(is_head_skin_sim | is_head_neck_sim) & (mesh.sim_verts[:, 1] > y_nk_base + 0.05)] = 5
 
     wrist_idx_L = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_L"], BONE_INDEX["forearm_twist_L"]]))[0].astype(np.int32)
     wrist_idx_R = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_R"], BONE_INDEX["forearm_twist_R"]]))[0].astype(np.int32)
@@ -1587,6 +1648,9 @@ def build_bare_anatomical_body(
         neck_base_y=float(y_nk_base),
         neck_top_y=float(y_nk_top),
         is_bare_body=True,
+        has_welded_head=bool(use_welded_head),
+        tri_mask_head=is_head_tri if use_welded_head else None,
+        welded_head_specs=welded_head_specs,
     )
 
 

@@ -11,6 +11,7 @@ Usage:
 import argparse
 import os
 import sys
+from dataclasses import replace
 from typing import Callable, Dict, List, Optional, Tuple
 
 import skia
@@ -79,8 +80,26 @@ def _rows_for_client(client_name: Optional[str]) -> Tuple[Tuple[float, float, Tu
     )
 
 
-def build_showcase_canvas(width: int = 1920, height: int = 1080, client_name: Optional[str] = None) -> GraphicCanvas:
-    """Renders all character presets (or a client's roster) onto a static `GraphicCanvas` with aligned feet and labels."""
+def _make_3d_rig(cfg: CharacterConfig, scale: float, pos: Tuple[float, float]) -> PuppetCharacter:
+    """Instantiates a `PuppetCharacter` with 3D body, 3D head, 2.5D shading, and OpenGL enabled."""
+    cfg_3d = replace(
+        cfg,
+        use_gl=True,
+        enable_3d_body=True,
+        enable_25d=True,
+        head_3d=True,
+        drop_shadow=True,
+    )
+    return PuppetCharacter(scale_factor=scale, pos=pos, config=cfg_3d, use_gl=True)
+
+
+def build_showcase_canvas(
+    width: int = 1920,
+    height: int = 1080,
+    client_name: Optional[str] = None,
+    yaw: float = 0.0,
+) -> GraphicCanvas:
+    """Renders all character presets (or a client's roster) in 3D onto a static `GraphicCanvas`."""
     graphic = GraphicCanvas(width=width, height=height, bg_color=(244, 246, 250))
     cam = Camera2D()
     font_path = os.path.join(ROOT_DIR, "engine", "fonts", "Inter_24pt-Bold.ttf")
@@ -93,12 +112,12 @@ def build_showcase_canvas(width: int = 1920, height: int = 1080, client_name: Op
         start_x = -0.5 * (len(entries) - 1) * dx
         for idx, (name, factory) in enumerate(entries):
             px = start_x + idx * dx
-            cfg = factory()
-            cfg.drop_shadow = True
-            rig = PuppetCharacter(scale_factor=205.0, pos=(px, 0.0), config=cfg)
+            rig = _make_3d_rig(factory(), scale=205.0, pos=(px, 0.0))
             foot_y_local = max(rig.body_parts["foot_L"].pos[1], rig.body_parts["foot_R"].pos[1])
             foot_r = rig.body_parts["upper_leg_L"].thickness * 0.50
             rig.pos = (px, floor_y - (foot_y_local + foot_r))
+            if yaw != 0.0:
+                rig.set_yaw(head_yaw=yaw, body_yaw=yaw)
             rig.update_pose()
             rig.draw(graphic.surface, cam)
 
@@ -132,8 +151,7 @@ def build_poses_canvas(client_name: Optional[str] = None, character_name: Option
     for idx, (label, expr, h_yaw, b_yaw, mouth_op, use_think_pose) in enumerate(poses):
         px = start_x + idx * dx
         cfg = resolve_character_config(client_name, character_name)
-        cfg.drop_shadow = True
-        rig = PuppetCharacter(scale_factor=255.0, pos=(px, 0.0), config=cfg)
+        rig = _make_3d_rig(cfg, scale=255.0, pos=(px, 0.0))
         foot_y_local = max(rig.body_parts["foot_L"].pos[1], rig.body_parts["foot_R"].pos[1])
         foot_r = rig.body_parts["upper_leg_L"].thickness * 0.50
         rig.pos = (px, floor_y - (foot_y_local + foot_r))
@@ -160,12 +178,13 @@ def export_showcase(
     as_pdf: bool = False,
     client_name: Optional[str] = None,
     poses_for: Optional[str] = None,
+    yaw: float = 0.0,
 ) -> str:
-    """Exports the rendered character sheet (or pose check sheet) to PNG/JPG/WEBP or PDF."""
+    """Exports the rendered 3D character sheet (or pose check sheet) to PNG/JPG/WEBP or PDF."""
     if poses_for is not None:
         graphic = build_poses_canvas(client_name=client_name, character_name=(poses_for or None), width=1920, height=1080)
     else:
-        graphic = build_showcase_canvas(width=1920, height=1080, client_name=client_name)
+        graphic = build_showcase_canvas(width=1920, height=1080, client_name=client_name, yaw=yaw)
     ext = os.path.splitext(output_path)[1].lower()
     if as_pdf or ext == ".pdf":
         target = output_path if ext == ".pdf" else os.path.splitext(output_path)[0] + ".pdf"
@@ -210,6 +229,7 @@ if __name__ == "__main__":
     parser.add_argument("--pdf", action="store_true", help="Export showcase as a PDF instead of PNG.")
     parser.add_argument("--client", default=None, help="Client slug under clients/<client>/_brand/characters.py.")
     parser.add_argument("--poses", nargs="?", const="", default=None, help="Export 5-pose check sheet for default or named character.")
+    parser.add_argument("--yaw", type=float, default=0.0, help="3D yaw rotation in radians for the showcase roster (e.g. 0.45 for 3/4 view).")
     parser.add_argument("-o", "--output", default=None, help="Output file path (.png or .pdf).")
     args = parser.parse_args()
 
@@ -218,4 +238,4 @@ if __name__ == "__main__":
     else:
         stem = f"{args.client}_characters_showcase" if args.client else "all_characters_showcase"
     default_out = f"{stem}.pdf" if args.pdf else f"{stem}.png"
-    export_showcase(args.output or default_out, as_pdf=args.pdf, client_name=args.client, poses_for=args.poses)
+    export_showcase(args.output or default_out, as_pdf=args.pdf, client_name=args.client, poses_for=args.poses, yaw=args.yaw)

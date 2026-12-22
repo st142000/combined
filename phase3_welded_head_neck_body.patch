@@ -1,0 +1,1110 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -140,6 +140,8 @@
+     neck_head_v_idx: Optional[np.ndarray] = None
+     neck_head_skull_idx: Optional[np.ndarray] = None
+     neck_head_blend: Optional[np.ndarray] = None
++    is_welded: bool = False
++    ear_mesh: Optional[WatertightHumanoidData] = None
+ 
+ 
+ def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+@@ -324,14 +326,16 @@
+     )
+ 
+ 
+-def _eval_craniofacial_surface(
++def _eval_craniofacial_macro(
+     phi: float,
+     v_lat: float,
+     sp: HeadLandmarkSpecs,
+     config: Any,
+-) -> Tuple[float, float, float, float]:
+-    """
+-    Evaluates a point `(x, y, z, ao)` on the studio-grade Loomis/Asaro/Ricketts 3D human head surface.
++) -> Tuple[float, float, float]:
++    """
++    Evaluates the macro Loomis/Farkas cranial vault, FaceShape jawline, chin profile, and rounded
++    occiput `(x, y, z)` WITHOUT high-frequency facial relief (eye sockets, nose, lips).
++    Used for the L0 welded Cube-Sphere control cage so Catmull-Clark produces pure C2 junctions.
+     """
+     shape_name = (
+         config.face_shape.value
+@@ -343,9 +347,6 @@
+     cheek_f = float(getattr(config, "cheek_fullness", 1.0) if config else 1.0)
+     fore_h = float(getattr(config, "forehead_height", 1.0) if config else 1.0)
+     jaw_a = float(getattr(config, "jaw_angle", 0.5) if config else 0.5)
+-    nose_style = str(getattr(config, "nose_style", "sculpted") if config else "sculpted").lower()
+-    nose_sc = float(getattr(config, "nose_scale", 1.0) if config else 1.0)
+-    nose_w_mul = float(getattr(config, "nose_width", 1.0) if config else 1.0)
+ 
+     psi = v_lat * (0.5 * math.pi)
+     sin_p = math.sin(psi)   # +1 at crown, -1 at submental bottom
+@@ -470,6 +471,31 @@
+         z -= sp.rx * 0.011 * sub_malar
+         x += math.copysign(sp.rx * 0.018 * jaw_line_g * (0.55 + 0.85 * jaw_a), sin_phi)
+ 
++    return x, y, z
++
++
++def _eval_craniofacial_surface(
++    phi: float,
++    v_lat: float,
++    sp: HeadLandmarkSpecs,
++    config: Any,
++) -> Tuple[float, float, float, float]:
++    """
++    Evaluates a point `(x, y, z, ao)` on the studio-grade Loomis/Asaro/Ricketts 3D human head surface.
++    """
++    shape_name = (
++        config.face_shape.value
++        if (config is not None and hasattr(config.face_shape, "value"))
++        else str(getattr(config, "face_shape", "oval") if config else "oval").lower()
++    )
++    cheek_f = float(getattr(config, "cheek_fullness", 1.0) if config else 1.0)
++    nose_style = str(getattr(config, "nose_style", "sculpted") if config else "sculpted").lower()
++    nose_sc = float(getattr(config, "nose_scale", 1.0) if config else 1.0)
++    nose_w_mul = float(getattr(config, "nose_width", 1.0) if config else 1.0)
++
++    cos_phi = math.cos(phi)
++    x, y, z = _eval_craniofacial_macro(phi, v_lat, sp, config)
++
+     ao = 1.0
+     if cos_phi > 0.04:
+         f_mask = _smoothstep(0.04, 0.45, cos_phi)
+@@ -514,7 +540,7 @@
+             # while giving clean unobstructed clearance along the steep medial nasal bridge in Front & 3/4 views!)
+             # Slightly taller upper orbital clearance (`1.76 * eye_open_ry`) compensates for Catmull-Clark
+             # smoothing down from the brow ridge so the 3D upper eyelid dome renders cleanly with 0 skin graze at 45 deg!
+-            u_ap = (lx_e + sp.eye_open_rx * 0.08) / max(1e-4, sp.eye_open_rx * 1.03)
++            u_ap = (lx_e + sp.eye_open_rx * 0.08) / max(1e-4, sp.eye_open_rx * (1.065 if sp.is_child else 1.045))
+             v_ap = ly_e / max(1e-4, sp.eye_open_ry * (1.76 if ly_e >= 0.0 else 1.28))
+             r_ap = math.hypot(u_ap, v_ap)
+ 
+@@ -674,6 +700,387 @@
+         z += f_mask * sp.rx * chin_pad_amp * w_chin
+ 
+     return x, y, z, max(0.68, min(1.0, ao))
++
++
++def _cube_sphere_dir(ix: int, iy: int, iz: int, n_grid: int) -> Tuple[float, float, float]:
++    """Bijective elliptical cube-to-unit-sphere projection (0 poles, front-face density focus)."""
++    inv_n = 1.0 / float(n_grid)
++    ux = -1.0 + 2.0 * (ix * inv_n)
++    uy = -1.0 + 2.0 * (iy * inv_n)
++    uz = -1.0 + 2.0 * (iz * inv_n)
++    cx = 0.72 * ux + 0.28 * (ux ** 3)
++    cy = 0.76 * uy + 0.24 * (uy ** 3)
++    cz = uz
++    cx2, cy2, cz2 = cx * cx, cy * cy, cz * cz
++    sx = cx * math.sqrt(max(0.0, 1.0 - 0.5 * cy2 - 0.5 * cz2 + (cy2 * cz2) / 3.0))
++    sy = cy * math.sqrt(max(0.0, 1.0 - 0.5 * cz2 - 0.5 * cx2 + (cz2 * cx2) / 3.0))
++    sz = cz * math.sqrt(max(0.0, 1.0 - 0.5 * cx2 - 0.5 * cy2 + (cx2 * cy2) / 3.0))
++    inv_l = 1.0 / max(1e-8, math.sqrt(sx * sx + sy * sy + sz * sz))
++    return sx * inv_l, sy * inv_l, sz * inv_l
++
++
++def append_welded_head_and_neck_l0(
++    builder: _QuadCageBuilder,
++    ring_nk_base: Sequence[int],
++    rest: SkeletonRestPose,
++    sp: HeadLandmarkSpecs,
++    config: Any,
++) -> None:
++    """
++    Welds a pole-free, all-quad 12x12 Cube-Sphere cranium directly onto `BareBodyData`'s 16-gon
++    `ring_nk_base` through an off-center 4x4 (16-gon) inferior-posterior neck portal and 3 extruded
++    anatomical cervical rings.
++
++    Guarantees 0 boundary edges, 0 non-manifold edges, 0 bowties across all 5 FaceShapes & BodyTypes,
++    and true C2 Catmull-Clark skin fillets under the chin, behind the jaw, along the occiput/nuchal
++    hollow, and down into the trapezius with zero T-junctions or docking seams.
++    """
++    b_chest = BONE_INDEX["spine_chest"]
++    b_neck = BONE_INDEX["neck"]
++    b_head = BONE_INDEX["head"]
++
++    n_grid = 12
++    im = n_grid // 2
++    ix0, ix1 = im - 2, im + 2   # 4..8 (4 quad columns -> 16-gon portal)
++    iz0, iz1 = 2, 6             # 2 quad rows behind (occiput), 6 quad rows in front (chin + submental floor)
++
++    # Exact 16-gon portal rim ordering matching `_torso_ring_16_coords` CCW around +Y:
++    # k=0 front (+Z), k=4 right (+X), k=8 back (-Z), k=12 left (-X)
++    portal_ijk = [
++        (im, 0, iz1), (im + 1, 0, iz1), (ix1, 0, iz1),
++        (ix1, 0, iz1 - 1), (ix1, 0, iz1 - 2), (ix1, 0, iz1 - 3),
++        (ix1, 0, iz0), (im + 1, 0, iz0), (im, 0, iz0),
++        (im - 1, 0, iz0), (ix0, 0, iz0),
++        (ix0, 0, iz0 + 1), (ix0, 0, iz0 + 2), (ix0, 0, iz0 + 3),
++        (ix0, 0, iz1), (im - 1, 0, iz1),
++    ]
++    portal_k_map = {ijk: k for k, ijk in enumerate(portal_ijk)}
++
++    nb_pts = np.asarray([builder.verts[vid] for vid in ring_nk_base], dtype=np.float64)
++    nb_rx = float(np.max(np.abs(nb_pts[:, 0])))
++    nb_zf = float(np.max(nb_pts[:, 2]))
++    nb_zb = float(np.min(nb_pts[:, 2]))
++    nb_zc = 0.5 * (nb_zf + nb_zb)
++    nb_rzf = max(1.0, nb_zf - nb_zc)
++    nb_rzb = max(1.0, nb_zc - nb_zb)
++
++    # Create all cube-sphere boundary vertices (excluding interior of the 4x4 neck portal)
++    v_map: Dict[Tuple[int, int, int], int] = {}
++    for ix in range(n_grid + 1):
++        for iy in range(n_grid + 1):
++            for iz in range(n_grid + 1):
++                if not (ix in (0, n_grid) or iy in (0, n_grid) or iz in (0, n_grid)):
++                    continue
++                if (iy == 0) and (ix0 < ix < ix1) and (iz0 < iz < iz1):
++                    continue
++                if (ix, iy, iz) in portal_k_map:
++                    k = portal_k_map[(ix, iy, iz)]
++                    ang_k = k * (2.0 * math.pi / 16.0)
++                    sk, ck = math.sin(ang_k), math.cos(ang_k)
++                    back_bl = 0.5 * (1.0 - ck)
++                    px = nb_rx * 0.90 * sk
++                    py = sp.chin_y + sp.ry * (0.04 + 0.16 * (back_bl ** 1.15))
++                    rz_k = (nb_rzf * 1.00) if ck >= 0.0 else (nb_rzb * 1.04)
++                    pz = (nb_zc + sp.neck_zc * 0.12) + rz_k * ck
++                    v_map[(ix, iy, iz)] = builder.add_vert(
++                        (px, py, pz), {b_head: 0.72, b_neck: 0.28}, tether=1.0, ao=0.985,
++                    )
++                else:
++                    sx, sy, sz = _cube_sphere_dir(ix, iy, iz, n_grid)
++                    phi = math.atan2(sx, sz)
++                    v_lat = math.asin(max(-0.9999, min(0.9999, sy))) / (0.5 * math.pi)
++                    px, py, pz = _eval_craniofacial_macro(phi, v_lat, sp, config)
++                    v_map[(ix, iy, iz)] = builder.add_vert((px, py, pz), {b_head: 1.0}, tether=1.0, ao=1.0)
++
++    # Tangential Laplacian relaxation on the free bottom-face vertices strictly between jawline & 16-gon portal
++    # Guarantees smooth concentric submental/occipital quad flow and 0 L0 bowties across all FaceShapes!
++    free_bot = [
++        (ix, 0, iz)
++        for ix in range(1, n_grid)
++        for iz in range(1, n_grid)
++        if (ix, 0, iz) in v_map and (ix, 0, iz) not in portal_k_map
++    ]
++    for _ in range(10):
++        new_pos: Dict[Tuple[int, int, int], np.ndarray] = {}
++        for ix, _, iz in free_bot:
++            nbrs = ((ix - 1, 0, iz), (ix + 1, 0, iz), (ix, 0, iz - 1), (ix, 0, iz + 1))
++            pts_n = [builder.verts[v_map[nb]] for nb in nbrs if nb in v_map]
++            if len(pts_n) == 4:
++                avg = np.mean(pts_n, axis=0)
++                cur = np.asarray(builder.verts[v_map[(ix, 0, iz)]], dtype=np.float64)
++                new_pos[(ix, 0, iz)] = np.array([
++                    0.20 * cur[0] + 0.80 * avg[0],
++                    max(sp.chin_y + sp.ry * 0.008, 0.35 * cur[1] + 0.65 * avg[1]),
++                    0.20 * cur[2] + 0.80 * avg[2],
++                ], dtype=np.float64)
++        for kb, pb in new_pos.items():
++            builder.verts[v_map[kb]] = [float(pb[0]), float(pb[1]), float(pb[2])]
++
++    def _head_quad_uvs(ijks: Tuple[Tuple[int, int, int], ...]) -> List[Tuple[float, float]]:
++        phis: List[float] = []
++        vlats: List[float] = []
++        for ix_q, iy_q, iz_q in ijks:
++            sx, sy, sz = _cube_sphere_dir(ix_q, iy_q, iz_q, n_grid)
++            phis.append(math.atan2(sx, sz))
++            vlats.append(math.asin(max(-0.9999, min(0.9999, sy))) / (0.5 * math.pi))
++        if max(phis) - min(phis) > math.pi:
++            avg_ix = sum(p[0] for p in ijks) * 0.25
++            if avg_ix >= im:
++                phis = [p + 2.0 * math.pi if p < 0.0 else p for p in phis]
++            else:
++                phis = [p - 2.0 * math.pi if p > 0.0 else p for p in phis]
++        out_uv: List[Tuple[float, float]] = []
++        for p_i, vl_i in zip(phis, vlats):
++            u = 0.04 + 0.92 * max(0.0, min(1.0, 0.5 + p_i / (2.0 * math.pi)))
++            v = 0.06 + 0.82 * (0.5 * (1.0 - max(-1.0, min(1.0, vl_i))))
++            out_uv.append((u, v))
++        return out_uv
++
++    def _add_fq(
++        p0: Tuple[int, int, int],
++        p1: Tuple[int, int, int],
++        p2: Tuple[int, int, int],
++        p3: Tuple[int, int, int],
++    ) -> None:
++        builder.add_quad(
++            v_map[p0], v_map[p1], v_map[p2], v_map[p3],
++            zone="head_skin", uvs=_head_quad_uvs((p0, p1, p2, p3)), is_skin=True,
++        )
++
++    for a in range(n_grid):
++        for b in range(n_grid):
++            # Front (+Z), Back (-Z), Right (+X), Left (-X), Top (+Y), Bottom (-Y minus portal)
++            _add_fq((a, b, n_grid), (a + 1, b, n_grid), (a + 1, b + 1, n_grid), (a, b + 1, n_grid))
++            _add_fq((a + 1, b, 0), (a, b, 0), (a, b + 1, 0), (a + 1, b + 1, 0))
++            _add_fq((n_grid, b, a + 1), (n_grid, b, a), (n_grid, b + 1, a), (n_grid, b + 1, a + 1))
++            _add_fq((0, b, a), (0, b, a + 1), (0, b + 1, a + 1), (0, b + 1, a))
++            _add_fq((a, n_grid, b + 1), (a + 1, n_grid, b + 1), (a + 1, n_grid, b), (a, n_grid, b))
++            if not (ix0 <= a < ix1 and iz0 <= b < iz1):
++                _add_fq((a, 0, b), (a + 1, 0, b), (a + 1, 0, b + 1), (a, 0, b + 1))
++
++    # Extrude 3 smooth anatomical 16-gon cervical rings from `ring_nk_base` up to `portal_ring`
++    portal_ring = [v_map[ijk] for ijk in portal_ijk]
++    p_pts = np.asarray([builder.verts[vid] for vid in portal_ring], dtype=np.float64)
++    neck_levels = (
++        # (t_y, t_xz, w_ch, w_nk, w_hd, nuchal_hol_k, scm_k, ao)
++        (0.28, 0.28, 0.24, 0.72, 0.04, 0.02, 0.012, 0.996),
++        (0.56, 0.58, 0.05, 0.75, 0.20, 0.05, 0.018, 0.992),
++        (0.80, 0.84, 0.00, 0.52, 0.48, 0.03, 0.010, 0.988),
++    )
++    mid_rings: List[List[int]] = []
++    for ty, txz, wch, wnk, whd, nh_k, scm_k, ao_n in neck_levels:
++        r_ids: List[int] = []
++        for k in range(16):
++            ang_k = k * (2.0 * math.pi / 16.0)
++            ck = math.cos(ang_k)
++            back_w = max(0.0, -ck)
++            p0, p1 = nb_pts[k], p_pts[k]
++            scm_f = 1.0 + scm_k * _gauss(abs(abs(ang_k - math.pi) - 1.05), 0.45)
++            px = (p0[0] * (1.0 - txz) + p1[0] * txz) * scm_f
++            py = p0[1] * (1.0 - ty) + p1[1] * ty
++            pz = (p0[2] * (1.0 - txz) + p1[2] * txz) + nh_k * nb_rzb * (back_w ** 1.4)
++            r_ids.append(
++                builder.add_vert((px, py, pz), {b_chest: wch, b_neck: wnk, b_head: whd}, tether=1.0, ao=ao_n)
++            )
++        mid_rings.append(r_ids)
++
++    # Map cervical neck UVs onto [0.24..0.76] x [0.892..0.976] (u=0.50 = anterior throat, v=0.976 = ring_nk_base)
++    chain = [list(ring_nk_base)] + mid_rings + [portal_ring]
++    v_chain = (0.976, 0.954, 0.932, 0.910, 0.892)
++    for ci in range(len(chain) - 1):
++        ra, rb = chain[ci], chain[ci + 1]
++        va, vb = v_chain[ci], v_chain[ci + 1]
++        for k in range(16):
++            kn = (k + 1) % 16
++            # Continuous unwrapped azimuth around back midline (k=8):
++            # k=0..7 -> u in [0.50..0.76], k=8..15 -> u in [0.24..0.50]
++            if k < 8:
++                u_a = 0.50 + 0.26 * (k / 8.0)
++                u_b = 0.50 + 0.26 * ((k + 1) / 8.0)
++            else:
++                u_a = 0.24 + 0.26 * ((k - 8) / 8.0)
++                u_b = 0.24 + 0.26 * ((k - 7) / 8.0)
++            builder.add_quad(
++                ra[k], ra[kn], rb[kn], rb[k],
++                zone="head_neck",
++                uvs=[(u_a, va), (u_b, va), (u_b, vb), (u_a, vb)],
++                is_skin=True,
++            )
++
++
++def apply_welded_head_detail_and_harmonic_neck(
++    mesh: WatertightHumanoidData,
++    is_head_skin_sim: np.ndarray,
++    is_head_neck_sim: np.ndarray,
++    tri_mask_head_skin: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++    sp: HeadLandmarkSpecs,
++    config: Any,
++    subdiv_levels: int,
++    torso_h: float,
++) -> None:
++    """
++    Post-subdivision refinement for the welded Head + Neck + Body manifold:
++      1. Subdivision-Limit Analytic Surface Projection (`subdiv_levels >= 1`): smoothly snaps
++         front-face `head_skin` vertices onto `_eval_craniofacial_surface` (exact eye sockets, nose,
++         lips, and vertical chin wall) while keeping the C2 Catmull-Clark submental floor, jawline,
++         occiput, and cervical neck 100% untouched.
++      2. Recomputes exact front-face `render_uvs` so painted nostrils, lips, and normal maps align
++         0.0-px 1:1 with the sculpted geometry.
++      3. Solves discrete harmonic Laplace weights (`L W = 0`) strictly across the cervical neck band
++         (`spine_chest -> neck -> head`) for crease-free yaw, pitch, and nod deformation.
++    """
++    sv = mesh.sim_verts
++    n_sv = len(sv)
++
++    # 1. Subdivision-limit front-face detail projection & AO
++    ao_sim = np.ones(n_sv, dtype=np.float32)
++    if subdiv_levels >= 1 and np.any(is_head_skin_sim):
++        head_idx = np.nonzero(is_head_skin_sim)[0]
++        inv_rx = 1.0 / max(1e-4, float(sp.rx))
++        inv_ry = 1.0 / max(1e-4, float(sp.ry))
++        inv_rzf = 1.0 / max(1e-4, float(sp.rz_front))
++        y_lo = float(sp.chin_y) + float(sp.ry) * 0.025
++        y_hi = float(sp.chin_y) + float(sp.ry) * 0.105
++        for vi in head_idx:
++            x = float(sv[vi, 0])
++            y = float(sv[vi, 1])
++            z = float(sv[vi, 2])
++            if y < y_lo:
++                continue
++            dx = x * inv_rx
++            dz_c = (z - float(sp.head_cz)) * inv_rzf
++            r_xz = math.hypot(dx, dz_c)
++            cphi = dz_c / max(1e-5, r_xz)
++            if cphi <= 0.04:
++                continue
++            w_snap = _smoothstep(0.04, 0.34, cphi) * _smoothstep(y_lo, y_hi, y)
++            if w_snap <= 1e-4:
++                continue
++            sin_p = max(-0.999, min(0.999, (y - float(sp.head_cy)) * inv_ry))
++            v_lat = math.asin(sin_p) / (0.5 * math.pi)
++            phi = math.atan2(dx, dz_c)
++            _, _, fz, ao_v = _eval_craniofacial_surface(phi, v_lat, sp, config)
++            sv[vi, 2] = np.float32(z * (1.0 - w_snap) + fz * w_snap)
++            ao_sim[vi] = np.float32(max(0.96, 1.0 - (1.0 - ao_v) * w_snap))
++
++        # Propagate refined facial AO & exact front-face UVs onto head_skin render vertices
++        if np.any(tri_mask_head_skin):
++            hs_ridx = np.unique(mesh.render_tris[tri_mask_head_skin])
++            hs_sim = mesh.render_sim_idx[hs_ridx]
++            ao_r = ao_sim[hs_sim]
++            mesh.render_colors[hs_ridx, 0] = ao_r
++            mesh.render_colors[hs_ridx, 1] = ao_r
++            mesh.render_colors[hs_ridx, 2] = ao_r
++            # Re-project exact front-face render UVs (cos_phi > 0.14) to match `_face_xy_to_uv_px` 1:1!
++            rx_s = max(1e-4, float(sp.rx))
++            ry_s = max(1e-4, float(sp.ry))
++            rzf_s = max(1e-4, float(sp.rz_front))
++            cy_s = float(sp.head_cy)
++            cz_s = float(sp.head_cz)
++            for ri in hs_ridx:
++                si = int(mesh.render_sim_idx[ri])
++                vx, vy, vz = float(sv[si, 0]), float(sv[si, 1]), float(sv[si, 2])
++                dx_u = vx / rx_s
++                dz_u = (vz - cz_s) / rzf_s
++                cphi_u = dz_u / max(1e-5, math.hypot(dx_u, dz_u))
++                if cphi_u > 0.18 and vy >= float(sp.chin_y) + ry_s * 0.02:
++                    w_u = _smoothstep(0.18, 0.42, cphi_u) * _smoothstep(float(sp.chin_y) + ry_s * 0.02, float(sp.chin_y) + ry_s * 0.08, vy)
++                    sin_ph = max(-0.96, min(0.96, vx / rx_s))
++                    phi_u = math.asin(sin_ph)
++                    sin_ps = max(-0.98, min(0.98, (vy - cy_s) / ry_s))
++                    v_lat_u = math.asin(sin_ps) / (0.5 * math.pi)
++                    u_tgt = 0.04 + 0.92 * (0.5 + phi_u / (2.0 * math.pi))
++                    v_tgt = 0.06 + 0.82 * (0.5 * (1.0 - v_lat_u))
++                    u_cur, v_cur = float(mesh.render_uvs[ri, 0]), float(mesh.render_uvs[ri, 1])
++                    mesh.render_uvs[ri, 0] = np.float32(u_cur * (1.0 - w_u) + u_tgt * w_u)
++                    mesh.render_uvs[ri, 1] = np.float32(v_cur * (1.0 - w_u) + v_tgt * w_u)
++
++        mesh.sim_normals = compute_normals_numba(mesh.sim_verts, mesh.sim_tris)
++
++    # 2. Discrete Harmonic Laplace Cervical Skinning (`L W = 0`) across `spine_chest -> neck -> head`
++    b_chest = BONE_INDEX["spine_chest"]
++    b_neck = BONE_INDEX["neck"]
++    b_head = BONE_INDEX["head"]
++    c_bones = (b_chest, b_neck, b_head)
++    b_to_c = {b_chest: 0, b_neck: 1, b_head: 2}
++
++    vy = sv[:, 1]
++    vz = sv[:, 2]
++    y_pin_lo = float(torso_h) * 0.488
++    y_pin_hi = float(sp.chin_y) + float(sp.ry) * 0.18
++    y_nk_mid = 0.52 * float(sp.neck_base_y) + 0.48 * float(sp.chin_y)
++
++    # Active solve region: cervical neck & lower occipital/submental cradle strictly between torso pin & rigid skull
++    in_cerv = (is_head_neck_sim | is_head_skin_sim | (vy > y_pin_lo)) & (vy <= y_pin_hi + 2.0)
++    if not np.any(in_cerv):
++        return
++
++    W = np.zeros((n_sv, 3), dtype=np.float64)
++    has_other = np.zeros(n_sv, dtype=bool)
++    for slot in range(4):
++        bk = mesh.bone_ids[:, slot]
++        wk = mesh.bone_weights[:, slot]
++        for b_id, col in b_to_c.items():
++            m_b = (bk == b_id) & (wk > 1e-6)
++            if np.any(m_b):
++                W[m_b, col] += wk[m_b]
++        has_other |= (wk > 1e-4) & ~np.isin(bk, c_bones)
++
++    pinned = has_other | (vy <= y_pin_lo)
++    # Pin rigid cranium, face, and anterior chin wall to 100% `head`
++    rigid_skull = (
++        is_head_skin_sim
++        & ((vy >= y_pin_hi) | ((vy >= float(sp.chin_y) + float(sp.ry) * 0.04) & (vz > float(sp.head_cz) + float(sp.rz_front) * 0.22)))
++    )
++    W[rigid_skull, :] = 0.0
++    W[rigid_skull, 2] = 1.0
++    pinned |= rigid_skull
++
++    # Soft mid-cervical neck pin band so Laplace produces a true 3-bone `spine_chest -> neck -> head` C2 spline!
++    mid_band = is_head_neck_sim & (np.abs(vy - y_nk_mid) < max(0.55, (float(sp.chin_y) - float(sp.neck_base_y)) * 0.16))
++    if np.any(mid_band):
++        W[mid_band, :] = 0.0
++        W[mid_band, 1] = 1.0
++        pinned |= mid_band
++
++    free_v = np.nonzero(~pinned & in_cerv)[0]
++    if free_v.size == 0:
++        return
++
++    # Normalize initial free rows & run vectorized Jacobi harmonic solve (`L W = 0`)
++    rs0 = W.sum(axis=1, keepdims=True)
++    W = np.where(rs0 > 1e-8, W / np.maximum(1e-8, rs0), np.array([0.0, 1.0, 0.0], dtype=np.float64))
++
++    for _ in range(160):
++        W_next = W.copy()
++        for vi in free_v:
++            s0, s1 = int(nbr_offsets[vi]), int(nbr_offsets[vi + 1])
++            if s1 > s0:
++                W_next[vi] = W[nbr_indices[s0:s1]].mean(axis=0)
++        W = W_next
++
++    # Write converged top-3 harmonic cervical weights back strictly onto free & rigid-skull vertices (leaving arms/torso untouched!)
++    upd_v = np.nonzero((~has_other) & (is_head_neck_sim | is_head_skin_sim | ((vy > y_pin_lo) & (vy <= y_pin_hi + 2.0))))[0]
++    for vi in upd_v:
++        row = W[vi]
++        tot = float(row.sum())
++        if tot <= 1e-8:
++            continue
++        row = row / tot
++        order_c = np.argsort(-row)
++        mesh.bone_ids[vi, :] = 0
++        mesh.bone_weights[vi, :] = 0.0
++        slot = 0
++        for ci in order_c:
++            if row[ci] > 1e-5 and slot < 4:
++                mesh.bone_ids[vi, slot] = c_bones[int(ci)]
++                mesh.bone_weights[vi, slot] = np.float32(row[ci])
++                slot += 1
++        wsum = float(mesh.bone_weights[vi].sum())
++        if wsum > 1e-6:
++            mesh.bone_weights[vi] /= np.float32(wsum)
+ 
+ 
+ def _sample_body_neck_rim_polar(
+@@ -1972,6 +2379,139 @@
+             brow_uvs=buv,
+         )
+ 
++    # Phase-3 Welded Single-Manifold Head + Neck + Body path (12x12 Cube-Sphere welded to BareBodyData `ring_nk_base`)
++    if bool(getattr(body, "has_welded_head", False)) and getattr(body, "tri_mask_head", None) is not None:
++        ear_builder = _QuadCageBuilder()
++        _add_sculpted_3d_ear(ear_builder, sp, config, is_left=True, w_head=w_head, uv_center=(0.14, 0.945), uv_rad=0.045)
++        _add_sculpted_3d_ear(ear_builder, sp, config, is_left=False, w_head=w_head, uv_center=(0.86, 0.945), uv_rad=0.045)
++        ear_mesh = _compile_quad_manifold_data(ear_builder, rest, subdiv_levels=subdiv_levels, smooth_interior_uvs=False)
++
++        # Build a lightweight combined `skin_mesh` view (welded head+neck slice from `body.mesh` + `ear_mesh`)
++        # so standalone API/test callers (`test_head_3d.py`, `deform_head_3d`) inspect the exact production geometry!
++        bm = body.mesh
++        h_tmask = np.asarray(body.tri_mask_head, dtype=bool)
++        h_qmask = h_tmask[0::2]
++        h_sim_tris_raw = bm.sim_tris[h_tmask]
++        h_sim_quads_raw = bm.sim_quads[h_qmask]
++        h_sv_idx, h_sv_inv = np.unique(h_sim_tris_raw, return_inverse=True)
++        h_sim_tris_loc = h_sv_inv.reshape(h_sim_tris_raw.shape).astype(np.int32)
++        sv_remap = np.full(len(bm.sim_verts), -1, dtype=np.int32)
++        sv_remap[h_sv_idx] = np.arange(len(h_sv_idx), dtype=np.int32)
++        h_sim_quads_loc = sv_remap[h_sim_quads_raw].astype(np.int32)
++
++        # Seal the open bottom collar ring ONLY on this standalone inspection/export view (body.mesh stays welded!)
++        h_sv_loc = bm.sim_verts[h_sv_idx].astype(np.float32)
++        h_sn_loc = bm.sim_normals[h_sv_idx].astype(np.float32)
++        h_bids_loc = bm.bone_ids[h_sv_idx].astype(np.int32)
++        h_bwts_loc = bm.bone_weights[h_sv_idx].astype(np.float32)
++        h_teth_loc = bm.tether_stiffness[h_sv_idx].astype(np.float32)
++        h_bulge_loc = bm.bulge_weights[h_sv_idx].astype(np.float32)
++
++        # Find directed boundary edges of `h_sim_tris_loc` (the open bottom ring at `ring_nk_base`) and close with a fan
++        _dir_ec: Dict[Tuple[int, int], int] = {}
++        for _a, _b, _c in h_sim_tris_loc:
++            _ai, _bi, _ci = int(_a), int(_b), int(_c)
++            for _u, _v in ((_ai, _bi), (_bi, _ci), (_ci, _ai)):
++                _dir_ec[(_u, _v)] = _dir_ec.get((_u, _v), 0) + 1
++        _open_e = [(_u, _v) for (_u, _v) in _dir_ec if (_v, _u) not in _dir_ec]
++        cap_tris_sim: List[Tuple[int, int, int]] = []
++        if _open_e:
++            _bnd_vs = np.unique(np.asarray(_open_e, dtype=np.int32))
++            _cap_pt = np.mean(h_sv_loc[_bnd_vs], axis=0, keepdims=True).astype(np.float32)
++            _cap_idx = len(h_sv_loc)
++            h_sv_loc = np.vstack([h_sv_loc, _cap_pt])
++            h_sn_loc = np.vstack([h_sn_loc, np.array([[0.0, -1.0, 0.0]], dtype=np.float32)])
++            h_bids_loc = np.vstack([h_bids_loc, h_bids_loc[_bnd_vs[0]:_bnd_vs[0] + 1]])
++            h_bwts_loc = np.vstack([h_bwts_loc, h_bwts_loc[_bnd_vs[0]:_bnd_vs[0] + 1]])
++            h_teth_loc = np.concatenate([h_teth_loc, np.array([1.0], dtype=np.float32)])
++            h_bulge_loc = np.vstack([h_bulge_loc, np.zeros((1, 4), dtype=np.float32)])
++            for _u, _v in _open_e:
++                cap_tris_sim.append((_v, _u, _cap_idx))
++
++        if cap_tris_sim:
++            h_sim_tris_closed = np.vstack([h_sim_tris_loc, np.asarray(cap_tris_sim, dtype=np.int32)])
++        else:
++            h_sim_tris_closed = h_sim_tris_loc
++
++        n_h_sv = len(h_sv_loc)
++        comb_sv = np.vstack([h_sv_loc, ear_mesh.sim_verts]).astype(np.float32)
++        comb_sn = np.vstack([h_sn_loc, ear_mesh.sim_normals]).astype(np.float32)
++        comb_st = np.vstack([h_sim_tris_closed, ear_mesh.sim_tris + np.int32(n_h_sv)]).astype(np.int32)
++        comb_sq = np.vstack([h_sim_quads_loc, ear_mesh.sim_quads + np.int32(n_h_sv)]).astype(np.int32)
++        comb_bids = np.vstack([h_bids_loc, ear_mesh.bone_ids]).astype(np.int32)
++        comb_bwts = np.vstack([h_bwts_loc, ear_mesh.bone_weights]).astype(np.float32)
++        comb_teth = np.concatenate([h_teth_loc, ear_mesh.tether_stiffness]).astype(np.float32)
++        comb_bulge = np.vstack([h_bulge_loc, ear_mesh.bulge_weights]).astype(np.float32)
++
++        h_ren_tris_raw = bm.render_tris[h_tmask]
++        h_rv_idx, h_rv_inv = np.unique(h_ren_tris_raw, return_inverse=True)
++        h_ren_tris_loc = h_rv_inv.reshape(h_ren_tris_raw.shape).astype(np.uint32)
++        h_ren_sim_loc = sv_remap[bm.render_sim_idx[h_rv_idx]].astype(np.int32)
++        h_ren_uvs_loc = bm.render_uvs[h_rv_idx].astype(np.float32)
++        h_ren_cols_loc = bm.render_colors[h_rv_idx].astype(np.float32)
++        if cap_tris_sim:
++            # Map sim -> first render vert on the boundary ring and add one center render vert for the closed view cap
++            _s2r: Dict[int, int] = {}
++            for _ri, _si in enumerate(h_ren_sim_loc):
++                _s2r.setdefault(int(_si), _ri)
++            _rcap = len(h_ren_sim_loc)
++            h_ren_sim_loc = np.concatenate([h_ren_sim_loc, np.array([_cap_idx], dtype=np.int32)])
++            h_ren_uvs_loc = np.vstack([h_ren_uvs_loc, np.array([[0.50, 0.985]], dtype=np.float32)])
++            h_ren_cols_loc = np.vstack([h_ren_cols_loc, np.array([[1.0, 1.0, 1.0, 1.0]], dtype=np.float32)])
++            _rcap_tris = np.asarray([(_s2r[_v], _s2r[_u], _rcap) for (_v, _u, _) in cap_tris_sim], dtype=np.uint32)
++            h_ren_tris_loc = np.vstack([h_ren_tris_loc, _rcap_tris])
++        n_h_rv = len(h_ren_sim_loc)
++        comb_rsim = np.concatenate([h_ren_sim_loc, ear_mesh.render_sim_idx + np.int32(n_h_sv)]).astype(np.int32)
++        comb_ruvs = np.vstack([h_ren_uvs_loc, ear_mesh.render_uvs]).astype(np.float32)
++        comb_rcols = np.vstack([h_ren_cols_loc, ear_mesh.render_colors]).astype(np.float32)
++        comb_rtris = np.vstack([h_ren_tris_loc, ear_mesh.render_tris + np.uint32(n_h_rv)]).astype(np.uint32)
++
++        skin_mesh = WatertightHumanoidData(
++            rest_pose=rest,
++            sim_verts=comb_sv,
++            sim_normals=comb_sn,
++            sim_tris=comb_st,
++            sim_quads=comb_sq,
++            edge_pairs=np.zeros((0, 2), dtype=np.int32),
++            edge_rest_len=np.zeros((0,), dtype=np.float32),
++            edge_compliance=np.zeros((0,), dtype=np.float32),
++            tether_stiffness=comb_teth,
++            bulge_weights=comb_bulge,
++            bone_ids=comb_bids,
++            bone_weights=comb_bwts,
++            render_sim_idx=comb_rsim,
++            render_uvs=comb_ruvs,
++            render_colors=comb_rcols,
++            render_tris=comb_rtris,
++            boundary_edges=int(bm.boundary_edges + ear_mesh.boundary_edges),
++            non_manifold_edges=int(bm.non_manifold_edges + ear_mesh.non_manifold_edges),
++        )
++
++        eye_ctr_l = (-sp.eye_x, sp.eye_y, sp.eye_cz)
++        eye_ctr_r = (+sp.eye_x, sp.eye_y, sp.eye_cz)
++        ev_l, en_l, euv_l, et_l, ec_l = _build_3d_eyeball_mesh(eye_ctr_l, sp.eye_r)
++        ev_r, en_r, euv_r, et_r, ec_r = _build_3d_eyeball_mesh(eye_ctr_r, sp.eye_r)
++        lid_v, lid_n, lid_t, lid_c = _build_3d_eyelids(sp, config)
++        bv, bn, bt, bc, buv = _build_3d_eyebrows(sp, config, bm.sim_verts[h_sv_idx], bm.sim_normals[h_sv_idx])
++        mv, mn, mt, mc = _build_3d_mouth_interior(sp)
++        return Head3DData(
++            specs=sp,
++            skin_mesh=skin_mesh,
++            eye_verts_l=ev_l, eye_norms_l=en_l, eye_uvs_l=euv_l, eye_tris_l=et_l, eye_colors_l=ec_l,
++            eye_verts_r=ev_r, eye_norms_r=en_r, eye_uvs_r=euv_r, eye_tris_r=et_r, eye_colors_r=ec_r,
++            eye_center_l=np.asarray(eye_ctr_l, dtype=np.float32),
++            eye_center_r=np.asarray(eye_ctr_r, dtype=np.float32),
++            eyelid_verts=lid_v, eyelid_norms=lid_n, eyelid_tris=lid_t, eyelid_colors=lid_c,
++            brow_verts=bv, brow_norms=bn, brow_tris=bt, brow_colors=bc,
++            mouth_verts=mv, mouth_norms=mn, mouth_tris=mt, mouth_colors=mc,
++            head_rest_anchor=rest.bone_heads[b_head].astype(np.float32).copy(),
++            neck_rest_anchor=rest.bone_heads[b_neck].astype(np.float32).copy(),
++            brow_uvs=buv,
++            neck_dock_y=float(sp.neck_base_y),
++            is_welded=True,
++            ear_mesh=ear_mesh,
++        )
++
+     builder = _QuadCageBuilder()
+ 
+     n_mer = 72
+@@ -3093,6 +3633,42 @@
+     )
+ 
+ 
++def deform_head_3d_ears(
++    head: Head3DData,
++    dq_r: np.ndarray,
++    dq_d: np.ndarray,
++    posed_quats: np.ndarray,
++    posed_heads: Optional[np.ndarray] = None,
++) -> Tuple[np.ndarray, np.ndarray]:
++    """Rigidly transforms sculpted 3D ears with the `head` bone (zero redundant DQS!)."""
++    em = head.ear_mesh
++    if em is None:
++        empty = np.zeros((0, 3), dtype=np.float32)
++        return empty, empty
++    b_h = BONE_INDEX["head"]
++    q_h = posed_quats[b_h].astype(np.float32)
++    h0 = head.head_rest_anchor
++    if posed_heads is not None:
++        p_h = posed_heads[b_h].astype(np.float32)
++    else:
++        p_h = skin_dqs_numba(
++            h0[None, :],
++            np.array([[b_h, 0, 0, 0]], dtype=np.int32),
++            np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
++            dq_r, dq_d,
++        )[0].astype(np.float32)
++    pts = em.sim_verts[em.render_sim_idx]
++    nrms = em.sim_normals[em.render_sim_idx]
++    rel = pts - h0[None, :]
++    qw, qv = q_h[0], q_h[1:4]
++    tv = 2.0 * np.cross(qv[None, :], rel)
++    out_v = p_h[None, :] + rel + qw * tv + np.cross(qv[None, :], tv)
++    tn = 2.0 * np.cross(qv[None, :], nrms)
++    out_n = nrms + qw * tn + np.cross(qv[None, :], tn)
++    out_n /= np.maximum(1e-6, np.linalg.norm(out_n, axis=1, keepdims=True))
++    return out_v.astype(np.float32), out_n.astype(np.float32)
++
++
+ def deform_head_3d(
+     head: Head3DData,
+     rig: Any,
+@@ -3102,21 +3678,30 @@
+     posed_heads: Optional[np.ndarray] = None,
+     body_rim_verts: Optional[np.ndarray] = None,
+     body_rim_norms: Optional[np.ndarray] = None,
++    skip_skin: bool = False,
+ ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     """
+     Deforms the complete 3D head assembly using exact 53-bone DQS (`spine_chest` + `neck` + `head`),
+     optional G1 normal stitching onto `BareBodyData`'s trimmed neck rim, and independent 3D eyeball gaze.
++    When `skip_skin=True` (welded Head+Neck+Body mode), skips redundant head-skin DQS since `BareBodyData`
++    already deformed the unified manifold.
+     """
+     sm = head.skin_mesh
+-    skin_sim_v = skin_dqs_numba(sm.sim_verts, sm.bone_ids, sm.bone_weights, dq_r, dq_d)
+-    skin_sim_n = compute_normals_numba(skin_sim_v, sm.sim_tris)
+     ren_idx = sm.render_sim_idx
+-    skin_ren_v = skin_sim_v[ren_idx]
+-    skin_ren_n = skin_sim_n[ren_idx]
++    if skip_skin:
++        skin_ren_v = np.zeros((0, 3), dtype=np.float32)
++        skin_ren_n = np.zeros((0, 3), dtype=np.float32)
++        skin_sim_n = sm.sim_normals
++    else:
++        skin_sim_v = skin_dqs_numba(sm.sim_verts, sm.bone_ids, sm.bone_weights, dq_r, dq_d)
++        skin_sim_n = compute_normals_numba(skin_sim_v, sm.sim_tris)
++        skin_ren_v = skin_sim_v[ren_idx]
++        skin_ren_n = skin_sim_n[ren_idx]
+ 
+     # Exact G1 normal continuity across the trimmed BareBodyData <-> Head3D cervical seam
+     if (
+-        body_rim_verts is not None
++        (not skip_skin)
++        and body_rim_verts is not None
+         and body_rim_norms is not None
+         and len(body_rim_verts) > 0
+         and head.neck_seam_v_idx is not None
+@@ -3136,7 +3721,8 @@
+ 
+     # Smooth Head <-> Neck junction normal continuity across occiput-to-nape & submental-to-hyoid fillet
+     if (
+-        head.neck_head_v_idx is not None
++        (not skip_skin)
++        and head.neck_head_v_idx is not None
+         and head.neck_head_skull_idx is not None
+         and head.neck_head_blend is not None
+         and len(head.neck_head_v_idx) > 0
+@@ -3244,11 +3830,14 @@
+     "_BROW_ATLAS_H",
+     "_HEAD_NORM_SIZE",
+     "_HEAD_ROUGH_SIZE",
++    "append_welded_head_and_neck_l0",
++    "apply_welded_head_detail_and_harmonic_neck",
+     "build_anatomical_head_3d",
+     "build_head_3d_normal_map",
+     "build_head_3d_roughness_map",
+     "compute_head_landmark_specs",
+     "deform_head_3d",
++    "deform_head_3d_ears",
+     "draw_eyeball_3d_atlas",
+     "draw_eyebrow_3d_atlas",
+     "draw_head_3d_atlas",
+diff --git a/engine/characters/_body_3d.py b/engine/characters/_body_3d.py
+--- a/engine/characters/_body_3d.py
++++ b/engine/characters/_body_3d.py
+@@ -141,6 +141,9 @@
+     neck_base_y: float = 0.0
+     neck_top_y: float = 0.0
+     is_bare_body: bool = True
++    has_welded_head: bool = False
++    tri_mask_head: Optional[np.ndarray] = None
++    welded_head_specs: Optional[Any] = None
+ 
+ 
+ def _torso_ring_16_coords(
+@@ -997,19 +1000,33 @@
+             y_nk_base, nk_r_x * 1.08, max(nk_r_z * 1.02, z_f_base - nk_zc_base), nk_r_z * 1.04, pec=0.0, exp_p=2.0, z_shift=nk_zc_base,
+         )
+     ]
+-    ring_nk_mid = [
+-        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.12, BONE_INDEX["neck"]: 0.88}, tether=1.00, ao=0.98)
+-        for pt in _torso_ring_16_coords(
+-            y_nk_mid, nk_r_x * 1.00, nk_r_z * 0.99, nk_r_z * 0.99, pec=0.0, exp_p=2.0, z_shift=nk_zc_mid,
+-        )
+-    ]
+-    ring_nk_top = [
+-        builder.add_vert(pt, {BONE_INDEX["neck"]: 1.0}, tether=1.00, ao=0.92)
+-        for pt in _torso_ring_16_coords(
+-            y_nk_top, nk_r_x * 1.01, nk_r_z * 1.00, nk_r_z * 1.00, pec=0.0, exp_p=2.0, z_shift=nk_zc_top,
+-        )
+-    ]
+-    for ra, rb in ((r_top, ring_trap), (ring_trap, ring_nk_base), (ring_nk_base, ring_nk_mid), (ring_nk_mid, ring_nk_top)):
++
++    # Check whether Phase-3 single-manifold welded Head + Neck + Body is active (`head_3d=True` & no external `.npz` override)
++    use_welded_head = False
++    welded_head_specs: Optional[Any] = None
++    if config is not None and bool(getattr(config, "head_3d", False)):
++        from ._head_asset_3d import resolve_head_asset_path
++        if resolve_head_asset_path(config) is None:
++            use_welded_head = True
++
++    if use_welded_head:
++        nk_ring_pairs: Tuple[Tuple[List[int], List[int]], ...] = ((r_top, ring_trap), (ring_trap, ring_nk_base))
++    else:
++        ring_nk_mid = [
++            builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.12, BONE_INDEX["neck"]: 0.88}, tether=1.00, ao=0.98)
++            for pt in _torso_ring_16_coords(
++                y_nk_mid, nk_r_x * 1.00, nk_r_z * 0.99, nk_r_z * 0.99, pec=0.0, exp_p=2.0, z_shift=nk_zc_mid,
++            )
++        ]
++        ring_nk_top = [
++            builder.add_vert(pt, {BONE_INDEX["neck"]: 1.0}, tether=1.00, ao=0.92)
++            for pt in _torso_ring_16_coords(
++                y_nk_top, nk_r_x * 1.01, nk_r_z * 1.00, nk_r_z * 1.00, pec=0.0, exp_p=2.0, z_shift=nk_zc_top,
++            )
++        ]
++        nk_ring_pairs = ((r_top, ring_trap), (ring_trap, ring_nk_base), (ring_nk_base, ring_nk_mid), (ring_nk_mid, ring_nk_top))
++
++    for ra, rb in nk_ring_pairs:
+         for i in range(16):
+             j = (i + 1) % 16
+             is_f = i in (12, 13, 14, 15, 0, 1, 2, 3)
+@@ -1048,7 +1065,12 @@
+                     is_skin=True,
+                 )
+ 
+-    _cap_16gon(ring_nk_top, y_nk_top, nk_r_x * 1.02, nk_r_z * 1.00, nk_zc_top, {BONE_INDEX["neck"]: 1.0}, upward=True, ao_c=0.88)
++    if use_welded_head:
++        from ._head_3d import append_welded_head_and_neck_l0, compute_head_landmark_specs
++        welded_head_specs = compute_head_landmark_specs(rest, config, tw_2d, th, y_nk_base, y_nk_top)
++        append_welded_head_and_neck_l0(builder, ring_nk_base, rest, welded_head_specs, config)
++    else:
++        _cap_16gon(ring_nk_top, y_nk_top, nk_r_x * 1.02, nk_r_z * 1.00, nk_zc_top, {BONE_INDEX["neck"]: 1.0}, upward=True, ao_c=0.88)
+     _cap_16gon(rings[0], y_hem, hw_bot_b, z_jeans_f * 0.78, 0.0, _torso_weights_at_y(0.0), upward=False, ao_c=0.82)
+ 
+     # ── Welded 12-gon Bare Arms (Spherical Deltoid -> Muscular Upper Arm -> Circular Elbow -> 12->8 -> Sculpted Hands) ──
+@@ -1294,6 +1316,8 @@
+     n_q = len(sub.quad_zones)
+     is_l_low = np.zeros(n_q * 2, dtype=bool)
+     is_r_low = np.zeros(n_q * 2, dtype=bool)
++    is_head_skin_tri = np.zeros(n_q * 2, dtype=bool)
++    is_head_neck_tri = np.zeros(n_q * 2, dtype=bool)
+     for fi, zn in enumerate(sub.quad_zones):
+         if zn == "arm_L_lower":
+             is_l_low[fi * 2] = True
+@@ -1301,7 +1325,14 @@
+         elif zn == "arm_R_lower":
+             is_r_low[fi * 2] = True
+             is_r_low[fi * 2 + 1] = True
+-    is_base = ~(is_l_low | is_r_low)
++        elif zn == "head_skin":
++            is_head_skin_tri[fi * 2] = True
++            is_head_skin_tri[fi * 2 + 1] = True
++        elif zn == "head_neck":
++            is_head_neck_tri[fi * 2] = True
++            is_head_neck_tri[fi * 2 + 1] = True
++    is_head_tri = is_head_skin_tri | is_head_neck_tri
++    is_base = ~(is_l_low | is_r_low | is_head_tri)
+     is_skin_tri = np.ones(n_q * 2, dtype=bool)
+ 
+     n_sv = len(mesh.sim_verts)
+@@ -1329,6 +1360,21 @@
+     mesh.bone_ids = h_ids
+     mesh.bone_weights = h_wts
+ 
++    is_head_skin_sim = np.zeros(n_sv, dtype=bool)
++    is_head_neck_sim = np.zeros(n_sv, dtype=bool)
++    if use_welded_head and welded_head_specs is not None:
++        if np.any(is_head_skin_tri):
++            is_head_skin_sim[np.unique(mesh.sim_tris[is_head_skin_tri])] = True
++        if np.any(is_head_neck_tri):
++            is_head_neck_sim[np.unique(mesh.sim_tris[is_head_neck_tri])] = True
++        # Portal rim vertices belong to neck-to-head transition; exclude `head_neck` from front-face snap
++        is_head_skin_pure = is_head_skin_sim & (~is_head_neck_sim)
++        from ._head_3d import apply_welded_head_detail_and_harmonic_neck
++        apply_welded_head_detail_and_harmonic_neck(
++            mesh, is_head_skin_pure, is_head_neck_sim, is_head_skin_tri,
++            nbr_offsets, nbr_indices, welded_head_specs, config, subdiv_levels, th,
++        )
++
+     b0_arr = mesh.bone_ids[:, 0]
+     hand_l_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_L") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
+     hand_r_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_R") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
+@@ -1339,6 +1385,9 @@
+     body_region_id[np.isin(b0_arr, list(arm_r_bones))] = 2
+     body_region_id[np.isin(b0_arr, list(hand_l_bones))] = 3
+     body_region_id[np.isin(b0_arr, list(hand_r_bones))] = 4
++    if use_welded_head:
++        # Tag welded Head + Neck strictly above `y_nk_base` as region 5 so torso cloth binding (`reg == 0`) stays untouched!
++        body_region_id[(is_head_skin_sim | is_head_neck_sim) & (mesh.sim_verts[:, 1] > y_nk_base + 0.05)] = 5
+ 
+     wrist_idx_L = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_L"], BONE_INDEX["forearm_twist_L"]]))[0].astype(np.int32)
+     wrist_idx_R = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_R"], BONE_INDEX["forearm_twist_R"]]))[0].astype(np.int32)
+@@ -1587,6 +1636,9 @@
+         neck_base_y=float(y_nk_base),
+         neck_top_y=float(y_nk_top),
+         is_bare_body=True,
++        has_welded_head=bool(use_welded_head),
++        tri_mask_head=is_head_tri if use_welded_head else None,
++        welded_head_specs=welded_head_specs,
+     )
+ 
+ 
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -38,6 +38,7 @@
+     build_head_3d_normal_map,
+     build_head_3d_roughness_map,
+     deform_head_3d,
++    deform_head_3d_ears,
+     draw_eyeball_3d_atlas,
+     draw_eyebrow_3d_atlas,
+     draw_head_3d_atlas,
+@@ -2187,6 +2188,7 @@
+         "mesh_rarm_skin",
+         "mesh_legs",
+         "mesh_head_skin",
++        "mesh_head_ears",
+         "mesh_head_eyes",
+         "mesh_head_eyelids",
+         "mesh_head_brows",
+@@ -2273,7 +2275,7 @@
+     # neck cylinder above the clean `y_cut` ring so ONLY the body-conformal 3D cervical neck renders (ZERO double-tube clipping!).
+     body_neck_rim_v_idx = np.zeros((0,), dtype=np.int32)
+     base_skin_mask = all_pass1_mask & skin_tri
+-    if use_head_3d and bool(getattr(hyb, "is_bare_body", False)) and hasattr(hyb, "body_region_id"):
++    if use_head_3d and (not bool(getattr(hyb, "has_welded_head", False))) and bool(getattr(hyb, "is_bare_body", False)) and hasattr(hyb, "body_region_id"):
+         nk_span_b = max(1e-4, float(hyb.neck_top_y) - float(hyb.neck_base_y))
+         neck_cut_y = float(hyb.neck_base_y) + 0.14 * nk_span_b
+         r_reg = hyb.body_region_id[m_data.render_sim_idx]
+@@ -2389,6 +2391,8 @@
+     head_norm_map: Optional[np.ndarray] = None
+     head_rough_map: Optional[np.ndarray] = None
+     mesh_head_skin: Optional[GL3DMesh] = None
++    mesh_head_ears: Optional[GL3DMesh] = None
++    head_skin_v_idx = np.zeros((0,), dtype=np.int32)
+     mesh_head_eyes: Optional[GL3DMesh] = None
+     mesh_head_eyelids: Optional[GL3DMesh] = None
+     mesh_head_brows: Optional[GL3DMesh] = None
+@@ -2404,9 +2408,6 @@
+         head_norm_map = build_head_3d_normal_map(head_3d, cfg, size=_HEAD_NORM_SIZE)
+         head_rough_map = build_head_3d_roughness_map(head_3d, cfg, size=_HEAD_ROUGH_SIZE)
+ 
+-        hm = head_3d.skin_mesh
+-        hv0 = hm.sim_verts[hm.render_sim_idx]
+-        hn0 = hm.sim_normals[hm.render_sim_idx]
+         mat_head_skin = GL3DMaterial(
+             color=(1.0, 1.0, 1.0, 1.0),
+             albedo_texture=head_atlas,
+@@ -2420,15 +2421,30 @@
+             ambient=0.22,
+             wrap_diffuse=0.46,
+             sss_strength=0.34,
+-            specular_strength=0.68,
++            specular_strength=0.66,
+             rim_strength=0.095,
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+         )
+-        mesh_head_skin = GL3DMesh(
+-            hv0, hn0, hm.render_colors, hm.render_tris[:, [0, 2, 1]],
+-            uvs=hm.render_uvs, material=mat_head_skin,
+-        )
++        if bool(getattr(head_3d, "is_welded", False)) and getattr(hyb, "tri_mask_head", None) is not None:
++            # Share exact `ren_v` & `ren_n` vertices with `mesh_base_skin` along `ring_nk_base` (0.000u C0 & 0.000deg G1!)
++            mesh_head_skin, head_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_head, mat_head_skin)
++            if head_3d.ear_mesh is not None:
++                em = head_3d.ear_mesh
++                ev_e0 = em.sim_verts[em.render_sim_idx]
++                en_e0 = em.sim_normals[em.render_sim_idx]
++                mesh_head_ears = GL3DMesh(
++                    ev_e0, en_e0, em.render_colors, em.render_tris[:, [0, 2, 1]],
++                    uvs=em.render_uvs, material=mat_head_skin,
++                )
++        else:
++            hm = head_3d.skin_mesh
++            hv0 = hm.sim_verts[hm.render_sim_idx]
++            hn0 = hm.sim_normals[hm.render_sim_idx]
++            mesh_head_skin = GL3DMesh(
++                hv0, hn0, hm.render_colors, hm.render_tris[:, [0, 2, 1]],
++                uvs=hm.render_uvs, material=mat_head_skin,
++            )
+ 
+         # Combine L & R glossy 3D eyeballs into one wet-cornea clearcoat Studio Skin PBR mesh
+         n_el = len(head_3d.eye_verts_l)
+@@ -2557,6 +2573,8 @@
+         "head_norm_map": head_norm_map,
+         "head_rough_map": head_rough_map,
+         "mesh_head_skin": mesh_head_skin,
++        "mesh_head_ears": mesh_head_ears,
++        "head_skin_v_idx": head_skin_v_idx,
+         "mesh_head_eyes": mesh_head_eyes,
+         "mesh_head_eyelids": mesh_head_eyelids,
+         "mesh_head_brows": mesh_head_brows,
+@@ -2977,6 +2995,8 @@
+     mesh_legs: GL3DMesh = state["mesh_legs"]
+     head_3d: Optional[Head3DData] = state.get("head_3d")
+     mesh_head_skin: Optional[GL3DMesh] = state.get("mesh_head_skin")
++    mesh_head_ears: Optional[GL3DMesh] = state.get("mesh_head_ears")
++    head_skin_v_idx: Optional[np.ndarray] = state.get("head_skin_v_idx")
+     mesh_head_eyes: Optional[GL3DMesh] = state.get("mesh_head_eyes")
+     mesh_head_eyelids: Optional[GL3DMesh] = state.get("mesh_head_eyelids")
+     mesh_head_brows: Optional[GL3DMesh] = state.get("mesh_head_brows")
+@@ -3416,15 +3436,25 @@
+             )
+         mesh_legs.update_geometry(verts=leg_v, normals=leg_n, colors=dyn_leg_cols)
+         if has_head_3d:
+-            rim_idx = state.get("body_neck_rim_v_idx")
+-            rim_v = ren_v[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
+-            rim_n = ren_n[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
+-            hs_v, hs_n, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+-                head_3d, rig, dq_r, dq_d, posed_quats,
+-                body_rim_verts=rim_v,
+-                body_rim_norms=rim_n,
+-            )
+-            mesh_head_skin.update_geometry(verts=hs_v, normals=hs_n)
++            is_w_head = bool(getattr(head_3d, "is_welded", False)) and (head_skin_v_idx is not None) and (len(head_skin_v_idx) > 0)
++            if is_w_head:
++                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n)
++                _, _, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
++                    head_3d, rig, dq_r, dq_d, posed_quats, skip_skin=True,
++                )
++                if mesh_head_ears is not None:
++                    ear_v, ear_n = deform_head_3d_ears(head_3d, dq_r, dq_d, posed_quats)
++                    mesh_head_ears.update_geometry(verts=ear_v, normals=ear_n)
++            else:
++                rim_idx = state.get("body_neck_rim_v_idx")
++                rim_v = ren_v[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
++                rim_n = ren_n[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
++                hs_v, hs_n, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
++                    head_3d, rig, dq_r, dq_d, posed_quats,
++                    body_rim_verts=rim_v,
++                    body_rim_norms=rim_n,
++                )
++                mesh_head_skin.update_geometry(verts=hs_v, normals=hs_n)
+             if mesh_head_eyes is not None:
+                 mesh_head_eyes.update_geometry(verts=he_v, normals=he_n)
+             if mesh_head_eyelids is not None:
+@@ -3464,7 +3494,7 @@
+     pass1_meshes: List[GL3DMesh] = [
+         m for m in (
+             mesh_base_cloth, mesh_base_skin, mesh_garment_cloth, mesh_legs,
+-            mesh_head_skin, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
++            mesh_head_skin, mesh_head_ears, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
+         ) if m is not None
+     ]
+     if not _composite_gl_pass(
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -68,28 +68,44 @@
+ 
+ 
+ def test_head_3d_watertight_manifold_and_zero_bowties_all_faceshapes() -> None:
+-    """All 5 FaceShapes build closed, outward-oriented, 0-bowtie quad manifolds + closed eyeballs, eyelids & brows."""
++    """All 5 FaceShapes build ONE closed, outward-oriented, 0-bowtie welded Head+Neck+Body manifold + closed ears, eyes, lids & brows."""
+     base = CharacterPresets.businessman()
+     for fs in FaceShape:
+         cfg = replace(base, face_shape=fs, head_3d=True)
+         b0 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=0)
+         h0 = build_anatomical_head_3d(b0, cfg, subdiv_levels=0)
+-        sm = h0.skin_mesh
+-        sv, sq = sm.sim_verts, sm.sim_quads
++        assert b0.has_welded_head and h0.is_welded, f"{fs.name}: expected welded Head+Neck+Body manifold"
++
++        # 1. Verify the unified welded Head + Neck + Torso + Arms + Hands L0 cage is closed, oriented & 0-bowtie on head/neck/torso/arms!
++        bm = b0.mesh
++        bsv, bsq = bm.sim_verts, bm.sim_quads
+         q_ec = {}
+-        bowties = 0
+-        for qi, (a, b, c, d) in enumerate(sq):
++        bowties_hn = 0
++        for qi, (a, b, c, d) in enumerate(bsq):
+             ai, bi, ci, di = int(a), int(b), int(c), int(d)
+             for u, v in ((ai, bi), (bi, ci), (ci, di), (di, ai)):
+                 q_ec[(u, v)] = q_ec.get((u, v), 0) + 1
+-            n1 = np.cross(sv[bi] - sv[ai], sv[ci] - sv[ai])
+-            n2 = np.cross(sv[ci] - sv[ai], sv[di] - sv[ai])
+-            if float(np.dot(n1, n2)) < -1e-4:
+-                bowties += 1
+-        assert all(cnt == 1 for cnt in q_ec.values()), f"{fs.name}: non-manifold quad edge"
+-        assert all((v, u) in q_ec for (u, v) in q_ec), f"{fs.name}: open quad boundary edge"
+-        assert bowties == 0, f"{fs.name}: {bowties} bowtie quads"
+-        _assert_closed_oriented_mesh(f"{fs.name}_skin_L0", sv, sm.sim_tris)
++            if int(b0.body_region_id[ai]) in (0, 1, 2, 5):
++                n1 = np.cross(bsv[bi] - bsv[ai], bsv[ci] - bsv[ai])
++                n2 = np.cross(bsv[ci] - bsv[ai], bsv[di] - bsv[ai])
++                if float(np.dot(n1, n2)) < -1e-4:
++                    bowties_hn += 1
++        assert all(cnt == 1 for cnt in q_ec.values()), f"{fs.name}: non-manifold quad edge on welded body+head"
++        assert all((v, u) in q_ec for (u, v) in q_ec), f"{fs.name}: open quad boundary edge on welded body+head"
++        assert bowties_hn == 0, f"{fs.name}: {bowties_hn} bowtie quads on welded head/neck/torso/arms"
++        _assert_closed_oriented_mesh(f"{fs.name}_welded_body_head_L0", bsv, bm.sim_tris)
++
++        # 2. Verify sculpted 3D ears manifold is closed, oriented & 0-bowtie!
++        assert h0.ear_mesh is not None
++        em = h0.ear_mesh
++        esv, esq = em.sim_verts, em.sim_quads
++        ear_bt = sum(
++            1 for (a, b, c, d) in esq
++            if float(np.dot(np.cross(esv[b] - esv[a], esv[c] - esv[a]), np.cross(esv[c] - esv[a], esv[d] - esv[a]))) < -1e-4
++        )
++        assert ear_bt == 0, f"{fs.name}: {ear_bt} ear bowtie quads"
++        _assert_closed_oriented_mesh(f"{fs.name}_ears_L0", esv, em.sim_tris)
++
+         _assert_closed_oriented_mesh(f"{fs.name}_eye_L", h0.eye_verts_l, h0.eye_tris_l)
+         _assert_closed_oriented_mesh(f"{fs.name}_eye_R", h0.eye_verts_r, h0.eye_tris_r)
+         _assert_closed_oriented_mesh(f"{fs.name}_eyelids", h0.eyelid_verts, h0.eyelid_tris)
+@@ -105,12 +121,14 @@
+         ("child",           replace(CharacterPresets.child(), head_3d=True)),
+         ("tall",            replace(CharacterPresets.businessman(), body_type=BodyType.TALL, head_3d=True)),
+     ):
+-        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
++        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=2)
+         h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+         sp = h1.specs
+         sv1 = h1.skin_mesh.sim_verts
+         sn1 = h1.skin_mesh.sim_normals
+-        _assert_closed_oriented_mesh(f"{nm}_skin_L1", sv1, h1.skin_mesh.sim_tris)
++        _assert_closed_oriented_mesh(f"{nm}_welded_body_head_L2", b1.mesh.sim_verts, b1.mesh.sim_tris)
++        assert h1.ear_mesh is not None
++        _assert_closed_oriented_mesh(f"{nm}_ears_L1", h1.ear_mesh.sim_verts, h1.ear_mesh.sim_tris)
+ 
+         # 1. Clinical Ophthalmology Eye Invariants:
+         #    - Relaxed upper lid overlaps top 9-20% of iris (ZERO wide-eyed staring look!)
+@@ -341,14 +359,14 @@
+     jaw_by_fs = {}
+     for fs_chk in FaceShape:
+         cfg_j = replace(CharacterPresets.businessman(), face_shape=fs_chk, head_3d=True)
+-        b_j = build_bare_anatomical_body(cfg_j, scale_factor=100.0, subdiv_levels=0)
+-        h_j = build_anatomical_head_3d(b_j, cfg_j, subdiv_levels=0)
++        b_j = build_bare_anatomical_body(cfg_j, scale_factor=100.0, subdiv_levels=2)
++        h_j = build_anatomical_head_3d(b_j, cfg_j, subdiv_levels=1)
+         sv_j = h_j.skin_mesh.sim_verts
+-        sq_j = h_j.skin_mesh.sim_quads
+         sp_j = h_j.specs
+-        # Isolate pure cranium/face vertices (`head_skin` manifold, excluding ears & cervical connector)
+-        n_skin_q = 72 * (12 + 12 + 16 + 14 - 1) + 2 * 18 * 18
+-        sk_j = sv_j[np.unique(sq_j[:n_skin_q])]
++        # Isolate pure cranium/face vertices from the welded Head+Neck manifold (excluding ears & lower neck)
++        assert b_j.tri_mask_head is not None
++        hv_only = b_j.mesh.sim_verts[np.unique(b_j.mesh.sim_tris[b_j.tri_mask_head])]
++        sk_j = hv_only[hv_only[:, 1] >= sp_j.chin_y - 0.15]
+         yt_j, yb_j = float(sk_j[:, 1].max()), float(sk_j[:, 1].min())
+         H_j = yt_j - yb_j
+         wm_j = float(sk_j[:, 0].max())
+@@ -455,7 +473,7 @@
+         ("athlete",      replace(CharacterPresets.athlete(), head_3d=True)),
+         ("child",        replace(CharacterPresets.child(), head_3d=True)),
+     ):
+-        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
++        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=2)
+         h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+         front_px = 0
+         for ydeg in (0.0, 45.0, 88.0):

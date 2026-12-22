@@ -1,0 +1,312 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -216,7 +216,17 @@
+     chin_l_cfg = float(getattr(config, "chin_length", 1.0) if config else 1.0)
+     chin_y_term = 1.00 + 0.025 * (chin_l_cfg - 1.0)
+     neck_l_mul = max(0.75, min(1.35, float(getattr(config, "neck_length", 1.0) if config else 1.0)))
+-    vis_neck_3d = max(vis_neck * 1.9, (0.036 if is_child else 0.048) * sf * neck_l_mul)
++    _cid_nh = str(getattr(config, "character_id", "") or "").lower()
++    _is_fem_nh = (
++        str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
++        or _cid_nh in ("woman_leader", "flavia", "female")
++    )
++    _is_ath_nh = (
++        (_cid_nh == "athlete")
++        or str(getattr(getattr(config, "body_type", None), "value", "")).lower() in ("stocky", "athletic", "muscular")
++    )
++    _nk_h_frac = 0.020 if is_child else (0.025 if _is_ath_nh else (0.030 if _is_fem_nh else 0.027))
++    vis_neck_3d = max(vis_neck * 1.45, _nk_h_frac * sf * neck_l_mul)
+     chin_y = float(torso_h_2d) * 0.50 + vis_neck_3d
+     head_cy = chin_y + ry * max(0.95, chin_y_term)
+     # Balance cranium cleanly over cervical C1 column
+@@ -576,7 +586,9 @@
+         z -= f_mask * sp.rx * 0.036 * w_radix
+ 
+         if -0.22 < t_br < 1.48 and abs_x < sp.nose_w * 2.15:
+-            t_cl = max(0.0, min(1.0, t_br))
++            # Smooth C-infinity soft-clamped `t_cl` in (0, 1): eliminates the C1 derivative corner at `t_br = 1.0` (nose tip!)
++            t_s = 0.5 * (t_br + math.sqrt(t_br * t_br + 0.008))
++            t_cl = max(1e-4, min(1.0, 1.0 - 0.5 * ((1.0 - t_s) + math.sqrt((1.0 - t_s) * (1.0 - t_s) + 0.018))))
+             # Restrained studio projection (`+2.95..+3.05u` ahead of glabella, softly rounded, never sticking out!)
+             if sp.is_child:
+                 protrude_base = 0.172 * sp.rx * nose_sc
+@@ -590,23 +602,23 @@
+             dors_w = sp.nose_w * (0.30 + 0.08 * t_cl) * waist
+             wall_w = sp.nose_w * (0.58 + 0.34 * (t_cl ** 0.95))
+ 
+-            # Clean straight linear dorsal slope from radix (`t_br = 0.02..0.30`) rolling smoothly into
+-            # the softly rounded tip lobule (`0.84..1.14`) — matches `image_e49e40.png` 1:1!
+-            w_br_y = _smoothstep(0.02, 0.30, t_br) * (1.0 - _smoothstep(0.84, 1.14, t_br))
+-            st_break = (0.040 if (is_fem_s or sp.is_child or nose_style == "button") else 0.012) * _gauss(t_br - 0.78, 0.14)
++            # Wide C2 overlap fading dorsum tangentially into the spherical tip lobule (ZERO horizontal tip line/kink!)
++            w_br_y = _smoothstep(0.02, 0.32, t_br) * (1.0 - _smoothstep(0.76, 1.24, t_br))
++            st_break = (0.032 if (is_fem_s or sp.is_child or nose_style == "button") else 0.010) * _gauss(t_br - 0.78, 0.18)
+             dors_line = max(0.0, (0.06 + 0.94 * (t_cl ** 1.04)) - st_break)
+ 
+-            w_dors_x = _supergauss(dx_f, dors_w, p=2.5)
++            w_dors_x = _supergauss(dx_f, dors_w, p=2.2)
+             u_wall = min(1.0, abs_x / max(1e-4, wall_w))
+-            w_side_x = (1.0 - (u_wall * u_wall * (3.0 - 2.0 * u_wall))) ** 0.85
++            # Pure cubic Hermite (finite curvature at u_wall=1.0 -> ZERO vertical nasal sidewall Mach-band crease!)
++            w_side_x = 1.0 - (u_wall * u_wall * (3.0 - 2.0 * u_wall))
+             z += f_mask * protrude_base * dors_line * w_br_y * (0.46 * w_dors_x + 0.54 * w_side_x)
+ 
+-            # 3b. Softly Rounded Spherical Nasal Tip Lobule centered cleanly at `y_ntip` (`y/H = 0.665`) + gentle infratip curve!
+-            tip_sig_x = sp.nose_w * (0.46 if (is_fem_s or sp.is_child) else 0.44)
+-            tip_sig_y = nose_h * (0.25 if sp.is_child else 0.235)
+-            w_tip = _gauss(dx_f, tip_sig_x) * _gauss(y - (y_ntip - nose_h * 0.030), tip_sig_y * 0.94)
+-            w_infra = _gauss(dx_f, sp.nose_w * 0.35) * _gauss(y - (y_ntip - nose_h * 0.100), nose_h * 0.095)
+-            z += f_mask * protrude_base * (0.48 * w_tip + 0.22 * w_infra)
++            # 3b. Softly Rounded Spherical Nasal Tip Lobule centered cleanly at `y_ntip` (`y/H = 0.665`) + smooth infratip roll!
++            tip_sig_x = sp.nose_w * (0.47 if (is_fem_s or sp.is_child) else 0.45)
++            tip_sig_y = nose_h * (0.275 if sp.is_child else 0.260)
++            w_tip = _gauss(dx_f, tip_sig_x) * _gauss(y - (y_ntip - nose_h * 0.018), tip_sig_y)
++            w_infra = _gauss(dx_f, sp.nose_w * 0.36) * _gauss(y - (y_ntip - nose_h * 0.105), nose_h * 0.145)
++            z += f_mask * protrude_base * (0.50 * w_tip + 0.16 * w_infra)
+ 
+             # 3c. Central Columella Pillar (lowest center dip of the Gunter "gull-in-flight" nose base contour!)
+             col_y = y_nbase + nose_h * 0.075
+@@ -689,8 +701,8 @@
+ 
+             # Soft gentle transition below lower lip (`sulcus` ~`-1.55u`, just ~0.22u behind flat chin wall!)
+             y_sulc = sp.mouth_y - sp.ry * (0.125 * sp.lip_full + 0.036)
+-            w_ment = _gauss(y - y_sulc, sp.ry * (0.056 if sp.is_child else 0.060)) * _gauss(u_m, 0.72)
+-            z -= f_mask * sp.rx * (0.068 if sp.is_child else 0.074) * w_ment
++            w_ment = _gauss(y - y_sulc, sp.ry * (0.048 if sp.is_child else 0.060)) * _gauss(u_m, 0.72)
++            z -= f_mask * sp.rx * (0.084 if sp.is_child else 0.074) * w_ment
+ 
+         # Flat, clean, non-curved-out studio Chin Wall (`Pogonion`): pure straight vertical plane (`-1.35u` behind glabella,
+         # just `+0.18..+0.30u` ahead of sulcus, ZERO bulbous outward chin curve!)
+@@ -2293,7 +2305,7 @@
+     n_seg = 24
+     n_ring = 12
+     # Ultra-sleek lenticular hair-card shell clinging tightly to the supraorbital brow ridge
+-    clear_base = max(0.11, sp.rx * 0.0068)
++    clear_base = max(0.135, sp.rx * 0.0082)
+     thick_z = max(0.10, sp.brow_h * 0.110)
+ 
+     for sgn in (-1.0, 1.0):
+@@ -2913,52 +2925,39 @@
+ 
+     y_nas_u = sp.eye_y + sp.ry * 0.045
+     nose_h_u = max(1e-4, y_nas_u - sp.nose_tip_y)
+-    # Balanced, softly feathered nasal sidewall & alar-wing plane shading framing the dorsal bridge highlight
++    # Zero-feathered radial shading ONLY (ZERO painted straight strokes or hard ellipse edges on nose bridge/tip!)
+     for sgn in (-1.0, 1.0):
+-        sw0 = _face_xy_to_uv_px(sgn * sp.nose_w * 0.70, y_nas_u - nose_h_u * 0.10)
+-        sw1 = _face_xy_to_uv_px(sgn * sp.nose_w * 0.86, sp.nose_tip_y + nose_h_u * 0.08)
+-        canvas.drawLine(
+-            sw0[0], sw0[1], sw1[0], sw1[1],
+-            skia.Paint(
+-                Color=skia.ColorSetARGB(34, *skin_warm_sh),
+-                Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=max(2.0, S * 0.0110),
+-                StrokeCap=skia.Paint.kRound_Cap,
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0085 * S),
+-                AntiAlias=True,
+-            ),
++        alx, aly = _face_xy_to_uv_px(sgn * sp.nose_w * 1.00, sp.nose_base_y + nose_h_u * 0.12)
++        al_r = S * 0.014
++        al_g = skia.GradientShader.MakeRadial(
++            center=skia.Point(alx, aly), radius=al_r,
++            colors=[skia.ColorSetARGB(26, *skin_deep_sh), skia.ColorSetARGB(0, *skin_deep_sh)],
++            positions=[0.0, 1.0],
+         )
+-        alx, aly = _face_xy_to_uv_px(sgn * sp.nose_w * 1.00, sp.nose_base_y + nose_h_u * 0.12)
+-        canvas.drawOval(
+-            skia.Rect.MakeXYWH(alx - S * 0.0082, aly - S * 0.0110, S * 0.0164, S * 0.0220),
+-            skia.Paint(
+-                Color=skia.ColorSetARGB(52, *skin_deep_sh),
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0052 * S),
+-                AntiAlias=True,
+-            ),
++        canvas.drawCircle(alx, aly, al_r, skia.Paint(Shader=al_g, AntiAlias=True))
++
++    # Whisper-soft radial dorsal & tip studio glow (fades strictly to alpha=0, zero hard-capped tip line!)
++    for hy_n, hr_n, ha_n in (
++        (0.50 * (y_nas_u + sp.nose_tip_y), S * 0.022, 24),
++        (sp.nose_tip_y, S * 0.018, 28),
++    ):
++        hnx, hny = _face_xy_to_uv_px(0.0, hy_n)
++        hng = skia.GradientShader.MakeRadial(
++            center=skia.Point(hnx, hny), radius=hr_n,
++            colors=[skia.ColorSetARGB(ha_n, *skin_hi_rgb), skia.ColorSetARGB(0, *skin_hi_rgb)],
++            positions=[0.0, 1.0],
+         )
+-
+-    bx0, by0 = _face_xy_to_uv_px(0.0, y_nas_u - nose_h_u * 0.14)
+-    bx1, by1 = _face_xy_to_uv_px(0.0, sp.nose_tip_y + nose_h_u * 0.04)
+-    canvas.drawLine(
+-        bx0, by0, bx1, by1,
+-        skia.Paint(
+-            Color=skia.ColorSetARGB(62, *skin_hi_rgb),
+-            Style=skia.Paint.kStroke_Style,
+-            StrokeWidth=max(2.0, S * 0.0072),
+-            StrokeCap=skia.Paint.kRound_Cap,
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0030 * S),
+-            AntiAlias=True,
+-        ),
+-    )
+-
+-    # Studio subnasale warm-terracotta nose drop shadow + delicate cool-olive jaw/temple vascular zone
++        canvas.drawCircle(hnx, hny, hr_n, skia.Paint(Shader=hng, AntiAlias=True))
++
++    # Soft zero-feathered subnasale warm nose drop shadow + delicate cool-olive jaw/temple vascular zone
+     snx, sny = _face_xy_to_uv_px(0.0, sp.nose_base_y - sp.ry * 0.022)
+-    snr_x, snr_y = S * 0.024, S * 0.011
+-    canvas.drawOval(
+-        skia.Rect.MakeXYWH(snx - snr_x, sny - snr_y, 2.0 * snr_x, 2.0 * snr_y),
+-        skia.Paint(Color=skia.ColorSetARGB(92, *skin_deep_sh), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0040 * S), AntiAlias=True),
+-    )
++    sn_r = S * 0.024
++    sng = skia.GradientShader.MakeRadial(
++        center=skia.Point(snx, sny), radius=sn_r,
++        colors=[skia.ColorSetARGB(46, *skin_deep_sh), skia.ColorSetARGB(0, *skin_deep_sh)],
++        positions=[0.0, 1.0],
++    )
++    canvas.drawCircle(snx, sny, sn_r, skia.Paint(Shader=sng, AntiAlias=True))
+ 
+     # Subtle living vascular cool-muted tint along lower mandible & lateral temples (feature-film skin zone realism)
+     jaw_cool = (
+@@ -3058,13 +3057,13 @@
+     part_g = skia.GradientShader.MakeLinear(
+         points=[skia.Point(*mid_ln[0]), skia.Point(*mid_ln[-1])],
+         colors=[
+-            skia.ColorSetARGB(45, *part_rgb),
+-            skia.ColorSetARGB(148, *part_rgb),
+-            skia.ColorSetARGB(158, *part_rgb),
+-            skia.ColorSetARGB(148, *part_rgb),
+-            skia.ColorSetARGB(45, *part_rgb),
++            skia.ColorSetARGB(0, *part_rgb),
++            skia.ColorSetARGB(102, *part_rgb),
++            skia.ColorSetARGB(114, *part_rgb),
++            skia.ColorSetARGB(102, *part_rgb),
++            skia.ColorSetARGB(0, *part_rgb),
+         ],
+-        positions=[0.0, 0.16, 0.50, 0.84, 1.0],
++        positions=[0.0, 0.18, 0.50, 0.82, 1.0],
+     )
+     p_part = skia.Path()
+     p_part.moveTo(*mid_ln[0])
+@@ -3082,17 +3081,15 @@
+         ),
+     )
+ 
+-    # Crisp mentolabial shadow tucked immediately beneath lower lip pillow (restores studio chin separation!)
++    # Soft zero-feathered mentolabial shadow beneath lower lip pillow (smooth studio chin separation, zero oval edge!)
+     ml_x, ml_y = _face_xy_to_uv_px(0.0, sp.mouth_y - sp.ry * (0.115 * sp.lip_full + 0.026))
+-    ml_rx, ml_ry = S * 0.028, S * 0.011
+-    canvas.drawOval(
+-        skia.Rect.MakeXYWH(ml_x - ml_rx, ml_y - ml_ry, 2.0 * ml_rx, 2.0 * ml_ry),
+-        skia.Paint(
+-            Color=skia.ColorSetARGB(84, *skin_deep_sh),
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0045 * S),
+-            AntiAlias=True,
+-        ),
+-    )
++    ml_r = S * 0.028
++    ml_g = skia.GradientShader.MakeRadial(
++        center=skia.Point(ml_x, ml_y), radius=ml_r,
++        colors=[skia.ColorSetARGB(44, *skin_deep_sh), skia.ColorSetARGB(0, *skin_deep_sh)],
++        positions=[0.0, 1.0],
++    )
++    canvas.drawCircle(ml_x, ml_y, ml_r, skia.Paint(Shader=ml_g, AntiAlias=True))
+ 
+     # Studio parabolic under-chin & mandibular cast shadow across the welded cervical neck strip
+     # (u in [0.24..0.76], u=0.50 = anterior throat; v=0.886 = portal_ring -> v=0.976 = ring_nk_base!)
+@@ -3226,11 +3223,11 @@
+         canvas.drawPath(
+             p_sc,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(92, *ear_cav),
++                Color=skia.ColorSetARGB(42, *ear_cav),
+                 Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=max(1.8, 0.13 * uv_rad_px),
++                StrokeWidth=max(1.8, 0.14 * uv_rad_px),
+                 StrokeCap=skia.Paint.kRound_Cap,
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0024 * S),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0042 * S),
+                 AntiAlias=True,
+             ),
+         )
+@@ -3417,29 +3414,29 @@
+     )
+     # Feather out lip micro-grain near the parting seam so only silky horizontal lip contour shows
+     seam_guard = 1.0 - np.exp(-0.5 * ((y_w - part_y) / max(0.16, ry * 0.012)) ** 2)
+-    lip_ridges = np.sin(u_m * 32.0 + np.sin(dy_m * 3.2) * 0.45) * (lip_mask * seam_guard) * 0.014
+-    # Subtle crisp closed lip parting line valley
+-    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.20, ry * 0.012)) ** 2) * np.exp(-0.5 * (u_m / 0.84) ** 2) * 0.24
+-
+-    # 3. Delicate nose alar-facial groove & philtrum dimple crispness
++    lip_ridges = np.sin(u_m * 32.0 + np.sin(dy_m * 3.2) * 0.45) * (lip_mask * seam_guard) * 0.006
++    # Subtle organic closed lip parting valley (lets 3D sculpted lip curvature lead, zero sharp ink crease)
++    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.26, ry * 0.016)) ** 2) * np.exp(-0.5 * (u_m / 0.80) ** 2) * 0.14
++
++    # 3. Broad, soft alar-facial & philtrum micro-relief (ZERO doubled hard normal grooves!)
+     y_nas = float(sp.eye_y) + ry * 0.045
+     ala_y = float(sp.nose_tip_y) - (y_nas - float(sp.nose_tip_y)) * 0.08
+-    ala_grv = -np.exp(-0.5 * ((np.abs(x_w) - sp.nose_w * 0.98) / max(0.28, sp.nose_w * 0.14)) ** 2) * np.exp(
+-        -0.5 * ((y_w - ala_y) / max(0.35, ry * 0.055)) ** 2
+-    ) * 0.22
+-    phil_dip = -np.exp(-0.5 * (x_w / max(0.28, sp.mouth_half_w * 0.14)) ** 2) * np.exp(
+-        -0.5 * ((y_w - 0.5 * (sp.nose_base_y + sp.mouth_y)) / max(0.35, ry * 0.065)) ** 2
++    ala_grv = -np.exp(-0.5 * ((np.abs(x_w) - sp.nose_w * 0.98) / max(0.45, sp.nose_w * 0.26)) ** 2) * np.exp(
++        -0.5 * ((y_w - ala_y) / max(0.50, ry * 0.075)) ** 2
+     ) * 0.08
+-
+-    # 3b. Upper-eyelid supratarsal crease & mentolabial sulcus normal sharpening
++    phil_dip = -np.exp(-0.5 * (x_w / max(0.38, sp.mouth_half_w * 0.20)) ** 2) * np.exp(
++        -0.5 * ((y_w - 0.5 * (sp.nose_base_y + sp.mouth_y)) / max(0.45, ry * 0.080)) ** 2
++    ) * 0.04
++
++    # 3b. Soft upper-eyelid supratarsal & mentolabial micro-relief
+     lid_cr_y = float(sp.eye_y) + float(sp.eye_open_ry) * 1.48
+-    lid_cr = -np.exp(-0.5 * ((np.abs(x_w) - sp.eye_x) / max(0.35, sp.eye_open_rx * 0.72)) ** 2) * np.exp(
+-        -0.5 * ((y_w - lid_cr_y) / max(0.18, sp.eye_open_ry * 0.24)) ** 2
+-    ) * 0.20
++    lid_cr = -np.exp(-0.5 * ((np.abs(x_w) - sp.eye_x) / max(0.45, sp.eye_open_rx * 0.78)) ** 2) * np.exp(
++        -0.5 * ((y_w - lid_cr_y) / max(0.28, sp.eye_open_ry * 0.36)) ** 2
++    ) * 0.10
+     mento_y = float(sp.mouth_y) - ry * (0.115 * sp.lip_full + 0.026)
+-    mento_dip = -np.exp(-0.5 * (u_m / 0.64) ** 2) * np.exp(
+-        -0.5 * ((y_w - mento_y) / max(0.24, ry * 0.028)) ** 2
+-    ) * 0.20
++    mento_dip = -np.exp(-0.5 * (u_m / 0.68) ** 2) * np.exp(
++        -0.5 * ((y_w - mento_y) / max(0.38, ry * 0.045)) ** 2
++    ) * 0.10
+ 
+     height = (
+         pores + lip_ridges + lip_seam + ala_grv + phil_dip + lid_cr + mento_dip
+@@ -3502,8 +3499,8 @@
+ 
+     # Smooth satin T-zone (forehead center + nose dorsum & tip lobule)
+     fore_tz = np.exp(-0.5 * ((x_w / (rx * 0.42)) ** 2 + ((y_w - (sp.brow_y + ry * 0.36)) / (ry * 0.24)) ** 2))
+-    nose_tz = np.exp(-0.5 * ((x_w / max(0.3, sp.nose_w * 0.44)) ** 2 + ((y_w - 0.5 * (sp.eye_y + sp.nose_tip_y)) / max(0.4, ry * 0.24)) ** 2))
+-    ntip_tz = np.exp(-0.5 * ((x_w / max(0.3, sp.nose_w * 0.48)) ** 2 + ((y_w - sp.nose_tip_y) / max(0.3, ry * 0.085)) ** 2))
++    nose_tz = np.exp(-0.5 * ((x_w / max(0.4, sp.nose_w * 0.54)) ** 2 + ((y_w - 0.5 * (sp.eye_y + sp.nose_tip_y)) / max(0.5, ry * 0.26)) ** 2))
++    ntip_tz = np.exp(-0.5 * ((x_w / max(0.4, sp.nose_w * 0.62)) ** 2 + ((y_w - sp.nose_tip_y) / max(0.4, ry * 0.145)) ** 2))
+     cheek_hi = (
+         np.exp(-0.5 * (((np.abs(x_w) - rx * 0.50) / (rx * 0.22)) ** 2 + ((y_w - (sp.eye_y - ry * 0.20)) / (ry * 0.14)) ** 2))
+     )
+@@ -3513,12 +3510,14 @@
+     u_m = x_w / max(1e-4, float(sp.mouth_half_w))
+     lip_lo = np.exp(-0.5 * ((u_m / 0.68) ** 2 + ((y_w - (sp.mouth_y - ry * 0.036 * sp.lip_full)) / max(0.25, ry * 0.034 * sp.lip_full)) ** 2))
+ 
+-    rough -= 0.18 * fore_tz
+-    rough -= 0.21 * nose_tz
+-    rough -= 0.24 * ntip_tz
+-    rough -= 0.14 * cheek_hi
+-    rough -= 0.11 * chin_hi
+-    rough -= 0.28 * lip_lo
++    # Smooth satin T-zone sheen floored strictly at 0.34 on skin (prevents wet-plastic specular line on nose tip!)
++    rough -= 0.16 * fore_tz
++    rough -= 0.15 * nose_tz
++    rough -= 0.16 * ntip_tz
++    rough -= 0.13 * cheek_hi
++    rough -= 0.10 * chin_hi
++    rough = np.maximum(0.34, rough)
++    rough = np.maximum(0.28, rough - 0.26 * lip_lo)
+ 
+     # Matte outer lateral face, temples, under-chin & neck transition
+     lat_m = np.clip((np.abs(x_w) / rx - 0.64) / 0.36, 0.0, 1.0)

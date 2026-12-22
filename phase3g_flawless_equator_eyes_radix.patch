@@ -1,0 +1,312 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -149,6 +149,12 @@
+     return t * t * (3.0 - 2.0 * t)
+ 
+ 
++
++def _smootherstep(edge0: float, edge1: float, x: float) -> float:
++    """Quintic C2 Hermite step (zero 1st AND 2nd derivatives at both endpoints -> zero Mach bands!)."""
++    t = max(0.0, min(1.0, (x - edge0) / max(1e-8, edge1 - edge0)))
++    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
++
+ def _gauss(d: float, sigma: float) -> float:
+     u = d / max(1e-5, sigma)
+     return math.exp(-0.5 * u * u)
+@@ -371,54 +377,45 @@
+     back_w = max(0.0, -cos_phi)
+     front_w = max(0.0, cos_phi)
+ 
+-    # ── TRUE LOOMIS / FARKAS 3D CRANIAL VAULT & MANDIBULAR WIDTH PROFILE ──
+-    # Upper cranium (`sin_p >= 0`): broad superellipsoid parietal vault (`p = 2.75`) eliminates the egg/cone-top
+-    # pinch completely — sides rise smoothly from cheekbones through temples & parietal bosses into a full dome!
+-    # Lower face (`st_dn > 0`): sculpted adult zygomatic -> buccal -> mandibular gonion -> clean tapered chin!
+-    if sin_p >= 0.0:
+-        # Smooth natural human cranial superellipsoid (`p = 2.52`): full broad parietal vault (`v85 ~= 0.83`, `v75 ~= 0.94`)
+-        # rounding organically into a silky dome crown (`v95 ~= 0.54`, ZERO egghead pinch, ZERO flat boxy corners!)
+-        cos_p_x = (1.0 - (abs_sp ** 2.52)) ** (1.0 / 2.52)
+-        w_mod = 1.0
+-        if "heart" in shape_name:
+-            w_mod *= 1.0 + 0.032 * _gauss(sin_p - 0.34, 0.30)
+-        elif "diamond" in shape_name:
+-            w_mod *= 1.0 - 0.058 * (sin_p ** 1.15)
+-        elif "square" in shape_name:
+-            w_mod *= 1.0 + 0.022 * _gauss(sin_p - 0.28, 0.30)
+-        # Subtle Loomis parietal fullness behind temples + gentle anterior-lateral temporal plane flattening!
+-        parietal_boss = 0.026 * _gauss(sin_p - 0.36, 0.24) * _smoothstep(0.20, -0.45, cos_phi) * (abs_sphi ** 1.4)
+-        temple_plane = -0.042 * _gauss(abs_phi - 1.18, 0.28) * _gauss(sin_p - 0.28, 0.22)
+-        w_mod += parietal_boss + temple_plane
+-        y_term_dn = -sin_p * (1.0 + (fore_h - 1.0) * (sin_p ** 1.2))
+-    else:
+-        cos_p_x = cos_p
+-        # Clean Farkas/Loomis lower-face lateral width taper (`1.00` cheekbones -> `~0.88` sub-malar ->
+-        # `~0.76` bigonial jaw angle at `st_dn=0.56` -> smoothly rounded chin — ZERO boxy jaw / potato cheeks!)
+-        w_mod = 1.0 - 0.232 * (st_dn ** 1.34) + 0.036 * _gauss(st_dn - 0.56, 0.18)
+-        if "square" in shape_name:
+-            # Strong architectural straight lateral mandible & crisp gonial corner (`jaw22 ~= 0.86`)
+-            w_mod = min(1.03, w_mod + 0.145 * _gauss(st_dn - 0.56, 0.22) + 0.095 * _gauss(st_dn - 0.80, 0.18))
+-        elif "round" in shape_name:
+-            # Soft fuller mid-cheek & gently rounded jaw (`jaw22 ~= 0.84`, softer H/W ~= 1.29)
+-            w_mod = min(1.02, w_mod + 0.095 * _gauss(st_dn - 0.38, 0.28) + 0.070 * _gauss(st_dn - 0.72, 0.22))
+-        elif "diamond" in shape_name:
+-            # Sculpted high anterior zygomatic prominence (strictly near eye/cheek level — ZERO lower cheek triangles!)
+-            # tapering sleekly down into a refined narrow jaw & chin (`jaw22 ~= 0.71`)
+-            w_mod += 0.032 * _gauss(st_dn - 0.06, 0.13) * front_w - 0.095 * (st_dn ** 1.30)
+-        elif "heart" in shape_name:
+-            # Smooth continuous V-taper from broad forehead/cheekbones into delicate tapered chin (`jaw22 ~= 0.70`)
+-            w_mod -= 0.115 * (st_dn ** 1.28)
+-
+-        # DNA sliders (`cheek_fullness`, `jaw_width`, `jaw_angle`, `chin_length`)
+-        if cheek_f != 1.0:
+-            w_mod *= 1.0 + (cheek_f - 1.0) * 0.45 * _gauss(st_dn - 0.16, 0.24)
+-        if jaw_w != 1.0:
+-            w_mod *= 1.0 + (jaw_w - 1.0) * 0.55 * (st_dn ** 1.30) * (1.0 - 0.30 * (st_dn ** 3))
+-        if abs(jaw_a - 0.5) > 1e-4:
+-            ja_d = max(-0.5, min(0.5, jaw_a - 0.5)) * 2.0
+-            w_mod *= 1.0 + 0.075 * ja_d * _gauss(st_dn - 0.58, 0.18)
+-        y_term_dn = st_dn * (1.0 + 0.025 * (chin_l - 1.0) * (st_dn ** 1.5))
++    # ── STRICTLY C2-CONTINUOUS LOOMIS / FARKAS 3D CRANIAL VAULT & MANDIBULAR WIDTH PROFILE ──
++    # ZERO piecewise jump across the equator `sin_p == 0` (`y = head_cy`, right across top of nose & beside both eyes!):
++    # every width/depth exponent and every Gaussian modifier blends analytically across `sin_p in [-1, +1]`!
++    p_x = 2.00 + 0.52 * _smootherstep(-0.22, 0.22, sin_p)
++    cos_p_x = (1.0 - (abs_sp ** p_x)) ** (1.0 / p_x)
++
++    sp_up = max(0.0, sin_p)
++    sp_dn = max(0.0, st_dn)
++    # Continuous lower-face taper (`0` with `0` slope at `sin_p == 0`) + global C-inf cranial/gonial Gaussians
++    w_mod = 1.0 - 0.232 * (sp_dn ** 1.42) + 0.036 * _gauss(st_dn - 0.56, 0.18)
++    # Subtle Loomis parietal fullness behind temples + gentle lateral temporal plane (smooth across equator!)
++    parietal_boss = 0.026 * _gauss(sin_p - 0.36, 0.24) * _smoothstep(0.20, -0.45, cos_phi) * (abs_sphi ** 1.4)
++    temple_plane = -0.042 * _gauss(abs_phi - 1.18, 0.28) * _gauss(sin_p - 0.28, 0.22)
++    w_mod += parietal_boss + temple_plane
++
++    if "square" in shape_name:
++        w_mod += 0.022 * _gauss(sin_p - 0.28, 0.30) + 0.145 * _gauss(st_dn - 0.56, 0.22) + 0.095 * _gauss(st_dn - 0.80, 0.18)
++        w_mod = min(1.03, w_mod)
++    elif "round" in shape_name:
++        w_mod += 0.095 * _gauss(st_dn - 0.38, 0.28) + 0.070 * _gauss(st_dn - 0.72, 0.22)
++        w_mod = min(1.02, w_mod)
++    elif "diamond" in shape_name:
++        w_mod += 0.032 * _gauss(st_dn - 0.06, 0.13) * front_w - 0.058 * (sp_up ** 1.35) - 0.095 * (sp_dn ** 1.38)
++    elif "heart" in shape_name:
++        w_mod += 0.032 * _gauss(sin_p - 0.34, 0.30) - 0.115 * (sp_dn ** 1.38)
++
++    # DNA sliders (`cheek_fullness`, `jaw_width`, `jaw_angle`, `chin_length`) evaluated smoothly across equator
++    if cheek_f != 1.0:
++        w_mod *= 1.0 + (cheek_f - 1.0) * 0.45 * _gauss(st_dn - 0.16, 0.24)
++    if jaw_w != 1.0:
++        w_mod *= 1.0 + (jaw_w - 1.0) * 0.55 * (sp_dn ** 1.38) * (1.0 - 0.30 * (sp_dn ** 3))
++    if abs(jaw_a - 0.5) > 1e-4:
++        ja_d = max(-0.5, min(0.5, jaw_a - 0.5)) * 2.0
++        w_mod *= 1.0 + 0.075 * ja_d * _gauss(st_dn - 0.58, 0.18)
++
++    y_term_dn = (
++        -sp_up * (1.0 + (fore_h - 1.0) * (sp_up ** 1.35))
++        + sp_dn * (1.0 + 0.025 * (chin_l - 1.0) * (sp_dn ** 1.5))
++    )
+ 
+     # True anatomical human cranial base:
+     #   - Full rounded posterior occiput down to the external occipital protuberance / nuchal line (`st_dn ~ 0.34`),
+@@ -465,26 +462,22 @@
+ 
+     y = sp.head_cy - sp.ry * y_term_dn + occ_lift + mandible_arch + submental_lift
+ 
+-    # ── TRUE STUDIO HUMAN PROFILE SILHOUETTE (Vertical Forehead + Proud Ricketts' E-Line Jaw/Chin + Rounded Menton!) ──
+-    if sin_p >= 0.0:
+-        cos_p_front = (1.0 - (abs_sp ** 2.74)) ** (1.0 / 2.74)
+-        fore_slope_k = 0.018 if sp.is_child else 0.038
+-        fore_tilt = 1.0 - fore_slope_k * (max(0.0, sin_p - 0.16) ** 1.45)
+-        z_front_prof = sp.rz_front * cos_p_front * fore_tilt
+-    else:
+-        # Smoothly rounded mandibular profile (`p = 4.9` child, `5.8` adult): holds a clean straight lower face
+-        # while rounding organically through the chin menton into the submental floor (ZERO 90-deg flat box edge!)
+-        p_jaw = 4.90 if sp.is_child else 5.80
+-        cos_p_front = (1.0 - (abs_sp ** p_jaw)) ** (1.0 / p_jaw)
+-        jaw_support = 0.96 - 0.016 * _smoothstep(0.18, 0.60, st_dn) + 0.068 * _smoothstep(0.56, 0.93, st_dn)
+-        z_front_prof = sp.rz_front * cos_p_front * jaw_support * (0.90 + 0.10 * min(1.05, w_mod))
+-
+-    # Full, organically rounded human occipital dome (stays full down to external occipital protuberance at `st_dn ~ 0.34`,
+-    # then curves smoothly inward into the nuchal base without slicing a diagonal flat plane!)
+-    if sin_p >= 0.0:
+-        cos_p_back = (1.0 - (abs_sp ** 2.48)) ** (1.0 / 2.48)
+-    else:
+-        cos_p_back = (1.0 - (abs_sp ** 2.28)) ** (1.0 / 2.28)
++    # ── STRICTLY C2-CONTINUOUS STUDIO HUMAN PROFILE SILHOUETTE (ZERO horizontal step cliff at `sin_p == 0`!) ──
++    # Both `fore_tilt` and `jaw_support` equal `1.000` with ZERO 1st & 2nd derivatives across `sin_p == 0` (`y = head_cy`),
++    # eliminating the horizontal crease across the top of the nose & beside both eyes completely!
++    p_jaw = 4.90 if sp.is_child else 5.80
++    p_front = p_jaw + (2.74 - p_jaw) * _smootherstep(-0.18, 0.18, sin_p)
++    cos_p_front = (1.0 - (abs_sp ** p_front)) ** (1.0 / p_front)
++    fore_slope_k = 0.018 if sp.is_child else 0.038
++    fore_tilt = 1.0 - fore_slope_k * (max(0.0, sin_p - 0.16) ** 1.55)
++    # Smooth C2 drop from `1.000` at eye-line (`st_dn=0`) to `0.944` at mid-cheek/mouth (`st_dn=0.48`), then chin support
++    jaw_support = 1.0 - 0.056 * _smootherstep(0.04, 0.48, st_dn) + 0.068 * _smootherstep(0.56, 0.93, st_dn)
++    jaw_w_blend = 1.0 - 0.10 * _smootherstep(0.05, 0.45, st_dn) * (1.0 - min(1.05, w_mod))
++    z_front_prof = sp.rz_front * cos_p_front * fore_tilt * jaw_support * jaw_w_blend
++
++    # Full, organically rounded human occipital dome (C2 continuous across `sin_p == 0`!)
++    p_back = 2.28 + 0.20 * _smootherstep(-0.20, 0.20, sin_p)
++    cos_p_back = (1.0 - (abs_sp ** p_back)) ** (1.0 / p_back)
+     occ_dome = 1.0 + 0.055 * _gauss(sin_p - 0.12, 0.38) + 0.032 * _gauss(sin_p + 0.18, 0.28)
+     nape_tuck = 1.0 - 0.24 * (_smoothstep(0.32, 0.95, st_dn) ** 1.50)
+     z_back_prof = sp.rz_back * cos_p_back * occ_dome * nape_tuck
+@@ -539,16 +532,15 @@
+         glabella = _gauss(y - (sp.brow_y + sp.ry * 0.012), sp.ry * 0.155) * _gauss(dx_f, sp.rx * 0.24)
+         z += f_mask * sp.rx * (0.036 * brow_ridge + 0.024 * glabella)
+ 
+-        # Solid bony lateral orbital rim + cheekbone arch wrapping tightly AROUND the outer eye corner (`|x| ~ eye_x + 1.18*open_rx`)
+-        # Keeps the outer canthus & entire eyeball equator strictly enclosed inside the orbital socket in 90-deg side profile!
+-        lat_rim_x = sp.eye_x + sp.eye_open_rx * 1.18
+-        lat_rim_g = _gauss(abs(dx_f) - lat_rim_x, sp.eye_open_rx * 0.56) * _gauss(y - sp.eye_y, sp.eye_open_ry * 2.40)
+-        z += f_mask * sp.rx * 0.095 * lat_rim_g
+-
+-        cheek_g = _gauss(abs(dx_f) - sp.rx * 0.58, sp.rx * 0.26) * _gauss(y - (sp.eye_y - sp.ry * 0.24), sp.ry * 0.19)
++        # Broad, organically flowing zygomatico-orbital arch & cheekbone support (ZERO narrow vertical pillar/donut ridge beside eyes!)
++        lat_rim_x = sp.eye_x + sp.eye_open_rx * 1.28
++        lat_rim_g = _gauss(abs(dx_f) - lat_rim_x, sp.eye_open_rx * 0.92) * _gauss(y - sp.eye_y, sp.eye_open_ry * 3.10)
++        z += f_mask * sp.rx * 0.056 * lat_rim_g
++
++        cheek_g = _gauss(abs(dx_f) - sp.rx * 0.58, sp.rx * 0.28) * _gauss(y - (sp.eye_y - sp.ry * 0.24), sp.ry * 0.21)
+         z += f_mask * sp.rx * 0.068 * cheek_f * cheek_g
+ 
+-        # ── 2. Deep-Set Studio Eye Sockets (Unobstructed Front White Sclera + Solid 90-Deg Lateral Orbital Wall!) ──
++        # ── 2. Studio-Grade C2 Periorbital Eye Sockets (ZERO curved inward trenches beside eyes or nasal radix!) ──
+         ct_e = math.cos(sp.eye_tilt_rad)
+         st_e = math.sin(sp.eye_tilt_rad)
+         for sgn_e in (-1.0, 1.0):
+@@ -558,31 +550,34 @@
+             lx_e = (ex_d * sgn_e) * ct_e + ey_d * st_e
+             ly_e = -(ex_d * sgn_e) * st_e + ey_d * ct_e
+ 
+-            # Gentle bony orbital concavity strictly inside the orbit, guarded AWAY from the nasal bridge/radix
+-            # so left & right sockets NEVER overlap across x=0 to carve a crater at the top of the nose!
+-            bridge_guard = _smoothstep(sp.nose_w * 0.45, sp.nose_w * 1.05, abs(dx_f))
+-            r_orb = math.hypot((lx_e + sp.eye_open_rx * 0.18) / max(1e-4, sp.eye_open_rx * 1.15), (ey_d - sp.eye_open_ry * 0.72) / max(1e-4, sp.eye_open_ry * 2.20))
++            # Broad, whisper-soft upper-orbital concavity strictly beneath the brow arch (never pinches nasal bridge or lateral temple!)
++            bridge_guard = _smootherstep(sp.nose_w * 0.58, sp.nose_w * 1.22, abs(dx_f))
++            r_orb = math.hypot(
++                (lx_e + sp.eye_open_rx * 0.08) / max(1e-4, sp.eye_open_rx * 1.30),
++                (ey_d - sp.eye_open_ry * 0.92) / max(1e-4, sp.eye_open_ry * 2.40),
++            )
+             orb_dip = math.exp(-0.5 * r_orb * r_orb) * bridge_guard
+-            z -= f_mask * sp.rx * 0.052 * orb_dip
+-
+-            # Smooth C2 elliptical socket strictly bounded INSIDE the bony orbital rim:
+-            #   - `r_ap <= 0.78`: recessed behind eyeball (`eye_cz + 0.08*eye_r`) -> 100% unobstructed front white sclera!
+-            #   - `r_ap >= 1.16`: returns smoothly to solid orbital rim skin STRICTLY IN FRONT of the eyeball's outer edge!
+-            # Shift socket center +0.08*open_rx medially (keeps outer lateral orbital wall rock-solid for 90-deg profile
+-            # while giving clean unobstructed clearance along the steep medial nasal bridge in Front & 3/4 views!)
+-            # Slightly taller upper orbital clearance (`1.76 * eye_open_ry`) compensates for Catmull-Clark
+-            # smoothing down from the brow ridge so the 3D upper eyelid dome renders cleanly with 0 skin graze at 45 deg!
+-            u_ap = (lx_e + sp.eye_open_rx * 0.08) / max(1e-4, sp.eye_open_rx * (1.065 if sp.is_child else 1.045))
+-            v_ap = ly_e / max(1e-4, sp.eye_open_ry * (1.76 if ly_e >= 0.0 else 1.28))
++            z -= f_mask * sp.rx * 0.028 * orb_dip
++
++            # Strictly C2-bounded orbital pocket tucked cleanly BEHIND the 3D eyelid margins (`r_ap <= 1.22`):
++            #   - Smooth C2 vertical scale `vy_sc` (eliminates the horizontal `ly_e == 0` corner kink!)
++            #   - Quintic `_smootherstep(0.62, 1.22, r_ap)` reaches `0` with ZERO slope AND ZERO curvature right at the
++            #     eyelid boundary -> ZERO curved inward parentheses beside the outer eyes or into the top of the nose!
++            #   - Smooth `soft_min` avoids piecewise crease where socket meets facial skin!
++            u_ap = (lx_e + sp.eye_open_rx * 0.04) / max(1e-4, sp.eye_open_rx * (1.080 if sp.is_child else 1.055))
++            vy_sc = 1.28 + 0.48 * _smootherstep(-sp.eye_open_ry * 0.70, sp.eye_open_ry * 0.70, ly_e)
++            v_ap = ly_e / max(1e-4, sp.eye_open_ry * vy_sc)
+             r_ap = math.hypot(u_ap, v_ap)
+ 
+-            if r_ap < 1.48:
+-                w_poc = 1.0 - _smoothstep(0.60, 1.46, r_ap)
++            if r_ap < 1.26:
++                w_poc = 1.0 - _smootherstep(0.70, 1.25, r_ap)
+                 if w_poc > 1e-4:
+                     z_poc = sp.eye_cz - sp.eye_r * 0.14
+-                    z = z * (1.0 - w_poc) + min(z, z_poc) * w_poc
+-                    # Keep subtle AO strictly deep behind the eyeball (ZERO dark raccoon halo on visible orbital skin!)
+-                    ao -= 0.032 * (1.0 - _smoothstep(0.35, 0.78, r_ap))
++                    dz_p = z - z_poc
++                    # C-infinity soft minimum (`eps = 0.25u`) instead of hard `min(z, z_poc)`
++                    z_tgt = 0.5 * (z + z_poc - math.sqrt(dz_p * dz_p + 0.0625))
++                    z = z * (1.0 - w_poc) + z_tgt * w_poc
++                    ao -= 0.026 * (1.0 - _smootherstep(0.35, 0.78, r_ap))
+ 
+         # ── 3. Studio Asaro / Rhinoplasty 5-Component 3D Human Nose ──
+         # Calibrated to real human clinical anthropometry:
+@@ -603,9 +598,9 @@
+         t_br = (y_nasion - y) / nose_h  # 0 at radix, 1 at rounded tip apex, ~1.16 at subnasale
+         abs_x = abs(dx_f)
+ 
+-        # Clean subtle nasofrontal radix dip (~0.55u smooth curve right between the eyes, matching `image_e49e40.png`)
+-        w_radix = _gauss(dx_f, sp.nose_w * 0.58) * _gauss(y - (y_nasion - sp.ry * 0.005), nose_h * 0.24)
+-        z -= f_mask * sp.rx * 0.036 * w_radix
++        # Silky C-inf nasofrontal radix transition between glabella and nasal bridge (broad & gentle, zero inward dent!)
++        w_radix = _gauss(dx_f, sp.nose_w * 0.72) * _gauss(y - (y_nasion - sp.ry * 0.008), nose_h * 0.34)
++        z -= f_mask * sp.rx * 0.020 * w_radix
+ 
+         if -0.22 < t_br < 1.48 and abs_x < sp.nose_w * 2.15:
+             # Smooth C-infinity soft-clamped `t_cl` in (0, 1): eliminates the C1 derivative corner at `t_br = 1.0` (nose tip!)
+@@ -624,8 +619,8 @@
+             dors_w = sp.nose_w * (0.30 + 0.08 * t_cl) * waist
+             wall_w = sp.nose_w * (0.58 + 0.34 * (t_cl ** 0.95))
+ 
+-            # Wide C2 overlap fading dorsum tangentially into the spherical tip lobule (ZERO horizontal tip line/kink!)
+-            w_br_y = _smoothstep(0.02, 0.32, t_br) * (1.0 - _smoothstep(0.76, 1.24, t_br))
++            # Quintic C2 bridge-to-radix & bridge-to-tip envelope (ZERO Mach-band line at top OR tip of nose!)
++            w_br_y = _smootherstep(-0.04, 0.36, t_br) * (1.0 - _smootherstep(0.76, 1.24, t_br))
+             st_break = (0.032 if (is_fem_s or sp.is_child or nose_style == "button") else 0.010) * _gauss(t_br - 0.78, 0.18)
+             dors_line = max(0.0, (0.06 + 0.94 * (t_cl ** 1.04)) - st_break)
+ 
+@@ -2989,17 +2984,19 @@
+         )
+         canvas.drawCircle(ux_e, uy_e, ur_px, skia.Paint(Shader=ug, AntiAlias=True))
+ 
+-        # Soft warm upper-orbital socket depth (tucks eye cleanly into bony orbit without tired dark rings)
+-        ox_e, oy_e = _face_xy_to_uv_px(sgn * (sp.eye_x * 0.94), sp.eye_y + sp.eye_open_ry * 1.45)
+-        or_x, or_y = S * 0.044, S * 0.024
+-        canvas.drawOval(
+-            skia.Rect.MakeXYWH(ox_e - or_x, oy_e - or_y, 2.0 * or_x, 2.0 * or_y),
+-            skia.Paint(
+-                Color=skia.ColorSetARGB(54, *skin_warm_sh),
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.011 * S),
+-                AntiAlias=True,
+-            ),
++        # Whisper-soft zero-feathered upper-orbital socket depth (zero hard oval halo beside or above eyes!)
++        ox_e, oy_e = _face_xy_to_uv_px(sgn * (sp.eye_x * 0.96), sp.eye_y + sp.eye_open_ry * 1.55)
++        canvas.save()
++        canvas.translate(ox_e, oy_e)
++        canvas.scale(1.0, 0.56)
++        or_r = S * 0.046
++        og_e = skia.GradientShader.MakeRadial(
++            center=skia.Point(0.0, 0.0), radius=or_r,
++            colors=[skia.ColorSetARGB(38, *skin_warm_sh), skia.ColorSetARGB(0, *skin_warm_sh)],
++            positions=[0.0, 1.0],
+         )
++        canvas.drawCircle(0.0, 0.0, or_r, skia.Paint(Shader=og_e, AntiAlias=True))
++        canvas.restore()
+ 
+         # Sculpted lateral temple & sub-malar cheek plane turn (matches studio portrait side-plane falloff)
+         tx_p, ty_p = _face_xy_to_uv_px(sgn * sp.rx * 0.78, sp.brow_y + sp.ry * 0.16)
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -289,13 +289,21 @@
+             f"{nm}: cervical neck connector fails to overlap BareBodyData neck (min_y={sv1[:,1].min():.2f} vs neck_top={sp.neck_top_y:.2f})"
+         )
+ 
+-        # 7. Smooth realistic glabella-to-radix-to-forehead transition (NO deep notch/crater at upper nose!)
++        # 7. Smooth realistic glabella-to-radix-to-forehead transition & ZERO C0/C1 equator step cliff!
+         m_glab = (np.abs(sv1[:, 0]) < 1.2) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.brow_y + sp.ry * 0.02)) < 1.3)
+         m_rad = (np.abs(sv1[:, 0]) < 1.2) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.eye_y + sp.ry * 0.045)) < 1.2)
+         naso_dip = float(sv1[m_glab, 2].max()) - float(sv1[m_rad, 2].max())
+         assert (-0.25 <= naso_dip <= 1.10), (
+             f"{nm}: unnatural depth/crater at upper nose radix (glab-radix={naso_dip:+.2f}u)"
+         )
++        # 7b. Exact C0/C1 continuity across the head equator (`v_lat == 0`, top of nose & beside both eyes):
++        from engine.characters._head_3d import _eval_craniofacial_macro
++        for phi_eq in (0.0, 0.75, 1.20):
++            p_up = _eval_craniofacial_macro(phi_eq, +1e-5, sp, cfg)
++            p_dn = _eval_craniofacial_macro(phi_eq, -1e-5, sp, cfg)
++            assert max(abs(p_up[0] - p_dn[0]), abs(p_up[1] - p_dn[1]), abs(p_up[2] - p_dn[2])) < 0.005, (
++                f"{nm}: C0 equator cliff at phi={phi_eq} (up={p_up}, dn={p_dn})"
++            )
+ 
+         # 8. Real-life Farkas/Gray's 3D Anatomical Ears (height, protrusion, tucked lobe & sculpted relief!)
+         assert (0.23 <= sp.ear_h / sp.head_h <= 0.29), f"{nm}: ear height ratio off human range ({sp.ear_h/sp.head_h:.3f})"

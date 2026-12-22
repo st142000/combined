@@ -1,0 +1,108 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -677,7 +677,7 @@
+         # ── 4. Restrained Studio Profile (`image_e49e40.png`): Flat Philtrum, Trim Un-Curved Lips & Straight Vertical Chin ──
+         dy_m = y - sp.mouth_y
+         u_m = dx_f / max(1e-4, sp.mouth_half_w)
+-        if abs(u_m) < 1.65 and abs(dy_m) < sp.ry * 0.48:
++        if abs(u_m) < 2.80 and abs(dy_m) < sp.ry * 0.56:
+             # Smooth maxillary support right under the nose & upper lip (keeps philtrum flat, zero hollow pit!)
+             w_barrel = _gauss(u_m, 0.85) * _gauss(dy_m - sp.ry * 0.065, sp.ry * 0.165)
+             z += f_mask * sp.rx * 0.044 * w_barrel
+@@ -696,7 +696,8 @@
+             tubercle_dip = -sp.ry * 0.008 * _gauss(u_m, 0.18)
+             part_y = sp.mouth_y + tubercle_dip + sp.ry * 0.015 * (u_cl * u_cl)
+             d_part = y - part_y
+-            env_m = max(0.0, 1.0 - (u_m * u_m) * 0.86) ** 1.18
++            # Strictly C2-smooth decreasing lip-corner taper (`1.0` at center -> `0.0` at `|u_m| = 1.08` with 0 slope & curvature!)
++            env_m = (1.0 - _smootherstep(0.0, 1.08, abs(u_m))) ** 0.85
+ 
+             lip_h_up = sp.ry * 0.058 * sp.lip_full * (0.34 + 0.66 * env_m)
+             lip_h_lo = sp.ry * 0.068 * sp.lip_full * (0.30 + 0.70 * env_m)
+@@ -713,11 +714,12 @@
+             z += f_mask * sp.rx * (0.032 if sp.is_child else 0.030) * sp.lip_full * w_lo
+ 
+             # Delicate closed oral parting crease (`stomion` — quiet natural tuck, ZERO deep pinched notch!)
+-            w_line = _gauss(d_part, max(0.32 if sp.is_child else 0.22, sp.ry * (0.026 if sp.is_child else 0.018))) * (env_m ** 0.72)
++            w_line = _gauss(d_part, max(0.32 if sp.is_child else 0.22, sp.ry * (0.026 if sp.is_child else 0.018))) * (env_m ** 0.85)
+             z -= f_mask * sp.rx * 0.048 * w_line
+             ao -= 0.022 * w_line
+-            w_comm = _gauss(abs(u_m) - 0.99, 0.15) * _gauss(d_part, sp.ry * 0.040)
+-            z -= f_mask * sp.rx * 0.012 * w_comm
++            # Whisper-soft natural corner dimple (fades seamlessly into cheek — zero lateral corner line!)
++            w_comm = _gauss(abs(u_m) - 0.99, 0.22) * _gauss(d_part, sp.ry * 0.045)
++            z -= f_mask * sp.rx * 0.005 * w_comm
+ 
+             # Soft gentle transition below lower lip (`sulcus` ~`-1.55u`, just ~0.22u behind flat chin wall!)
+             y_sulc = sp.mouth_y - sp.ry * (0.125 * sp.lip_full + 0.036)
+@@ -938,9 +940,10 @@
+ 
+         r_chin = max(1.0, sp.rx * r_ch_f)
+ 
+-        # Tapered U-chin XZ progression: naturally rounded anterior chin pad (`s_x = s**1.24`) + full chin depth (`s_z = s**0.84`)
++        # Tapered U-chin XZ progression: naturally rounded anterior chin pad (`s_x = s**1.24`) + full vertical studio
++        # chin depth (`s_z = 1 - (1-s)**2.35`) so the Catmull-Clark L2 pogonion aligns cleanly with the vertical chin profile!
+         s_x_ant = s ** 1.24
+-        s_z_ant = s ** 0.84
++        s_z_ant = 1.0 - ((1.0 - s) ** 2.35)
+         x_ant = p_por[0] * (1.0 - s_x_ant) + p_out[0] * s_x_ant
+         z_ant = p_por[2] * (1.0 - s_z_ant) + p_out[2] * s_z_ant
+ 
+@@ -1172,15 +1175,26 @@
+             cphi = dz_c / max(1e-5, r_xz)
+             if cphi <= 0.04:
+                 continue
+-            w_front_n = _smoothstep(0.22, 0.62, nz_pre)
+-            w_snap = _smoothstep(0.04, 0.34, cphi) * _smoothstep(y_lo, y_hi, y) * w_front_n
++            w_front_n = _smootherstep(0.18, 0.58, nz_pre)
++            w_snap = _smootherstep(0.04, 0.34, cphi) * _smootherstep(y_lo, y_hi, y) * w_front_n
+             if w_snap <= 1e-4:
+                 continue
++            # Invert `_eval_craniofacial_macro` accurately to exact `(phi, v_lat)` for `(x, y)`, then apply PURE
++            # differential facial detail `(fz - mz)` directly on top of the smooth C2 Catmull-Clark macro surface `z`:
++            #   - Eliminates the `+2.52u` lower-cheek azimuth-mismatch cliff & both diagonal creases beside the mouth!
++            #   - Preserves silky Catmull-Clark cheeks/jaw (`max dihedral ~ 10 deg`) + exact 0.0-px eye/nose/lip/chin relief!
+             sin_p = max(-0.999, min(0.999, (y - float(sp.head_cy)) * inv_ry))
+             v_lat = math.asin(sin_p) / (0.5 * math.pi)
+-            phi = math.atan2(dx, dz_c)
++            x_rad_est = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, v_lat, sp, config)[0]))
++            phi = math.asin(max(-0.985, min(0.985, x / x_rad_est)))
++            for _ in range(2):
++                _, my_m, _ = _eval_craniofacial_macro(phi, v_lat, sp, config)
++                v_lat = max(-0.99, min(0.99, v_lat + (y - my_m) / (float(sp.ry) * 1.45)))
++                x_rad_est = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, v_lat, sp, config)[0]))
++                phi = math.asin(max(-0.985, min(0.985, x / x_rad_est)))
++            _, _, mz = _eval_craniofacial_macro(phi, v_lat, sp, config)
+             _, _, fz, ao_v = _eval_craniofacial_surface(phi, v_lat, sp, config)
+-            sv[vi, 2] = np.float32(z * (1.0 - w_snap) + fz * w_snap)
++            sv[vi, 2] = np.float32(z + (fz - mz) * w_snap)
+             ao_sim[vi] = np.float32(max(0.96, 1.0 - (1.0 - ao_v) * w_snap))
+ 
+         # Propagate refined facial AO & exact front-face UVs onto head_skin render vertices
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -326,6 +326,22 @@
+             dy_lat = float(sl_lat[:, 1].min()) - y_c0
+             assert dy_lat >= sp.ry * 0.070, (
+                 f"{nm}: trapezoidal flat chin bottom (at x=0.42*rx, dy={dy_lat:+.2f}u < {sp.ry*0.070:.2f}u)"
++            )
++        # 7d. Zero Diagonal Mouth-Side Crease Invariant:
++        #     Lower-cheek skin beside both sides of the mouth (`|x| ~ 1.18*mouth_hw`, `y in [mouth_y-3 .. mouth_y+2]`)
++        #     must transition smoothly without any diagonal step crease (`max vertical |dN.y| < 0.16`)!
++        chk_m = (
++            (b1.body_region_id == 5)
++            & (bm_v[:, 2] > sp.head_cz + 6.0)
++            & (np.abs(bm_v[:, 0] - sp.mouth_half_w * 1.18) < 0.45)
++            & (bm_v[:, 1] >= sp.mouth_y - 3.0)
++            & (bm_v[:, 1] <= sp.mouth_y + 2.0)
++        )
++        if np.sum(chk_m) >= 4:
++            chk_y = bm_v[chk_m, 1]
++            chk_ny = bm_n[chk_m, 1][np.argsort(chk_y)]
++            assert float(np.max(np.abs(np.diff(chk_ny)))) < 0.16, (
++                f"{nm}: diagonal crease line beside mouth (max |dN.y|={np.max(np.abs(np.diff(chk_ny))):.2f})"
+             )
+ 
+         # 8. Real-life Farkas/Gray's 3D Anatomical Ears (height, protrusion, tucked lobe & sculpted relief!)
