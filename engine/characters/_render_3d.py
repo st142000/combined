@@ -266,22 +266,23 @@ def _draw_hybrid_atlas(
             )
             if not is_back_q:
                 # Seamless studio bare-skin neck-to-torso canvas (zero painted collarbone or neck-base crease lines!)
-                # Keep only a soft ambient under-chin shadow confined strictly to the upper neck directly under the jaw.
-                y_nk_top_px = oy - th_px * 0.63
-                y_nk_bot_px = oy - th_px * 0.53
-                chin_grad = skia.GradientShader.MakeLinear(
-                    points=[skia.Point(float(ox), float(y_nk_top_px)), skia.Point(float(ox), float(y_nk_bot_px))],
-                    colors=[
-                        skia.ColorSetARGB(44, *warm_sh),
-                        skia.ColorSetARGB(14, *warm_sh),
-                        skia.ColorSetARGB(0, *warm_sh),
-                    ],
-                    positions=[0.0, 0.55, 1.0],
-                )
-                canvas.drawRect(
-                    skia.Rect(float(ox - tw_px * 0.28), float(qy0), float(ox + tw_px * 0.28), float(y_nk_bot_px)),
-                    skia.Paint(Shader=chin_grad, AntiAlias=True),
-                )
+                # When `head_3d` is active, `head_atlas` owns the submental shadow above `y_dock` so bare chest/trapezius stays 100% seamless.
+                if not (cfg is not None and bool(getattr(cfg, "head_3d", False))):
+                    y_nk_top_px = oy - th_px * 0.63
+                    y_nk_bot_px = oy - th_px * 0.53
+                    chin_grad = skia.GradientShader.MakeLinear(
+                        points=[skia.Point(float(ox), float(y_nk_top_px)), skia.Point(float(ox), float(y_nk_bot_px))],
+                        colors=[
+                            skia.ColorSetARGB(44, *warm_sh),
+                            skia.ColorSetARGB(14, *warm_sh),
+                            skia.ColorSetARGB(0, *warm_sh),
+                        ],
+                        positions=[0.0, 0.55, 1.0],
+                    )
+                    canvas.drawRect(
+                        skia.Rect(float(ox - tw_px * 0.28), float(qy0), float(ox + tw_px * 0.28), float(y_nk_bot_px)),
+                        skia.Paint(Shader=chin_grad, AntiAlias=True),
+                    )
             else:
                 # Subtle dorsal spine furrow
                 canvas.drawLine(
@@ -2249,17 +2250,17 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     mat_skin = GL3DMaterial(
         color=(1.0, 1.0, 1.0, 1.0),
         albedo_texture=atlas,
-        shading_mode="2d_srgb",
+        shading_mode="studio_skin" if use_head_3d else "2d_srgb",
         cull_backfaces=False,
-        roughness=0.72,
+        roughness=0.56 if use_head_3d else 0.72,
         metallic=0.0,
-        ambient=0.23,
-        wrap_diffuse=0.52,
-        sss_strength=0.20,
-        specular_strength=0.035,
-        rim_strength=0.045,
-        rim_color=(1.0, 0.95, 0.90),
-        env_strength=0.02,
+        ambient=0.22 if use_head_3d else 0.23,
+        wrap_diffuse=0.46 if use_head_3d else 0.52,
+        sss_strength=0.34 if use_head_3d else 0.20,
+        specular_strength=0.62 if use_head_3d else 0.035,
+        rim_strength=0.095 if use_head_3d else 0.045,
+        rim_color=(1.0, 0.96, 0.92) if use_head_3d else (1.0, 0.95, 0.90),
+        env_strength=0.04 if use_head_3d else 0.02,
     )
     skin_tri = (
         hyb.tri_mask_skin
@@ -2267,6 +2268,23 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         else np.zeros((len(m_data.render_tris),), dtype=bool)
     )
     all_pass1_mask = hyb.tri_mask_base | hyb.tri_mask_larm_low | hyb.tri_mask_rarm_low
+
+    # Single-surface neck ownership: when `head_3d` is active on BareBodyData, trim the redundant upper
+    # neck cylinder above the clean `y_cut` ring so ONLY the body-conformal 3D cervical neck renders (ZERO double-tube clipping!).
+    body_neck_rim_v_idx = np.zeros((0,), dtype=np.int32)
+    base_skin_mask = all_pass1_mask & skin_tri
+    if use_head_3d and bool(getattr(hyb, "is_bare_body", False)) and hasattr(hyb, "body_region_id"):
+        nk_span_b = max(1e-4, float(hyb.neck_top_y) - float(hyb.neck_base_y))
+        neck_cut_y = float(hyb.neck_base_y) + 0.14 * nk_span_b
+        r_reg = hyb.body_region_id[m_data.render_sim_idx]
+        tri_reg = r_reg[m_data.render_tris[:, 0]]
+        tri_cy = ren_v[m_data.render_tris, 1].mean(axis=1)
+        upper_neck_tris = (tri_reg == 0) & (tri_cy > neck_cut_y)
+        if np.any(upper_neck_tris):
+            kept_body_v = np.unique(m_data.render_tris[base_skin_mask & (~upper_neck_tris)])
+            dropped_nk_v = np.unique(m_data.render_tris[base_skin_mask & upper_neck_tris])
+            body_neck_rim_v_idx = np.intersect1d(kept_body_v, dropped_nk_v, assume_unique=True).astype(np.int32)
+            base_skin_mask = base_skin_mask & (~upper_neck_tris)
 
     def _build_compacted_submesh(
         tri_mask: np.ndarray,
@@ -2285,7 +2303,7 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         return sub_mesh, v_idx
 
     mesh_base_cloth, base_cloth_v_idx = _build_compacted_submesh(all_pass1_mask & (~skin_tri), mat)
-    mesh_base_skin, base_skin_v_idx = _build_compacted_submesh(all_pass1_mask & skin_tri, mat_skin)
+    mesh_base_skin, base_skin_v_idx = _build_compacted_submesh(base_skin_mask, mat_skin)
     mesh_larm_cloth, larm_cloth_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & (~skin_tri), mat)
     mesh_larm_skin, larm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & skin_tri, mat_skin)
     mesh_rarm_cloth, rarm_cloth_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & (~skin_tri), mat)
@@ -2393,17 +2411,17 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             color=(1.0, 1.0, 1.0, 1.0),
             albedo_texture=head_atlas,
             normal_texture=head_norm_map,
-            normal_scale=0.65,
+            normal_scale=0.52,
             roughness_texture=head_rough_map,
             shading_mode="studio_skin",
             cull_backfaces=False,
             roughness=1.0,
             metallic=0.0,
-            ambient=0.24,
-            wrap_diffuse=0.62,
-            sss_strength=0.28,
-            specular_strength=0.52,
-            rim_strength=0.075,
+            ambient=0.22,
+            wrap_diffuse=0.46,
+            sss_strength=0.34,
+            specular_strength=0.68,
+            rim_strength=0.095,
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
         )
@@ -2431,9 +2449,11 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             sss_strength=0.0,
             specular_strength=0.88,
             clearcoat=0.95,
-            clearcoat_roughness=0.06,
+            clearcoat_roughness=0.05,
             rim_strength=0.07,
             env_strength=0.30,
+            cast_shadows=False,
+            receive_shadows=False,
         )
         mesh_head_eyes = GL3DMesh(
             ev0, en0, ec0, et0[:, [0, 2, 1]],
@@ -2444,15 +2464,17 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             color=(1.0, 1.0, 1.0, 1.0),
             shading_mode="studio_skin",
             cull_backfaces=False,
-            roughness=0.54,
+            roughness=0.48,
             metallic=0.0,
-            ambient=0.24,
-            wrap_diffuse=0.62,
-            sss_strength=0.28,
-            specular_strength=0.40,
-            rim_strength=0.075,
+            ambient=0.22,
+            wrap_diffuse=0.46,
+            sss_strength=0.30,
+            specular_strength=0.46,
+            rim_strength=0.085,
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
+            cast_shadows=False,
+            receive_shadows=False,
         )
         mesh_head_eyelids = GL3DMesh(
             head_3d.eyelid_verts, head_3d.eyelid_norms, head_3d.eyelid_colors,
@@ -2466,14 +2488,16 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             shading_mode="studio_skin",
             cull_backfaces=False,
             opacity=0.96,
-            roughness=0.72,
+            roughness=0.68,
             metallic=0.0,
             ambient=0.22,
             wrap_diffuse=0.48,
             sss_strength=0.0,
-            specular_strength=0.14,
+            specular_strength=0.18,
             rim_strength=0.05,
             env_strength=0.03,
+            cast_shadows=False,
+            receive_shadows=False,
         )
         mesh_head_brows = GL3DMesh(
             head_3d.brow_verts, head_3d.brow_norms, head_3d.brow_colors,
@@ -2491,6 +2515,8 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             sss_strength=0.0,
             specular_strength=0.35,
             env_strength=0.08,
+            cast_shadows=False,
+            receive_shadows=False,
         )
         mesh_head_mouth = GL3DMesh(
             head_3d.mouth_verts, head_3d.mouth_norms, head_3d.mouth_colors,
@@ -2524,6 +2550,7 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         "rarm_skin_v_idx": rarm_skin_v_idx,
         "mesh_legs": mesh_legs,
         "head_3d": head_3d,
+        "body_neck_rim_v_idx": body_neck_rim_v_idx,
         "head_atlas": head_atlas,
         "eye_atlas": eye_atlas,
         "brow_atlas": brow_atlas,
@@ -2552,11 +2579,19 @@ def _composite_gl_pass(
     ratio: float,
     opacity: int,
     blend_mode: Optional[Any] = None,
+    shadows: bool = False,
 ) -> bool:
     """Renders `meshes` to offscreen FBO and composites aligned 1:1 with `surface`."""
     if not meshes:
         return True
-    gl_surf = renderer.render(meshes, gl_cam, lights=lights)
+    gl_surf = renderer.render(
+        meshes,
+        gl_cam,
+        lights=lights,
+        shadows=shadows,
+        shadow_map_size=2048 if shadows else 1024,
+        shadow_bias=0.0022,
+    )
     if gl_surf is None or getattr(gl_surf, "image", None) is None:
         return False
     canvas = getattr(surface, "canvas", None)
@@ -3267,12 +3302,30 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         ortho_height=ortho_h,
     )
 
-    lights = [
-        # Primary studio key
-        GL3DLight(kind="directional", direction=(math.cos(l_rad) * 0.72, -math.sin(l_rad) * 0.68, 0.78), color=(1.0, 0.98, 0.96), intensity=0.68),
-        # Soft lower-front bounce fill so downward armpit crevices never crush to black
-        GL3DLight(kind="directional", direction=(-0.45, -0.35, 0.84), color=(0.94, 0.96, 1.0), intensity=0.38),
-    ]
+    if has_head_3d:
+        # Centered overhead studio beauty-dish key + opposing eye-level fill so BOTH sides of the nose,
+        # 3/4 views, and left/right profiles sculpt symmetrically with natural soft studio directionality
+        lights = [
+            GL3DLight(
+                kind="directional",
+                direction=(math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90),
+                color=(1.0, 0.985, 0.965),
+                intensity=0.68,
+            ),
+            GL3DLight(
+                kind="directional",
+                direction=(-0.34, 0.14, 0.92),
+                color=(0.95, 0.97, 1.0),
+                intensity=0.38,
+            ),
+        ]
+    else:
+        lights = [
+            # Primary studio key
+            GL3DLight(kind="directional", direction=(math.cos(l_rad) * 0.72, -math.sin(l_rad) * 0.68, 0.78), color=(1.0, 0.98, 0.96), intensity=0.68),
+            # Soft lower-front bounce fill so downward armpit crevices never crush to black
+            GL3DLight(kind="directional", direction=(-0.45, -0.35, 0.84), color=(0.94, 0.96, 1.0), intensity=0.38),
+        ]
     ox = fbo_w * 0.5 - cx_u * eff_px_per_unit
     oy = fbo_h * 0.5 + cy_u * eff_px_per_unit
     ratio = px_per_unit / max(1e-5, eff_px_per_unit)
@@ -3363,8 +3416,13 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             )
         mesh_legs.update_geometry(verts=leg_v, normals=leg_n, colors=dyn_leg_cols)
         if has_head_3d:
+            rim_idx = state.get("body_neck_rim_v_idx")
+            rim_v = ren_v[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
+            rim_n = ren_n[rim_idx] if (rim_idx is not None and len(rim_idx) > 0) else None
             hs_v, hs_n, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
                 head_3d, rig, dq_r, dq_d, posed_quats,
+                body_rim_verts=rim_v,
+                body_rim_norms=rim_n,
             )
             mesh_head_skin.update_geometry(verts=hs_v, normals=hs_n)
             if mesh_head_eyes is not None:
@@ -3409,7 +3467,10 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             mesh_head_skin, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
         ) if m is not None
     ]
-    if not _composite_gl_pass(renderer, pass1_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity):
+    if not _composite_gl_pass(
+        renderer, pass1_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity,
+        shadows=False,
+    ):
         return False
 
     pass2_meshes: List[GL3DMesh] = []

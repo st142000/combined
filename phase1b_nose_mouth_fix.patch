@@ -1,0 +1,220 @@
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -436,26 +436,26 @@
+             float ndl_f = dot(N_st, L_fill);
+             float ndl_b = dot(N_st, L_bnc);
+             vec3 k_wrap = vec3(
+-                clamp((ndl_k + 0.46) / 1.46, 0.0, 1.0),
+-                clamp((ndl_k + 0.30) / 1.30, 0.0, 1.0),
+-                clamp((ndl_k + 0.20) / 1.20, 0.0, 1.0)
++                clamp((ndl_k + 0.48) / 1.48, 0.0, 1.0),
++                clamp((ndl_k + 0.32) / 1.32, 0.0, 1.0),
++                clamp((ndl_k + 0.22) / 1.22, 0.0, 1.0)
+             ) * sss_vis;
+             vec3 f_wrap = vec3(
+-                clamp((ndl_f + 0.50) / 1.50, 0.0, 1.0),
+-                clamp((ndl_f + 0.40) / 1.40, 0.0, 1.0),
+-                clamp((ndl_f + 0.34) / 1.34, 0.0, 1.0)
++                clamp((ndl_f + 0.52) / 1.52, 0.0, 1.0),
++                clamp((ndl_f + 0.42) / 1.42, 0.0, 1.0),
++                clamp((ndl_f + 0.36) / 1.36, 0.0, 1.0)
+             );
+             float b_wrap = clamp((ndl_b + 0.48) / 1.48, 0.0, 1.0);
+ 
+-            // Studio 3-point key + restrained cool fill + bounce; keep frontal NdotV lift low so planes sculpt cleanly
+-            vec3 irr = 0.72 * k_wrap + 0.20 * f_wrap + 0.08 * vec3(b_wrap);
+-            vec3 lit_s = clamp(0.94 * irr + 0.06 * vec3(pow(NdotV_st, 0.65)), 0.0, 1.0);
++            // Balanced overhead studio beauty-dish key + opposing eye-level reflector fill + soft chin bounce
++            vec3 irr = 0.66 * k_wrap + 0.26 * f_wrap + 0.08 * vec3(b_wrap);
++            vec3 lit_s = clamp(0.92 * irr + 0.08 * vec3(pow(NdotV_st, 0.65)), 0.0, 1.0);
+ 
+             // Luminance-adaptive warm shadow floor (preserves melanin depth on dark skin & rosy depth on fair skin)
+             float skin_luma = dot(baseSrgb, vec3(0.299, 0.587, 0.114));
+             float dark_t = clamp((0.68 - skin_luma) / 0.34, 0.0, 1.0);
+-            vec3 sh_col = mix(vec3(0.535, 0.395, 0.345), vec3(0.435, 0.295, 0.245), dark_t);
+-            vec3 hi_col = vec3(1.062, 1.044, 1.028);
++            vec3 sh_col = mix(vec3(0.545, 0.405, 0.355), vec3(0.440, 0.300, 0.250), dark_t);
++            vec3 hi_col = vec3(1.058, 1.040, 1.024);
+             vec3 skin_form = mix(sh_col, hi_col, smoothstep(vec3(0.02), vec3(0.96), lit_s));
+             vec3 lit_rgb = baseSrgb * skin_form;
+ 
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -2035,27 +2035,27 @@
+ 
+     y_nas_u = sp.eye_y + sp.ry * 0.045
+     nose_h_u = max(1e-4, y_nas_u - sp.nose_tip_y)
+-    # Subtle sculpted nasal sidewall & alar-wing plane shading framing the crisp dorsal bridge highlight
++    # Balanced, softly feathered nasal sidewall & alar-wing plane shading framing the dorsal bridge highlight
+     for sgn in (-1.0, 1.0):
+-        sw0 = _face_xy_to_uv_px(sgn * sp.nose_w * 0.72, y_nas_u - nose_h_u * 0.08)
+-        sw1 = _face_xy_to_uv_px(sgn * sp.nose_w * 0.84, sp.nose_tip_y + nose_h_u * 0.08)
++        sw0 = _face_xy_to_uv_px(sgn * sp.nose_w * 0.70, y_nas_u - nose_h_u * 0.10)
++        sw1 = _face_xy_to_uv_px(sgn * sp.nose_w * 0.86, sp.nose_tip_y + nose_h_u * 0.08)
+         canvas.drawLine(
+             sw0[0], sw0[1], sw1[0], sw1[1],
+             skia.Paint(
+-                Color=skia.ColorSetARGB(46, *skin_warm_sh),
++                Color=skia.ColorSetARGB(34, *skin_warm_sh),
+                 Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=max(2.0, S * 0.0085),
++                StrokeWidth=max(2.0, S * 0.0110),
+                 StrokeCap=skia.Paint.kRound_Cap,
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.005 * S),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0085 * S),
+                 AntiAlias=True,
+             ),
+         )
+-        alx, aly = _face_xy_to_uv_px(sgn * sp.nose_w * 0.98, sp.nose_base_y + nose_h_u * 0.12)
++        alx, aly = _face_xy_to_uv_px(sgn * sp.nose_w * 1.00, sp.nose_base_y + nose_h_u * 0.12)
+         canvas.drawOval(
+-            skia.Rect.MakeXYWH(alx - S * 0.0075, aly - S * 0.0105, S * 0.0150, S * 0.0210),
++            skia.Rect.MakeXYWH(alx - S * 0.0082, aly - S * 0.0110, S * 0.0164, S * 0.0220),
+             skia.Paint(
+-                Color=skia.ColorSetARGB(66, *skin_deep_sh),
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0038 * S),
++                Color=skia.ColorSetARGB(52, *skin_deep_sh),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0052 * S),
+                 AntiAlias=True,
+             ),
+         )
+@@ -2484,47 +2484,63 @@
+     ry = max(1e-4, float(sp.ry))
+     front_m = np.clip(1.0 - np.maximum(0.0, (np.abs(x_w) / rx) - 0.72) / 0.28, 0.0, 1.0)
+ 
+-    # 1. Subtle multi-frequency deterministic skin micro-pore grain (zero tiling seams!)
++    # 1. Subtle multi-frequency deterministic skin micro-pore grain (fine studio peach-skin, zero stripes!)
+     gx = x_w / rx * 38.0
+     gy = y_w / ry * 46.0
+     pores = (
+         0.45 * np.sin(gx * 2.1 + np.cos(gy * 1.9)) * np.cos(gy * 2.3 - np.sin(gx * 1.7))
+         + 0.30 * np.sin((gx * 3.7 + gy * 2.9) * 1.15)
+         + 0.25 * np.cos((gx * 4.9 - gy * 4.1) * 0.95)
+-    ) * 0.045
+-
+-    # 2. Delicate vertical lip vermilion micro-ridges restricted strictly to upper & lower lip zone
++    ) * 0.028
++
++    # 2. Ultra-delicate lip vermilion texture clipped strictly inside the curved M-shaped lip silhouette (ZERO skin bleed!)
+     u_m = x_w / max(1e-4, float(sp.mouth_half_w))
+     dy_m = y_w - float(sp.mouth_y)
+-    env_lip = np.exp(-0.5 * (u_m / 0.78) ** 2) * np.exp(-0.5 * (dy_m / max(0.3, ry * 0.068 * sp.lip_full)) ** 2)
+-    lip_ridges = np.sin(u_m * 42.0 + np.sin(dy_m * 4.0) * 0.5) * env_lip * 0.16
++    u_cl = np.clip(u_m, -1.0, 1.0)
++    env_m = np.maximum(0.0, 1.0 - (u_cl * u_cl) * 0.90) ** 1.25
++    cupid_m = (
++        1.0
++        + 0.25 * np.exp(-0.5 * ((np.abs(u_cl) - 0.22) / 0.16) ** 2)
++        - 0.17 * np.exp(-0.5 * (u_cl / 0.11) ** 2)
++    )
++    tub_dip_m = -ry * 0.010 * np.exp(-0.5 * (u_cl / 0.18) ** 2)
++    part_y = float(sp.mouth_y) + tub_dip_m + ry * 0.016 * (u_cl * u_cl)
++    y_lip_top = part_y + ry * 0.056 * sp.lip_full * env_m * cupid_m
++    y_lip_bot = part_y - ry * 0.072 * sp.lip_full * env_m
++    edge_eps = max(0.16, ry * 0.014)
++    lip_mask = (
++        np.clip((y_lip_top - y_w) / edge_eps, 0.0, 1.0)
++        * np.clip((y_w - y_lip_bot) / edge_eps, 0.0, 1.0)
++        * np.clip((0.90 - np.abs(u_m)) / 0.20, 0.0, 1.0)
++    )
++    # Feather out lip micro-grain near the parting seam so only silky horizontal lip contour shows
++    seam_guard = 1.0 - np.exp(-0.5 * ((y_w - part_y) / max(0.16, ry * 0.012)) ** 2)
++    lip_ridges = np.sin(u_m * 32.0 + np.sin(dy_m * 3.2) * 0.45) * (lip_mask * seam_guard) * 0.014
+     # Subtle crisp closed lip parting line valley
+-    part_y = float(sp.mouth_y) + ry * 0.016 * np.clip(u_m, -1.0, 1.0) ** 2
+-    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.18, ry * 0.011)) ** 2) * np.exp(-0.5 * (u_m / 0.86) ** 2) * 0.28
++    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.20, ry * 0.012)) ** 2) * np.exp(-0.5 * (u_m / 0.84) ** 2) * 0.24
+ 
+     # 3. Delicate nose alar-facial groove & philtrum dimple crispness
+     y_nas = float(sp.eye_y) + ry * 0.045
+     ala_y = float(sp.nose_tip_y) - (y_nas - float(sp.nose_tip_y)) * 0.08
+-    ala_grv = -np.exp(-0.5 * ((np.abs(x_w) - sp.nose_w * 0.98) / max(0.25, sp.nose_w * 0.12)) ** 2) * np.exp(
++    ala_grv = -np.exp(-0.5 * ((np.abs(x_w) - sp.nose_w * 0.98) / max(0.28, sp.nose_w * 0.14)) ** 2) * np.exp(
+         -0.5 * ((y_w - ala_y) / max(0.35, ry * 0.055)) ** 2
+     ) * 0.22
+-    phil_dip = -np.exp(-0.5 * (x_w / max(0.25, sp.mouth_half_w * 0.12)) ** 2) * np.exp(
++    phil_dip = -np.exp(-0.5 * (x_w / max(0.28, sp.mouth_half_w * 0.14)) ** 2) * np.exp(
+         -0.5 * ((y_w - 0.5 * (sp.nose_base_y + sp.mouth_y)) / max(0.35, ry * 0.065)) ** 2
+-    ) * 0.10
++    ) * 0.08
+ 
+     # 3b. Upper-eyelid supratarsal crease & mentolabial sulcus normal sharpening
+     lid_cr_y = float(sp.eye_y) + float(sp.eye_open_ry) * 1.48
+     lid_cr = -np.exp(-0.5 * ((np.abs(x_w) - sp.eye_x) / max(0.35, sp.eye_open_rx * 0.72)) ** 2) * np.exp(
+         -0.5 * ((y_w - lid_cr_y) / max(0.18, sp.eye_open_ry * 0.24)) ** 2
+-    ) * 0.22
++    ) * 0.20
+     mento_y = float(sp.mouth_y) - ry * (0.115 * sp.lip_full + 0.026)
+     mento_dip = -np.exp(-0.5 * (u_m / 0.64) ** 2) * np.exp(
+-        -0.5 * ((y_w - mento_y) / max(0.22, ry * 0.024)) ** 2
+-    ) * 0.24
++        -0.5 * ((y_w - mento_y) / max(0.24, ry * 0.028)) ** 2
++    ) * 0.20
+ 
+     height = (
+-        pores * 1.35 + lip_ridges * 1.25 + lip_seam * 1.35 + ala_grv * 1.45
+-        + phil_dip * 1.25 + lid_cr + mento_dip
++        pores + lip_ridges + lip_seam + ala_grv + phil_dip + lid_cr + mento_dip
+     ) * front_m
+ 
+     # 4. Crisp ear helix/scapha/concha normal boost on both ear UV islands (`(0.14, 0.945)` and `(0.86, 0.945)`)
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -2393,7 +2393,7 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             albedo_texture=head_atlas,
+             normal_texture=head_norm_map,
+-            normal_scale=0.92,
++            normal_scale=0.52,
+             roughness_texture=head_rough_map,
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+@@ -3283,12 +3283,30 @@
+         ortho_height=ortho_h,
+     )
+ 
+-    lights = [
+-        # Primary studio key
+-        GL3DLight(kind="directional", direction=(math.cos(l_rad) * 0.72, -math.sin(l_rad) * 0.68, 0.78), color=(1.0, 0.98, 0.96), intensity=0.68),
+-        # Soft lower-front bounce fill so downward armpit crevices never crush to black
+-        GL3DLight(kind="directional", direction=(-0.45, -0.35, 0.84), color=(0.94, 0.96, 1.0), intensity=0.38),
+-    ]
++    if has_head_3d:
++        # Centered overhead studio beauty-dish key + opposing eye-level fill so BOTH sides of the nose,
++        # 3/4 views, and left/right profiles sculpt symmetrically with natural soft studio directionality
++        lights = [
++            GL3DLight(
++                kind="directional",
++                direction=(math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90),
++                color=(1.0, 0.985, 0.965),
++                intensity=0.68,
++            ),
++            GL3DLight(
++                kind="directional",
++                direction=(-0.34, 0.14, 0.92),
++                color=(0.95, 0.97, 1.0),
++                intensity=0.38,
++            ),
++        ]
++    else:
++        lights = [
++            # Primary studio key
++            GL3DLight(kind="directional", direction=(math.cos(l_rad) * 0.72, -math.sin(l_rad) * 0.68, 0.78), color=(1.0, 0.98, 0.96), intensity=0.68),
++            # Soft lower-front bounce fill so downward armpit crevices never crush to black
++            GL3DLight(kind="directional", direction=(-0.45, -0.35, 0.84), color=(0.94, 0.96, 1.0), intensity=0.38),
++        ]
+     ox = fbo_w * 0.5 - cx_u * eff_px_per_unit
+     oy = fbo_h * 0.5 + cy_u * eff_px_per_unit
+     ratio = px_per_unit / max(1e-5, eff_px_per_unit)
+@@ -3427,7 +3445,7 @@
+     ]
+     if not _composite_gl_pass(
+         renderer, pass1_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity,
+-        shadows=has_head_3d,
++        shadows=False,
+     ):
+         return False
+ 

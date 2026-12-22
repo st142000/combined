@@ -1,0 +1,853 @@
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -427,69 +427,73 @@
+         vec3 L_rim = normalize(vec3(-0.55, 0.55, -0.62));
+ 
+         float shadowVis_st = sampleShadowFactor(N_st, L_key);
+-        float sss_vis = mix(0.74, 1.0, shadowVis_st);
++        float sss_vis = mix(0.54, 1.0, shadowVis_st);
+ 
+         vec3 outSrgb;
+         if (u_sss_strength > 0.12) {
+-            // Pre-integrated RGB channel-shifted subsurface wrap (red wraps deepest -> warm living shadows)
++            // Pre-integrated RGB channel-shifted subsurface wrap (tighter wrap restores 3D cheek/temple/jaw turn)
+             float ndl_k = dot(N_st, L_key);
+             float ndl_f = dot(N_st, L_fill);
+             float ndl_b = dot(N_st, L_bnc);
+             vec3 k_wrap = vec3(
+-                clamp((ndl_k + 0.66) / 1.66, 0.0, 1.0),
+                 clamp((ndl_k + 0.46) / 1.46, 0.0, 1.0),
+-                clamp((ndl_k + 0.34) / 1.34, 0.0, 1.0)
++                clamp((ndl_k + 0.30) / 1.30, 0.0, 1.0),
++                clamp((ndl_k + 0.20) / 1.20, 0.0, 1.0)
+             ) * sss_vis;
+             vec3 f_wrap = vec3(
+-                clamp((ndl_f + 0.68) / 1.68, 0.0, 1.0),
+-                clamp((ndl_f + 0.56) / 1.56, 0.0, 1.0),
+-                clamp((ndl_f + 0.50) / 1.50, 0.0, 1.0)
++                clamp((ndl_f + 0.50) / 1.50, 0.0, 1.0),
++                clamp((ndl_f + 0.40) / 1.40, 0.0, 1.0),
++                clamp((ndl_f + 0.34) / 1.34, 0.0, 1.0)
+             );
+-            float b_wrap = clamp((ndl_b + 0.55) / 1.55, 0.0, 1.0);
+-
+-            // Studio 3-point key + cool-neutral fill + soft lower reflector bounce + crisp front-plane lift
+-            vec3 irr = 0.64 * k_wrap + 0.24 * f_wrap + 0.12 * vec3(b_wrap);
+-            vec3 lit_s = clamp(0.80 * irr + 0.20 * vec3(pow(NdotV_st, 0.55)), 0.0, 1.0);
+-            vec3 sh_col = vec3(0.705, 0.585, 0.525);
+-            vec3 hi_col = vec3(1.038, 1.022, 1.008);
+-            vec3 skin_form = mix(sh_col, hi_col, smoothstep(vec3(0.0), vec3(1.0), lit_s));
++            float b_wrap = clamp((ndl_b + 0.48) / 1.48, 0.0, 1.0);
++
++            // Studio 3-point key + restrained cool fill + bounce; keep frontal NdotV lift low so planes sculpt cleanly
++            vec3 irr = 0.72 * k_wrap + 0.20 * f_wrap + 0.08 * vec3(b_wrap);
++            vec3 lit_s = clamp(0.94 * irr + 0.06 * vec3(pow(NdotV_st, 0.65)), 0.0, 1.0);
++
++            // Luminance-adaptive warm shadow floor (preserves melanin depth on dark skin & rosy depth on fair skin)
++            float skin_luma = dot(baseSrgb, vec3(0.299, 0.587, 0.114));
++            float dark_t = clamp((0.68 - skin_luma) / 0.34, 0.0, 1.0);
++            vec3 sh_col = mix(vec3(0.535, 0.395, 0.345), vec3(0.435, 0.295, 0.245), dark_t);
++            vec3 hi_col = vec3(1.062, 1.044, 1.028);
++            vec3 skin_form = mix(sh_col, hi_col, smoothstep(vec3(0.02), vec3(0.96), lit_s));
+             vec3 lit_rgb = baseSrgb * skin_form;
+ 
+             // Hemoglobin subsurface glow peaking smoothly across the shadow terminator
+-            float term_w = pow(clamp(1.0 - abs(ndl_k + 0.04), 0.0, 1.0), 1.75);
+-            vec3 sss_glow = baseSrgb * vec3(1.12, 0.46, 0.30) * term_w * (0.072 * clamp(u_sss_strength * 3.2, 0.0, 1.0));
++            float term_w = pow(clamp(1.0 - abs(ndl_k + 0.06), 0.0, 1.0), 1.85);
++            vec3 sss_glow = baseSrgb * vec3(1.16, 0.44, 0.28) * term_w * (0.105 * clamp(u_sss_strength * 3.0, 0.0, 1.0));
+ 
+             // Dual-lobe GGX satin skin specular (crisp T-zone micro-oil + broad velvety peach-fuzz sheen)
+             vec3 H_k = normalize(L_key + V_st);
+             float ndh_k = max(dot(N_st, H_k), 0.0);
+             float vdh_k = max(dot(V_st, H_k), 0.0);
+             float ndl_pos = max(ndl_k, 0.0);
+-            float F_sk = 0.028 + 0.972 * pow(1.0 - vdh_k, 5.0);
+-            float D_lobe1 = D_GGX(ndh_k, rough_st);
+-            float D_lobe2 = D_GGX(ndh_k, min(0.92, rough_st + 0.30));
+-            float spec_val = (0.62 * D_lobe1 + 0.38 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.48);
+-            vec3 spec_st = vec3(1.0, 0.975, 0.955) * clamp(spec_val, 0.0, 0.22);
++            float F_sk = 0.032 + 0.968 * pow(1.0 - vdh_k, 5.0);
++            float D_lobe1 = D_GGX(ndh_k, max(0.18, rough_st * 0.88));
++            float D_lobe2 = D_GGX(ndh_k, min(0.92, rough_st + 0.28));
++            float spec_val = (0.68 * D_lobe1 + 0.32 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.56);
++            vec3 spec_st = vec3(1.0, 0.982, 0.965) * clamp(spec_val, 0.0, 0.28);
+ 
+             // Subtle studio rim separation + delicate peach-fuzz edge scatter
+-            float rim_vis = smoothstep(0.03, 0.28, raw_ndv) * (0.55 + 0.45 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0));
+-            float rim_f = pow(1.0 - NdotV_st, 2.8) * (u_rim_strength * 1.15) * rim_vis;
++            float rim_vis = smoothstep(0.03, 0.28, raw_ndv) * (0.52 + 0.48 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0));
++            float rim_f = pow(1.0 - NdotV_st, 2.7) * (u_rim_strength * 1.25) * rim_vis;
+             outSrgb = clamp(lit_rgb + sss_glow + spec_st + u_rim_color * rim_f, 0.0, 1.0);
+         } else {
+             // Non-skin studio head parts (eyeballs with wet corneal clearcoat + alpha-feathered hair brows)
+             float ndl_k = dot(N_st, L_key);
+             float ndl_f = dot(N_st, L_fill);
+-            float k_w = clamp((ndl_k + 0.58) / 1.58, 0.0, 1.0) * sss_vis;
+-            float f_w = clamp((ndl_f + 0.58) / 1.58, 0.0, 1.0);
+-            float lum_f = mix(0.76, 1.03, clamp(0.68 * k_w + 0.32 * f_w, 0.0, 1.0));
++            float k_w = clamp((ndl_k + 0.48) / 1.48, 0.0, 1.0) * sss_vis;
++            float f_w = clamp((ndl_f + 0.52) / 1.52, 0.0, 1.0);
++            float lum_f = mix(0.62, 1.05, clamp(0.72 * k_w + 0.28 * f_w, 0.0, 1.0));
+             vec3 lit_rgb = baseSrgb * lum_f;
+             vec3 spec_st = vec3(0.0);
+             if (u_clearcoat > 0.05) {
+                 vec3 H_cc = normalize(L_key + V_st);
+                 float ndh_cc = max(dot(N_st, H_cc), 0.0);
+-                float D_cc = D_GGX(ndh_cc, clamp(u_clearcoat_roughness, 0.03, 0.40));
+-                float F_cc = 0.04 + 0.96 * pow(1.0 - max(dot(V_st, H_cc), 0.0), 5.0);
+-                float cc_val = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.24);
+-                spec_st += vec3(1.0, 0.995, 0.99) * clamp(cc_val, 0.0, 0.55);
++                float D_cc = D_GGX(ndh_cc, clamp(u_clearcoat_roughness, 0.03, 0.35));
++                float F_cc = 0.045 + 0.955 * pow(1.0 - max(dot(V_st, H_cc), 0.0), 5.0);
++                float cc_val = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.32);
++                spec_st += vec3(1.0, 0.996, 0.992) * clamp(cc_val, 0.0, 0.65);
+             }
+             float rim_f = pow(1.0 - NdotV_st, 3.0) * (u_rim_strength * 0.75) * smoothstep(0.04, 0.28, raw_ndv);
+             outSrgb = clamp(lit_rgb + spec_st + u_rim_color * rim_f, 0.0, 1.0);
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -49,12 +49,12 @@
+ from ._rig_profiles import get_eyebrow_profile
+ from ._skinning_3d import _quat_from_axis_angle, _quat_mul, compute_normals_numba, skin_dqs_numba
+ 
+-_HEAD_ATLAS_SIZE: int = 1024
++_HEAD_ATLAS_SIZE: int = 2048
+ _EYE_ATLAS_SIZE: int = 512
+ _BROW_ATLAS_W: int = 512
+ _BROW_ATLAS_H: int = 256
+-_HEAD_NORM_SIZE: int = 512
+-_HEAD_ROUGH_SIZE: int = 512
++_HEAD_NORM_SIZE: int = 1024
++_HEAD_ROUGH_SIZE: int = 1024
+ 
+ 
+ @dataclass
+@@ -678,13 +678,13 @@
+ 
+     stations = (
+         # (y_frac, rx_scale, rz_front_sc, rz_back_sc, z_shift_extra, w_head, ao)
+-        (0.00, 0.945, 0.945, 0.945, 0.0,              0.00, 0.992),
+-        (0.18, 1.005, 1.002, 1.015, 0.0,              0.10, 0.988),
+-        (0.38, 1.022, 1.018, 1.045, -sp.neck_rz*0.02, 0.28, 0.982),
+-        (0.56, 1.032, 1.022, 1.095, -sp.neck_rz*0.05, 0.52, 0.975),
+-        (0.74, 1.055, 1.025, 1.165, -sp.neck_rz*0.08, 0.76, 0.968),
+-        (0.88, 1.095, 1.045, 1.245, -sp.neck_rz*0.10, 0.92, 0.960),
+-        (1.00, 1.115, 1.050, 1.280, -sp.neck_rz*0.10, 1.00, 0.955),
++        (0.00, 0.975, 0.965, 1.020, 0.0,              0.00, 0.992),
++        (0.18, 1.030, 1.020, 1.095, -sp.neck_rz*0.02, 0.10, 0.988),
++        (0.38, 1.048, 1.032, 1.135, -sp.neck_rz*0.04, 0.28, 0.982),
++        (0.56, 1.060, 1.038, 1.185, -sp.neck_rz*0.07, 0.52, 0.975),
++        (0.74, 1.080, 1.045, 1.245, -sp.neck_rz*0.10, 0.76, 0.968),
++        (0.88, 1.115, 1.060, 1.310, -sp.neck_rz*0.12, 0.92, 0.960),
++        (1.00, 1.135, 1.065, 1.340, -sp.neck_rz*0.12, 1.00, 0.955),
+     )
+ 
+     rings_n: List[List[int]] = []
+@@ -704,12 +704,32 @@
+             r_ids.append(builder.add_vert((px, y_s, pz), dict(w_d), tether=1.0, ao=ao_n))
+         rings_n.append(r_ids)
+ 
+-    uv_nk = (0.50, 0.92)
++    def _neck_uv(st_idx: int, ang_idx: int) -> Tuple[float, float]:
++        yf_u = stations[st_idx][0]
++        # Map azimuth [-pi..+pi] cleanly into [0.30..0.70] (clear of ear islands at 0.14 / 0.86), v=0.905 at jaw -> 0.985 at base
++        u_nk = 0.30 + 0.40 * (ang_idx / float(n_ang))
++        v_nk = 0.985 - 0.080 * yf_u
++        return (u_nk, v_nk)
++
++    uv_nk = (0.50, 0.945)
+     for ri in range(len(rings_n) - 1):
+         ra, rb = rings_n[ri], rings_n[ri + 1]
+         for k in range(n_ang):
+             kn = (k + 1) % n_ang
+-            builder.add_quad(ra[k], ra[kn], rb[kn], rb[k], zone="head_neck", uvs=[uv_nk] * 4, is_skin=True)
++            ua_k, va_k = _neck_uv(ri, k)
++            ub_k, vb_k = _neck_uv(ri + 1, k)
++            if kn == 0:
++                ua_n, va_n = 0.70, va_k
++                ub_n, vb_n = 0.70, vb_k
++            else:
++                ua_n, va_n = _neck_uv(ri, kn)
++                ub_n, vb_n = _neck_uv(ri + 1, kn)
++            builder.add_quad(
++                ra[k], ra[kn], rb[kn], rb[k],
++                zone="head_neck",
++                uvs=[(ua_k, va_k), (ua_n, va_n), (ub_n, vb_n), (ub_k, vb_k)],
++                is_skin=True,
++            )
+ 
+     # All-quad 7x7 Coons cap for both 24-gon ends (`4 * 6 = 24`!)
+     def _cap_24(ring24: Sequence[int], upward: bool, w_c: Dict[int, float], ao_c: float) -> None:
+@@ -1147,9 +1167,11 @@
+         max(0.04, min(0.17, (hair_rgb[2] * 0.38) / 255.0)),
+     )
+     lash_col = (hr_d[0], hr_d[1], hr_d[2], 1.0)
+-    # Soft rosy-peach natural lid fold shading (rested, youthful high-budget studio skin — ZERO tired dark lid bar!)
+-    crease_col = (sr * 0.955, sg * 0.905, sb * 0.892, 1.0)
+-    lo_fold_col = (sr * 0.978, sg * 0.950, sb * 0.942, 1.0)
++    lash_boost = max(0.0, min(1.0, float(getattr(config, "lash_weight", 0.0) if config is not None else 0.0)))
++    liner_boost = max(0.0, min(1.0, float(getattr(config, "eyeliner_intensity", 0.0) if config is not None else 0.0)))
++    # Sculpted warm-terracotta supratarsal crease & natural lower pretarsal shadow (studio portrait depth)
++    crease_col = (sr * 0.80, sg * 0.70, sb * 0.66, 1.0)
++    lo_fold_col = (sr * 0.91, sg * 0.84, sb * 0.82, 1.0)
+ 
+     up_deg, lo_deg, _ = _eye_optical_params(sp, config)
+ 
+@@ -1215,18 +1237,19 @@
+                 r_l1   = r_ball * (1.022 + cornea_pad + 0.068 * th_sc)
+                 r_pt1  = r_ball * (1.022 + cornea_pad + 0.094 * th_sc)
+                 r_pt2  = r_ball * (1.022 + cornea_pad + 0.098 * th_sc)
+-                # Refined studio 3D supratarsal crease (`-0.034 * r_ball` silky soft fold beneath orbital hood!)
+-                cr_depth = 0.034 * _smoothstep(0.05, 0.35, open_env)
++                # Sculpted studio 3D supratarsal crease (`-0.044 * r_ball` crisp fold beneath orbital hood!)
++                cr_depth = 0.044 * _smoothstep(0.05, 0.35, open_env)
+                 r_cr   = r_ball * (1.022 + cornea_pad + (0.098 * th_sc - cr_depth))
+                 r_hd   = r_ball * (1.022 + cornea_pad * 0.65 + 0.108 * th_sc)
+                 r_ob   = r_ball * (1.022 + cornea_pad * 0.25 + 0.072 * th_sc)
+                 r_far  = r_ball * 0.938
+ 
+-                # Rich natural upper lash-root shadow along outer ciliary edge (heavier laterally, soft medially!)
++                # Rich natural upper lash-root shadow along outer ciliary edge (heavier laterally, scaled by archetype/DNA)
+                 lash_w = _smoothstep(0.10, 0.38, open_env) * (0.62 + 0.38 * _smoothstep(-0.65, 0.45, u_ap))
+-                c_wl  = _mix_c(waterline_col, lash_col, 0.28 * lash_w)
+-                c_l1  = _mix_c(lid_col, lash_col, (0.88 if is_fem else 0.76) * lash_w)
+-                c_pt1 = _mix_c(lid_col, lash_col, 0.22 * lash_w)
++                up_lash_k = min(0.98, (0.92 if (is_fem or sp.is_child) else 0.84) + 0.14 * max(lash_boost, liner_boost))
++                c_wl  = _mix_c(waterline_col, lash_col, 0.34 * lash_w)
++                c_l1  = _mix_c(lid_col, lash_col, up_lash_k * lash_w)
++                c_pt1 = _mix_c(lid_col, lash_col, (0.30 if (is_fem or sp.is_child) else 0.24) * lash_w)
+                 c_cr  = _mix_c(lid_col, crease_col, 0.95 * _smoothstep(0.06, 0.35, open_env))
+                 c_hd  = lid_col
+             else:
+@@ -1254,7 +1277,8 @@
+                 r_far  = r_ball * 0.938
+ 
+                 # Subtle lower-lid outer ciliary root shadow (fades out completely toward inner half!)
+-                lo_lash = _smoothstep(0.14, 0.42, open_env) * _smoothstep(-0.20, 0.65, u_ap) * (0.36 if is_fem else 0.24)
++                lo_lash_k = min(0.68, (0.48 if (is_fem or sp.is_child) else 0.32) + 0.22 * lash_boost)
++                lo_lash = _smoothstep(0.14, 0.42, open_env) * _smoothstep(-0.25, 0.60, u_ap) * lo_lash_k
+                 c_wl  = waterline_col
+                 c_l1  = _mix_c(lid_col, lash_col, lo_lash)
+                 c_pt1 = lid_col
+@@ -1317,8 +1341,8 @@
+         n_ls = 20
+         n_lr = 6
+         l_starts: List[int] = []
+-        lash_len_max = r_ball * (0.165 if is_fem else (0.125 if sp.is_child else 0.115))
+-        lash_th_base = max(0.055, r_ball * (0.028 if is_fem else 0.022))
++        lash_len_max = r_ball * ((0.205 if is_fem else (0.185 if sp.is_child else 0.140)) * (1.0 + 0.28 * lash_boost))
++        lash_th_base = max(0.062, r_ball * ((0.036 if (is_fem or sp.is_child) else 0.027) * (1.0 + 0.24 * max(lash_boost, liner_boost))))
+ 
+         for i in range(n_ls + 1):
+             t_l = i / float(n_ls)
+@@ -1909,9 +1933,19 @@
+     #    - Bright rested under-eye luminosity (eliminates any tired eye shadows!)
+     #    - Living rosy subsurface blood-flow warmth across cheekbones, nose tip & ear helix
+     skin_hi_rgb = (
+-        min(255, int(skin_rgb[0] * 1.06 + 12)),
+-        min(255, int(skin_rgb[1] * 1.05 + 10)),
+-        min(255, int(skin_rgb[2] * 1.04 + 8)),
++        min(255, int(skin_rgb[0] * 1.07 + 14)),
++        min(255, int(skin_rgb[1] * 1.06 + 12)),
++        min(255, int(skin_rgb[2] * 1.05 + 10)),
++    )
++    skin_warm_sh = (
++        clamp_u8(int(skin_rgb[0] * 0.80)),
++        clamp_u8(int(skin_rgb[1] * 0.64)),
++        clamp_u8(int(skin_rgb[2] * 0.56)),
++    )
++    skin_deep_sh = (
++        clamp_u8(int(skin_rgb[0] * 0.66)),
++        clamp_u8(int(skin_rgb[1] * 0.49)),
++        clamp_u8(int(skin_rgb[2] * 0.42)),
+     )
+     # 1a. Luminous forehead center & chin studio highlight
+     for (hx_w, hy_w, hr_f, ha_v) in (
+@@ -1947,6 +1981,37 @@
+         )
+         canvas.drawCircle(ux_e, uy_e, ur_px, skia.Paint(Shader=ug, AntiAlias=True))
+ 
++        # Soft warm upper-orbital socket depth (tucks eye cleanly into bony orbit without tired dark rings)
++        ox_e, oy_e = _face_xy_to_uv_px(sgn * (sp.eye_x * 0.94), sp.eye_y + sp.eye_open_ry * 1.45)
++        or_x, or_y = S * 0.044, S * 0.024
++        canvas.drawOval(
++            skia.Rect.MakeXYWH(ox_e - or_x, oy_e - or_y, 2.0 * or_x, 2.0 * or_y),
++            skia.Paint(
++                Color=skia.ColorSetARGB(54, *skin_warm_sh),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.011 * S),
++                AntiAlias=True,
++            ),
++        )
++
++        # Sculpted lateral temple & sub-malar cheek plane turn (matches studio portrait side-plane falloff)
++        tx_p, ty_p = _face_xy_to_uv_px(sgn * sp.rx * 0.78, sp.brow_y + sp.ry * 0.16)
++        tr_p = S * 0.088
++        tg = skia.GradientShader.MakeRadial(
++            center=skia.Point(tx_p, ty_p), radius=tr_p,
++            colors=[skia.ColorSetARGB(46, *skin_warm_sh), skia.ColorSetARGB(0, *skin_warm_sh)],
++            positions=[0.0, 1.0],
++        )
++        canvas.drawCircle(tx_p, ty_p, tr_p, skia.Paint(Shader=tg, AntiAlias=True))
++
++        smx, smy = _face_xy_to_uv_px(sgn * sp.rx * 0.64, sp.mouth_y + sp.ry * 0.16)
++        smr = S * 0.082
++        smg = skia.GradientShader.MakeRadial(
++            center=skia.Point(smx, smy), radius=smr,
++            colors=[skia.ColorSetARGB(44, *skin_warm_sh), skia.ColorSetARGB(0, *skin_warm_sh)],
++            positions=[0.0, 1.0],
++        )
++        canvas.drawCircle(smx, smy, smr, skia.Paint(Shader=smg, AntiAlias=True))
++
+         # Soft living mid-face cheek warmth
+         bx, by = _face_xy_to_uv_px(sgn * sp.rx * 0.52, sp.eye_y - sp.ry * 0.24)
+         br = S * 0.072
+@@ -1969,31 +2034,52 @@
+     canvas.drawCircle(nx, ny, nr_warm, skia.Paint(Shader=ng, AntiAlias=True))
+ 
+     y_nas_u = sp.eye_y + sp.ry * 0.045
+-    bx0, by0 = _face_xy_to_uv_px(0.0, y_nas_u - (y_nas_u - sp.nose_tip_y) * 0.14)
+-    bx1, by1 = _face_xy_to_uv_px(0.0, sp.nose_tip_y + (y_nas_u - sp.nose_tip_y) * 0.04)
++    nose_h_u = max(1e-4, y_nas_u - sp.nose_tip_y)
++    # Subtle sculpted nasal sidewall & alar-wing plane shading framing the crisp dorsal bridge highlight
++    for sgn in (-1.0, 1.0):
++        sw0 = _face_xy_to_uv_px(sgn * sp.nose_w * 0.72, y_nas_u - nose_h_u * 0.08)
++        sw1 = _face_xy_to_uv_px(sgn * sp.nose_w * 0.84, sp.nose_tip_y + nose_h_u * 0.08)
++        canvas.drawLine(
++            sw0[0], sw0[1], sw1[0], sw1[1],
++            skia.Paint(
++                Color=skia.ColorSetARGB(46, *skin_warm_sh),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=max(2.0, S * 0.0085),
++                StrokeCap=skia.Paint.kRound_Cap,
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.005 * S),
++                AntiAlias=True,
++            ),
++        )
++        alx, aly = _face_xy_to_uv_px(sgn * sp.nose_w * 0.98, sp.nose_base_y + nose_h_u * 0.12)
++        canvas.drawOval(
++            skia.Rect.MakeXYWH(alx - S * 0.0075, aly - S * 0.0105, S * 0.0150, S * 0.0210),
++            skia.Paint(
++                Color=skia.ColorSetARGB(66, *skin_deep_sh),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0038 * S),
++                AntiAlias=True,
++            ),
++        )
++
++    bx0, by0 = _face_xy_to_uv_px(0.0, y_nas_u - nose_h_u * 0.14)
++    bx1, by1 = _face_xy_to_uv_px(0.0, sp.nose_tip_y + nose_h_u * 0.04)
+     canvas.drawLine(
+         bx0, by0, bx1, by1,
+         skia.Paint(
+-            Color=skia.ColorSetARGB(38, *skin_hi_rgb),
++            Color=skia.ColorSetARGB(62, *skin_hi_rgb),
+             Style=skia.Paint.kStroke_Style,
+             StrokeWidth=max(2.0, S * 0.0072),
+             StrokeCap=skia.Paint.kRound_Cap,
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 3.0),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0030 * S),
+             AntiAlias=True,
+         ),
+     )
+ 
+-    # Subtle studio subnasale warm-terracotta nose drop shadow + delicate cool-olive jaw/temple vascular zone
+-    subn_rgb = (
+-        clamp_u8(int(skin_rgb[0] * 0.88)),
+-        clamp_u8(int(skin_rgb[1] * 0.72)),
+-        clamp_u8(int(skin_rgb[2] * 0.66)),
+-    )
++    # Studio subnasale warm-terracotta nose drop shadow + delicate cool-olive jaw/temple vascular zone
+     snx, sny = _face_xy_to_uv_px(0.0, sp.nose_base_y - sp.ry * 0.022)
+-    snr_x, snr_y = S * 0.022, S * 0.010
++    snr_x, snr_y = S * 0.024, S * 0.011
+     canvas.drawOval(
+         skia.Rect.MakeXYWH(snx - snr_x, sny - snr_y, 2.0 * snr_x, 2.0 * snr_y),
+-        skia.Paint(Color=skia.ColorSetARGB(42, *subn_rgb), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 3.8), AntiAlias=True),
++        skia.Paint(Color=skia.ColorSetARGB(92, *skin_deep_sh), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0040 * S), AntiAlias=True),
+     )
+ 
+     # Subtle living vascular cool-muted tint along lower mandible & lateral temples (feature-film skin zone realism)
+@@ -2012,17 +2098,16 @@
+         )
+         canvas.drawCircle(jx, jy, jr, skia.Paint(Shader=jg, AntiAlias=True))
+ 
+-    # Clean, delicate underside teardrop nostril slits strictly tucked in the inferior nasal base
+-    nos_sh = shade_rgb(skin_rgb, 0.44)
+-    nose_h_u = max(1e-4, y_nas_u - sp.nose_tip_y)
++    # Clean, sculpted underside teardrop nostril slits strictly tucked in the inferior nasal base
++    nos_sh = shade_rgb(skin_rgb, 0.30)
+     for sgn in (-1.0, 1.0):
+         nsx, nsy = _face_xy_to_uv_px(sgn * sp.nose_w * 0.42, sp.nose_base_y + nose_h_u * 0.042)
+         canvas.save()
+         canvas.translate(nsx, nsy)
+         canvas.rotate(14.0 if sgn > 0.0 else -14.0)
+         canvas.drawOval(
+-            skia.Rect.MakeXYWH(-S * 0.0052, -S * 0.0019, S * 0.0104, S * 0.0038),
+-            skia.Paint(Color=skia.ColorSetARGB(108, *nos_sh), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.1), AntiAlias=True),
++            skia.Rect.MakeXYWH(-S * 0.0054, -S * 0.0021, S * 0.0108, S * 0.0042),
++            skia.Paint(Color=skia.ColorSetARGB(172, *nos_sh), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0012 * S), AntiAlias=True),
+         )
+         canvas.restore()
+ 
+@@ -2112,12 +2197,47 @@
+         skia.Paint(
+             Shader=part_g,
+             Style=skia.Paint.kStroke_Style,
+-            StrokeWidth=max(1.2, S * 0.0018),
++            StrokeWidth=max(1.2, S * 0.0020),
+             StrokeCap=skia.Paint.kRound_Cap,
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.7),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0008 * S),
+             AntiAlias=True,
+         ),
+     )
++
++    # Crisp mentolabial shadow tucked immediately beneath lower lip pillow (restores studio chin separation!)
++    ml_x, ml_y = _face_xy_to_uv_px(0.0, sp.mouth_y - sp.ry * (0.115 * sp.lip_full + 0.026))
++    ml_rx, ml_ry = S * 0.028, S * 0.011
++    canvas.drawOval(
++        skia.Rect.MakeXYWH(ml_x - ml_rx, ml_y - ml_ry, 2.0 * ml_rx, 2.0 * ml_ry),
++        skia.Paint(
++            Color=skia.ColorSetARGB(84, *skin_deep_sh),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0045 * S),
++            AntiAlias=True,
++        ),
++    )
++
++    # Studio under-chin cast shadow & cervical SCM contour across mapped neck strip (u=[0.30..0.70], v=[0.905..0.985])
++    nk_rect = skia.Rect.MakeXYWH(0.28 * S, 0.895 * S, 0.44 * S, 0.105 * S)
++    nk_grad = skia.GradientShader.MakeLinear(
++        points=[skia.Point(0.50 * S, 0.902 * S), skia.Point(0.50 * S, 0.985 * S)],
++        colors=[
++            skia.ColorSetARGB(152, *skin_deep_sh),
++            skia.ColorSetARGB(108, *skin_warm_sh),
++            skia.ColorSetARGB(36, *skin_warm_sh),
++            skia.ColorSetARGB(0, *skin_warm_sh),
++        ],
++        positions=[0.0, 0.34, 0.72, 1.0],
++    )
++    canvas.drawRect(nk_rect, skia.Paint(Shader=nk_grad, AntiAlias=True))
++    for nx_s in (0.37 * S, 0.63 * S):
++        canvas.drawOval(
++            skia.Rect.MakeXYWH(nx_s - 0.045 * S, 0.910 * S, 0.090 * S, 0.070 * S),
++            skia.Paint(
++                Color=skia.ColorSetARGB(52, *skin_warm_sh),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.012 * S),
++                AntiAlias=True,
++            ),
++        )
+ 
+     # 3b. Whisper-soft brow follicle bed on forehead skin directly beneath 3D eyebrows (zero dark halo!)
+     hair_rgb = cfg.get_hair_rgb() if (cfg is not None and hasattr(cfg, "get_hair_rgb")) else (60, 40, 25)
+@@ -2150,9 +2270,9 @@
+             ),
+         )
+ 
+-    # 4. Warm Sunlit Studio Ear Shading aligned 1:1 with `(du, dv)` pinna UV islands (clean translucent cartilage, zero dark holes!)
+-    ear_cav = shade_rgb(skin_rgb, 0.82)
+-    ear_deep = shade_rgb(skin_rgb, 0.64)
++    # 4. Warm Sunlit Studio Ear Shading aligned 1:1 with `(du, dv)` pinna UV islands (crisp cartilage relief!)
++    ear_cav = shade_rgb(skin_rgb, 0.72)
++    ear_deep = shade_rgb(skin_rgb, 0.48)
+     ear_hi = skin_hi_rgb
+     uv_rad_px = 0.045 * S
+     for ux_e in (0.14 * S, 0.86 * S):
+@@ -2161,28 +2281,28 @@
+         def _euv(du_e: float, dv_e: float) -> Tuple[float, float]:
+             return (ux_e + du_e * uv_rad_px, uy_e - dv_e * uv_rad_px)
+ 
+-        # 4a. Gentle warm concha bowl shadow (`du=+0.16, dv=-0.06`)
++        # 4a. Sculpted warm concha bowl shadow (`du=+0.16, dv=-0.06`)
+         cx_c, cy_c = _euv(0.16, -0.06)
+         r_c = 0.36 * uv_rad_px
+         cg = skia.GradientShader.MakeRadial(
+             center=skia.Point(cx_c, cy_c), radius=r_c,
+-            colors=[skia.ColorSetARGB(68, *ear_cav), skia.ColorSetARGB(0, *ear_cav)],
++            colors=[skia.ColorSetARGB(122, *ear_cav), skia.ColorSetARGB(0, *ear_cav)],
+             positions=[0.0, 1.0],
+         )
+         canvas.drawCircle(cx_c, cy_c, r_c, skia.Paint(Shader=cg, AntiAlias=True))
+ 
+-        # 4b. Soft recessed external acoustic meatus shadow behind tragus (`du=+0.34, dv=-0.15`)
++        # 4b. Recessed external acoustic meatus shadow behind tragus (`du=+0.34, dv=-0.15`)
+         mx_c, my_c = _euv(0.34, -0.15)
+         r_m = 0.19 * uv_rad_px
+         mg = skia.GradientShader.MakeRadial(
+             center=skia.Point(mx_c, my_c), radius=r_m,
+-            colors=[skia.ColorSetARGB(88, *ear_deep), skia.ColorSetARGB(0, *ear_deep)],
++            colors=[skia.ColorSetARGB(158, *ear_deep), skia.ColorSetARGB(0, *ear_deep)],
+             positions=[0.0, 1.0],
+         )
+         canvas.drawCircle(mx_c, my_c, r_m, skia.Paint(Shader=mg, AntiAlias=True))
+ 
+-        # 4c. Subtle triangular fossa (`du=+0.06, dv=+0.56`) & intertragic notch (`du=+0.34, dv=-0.43`)
+-        for (du_s, dv_s, rad_s, alp_s) in ((0.06, 0.56, 0.21, 50), (0.34, -0.43, 0.14, 42)):
++        # 4c. Triangular fossa (`du=+0.06, dv=+0.56`) & intertragic notch (`du=+0.34, dv=-0.43`)
++        for (du_s, dv_s, rad_s, alp_s) in ((0.06, 0.56, 0.21, 96), (0.34, -0.43, 0.14, 86)):
+             sx_s, sy_s = _euv(du_s, dv_s)
+             rs_px = rad_s * uv_rad_px
+             sg_p = skia.GradientShader.MakeRadial(
+@@ -2192,7 +2312,7 @@
+             )
+             canvas.drawCircle(sx_s, sy_s, rs_px, skia.Paint(Shader=sg_p, AntiAlias=True))
+ 
+-        # 4d. Soft scaphoid fossa channel curving smoothly inside the outer helix rim
++        # 4d. Sculpted scaphoid fossa channel curving smoothly inside the outer helix rim
+         p_sc = skia.Path()
+         for k_s in range(15):
+             a_s = math.radians(78.0 + 132.0 * (k_s / 14.0))
+@@ -2204,11 +2324,11 @@
+         canvas.drawPath(
+             p_sc,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(44, *ear_cav),
++                Color=skia.ColorSetARGB(92, *ear_cav),
+                 Style=skia.Paint.kStroke_Style,
+                 StrokeWidth=max(1.8, 0.13 * uv_rad_px),
+                 StrokeCap=skia.Paint.kRound_Cap,
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 2.4),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0024 * S),
+                 AntiAlias=True,
+             ),
+         )
+@@ -2217,7 +2337,7 @@
+         tx_h, ty_h = _euv(0.66, -0.17)
+         canvas.drawCircle(
+             tx_h, ty_h, 0.16 * uv_rad_px,
+-            skia.Paint(Color=skia.ColorSetARGB(42, *ear_hi), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 2.2), AntiAlias=True),
++            skia.Paint(Color=skia.ColorSetARGB(72, *ear_hi), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0022 * S), AntiAlias=True),
+         )
+ 
+ 
+@@ -2234,9 +2354,9 @@
+ 
+     hair_rgb = cfg.get_hair_rgb() if (cfg is not None and hasattr(cfg, "get_hair_rgb")) else (60, 40, 25)
+     hr_dark = (
+-        clamp_u8(int(hair_rgb[0] * 0.72)),
+-        clamp_u8(int(hair_rgb[1] * 0.70)),
+-        clamp_u8(int(hair_rgb[2] * 0.68)),
++        clamp_u8(int(hair_rgb[0] * 0.54)),
++        clamp_u8(int(hair_rgb[1] * 0.51)),
++        clamp_u8(int(hair_rgb[2] * 0.48)),
+     )
+     hr_mid = (clamp_u8(hair_rgb[0]), clamp_u8(hair_rgb[1]), clamp_u8(hair_rgb[2]))
+     hr_hi = (
+@@ -2263,15 +2383,15 @@
+     canvas.drawPath(
+         p_bed,
+         skia.Paint(
+-            Color=skia.ColorSetARGB(116, *hr_dark),
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 12.0),
++            Color=skia.ColorSetARGB(158, *hr_dark),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 10.0),
+             AntiAlias=True,
+         ),
+     )
+ 
+-    # 2. 256 deterministic individual tapered directional brow hairs (zero random flicker across frames!)
++    # 2. 420 deterministic individual tapered directional brow hairs (zero random flicker across frames!)
+     rng = np.random.default_rng(1729)
+-    n_hairs = 256
++    n_hairs = 420
+     for i in range(n_hairs):
+         u0 = 0.03 + 0.90 * (i / float(n_hairs - 1)) + float(rng.uniform(-0.012, 0.012))
+         u0 = max(0.02, min(0.95, u0))
+@@ -2307,8 +2427,8 @@
+         edge_a = _smoothstep(0.01, 0.14, u0) * (1.0 - _smoothstep(0.84, 0.99, u0)) * _smoothstep(0.06, 0.24, min(v0, 1.0 - v0))
+         tone_r = float(rng.random())
+         base_col = hr_dark if tone_r < 0.44 else (hr_mid if tone_r < 0.82 else hr_hi)
+-        a_root = clamp_u8(int(round((198 + 57 * edge_a) * (0.68 + 0.32 * body_env))))
+-        a_tip = clamp_u8(int(round(a_root * 0.24)))
++        a_root = clamp_u8(int(round((215 + 40 * edge_a) * (0.72 + 0.28 * body_env))))
++        a_tip = clamp_u8(int(round(a_root * 0.26)))
+ 
+         grad = skia.GradientShader.MakeLinear(
+             points=[skia.Point(x0, y0), skia.Point(x1, y1)],
+@@ -2327,7 +2447,7 @@
+             skia.Paint(
+                 Shader=grad,
+                 Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=float(rng.uniform(2.1, 4.0)),
++                StrokeWidth=float(rng.uniform(1.8, 3.6)),
+                 StrokeCap=skia.Paint.kRound_Cap,
+                 AntiAlias=True,
+             ),
+@@ -2392,7 +2512,20 @@
+         -0.5 * ((y_w - 0.5 * (sp.nose_base_y + sp.mouth_y)) / max(0.35, ry * 0.065)) ** 2
+     ) * 0.10
+ 
+-    height = (pores + lip_ridges + lip_seam + ala_grv + phil_dip) * front_m
++    # 3b. Upper-eyelid supratarsal crease & mentolabial sulcus normal sharpening
++    lid_cr_y = float(sp.eye_y) + float(sp.eye_open_ry) * 1.48
++    lid_cr = -np.exp(-0.5 * ((np.abs(x_w) - sp.eye_x) / max(0.35, sp.eye_open_rx * 0.72)) ** 2) * np.exp(
++        -0.5 * ((y_w - lid_cr_y) / max(0.18, sp.eye_open_ry * 0.24)) ** 2
++    ) * 0.22
++    mento_y = float(sp.mouth_y) - ry * (0.115 * sp.lip_full + 0.026)
++    mento_dip = -np.exp(-0.5 * (u_m / 0.64) ** 2) * np.exp(
++        -0.5 * ((y_w - mento_y) / max(0.22, ry * 0.024)) ** 2
++    ) * 0.24
++
++    height = (
++        pores * 1.35 + lip_ridges * 1.25 + lip_seam * 1.35 + ala_grv * 1.45
++        + phil_dip * 1.25 + lid_cr + mento_dip
++    ) * front_m
+ 
+     # 4. Crisp ear helix/scapha/concha normal boost on both ear UV islands (`(0.14, 0.945)` and `(0.86, 0.945)`)
+     idx = (np.arange(size, dtype=np.float32) + 0.5) / float(size)
+@@ -2404,14 +2537,14 @@
+         rr = np.hypot(du, dv)
+         m_e = (rr < 1.15).astype(np.float32)
+         h_e = (
+-            0.22 * np.exp(-0.5 * ((rr - 0.88) / 0.12) ** 2)
+-            - 0.20 * np.exp(-0.5 * (((du - 0.16) / 0.32) ** 2 + ((dv + 0.06) / 0.28) ** 2))
++            0.28 * np.exp(-0.5 * ((rr - 0.88) / 0.12) ** 2)
++            - 0.26 * np.exp(-0.5 * (((du - 0.16) / 0.32) ** 2 + ((dv + 0.06) / 0.28) ** 2))
+         )
+         height += h_e * m_e
+ 
+     # Convert scalar height field to OpenGL tangent-space normals (central differences)
+-    dhdx = np.gradient(height, axis=1) * (float(size) * 0.0085)
+-    dhdy = np.gradient(height, axis=0) * (float(size) * 0.0085)
++    dhdx = np.gradient(height, axis=1) * (float(size) * 0.0072)
++    dhdy = np.gradient(height, axis=0) * (float(size) * 0.0072)
+     nx = -dhdx
+     ny = dhdy  # UV v runs top-down so flip dH/dv to match OpenGL +Y tangent
+     nz = np.ones_like(nx)
+@@ -2462,27 +2595,29 @@
+     u_m = x_w / max(1e-4, float(sp.mouth_half_w))
+     lip_lo = np.exp(-0.5 * ((u_m / 0.68) ** 2 + ((y_w - (sp.mouth_y - ry * 0.036 * sp.lip_full)) / max(0.25, ry * 0.034 * sp.lip_full)) ** 2))
+ 
+-    rough -= 0.15 * fore_tz
+-    rough -= 0.18 * nose_tz
+-    rough -= 0.22 * ntip_tz
+-    rough -= 0.11 * cheek_hi
+-    rough -= 0.08 * chin_hi
+-    rough -= 0.26 * lip_lo
++    rough -= 0.18 * fore_tz
++    rough -= 0.21 * nose_tz
++    rough -= 0.24 * ntip_tz
++    rough -= 0.14 * cheek_hi
++    rough -= 0.11 * chin_hi
++    rough -= 0.28 * lip_lo
+ 
+     # Matte outer lateral face, temples, under-chin & neck transition
+     lat_m = np.clip((np.abs(x_w) / rx - 0.64) / 0.36, 0.0, 1.0)
+     nk_m = np.clip((float(sp.chin_y) - y_w) / max(0.5, ry * 0.25), 0.0, 1.0)
+-    rough += 0.16 * lat_m + 0.15 * nk_m
+-
+-    # Subtle matte ear interior islands
++    rough += 0.19 * lat_m + 0.18 * nk_m
++
++    # Subtle matte ear interior islands & cervical neck strip
+     idx = (np.arange(size, dtype=np.float32) + 0.5) / float(size)
+     uu, vv = np.meshgrid(idx, idx)
+     for uc_e in (0.14, 0.86):
+         du = (uu - uc_e) / 0.045
+         dv = (0.945 - vv) / 0.045
+-        rough += 0.14 * np.exp(-0.5 * (du * du + dv * dv))
+-
+-    r_u8 = np.clip(rough * 255.0, 48.0, 224.0).astype(np.uint8)
++        rough += 0.16 * np.exp(-0.5 * (du * du + dv * dv))
++    nk_strip = ((uu >= 0.28) & (uu <= 0.72) & (vv >= 0.895)).astype(np.float32)
++    rough = np.maximum(rough, 0.70 * nk_strip)
++
++    r_u8 = np.clip(rough * 255.0, 44.0, 230.0).astype(np.uint8)
+     return np.ascontiguousarray(np.stack([r_u8, r_u8, r_u8], axis=-1))
+ 
+ 
+@@ -2553,8 +2688,8 @@
+         min(255, int(iris_rgb[1] * 1.18 + 20)),
+         min(255, int(iris_rgb[2] * 0.92 + 8)),
+     )
+-    iris_dark = shade_rgb(iris_rgb, 0.34)
+-    iris_limbus = shade_rgb(iris_rgb, 0.24)
++    iris_dark = shade_rgb(iris_rgb, 0.28)
++    iris_limbus = shade_rgb(iris_rgb, 0.18)
+     p_mul = max(0.70, min(1.35, float(getattr(cfg, "pupil_size", 1.0) if cfg else 1.0)))
+ 
+     alpha_iris_rad = math.radians(24.4 if is_child else 21.8)
+@@ -2637,11 +2772,11 @@
+ 
+     # 6. Soft curved upper-eyelid ambient occlusion cast across upper sclera & upper iris dome!
+     lid_sh = skia.GradientShader.MakeLinear(
+-        points=[skia.Point(cx, cy - r_iris * 1.30), skia.Point(cx, cy - r_iris * 0.25)],
++        points=[skia.Point(cx, cy - r_iris * 1.30), skia.Point(cx, cy - r_iris * 0.22)],
+         colors=[
+-            skia.ColorSetARGB(92, 30, 24, 32),
+-            skia.ColorSetARGB(42, 30, 24, 32),
+-            skia.ColorSetARGB(0, 30, 24, 32),
++            skia.ColorSetARGB(136, 26, 20, 28),
++            skia.ColorSetARGB(66, 26, 20, 28),
++            skia.ColorSetARGB(0, 26, 20, 28),
+         ],
+         positions=[0.0, 0.48, 1.0],
+     )
+@@ -2654,12 +2789,12 @@
+     canvas.drawRoundRect(
+         skia.Rect.MakeXYWH(-r_iris * 0.18, -r_iris * 0.13, r_iris * 0.36, r_iris * 0.26),
+         r_iris * 0.08, r_iris * 0.08,
+-        skia.Paint(Color=skia.ColorSetARGB(242, 255, 255, 255), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.7), AntiAlias=True),
++        skia.Paint(Color=skia.ColorSetARGB(252, 255, 255, 255), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.5), AntiAlias=True),
+     )
+     canvas.restore()
+     canvas.drawCircle(
+         cx + r_iris * 0.32, cy + r_iris * 0.34, r_iris * 0.068,
+-        skia.Paint(Color=skia.ColorSetARGB(155, 255, 252, 248), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.6), AntiAlias=True),
++        skia.Paint(Color=skia.ColorSetARGB(182, 255, 252, 248), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.5), AntiAlias=True),
+     )
+ 
+ 
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -2249,17 +2249,17 @@
+     mat_skin = GL3DMaterial(
+         color=(1.0, 1.0, 1.0, 1.0),
+         albedo_texture=atlas,
+-        shading_mode="2d_srgb",
++        shading_mode="studio_skin" if use_head_3d else "2d_srgb",
+         cull_backfaces=False,
+-        roughness=0.72,
++        roughness=0.56 if use_head_3d else 0.72,
+         metallic=0.0,
+-        ambient=0.23,
+-        wrap_diffuse=0.52,
+-        sss_strength=0.20,
+-        specular_strength=0.035,
+-        rim_strength=0.045,
+-        rim_color=(1.0, 0.95, 0.90),
+-        env_strength=0.02,
++        ambient=0.22 if use_head_3d else 0.23,
++        wrap_diffuse=0.46 if use_head_3d else 0.52,
++        sss_strength=0.30 if use_head_3d else 0.20,
++        specular_strength=0.44 if use_head_3d else 0.035,
++        rim_strength=0.08 if use_head_3d else 0.045,
++        rim_color=(1.0, 0.96, 0.92) if use_head_3d else (1.0, 0.95, 0.90),
++        env_strength=0.04 if use_head_3d else 0.02,
+     )
+     skin_tri = (
+         hyb.tri_mask_skin
+@@ -2393,17 +2393,17 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             albedo_texture=head_atlas,
+             normal_texture=head_norm_map,
+-            normal_scale=0.65,
++            normal_scale=0.92,
+             roughness_texture=head_rough_map,
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+             roughness=1.0,
+             metallic=0.0,
+-            ambient=0.24,
+-            wrap_diffuse=0.62,
+-            sss_strength=0.28,
+-            specular_strength=0.52,
+-            rim_strength=0.075,
++            ambient=0.22,
++            wrap_diffuse=0.46,
++            sss_strength=0.34,
++            specular_strength=0.68,
++            rim_strength=0.095,
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+         )
+@@ -2431,9 +2431,11 @@
+             sss_strength=0.0,
+             specular_strength=0.88,
+             clearcoat=0.95,
+-            clearcoat_roughness=0.06,
++            clearcoat_roughness=0.05,
+             rim_strength=0.07,
+             env_strength=0.30,
++            cast_shadows=False,
++            receive_shadows=False,
+         )
+         mesh_head_eyes = GL3DMesh(
+             ev0, en0, ec0, et0[:, [0, 2, 1]],
+@@ -2444,15 +2446,17 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.54,
++            roughness=0.48,
+             metallic=0.0,
+-            ambient=0.24,
+-            wrap_diffuse=0.62,
+-            sss_strength=0.28,
+-            specular_strength=0.40,
+-            rim_strength=0.075,
++            ambient=0.22,
++            wrap_diffuse=0.46,
++            sss_strength=0.30,
++            specular_strength=0.46,
++            rim_strength=0.085,
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
++            cast_shadows=False,
++            receive_shadows=False,
+         )
+         mesh_head_eyelids = GL3DMesh(
+             head_3d.eyelid_verts, head_3d.eyelid_norms, head_3d.eyelid_colors,
+@@ -2466,14 +2470,16 @@
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+             opacity=0.96,
+-            roughness=0.72,
++            roughness=0.68,
+             metallic=0.0,
+             ambient=0.22,
+             wrap_diffuse=0.48,
+             sss_strength=0.0,
+-            specular_strength=0.14,
++            specular_strength=0.18,
+             rim_strength=0.05,
+             env_strength=0.03,
++            cast_shadows=False,
++            receive_shadows=False,
+         )
+         mesh_head_brows = GL3DMesh(
+             head_3d.brow_verts, head_3d.brow_norms, head_3d.brow_colors,
+@@ -2491,6 +2497,8 @@
+             sss_strength=0.0,
+             specular_strength=0.35,
+             env_strength=0.08,
++            cast_shadows=False,
++            receive_shadows=False,
+         )
+         mesh_head_mouth = GL3DMesh(
+             head_3d.mouth_verts, head_3d.mouth_norms, head_3d.mouth_colors,
+@@ -2552,11 +2560,19 @@
+     ratio: float,
+     opacity: int,
+     blend_mode: Optional[Any] = None,
++    shadows: bool = False,
+ ) -> bool:
+     """Renders `meshes` to offscreen FBO and composites aligned 1:1 with `surface`."""
+     if not meshes:
+         return True
+-    gl_surf = renderer.render(meshes, gl_cam, lights=lights)
++    gl_surf = renderer.render(
++        meshes,
++        gl_cam,
++        lights=lights,
++        shadows=shadows,
++        shadow_map_size=2048 if shadows else 1024,
++        shadow_bias=0.0022,
++    )
+     if gl_surf is None or getattr(gl_surf, "image", None) is None:
+         return False
+     canvas = getattr(surface, "canvas", None)
+@@ -3409,7 +3425,10 @@
+             mesh_head_skin, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
+         ) if m is not None
+     ]
+-    if not _composite_gl_pass(renderer, pass1_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity):
++    if not _composite_gl_pass(
++        renderer, pass1_meshes, gl_cam, lights, surface, tx_scr, ty_scr, ox, oy, ratio, rig.opacity,
++        shadows=has_head_3d,
++    ):
+         return False
+ 
+     pass2_meshes: List[GL3DMesh] = []
