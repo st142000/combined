@@ -1,0 +1,177 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -260,16 +260,16 @@
+     eye_tilt = float(getattr(config, "eye_tilt", 0.0) if config else 0.0)
+     eye_tilt_rad = math.radians(3.2 if is_fem_e else 2.2) + max(-0.35, min(0.35, eye_tilt)) * 0.38
+ 
+-    # MATHEMATICALLY GUARANTEED DEEP ORBITAL SEATING:
+-    # Compute the exact natural skull surface Z at the lateral orbital rim (`x_rim = eye_x + 1.08 * eye_open_rx`)
+-    # and anchor `eye_cz` strictly BEHIND that bony wall (`z_rim - 0.56 * eye_r`)!
+-    # Consequently:
+-    #   - Outer canthus (`ax = 66 deg`, `cos = 0.407`) sits at `eye_cz + 0.41*eye_r = z_rim - 0.15*eye_r` (STRICTLY INSIDE the skull wall!)
+-    #   - Cornea apex sits at `eye_cz + 1.00*eye_r = z_rim + 0.44*eye_r` (only ~1.4u ahead of lateral rim, ~2.8u behind brow ridge!)
++    # CLINICAL HERTEL & FEATURE-FILM STUDIO ORBITAL SEATING:
++    # Anchors the eyeball at true human anterior-posterior depth (Pixar / MetaHuman / Hertel exophthalmometry):
++    #   - Corneal apex projects cleanly ~9-14 mm (+1.7..+2.8u) AHEAD of the lateral orbital rim (`z_lat_rim`),
++    #     and ~1.0-3.0 mm AHEAD of the infraorbital cheek floor, while staying ~9-13 mm BEHIND glabella (zero frog eyes!).
++    #   - Non-visible posterior hemisphere tucks smoothly inside the lateral orbital wall via `_build_3d_eyeball_mesh`.
+     x_rim_ref = min(rx * 0.86, eye_x + eye_open_rx * 1.08)
+     cos_phi_rim = math.sqrt(max(0.18, 1.0 - (x_rim_ref / max(1e-4, rx)) ** 2))
+     z_lat_rim = head_cz + rz_front * 0.96 * cos_phi_rim
+-    eye_cz = z_lat_rim - eye_r * 0.48
++    eye_cz_off = 0.25 if is_child else (0.17 if is_fem_e else 0.18)
++    eye_cz = z_lat_rim - eye_r * eye_cz_off
+ 
+     # ── 2. MATHEMATICALLY PROPORTIONED 3D HUMAN NOSE (Goode 0.55-0.60, Dorsum 30-35 deg, Nasolabial 95-106 deg!) ──
+     nose_len = float(getattr(config, "nose_length", 1.0) if config else 1.0)
+@@ -531,21 +531,30 @@
+         f_mask = _smoothstep(0.04, 0.45, cos_phi)
+         dx_f = x
+ 
+-        # ── 1. Smooth Supraorbital Brow Ridge, Subtle Glabella & Solid Lateral Orbital Rim ──
++        # ── 1. Smooth Supraorbital Brow Ridge, Subtle Glabella & True Hertel Lateral Orbital Rim ──
+         # Broad, natural human supraorbital prominence blending C2-continuously into the forehead (ZERO brow shelf/dent!)
+-        brow_ridge = _gauss(y - (sp.brow_y + sp.ry * 0.020), sp.ry * 0.160) * _gauss(abs(dx_f) - sp.eye_x * 0.88, sp.rx * 0.44)
++        cid_o = str(getattr(config, "character_id", "") or "") if config is not None else ""
++        is_fem_o = (
++            str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
++            or cid_o in ("woman_leader", "flavia", "female")
++        ) if config is not None else False
++        brow_amp = 0.036 if (is_fem_o or sp.is_child) else 0.048
++        brow_ridge = _gauss(y - (sp.brow_y + sp.ry * 0.020), sp.ry * 0.155) * _gauss(abs(dx_f) - sp.eye_x * 0.88, sp.rx * 0.44)
+         glabella = _gauss(y - (sp.brow_y + sp.ry * 0.012), sp.ry * 0.155) * _gauss(dx_f, sp.rx * 0.24)
+-        z += f_mask * sp.rx * (0.036 * brow_ridge + 0.030 * glabella)
+-
+-        # Broad, organically flowing zygomatico-orbital arch & cheekbone support (ZERO narrow vertical pillar/donut ridge beside eyes!)
+-        lat_rim_x = sp.eye_x + sp.eye_open_rx * 1.28
+-        lat_rim_g = _gauss(abs(dx_f) - lat_rim_x, sp.eye_open_rx * 0.92) * _gauss(y - sp.eye_y, sp.eye_open_ry * 3.10)
+-        z += f_mask * sp.rx * 0.056 * lat_rim_g
+-
+-        cheek_g = _gauss(abs(dx_f) - sp.rx * 0.58, sp.rx * 0.28) * _gauss(y - (sp.eye_y - sp.ry * 0.24), sp.ry * 0.21)
+-        z += f_mask * sp.rx * 0.068 * cheek_f * cheek_g
+-
+-        # ── 2. Studio-Grade C2 Periorbital Eye Sockets (ZERO curved inward trenches beside eyes or nasal radix!) ──
++        z += f_mask * sp.rx * (brow_amp * brow_ridge + 0.032 * glabella)
++
++        # True clinical Hertel lateral orbital rim: restrained bony margin cleanly BEHIND the corneal apex (`~9-14 mm`)
++        # so the wet cornea & curved eyelids catch studio key light openly in 3/4 and 88-deg profile!
++        lat_rim_x = sp.eye_x + sp.eye_open_rx * 1.38
++        lat_rim_g = _gauss(abs(dx_f) - lat_rim_x, sp.eye_open_rx * 0.58) * _gauss(y - sp.eye_y, sp.eye_open_ry * 2.00)
++        z += f_mask * sp.rx * 0.010 * lat_rim_g
++
++        # Sculpted zygomatic malar fullness seated cleanly on the lateral cheekbone (below the infraorbital rim so the
++        # anterior cornea sits ~1.0-3.0 mm AHEAD of the lower orbital floor -> positive clinical oculoplastic vector!)
++        cheek_g = _gauss(abs(dx_f) - sp.rx * 0.65, sp.rx * 0.25) * _gauss(y - (sp.eye_y - sp.ry * 0.31), sp.ry * 0.18)
++        z += f_mask * sp.rx * 0.048 * cheek_f * cheek_g
++
++        # ── 2. Studio-Grade Shallow C2 Periorbital Cradle (ZERO deep cave sockets or inward cheek trenches!) ──
+         ct_e = math.cos(sp.eye_tilt_rad)
+         st_e = math.sin(sp.eye_tilt_rad)
+         for sgn_e in (-1.0, 1.0):
+@@ -555,34 +564,40 @@
+             lx_e = (ex_d * sgn_e) * ct_e + ey_d * st_e
+             ly_e = -(ex_d * sgn_e) * st_e + ey_d * ct_e
+ 
+-            # Broad, whisper-soft upper-orbital concavity strictly beneath the brow arch (never pinches nasal bridge or lateral temple!)
++            # Whisper-soft upper-orbital lid transition strictly beneath the brow arch (never hollows the orbit!)
+             bridge_guard = _smootherstep(sp.nose_w * 0.58, sp.nose_w * 1.22, abs(dx_f))
+             r_orb = math.hypot(
+-                (lx_e + sp.eye_open_rx * 0.08) / max(1e-4, sp.eye_open_rx * 1.30),
+-                (ey_d - sp.eye_open_ry * 0.92) / max(1e-4, sp.eye_open_ry * 2.40),
++                (lx_e + sp.eye_open_rx * 0.08) / max(1e-4, sp.eye_open_rx * 1.26),
++                (ey_d - sp.eye_open_ry * 0.92) / max(1e-4, sp.eye_open_ry * 2.25),
+             )
+             orb_dip = math.exp(-0.5 * r_orb * r_orb) * bridge_guard
+-            z -= f_mask * sp.rx * 0.028 * orb_dip
+-
+-            # Strictly C2-bounded orbital pocket tucked cleanly BEHIND the 3D eyelid margins (`r_ap <= 1.22`):
+-            #   - Smooth C2 vertical scale `vy_sc` (eliminates the horizontal `ly_e == 0` corner kink!)
+-            #   - Quintic `_smootherstep(0.62, 1.22, r_ap)` reaches `0` with ZERO slope AND ZERO curvature right at the
+-            #     eyelid boundary -> ZERO curved inward parentheses beside the outer eyes or into the top of the nose!
+-            #   - Smooth `soft_min` avoids piecewise crease where socket meets facial skin!
+-            u_ap = (lx_e + sp.eye_open_rx * 0.04) / max(1e-4, sp.eye_open_rx * (1.080 if sp.is_child else 1.055))
+-            vy_sc = 1.28 + 0.48 * _smootherstep(-sp.eye_open_ry * 0.70, sp.eye_open_ry * 0.70, ly_e)
++            z -= f_mask * sp.rx * 0.018 * orb_dip
++
++            # Subtle clinical infraorbital slope right below lower lid so cornea sits cleanly ahead of lower cheek
++            r_inf = math.hypot(
++                lx_e / max(1e-4, sp.eye_open_rx * 1.18),
++                (ey_d + sp.eye_open_ry * 2.15) / max(1e-4, sp.eye_open_ry * 1.65),
++            )
++            z -= f_mask * sp.rx * 0.032 * math.exp(-0.5 * r_inf * r_inf) * bridge_guard
++
++            # Strictly C2-bounded shallow orbital cradle tucked cleanly BEHIND the 3D eyelid margins (`r_ap <= 1.24`):
++            #   - Smooth C2 vertical scale `vy_sc` (eliminates horizontal `ly_e == 0` corner kink!)
++            #   - Quintic `_smootherstep(0.68, 1.24, r_ap)` reaches `0` with ZERO slope AND ZERO curvature right at the
++            #     eyelid boundary -> flush studio skin-to-lid blend with zero recessed tunnel!
++            u_ap = (lx_e + sp.eye_open_rx * 0.04) / max(1e-4, sp.eye_open_rx * (1.085 if sp.is_child else 1.060))
++            vy_sc = 1.26 + 0.46 * _smootherstep(-sp.eye_open_ry * 0.70, sp.eye_open_ry * 0.70, ly_e)
+             v_ap = ly_e / max(1e-4, sp.eye_open_ry * vy_sc)
+             r_ap = math.hypot(u_ap, v_ap)
+ 
+             if r_ap < 1.26:
+-                w_poc = 1.0 - _smootherstep(0.70, 1.25, r_ap)
++                w_poc = 1.0 - _smootherstep(0.68, 1.24, r_ap)
+                 if w_poc > 1e-4:
+-                    z_poc = sp.eye_cz - sp.eye_r * 0.14
++                    z_poc = sp.eye_cz - sp.eye_r * 0.06
+                     dz_p = z - z_poc
+                     # C-infinity soft minimum (`eps = 0.25u`) instead of hard `min(z, z_poc)`
+                     z_tgt = 0.5 * (z + z_poc - math.sqrt(dz_p * dz_p + 0.0625))
+                     z = z * (1.0 - w_poc) + z_tgt * w_poc
+-                    ao -= 0.026 * (1.0 - _smootherstep(0.35, 0.78, r_ap))
++                    ao -= 0.018 * (1.0 - _smootherstep(0.35, 0.78, r_ap))
+ 
+         # ── 3. Studio Sculpted 3D Human Nose: Clean Straight Upper Bridge + Restored Softly Rounded Base ──
+         # Combines the pure monotonic single-curve upper/mid dorsal spine (zero eye-level bump or mid-bridge dip)
+@@ -2312,8 +2327,10 @@
+     verts: List[Tuple[float, float, float]] = [(cx, cy, cz + radius * (1.0 + cornea_bulge_max))]
+     uvs: List[Tuple[float, float]] = [(0.5, 0.5)]
+ 
+-    ax_keep = math.radians(62.0)
+-    ay_keep = math.radians(29.0)
++    # Keep 100% of visible anterior cornea + medial/lateral sclera (`|ax| <= 60 deg`) strictly spherical while
++    # tucking the invisible posterior hemisphere cleanly inside the recessed lateral wall for 0-split 88-deg profile!
++    ax_keep = math.radians(60.5)
++    ay_keep = math.radians(28.5)
+     for j in range(1, n_lat):
+         # Denser front-hemisphere rings (`^1.32`) give silky smooth curvature across the corneal dome & limbus!
+         alpha = math.pi * ((j / float(n_lat)) ** 1.32)
+@@ -2329,10 +2346,10 @@
+                 ax_v = math.atan2(abs(nx), max(1e-5, nz))
+                 ay_v = math.asin(min(1.0, abs(ny)))
+                 u_el = math.hypot(ax_v / ax_keep, ay_v / ay_keep)
+-                t_tuck = _smoothstep(0.98, 1.32, u_el)
++                t_tuck = _smoothstep(0.98, 1.24, u_el)
+             else:
+                 t_tuck = 1.0
+-            r_eff = radius * (1.0 + c_dome - 0.50 * t_tuck)
++            r_eff = radius * (1.0 + c_dome - 0.56 * t_tuck)
+             verts.append((cx + r_eff * nx, cy + r_eff * ny, cz + r_eff * nz))
+             uvs.append((0.5 + r_uv * cb, 0.5 - r_uv * sb))
+ 
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -196,6 +196,20 @@
+         assert cornea_bulge_u >= sp.eye_r * 0.035, f"{nm}: missing 3D corneal dome bulge ({cornea_bulge_u:+.3f}u)"
+         iris_uv_dia_px = 2.0 * _eyeball_alpha_to_r_uv(math.radians(iris_deg_e)) * 512.0
+         assert iris_uv_dia_px >= 135.0, f"{nm}: iris UV texture resolution too low ({iris_uv_dia_px:.1f} px)"
++        # 1b. Clinical Hertel Exophthalmometry & Positive Infraorbital Vector Invariants:
++        #     - Corneal apex projects cleanly AHEAD of lateral orbital rim (`>= +1.40u` -> never buried in a cave!)
++        #     - Corneal apex sits flush-to-ahead of infraorbital lower cheek (`>= z_infra + 0.05u` positive vector!)
++        cornea_apex_z = float(ev_r[:, 2].max())
++        m_lrim_c = (np.abs(sv1[:, 0] - (sp.eye_x + sp.eye_open_rx * 1.18)) < 1.0) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.eye_y) < 1.2)
++        m_inf_c = (np.abs(sv1[:, 0] - sp.eye_x) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.eye_y - sp.eye_open_ry * 2.2)) < 1.0)
++        z_lrim_c = float(sv1[m_lrim_c, 2].max())
++        z_inf_c = float(sv1[m_inf_c, 2].max())
++        assert cornea_apex_z >= z_lrim_c + 1.40, (
++            f"{nm}: eye too deep behind lateral orbital rim (Hertel={cornea_apex_z - z_lrim_c:+.2f}u < +1.40u)"
++        )
++        assert cornea_apex_z >= z_inf_c + 0.05, (
++            f"{nm}: eye too deep behind infraorbital cheek rim (vector={cornea_apex_z - z_inf_c:+.2f}u < +0.05u)"
++        )
+ 
+         # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
+         m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)

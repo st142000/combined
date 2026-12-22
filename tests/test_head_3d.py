@@ -196,6 +196,20 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         assert cornea_bulge_u >= sp.eye_r * 0.035, f"{nm}: missing 3D corneal dome bulge ({cornea_bulge_u:+.3f}u)"
         iris_uv_dia_px = 2.0 * _eyeball_alpha_to_r_uv(math.radians(iris_deg_e)) * 512.0
         assert iris_uv_dia_px >= 135.0, f"{nm}: iris UV texture resolution too low ({iris_uv_dia_px:.1f} px)"
+        # 1b. Clinical Hertel Exophthalmometry & Positive Infraorbital Vector Invariants:
+        #     - Corneal apex projects cleanly AHEAD of lateral orbital rim (`>= +1.40u` -> never buried in a cave!)
+        #     - Corneal apex sits flush-to-ahead of infraorbital lower cheek (`>= z_infra + 0.05u` positive vector!)
+        cornea_apex_z = float(ev_r[:, 2].max())
+        m_lrim_c = (np.abs(sv1[:, 0] - (sp.eye_x + sp.eye_open_rx * 1.18)) < 1.0) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.eye_y) < 1.2)
+        m_inf_c = (np.abs(sv1[:, 0] - sp.eye_x) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.eye_y - sp.eye_open_ry * 2.2)) < 1.0)
+        z_lrim_c = float(sv1[m_lrim_c, 2].max())
+        z_inf_c = float(sv1[m_inf_c, 2].max())
+        assert cornea_apex_z >= z_lrim_c + 1.40, (
+            f"{nm}: eye too deep behind lateral orbital rim (Hertel={cornea_apex_z - z_lrim_c:+.2f}u < +1.40u)"
+        )
+        assert cornea_apex_z >= z_inf_c + 0.05, (
+            f"{nm}: eye too deep behind infraorbital cheek rim (vector={cornea_apex_z - z_inf_c:+.2f}u < +0.05u)"
+        )
 
         # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
         m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)
