@@ -1,0 +1,269 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -409,22 +409,26 @@
+             w_mod *= 1.0 + 0.075 * ja_d * _gauss(st_dn - 0.58, 0.18)
+         y_term_dn = st_dn * (1.0 + 0.025 * (chin_l - 1.0) * (st_dn ** 1.5))
+ 
+-    # Posterior nuchal rise + taut horizontal submental jawline floor (eliminates droopy double-chin sag!)
++    # True anatomical human cranial base:
++    #   - Full rounded posterior occiput down to the external occipital protuberance / nuchal line (`st_dn ~ 0.34`),
++    #     then curving smoothly inward to meet the upper nape (ZERO flat 45-deg diagonal wedge behind the ear!).
++    #   - Continuous smooth mandibular border from jaw angle down to menton with a single taut horizontal
++    #     submental floor (ZERO hanging double-chin pouch!).
+     occ_lift = 0.0
+-    if back_w > 0.0 and st_dn > 0.14:
+-        occ_lift = sp.ry * 0.135 * (back_w ** 1.35) * (_smoothstep(0.14, 0.95, st_dn) ** 1.30)
+-
+-    # Taut youthful submental floor lift: holds anterior chin menton crisp at `chin_y`, then sweeps
+-    # flat & horizontal straight back behind the chin into the cervicomental throat angle (`image_e49e40.png`)
++    if back_w > 0.0 and st_dn > 0.34:
++        occ_lift = sp.ry * 0.115 * (back_w ** 1.45) * (_smoothstep(0.34, 0.96, st_dn) ** 1.35)
++
++    # Gentle, strictly C2-continuous mandibular rise from chin menton (`cos_phi=1`) toward lateral jaw & submental floor
++    # (eliminates the abrupt `ant_hold` vertical step that created a double-chin hanging lump!)
+     submental_lift = 0.0
+-    if st_dn > 0.84:
+-        t_sub = _smoothstep(0.84, 0.995, st_dn)
+-        ant_hold = _smoothstep(0.42, 0.82, cos_phi)
+-        submental_lift = sp.ry * (0.048 if sp.is_child else 0.088) * (t_sub ** 1.25) * (1.0 - ant_hold)
++    if st_dn > 0.72:
++        t_sub = _smoothstep(0.72, 0.995, st_dn)
++        lat_jaw_w = 0.5 * (1.0 - cos_phi)
++        submental_lift = sp.ry * (0.018 if sp.is_child else 0.032) * (t_sub ** 1.45) * (lat_jaw_w ** 0.85)
+ 
+     x_rad = sp.rx * cos_p_x * w_mod
+-    if back_w > 0.0 and st_dn > 0.10:
+-        x_rad *= 1.0 - 0.20 * (back_w ** 1.35) * (_smoothstep(0.10, 0.95, st_dn) ** 1.35)
++    if back_w > 0.0 and st_dn > 0.24:
++        x_rad *= 1.0 - 0.16 * (back_w ** 1.35) * (_smoothstep(0.24, 0.96, st_dn) ** 1.35)
+ 
+     y = sp.head_cy - sp.ry * y_term_dn + occ_lift + submental_lift
+ 
+@@ -435,18 +439,21 @@
+         fore_tilt = 1.0 - fore_slope_k * (max(0.0, sin_p - 0.16) ** 1.45)
+         z_front_prof = sp.rz_front * cos_p_front * fore_tilt
+     else:
+-        # Clean flat-vertical mandibular profile (`p = 5.4` adult, `4.4` child): holds a restrained,
++        # Clean flat-vertical mandibular profile (`p = 5.5` child, `6.8` adult): holds a restrained,
+         # non-bulging vertical lower face all the way down to `y/H = 0.96`, then turns cleanly horizontal at `menton`!
+         p_jaw = 5.50 if sp.is_child else 6.80
+         cos_p_front = (1.0 - (abs_sp ** p_jaw)) ** (1.0 / p_jaw)
+-        # Clean flat-vertical mandibular plane holding straight to `y/H=0.96` without ANY curved-out chin bump!
+         jaw_support = 0.96 - 0.016 * _smoothstep(0.18, 0.60, st_dn) + 0.068 * _smoothstep(0.56, 0.93, st_dn)
+         z_front_prof = sp.rz_front * cos_p_front * jaw_support * (0.90 + 0.10 * min(1.05, w_mod))
+ 
+-    # Full rounded posterior cranium (parietal & occipital dome) curving gently down into the nuchal base
+-    cos_p_back = (1.0 - (abs_sp ** 2.42)) ** (1.0 / 2.42)
+-    occ_dome = 1.0 + 0.055 * _gauss(sin_p - 0.16, 0.40)
+-    nape_tuck = 1.0 - 0.36 * (_smoothstep(0.08, 0.92, st_dn) ** 1.35)
++    # Full, organically rounded human occipital dome (stays full down to external occipital protuberance at `st_dn ~ 0.34`,
++    # then curves smoothly inward into the nuchal base without slicing a diagonal flat plane!)
++    if sin_p >= 0.0:
++        cos_p_back = (1.0 - (abs_sp ** 2.48)) ** (1.0 / 2.48)
++    else:
++        cos_p_back = (1.0 - (abs_sp ** 2.28)) ** (1.0 / 2.28)
++    occ_dome = 1.0 + 0.055 * _gauss(sin_p - 0.12, 0.38) + 0.032 * _gauss(sin_p + 0.18, 0.28)
++    nape_tuck = 1.0 - 0.24 * (_smoothstep(0.32, 0.95, st_dn) ** 1.50)
+     z_back_prof = sp.rz_back * cos_p_back * occ_dome * nape_tuck
+ 
+     z_prof = (z_front_prof * front_w + z_back_prof * back_w) / max(1e-6, front_w + back_w)
+@@ -757,15 +764,14 @@
+     config: Any = None,
+ ) -> float:
+     """
+-    Appends a watertight, 48-meridian anatomical cervical & nuchal neck manifold that:
+-      1. Locks 1:1 onto `BareBodyData`'s exact trimmed polar rim (`y_dock`, `x_dock(phi)`, `z_dock(phi)`)
+-         and its exact 3-bone `spine_chest -> neck -> head` DQS weights, with a hidden tucked skirt below.
+-      2. Preserves 100% of the sculpted skull/jaw/chin silhouette (ZERO distortion to FaceShapes or jawlines!).
+-      3. Curves smoothly forward in front along a concave cervicomental/hyoid fillet into the submental floor,
+-         stays sleekly inside the mandibular angles on the sides (subtle SCM contour), and sweeps tangentially
+-         upward & backward along the concave nuchal line into the occipital dome (ZERO profile/back notch!).
+-      4. Maps UV `v in [0.892..0.976]` strictly onto the VISIBLE throat (`chin_y -> y_dock`) so the warm
+-         parabolic under-chin cast shadow renders cleanly on the visible throat and fades to 0 at `y_dock`.
++    Appends a watertight, 0-bowtie 48-meridian anatomical cervical & nuchal neck manifold that:
++      1. Locks 1:1 onto `BareBodyData`'s exact trimmed polar rim (`y_dock`) and its exact 3-bone
++         `spine_chest -> neck -> head` DQS weights, while keeping its tucked skirt STRICTLY INSIDE
++         `BareBodyData` (`0.84x -> 0.935x` of `x_dock, z_dock` -> ZERO collar-band overhang or dark stripe!).
++      2. Preserves 100% of the sculpted skull/jaw/chin silhouette.
++      3. Rises along a smooth C2 concave nuchal curve (`occiput -> gentle nuchal hollow -> nape -> collar`)
++         that enters strictly inside the rounded occipital dome with ZERO back fin and ZERO pinch!
++      4. Keeps the anterior throat clean & sleek up to the taut cervicomental angle (ZERO double-chin bulge!).
+     """
+     b_chest = BONE_INDEX["spine_chest"]
+     b_neck = BONE_INDEX["neck"]
+@@ -773,12 +779,15 @@
+     n_ang = 48
+     phi_48 = [(-math.pi + 2.0 * math.pi * (k / float(n_ang))) for k in range(n_ang)]
+ 
+-    y_dock, y_skirt, x_dock, z_dock, w_ch_dock, x_sk, z_sk, w_ch_sk, zc_dock = _sample_body_neck_rim_polar(
++    y_dock, _, x_dock, z_dock, w_ch_dock, _, _, w_ch_sk, zc_dock = _sample_body_neck_rim_polar(
+         body, sp, phi_48,
+     )
+-
+-    # Exact skull occipital sagittal profile (`phi = pi`) so posterior nape enters the occiput tangentially!
+-    vl_scan = np.linspace(-0.88, -0.14, 60)
++    nk_span = max(1e-4, sp.neck_top_y - sp.neck_base_y)
++    y_skirt_deep = y_dock - max(1.65, nk_span * 0.28)
++    y_skirt_mid = y_dock - max(0.55, nk_span * 0.09)
++
++    # Measure sagittal occipital crossing height (`phi = pi`) where the rounded occiput crosses `z_back_dock`
++    vl_scan = np.linspace(-0.92, -0.08, 64)
+     occ_ys = np.empty(len(vl_scan), dtype=np.float64)
+     occ_zs = np.empty(len(vl_scan), dtype=np.float64)
+     for ii, vl in enumerate(vl_scan):
+@@ -790,36 +799,37 @@
+     y_occ_cross = float(occ_ys[j_cross])
+ 
+     # Anatomical upper insertion heights strictly inside the skull cavity (lower under chin, higher at occiput)
+-    y_top_front = sp.chin_y + sp.ry * (0.20 if sp.is_child else 0.24)
+-    y_top_back = min(sp.ear_y + sp.ear_h * 0.05, max(sp.chin_y + sp.ry * 0.44, y_occ_cross + sp.ry * 0.14))
+-    z_occ_at_top = float(np.interp(y_top_back, occ_ys, occ_zs))
+-
+-    # Measure local mandibular jawline & anterior chin tip to guarantee crisp jawline separation & zero bulge!
++    y_top_front = sp.chin_y + sp.ry * (0.18 if sp.is_child else 0.22)
++    y_top_back = min(sp.ear_y - sp.ear_h * 0.04, max(sp.chin_y + sp.ry * 0.36, y_occ_cross + sp.ry * 0.14))
++    # Cap posterior nuchal backward sweep strictly inside occiput at `y_top_back` (guarantees ZERO fin & ZERO pinch!)
++    z_occ_top = float(np.interp(y_top_back, occ_ys, occ_zs))
++    nuchal_safe_back = max(0.0, min(sp.neck_rz * 0.24, (z_back_dock - (z_occ_top + 1.15)) * 0.55))
++
++    # Measure local mandibular jawline so sides taper gently inside jaw angles (zero hourglass pinch, zero bulge)
+     jaw_rx_mid = _eval_local_skull_abs_x(sp.chin_y + sp.ry * 0.26, zc_dock + sp.neck_rz * 0.10, sp, config)
+     dock_rx_max = max(1e-4, float(np.max(np.abs(x_dock))))
+-    # Monotonic gentle taper from collar base (`1.00`) up behind jaw (`0.87..0.975`): ZERO hourglass pinch!
+-    upper_rx_ratio = min(0.975, max(0.87, (jaw_rx_mid * 0.94) / dock_rx_max))
+-
+-    _, _, z_chin_front, _ = _eval_craniofacial_surface(0.0, -0.82, sp, config)
+-    z_front_dock = float(np.max(z_dock))
+-    # Concave hyoid / cervicomental forward sweep strictly behind chin menton (`>= 0.30*rx` behind chin!)
+-    hyoid_max_fwd = max(0.35, min(sp.neck_rz * 0.42, (z_chin_front - sp.rx * 0.30) - z_front_dock))
+-    # Posterior nuchal flare sweeping smoothly into the occipital curve (`z_occ_at_top + 0.55u` stays embedded inside occiput!)
+-    nuchal_max_back = max(0.0, min(sp.neck_rz * 0.58, z_back_dock - (z_occ_at_top + 0.55)))
+-
+-    # 10 monotonic stations from tucked skirt -> exact BareBodyData rim `y_dock` -> throat -> hyoid/nuchal fillet -> skull interior
+-    # (s_y, rx_t, w_chest_mul, w_head_val, ao_val, is_skirt)
++    upper_rx_ratio = min(0.975, max(0.88, (jaw_rx_mid * 0.94) / dock_rx_max))
++
++    # Subtle concave cervicomental transition strictly inside the submental ceiling (`<= 0.14*neck_rz`, ZERO double chin!)
++    hyoid_max_fwd = sp.neck_rz * 0.14
++
++    # 11 strictly monotonic stations:
++    #   0, 1: hidden strictly-inside skirt (0.84x -> 0.935x of `x_dock, z_dock` -> ZERO overhang outside BareBodyData!)
++    #   2:    exact 1:1 polar-docked `BareBodyData` rim (`y_dock`)
++    #   3..10: sleek cervical throat -> concave nuchal hollow -> smooth occipital & submental insertion
++    # (s_y, rx_t, w_chest_mul, w_head_val, ao_val, mode)  mode: 0=deep_skirt, 1=mid_skirt, 2=body
+     stations = (
+-        (-0.18, 0.00, 1.00, 0.00, 1.000, True),   # 0: hidden tucked skirt inside trapezius
+-        ( 0.00, 0.00, 1.00, 0.00, 1.000, False),  # 1: exact 1:1 polar-docked BareBodyData rim (`y_dock`)
+-        ( 0.14, 0.16, 0.56, 0.03, 0.997, False),  # 2: lower cervical transition
+-        ( 0.30, 0.34, 0.18, 0.12, 0.993, False),  # 3: lower-mid throat
+-        ( 0.46, 0.52, 0.00, 0.28, 0.988, False),  # 4: mid throat (subtle SCM contour)
+-        ( 0.62, 0.68, 0.00, 0.48, 0.983, False),  # 5: upper throat / hyoid curve onset
+-        ( 0.76, 0.82, 0.00, 0.68, 0.978, False),  # 6: cervicomental fillet & concave nuchal rise
+-        ( 0.88, 0.92, 0.00, 0.86, 0.972, False),  # 7: submental / occipital entry
+-        ( 0.96, 0.98, 0.00, 0.96, 0.968, False),  # 8: inside skull base
+-        ( 1.00, 1.00, 0.00, 1.00, 0.965, False),  # 9: sealed interior cranial cap ring
++        (-0.24, 0.00, 1.00, 0.00, 1.000, 0),
++        (-0.08, 0.00, 1.00, 0.00, 1.000, 1),
++        ( 0.00, 0.00, 1.00, 0.00, 1.000, 2),
++        ( 0.14, 0.14, 0.56, 0.03, 0.997, 2),
++        ( 0.30, 0.30, 0.18, 0.12, 0.993, 2),
++        ( 0.46, 0.48, 0.00, 0.28, 0.988, 2),
++        ( 0.62, 0.66, 0.00, 0.48, 0.983, 2),
++        ( 0.76, 0.80, 0.00, 0.68, 0.978, 2),
++        ( 0.88, 0.92, 0.00, 0.86, 0.972, 2),
++        ( 0.96, 0.98, 0.00, 0.96, 0.968, 2),
++        ( 1.00, 1.00, 0.00, 1.00, 0.965, 2),
+     )
+ 
+     cc_comp = 1.0025
+@@ -827,7 +837,7 @@
+ 
+     rings_n: List[List[int]] = []
+     ring_uv_vs: List[List[float]] = []
+-    for st_i, (sy, rx_t, wch_m, wh_v, ao_n, is_sk) in enumerate(stations):
++    for st_i, (sy, rx_t, wch_m, wh_v, ao_n, mode) in enumerate(stations):
+         r_ids: List[int] = []
+         v_row: List[float] = []
+         for k, phi in enumerate(phi_48):
+@@ -836,32 +846,45 @@
+             front_w = max(0.0, cp)
+             back_blend = 0.5 * (1.0 - cp)
+ 
+-            if is_sk:
+-                px = x_sk[k] * 0.984
+-                py = y_skirt
+-                pz = zc_dock + (z_sk[k] - zc_dock) * 0.984
++            if mode == 0:
++                # Deep tucked skirt: strictly INSIDE BareBodyData (0.78x around shifted cervical center, well below collar!)
++                dz_sk0 = -sp.neck_zc * 0.14
++                px = x_dock[k] * 0.78
++                py = y_skirt_deep
++                pz = (zc_dock + dz_sk0) + (z_dock[k] - zc_dock) * 0.78
+                 w_ch_c = float(max(0.0, min(0.95, w_ch_sk[k])))
+                 w_hd_c = 0.0
+                 uv_v = 0.988
++            elif mode == 1:
++                # Mid tucked skirt: strictly INSIDE BareBodyData (0.89x tracking cervical slant -> ZERO overhang on all builds!)
++                dz_sk1 = -sp.neck_zc * 0.06
++                px = x_dock[k] * 0.89
++                py = y_skirt_mid
++                pz = (zc_dock + dz_sk1) + (z_dock[k] - zc_dock) * 0.89
++                w_ch_c = float(max(0.0, min(0.95, 0.5 * (w_ch_sk[k] + w_ch_dock[k]))))
++                w_hd_c = 0.0
++                uv_v = 0.982
+             else:
+                 y_top_k = y_top_front + (y_top_back - y_top_front) * (back_blend ** 1.18)
+                 py = y_dock + sy * (y_top_k - y_dock)
+ 
+                 rx_sc = (1.0 - rx_t) * 1.0 + rx_t * upper_rx_ratio
+-                if st_i == 9:
++                if st_i == len(stations) - 1:
+                     rx_sc *= 0.88
+                 scm_w = math.sin(math.pi * min(1.0, max(0.0, sy))) * _gauss(abs(abs(phi) - 1.05), 0.40)
+-                k_cc = cc_comp if st_i <= 2 else 1.0
++                k_cc = cc_comp if st_i <= 3 else 1.0
+                 px = x_dock[k] * rx_sc * k_cc * (1.0 + 0.015 * scm_w)
+ 
+-                hyoid_t = _smoothstep(0.42, 0.92, sy) ** 1.45
+-                nuchal_hol = _gauss(sy - 0.36, 0.20) * (sp.neck_rz * 0.035) * (back_w ** 1.5)
+-                nuchal_fl = (_smoothstep(0.52, 0.96, sy) ** 1.35) * nuchal_max_back * (back_w ** 1.45)
+-                dz_front = hyoid_max_fwd * hyoid_t * (front_w ** 1.65)
+-                if st_i == 9:
+-                    dz_front *= 0.82
+-                    nuchal_fl *= 0.84
+-                pz = zc_dock + (z_dock[k] - zc_dock) * k_cc + dz_front + nuchal_hol - nuchal_fl
++                # Smooth C2 human cervical sagittal curve (ZERO discontinuous clamps, ZERO bowties, ZERO fin!):
++                #  - Anterior (`front_w`): clean straight throat up to cervicomental angle, then soft concave fillet inside submental ceiling
++                #  - Posterior (`back_w`): subtle concave nuchal hollow at mid-nape (`sy ~ 0.35`), then gentle curve into occipital base
++                hyoid_t = _smoothstep(0.58, 0.95, sy) ** 1.60
++                dz_front = hyoid_max_fwd * hyoid_t * (front_w ** 1.80)
++                nuchal_hol = _gauss(sy - 0.34, 0.24) * (sp.neck_rz * 0.048) * (back_w ** 1.40)
++                nuchal_ent = (_smoothstep(0.56, 0.96, sy) ** 1.50) * nuchal_safe_back * (back_w ** 1.50)
++                pz = zc_dock + (z_dock[k] - zc_dock) * k_cc + dz_front + nuchal_hol - nuchal_ent
++                if st_i == len(stations) - 1:
++                    pz = zc_dock + (pz - zc_dock) * 0.88
+ 
+                 w_ch_c = float(max(0.0, min(0.95, w_ch_dock[k] * wch_m)))
+                 w_hd_c = float(max(0.0, min(1.0 - w_ch_c, wh_v)))
+@@ -2057,7 +2080,7 @@
+                 q = (v00, v10, v11, v01) if upward else (v00, v01, v11, v10)
+                 builder.add_quad(*q, zone="head_skin", uvs=[uv_c] * 4, is_skin=True)
+ 
+-    _cap_72gon(all_rings[0], upward=False, uv_c=(0.50, 0.892), ao_c=0.97)
++    _cap_72gon(all_rings[0], upward=False, uv_c=(0.50, 0.875), ao_c=0.97)
+     _cap_72gon(all_rings[-1], upward=True, uv_c=(0.50, 0.05), ao_c=1.00)
+ 
+     # Integrated 48-meridian anatomical cervical & nuchal neck docked 1:1 to BareBodyData's trimmed rim
+@@ -2072,9 +2095,9 @@
+     nk_span_s = max(1e-4, float(sp.neck_top_y) - float(sp.neck_base_y))
+     ren_v0 = skin_mesh.sim_verts[skin_mesh.render_sim_idx]
+     ren_uv0 = skin_mesh.render_uvs
+-    is_nk_uv = (ren_uv0[:, 0] >= 0.235) & (ren_uv0[:, 0] <= 0.765) & (ren_uv0[:, 1] >= 0.880)
++    is_nk_uv = (ren_uv0[:, 0] >= 0.235) & (ren_uv0[:, 0] <= 0.765) & (ren_uv0[:, 1] >= 0.882)
+     seam_band = max(1.5, nk_span_s * 0.30)
+-    in_seam = is_nk_uv & (ren_v0[:, 1] >= neck_dock_y - seam_band * 0.65) & (ren_v0[:, 1] <= neck_dock_y + seam_band)
++    in_seam = is_nk_uv & (ren_v0[:, 1] >= neck_dock_y - 0.35) & (ren_v0[:, 1] <= neck_dock_y + seam_band)
+     neck_seam_v_idx = np.nonzero(in_seam)[0].astype(np.int32)
+     if len(neck_seam_v_idx) > 0:
+         dy_seam = np.maximum(0.0, ren_v0[neck_seam_v_idx, 1] - neck_dock_y)
