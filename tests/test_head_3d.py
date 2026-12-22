@@ -205,9 +205,24 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         assert (0.12 * sp.rx <= nose_over_lip <= 0.34 * sp.rx), (
             f"{nm}: nose tip projection unnatural ({nose_over_lip:+.2f}u over upper lip, rx={sp.rx:.1f})"
         )
-        # Scale-invariant Ricketts' E-line chin alignment (no receding chin!) & seamless cervical neck overlap
-        assert (float(sv1[m_ulip, 2].max()) - float(sv1[m_chin, 2].max())) <= (0.165 if sp.is_child else 0.145) * sp.rx, (
-            f"{nm}: receding chin in profile (ulip={sv1[m_ulip,2].max():.2f} vs chin={sv1[m_chin,2].max():.2f}, rx={sp.rx:.1f})"
+        # 6b. Studio Lower-Face Profile (Ricketts' E-Line): distinct upper/lower lip rolls, recessed stomion &
+        #     labiomental sulcus, and a proud sculpted Chin Eminence (`Pogonion`) stepping STRICTLY FORWARD ahead of sulcus!
+        m_stom_p = (np.abs(sv1[:, 0]) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.mouth_y) < 0.38)
+        m_llip_p = (np.abs(sv1[:, 0]) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.mouth_y - sp.ry * 0.052)) < 0.55)
+        y_sulc_t = sp.mouth_y - sp.ry * (0.125 * sp.lip_full + 0.032)
+        m_sulc_p = (np.abs(sv1[:, 0]) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - y_sulc_t) < 0.55)
+        z_ulip_v = float(sv1[m_ulip, 2].max())
+        z_stom_v = float(sv1[m_stom_p, 2].max())
+        z_llip_v = float(sv1[m_llip_p, 2].max())
+        z_sulc_v = float(sv1[m_sulc_p, 2].max())
+        z_chin_v = float(sv1[m_chin, 2].max())
+        assert z_ulip_v > z_stom_v + 0.20, f"{nm}: upper lip lacks 3D profile roll over stomion ({z_ulip_v:.2f} vs {z_stom_v:.2f})"
+        assert z_llip_v > z_sulc_v + 0.80, f"{nm}: lower lip lacks separation over labiomental sulcus ({z_llip_v:.2f} vs {z_sulc_v:.2f})"
+        assert z_chin_v > z_sulc_v + (0.25 if sp.is_child else 0.70), (
+            f"{nm}: weak/receding chin fails to step forward ahead of labiomental sulcus (chin={z_chin_v:.2f} vs sulc={z_sulc_v:.2f})"
+        )
+        assert (z_ulip_v - z_chin_v) <= (0.165 if sp.is_child else 0.145) * sp.rx, (
+            f"{nm}: receding chin in profile (ulip={z_ulip_v:.2f} vs chin={z_chin_v:.2f}, rx={sp.rx:.1f})"
         )
         assert float(sv1[:, 1].min()) <= sp.neck_top_y - 4.0, (
             f"{nm}: cervical neck connector fails to overlap BareBodyData neck (min_y={sv1[:,1].min():.2f} vs neck_top={sp.neck_top_y:.2f})"
@@ -282,6 +297,28 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             f"{nm}: brow sits too low on upper eyelid ({sp.brow_y - upper_lid_top_y:.2f}u)"
         )
 
+        # 9b. Clean Studio Face AO Floor (ZERO muddy dark vertex-AO stains around orbital skin, nose, mouth corners, or under-lip!)
+        rc_v = h1.skin_mesh.render_colors[:, :3]
+        rv_p = h1.skin_mesh.sim_verts[h1.skin_mesh.render_sim_idx]
+        f_vis = rv_p[:, 2] > sp.head_cz - 1.0
+        fv_p, fc_p = rv_p[f_vis], rc_v[f_vis]
+        for zone_lbl, zx, zy, min_ao in (
+            ("orbital_rim", sp.eye_x, sp.eye_y + sp.eye_open_ry * 2.1, 0.96),
+            ("alar_groove", -sp.nose_w * 1.04, sp.nose_base_y + 1.0, 0.96),
+            ("subnasale", 0.0, sp.nose_base_y - 0.3, 0.96),
+            ("mouth_corner", -sp.mouth_half_w, sp.mouth_y, 0.95),
+            ("under_lower_lip", 0.0, sp.mouth_y - sp.ry * (0.145 * sp.lip_full + 0.035), 0.96),
+            ("neck_front", 0.0, sp.chin_y - 2.0, 0.95),
+        ):
+            j_z = int(np.argmin((fv_p[:, 0] - zx) ** 2 + (fv_p[:, 1] - zy) ** 2))
+            ao_mean = float(np.mean(fc_p[j_z]))
+            assert ao_mean >= min_ao, (
+                f"{nm}: muddy vertex AO shadow stain on {zone_lbl} (ao={ao_mean:.3f} < {min_ao:.2f})"
+            )
+        # Ear cavity AO stays luminous (>= 0.84, zero muddy dark ear holes!)
+        _, _, ear_meatus_ao = _eval_ear_relief(0.34, -0.15)
+        assert ear_meatus_ao >= 0.84, f"{nm}: ear meatus AO too dark ({ear_meatus_ao:.3f})"
+
     # 10. Real-life Loomis/Farkas Cranial Vault & All-5-FaceShape Proportions:
     #     - Adult OVAL H/W in [1.31, 1.46], D/H in [0.82, 0.96] (never a squat pumpkin or deeper-than-tall alien!)
     #     - Broad parietal vault at 85% height (`>= 0.79 * max_half_w` -> ZERO egghead/conehead pinch!)
@@ -296,7 +333,7 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         sq_j = h_j.skin_mesh.sim_quads
         sp_j = h_j.specs
         # Isolate pure cranium/face vertices (`head_skin` manifold, excluding ears & cervical connector)
-        n_skin_q = 72 * (8 + 8 + 18 + 14 - 1) + 2 * 18 * 18
+        n_skin_q = 72 * (12 + 12 + 16 + 14 - 1) + 2 * 18 * 18
         sk_j = sv_j[np.unique(sq_j[:n_skin_q])]
         yt_j, yb_j = float(sk_j[:, 1].max()), float(sk_j[:, 1].min())
         H_j = yt_j - yb_j
@@ -509,4 +546,4 @@ if __name__ == "__main__":
     test_head_3d_anatomical_realism_clearances_and_bodytypes()
     test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg()
     test_head_3d_dqs_turnaround_pitch_and_gaze_deformation()
-    print("ALL PHASE-B v13 REALISTIC OPHTHALMOLOGICAL 3D EYES TESTS PASSED!")
+    print("ALL PHASE-B v15 STUDIO CHIN/MOUTH/PROFILE 3D HEAD TESTS PASSED!")

@@ -330,26 +330,54 @@ void main() {
         float front_vis = smoothstep(0.03, 0.26, raw_ndv) * smoothstep(0.18, 0.65, dir_lit);
         float rim_25d = pow(1.0 - front_f, 2.6) * (u_rim_strength * 1.18) * front_vis;
 
-        // High-budget lineless studio matte skin shading: luminous crown matching 2.5D face + rich warm-amber core shadow
+        // High-budget studio feature-film skin & cornea look-dev:
+        //   - Soft beauty-dish wrap key + gentle fill + warm lower reflector bounce (ZERO muddy shadows under nose/lip/chin!)
+        //   - Warm rosy-peach subsurface scatter across shadow terminator
+        //   - Velvety satin skin sheen on forehead, cheekbones, nose & lips + crisp wet corneal clearcoat on eyeballs!
         float skin_sss = clamp((u_sss_strength - 0.14) / 0.12, 0.0, 1.0);
         vec3 lit_rgb = baseSrgb * form_f;
         vec3 sss_25d = vec3(0.0);
+        vec3 spec_25d = vec3(0.0);
         if (skin_sss > 0.001) {
-            float k_wrap = clamp((dot(N_2d, L_k) + 0.56) / 1.56, 0.0, 1.0);
-            float f_wrap = clamp((dot(N_2d, L_fill) + 0.56) / 1.56, 0.0, 1.0);
-            float lit_key = clamp(0.72 * k_wrap + 0.28 * f_wrap, 0.0, 1.0);
-            float lit_s = clamp(0.68 * lit_key + 0.32 * pow(front_f, 0.52), 0.0, 1.0);
-            vec3 sh_col = vec3(0.805, 0.735, 0.688);
-            vec3 hi_col = vec3(0.990, 0.982, 0.974);
+            float k_wrap = clamp((dot(N_2d, L_k) + 0.72) / 1.72, 0.0, 1.0);
+            float f_wrap = clamp((dot(N_2d, L_fill) + 0.72) / 1.72, 0.0, 1.0);
+            // Soft studio lower-front bounce reflector card lifts downward planes (under nose/lip/chin) cleanly!
+            vec3 L_bounce = normalize(vec3(0.0, -0.40, 0.92));
+            float b_wrap = clamp((dot(N_2d, L_bounce) + 0.65) / 1.65, 0.0, 1.0);
+            float lit_key = clamp(0.58 * k_wrap + 0.27 * f_wrap + 0.15 * b_wrap, 0.0, 1.0);
+            float lit_s = clamp(0.76 * lit_key + 0.24 * pow(front_f, 0.42), 0.0, 1.0);
+            // Luminous warm-peach studio shadow floor (never dirty grey-brown!) -> porcelain-clean studio highlights
+            vec3 sh_col = vec3(0.878, 0.812, 0.778);
+            vec3 hi_col = vec3(1.005, 0.996, 0.988);
             vec3 skin_form = mix(sh_col, hi_col, smoothstep(0.0, 1.0, lit_s));
             lit_rgb = baseSrgb * mix(vec3(form_f), skin_form, skin_sss);
-            float term_w = pow(clamp(1.0 - abs(dot(N_2d, L_k) + 0.06), 0.0, 1.0), 1.5);
-            sss_25d = baseSrgb * vec3(1.05, 0.56, 0.40) * term_w * (0.048 * skin_sss);
+            // Warm hemoglobin subsurface glow right along the gentle shadow terminator
+            float term_w = pow(clamp(1.0 - abs(dot(N_2d, L_k) + 0.08), 0.0, 1.0), 1.6);
+            sss_25d = baseSrgb * vec3(1.08, 0.56, 0.42) * term_w * (0.042 * skin_sss);
+            // Velvety satin studio skin sheen (broad soft micro-pore specular on forehead, nose bridge, cheeks & lips!)
+            if (u_specular_strength > 0.05) {
+                vec3 H_sk = normalize(L_k + V_2d);
+                float ndh_sk = max(dot(N_2d, H_sk), 0.0);
+                float sk_exp = mix(10.0, 38.0, clamp(1.0 - u_roughness, 0.0, 1.0));
+                float sk_spec = pow(ndh_sk, sk_exp) * (u_specular_strength * 0.24) * smoothstep(0.15, 0.65, front_f);
+                spec_25d += vec3(1.0, 0.975, 0.95) * sk_spec * skin_sss;
+            }
+            // Gentle symmetric Fresnel studio rim separation so shadow-side cheek & jaw stay luminous and crisp!
+            float fill_rim = pow(1.0 - front_f, 3.0) * (u_rim_strength * 0.55) * smoothstep(0.04, 0.28, raw_ndv);
+            rim_25d = max(rim_25d, fill_rim);
         } else if (u_sss_strength > 0.001) {
             float sss_wrap = pow(clamp(1.0 - abs(dot(N_2d, L_k)), 0.0, 1.0), 1.5) * clamp(dot(-V_2d, L_k) * 0.5 + 0.5, 0.0, 1.0);
             sss_25d = baseSrgb * vec3(1.12, 0.48, 0.28) * sss_wrap * u_sss_strength * 0.42;
         }
-        vec3 outSrgb = clamp(lit_rgb + sss_25d + u_rim_color * rim_25d, 0.0, 1.0);
+        // Wet corneal clearcoat highlight for glossy 3D eyeballs (activated only when u_clearcoat > 0.05!)
+        if (u_clearcoat > 0.05) {
+            vec3 H_cc = normalize(L_k + V_2d);
+            float ndh_cc = max(dot(N_2d, H_cc), 0.0);
+            float cc_exp = mix(32.0, 180.0, clamp(1.0 - u_clearcoat_roughness, 0.0, 1.0));
+            float cc_spec = pow(ndh_cc, cc_exp) * (u_clearcoat * 0.34);
+            spec_25d += vec3(1.0, 0.995, 0.99) * cc_spec;
+        }
+        vec3 outSrgb = clamp(lit_rgb + sss_25d + spec_25d + u_rim_color * rim_25d, 0.0, 1.0);
         if (u_target_bgra != 0) {
             fragColor = vec4(outSrgb.b, outSrgb.g, outSrgb.r, alpha);
         } else {
