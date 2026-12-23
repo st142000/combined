@@ -1,0 +1,79 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -289,7 +289,7 @@
+         or str(getattr(getattr(config, "body_type", None), "value", "")).lower() in ("stocky", "athletic", "muscular")
+     )
+     _nk_h_frac = 0.020 if is_child else (0.025 if _is_ath_nh else (0.030 if _is_fem_nh else 0.027))
+-    vis_neck_3d = max(vis_neck * 1.45, _nk_h_frac * sf * neck_l_mul)
++    vis_neck_3d = max(vis_neck * 1.24, _nk_h_frac * 0.85 * sf * neck_l_mul)
+     chin_y = float(torso_h_2d) * 0.50 + vis_neck_3d
+     head_cy = chin_y + ry * max(0.95, chin_y_term)
+     # Balance cranium cleanly over cervical C1 column
+@@ -1765,14 +1765,21 @@
+     #   - True diagonal Sternocleidomastoid (SCM) contour sweeping from sternal notch (`±42 deg`) up-and-back to mastoid (`±112 deg`)!
+     portal_ring = [v_map[ijk] for ijk in portal_ijk]
+     p_pts = np.asarray([builder.verts[vid] for vid in portal_ring], dtype=np.float64)
++    _cid_n = str(getattr(config, "character_id", "") or "").lower() if config else ""
++    _is_fem_n = (
++        str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
++        or _cid_n in ("woman_leader", "flavia", "female")
++    ) if config else False
++    _scm_mul = 0.0 if is_child else (1.35 if _is_fem_n else 2.25)
++    _larynx_k = 0.0 if (is_child or _is_fem_n) else 0.045
+     neck_levels = (
+-        # (t_y, t_xz_lat, t_z_front, w_ch, w_nk, w_hd, nuchal_hol_k, scm_k, trap_k)
+-        (0.28, 0.30, 0.16, 0.24, 0.72, 0.04, 0.032, 0.014, 0.020),
+-        (0.56, 0.62, 0.42, 0.05, 0.75, 0.20, 0.052, 0.020, 0.008),
+-        (0.82, 0.88, 0.74, 0.00, 0.50, 0.50, 0.024, 0.012, 0.000),
++        # (t_y, t_xz_lat, t_z_front, w_ch, w_nk, w_hd, nuchal_hol_k, scm_k, trap_k, ao_n)
++        (0.28, 0.30, 0.16, 0.24, 0.72, 0.04, 0.036, 0.018 * _scm_mul, 0.026, 0.94),
++        (0.56, 0.62, 0.42, 0.05, 0.75, 0.20, 0.056, 0.024 * _scm_mul, 0.012, 0.96),
++        (0.82, 0.88, 0.74, 0.00, 0.50, 0.50, 0.028, 0.015 * _scm_mul, 0.000, 0.92),
+     )
+     mid_rings: List[List[int]] = []
+-    for ty, txz, tzf, wch, wnk, whd, nh_k, scm_k, trp_k in neck_levels:
++    for ty, txz, tzf, wch, wnk, whd, nh_k, scm_k, trp_k, ao_n in neck_levels:
+         r_ids: List[int] = []
+         # Diagonal anatomical SCM azimuth: sweeps from anterolateral clavicle (~42 deg) up-and-back to mastoid (~112 deg)
+         scm_ang = 0.73 + 1.22 * ty
+@@ -1783,15 +1790,18 @@
+             front_k = max(0.0, ck)
+             back_w = max(0.0, -ck)
+             p0, p1 = nb_pts[k], p_pts[k]
+-            # Subtle living diagonal SCM fullness + gentle lower-posterior trapezius flare
+-            scm_f = 1.0 + scm_k * _gauss(abs_ang - scm_ang, 0.36) + trp_k * _gauss(abs_ang - 2.48, 0.42)
++            # Living diagonal SCM fullness, subtle suprasternal notch dip, and gentle lower-posterior trapezius flare
++            scm_f = 1.0 + scm_k * _gauss(abs_ang - scm_ang, 0.34) + trp_k * _gauss(abs_ang - 2.48, 0.42)
++            notch_dip = -0.045 * (1.0 - ty) * _gauss(abs_ang, 0.26)
++            larynx_b = _larynx_k * _gauss(ty - 0.54, 0.16) * _gauss(abs_ang, 0.22)
+             # Blend front-throat concave hyoid progression cleanly into lateral/posterior progression
+             tz_eff = txz * (1.0 - front_k) + tzf * front_k
+             px = (p0[0] * (1.0 - txz) + p1[0] * txz) * scm_f
+             py = p0[1] * (1.0 - ty) + p1[1] * ty
+-            pz = (p0[2] * (1.0 - tz_eff) + p1[2] * tz_eff) + nh_k * nb_rzb * (back_w ** 1.45)
++            pz = (p0[2] * (1.0 - tz_eff) + p1[2] * tz_eff) + nh_k * nb_rzb * (back_w ** 1.45) + (notch_dip + larynx_b) * nb_rzb
++            ao_v = ao_n - (0.04 * _gauss(abs_ang, 0.30) * (1.0 - ty))
+             r_ids.append(
+-                builder.add_vert((px, py, pz), {b_chest: wch, b_neck: wnk, b_head: whd}, tether=1.0, ao=1.000)
++                builder.add_vert((px, py, pz), {b_chest: wch, b_neck: wnk, b_head: whd}, tether=1.0, ao=ao_v)
+             )
+         mid_rings.append(r_ids)
+ 
+@@ -4884,9 +4894,15 @@
+         -0.5 * ((y_w - mento_y) / max(0.38, ry * 0.045)) ** 2
+     ) * 0.10
+ 
++    # Subtle cervical SCM V-tendon & suprasternal notch micro-relief on lower neck strip
++    nk_band = np.clip((float(sp.chin_y) - y_w) / max(0.5, ry * 0.22), 0.0, 1.0)
++    scm_v_line = np.exp(-0.5 * ((np.abs(x_w) - (rx * (0.16 + 0.24 * nk_band))) / max(0.45, rx * 0.065)) ** 2) * 0.06
++    notch_pit = -np.exp(-0.5 * ((x_w / max(0.35, rx * 0.08)) ** 2 + ((y_w - (float(sp.chin_y) - ry * 0.14)) / max(0.4, ry * 0.05)) ** 2)) * 0.09
++    neck_relief = (scm_v_line + notch_pit) * nk_band * front_m
++
+     height = (
+         pores + lip_ridges + lip_seam + ala_grv + phil_dip + lid_cr + mento_dip
+-    ) * front_m
++    ) * front_m + neck_relief
+ 
+     # 4. Full High-Resolution Anatomical Ear Cartilage Normal Map (1:1 synced with `_eval_ear_relief(du, dv)`!)
+     #    Renders crisp studio specular & shadow planes across helix, crus, scapha, Y-antihelix, triangular fossa,
