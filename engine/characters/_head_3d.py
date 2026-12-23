@@ -4497,8 +4497,36 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         )
     canvas.restore()
 
-    # 3b. Whisper-soft brow follicle bed on forehead skin directly beneath 3D eyebrows (zero dark halo!)
+    # 3a. Feathered studio scalp hairline root blend (`hair_style != BALD`) so 3D hair roots melt organically
+    #     into the forehead, temples, and nape skin without a pasted-wig step!
     hair_rgb = cfg.get_hair_rgb() if (cfg is not None and hasattr(cfg, "get_hair_rgb")) else (60, 40, 25)
+    _h_style_raw = getattr(cfg, "hair_style", None) if cfg is not None else None
+    _h_style_val = _h_style_raw.value if hasattr(_h_style_raw, "value") else str(_h_style_raw or "short").lower()
+    if _h_style_val != "bald" and not bool(getattr(cfg, "suppress_base_hair", False) if cfg is not None else False):
+        _hl_rgb = (
+            clamp_u8(int(hair_rgb[0] * 0.55 + skin_rgb[0] * 0.45)),
+            clamp_u8(int(hair_rgb[1] * 0.55 + skin_rgb[1] * 0.45)),
+            clamp_u8(int(hair_rgb[2] * 0.55 + skin_rgb[2] * 0.45)),
+        )
+        # Crisp, tight hairline contact shadow strictly tucked beneath the sculpted hairline (`v_n <= 0.225`)
+        # so the forehead stays clean & bright while hair roots feel physically seated on skin!
+        _y_hl_top = 0.06 * S
+        _y_hl_bot = 0.23 * S if _h_style_val != "mohawk" else 0.16 * S
+        _hl_g = skia.GradientShader.MakeLinear(
+            points=[skia.Point(0.5 * S, _y_hl_top), skia.Point(0.5 * S, _y_hl_bot)],
+            colors=[
+                skia.ColorSetARGB(115, *_hl_rgb),
+                skia.ColorSetARGB(46, *_hl_rgb),
+                skia.ColorSetARGB(0, *_hl_rgb),
+            ],
+            positions=[0.0, 0.62, 1.0],
+        )
+        canvas.drawRect(
+            skia.Rect.MakeXYWH(0.0, _y_hl_top, S, _y_hl_bot - _y_hl_top),
+            skia.Paint(Shader=_hl_g, AntiAlias=True),
+        )
+
+    # 3b. Whisper-soft brow follicle bed on forehead skin directly beneath 3D eyebrows (zero dark halo!)
     brow_bed_rgb = (
         clamp_u8(int(hair_rgb[0] * 0.65 + skin_rgb[0] * 0.35)),
         clamp_u8(int(hair_rgb[1] * 0.65 + skin_rgb[1] * 0.35)),

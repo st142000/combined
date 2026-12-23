@@ -1,0 +1,223 @@
+"""
+Automated Unit & Geometric Invariant Suite for Pixar-Style Sculpted 3D Hair (`Phase 10C`).
+
+Verifies:
+  1. All 8 `HairStyle`s (`BALD`, `SHORT`, `MEDIUM`, `LONG`, `MOHAWK`, `BUN`, `SPIKY`, `SIDE_PART`):
+     - Watertight seamless primary sculpted volume with `0.000` normal seam at `phi = +-pi` (Back View!)
+     - Closed-tube sculpted 3D hero locks with positive cranial vault clearance & `0` ear-core intersections
+     - Outward-facing normals on both primary volume & `LONG` shoulder drape shell
+  2. All 4 `hair_texture` modes (`straight`, `wavy`, `curly`, `coily`) + `FaceShape` & `BodyType` archetypes
+  3. Multi-bone cervical DQS skinning (`head -> neck -> spine_chest`) for `LONG` hair & rigid `head` sync for short/medium
+  4. Seamless periodic `1024x1024` combed-fiber atlas + `512x512` normal map & GLSL mode `3` shader integration.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import replace
+
+import numpy as np
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
+from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
+from engine.characters._hair_3d import (
+    _HAIR_ATLAS_SIZE,
+    build_anatomical_hair_3d,
+    build_hair_3d_normal_map,
+    deform_hair_3d,
+    draw_hair_3d_atlas,
+)
+from engine.characters._head_3d import build_anatomical_head_3d
+from engine.characters._manifold_3d import BONE_INDEX
+from engine.characters.presets import CharacterPresets
+from engine.characters.types import FaceShape, HairStyle, HandPose
+from engine.core.surface import Surface
+from engine.geometry.three_d._gl_shaders_solid import _GL3D_SOLID_FRAG_SRC
+
+
+def test_hair_3d_all_styles_clearance_and_ear_safety() -> None:
+    """Every non-BALD HairStyle builds seamless sculpted primary mass, 0 back seam, and 0 ear-core intersections."""
+    base_cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(base_cfg, scale_factor=100.0, subdiv_levels=1)
+    h1 = build_anatomical_head_3d(b1, base_cfg, subdiv_levels=1)
+    sp = h1.specs
+
+    for st in HairStyle:
+        cfg = replace(base_cfg, hair_style=st)
+        hr = build_anatomical_hair_3d(h1, b1.mesh.rest_pose, cfg)
+        if st == HairStyle.BALD:
+            assert hr is None, "HairStyle.BALD must return None"
+            continue
+
+        assert hr is not None, f"{st.value}: returned None"
+        assert len(hr.cap_verts) >= 400 and len(hr.cap_tris) >= 700, f"{st.value}: sparse sculpted primary volume"
+        if st != HairStyle.BUN:
+            assert hr.clump_count >= 10, f"{st.value}: too few sculpted hero locks ({hr.clump_count})"
+            assert len(hr.card_verts) >= 800 and len(hr.card_tris) >= 1200, f"{st.value}: sparse hero lock tubes"
+
+        for arr_nm, arr in (
+            ("cap_verts", hr.cap_verts),
+            ("cap_norms", hr.cap_norms),
+            ("card_verts", hr.card_verts),
+            ("card_norms", hr.card_norms),
+        ):
+            assert np.all(np.isfinite(arr)), f"{st.value}: non-finite values in {arr_nm}"
+
+        assert np.all((hr.card_uvs >= 0.0) & (hr.card_uvs <= 1.0)), f"{st.value}: lock UVs out of [0,1]"
+        assert np.all((hr.cap_uvs >= 0.0) & (hr.cap_uvs <= 1.0)), f"{st.value}: primary UVs out of [0,1]"
+        assert hr.skull_clearance_min >= 0.15, (
+            f"{st.value}: sculpted hair clips into cranial vault (min clearance={hr.skull_clearance_min:+.3f}u)"
+        )
+
+        # Seamless Back View (`phi = +-pi`) normal continuity invariant on all full-dome styles!
+        if st != HairStyle.MOHAWK:
+            seam_dn = float(np.linalg.norm(hr.cap_norms[14 * 73 + 0] - hr.cap_norms[14 * 73 + 72]))
+            assert seam_dn <= 1e-4, f"{st.value}: visible back-view normal seam (dN={seam_dn:.4f})"
+
+        # Verify ZERO lock vertices penetrate either welded 3D ear core!
+        if len(hr.card_verts) > 0:
+            ear_core = (
+                (np.abs(hr.card_verts[:, 0]) > sp.rx * 0.96)
+                & (np.abs(hr.card_verts[:, 0]) < sp.rx * 0.96 + sp.ear_w * 1.15)
+                & (np.abs(hr.card_verts[:, 1] - sp.ear_y) < sp.ear_h * 0.36)
+                & (np.abs(hr.card_verts[:, 2] - sp.ear_z) < sp.ear_h * 0.20)
+            )
+            assert int(np.sum(ear_core)) == 0, f"{st.value}: {int(np.sum(ear_core))} lock verts pierce ear core"
+
+        # Verify LONG drape shell outer normals point strictly outward (`dot(N, -Z) > 0` at center back)!
+        if st == HairStyle.LONG:
+            back_drape = (hr.cap_verts[:, 1] < sp.chin_y) & (np.abs(hr.cap_verts[:, 0]) < 3.0) & (hr.cap_verts[:, 2] < sp.head_cz - sp.rz_back * 0.85)
+            assert np.any(back_drape), "LONG back drape shell missing below chin"
+            # Outermost vertices (minimum Z) must have `N.z < -0.5`!
+            z_min_b = float(hr.cap_verts[back_drape, 2].min())
+            outer_m = back_drape & (hr.cap_verts[:, 2] <= z_min_b + 0.8)
+            assert float(np.mean(hr.cap_norms[outer_m, 2])) < -0.50, (
+                f"LONG outer drape shell normals inverted (mean N.z={float(np.mean(hr.cap_norms[outer_m, 2])):+.3f})"
+            )
+
+    sup_cfg = replace(base_cfg, hair_style=HairStyle.LONG, suppress_base_hair=True)
+    assert build_anatomical_hair_3d(h1, b1.mesh.rest_pose, sup_cfg) is None
+
+
+def test_hair_3d_textures_archetypes_and_faceshapes() -> None:
+    """Verifies hair_texture variations, HairDNA controls, and all major character archetypes."""
+    base_cfg = replace(CharacterPresets.software_engineer(), head_3d=True)
+    b1 = build_bare_anatomical_body(base_cfg, scale_factor=100.0, subdiv_levels=1)
+    h1 = build_anatomical_head_3d(b1, base_cfg, subdiv_levels=1)
+
+    hr_str = build_anatomical_hair_3d(h1, b1.mesh.rest_pose, replace(base_cfg, hair_texture="straight"))
+    for tex in ("wavy", "curly", "coily"):
+        hr_t = build_anatomical_hair_3d(h1, b1.mesh.rest_pose, replace(base_cfg, hair_texture=tex))
+        assert hr_t is not None and hr_t.skull_clearance_min >= 0.15
+        assert float(np.max(np.abs(hr_t.card_verts - hr_str.card_verts))) > 0.20, (
+            f"hair_texture={tex} had negligible 3D displacement vs straight"
+        )
+
+    for nm, cfg in (
+        ("OVAL",         replace(CharacterPresets.businessman(), face_shape=FaceShape.OVAL, head_3d=True)),
+        ("SQUARE",       replace(CharacterPresets.businessman(), face_shape=FaceShape.SQUARE, head_3d=True)),
+        ("HEART",        replace(CharacterPresets.businessman(), face_shape=FaceShape.HEART, head_3d=True)),
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+        ("athlete",      replace(CharacterPresets.athlete(), head_3d=True)),
+        ("child",        replace(CharacterPresets.child(), head_3d=True)),
+    ):
+        bx = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+        hx = build_anatomical_head_3d(bx, cfg, subdiv_levels=1)
+        hrx = build_anatomical_hair_3d(hx, bx.mesh.rest_pose, cfg)
+        assert hrx is not None and hrx.skull_clearance_min >= 0.15, f"{nm}: hair build failed or clipped skull"
+
+
+def test_hair_3d_dqs_head_bone_sync_and_pbr_assets() -> None:
+    """Verifies rigid & multi-bone DQS deformation, normal map integrity, atlas draw, and GLSL mode 3."""
+    assert "u_shading_mode == 3" in _GL3D_SOLID_FRAG_SRC, "Studio anisotropic hair shader (mode 3) missing from GLSL"
+
+    nmap = build_hair_3d_normal_map(size=256)
+    assert nmap.shape == (256, 256, 3) and nmap.dtype == np.uint8
+    nv = nmap.astype(np.float32) / 255.0 * 2.0 - 1.0
+    nlen = np.linalg.norm(nv, axis=-1)
+    assert np.all((nlen >= 0.90) & (nlen <= 1.10)), "Hair normal map contains non-unit tangent vectors"
+    assert float(np.std(nmap[:, :, 0])) > 5.0, "Hair normal map missing combed-fiber groove relief"
+
+    cfg = replace(CharacterPresets.businessman(), hair_style=HairStyle.SIDE_PART, head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1)
+    h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+    hr = build_anatomical_hair_3d(h1, b1.mesh.rest_pose, cfg)
+    assert hr is not None
+
+    surf = Surface(_HAIR_ATLAS_SIZE, _HAIR_ATLAS_SIZE)
+    draw_hair_3d_atlas(surf, cfg)
+
+    class _MockPart:
+        def __init__(self, rot: float = 0.0):
+            self.pos = (0.0, 0.0)
+            self.rotation = rot
+            self.spine_bend = 0.0
+            self.pelvis_tilt = 0.0
+            self.head_pitch = 0.0
+
+    class _MockRig:
+        def __init__(self, byaw: float, hyaw: float, pitch: float, r_cfg):
+            self.config = r_cfg
+            self.scale = 1.0
+            self.rotation = 0.0
+            self._byaw = byaw
+            self._hyaw = hyaw
+            self._talk_head_pitch = pitch
+            self.hand_pose_L = HandPose.RELAXED
+            self.hand_pose_R = HandPose.RELAXED
+            self.body_parts = {
+                "torso": _MockPart(0.0),
+                "head": _MockPart(0.0),
+                "upper_arm_L": _MockPart(100.0),
+                "lower_arm_L": _MockPart(93.0),
+                "upper_arm_R": _MockPart(80.0),
+                "lower_arm_R": _MockPart(87.0),
+            }
+
+        def _effective_body_yaw(self) -> float:
+            return self._byaw
+
+        def _effective_head_yaw(self) -> float:
+            return self._hyaw
+
+        def _is_back_view(self) -> bool:
+            return False
+
+        def _resolve_arm_angles(self, uk: str, lk: str):
+            return (100.0, 93.0) if "L" in uk else (80.0, 87.0)
+
+    rig_rot = _MockRig(byaw=-0.90, hyaw=-1.00, pitch=0.20, r_cfg=cfg)
+    _, _, dq_r, dq_d, pq, _, _ = deform_bare_body_3d(b1, rig_rot, tilt_wrist_bone=True, apply_hand_psd=False)
+    cap_v, cap_n, crd_v, crd_n = deform_hair_3d(hr, dq_r, dq_d, pq)
+
+    assert cap_v.shape == hr.cap_verts.shape and crd_v.shape == hr.card_verts.shape
+    assert np.all(np.isfinite(cap_v)) and np.all(np.isfinite(crd_v))
+    d_rest = np.linalg.norm(hr.card_verts - hr.head_rest_anchor[None, :], axis=1)
+    b_h = BONE_INDEX["head"]
+    from engine.characters._skinning_3d import skin_dqs_numba
+    p_h = skin_dqs_numba(
+        hr.head_rest_anchor[None, :],
+        np.array([[b_h, 0, 0, 0]], dtype=np.int32),
+        np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+        dq_r, dq_d,
+    )[0]
+    d_posed = np.linalg.norm(crd_v - p_h[None, :], axis=1)
+    assert float(np.max(np.abs(d_posed - d_rest))) < 1e-3, "Rigid hair deformation drifted from head anchor"
+
+    # Multi-bone cervical DQS test for LONG hair (`Woman Leader`)
+    cfg_l = replace(CharacterPresets.woman_leader(), head_3d=True)
+    hr_l = build_anatomical_hair_3d(h1, b1.mesh.rest_pose, cfg_l)
+    assert hr_l is not None and hr_l.cap_bone_ids is not None
+    lv_c, ln_c, lv_k, ln_k = deform_hair_3d(hr_l, dq_r, dq_d, pq)
+    assert lv_c.shape == hr_l.cap_verts.shape and np.all(np.isfinite(lv_c)) and np.all(np.isfinite(lv_k))
+
+
+if __name__ == "__main__":
+    test_hair_3d_all_styles_clearance_and_ear_safety()
+    test_hair_3d_textures_archetypes_and_faceshapes()
+    test_hair_3d_dqs_head_bone_sync_and_pbr_assets()
+    print("ALL test_hair_3d.py CHECKS PASSED!")

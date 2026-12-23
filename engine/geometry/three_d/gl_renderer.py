@@ -191,7 +191,7 @@ class GL3DRenderer(_GL3DBufferMixin):
             ("u_alpha_pass", int(alpha_pass)),
             ("u_depth_bias", float(getattr(mat, "wire_depth_bias", 0.0))),
             ("u_is_wireframe", 1 if (getattr(mesh, "is_wireframe_mesh", False) or getattr(mat, "is_wireframe", False)) else 0),
-            ("u_shading_mode", 2 if getattr(mat, "shading_mode", "pbr") == "studio_skin" else (1 if getattr(mat, "shading_mode", "pbr") == "2d_srgb" else 0)),
+            ("u_shading_mode", 3 if getattr(mat, "shading_mode", "pbr") == "studio_hair" else (2 if getattr(mat, "shading_mode", "pbr") == "studio_skin" else (1 if getattr(mat, "shading_mode", "pbr") == "2d_srgb" else 0))),
         ):
             self._safe_uniform(prog, name, val)
         self._upload_clip_uniforms(prog, mesh, include_rim=True)

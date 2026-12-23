@@ -43,6 +43,15 @@ from ._head_3d import (
     draw_eyebrow_3d_atlas,
     draw_head_3d_atlas,
 )
+from ._hair_3d import (
+    Hair3DData,
+    _HAIR_ATLAS_SIZE,
+    _HAIR_NORM_SIZE,
+    build_anatomical_hair_3d,
+    build_hair_3d_normal_map,
+    deform_hair_3d,
+    draw_hair_3d_atlas,
+)
 from ._cloth_solver_3d import (
     compute_cloth_cast_shadow_on_skin_numba,
     compute_garment_dynamic_ao_numba,
@@ -2193,6 +2202,8 @@ def _release_hybrid_state(state: Dict[str, Any]) -> None:
         "mesh_head_eyelids",
         "mesh_head_brows",
         "mesh_head_mouth",
+        "mesh_head_hair_cap",
+        "mesh_head_hair_cards",
     ):
         mesh = state.get(key)
         if mesh is not None:
@@ -2397,6 +2408,11 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     mesh_head_eyelids: Optional[GL3DMesh] = None
     mesh_head_brows: Optional[GL3DMesh] = None
     mesh_head_mouth: Optional[GL3DMesh] = None
+    hair_3d: Optional[Hair3DData] = None
+    hair_atlas: Optional[Surface] = None
+    hair_norm_map: Optional[np.ndarray] = None
+    mesh_head_hair_cap: Optional[GL3DMesh] = None
+    mesh_head_hair_cards: Optional[GL3DMesh] = None
     if use_head_3d and bool(getattr(hyb, "is_bare_body", False)):
         head_3d = build_anatomical_head_3d(hyb, cfg, subdiv_levels=1)
         head_atlas = Surface(_HEAD_ATLAS_SIZE, _HEAD_ATLAS_SIZE)
@@ -2541,6 +2557,59 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             head_3d.mouth_tris[:, [0, 2, 1]], material=mat_mouth,
         )
 
+        # Phase 10A/10B Studio 3D Hair Assembly (opaque scalp under-cap + 2-pass Kajiya-Kay arched hair cards!)
+        hair_3d = build_anatomical_hair_3d(head_3d, hyb.mesh.rest_pose, cfg)
+        if hair_3d is not None:
+            hair_atlas = Surface(_HAIR_ATLAS_SIZE, _HAIR_ATLAS_SIZE)
+            draw_hair_3d_atlas(hair_atlas, cfg)
+            hair_norm_map = build_hair_3d_normal_map(size=_HAIR_NORM_SIZE)
+            mat_hair_cap = GL3DMaterial(
+                color=(1.0, 1.0, 1.0, 1.0),
+                albedo_texture=hair_atlas,
+                normal_texture=hair_norm_map,
+                normal_scale=0.36,
+                shading_mode="studio_hair",
+                cull_backfaces=False,
+                opacity=1.0,
+                roughness=0.40,
+                metallic=0.0,
+                ambient=0.22,
+                specular_strength=0.78,
+                rim_strength=0.10,
+                rim_color=(1.0, 0.97, 0.93),
+                env_strength=0.05,
+                cast_shadows=False,
+                receive_shadows=False,
+            )
+            mesh_head_hair_cap = GL3DMesh(
+                hair_3d.cap_verts, hair_3d.cap_norms, hair_3d.cap_colors,
+                hair_3d.cap_tris[:, [0, 2, 1]],
+                uvs=hair_3d.cap_uvs, material=mat_hair_cap,
+            )
+            mat_hair_cards = GL3DMaterial(
+                color=(1.0, 1.0, 1.0, 1.0),
+                albedo_texture=hair_atlas,
+                normal_texture=hair_norm_map,
+                normal_scale=0.34,
+                shading_mode="studio_hair",
+                cull_backfaces=False,
+                opacity=1.0,
+                roughness=0.36,
+                metallic=0.0,
+                ambient=0.22,
+                specular_strength=0.84,
+                rim_strength=0.11,
+                rim_color=(1.0, 0.97, 0.93),
+                env_strength=0.06,
+                cast_shadows=False,
+                receive_shadows=False,
+            )
+            mesh_head_hair_cards = GL3DMesh(
+                hair_3d.card_verts, hair_3d.card_norms, hair_3d.card_colors,
+                hair_3d.card_tris[:, [0, 2, 1]],
+                uvs=hair_3d.card_uvs, material=mat_hair_cards,
+            )
+
     state = {
         "cfg_sig": cfg_sig,
         "hyb": hyb,
@@ -2581,6 +2650,11 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         "mesh_head_eyelids": mesh_head_eyelids,
         "mesh_head_brows": mesh_head_brows,
         "mesh_head_mouth": mesh_head_mouth,
+        "hair_3d": hair_3d,
+        "hair_atlas": hair_atlas,
+        "hair_norm_map": hair_norm_map,
+        "mesh_head_hair_cap": mesh_head_hair_cap,
+        "mesh_head_hair_cards": mesh_head_hair_cards,
     }
     rig._state_hybrid_3d = state
     return state
@@ -3003,6 +3077,9 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     mesh_head_eyelids: Optional[GL3DMesh] = state.get("mesh_head_eyelids")
     mesh_head_brows: Optional[GL3DMesh] = state.get("mesh_head_brows")
     mesh_head_mouth: Optional[GL3DMesh] = state.get("mesh_head_mouth")
+    hair_3d: Optional[Hair3DData] = state.get("hair_3d")
+    mesh_head_hair_cap: Optional[GL3DMesh] = state.get("mesh_head_hair_cap")
+    mesh_head_hair_cards: Optional[GL3DMesh] = state.get("mesh_head_hair_cards")
     has_head_3d = (head_3d is not None and mesh_head_skin is not None)
 
     # Run Numba DQS + XPBD Soft-Tissue Physics on connected torso + arms (XPBD gated off distal hand)
@@ -3465,6 +3542,12 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
                 mesh_head_brows.update_geometry(verts=hb_v, normals=hb_n)
             if mesh_head_mouth is not None:
                 mesh_head_mouth.update_geometry(verts=hm_v, normals=hm_n)
+            if hair_3d is not None and (mesh_head_hair_cap is not None or mesh_head_hair_cards is not None):
+                hcap_v, hcap_n, hcrd_v, hcrd_n = deform_hair_3d(hair_3d, dq_r, dq_d, posed_quats)
+                if mesh_head_hair_cap is not None:
+                    mesh_head_hair_cap.update_geometry(verts=hcap_v, normals=hcap_n)
+                if mesh_head_hair_cards is not None:
+                    mesh_head_hair_cards.update_geometry(verts=hcrd_v, normals=hcrd_n)
 
     canvas = getattr(surface, "canvas", None)
     use_cache = getattr(rig, "enable_stamp_cache", True) and (canvas is not None)
@@ -3497,6 +3580,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         m for m in (
             mesh_base_cloth, mesh_base_skin, mesh_garment_cloth, mesh_legs,
             mesh_head_skin, mesh_head_ears, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
+            mesh_head_hair_cap, mesh_head_hair_cards,
         ) if m is not None
     ]
     if not _composite_gl_pass(
