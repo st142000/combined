@@ -477,9 +477,15 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             top_x_e = float(er_v[top_e_m, 0].max())
             mid_x_e = float(er_v[mid_e_m, 0].max())
             lobe_x_e = float(er_v[lobe_e_m, 0].max())
-            assert top_x_e <= mid_x_e - 0.25, f"{nm}: top of ear flares wider than mid-ear (Spock horn: top={top_x_e:.2f} vs mid={mid_x_e:.2f})"
-            assert lobe_x_e <= mid_x_e - 0.30, f"{nm}: earlobe bulges wider than mid-ear (hook: lobe={lobe_x_e:.2f} vs mid={mid_x_e:.2f})"
-            assert lobe_x_e >= sk_ear_bot + sp.rx * 0.050, f"{nm}: earlobe too thin/pinched in front view (lobe_x={lobe_x_e:.2f} vs jaw={sk_ear_bot:.2f})"
+            assert top_x_e <= mid_x_e - 0.35, f"{nm}: top of ear flares wider than mid-ear (Spock horn: top={top_x_e:.2f} vs mid={mid_x_e:.2f})"
+            assert lobe_x_e <= mid_x_e - 0.35, f"{nm}: earlobe bulges wider than mid-ear (hook: lobe={lobe_x_e:.2f} vs mid={mid_x_e:.2f})"
+            assert lobe_x_e >= sk_ear_bot + sp.rx * 0.032, f"{nm}: earlobe too thin/pinched in front view (lobe_x={lobe_x_e:.2f} vs jaw={sk_ear_bot:.2f})"
+            # Zero-Gap Top & Bottom Skull Attachment Invariant in 0-deg Front View (ZERO detached ear tips!):
+            top_xmin_e = float(er_v[top_e_m, 0].min())
+            lobe_xmin_e = float(er_v[lobe_e_m, 0].min())
+            sk_ear_top = _eval_local_skull_abs_x(sp.ear_y + sp.ear_h * 0.44, sp.ear_z, sp, cfg)
+            assert top_xmin_e <= sk_ear_top + 0.35, f"{nm}: top of ear detached from temple (top_xmin={top_xmin_e:.2f} vs temple={sk_ear_top:.2f})"
+            assert lobe_xmin_e <= sk_ear_bot + 0.45, f"{nm}: earlobe detached from jaw (lobe_xmin={lobe_xmin_e:.2f} vs jaw={sk_ear_bot:.2f})"
 
         # 9. Realistic concave-DOWN Westmore/Farkas eyebrows:
         #    - Concave-down body curvature (`y(0.30) > linear chord(0->peak)`) -> ZERO angry V-slant!

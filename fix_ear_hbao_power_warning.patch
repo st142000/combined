@@ -1,0 +1,12 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -2010,7 +2010,7 @@
+                 # Sine of horizon elevation angle above vertex tangent plane (`dot(dir, N)`)
+                 sin_el = np.sum(D * N_e[:, None, :], axis=2) * inv_d
+                 # Smooth horizon blocker contribution (captures folded helix overhang, concha wall, tragus & retroauricular sulcus!)
+-                blk = np.where(valid & (sin_el > 0.16), ((sin_el - 0.16) / 0.84) ** 1.35 * np.exp(-dist2 * inv_2s2), 0.0)
++                blk = np.where(valid & (sin_el > 0.16), (np.maximum(0.0, (sin_el - 0.16) / 0.84) ** 1.35) * np.exp(-dist2 * inv_2s2), 0.0)
+                 # Top-k horizon mean approximates multi-sector hemisphere HBAO cleanly without flat-surface darkening
+                 n_k = min(24, blk.shape[1])
+                 top_blk = np.partition(blk, -n_k, axis=1)[:, -n_k:]
