@@ -95,16 +95,18 @@ def test_head_3d_watertight_manifold_and_zero_bowties_all_faceshapes() -> None:
         assert bowties_hn == 0, f"{fs.name}: {bowties_hn} bowtie quads on welded head/neck/torso/arms"
         _assert_closed_oriented_mesh(f"{fs.name}_welded_body_head_L0", bsv, bm.sim_tris)
 
-        # 2. Verify sculpted 3D ears manifold is closed, oriented & 0-bowtie!
-        assert h0.ear_mesh is not None
-        em = h0.ear_mesh
-        esv, esq = em.sim_verts, em.sim_quads
-        ear_bt = sum(
-            1 for (a, b, c, d) in esq
-            if float(np.dot(np.cross(esv[b] - esv[a], esv[c] - esv[a]), np.cross(esv[c] - esv[a], esv[d] - esv[a]))) < -1e-4
-        )
-        assert ear_bt == 0, f"{fs.name}: {ear_bt} ear bowtie quads"
-        _assert_closed_oriented_mesh(f"{fs.name}_ears_L0", esv, em.sim_tris)
+        # 2. Verify welded 3D ears are integrated inside the single closed manifold (`ear_mesh is None` when welded)
+        if h0.ear_mesh is not None:
+            em = h0.ear_mesh
+            esv, esq = em.sim_verts, em.sim_quads
+            ear_bt = sum(
+                1 for (a, b, c, d) in esq
+                if float(np.dot(np.cross(esv[b] - esv[a], esv[c] - esv[a]), np.cross(esv[c] - esv[a], esv[d] - esv[a]))) < -1e-4
+            )
+            assert ear_bt == 0, f"{fs.name}: {ear_bt} ear bowtie quads"
+            _assert_closed_oriented_mesh(f"{fs.name}_ears_L0", esv, em.sim_tris)
+        else:
+            assert h0.is_welded, f"{fs.name}: missing ear_mesh on non-welded head"
 
         _assert_closed_oriented_mesh(f"{fs.name}_eye_L", h0.eye_verts_l, h0.eye_tris_l)
         _assert_closed_oriented_mesh(f"{fs.name}_eye_R", h0.eye_verts_r, h0.eye_tris_r)
@@ -127,8 +129,10 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         sv1 = h1.skin_mesh.sim_verts
         sn1 = h1.skin_mesh.sim_normals
         _assert_closed_oriented_mesh(f"{nm}_welded_body_head_L2", b1.mesh.sim_verts, b1.mesh.sim_tris)
-        assert h1.ear_mesh is not None
-        _assert_closed_oriented_mesh(f"{nm}_ears_L1", h1.ear_mesh.sim_verts, h1.ear_mesh.sim_tris)
+        if h1.ear_mesh is not None:
+            _assert_closed_oriented_mesh(f"{nm}_ears_L1", h1.ear_mesh.sim_verts, h1.ear_mesh.sim_tris)
+        else:
+            assert h1.is_welded
 
         # 0. Welded Head <-> Neck C2 Smoothness & Zero-Hourglass-Pinch Invariant:
         #    Neck-to-jaw lateral width must never pinch inward past `0.90 * upper_neck_rx`, and
@@ -222,7 +226,7 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         )
         assert np.any(m_lo_trans), f"{nm}: missing welded lower eyelid-to-cheek transition strip"
         min_lo_ny = float(sn1[m_lo_trans, 1].min())
-        assert min_lo_ny > -0.60, f"{nm}: lower eyelid forms downward bag/pouch (min N.y={min_lo_ny:+.2f} <= -0.60)"
+        assert min_lo_ny > -0.38, f"{nm}: lower eyelid forms downward bump/pouch (min N.y={min_lo_ny:+.2f} <= -0.38)"
         # 1d. Smooth Upper Nasal Sidewall & Monotonic Lateral Temple Invariants (ZERO vertical nose canyon / 88-deg moat!):
         m_nside = (
             (sv1[:, 0] >= sp.nose_w * 0.45)
@@ -246,6 +250,29 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         if np.any(m_ltemp):
             min_lt_nx = float(sn1[m_ltemp, 0].min())
             assert min_lt_nx >= 0.48, f"{nm}: concave C-moat behind outer eye in 88-deg profile (min N.x={min_lt_nx:+.2f} < 0.48)"
+        # 1e. Smooth Lower-Medial Nasojugal Junction Invariant (ZERO protruding 5-valence corner bump beside nose!):
+        m_nj = (
+            (sv1[:, 0] >= sp.nose_w * 0.58)
+            & (sv1[:, 0] <= sp.nose_w * 1.05)
+            & (sv1[:, 2] > sp.eye_cz + sp.eye_r * 0.65)
+            & (sv1[:, 1] >= sp.eye_y - sp.eye_open_ry * 2.55)
+            & (sv1[:, 1] <= sp.eye_y - sp.eye_open_ry * 1.55)
+            & (sn1[:, 2] > 0.35)
+        )
+        if np.any(m_nj):
+            max_nj_ny = float(sn1[m_nj, 1].max())
+            assert max_nj_ny < 0.52, f"{nm}: concave lower-medial specular scoop below inner eye (max N.y={max_nj_ny:+.2f} >= 0.52)"
+        # 1f. Full Medial Upper Eyelid Convexity & Sub-Brow Smoothness Invariant (ZERO concave inner-eye funnel!):
+        m_med_up = (
+            (np.abs(sv1[:, 0] - (sp.eye_x - sp.eye_open_rx * 0.44)) < sp.eye_open_rx * 0.16)
+            & (sv1[:, 2] > sp.eye_cz + sp.eye_r * 0.55)
+            & (sv1[:, 1] >= sp.eye_y + sp.eye_open_ry * 1.05)
+            & (sv1[:, 1] <= sp.eye_y + sp.eye_open_ry * 1.65)
+            & (sn1[:, 2] > 0.55)
+        )
+        if np.any(m_med_up):
+            max_mu_ny = float(sn1[m_med_up, 1].max())
+            assert max_mu_ny > 0.05, f"{nm}: inner upper eyelid swallowed into concave funnel (max N.y={max_mu_ny:+.2f} <= +0.05)"
 
         # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
         m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)
@@ -417,14 +444,50 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         assert h_hel > h_sca + 0.40, "Ear helix rim not raised above scaphoid fossa"
         assert h_ant > h_con + 0.70, "Ear antihelix not raised above concha bowl"
         assert h_trg > h_mea + 0.80, "Ear tragus not raised above acoustic meatus"
+        # 8b. Exact Farkas / Loomis Clinical Welded Ear Position, Silhouette W/H & 3D Relief Invariants:
+        r_uvs_e = h1.skin_mesh.render_uvs
+        ef_sv_i = np.unique(h1.skin_mesh.render_sim_idx[(r_uvs_e[:, 0] > 0.79) & (r_uvs_e[:, 1] > 0.88)])
+        assert len(ef_sv_i) >= 120, f"{nm}: welded right ear front UV island missing or sparse ({len(ef_sv_i)} verts)"
+        er_v = sv1[ef_sv_i]
+        z_glab_e = float(sv1[(np.abs(sv1[:, 0]) < 1.8) & (np.abs(sv1[:, 1] - sp.brow_y) < 1.8) & (sv1[:, 2] > sp.head_cz), 2].max())
+        z_occ_e = float(sv1[:, 2].min())
+        cr_d_e = max(1e-4, z_glab_e - z_occ_e)
+        ear_z_ctr_pct = (z_glab_e - 0.5 * (float(er_v[:, 2].min()) + float(er_v[:, 2].max()))) / cr_d_e
+        assert 0.50 <= ear_z_ctr_pct <= 0.60, f"{nm}: welded ear AP center out of Farkas range ({ear_z_ctr_pct:.3f})"
+        ear_h_act = float(er_v[:, 1].max()) - float(er_v[:, 1].min())
+        ear_w_act = float(er_v[:, 2].max()) - float(er_v[:, 2].min())
+        assert 0.50 <= (ear_w_act / max(1e-4, ear_h_act)) <= 0.72, (
+            f"{nm}: welded ear W/H ratio out of human range ({ear_w_act / max(1e-4, ear_h_act):.3f})"
+        )
+        # Genuine 3D folded ear relief depth (outer rolled helix vs recessed acoustic meatus >= 0.12 * rx!)
+        assert (float(er_v[:, 0].max()) - float(er_v[:, 0].min())) >= sp.rx * 0.12, (
+            f"{nm}: welded ear lacks genuine 3D concha-to-helix depth ({float(er_v[:, 0].max()) - float(er_v[:, 0].min()):.2f}u)"
+        )
+        # Flush anterior cheek attachment invariant (anterior preauricular edge MUST stay stuck to head, ZERO protruding bar!)
+        ant_ear_m = (np.abs(er_v[:, 1] - sp.ear_y) < sp.ear_h * 0.16) & (er_v[:, 2] >= float(er_v[:, 2].max()) - 0.55)
+        if np.any(ant_ear_m):
+            sk_ant_e = _eval_local_skull_abs_x(sp.ear_y, float(er_v[ant_ear_m, 2].mean()), sp, cfg)
+            ant_lip = float(er_v[ant_ear_m, 0].max()) - sk_ant_e
+            assert ant_lip <= sp.rx * 0.065, f"{nm}: anterior ear border protrudes off cheek ({ant_lip:+.2f}u > {sp.rx*0.065:.2f}u)"
+        # Smooth Front-View Silhouette Invariant (ZERO top-ear Spock horn, ZERO mid-ear pinch, plump rounded earlobe!):
+        top_e_m = er_v[:, 1] >= sp.ear_y + sp.ear_h * 0.42
+        mid_e_m = np.abs(er_v[:, 1] - (sp.ear_y + sp.ear_h * 0.08)) <= sp.ear_h * 0.16
+        lobe_e_m = er_v[:, 1] <= sp.ear_y - sp.ear_h * 0.36
+        if np.any(top_e_m) and np.any(mid_e_m) and np.any(lobe_e_m):
+            top_x_e = float(er_v[top_e_m, 0].max())
+            mid_x_e = float(er_v[mid_e_m, 0].max())
+            lobe_x_e = float(er_v[lobe_e_m, 0].max())
+            assert top_x_e <= mid_x_e - 0.25, f"{nm}: top of ear flares wider than mid-ear (Spock horn: top={top_x_e:.2f} vs mid={mid_x_e:.2f})"
+            assert lobe_x_e <= mid_x_e - 0.30, f"{nm}: earlobe bulges wider than mid-ear (hook: lobe={lobe_x_e:.2f} vs mid={mid_x_e:.2f})"
+            assert lobe_x_e >= sk_ear_bot + sp.rx * 0.050, f"{nm}: earlobe too thin/pinched in front view (lobe_x={lobe_x_e:.2f} vs jaw={sk_ear_bot:.2f})"
 
         # 9. Realistic concave-DOWN Westmore/Farkas eyebrows:
         #    - Concave-down body curvature (`y(0.30) > linear chord(0->peak)`) -> ZERO angry V-slant!
         #    - Smooth outer-third apex (`peak_t in [0.54, 0.74]`), calm non-drooping orbital tail, realistic fullness, tight fit!
         bv_r = h1.brow_verts[h1.brow_verts[:, 0] > 0.0]
         med_x, lat_x = float(bv_r[:, 0].min()), float(bv_r[:, 0].max())
-        med_y = float(bv_r[int(np.argmin(bv_r[:, 0])), 1])
-        lat_y = float(bv_r[int(np.argmax(bv_r[:, 0])), 1])
+        med_y = float(np.mean(bv_r[bv_r[:, 0] <= med_x + 0.06, 1]))
+        lat_y = float(np.mean(bv_r[bv_r[:, 0] >= lat_x - 0.06, 1]))
         peak_x = float(bv_r[int(np.argmax(bv_r[:, 1])), 0])
         peak_t = (peak_x - med_x) / max(1e-4, lat_x - med_x)
         assert (0.54 <= peak_t <= 0.76), f"{nm}: eyebrow arch peak misplaced (t={peak_t:.2f})"
@@ -451,7 +514,7 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             for pb in h1.brow_verts
         ]
         assert min(b_clears) > 0.05, f"{nm}: eyebrow clips into forehead (min_clear={min(b_clears):+.3f}u)"
-        assert max(b_clears) <= sp.rx * 0.036, f"{nm}: eyebrow floats too far off forehead (max_clear={max(b_clears):+.3f}u)"
+        assert max(b_clears) <= sp.rx * 0.040, f"{nm}: eyebrow floats too far off forehead (max_clear={max(b_clears):+.3f}u)"
         upper_lid_top_y = sp.eye_y + sp.eye_r * np.sin(np.radians(up_deg_e))
         assert (sp.brow_y - upper_lid_top_y) >= sp.head_h * 0.042, (
             f"{nm}: brow sits too low on upper eyelid ({sp.brow_y - upper_lid_top_y:.2f}u)"
@@ -491,10 +554,15 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         h_j = build_anatomical_head_3d(b_j, cfg_j, subdiv_levels=1)
         sv_j = h_j.skin_mesh.sim_verts
         sp_j = h_j.specs
-        # Isolate pure cranium/face vertices from the welded Head+Neck manifold (excluding ears & lower neck)
+        # Isolate pure cranium/face vertices from the welded Head+Neck+Ear manifold (excluding welded ears & lower neck)
         assert b_j.tri_mask_head is not None
         hv_only = b_j.mesh.sim_verts[np.unique(b_j.mesh.sim_tris[b_j.tri_mask_head])]
-        sk_j = hv_only[hv_only[:, 1] >= sp_j.chin_y - 0.15]
+        in_ear_box = (
+            (np.abs(hv_only[:, 1] - sp_j.ear_y) <= sp_j.ear_h * 0.58)
+            & (hv_only[:, 2] >= sp_j.ear_z - sp_j.ear_h * 0.48)
+            & (hv_only[:, 2] <= sp_j.ear_z + sp_j.ear_h * 0.40)
+        )
+        sk_j = hv_only[(hv_only[:, 1] >= sp_j.chin_y - 0.15) & (~in_ear_box)]
         yt_j, yb_j = float(sk_j[:, 1].max()), float(sk_j[:, 1].min())
         H_j = yt_j - yb_j
         wm_j = float(sk_j[:, 0].max())

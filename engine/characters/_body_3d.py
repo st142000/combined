@@ -964,11 +964,15 @@ def build_bare_anatomical_body(
         _cid_nk = str(getattr(config, "character_id", "") or "").lower()
         _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
         _is_ch_nk = (_cid_nk == "child") or (_bt_nk == "child")
+        _is_fem_nk = (
+            str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
+            or _cid_nk in ("woman_leader", "flavia", "female")
+        )
         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
-        _rx_mul = 1.00 if _is_ch_nk else (1.11 if _is_ath_nk else 1.05)
-        _rz_mul = 1.10 if _is_ch_nk else (1.16 if _is_ath_nk else 1.14)
-        nk_r_x = min(sh_x_hyb * 0.485, nk_r_x * _rx_mul)
-        nk_r_z = min(td_base * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
+        _rx_mul = 1.04 if _is_ch_nk else (1.16 if _is_ath_nk else (1.07 if _is_fem_nk else 1.11))
+        _rz_mul = 1.18 if _is_ch_nk else (1.30 if _is_ath_nk else (1.20 if _is_fem_nk else 1.26))
+        nk_r_x = min(sh_x_hyb * 0.510, nk_r_x * _rx_mul)
+        nk_r_z = min(td_base * 0.405, nk_r_x * 1.00, nk_r_z * _rz_mul)
     # Monotonic Y spacing (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`) and smooth Z sweep
     # with ZERO inward trench and ZERO downward-facing overhanging shelf across the front throat!
     nk_zc_top = tw_2d * 0.088
@@ -992,7 +996,8 @@ def build_bare_anatomical_body(
         trap_rz_f = max(nk_r_z * 0.94, z_f_trap_3d - nk_zc_trap)
         nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 1.00)
         nb_rz_f = max(1.0, z_f_base_3d - nb_zc_eff)
-        nb_rz_b = nk_r_z * 1.00
+        nb_rz_b = nk_r_z * 1.06
+        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.06)
     y_trap = th * 0.490
     y_nk_base = th * 0.514
     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
@@ -1334,6 +1339,8 @@ def build_bare_anatomical_body(
     is_eyelid_inner_tri = np.zeros(n_q * 2, dtype=bool)
     is_eyelid_rim_tri = np.zeros(n_q * 2, dtype=bool)
     is_eyelid_socket_tri = np.zeros(n_q * 2, dtype=bool)
+    is_ear_tri = np.zeros(n_q * 2, dtype=bool)
+    is_ear_front_tri = np.zeros(n_q * 2, dtype=bool)
     for fi, zn in enumerate(sub.quad_zones):
         if zn == "arm_L_lower":
             is_l_low[fi * 2] = True
@@ -1341,9 +1348,15 @@ def build_bare_anatomical_body(
         elif zn == "arm_R_lower":
             is_r_low[fi * 2] = True
             is_r_low[fi * 2 + 1] = True
-        elif zn in ("head_skin", "head_eyelid_outer", "head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket"):
+        elif zn in ("head_skin", "head_eyelid_outer", "head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket", "head_ear_back", "head_ear_rim", "head_ear_front"):
             is_head_skin_tri[fi * 2] = True
             is_head_skin_tri[fi * 2 + 1] = True
+            if zn in ("head_ear_back", "head_ear_rim", "head_ear_front"):
+                is_ear_tri[fi * 2] = True
+                is_ear_tri[fi * 2 + 1] = True
+                if zn == "head_ear_front":
+                    is_ear_front_tri[fi * 2] = True
+                    is_ear_front_tri[fi * 2 + 1] = True
             if zn == "head_eyelid_outer":
                 is_eyelid_outer_tri[fi * 2] = True
                 is_eyelid_outer_tri[fi * 2 + 1] = True
@@ -1401,6 +1414,8 @@ def build_bare_anatomical_body(
         is_eyelid_inner_sim = np.zeros(n_sv, dtype=bool)
         is_eyelid_rim_sim = np.zeros(n_sv, dtype=bool)
         is_eyelid_socket_sim = np.zeros(n_sv, dtype=bool)
+        is_ear_sim = np.zeros(n_sv, dtype=bool)
+        is_ear_front_sim = np.zeros(n_sv, dtype=bool)
         if np.any(is_eyelid_outer_tri):
             is_eyelid_outer_sim[np.unique(mesh.sim_tris[is_eyelid_outer_tri])] = True
         if np.any(is_eyelid_inner_tri):
@@ -1409,6 +1424,10 @@ def build_bare_anatomical_body(
             is_eyelid_rim_sim[np.unique(mesh.sim_tris[is_eyelid_rim_tri])] = True
         if np.any(is_eyelid_socket_tri):
             is_eyelid_socket_sim[np.unique(mesh.sim_tris[is_eyelid_socket_tri])] = True
+        if np.any(is_ear_tri):
+            is_ear_sim[np.unique(mesh.sim_tris[is_ear_tri])] = True
+        if np.any(is_ear_front_tri):
+            is_ear_front_sim[np.unique(mesh.sim_tris[is_ear_front_tri])] = True
         from ._head_3d import apply_welded_head_detail_and_harmonic_neck
         apply_welded_head_detail_and_harmonic_neck(
             mesh, is_head_skin_pure, is_head_neck_sim, is_head_skin_tri,
@@ -1417,6 +1436,8 @@ def build_bare_anatomical_body(
             is_eyelid_rim_sim=is_eyelid_rim_sim,
             is_eyelid_socket_sim=is_eyelid_socket_sim,
             is_eyelid_outer_sim=is_eyelid_outer_sim,
+            is_ear_sim=is_ear_sim,
+            is_ear_front_sim=is_ear_front_sim,
         )
 
     b0_arr = mesh.bone_ids[:, 0]

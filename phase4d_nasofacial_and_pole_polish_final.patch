@@ -1,0 +1,101 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -540,8 +540,14 @@
+             or cid_o in ("woman_leader", "flavia", "female")
+         ) if config is not None else False
+         brow_amp = 0.036 if (is_fem_o or sp.is_child) else 0.048
+-        brow_ridge = _gauss(y - (sp.brow_y + sp.ry * 0.020), sp.ry * 0.155) * _gauss(abs(dx_f) - sp.eye_x * 0.88, sp.rx * 0.44)
+-        glabella = _gauss(y - (sp.brow_y + sp.ry * 0.012), sp.ry * 0.155) * _gauss(dx_f, sp.rx * 0.24)
++        # Asymmetric vertical sigma (`0.155*ry` upward into forehead, `0.112*ry` downward into orbit) so the
++        # supraorbital brow fullness blends softly into the forehead without bleeding a ghost ridge below the inner eye!
++        brow_yc = sp.brow_y + sp.ry * 0.020
++        brow_sy = sp.ry * (0.155 if y >= brow_yc else 0.112)
++        brow_ridge = _gauss(y - brow_yc, brow_sy) * _gauss(abs(dx_f) - sp.eye_x * 0.88, sp.rx * 0.44)
++        glab_yc = sp.brow_y + sp.ry * 0.012
++        glab_sy = sp.ry * (0.155 if y >= glab_yc else 0.115)
++        glabella = _gauss(y - glab_yc, glab_sy) * _gauss(dx_f, sp.rx * 0.24)
+         z += f_mask * sp.rx * (brow_amp * brow_ridge + 0.032 * glabella)
+ 
+         # True clinical Hertel lateral orbital rim: restrained bony margin cleanly BEHIND the corneal apex (`~9-14 mm`)
+@@ -581,7 +587,7 @@
+                 lx_e / max(1e-4, sp.eye_open_rx * 1.65),
+                 (ey_d + sp.eye_open_ry * 2.65) / max(1e-4, sp.eye_open_ry * 2.55),
+             )
+-            z -= f_mask * sp.rx * 0.024 * math.exp(-0.5 * r_inf * r_inf) * inf_guard
++            z -= f_mask * sp.rx * 0.015 * math.exp(-0.5 * r_inf * r_inf) * inf_guard
+ 
+             # Strictly C2-bounded shallow orbital cradle tucked cleanly BEHIND the 3D eyelid margins (`r_ap <= 1.24`):
+             #   - Smooth C2 vertical scale `vy_sc` (eliminates horizontal `ly_e == 0` corner kink!)
+@@ -653,8 +659,8 @@
+             wall_w = sp.nose_w * (0.72 + 0.24 * (t_lin ** 0.95))
+ 
+             w_dors_x = _supergauss(dx_f, dors_w, p=2.4)
+-            u_wall = min(1.0, abs_x / max(1e-4, wall_w))
+-            w_side_x = 1.0 - (u_wall * u_wall * (3.0 - 2.0 * u_wall))
++            # C2 quintic lateral nasal sidewall taper (zero curvature-kink vertical crease where nose meets cheek!)
++            w_side_x = 1.0 - _smootherstep(0.0, max(1e-4, wall_w * 1.14), abs_x)
+             z += f_mask * protrude_base * dors_line * w_br_fade * (0.46 * w_dors_x + 0.54 * w_side_x)
+ 
+             # 3b. Restored Pre-Phase3m Softly Rounded Spherical Nasal Tip Lobule + Smooth Infratip Roll
+@@ -1084,13 +1090,15 @@
+                 xr_n = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_n, sp, config)[0]))
+                 phi_n = math.asin(max(-0.985, min(0.985, x_new / xr_n)))
+                 _, _, z_new = _eval_craniofacial_macro(phi_n, vl_n, sp, config)
+-                if loc_i == 0 and iy_tgt == iy_e1:
+-                    z_new -= sp.eye_r * 0.11
++                if loc_i == 0:
++                    # Keep BOTH medial orbital 5-valence poles (`iy_e1` & `iy_e0`) flush on the smooth nasojugal saddle
++                    # (eliminates the `+0.37u` local Z-peak right below the inner eye corner in 88-deg profile!)
++                    z_new -= sp.eye_r * (0.110 if iy_tgt == iy_e1 else 0.110)
+                 builder.verts[vid_o] = [float(x_new), float(y_new), float(z_new)]
+-        # Align mid-medial (`ix=4,8, iy=iy_em`) into the smooth medial lacrimal saddle (`dx=-0.10*open_rx`, `dz=-0.22*eye_r`)
++        # Align mid-medial (`ix=4,8, iy=iy_em`) into the smooth medial lacrimal saddle
+         # and mid-lateral (`ix=0,12, iy=iy_em`) cleanly onto eye-center elevation on the curved temporal wall!
+-        dz_med_sad = -0.44 if sp.is_child else -0.26
+-        dx_med_sad = -0.155 if sp.is_child else -0.110
++        dz_med_sad = -0.35 if sp.is_child else -0.19
++        dx_med_sad = -0.150 if sp.is_child else -0.105
+         for ix_m, dx_nudge, dz_nudge in (
+             ((8 if sgn_o > 0.0 else 4), dx_med_sad, dz_med_sad),
+             ((12 if sgn_o > 0.0 else 0), 0.0, 0.0),
+@@ -1494,7 +1502,7 @@
+             fair_mask &= (~is_eyelid_inner_sim)
+             fair_idx = np.nonzero(fair_mask)[0]
+             if len(fair_idx) > 0:
+-                x_nose_keep = float(sp.nose_w) * 0.48
++                x_nose_keep = float(sp.nose_w) * 0.42
+                 for _ in range(3):
+                     upd_pos = np.empty((len(fair_idx), 3), dtype=np.float32)
+                     for ii_f, vi in enumerate(fair_idx):
+@@ -1505,7 +1513,7 @@
+                             continue
+                         nbs = nbr_indices[st_n:en_n]
+                         avg_p = np.mean(sv[nbs], axis=0)
+-                        w_f = 0.34 * _smootherstep(x_nose_keep, x_nose_keep * 1.38, abs(float(sv[vi, 0])))
++                        w_f = 0.36 * _smootherstep(x_nose_keep, x_nose_keep * 1.24, abs(float(sv[vi, 0])))
+                         upd_pos[ii_f] = sv[vi] * (1.0 - w_f) + avg_p * w_f
+                     sv[fair_idx] = upd_pos
+ 
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -246,6 +246,18 @@
+         if np.any(m_ltemp):
+             min_lt_nx = float(sn1[m_ltemp, 0].min())
+             assert min_lt_nx >= 0.48, f"{nm}: concave C-moat behind outer eye in 88-deg profile (min N.x={min_lt_nx:+.2f} < 0.48)"
++        # 1e. Smooth Lower-Medial Nasojugal Junction Invariant (ZERO protruding 5-valence corner bump beside nose!):
++        m_nj = (
++            (sv1[:, 0] >= sp.nose_w * 0.58)
++            & (sv1[:, 0] <= sp.nose_w * 1.05)
++            & (sv1[:, 2] > sp.eye_cz + sp.eye_r * 0.65)
++            & (sv1[:, 1] >= sp.eye_y - sp.eye_open_ry * 2.55)
++            & (sv1[:, 1] <= sp.eye_y - sp.eye_open_ry * 1.55)
++            & (sn1[:, 2] > 0.35)
++        )
++        if np.any(m_nj):
++            max_nj_ny = float(sn1[m_nj, 1].max())
++            assert max_nj_ny < 0.64, f"{nm}: protruding nasojugal corner bump below inner eye (max N.y={max_nj_ny:+.2f} >= 0.64)"
+ 
+         # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
+         m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)

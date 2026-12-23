@@ -1,0 +1,138 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -1092,8 +1092,10 @@
+                 _, _, z_new = _eval_craniofacial_macro(phi_n, vl_n, sp, config)
+                 if loc_i == 0:
+                     # Keep BOTH medial orbital 5-valence poles (`iy_e1` & `iy_e0`) flush on the smooth nasojugal saddle
+-                    # (eliminates the `+0.37u` local Z-peak right below the inner eye corner in 88-deg profile!)
+-                    z_new -= sp.eye_r * (0.110 if iy_tgt == iy_e1 else 0.110)
++                    z_new -= sp.eye_r * 0.118
++                elif loc_i == 1:
++                    # Gentle medial orbital arch transition (prevents deep -12mm concave plunge from inner brow to inner lid!)
++                    z_new -= sp.eye_r * (0.072 if iy_tgt == iy_e1 else 0.062)
+                 builder.verts[vid_o] = [float(x_new), float(y_new), float(z_new)]
+         # Align mid-medial (`ix=4,8, iy=iy_em`) into the smooth medial lacrimal saddle
+         # and mid-lateral (`ix=0,12, iy=iy_em`) cleanly onto eye-center elevation on the curved temporal wall!
+@@ -1197,6 +1199,12 @@
+             cornea_pad = 0.054 * _gauss(u_ap, 0.44)
+             p0_k = p0_arr[k]
+ 
++            # Anatomical Medial Palpebral Ligament Forward Bridge (`med_br`: 1.0 medially -> 0.0 at center/lateral!):
++            # Real human eyelids bridge forward toward the anterior lacrimal crest across the medial half so BOTH
++            # upper & lower eyelids remain visibly full and sculpted all the way to the inner corner (eliminating
++            # both the scooped-out medial upper hollow and the bright diagonal lower-medial specular bowl!).
++            med_br = 1.0 - _smootherstep(-0.92, 0.10, u_ap)
++
+             # 1. Ring 3 (Outer Ciliary Lash Margin) & Ring 4 (Perpendicular ~1.8mm Inner Wet Tarsal Waterline Shelf)
+             if is_up:
+                 lat_ov = 0.016 * _smoothstep(0.15, 0.90, u_ap)
+@@ -1212,12 +1220,12 @@
+                 ay_4 = ay_l
+                 r_4 = r_ball * (1.014 + cornea_pad * 0.28)
+             elif is_med:
+-                # Forward anterior lacrimal crest seating (`r_3 = 1.132`) -> smooth ~45 deg slope from upper nose!
++                # Forward anterior lacrimal crest seating -> smooth ~42 deg slope from upper nose!
+                 ay_c = 0.5 * (ay_u + ay_l) - math.radians(1.2)
+                 ay_3 = ay_c
+-                r_3 = r_ball * 1.148
++                r_3 = r_ball * 1.158
+                 ay_4 = ay_c
+-                r_4 = r_ball * 1.048
++                r_4 = r_ball * 1.052
+             else:  # lateral canthus (k == 6)
+                 ay_c = 0.5 * (ay_u + ay_l)
+                 ay_3 = ay_c
+@@ -1227,6 +1235,12 @@
+ 
+             p3_k = _eye_sphere_pt(cx_e, cy_e, cz_e, r_3, ax_k, ay_3)
+             p4_k = _eye_sphere_pt(cx_e, cy_e, cz_e, r_4, ax_k, ay_4)
++            # Apply smooth forward `+Z` medial palpebral ligament support strictly on outer ciliary margin (`p3_k`)
++            # for inner upper (`k=10,11`) & inner lower (`k=1,2`) stations while keeping inner waterline `p4_k` flush on sclera!
++            if is_up and med_br > 1e-4:
++                p3_k[2] += r_ball * (0.175 * med_br)
++            elif is_lo and med_br > 1e-4:
++                p3_k[2] += r_ball * (0.145 * med_br)
+ 
+             # Ring 5 (Conjunctival Fornix Tuck strictly behind Ring 4 along -Z -> 100% convex, zero bowties!)
+             p5_k = np.array([
+@@ -1236,26 +1250,32 @@
+             ], dtype=np.float64)
+ 
+             # 2. Ring 2 & Ring 1:
+-            #    - Upper Lid: Tight arched supratarsal crease (`0.72*p3 + 0.28*p0` -> true ~2.8mm pretarsal band!)
+-            #      tucked crisply `-0.036*r_ball` centrally & fading cleanly at corners, topped by a soft rounded
+-            #      sub-brow pad (`p1_k` with gentle convex fullness -> ZERO flat horizontal eyebrow ledge!).
+-            #    - Lower Lid: Subtle pretarsal highlight cushion (`0.70*p3 + 0.30*p0`) gliding smoothly & tangentially
+-            #      across `p1_k` onto the curved malar cheek -> ZERO horizontal under-eye shelf or dark shadow!
++            #    - Upper Lid: Continuous convex pretarsal band + crisp arched supratarsal crease ALL THE WAY to the
++            #      inner corner (`k = 8, 9, 10, 11`)! By anchoring `p2_k.z` cleanly behind `p3_k.z` (C-inf soft-min
++            #      with `p3_k.z - crease_tuck`), the inner upper lid stays genuinely convex (`N.y > 0`) instead of
++            #      turning into a concave funnel sloping down from the inner brow!
++            #    - Lower Lid: Sleek bump-free tangential glide straight from the forward-supported medial tarsal rim
++            #      onto the anterior cheek -> ZERO protruding bump AND ZERO bright diagonal lower-medial specular bowl!
+             #    - Lateral Temple (`k=5,6,7`): Strictly monotonic Z flow (`p3 -> p2 -> p1 -> p0`, ZERO concave moat!).
+             if is_up:
+-                t_up_cr = 0.72 if k in (8, 9, 10) else 0.66
++                t_up_cr = 0.72 if k in (8, 9, 10) else 0.68
+                 p2_k = p3_k * t_up_cr + p0_k * (1.0 - t_up_cr)
+-                # Taper crease cleanly toward medial corner (`k=11`) & lateral tail (`k=7`) -> natural arched fold!
+-                cr_env = (0.35 + 0.65 * open_e) * (0.42 if k in (7, 11) else 1.00)
+-                p2_k[2] -= r_ball * (0.032 * cr_env)
+-                # Broad, softly convex sub-brow fullness transitioning smoothly down into the supratarsal fold
+-                p1_k = p0_k * 0.58 + p2_k * 0.42
+-                p1_k[2] += r_ball * (0.010 * cr_env)
++                cr_env = (0.42 + 0.58 * open_e) * (0.55 if k == 7 else (0.88 if k == 11 else 1.00))
++                # Guarantee true convex pretarsal arch (`p2_k.z <= p3_k.z - tuck`) across the ENTIRE upper eyelid
++                # including inner third (`k=10, 11`) -> real visible arched eyelid fold all the way to medial corner!
++                z_cr_cap = p3_k[2] - r_ball * (0.068 * cr_env)
++                dz_cr = p2_k[2] - z_cr_cap
++                p2_k[2] = 0.5 * (p2_k[2] + z_cr_cap - math.sqrt(dz_cr * dz_cr + 0.010))
++                # Broad, softly convex preseptal sub-brow cushion bridging smoothly from crease up to brow arch
++                p1_k = p0_k * 0.54 + p2_k * 0.46
++                p1_k[2] += r_ball * (0.016 * cr_env + 0.018 * med_br)
+             elif is_lo:
+-                # Sleek, bump-free human lower eyelid: linear tangential glide from slim tarsal rim (`p3_k`)
+-                # straight into the anterior malar cheek (`p2_k` -> `p1_k` -> `p0_k`) — ZERO protruding bump!
+-                p2_k = p3_k * 0.56 + p0_k * 0.44
++                # Sleek, bump-free human lower eyelid with gentle forward medial-palpebral support so `p3 -> p2 -> p1 -> p0`
++                # stays nearly flush with the anterior cheek (ZERO bright upward-facing concave mirror below inner eye!)
++                p2_k = p3_k * 0.58 + p0_k * 0.42
++                p2_k[2] += r_ball * (0.055 * med_br)
+                 p1_k = p0_k * 0.52 + p2_k * 0.48
++                p1_k[2] += r_ball * (0.028 * med_br)
+             elif is_med:
+                 # Smooth 40-deg medial canthal saddle bridging upper nose sidewall cleanly into tear duct
+                 p2_k = p3_k * 0.64 + p0_k * 0.36
+@@ -2598,6 +2618,8 @@
+             l_th = lash_th_base * (0.28 + 0.72 * env_l)
+ 
+             p_root = np.asarray(_sphere_pt(cx, cy, cz, r_root, ax, ay_root), dtype=np.float64)
++            if welded_eyelids:
++                p_root[2] += r_ball * (0.145 * (1.0 - _smootherstep(-0.92, 0.10, u_ap)))
+             rad_dir = p_root - np.array([cx, cy, cz], dtype=np.float64)
+             rad_dir /= max(1e-6, float(np.linalg.norm(rad_dir)))
+             curl_dir = rad_dir * 0.82 + np.array([sgn * 0.26 * max(0.0, u_ap), 0.54 + 0.16 * max(0.0, u_ap), 0.20], dtype=np.float64)
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -257,7 +257,18 @@
+         )
+         if np.any(m_nj):
+             max_nj_ny = float(sn1[m_nj, 1].max())
+-            assert max_nj_ny < 0.64, f"{nm}: protruding nasojugal corner bump below inner eye (max N.y={max_nj_ny:+.2f} >= 0.64)"
++            assert max_nj_ny < 0.52, f"{nm}: concave lower-medial specular scoop below inner eye (max N.y={max_nj_ny:+.2f} >= 0.52)"
++        # 1f. Full Medial Upper Eyelid Convexity & Sub-Brow Smoothness Invariant (ZERO concave inner-eye funnel!):
++        m_med_up = (
++            (np.abs(sv1[:, 0] - (sp.eye_x - sp.eye_open_rx * 0.44)) < sp.eye_open_rx * 0.16)
++            & (sv1[:, 2] > sp.eye_cz + sp.eye_r * 0.55)
++            & (sv1[:, 1] >= sp.eye_y + sp.eye_open_ry * 1.05)
++            & (sv1[:, 1] <= sp.eye_y + sp.eye_open_ry * 1.65)
++            & (sn1[:, 2] > 0.55)
++        )
++        if np.any(m_med_up):
++            max_mu_ny = float(sn1[m_med_up, 1].max())
++            assert max_mu_ny > 0.05, f"{nm}: inner upper eyelid swallowed into concave funnel (max N.y={max_mu_ny:+.2f} <= +0.05)"
+ 
+         # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
+         m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)

@@ -1,0 +1,280 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -333,7 +333,7 @@
+     ear_h = max(hh * (0.244 if is_child else 0.262), ear_top - ear_bot)
+     ear_y = 0.5 * (ear_top + ear_bot)
+     # Auriculocephalic lateral projection scale (~19-21 mm on 142 mm face -> ~0.140 * rx past mastoid!)
+-    ear_w = hw * (0.075 if is_child else 0.081)
++    ear_w = hw * (0.080 if is_child else 0.086)
+     z_cr_mid = head_cz + 0.5 * (rz_front - rz_back)
+     ear_z = z_cr_mid - (rz_front + rz_back) * 0.064
+ 
+@@ -1388,11 +1388,12 @@
+         sk_x = _eval_local_skull_abs_x(y_p, z_p, sp, config)
+         return y_p, z_p, sk_x
+ 
+-    def _ear_pt(sgn_s: float, du: float, dv: float, lat: float) -> Tuple[float, float, float]:
++    def _ear_pt(sgn_s: float, du: float, dv: float, lat: float, fwd_roll: float = 0.0) -> Tuple[float, float, float]:
+         y_p, z_p, sk_x = _pinna_world_yz(du, dv)
+-        # Outward-posterior ~24 deg auriculocephalic projection axis (`0.914` lateral, `-0.406` posterior)
+-        px = sgn_s * (sk_x + lat * 0.914)
+-        pz = z_p - lat * 0.406
++        # Outward-posterior ~23 deg auriculocephalic projection axis (`0.920` lateral, `-0.391` posterior)
++        # plus optional explicit forward helix-lip roll (`+Z`) so the rolled outer helix forms a plump 3D C-tube!
++        px = sgn_s * (sk_x + lat * 0.920)
++        pz = z_p - lat * 0.391 + fwd_roll
+         return (float(px), float(y_p), float(pz))
+ 
+     def _ear_skull_uv(pt_w: Tuple[float, float, float]) -> Tuple[float, float]:
+@@ -1435,28 +1436,35 @@
+             vid_r = v_map[(ix_face, iy_r, iz_r)]
+             du_k, dv_k = ear_duv_16[k]
+             ant_w = _smootherstep(-0.08, 0.72, du_k)
+-            r0_k = 0.78 + 0.06 * ant_w
++            # Bridge superior temple root (`dv > 0.65`) & inferior jaw-lobe join (`dv < -0.65`) close to the rim
++            # (`r0 -> 0.90..0.92`) so in 0-deg Front View there is ZERO floating white sky gap above or below the ear!
++            top_att = _smootherstep(0.58, 0.96, dv_k) * (0.45 + 0.55 * _smootherstep(-0.35, 0.45, du_k))
++            bot_att = _smootherstep(0.62, 0.96, -dv_k) * (0.45 + 0.55 * _smootherstep(-0.45, 0.35, du_k))
++            r0_k = min(0.90, 0.78 + 0.06 * ant_w + 0.12 * top_att + 0.08 * bot_att)
+             pt_r0 = _ear_pt(sgn_e, du_k * r0_k, dv_k * r0_k, 0.0)
+             builder.verts[vid_r] = [pt_r0[0], pt_r0[1], pt_r0[2]]
+             ring_0.append(vid_r)
+ 
+-        # 2. Construct the 9 concentric sculpted 16-gon cartilage rings (`ring_1 .. ring_9`):
+-        #    - ANTERIOR BORDER (`ant_cheek`): STAYS 100% STUCK / FLUSH TO THE HEAD (`r_prof_ant` steps strictly
+-        #      inward `0.90 -> 0.86 -> 0.82 -> 0.78 -> 0.73` with `lat ~ 0.00..0.06` -> ZERO detached vertical bar!).
+-        #    - OUTER HELIX (`ring_3..5`): Thick, softly rounded fleshy C-tube arching out from temple root (`k=10,11`),
+-        #      sweeping smoothly down the posterior edge (`k=4..9`), and swelling into a plump U-rounded earlobe (`k=1..3`).
+-        #    - SCAPHOID FOSSA (`ring_6`): Deep shadowed groove tucked cleanly behind the overhanging outer helix rim.
+-        #    - PROUD Y-ANTIHELIX (`ring_7`): Bold, smooth, forward-projecting cartilaginous dome (`1.34 * flare_env`)
+-        #      clearly visible right inside the outer helix in Front (`0 deg`), 3/4 (`45 deg`) & Profile (`88 deg`) views,
+-        #      flowing seamlessly down into the rounded Antitragus (`k=3`) and across the Intertragic Notch (`k=0,1,15`).
+-        #    - DEEP CONCHA BOWL & TRAGUS (`ring_8..9` + cap): Steeply recessed concha pocket & acoustic meatus shielded
+-        #      by a crisp, localized, smooth Tragus bump (`k=14`) emerging naturally from the flush cheek skin!
++        # 2. Construct the 9 concentric sculpted 16-gon cartilage rings (`ring_1 .. ring_9`) calibrated 1:1
++        #    for BOTH Front (`0 deg`) and Profile (`88 deg`) mathematical perfection:
++        #    - FRONT-VIEW SILHOUETTE ENVELOPE (`flare_env`): Smooth, strictly convex C-curve matching real human
++        #      anthropometry (`vis_w / H`: tucked smoothly into temple at top `dv=+1`, peaking gently across the
++        #      upper-mid third `dv=+0.20..+0.60`, gliding cleanly down the cheek, and swelling into a plump
++        #      U-rounded teardrop earlobe `dv=-0.75..-1.00` — ZERO top horn, ZERO hourglass pinch, ZERO sharp lobe!).
++        #    - FLUSH ANTERIOR ATTACHMENT (`cheek_flush`): Anterior cheek edge stays 100% stuck to the skull wall
++        #      (`lat = 0.01..0.05 * ew_w`) with only the smooth temple helix arch and localized Tragus bump rising.
++        #    - SMOOTH, FLESHY 3D CARTILAGE (ZERO CORRUGATED ZIGZAGS, ANTIHELIX NEVER ECLIPSING HELIX!):
++        #        * `ring_3..5`: Plump tubular rolled outer Helix (`lat = 0.80 -> 1.00 -> 1.04`, plus forward `+Z` roll)
++        #        * `ring_6`: Smooth, organic Scaphoid Fossa groove (`lat = 0.74`, gentle ~0.30*ew trough — never a cliff!)
++        #        * `ring_7`: Broad, glossy, fleshy Y-Antihelix dome (`lat = 0.94`, sitting gracefully INSIDE the outer
++        #          `1.04` helix rim in 0-deg Front View!) flowing smoothly into the Antitragus & Intertragic Notch
++        #        * `ring_8..9` + cap: Smoothly curved Concha Bowl wall plunging into the deep recessed Acoustic Meatus!
+         rings: List[List[int]] = [ring_0]
+         rings_uv_front: List[List[Tuple[float, float]]] = [[_ear_front_uv(du_k, dv_k) for (du_k, dv_k) in ear_duv_16]]
+         rings_uv_skull: List[List[Tuple[float, float]]] = [[_ear_skull_uv(tuple(builder.verts[vid])) for vid in ring_0]]
+         rings_duv: List[List[Tuple[float, float]]] = [[(du_k, dv_k) for (du_k, dv_k) in ear_duv_16]]
+ 
+-        r_prof_post = (0.80, 0.89, 0.98, 1.03, 0.89, 0.73, 0.56, 0.41, 0.29)
++        r_prof_post = (0.80, 0.89, 0.97, 1.02, 0.90, 0.75, 0.57, 0.41, 0.29)
+         r_prof_ant  = (0.87, 0.89, 0.91, 0.92, 0.83, 0.70, 0.54, 0.40, 0.28)
+ 
+         for r_idx in range(9):
+@@ -1467,93 +1475,110 @@
+             for k in range(16):
+                 du_u, dv_u = ear_duv_16[k]
+                 # `ant_w`: smooth front-vs-back blend; `cheek_flush`: strictly the stuck-to-cheek anterior border
+-                # (excludes the upper temple helix root arch `dv_u > 0.65` so the top helix curves gracefully outward!)
+                 ant_w = _smootherstep(0.05, 0.78, du_u)
+                 post_w = 1.0 - ant_w
+-                cheek_flush = _smootherstep(0.28, 0.78, du_u) * (1.0 - _smootherstep(0.56, 0.88, dv_u))
+-                helix_w = _smoothstep(-0.56, -0.06, dv_u) * (1.0 - _smoothstep(0.52, 0.88, du_u) * (1.0 - _smoothstep(0.28, 0.64, dv_u)))
+-                lobe_w = 1.0 - _smoothstep(-0.74, -0.34, dv_u)
+-                # Natural human ear flare: top arch curves smoothly off temple, mid-ear flares ~24 deg, plump rounded lobe!
+-                top_tuck = 1.0 - 0.44 * (max(0.0, dv_u) ** 1.95)
+-                lobe_tuck = 0.36 + 0.64 * _smoothstep(-0.98, 0.20, dv_u)
+-                flare_env = ew_w * top_tuck * lobe_tuck
+-
+-                # Localized anatomical cartilage landmarks
++                # Anterior temple root (`du > 0.25, dv > 0.55`) smoothly tucks into the temple — ZERO outward horn!
++                cheek_flush = _smootherstep(0.24, 0.76, du_u) * (1.0 - _smootherstep(0.68, 0.96, dv_u))
++                helix_w = _smoothstep(-0.56, -0.06, dv_u) * (1.0 - _smoothstep(0.48, 0.86, du_u) * (1.0 - _smoothstep(0.32, 0.68, dv_u)))
++                lobe_w = 1.0 - _smoothstep(-0.76, -0.34, dv_u)
++
++                # Clinically exact Front-View C-curve (matches real human ear `image_bf48b1.png`):
++                #   - Very top crown (`dv -> +1`, `k=9,10,11`): rounds seamlessly OUT OF the temple skin (ZERO air gap, ZERO horn!)
++                #   - Upper-mid widest point (`dv = +0.15 .. +0.62`, `k=6,7,8`): sleek ~18-20 mm studio flare (`1.00`)
++                #   - Lower cheek glide (`dv = -0.15 .. -0.60`, `k=4,5`): smooth convex inward taper
++                #   - Plump rounded earlobe (`dv = -0.75 .. -1.00`, `k=1,2,3`): soft convex U-bottom (`0.40..0.54`, strictly
++                #     sleeker than mid-ear and curving directly back into the jawline with ZERO floating gap!)
++                top_crown_tuck = 1.0 - 0.56 * (max(0.0, dv_u) ** 2.6) - 0.36 * (max(0.0, dv_u) ** 1.4) * _smootherstep(-0.22, 0.62, du_u)
++                lobe_curve = 0.36 + 0.64 * _smoothstep(-0.98, 0.18, dv_u) + 0.10 * math.exp(-0.5 * ((dv_u + 0.84) / 0.20) ** 2) * (1.0 - _smootherstep(-0.10, 0.45, du_u))
++                flare_env = ew_w * max(0.16, top_crown_tuck) * lobe_curve
++
++                # Localized anatomical cartilage landmarks (zero additive horn at top-front!)
+                 tragus_w = math.exp(-0.5 * (((du_u - 0.96) / 0.20) ** 2 + ((dv_u + 0.22) / 0.22) ** 2))
+-                crus_ant_w = math.exp(-0.5 * (((du_u - 0.92) / 0.22) ** 2 + ((dv_u - 0.32) / 0.22) ** 2))
++                crus_ant_w = math.exp(-0.5 * (((du_u - 0.92) / 0.22) ** 2 + ((dv_u - 0.30) / 0.22) ** 2))
+                 antitrag_w = math.exp(-0.5 * (((du_u + 0.56) / 0.30) ** 2 + ((dv_u + 0.78) / 0.24) ** 2))
+                 notch_w = math.exp(-0.5 * (((du_u - 0.26) / 0.28) ** 2 + ((dv_u + 0.92) / 0.22) ** 2))
+-                # Broad proud antihelix arch spanning lower stem -> mid-body -> upper superior crus!
+-                anti_w = _smoothstep(-0.72, -0.10, dv_u) * (1.0 - _smoothstep(-0.18, 0.36, du_u)) * (1.0 - 0.28 * _smoothstep(0.72, 0.99, dv_u))
+-                hroot_w = math.exp(-0.5 * (((du_u - 0.56) / 0.30) ** 2 + ((dv_u - 0.78) / 0.24) ** 2))
+-                # Bottom-front earlobe attachment stays gently stuck to jaw while bottom-center/back swells plump & round!
+-                lobe_jaw_stick = _smootherstep(0.18, 0.62, du_u) * lobe_w
+-                # Posterior-dominant cheek-flush multiplier (0 on stuck cheek border, 1 on free posterior helix/lobe)
++                anti_w = _smoothstep(-0.72, -0.10, dv_u) * (1.0 - _smoothstep(-0.18, 0.36, du_u)) * (1.0 - 0.34 * _smoothstep(0.68, 0.98, dv_u))
++                # Gentle temple helix root roll (only elevates slightly off temple, NEVER creates a Spock horn!)
++                hroot_w = math.exp(-0.5 * (((du_u - 0.58) / 0.28) ** 2 + ((dv_u - 0.78) / 0.22) ** 2))
++                # Only the very front otobasion-inferius (`k=0`) tucks softly into the jaw; `k=1,2,3` stay plump & round!
++                lobe_jaw_stick = _smootherstep(0.10, 0.58, du_u) * lobe_w
+                 free_w = 1.0 - cheek_flush
+-
++                lobe_stick_m = 1.0 - 0.52 * lobe_jaw_stick
++
++                top_att_r = _smootherstep(0.58, 0.96, dv_u) * (0.45 + 0.55 * _smootherstep(-0.35, 0.45, du_u))
++                bot_att_r = _smootherstep(0.62, 0.96, -dv_u) * (0.45 + 0.55 * _smootherstep(-0.45, 0.35, du_u))
++                r0_ref = min(0.90, 0.78 + 0.06 * _smootherstep(-0.08, 0.72, du_u) + 0.12 * top_att_r + 0.08 * bot_att_r)
+                 rr_k = r_prof_post[r_idx] * post_w + r_prof_ant[r_idx] * ant_w
+-                if r_idx in (3, 4) and dv_u > 0.20 and du_u < 0.60:
+-                    rr_k *= 1.02
++                if r_idx <= 3:
++                    # Strictly monotonic radial stepping from `r0_ref` -> outer rim (`r_idx=3`) -> 0 bowties!
++                    rr_min = r0_ref + 0.018 * (r_idx + 1)
++                    if rr_k < rr_min:
++                        rr_k = rr_min
++                if r_idx in (3, 4) and dv_u > 0.20 and du_u < 0.50:
++                    rr_k *= 1.015
+ 
+                 du_k = du_u * rr_k
+                 dv_k = dv_u * rr_k
+-
+-                lobe_stick_m = 1.0 - 0.52 * lobe_jaw_stick
++                fwd_roll_k = 0.0
++
+                 if r_idx == 0:
+                     # ring_1: Retroauricular sulcus behind ear; 100% flush (`0.015`) along anterior cheek border!
+-                    lat_k = flare_env * (0.20 * post_w * free_w * lobe_stick_m + 0.015 * cheek_flush + 0.10 * hroot_w)
++                    lat_k = flare_env * (0.20 * post_w * free_w * lobe_stick_m + 0.030 * cheek_flush + 0.05 * hroot_w)
+                     ao_k = 0.87 + 0.12 * cheek_flush
+                 elif r_idx == 1:
+-                    # ring_2: Posterior medial eminence curving outward behind ear; still 100% flush along cheek!
+-                    lat_k = flare_env * (0.58 * post_w * free_w * lobe_stick_m + 0.025 * cheek_flush + 0.24 * hroot_w)
++                    # ring_2: Smooth convex posterior medial eminence; flush along cheek!
++                    lat_k = flare_env * (0.54 * post_w * free_w * lobe_stick_m + 0.055 * cheek_flush + 0.12 * hroot_w)
+                     ao_k = 0.92 + 0.07 * cheek_flush
+                 elif r_idx == 2:
+-                    # ring_3: Outer back edge of rolled helix / fleshy earlobe; flush along cheek (zero vertical bar!)
+-                    lat_k = flare_env * (0.92 * post_w * free_w * lobe_stick_m + 0.04 * cheek_flush + 0.40 * hroot_w)
++                    # ring_3: Back-outer rounding of rolled helix & plump earlobe; flush along cheek!
++                    lat_k = flare_env * (0.84 * post_w * free_w * lobe_stick_m + 0.080 * cheek_flush + 0.14 * hroot_w)
+                     ao_k = 0.96 + 0.03 * cheek_flush
+                 elif r_idx == 3:
+-                    # ring_4: Plump rounded outer helix & earlobe silhouette apex; flush preauricular crease on cheek!
++                    # ring_4: Smooth, continuous, rounded outer Helix & Earlobe silhouette apex!
+                     lat_k = flare_env * (
+-                        1.12 * post_w * free_w * lobe_stick_m
+-                        + 0.56 * hroot_w
+-                        + (0.06 + 0.12 * tragus_w) * cheek_flush
++                        1.02 * post_w * free_w * lobe_stick_m
++                        + 0.18 * hroot_w
++                        + (0.10 + 0.10 * tragus_w) * cheek_flush
+                     )
+                     ao_k = 1.00
+                 elif r_idx == 4:
+-                    # ring_5: THICK OVERHANGING FRONT HELIX ROLL + PLUMP ROUNDED EARLOBE + TRAGUS BASE!
+-                    # Notice anterior cheek stays flush (`0.08`) except at the localized tragus flap (`+0.34`) & top helix root!
++                    # ring_5: PLUMP TUBULAR ROLLED FRONT HELIX LIP (curls smoothly FORWARD `+Z` over scapha!)
++                    #         + plump convex Earlobe cushion + Tragus base!
+                     lat_k = flare_env * (
+-                        (1.30 * helix_w + 1.10 * lobe_w * (1.0 - 0.50 * lobe_jaw_stick) + 1.12 * max(0.0, 1.0 - helix_w - lobe_w)) * post_w * free_w
+-                        + 0.68 * hroot_w
+-                        + (0.08 + 0.34 * tragus_w + 0.16 * crus_ant_w) * cheek_flush
++                        (1.06 * helix_w + 1.04 * lobe_w * lobe_stick_m + 1.04 * max(0.0, 1.0 - helix_w - lobe_w)) * post_w * free_w
++                        + 0.22 * hroot_w
++                        + (0.11 + 0.28 * tragus_w + 0.14 * crus_ant_w) * cheek_flush
+                     )
++                    fwd_roll_k = ew_w * 0.18 * helix_w * post_w * free_w
+                     ao_k = 1.00
+                 elif r_idx == 5:
+-                    # ring_6: DEEP SCAPHOID FOSSA GROOVE (drops cleanly behind outer helix!) + TRAGUS PEAK + UPPER LOBE!
++                    # ring_6: SMOOTH ORGANIC SCAPHOID FOSSA GROOVE (~0.28*ew trough behind helix lip — zero zigzag cliff!)
++                    #         + plump upper earlobe cushion + localized Tragus peak!
+                     lat_k = flare_env * (
+-                        (0.56 * helix_w + 0.84 * lobe_w * (1.0 - 0.45 * lobe_jaw_stick) + 0.62 * max(0.0, 1.0 - helix_w - lobe_w)) * post_w * free_w
+-                        + (0.36 * hroot_w) * free_w
+-                        + (0.06 + 0.42 * tragus_w + 0.24 * crus_ant_w - 0.18 * notch_w) * cheek_flush
++                        (0.72 * helix_w + 0.88 * lobe_w * (1.0 - 0.45 * lobe_jaw_stick) + 0.76 * max(0.0, 1.0 - helix_w - lobe_w)) * post_w * free_w
++                        + (0.20 * hroot_w) * free_w
++                        + (0.05 + 0.38 * tragus_w + 0.22 * crus_ant_w - 0.14 * notch_w) * cheek_flush
+                     )
+-                    ao_k = 0.89 if (helix_w > 0.35 and post_w > 0.42) else 0.99
++                    ao_k = 0.91 if (helix_w > 0.35 and post_w > 0.42) else 0.99
+                 elif r_idx == 6:
+-                    # ring_7: PROUD, BOLD, SMOOTH ANTIHELIX CARTILAGE RIDGE (stars in 0-deg Front & 3/4 views!)
+-                    #         + rounded Antitragus prominence (`k=3`) + crisp Intertragic Notch (`k=0,1,15`) + Crus entry!
++                    # ring_7: SMOOTH, GLOSSY, FLESHY Y-ANTIHELIX DOME (`0.96 * flare_env`: sits gracefully INSIDE
++                    #         the `1.06` outer helix silhouette in 0-deg Front View -> crisp layered human cartilage!)
++                    #         + rounded Antitragus (`k=3`) + smooth Intertragic Notch (`k=0,1,15`) + Crus entry!
+                     lat_k = flare_env * (
+-                        (1.34 * anti_w + 0.72 * (1.0 - anti_w) + 0.36 * antitrag_w - 0.28 * notch_w) * post_w
+-                        + (0.04 + 0.22 * tragus_w + 0.26 * crus_ant_w + 0.18 * hroot_w - 0.24 * notch_w) * ant_w
++                        (0.96 * anti_w + 0.68 * (1.0 - anti_w) + 0.26 * antitrag_w - 0.22 * notch_w) * post_w
++                        + (0.04 + 0.20 * tragus_w + 0.24 * crus_ant_w + 0.12 * hroot_w - 0.20 * notch_w) * ant_w
+                     )
+-                    ao_k = 1.00 - 0.08 * notch_w
++                    ao_k = 1.00 - 0.07 * notch_w
+                 elif r_idx == 7:
+-                    # ring_8: STEEP CONCHA BOWL WALL plunging inward into the dark inner ear cavity!
+-                    lat_k = flare_env * (0.28 * post_w - 0.14 * ant_w - 0.18 * tragus_w + 0.20 * crus_ant_w)
+-                    ao_k = 0.89
++                    # ring_8: Smooth steep Concha Bowl wall curving cleanly into the inner ear cavity!
++                    lat_k = flare_env * (0.34 * post_w - 0.10 * ant_w - 0.16 * tragus_w + 0.18 * crus_ant_w)
++                    ao_k = 0.90
+                 else:
+-                    # ring_9: DEEP CONCHA FLOOR & RECESSED ACOUSTIC MEATUS RIM (tucked right behind tragus!)
+-                    lat_k = flare_env * (-0.06 * post_w - 0.34 * ant_w - 0.14 * tragus_w + 0.14 * crus_ant_w)
++                    # ring_9: Deep Concha floor & recessed Acoustic Meatus rim tucked behind the Tragus!
++                    lat_k = flare_env * (-0.02 * post_w - 0.30 * ant_w - 0.12 * tragus_w + 0.12 * crus_ant_w)
+                     ao_k = 0.85
+ 
+-                pt_k = _ear_pt(sgn_e, du_k, dv_k, lat_k)
++                pt_k = _ear_pt(sgn_e, du_k, dv_k, lat_k, fwd_roll=fwd_roll_k)
+                 rk_ids.append(builder.add_vert(pt_k, {b_head: 1.0}, tether=1.0, ao=ao_k))
+                 rk_uvf.append(_ear_front_uv(du_k, dv_k))
+                 rk_uvs.append(_ear_skull_uv(pt_k))
+@@ -1633,7 +1658,7 @@
+                     lat_c = -ew_w * 0.44  # Deep recessed External Acoustic Meatus (ear canal!)
+                     ao_c = 0.84
+                 elif iu_i == 2 and iv_i == 1:
+-                    lat_c = -ew_w * 0.26  # Smooth lower cavum conchae ramp into ear canal
++                    lat_c = -ew_w * 0.19  # Smooth lower cavum conchae ramp into ear canal
+                     ao_c = 0.85
+                 else:
+                     lat_c = -ew_w * 0.18  # Deep cupped Concha Bowl floor (cymba / cavum)
+@@ -1917,7 +1942,7 @@
+             ez_p = float(sp.ear_z)
+             pitch_p = math.radians(-15.5)
+             cp_p, sp_p = math.cos(pitch_p), math.sin(pitch_p)
+-            micro_sc = max(0.30, eh_p * 0.056)
++            micro_sc = max(0.20, eh_p * 0.036)
+             ef_idx = np.nonzero(is_ear_front_sim)[0]
+             for vi in ef_idx:
+                 px, py, pz = float(sv[vi, 0]), float(sv[vi, 1]), float(sv[vi, 2])
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -469,6 +469,17 @@
+             sk_ant_e = _eval_local_skull_abs_x(sp.ear_y, float(er_v[ant_ear_m, 2].mean()), sp, cfg)
+             ant_lip = float(er_v[ant_ear_m, 0].max()) - sk_ant_e
+             assert ant_lip <= sp.rx * 0.065, f"{nm}: anterior ear border protrudes off cheek ({ant_lip:+.2f}u > {sp.rx*0.065:.2f}u)"
++        # Smooth Front-View Silhouette Invariant (ZERO top-ear Spock horn, ZERO mid-ear pinch, plump rounded earlobe!):
++        top_e_m = er_v[:, 1] >= sp.ear_y + sp.ear_h * 0.42
++        mid_e_m = np.abs(er_v[:, 1] - (sp.ear_y + sp.ear_h * 0.08)) <= sp.ear_h * 0.16
++        lobe_e_m = er_v[:, 1] <= sp.ear_y - sp.ear_h * 0.36
++        if np.any(top_e_m) and np.any(mid_e_m) and np.any(lobe_e_m):
++            top_x_e = float(er_v[top_e_m, 0].max())
++            mid_x_e = float(er_v[mid_e_m, 0].max())
++            lobe_x_e = float(er_v[lobe_e_m, 0].max())
++            assert top_x_e <= mid_x_e - 0.25, f"{nm}: top of ear flares wider than mid-ear (Spock horn: top={top_x_e:.2f} vs mid={mid_x_e:.2f})"
++            assert lobe_x_e <= mid_x_e - 0.30, f"{nm}: earlobe bulges wider than mid-ear (hook: lobe={lobe_x_e:.2f} vs mid={mid_x_e:.2f})"
++            assert lobe_x_e >= sk_ear_bot + sp.rx * 0.050, f"{nm}: earlobe too thin/pinched in front view (lobe_x={lobe_x_e:.2f} vs jaw={sk_ear_bot:.2f})"
+ 
+         # 9. Realistic concave-DOWN Westmore/Farkas eyebrows:
+         #    - Concave-down body curvature (`y(0.30) > linear chord(0->peak)`) -> ZERO angry V-slant!
