@@ -1002,8 +1002,13 @@ def build_bare_anatomical_body(
     y_nk_base = th * 0.514
     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
     y_nk_mid = 0.50 * (y_nk_base + y_nk_top)
-    # Align neck bone anchor to exact cervical column center so `yaw_rad = body_yaw * 0.52` matches PuppetHead 1:1!
-    rest.bone_heads[BONE_INDEX["neck"]] = np.array([0.0, y_nk_base, nk_zc_top], dtype=np.float32)
+    # Align cervical bone chain (`neck` + `head`) onto the exact lower cervical column center (`nb_zc_eff`)
+    # so `neck` and `head` never shear in opposite directions during yaw (refined to exact C1 `portal_zc` when welded)!
+    rest.bone_heads[BONE_INDEX["neck"]] = np.array([0.0, y_nk_base, nb_zc_eff], dtype=np.float32)
+    rest.bone_heads[BONE_INDEX["head"]] = np.array(
+        [0.0, float(rest.bone_heads[BONE_INDEX["head"]][1]), nb_zc_eff],
+        dtype=np.float32,
+    )
 
     ring_trap = [
         builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.88, BONE_INDEX["neck"]: 0.12}, tether=1.00, ao=1.00)

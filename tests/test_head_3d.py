@@ -453,10 +453,10 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         z_occ_e = float(sv1[:, 2].min())
         cr_d_e = max(1e-4, z_glab_e - z_occ_e)
         ear_z_ctr_pct = (z_glab_e - 0.5 * (float(er_v[:, 2].min()) + float(er_v[:, 2].max()))) / cr_d_e
-        assert 0.50 <= ear_z_ctr_pct <= 0.60, f"{nm}: welded ear AP center out of Farkas range ({ear_z_ctr_pct:.3f})"
+        assert 0.50 <= ear_z_ctr_pct <= 0.58, f"{nm}: welded ear AP center out of Farkas range ({ear_z_ctr_pct:.3f})"
         ear_h_act = float(er_v[:, 1].max()) - float(er_v[:, 1].min())
         ear_w_act = float(er_v[:, 2].max()) - float(er_v[:, 2].min())
-        assert 0.50 <= (ear_w_act / max(1e-4, ear_h_act)) <= 0.72, (
+        assert 0.50 <= (ear_w_act / max(1e-4, ear_h_act)) <= 0.67, (
             f"{nm}: welded ear W/H ratio out of human range ({ear_w_act / max(1e-4, ear_h_act):.3f})"
         )
         # Genuine 3D folded ear relief depth (outer rolled helix vs recessed acoustic meatus >= 0.12 * rx!)
@@ -493,6 +493,15 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             sk_ear_top = _eval_local_skull_abs_x(sp.ear_y + sp.ear_h * 0.44, sp.ear_z, sp, cfg)
             assert top_xmin_e <= sk_ear_top + 0.35, f"{nm}: top of ear detached from temple (top_xmin={top_xmin_e:.2f} vs temple={sk_ear_top:.2f})"
             assert lobe_xmin_e <= sk_ear_bot + 0.45, f"{nm}: earlobe detached from jaw (lobe_xmin={lobe_xmin_e:.2f} vs jaw={sk_ear_bot:.2f})"
+            # Upper-anterior temple helix root HBAO non-pinch invariant (no dark crease at pitched temple join!):
+            r_cols_e = h1.skin_mesh.render_colors
+            r_sim_e = h1.skin_mesh.render_sim_idx
+            ef_ri = np.nonzero((r_uvs_e[:, 0] > 0.79) & (r_uvs_e[:, 1] > 0.88))[0]
+            ef_pts_r = sv1[r_sim_e[ef_ri]]
+            top_ant_m = (ef_pts_r[:, 1] >= sp.ear_y + sp.ear_h * 0.28) & (ef_pts_r[:, 2] >= sp.ear_z + sp.ear_h * 0.14)
+            if np.any(top_ant_m):
+                min_top_ao = float(r_cols_e[ef_ri[top_ant_m], 1].min())
+                assert min_top_ao >= 0.93, f"{nm}: upper temple helix root has dark HBAO pinch (min_ao={min_top_ao:.3f})"
 
         # 9. Realistic concave-DOWN Westmore/Farkas eyebrows:
         #    - Concave-down body curvature (`y(0.30) > linear chord(0->peak)`) -> ZERO angry V-slant!
@@ -797,6 +806,49 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
     dy_l = float(np.mean(bv_thk[l_mask, 1] - bv_neu[l_mask, 1]))
     assert dy_r > dy_l + 0.08, f"THINKING expression did not asymmetrically raise right 3D brow (dy_R={dy_r:+.3f} vs dy_L={dy_l:+.3f})"
 
+    # 6. Cervical Bone-Pivot Colinearity, Smooth Per-Edge Weight Ramp & Posed 3/4 Silhouette Curvature Guards:
+    #    Prevents bone-pivot Z-dislocation shear (`neck` vs `head`) and hard weight-pinning hinges on the nape!
+    from engine.characters._manifold_3d import BONE_INDEX
+    rp_d = b1.mesh.rest_pose
+    sp_d = h1.specs
+    nk_bh = rp_d.bone_heads[BONE_INDEX["neck"]]
+    hd_bh = rp_d.bone_heads[BONE_INDEX["head"]]
+    assert abs(float(hd_bh[2]) - float(nk_bh[2])) <= sp_d.rx * 0.22, (
+        f"Cervical bone-pivot Z-dislocation too large (head.z={hd_bh[2]:+.2f} vs neck.z={nk_bh[2]:+.2f})"
+    )
+    # Per-edge cervical weight gradient continuity across welded neck + lower occipital cradle (no binary pin cliff!)
+    sm_d = b1.mesh
+    b_nk_i, b_hd_i = BONE_INDEX["neck"], BONE_INDEX["head"]
+    w_nk_v = np.sum(np.where(sm_d.bone_ids == b_nk_i, sm_d.bone_weights, 0.0), axis=1)
+    w_hd_v = np.sum(np.where(sm_d.bone_ids == b_hd_i, sm_d.bone_weights, 0.0), axis=1)
+    y_sv_d = sm_d.sim_verts[:, 1]
+    cerv_m = (y_sv_d >= sp_d.neck_base_y - 1.5) & (y_sv_d <= sp_d.chin_y + sp_d.ry * 0.26)
+    e_all = np.vstack([
+        sm_d.sim_tris[:, [0, 1]],
+        sm_d.sim_tris[:, [1, 2]],
+        sm_d.sim_tris[:, [2, 0]],
+    ])
+    e_cerv = e_all[cerv_m[e_all[:, 0]] & cerv_m[e_all[:, 1]]]
+    max_dw_nk = float(np.max(np.abs(w_nk_v[e_cerv[:, 0]] - w_nk_v[e_cerv[:, 1]])))
+    max_dw_hd = float(np.max(np.abs(w_hd_v[e_cerv[:, 0]] - w_hd_v[e_cerv[:, 1]])))
+    assert max_dw_nk <= 0.30 and max_dw_hd <= 0.30, (
+        f"Sharp cervical weight cliff on mesh edge (max_dw_neck={max_dw_nk:.3f}, max_dw_head={max_dw_hd:.3f})"
+    )
+    # Posed 3/4 Left (-45 deg) nape silhouette curvature continuity (catches neck shear notch/bump!)
+    rig_34 = _MockRig(byaw=-0.90, hyaw=-1.00, pitch=0.0, is_back=False, gx=0.0)
+    sv_34 = deform_bare_body_3d(b1, rig_34, tilt_wrist_bone=True, apply_hand_psd=False)[0]
+    y_sil_bins = np.linspace(sp_d.neck_base_y + 0.5, sp_d.chin_y + sp_d.ry * 0.24, 10)
+    x_sil_pts = []
+    for y_lo_b, y_hi_b in zip(y_sil_bins[:-1], y_sil_bins[1:]):
+        mb = (sv_34[:, 1] >= y_lo_b) & (sv_34[:, 1] < y_hi_b) & (sv_34[:, 0] > 3.0)
+        if np.any(mb):
+            x_sil_pts.append(float(sv_34[mb, 0].max()))
+    assert len(x_sil_pts) >= 6, "Sparse posed 3/4 neck silhouette"
+    ddx_34 = np.abs(np.diff(np.diff(np.asarray(x_sil_pts, dtype=np.float64))))
+    assert float(np.max(ddx_34)) <= 0.38, (
+        f"Posed 3/4 Left neck silhouette has pinch/bump spike (max |ddx|={float(np.max(ddx_34)):.3f}, xs={np.round(x_sil_pts,2)})"
+    )
+
 
 def test_head_3d_studio_pbr_maps_and_feathered_brows() -> None:
     """
@@ -847,6 +899,22 @@ def test_head_3d_studio_pbr_maps_and_feathered_brows() -> None:
     assert r_ntip < r_jaw - 0.15, f"Nose tip not smoother than matte jaw ({r_ntip:.2f} vs {r_jaw:.2f})"
     assert r_llip < r_jaw - 0.20, f"Lower lip not smoother than matte jaw ({r_llip:.2f} vs {r_jaw:.2f})"
     assert r_ntip < r_neck - 0.15, f"Nose tip not smoother than matte neck ({r_ntip:.2f} vs {r_neck:.2f})"
+    # Seamless Head-Neck Join PBR Invariant (`portal_ring` v=0.886 & `ring_nk_base` v=0.976):
+    #   - Lateral/posterior neck top (`u=0.65, v=0.886`) must match lateral jaw roughness (~0.75, diff <= 0.03)
+    #   - Lower neck base (`v=0.976`) must match BareBodyData skin roughness (0.56, diff <= 0.02)
+    #   - Normal map along BOTH UV seam boundaries (`v=0.886` & `v=0.976`) must stay strictly neutral!
+    r_nk_lat_top = float(rmap[int(0.886 * _HEAD_ROUGH_SIZE), int(0.65 * _HEAD_ROUGH_SIZE), 0]) / 255.0
+    r_hsk_lat_por = float(rmap[int(0.760 * _HEAD_ROUGH_SIZE), int(0.90 * _HEAD_ROUGH_SIZE), 0]) / 255.0
+    r_nk_bot = float(rmap[int(0.976 * _HEAD_ROUGH_SIZE), int(0.65 * _HEAD_ROUGH_SIZE), 0]) / 255.0
+    assert abs(r_nk_lat_top - r_hsk_lat_por) <= 0.025, (
+        f"Roughness cliff across head-neck portal ({r_nk_lat_top:.3f} vs {r_hsk_lat_por:.3f})"
+    )
+    assert abs(r_nk_bot - 0.56) <= 0.020, f"Roughness step at lower neck collar ({r_nk_bot:.3f} vs 0.560)"
+    nm_por = nmap[int(0.886 * _HEAD_NORM_SIZE), int(0.30 * _HEAD_NORM_SIZE):int(0.70 * _HEAD_NORM_SIZE), :2].astype(float) - 128.0
+    nm_col = nmap[int(0.976 * _HEAD_NORM_SIZE), int(0.30 * _HEAD_NORM_SIZE):int(0.70 * _HEAD_NORM_SIZE), :2].astype(float) - 128.0
+    assert np.abs(nm_por).max() <= 2.0 and np.abs(nm_col).max() <= 2.0, (
+        f"Normal map seam spike at neck boundary (portal={np.abs(nm_por).max():.1f}, collar={np.abs(nm_col).max():.1f})"
+    )
 
     # 3. Feathered brow UVs + atlas generation smoke test
     assert h1.brow_uvs is not None and h1.brow_uvs.shape == (len(h1.brow_verts), 2)

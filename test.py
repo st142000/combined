@@ -109,10 +109,12 @@ def _render_sheet(
     cfg: CharacterConfig,
     panels: Sequence[PanelSpec],
     start_idx: int = 1,
+    res_scale: float = 1.0,
 ) -> Surface:
-    """Renders a 4x2 grid sheet at native 1920x1080 logical space so 3D GL coordinates stay 1:1."""
-    sheet_w, sheet_h = 1920, 1080
-    header_h = 74
+    """Renders a 4x2 grid sheet at `1920*res_scale x 1080*res_scale` so 3D GL coordinates stay 1:1."""
+    s = float(res_scale)
+    sheet_w, sheet_h = int(round(1920 * s)), int(round(1080 * s))
+    header_h = 74.0 * s
     cols, rows = 4, 2
     surf = Surface(sheet_w, sheet_h, transparent=False)
     canvas = surf.canvas
@@ -120,10 +122,11 @@ def _render_sheet(
 
     hdr_paint = skia.Paint(Color=skia.Color(24, 34, 54), AntiAlias=True)
     canvas.drawRect(skia.Rect.MakeXYWH(0, 0, sheet_w, header_h), hdr_paint)
-    _draw_text(canvas, title, 28, 34, size=24, color=(244, 248, 255), bold=True)
-    _draw_text(canvas, subtitle, 28, 60, size=15, color=(175, 195, 224), bold=False)
+    _draw_text(canvas, title, 28.0 * s, 34.0 * s, size=24.0 * s, color=(244, 248, 255), bold=True)
+    _draw_text(canvas, subtitle, 28.0 * s, 60.0 * s, size=15.0 * s, color=(175, 195, 224), bold=False)
 
-    pad = 14.0
+    pad = 14.0 * s
+    pill_h = 38.0 * s
     cw = (sheet_w - pad * (cols + 1)) / cols
     ch_h = (sheet_h - header_h - pad * (rows + 1)) / rows
 
@@ -131,7 +134,7 @@ def _render_sheet(
     card_border = skia.Paint(
         Color=skia.Color(200, 210, 226),
         Style=skia.Paint.kStroke_Style,
-        StrokeWidth=2.0,
+        StrokeWidth=2.0 * s,
         AntiAlias=True,
     )
     pill_bg = skia.Paint(Color=skia.Color(226, 234, 245), AntiAlias=True)
@@ -141,20 +144,21 @@ def _render_sheet(
         px0 = pad + c * (cw + pad)
         py0 = header_h + pad + r * (ch_h + pad)
         rect = skia.Rect.MakeXYWH(px0, py0, cw, ch_h)
-        rrect = skia.RRect.MakeRectXY(rect, 12.0, 12.0)
+        rrect = skia.RRect.MakeRectXY(rect, 12.0 * s, 12.0 * s)
 
         canvas.drawRRect(rrect, card_bg)
         canvas.save()
         canvas.clipRRect(rrect, doAntiAlias=True)
 
-        cx = px0 + cw * 0.5 + x_frac * scale
-        cy = py0 + 38.0 + (ch_h - 38.0) * 0.5 + y_frac * scale
-        ch = _make_char(cfg, scale=scale, x=cx, y=cy)
+        eff_scale = scale * s
+        cx = px0 + cw * 0.5 + x_frac * eff_scale
+        cy = py0 + pill_h + (ch_h - pill_h) * 0.5 + y_frac * eff_scale
+        ch = _make_char(cfg, scale=eff_scale, x=cx, y=cy)
         setup_fn(ch)
         ch.draw(surf)
 
-        canvas.drawRect(skia.Rect.MakeXYWH(px0, py0, cw, 38.0), pill_bg)
-        _draw_text(canvas, f"{start_idx + idx:02d}. {label}", px0 + 14.0, py0 + 25.0, size=16, color=(28, 38, 58), bold=True)
+        canvas.drawRect(skia.Rect.MakeXYWH(px0, py0, cw, pill_h), pill_bg)
+        _draw_text(canvas, f"{start_idx + idx:02d}. {label}", px0 + 14.0 * s, py0 + 25.0 * s, size=16.0 * s, color=(28, 38, 58), bold=True)
         canvas.restore()
         canvas.drawRRect(rrect, card_border)
 
@@ -249,19 +253,21 @@ def _render_head_3d_archetype_sheet(
     title: str,
     subtitle: str,
     base_cfg: CharacterConfig,
+    res_scale: float = 1.0,
 ) -> Surface:
     """Page 2 for `--head-3d`: all 5 FaceShapes + Woman Leader, Athlete, and Child close-ups."""
     from engine.characters.types import FaceShape
 
-    sheet_w, sheet_h = 1920, 1080
+    s = float(res_scale)
+    sheet_w, sheet_h = int(round(1920 * s)), int(round(1080 * s))
     surf = Surface(sheet_w, sheet_h)
     canvas = surf.canvas
     canvas.clear(skia.Color(255, 255, 255))
 
-    header_h = 74.0
+    header_h = 74.0 * s
     canvas.drawRect(skia.Rect.MakeWH(sheet_w, header_h), skia.Paint(Color=skia.Color(15, 23, 42)))
-    _draw_text(canvas, title, 28.0, 34.0, size=24, color=(255, 255, 255), bold=True)
-    _draw_text(canvas, subtitle, 28.0, 58.0, size=14, color=(180, 198, 224), bold=False)
+    _draw_text(canvas, title, 28.0 * s, 34.0 * s, size=24.0 * s, color=(255, 255, 255), bold=True)
+    _draw_text(canvas, subtitle, 28.0 * s, 58.0 * s, size=14.0 * s, color=(180, 198, 224), bold=False)
 
     cards = [
         ("09. FaceShape: OVAL",    replace(base_cfg, face_shape=FaceShape.OVAL, head_3d=True),    0.0),
@@ -274,12 +280,13 @@ def _render_head_3d_archetype_sheet(
         ("16. Child Proportions",  replace(CharacterPresets.child(), head_3d=True),               0.0),
     ]
 
-    pad = 14.0
+    pad = 14.0 * s
+    pill_h = 38.0 * s
     cols, rows = 4, 2
     cw = (sheet_w - pad * (cols + 1)) / cols
     ch_h = (sheet_h - header_h - pad * (rows + 1)) / rows
     card_bg = skia.Paint(Color=skia.Color(246, 249, 253), AntiAlias=True)
-    card_border = skia.Paint(Color=skia.Color(200, 210, 226), Style=skia.Paint.kStroke_Style, StrokeWidth=2.0, AntiAlias=True)
+    card_border = skia.Paint(Color=skia.Color(200, 210, 226), Style=skia.Paint.kStroke_Style, StrokeWidth=2.0 * s, AntiAlias=True)
     pill_bg = skia.Paint(Color=skia.Color(226, 234, 245), AntiAlias=True)
 
     for idx, (lbl, c_cfg, hy_v) in enumerate(cards):
@@ -287,21 +294,21 @@ def _render_head_3d_archetype_sheet(
         px0 = pad + c * (cw + pad)
         py0 = header_h + pad + r * (ch_h + pad)
         rect = skia.Rect.MakeXYWH(px0, py0, cw, ch_h)
-        rrect = skia.RRect.MakeRectXY(rect, 12.0, 12.0)
+        rrect = skia.RRect.MakeRectXY(rect, 12.0 * s, 12.0 * s)
         canvas.drawRRect(rrect, card_bg)
         canvas.save()
         canvas.clipRRect(rrect, doAntiAlias=True)
-        sc = 560.0 if idx < 7 else 660.0
+        sc = (560.0 if idx < 7 else 660.0) * s
         cx = px0 + cw * 0.5
         y_off_sc = 0.54 if idx == 7 else 0.76
-        cy = py0 + 38.0 + (ch_h - 38.0) * 0.5 + y_off_sc * sc
+        cy = py0 + pill_h + (ch_h - pill_h) * 0.5 + y_off_sc * sc
         ch = _make_char(c_cfg, scale=sc, x=cx, y=cy)
         _apply_pose_mode("idle", 0.0)(ch)
         ch._body_yaw = hy_v * 0.75
         ch._head_yaw = hy_v
         ch.draw(surf)
-        canvas.drawRect(skia.Rect.MakeXYWH(px0, py0, cw, 38.0), pill_bg)
-        _draw_text(canvas, lbl, px0 + 14.0, py0 + 25.0, size=16, color=(28, 38, 58), bold=True)
+        canvas.drawRect(skia.Rect.MakeXYWH(px0, py0, cw, pill_h), pill_bg)
+        _draw_text(canvas, lbl, px0 + 14.0 * s, py0 + 25.0 * s, size=16.0 * s, color=(28, 38, 58), bold=True)
         canvas.restore()
         canvas.drawRRect(rrect, card_border)
     return surf
@@ -316,8 +323,11 @@ def generate_hand_pose_report(
     layered: bool = True,
     sleeve_length: str = "auto",
     head_3d: bool = False,
+    is_4k: bool = False,
 ) -> List[str]:
     """Generates PNG and/or PDF hand-pose inspection sheets for the given character."""
+    res_scale = 2.0 if is_4k else 1.0
+    res_label = f"{int(round(1920 * res_scale))}x{int(round(1080 * res_scale))}"
     slug, cfg = resolve_character(character, outfit=outfit)
     if sleeve_length and sleeve_length != "auto":
         cfg = replace(cfg, sleeve_length=sleeve_length)
@@ -332,15 +342,17 @@ def generate_hand_pose_report(
         file_tag = f"{slug}_head_3d_turnaround"
         p1 = _render_sheet(
             title=f"Phase-B Bare 3D Head Turnaround — {slug} (Page 1/2: 360-deg Angles & Z-Buffer)",
-            subtitle="Sculpted 3D Head + Ears + Glossy Eyeballs + Conformal Brows | shared ModernGL depth buffer",
+            subtitle=f"Sculpted 3D Head + Ears + Glossy Eyeballs + Conformal Brows | {res_label} | shared ModernGL depth buffer",
             cfg=cfg,
             panels=_build_head_3d_turnaround_panels(),
             start_idx=1,
+            res_scale=res_scale,
         )
         p2 = _render_head_3d_archetype_sheet(
             title=f"Phase-B Bare 3D Head Archetypes — {slug} (Page 2/2: All 5 FaceShapes & BodyTypes)",
-            subtitle="OVAL, ROUND, SQUARE, DIAMOND, HEART + Woman Leader, Athlete & Child 3D heads",
+            subtitle=f"OVAL, ROUND, SQUARE, DIAMOND, HEART + Woman Leader, Athlete & Child 3D heads | {res_label}",
             base_cfg=cfg,
+            res_scale=res_scale,
         )
         written: List[str] = []
         if fmt in ("png", "both"):
@@ -366,24 +378,27 @@ def generate_hand_pose_report(
 
     p1 = _render_sheet(
         title=f"3D Hand & Pose Sheet — {slug} (Page 1/3: Idle & Core Poses)",
-        subtitle=f"{mode_lbl} | 1920x1080 | full-body turnarounds & key poses",
+        subtitle=f"{mode_lbl} | {res_label} | full-body turnarounds & key poses",
         cfg=cfg,
         panels=_build_page1_panels(),
         start_idx=1,
+        res_scale=res_scale,
     )
     p2 = _render_sheet(
         title=f"3D Hand & Pose Sheet — {slug} (Page 2/3: Action Poses & Idle Hand Zooms)",
-        subtitle=f"{mode_lbl} | 1920x1080 | waving, crossed, fist hang & sideways idle close-ups",
+        subtitle=f"{mode_lbl} | {res_label} | waving, crossed, fist hang & sideways idle close-ups",
         cfg=cfg,
         panels=_build_page2_panels(),
         start_idx=9,
+        res_scale=res_scale,
     )
     p3 = _render_sheet(
         title=f"3D Hand & Pose Sheet — {slug} (Page 3/3: Gesture, Thumb & Fist Close-Ups)",
-        subtitle=f"{mode_lbl} | 1920x1080 | zoomed pointing, waving, thinking, hips & fists",
+        subtitle=f"{mode_lbl} | {res_label} | zoomed pointing, waving, thinking, hips & fists",
         cfg=cfg,
         panels=_build_page3_panels(),
         start_idx=17,
+        res_scale=res_scale,
     )
 
     written: List[str] = []
@@ -424,6 +439,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         action="store_true",
         help="Render Phase-B 2-page 360-deg sculpted bare 3D head turnaround & 5-FaceShape inspection sheet.",
     )
+    parser.add_argument(
+        "--4k",
+        dest="is_4k",
+        action="store_true",
+        help="Render 4K (3840x2160) sheets instead of 1080p (1920x1080).",
+    )
     args = parser.parse_args(argv)
 
     paths = generate_hand_pose_report(
@@ -435,6 +456,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         layered=args.layered,
         sleeve_length=args.sleeve_length,
         head_3d=args.head_3d,
+        is_4k=args.is_4k,
     )
     for p in paths:
         print("Saved:", p)

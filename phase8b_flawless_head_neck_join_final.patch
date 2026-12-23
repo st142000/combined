@@ -1,0 +1,285 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -332,7 +332,7 @@
+     x_rim_ref = min(rx * 0.86, eye_x + eye_open_rx * 1.08)
+     cos_phi_rim = math.sqrt(max(0.18, 1.0 - (x_rim_ref / max(1e-4, rx)) ** 2))
+     z_lat_rim = head_cz + rz_front * 0.96 * cos_phi_rim
+-    eye_cz_off = 0.24 if is_child else (0.15 if is_fem_e else 0.16)
++    eye_cz_off = 0.24 if is_child else (0.135 if is_fem_e else 0.135)
+     eye_cz = z_lat_rim - eye_r * eye_cz_off
+ 
+     # ── 2. MATHEMATICALLY PROPORTIONED 3D HUMAN NOSE (Goode 0.55-0.60, Dorsum 30-35 deg, Nasolabial 95-106 deg!) ──
+@@ -1830,11 +1830,12 @@
+     _nuchal_furrow_k = 0.0 if sp.is_child else (0.012 if _is_fem_n else 0.018)
+     neck_levels = (
+         # (t_y, t_xz_lat, t_z_front, w_ch, w_nk, w_hd, nuchal_hol_k, scm_k, trap_k, waist_k)
+-        (0.18, 0.22, 0.10, 0.32, 0.66, 0.02, 0.022, 0.014 * _scm_mul, 0.034, 1.010),
+-        (0.36, 0.44, 0.25, 0.14, 0.78, 0.08, 0.044, 0.020 * _scm_mul, 0.016, 0.988),
+-        (0.55, 0.66, 0.46, 0.04, 0.74, 0.22, 0.052, 0.022 * _scm_mul, 0.008, 0.984),
+-        (0.74, 0.84, 0.70, 0.00, 0.56, 0.44, 0.036, 0.016 * _scm_mul, 0.000, 0.990),
+-        (0.90, 0.95, 0.89, 0.00, 0.34, 0.66, 0.014, 0.008 * _scm_mul, 0.000, 0.996),
++        # Evenly spaced concave-monotonic taper (`waist_k <= 0.997` everywhere -> ZERO lower-collar tire bulge!)
++        (0.17, 0.24, 0.18, 0.32, 0.66, 0.02, 0.020, 0.012 * _scm_mul, 0.024, 0.996),
++        (0.34, 0.46, 0.34, 0.14, 0.78, 0.08, 0.040, 0.018 * _scm_mul, 0.012, 0.989),
++        (0.51, 0.66, 0.48, 0.04, 0.74, 0.22, 0.048, 0.020 * _scm_mul, 0.005, 0.988),
++        (0.68, 0.82, 0.68, 0.00, 0.56, 0.44, 0.034, 0.014 * _scm_mul, 0.000, 0.992),
++        (0.84, 0.93, 0.86, 0.00, 0.34, 0.66, 0.014, 0.007 * _scm_mul, 0.000, 0.997),
+     )
+     mid_rings: List[List[int]] = []
+     for ty, txz, tzf, wch, wnk, whd, nh_k, scm_k, trp_k, waist_k in neck_levels:
+@@ -1847,8 +1848,8 @@
+             front_k = max(0.0, ck)
+             back_w = max(0.0, -ck)
+             p0, p1 = nb_pts[k], p_pts[k]
+-            scm_f = waist_k + scm_k * _gauss(abs_ang - scm_ang, 0.36) + trp_k * _gauss(abs_ang - 2.38, 0.48)
+-            notch_dip = -0.026 * ((1.0 - ty) ** 1.3) * _gauss(abs_ang, 0.28)
++            scm_f = waist_k + scm_k * _gauss(abs_ang - scm_ang, 0.38) + trp_k * _gauss(abs_ang - 2.38, 0.50)
++            notch_dip = -0.020 * ((1.0 - ty) ** 1.4) * _gauss(abs_ang, 0.28)
+             larynx_b = _larynx_k * _gauss(ty - 0.56, 0.16) * _gauss(abs_ang, 0.24)
+             nuchal_grv = _nuchal_furrow_k * math.sin(math.pi * ty) * (
+                 _gauss(abs_ang - math.pi, 0.26) - 0.45 * _gauss(abs_ang - 2.62, 0.30)
+@@ -1860,18 +1861,24 @@
+                 (p0[2] * (1.0 - tz_eff) + p1[2] * tz_eff)
+                 + (nh_k * (back_w ** 1.45) + nuchal_grv + notch_dip + larynx_b) * nb_rzb
+             )
+-            ao_v = 1.000 - 0.018 * _gauss(abs_ang, 0.30) * ((1.0 - ty) ** 1.4) - 0.014 * front_k * (ty ** 2.2)
++            # Keep boundary rings near `1.000` so BOTH `portal_ring` & `ring_nk_base` have 0.000 vertex-AO discontinuity!
++            env_ao = math.sin(math.pi * ty)
++            ao_v = 1.000 - 0.014 * env_ao * _gauss(abs_ang, 0.30) * (1.0 - ty)
+             r_ids.append(
+                 builder.add_vert((px, py, pz), {b_chest: wch, b_neck: wnk, b_head: whd}, tether=1.0, ao=ao_v)
+             )
+         mid_rings.append(r_ids)
+ 
+-    # 2-pass cross-portal C2 fairing strictly on lateral & posterior `portal_ring` vertices (`cos(ang) <= 0.35`):
+-    for _ in range(2):
++    # 3-pass cross-portal C2 spline fairing on BOTH `portal_ring` AND `mid_rings[-1]` across lateral/posterior/anterolateral
++    # neck (`cos(ang) <= 0.60`, faded gently toward front center so taut hyoid angle stays crisp while side & back flow seamlessly!)
++    for _ in range(3):
+         por_updates: Dict[int, np.ndarray] = {}
++        top_mid_updates: Dict[int, np.ndarray] = {}
+         for k, ijk in enumerate(portal_ijk):
+             ang_k = k * (2.0 * math.pi / 16.0)
+-            if math.cos(ang_k) > 0.35:
++            ck_p = math.cos(ang_k)
++            w_fair = 1.0 - _smootherstep(0.25, 0.68, ck_p)
++            if w_fair <= 1e-4:
+                 continue
+             ix_p, _, iz_p = ijk
+             out_nbrs = []
+@@ -1882,15 +1889,29 @@
+             if out_nbrs:
+                 p_above = np.mean(out_nbrs, axis=0)
+                 p_below = np.asarray(builder.verts[mid_rings[-1][k]], dtype=np.float64)
++                p_below2 = np.asarray(builder.verts[mid_rings[-2][k]], dtype=np.float64)
+                 p_cur = np.asarray(builder.verts[portal_ring[k]], dtype=np.float64)
+-                p_mid = 0.52 * p_below + 0.48 * p_above
+-                por_updates[portal_ring[k]] = p_cur * 0.55 + p_mid * 0.45
++                p_mid = 0.50 * p_below + 0.50 * p_above
++                por_updates[portal_ring[k]] = p_cur * (1.0 - 0.52 * w_fair) + p_mid * (0.52 * w_fair)
++                # Gently fair `mid_rings[-1]` along the spline between `mid_rings[-2]` and `portal_ring`
++                p_m1_tgt = 0.50 * p_below2 + 0.50 * por_updates[portal_ring[k]]
++                top_mid_updates[mid_rings[-1][k]] = p_below * (1.0 - 0.32 * w_fair) + p_m1_tgt * (0.32 * w_fair)
+         for vid_p, p_new in por_updates.items():
+             builder.verts[vid_p] = [float(p_new[0]), float(p_new[1]), float(p_new[2])]
++        for vid_m, p_new in top_mid_updates.items():
++            builder.verts[vid_m] = [float(p_new[0]), float(p_new[1]), float(p_new[2])]
++
++    # 1-pass lower-collar fairing on `mid_rings[0]` between `ring_nk_base` and `mid_rings[1]` (eliminates lower neck crease!)
++    for k in range(16):
++        p_b0 = np.asarray(builder.verts[ring_nk_base[k]], dtype=np.float64)
++        p_m0 = np.asarray(builder.verts[mid_rings[0][k]], dtype=np.float64)
++        p_m1 = np.asarray(builder.verts[mid_rings[1][k]], dtype=np.float64)
++        p_m0_sm = p_m0 * 0.58 + (0.50 * p_b0 + 0.50 * p_m1) * 0.42
++        builder.verts[mid_rings[0][k]] = [float(p_m0_sm[0]), float(p_m0_sm[1]), float(p_m0_sm[2])]
+ 
+     # Map cervical neck UVs onto [0.24..0.76] x [0.886..0.976] (u=0.50 = anterior throat, v=0.976 = ring_nk_base)
+     chain = [list(ring_nk_base)] + mid_rings + [portal_ring]
+-    v_chain = (0.976, 0.960, 0.944, 0.927, 0.910, 0.896, 0.886)
++    v_chain = (0.976, 0.961, 0.946, 0.931, 0.916, 0.901, 0.886)
+     for ci in range(len(chain) - 1):
+         ra, rb = chain[ci], chain[ci + 1]
+         va, vb = v_chain[ci], v_chain[ci + 1]
+@@ -4381,73 +4402,54 @@
+     )
+     canvas.drawCircle(ml_x, ml_y, ml_r, skia.Paint(Shader=ml_g, AntiAlias=True))
+ 
+-    # Studio-grade seamless cervical neck shading across the welded neck strip
++    # Studio-grade 100% seamless cervical neck shading across the welded neck strip
+     # (u in [0.24..0.76], u=0.50 = anterior throat, u=0.24/0.76 = back nape; v=0.886 = portal_ring -> v=0.976 = ring_nk_base!)
+-    # Smooth vertical submental cast-shadow falloff (ZERO hard mid-throat dark stripe & ZERO bright collar band!)
++    # CRITICAL SEAMLESS INVARIANT: ALL painted gradients reach exact `alpha = 0` strictly INSIDE `v in [0.894..0.962]`
++    # and `u in [0.34..0.66]` so BOTH `v = 0.886` (`head_skin <-> head_neck`) AND `v = 0.976` (`head_neck <-> body_skin`)
++    # are 100.0% pure base `skin_rgb` with ZERO visible horizontal line from any angle!
+     canvas.save()
+-    canvas.clipRect(skia.Rect.MakeXYWH(0.22 * S, 0.876 * S, 0.56 * S, 0.118 * S))
+-    # 1. Broad, silky parabolic under-chin & mandibular cast shadow anchored gently under the jaw (`v=0.908`)
+-    #    and tapering organically down the anterior/anterolateral throat toward the lower neck (`v=0.966`)!
+-    th_cx, th_cy = 0.50 * S, 0.908 * S
++    canvas.clipRect(skia.Rect.MakeXYWH(0.24 * S, 0.888 * S, 0.52 * S, 0.084 * S))
++    # 1. Soft anterior under-chin cast shadow strictly confined to the upper-mid anterior throat (`v in [0.894..0.954]`)
++    th_cx, th_cy = 0.50 * S, 0.924 * S
+     canvas.save()
+     canvas.translate(th_cx, th_cy)
+-    canvas.scale(1.0, 0.34)
+-    th_r1 = 0.155 * S
++    canvas.scale(1.0, 0.20)
++    th_r1 = 0.140 * S  # vertical half-span = 0.028 * S -> exact alpha=0 by v=0.896 & v=0.952!
+     th_g1 = skia.GradientShader.MakeRadial(
+         center=skia.Point(0.0, 0.0), radius=th_r1,
+-        colors=[skia.ColorSetARGB(50, *skin_deep_sh), skia.ColorSetARGB(24, *skin_warm_sh), skia.ColorSetARGB(0, *skin_warm_sh)],
+-        positions=[0.0, 0.58, 1.0],
++        colors=[skia.ColorSetARGB(44, *skin_deep_sh), skia.ColorSetARGB(20, *skin_warm_sh), skia.ColorSetARGB(0, *skin_warm_sh)],
++        positions=[0.0, 0.55, 1.0],
+     )
+     canvas.drawCircle(0.0, 0.0, th_r1, skia.Paint(Shader=th_g1, AntiAlias=True))
+-    th_r2 = 0.092 * S
+-    th_g2 = skia.GradientShader.MakeRadial(
+-        center=skia.Point(0.0, -0.012 * S), radius=th_r2,
+-        colors=[skia.ColorSetARGB(28, *skin_deep_sh), skia.ColorSetARGB(0, *skin_deep_sh)],
+-        positions=[0.0, 1.0],
+-    )
+-    canvas.drawCircle(0.0, -0.012 * S, th_r2, skia.Paint(Shader=th_g2, AntiAlias=True))
+     canvas.restore()
+ 
+-    # 2. Whisper-soft lower collar-contact ambient occlusion (`v=0.958..0.974`) + suprasternal hollow shadow
+-    canvas.save()
+-    canvas.translate(0.50 * S, 0.965 * S)
+-    canvas.scale(1.0, 0.14)
+-    col_r = 0.175 * S
+-    col_g = skia.GradientShader.MakeRadial(
+-        center=skia.Point(0.0, 0.0), radius=col_r,
+-        colors=[skia.ColorSetARGB(24, *skin_warm_sh), skia.ColorSetARGB(12, *skin_warm_sh), skia.ColorSetARGB(0, *skin_warm_sh)],
+-        positions=[0.0, 0.55, 1.0],
+-    )
+-    canvas.drawCircle(0.0, 0.0, col_r, skia.Paint(Shader=col_g, AntiAlias=True))
+-    canvas.restore()
+-
+-    # 3. Delicate diagonal sternocleidomastoid (SCM) muscle plane & lateral triangle shading (strictly zero-feathered!)
++    # 2. Delicate diagonal sternocleidomastoid (SCM) plane shading strictly inside `v in [0.912..0.954]` (zero edge touch!)
+     for sgn_n in (-1.0, 1.0):
+         p_scm_sh = skia.Path()
+-        p_scm_sh.moveTo((0.50 + sgn_n * 0.056) * S, 0.956 * S)
+-        p_scm_sh.lineTo((0.50 + sgn_n * 0.132) * S, 0.908 * S)
++        p_scm_sh.moveTo((0.50 + sgn_n * 0.056) * S, 0.950 * S)
++        p_scm_sh.lineTo((0.50 + sgn_n * 0.118) * S, 0.914 * S)
+         canvas.drawPath(
+             p_scm_sh,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(18, *skin_warm_sh),
++                Color=skia.ColorSetARGB(14, *skin_warm_sh),
+                 Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=max(2.0, 0.016 * S),
++                StrokeWidth=max(1.8, 0.013 * S),
+                 StrokeCap=skia.Paint.kRound_Cap,
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.006 * S),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.005 * S),
+                 AntiAlias=True,
+             ),
+         )
+         p_scm_hi = skia.Path()
+-        p_scm_hi.moveTo((0.50 + sgn_n * 0.036) * S, 0.958 * S)
+-        p_scm_hi.lineTo((0.50 + sgn_n * 0.106) * S, 0.912 * S)
++        p_scm_hi.moveTo((0.50 + sgn_n * 0.038) * S, 0.952 * S)
++        p_scm_hi.lineTo((0.50 + sgn_n * 0.098) * S, 0.916 * S)
+         canvas.drawPath(
+             p_scm_hi,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(16, *skin_hi_rgb),
++                Color=skia.ColorSetARGB(14, *skin_hi_rgb),
+                 Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=max(1.6, 0.012 * S),
++                StrokeWidth=max(1.5, 0.011 * S),
+                 StrokeCap=skia.Paint.kRound_Cap,
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.005 * S),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.004 * S),
+                 AntiAlias=True,
+             ),
+         )
+@@ -4971,8 +4973,10 @@
+         -0.5 * ((y_w - mento_y) / max(0.38, ry * 0.045)) ** 2
+     ) * 0.10
+ 
++    subm_fade = np.clip((y_w - (float(sp.chin_y) + ry * 0.02)) / max(0.4, ry * 0.10), 0.0, 1.0)
++    subm_fade = subm_fade * subm_fade * (3.0 - 2.0 * subm_fade)
+     height = (
+-        pores + lip_ridges + lip_seam + ala_grv + phil_dip + lid_cr + mento_dip
++        pores * subm_fade + lip_ridges + lip_seam + ala_grv + phil_dip + lid_cr + mento_dip
+     ) * front_m
+ 
+     # 4. Full High-Resolution Anatomical Ear Cartilage Normal Map (1:1 synced with `_eval_ear_relief(du, dv)`!)
+@@ -5032,10 +5036,18 @@
+         str(getattr(cfg, "gender", "")).lower() in ("female", "woman", "f")
+         or _cid_nm in ("woman_leader", "flavia", "female")
+     ) if cfg is not None else False
++    # Clear any residual face-sphere pore/front_m height inside the neck UV strip (`v >= 0.878`, `u in [0.22..0.78]`)
++    # so BOTH `v = 0.886` (`portal_ring`) and `v = 0.976` (`ring_nk_base`) are strictly neutral `[128, 128, 255]`!
++    m_nk_clr = (
++        _ss_np(0.21, 0.235, uu) * (1.0 - _ss_np(0.765, 0.79, uu))
++        * _ss_np(0.870, 0.882, vv)
++    )
++    height = height * (1.0 - m_nk_clr)
+     if not sp.is_child:
+         v_nk = (0.976 - vv) / 0.090  # 0 at collar base (`v=0.976`), 1 at upper portal (`v=0.886`)
+-        m_nk_v = _ss_np(0.04, 0.18, v_nk) * (1.0 - _ss_np(0.84, 0.98, v_nk))
+-        m_nk_u = _ss_np(0.24, 0.28, uu) * (1.0 - _ss_np(0.72, 0.76, uu))
++        # Strictly zero-feathered well inside [0.16..0.84] so BOTH v=0.886 & v=0.976 are exact neutral [128,128,255]!
++        m_nk_v = _ss_np(0.16, 0.34, v_nk) * (1.0 - _ss_np(0.66, 0.84, v_nk))
++        m_nk_u = _ss_np(0.25, 0.30, uu) * (1.0 - _ss_np(0.70, 0.75, uu))
+         m_nk = m_nk_v * m_nk_u
+         du_nk = np.abs(uu - 0.50)  # 0 = anterior throat, 0.13 = lateral sides, 0.26 = posterior nape
+         u_scm_c = 0.028 + 0.118 * np.clip(v_nk, 0.0, 1.0)
+@@ -5133,13 +5145,22 @@
+         ear_lobe_r = np.exp(-0.5 * (((du + 0.08) / 0.38) ** 2 + ((dv + 0.78) / 0.24) ** 2))
+         ear_ant_fade = 1.0 - np.clip((du - 0.68) / 0.20, 0.0, 1.0)
+         rough += (0.20 * ear_cav_r - 0.16 * ear_rim_r - 0.18 * ear_anti_r - 0.12 * ear_tragus_r - 0.10 * ear_lobe_r) * ear_ant_fade
+-    # Smoothly feathered neck roughness matching `head_skin` lateral/submental roughness (`~0.60`) at `v = 0.886`
+-    # and gliding seamlessly down to exact `BareBodyData` skin roughness (`0.56`) at `v >= 0.968` (ZERO seam step!)
++    # Azimuth-matched seamless neck roughness:
++    #   - At `v = 0.886` (`portal_ring`), matches `head_skin` 1:1 (`0.56` anterior throat -> `0.75` lateral/posterior nape!)
++    #     eliminating the 0.15 roughness cliff that caused a visible horizontal seam line across side & back of neck!
++    #   - Glides smoothly down to exact `BareBodyData` `mat_skin` roughness (`0.56`) by `v = 0.968` (`ring_nk_base`)!
+     u_nk_m = np.clip((uu - 0.21) / 0.025, 0.0, 1.0) * np.clip((0.79 - uu) / 0.025, 0.0, 1.0)
+-    v_nk_m = np.clip((vv - 0.870) / 0.020, 0.0, 1.0)
++    v_nk_m = np.clip((vv - 0.870) / 0.016, 0.0, 1.0)
+     nk_strip = (u_nk_m * v_nk_m).astype(np.float32)
++    du_nk_r = np.abs(uu - 0.50)  # 0.00 = front center, 0.13 = side (90 deg), 0.26 = back nape (180 deg)
++    # `head_skin` just above `portal_ring` reaches matte `0.75` by `du_nk_r = 0.032` (`nk_m` + `lat_m`),
++    # staying `0.56` only at exact anterior menton center `du_nk_r <= 0.008`: match 1:1 across all 360 deg!
++    t_lat_r = np.clip((du_nk_r - 0.008) / 0.024, 0.0, 1.0).astype(np.float32)
++    lat_nk_u = t_lat_r * t_lat_r * (3.0 - 2.0 * t_lat_r)
++    r_top_nk = 0.56 + 0.19 * lat_nk_u  # 0.56 front center -> 0.75 anterolateral/side/back (1:1 match to head_skin!)
+     t_nk_r = np.clip((vv - 0.886) / 0.082, 0.0, 1.0).astype(np.float32)
+-    nk_r_tgt = 0.60 - 0.04 * (t_nk_r * t_nk_r * (3.0 - 2.0 * t_nk_r))
++    s_nk_r = t_nk_r * t_nk_r * (3.0 - 2.0 * t_nk_r)
++    nk_r_tgt = r_top_nk * (1.0 - s_nk_r) + 0.56 * s_nk_r
+     rough = rough * (1.0 - nk_strip) + nk_r_tgt * nk_strip
+ 
+     r_u8 = np.clip(rough * 255.0, 44.0, 230.0).astype(np.uint8)
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -847,6 +847,22 @@
+     assert r_ntip < r_jaw - 0.15, f"Nose tip not smoother than matte jaw ({r_ntip:.2f} vs {r_jaw:.2f})"
+     assert r_llip < r_jaw - 0.20, f"Lower lip not smoother than matte jaw ({r_llip:.2f} vs {r_jaw:.2f})"
+     assert r_ntip < r_neck - 0.15, f"Nose tip not smoother than matte neck ({r_ntip:.2f} vs {r_neck:.2f})"
++    # Seamless Head-Neck Join PBR Invariant (`portal_ring` v=0.886 & `ring_nk_base` v=0.976):
++    #   - Lateral/posterior neck top (`u=0.65, v=0.886`) must match lateral jaw roughness (~0.75, diff <= 0.03)
++    #   - Lower neck base (`v=0.976`) must match BareBodyData skin roughness (0.56, diff <= 0.02)
++    #   - Normal map along BOTH UV seam boundaries (`v=0.886` & `v=0.976`) must stay strictly neutral!
++    r_nk_lat_top = float(rmap[int(0.886 * _HEAD_ROUGH_SIZE), int(0.65 * _HEAD_ROUGH_SIZE), 0]) / 255.0
++    r_hsk_lat_por = float(rmap[int(0.760 * _HEAD_ROUGH_SIZE), int(0.90 * _HEAD_ROUGH_SIZE), 0]) / 255.0
++    r_nk_bot = float(rmap[int(0.976 * _HEAD_ROUGH_SIZE), int(0.65 * _HEAD_ROUGH_SIZE), 0]) / 255.0
++    assert abs(r_nk_lat_top - r_hsk_lat_por) <= 0.025, (
++        f"Roughness cliff across head-neck portal ({r_nk_lat_top:.3f} vs {r_hsk_lat_por:.3f})"
++    )
++    assert abs(r_nk_bot - 0.56) <= 0.020, f"Roughness step at lower neck collar ({r_nk_bot:.3f} vs 0.560)"
++    nm_por = nmap[int(0.886 * _HEAD_NORM_SIZE), int(0.30 * _HEAD_NORM_SIZE):int(0.70 * _HEAD_NORM_SIZE), :2].astype(float) - 128.0
++    nm_col = nmap[int(0.976 * _HEAD_NORM_SIZE), int(0.30 * _HEAD_NORM_SIZE):int(0.70 * _HEAD_NORM_SIZE), :2].astype(float) - 128.0
++    assert np.abs(nm_por).max() <= 2.0 and np.abs(nm_col).max() <= 2.0, (
++        f"Normal map seam spike at neck boundary (portal={np.abs(nm_por).max():.1f}, collar={np.abs(nm_col).max():.1f})"
++    )
+ 
+     # 3. Feathered brow UVs + atlas generation smoke test
+     assert h1.brow_uvs is not None and h1.brow_uvs.shape == (len(h1.brow_verts), 2)
