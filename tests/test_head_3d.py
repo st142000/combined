@@ -200,7 +200,8 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         #     - Corneal apex projects cleanly AHEAD of lateral orbital rim (`>= +1.40u` -> never buried in a cave!)
         #     - Corneal apex sits flush-to-ahead of infraorbital lower cheek (`>= z_infra + 0.05u` positive vector!)
         cornea_apex_z = float(ev_r[:, 2].max())
-        m_lrim_c = (np.abs(sv1[:, 0] - (sp.eye_x + sp.eye_open_rx * 1.18)) < 1.0) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.eye_y) < 1.2)
+        # Measure bony lateral orbital rim strictly OUTSIDE the welded lateral canthus (`eye_x + 1.06..1.44 * open_rx`)
+        m_lrim_c = (np.abs(sv1[:, 0] - (sp.eye_x + sp.eye_open_rx * 1.25)) < sp.eye_open_rx * 0.19) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - sp.eye_y) < 1.2)
         m_inf_c = (np.abs(sv1[:, 0] - sp.eye_x) < 1.1) & (sv1[:, 2] > sp.head_cz) & (np.abs(sv1[:, 1] - (sp.eye_y - sp.eye_open_ry * 2.2)) < 1.0)
         z_lrim_c = float(sv1[m_lrim_c, 2].max())
         z_inf_c = float(sv1[m_inf_c, 2].max())
@@ -210,6 +211,41 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         assert cornea_apex_z >= z_inf_c + 0.05, (
             f"{nm}: eye too deep behind infraorbital cheek rim (vector={cornea_apex_z - z_inf_c:+.2f}u < +0.05u)"
         )
+        # 1c. Path-B Welded Eyelid Smooth Infraorbital Cheek Transition Invariant (ZERO puffy under-eye bags!):
+        #     Below the lower tarsal cushion (`dy in [-2.8..-1.8]*open_ry`), welded lower-lid normals must glide
+        #     tangentially onto the cheek (`N.y > -0.62`, never curving under the sphere like `-0.85` detached bags!)
+        m_lo_trans = (
+            (np.abs(sv1[:, 0] - sp.eye_x) < sp.eye_open_rx * 0.35)
+            & (sv1[:, 2] > sp.eye_cz + sp.eye_r * 0.55)
+            & (sv1[:, 1] >= sp.eye_y - sp.eye_open_ry * 2.80)
+            & (sv1[:, 1] <= sp.eye_y - sp.eye_open_ry * 1.75)
+        )
+        assert np.any(m_lo_trans), f"{nm}: missing welded lower eyelid-to-cheek transition strip"
+        min_lo_ny = float(sn1[m_lo_trans, 1].min())
+        assert min_lo_ny > -0.60, f"{nm}: lower eyelid forms downward bag/pouch (min N.y={min_lo_ny:+.2f} <= -0.60)"
+        # 1d. Smooth Upper Nasal Sidewall & Monotonic Lateral Temple Invariants (ZERO vertical nose canyon / 88-deg moat!):
+        m_nside = (
+            (sv1[:, 0] >= sp.nose_w * 0.45)
+            & (sv1[:, 0] <= sp.eye_x - sp.eye_open_rx * 1.02)
+            & (sv1[:, 2] > sp.eye_cz + sp.eye_r * 0.45)
+            & (np.abs(sv1[:, 1] - sp.eye_y) < sp.eye_open_ry * 0.65)
+            & (sn1[:, 2] > 0.25)
+        )
+        if np.any(m_nside):
+            max_ns_nx = float(sn1[m_nside, 0].max())
+            ns_lim = 0.94 if sp.is_child else 0.91
+            assert max_ns_nx < ns_lim, f"{nm}: sheer vertical canyon beside upper nose (max N.x={max_ns_nx:+.2f} >= {ns_lim:.2f})"
+        # Lateral temple outside outer canthus must slope monotonically back without dipping into a concave moat
+        m_ltemp = (
+            (sv1[:, 0] >= sp.eye_x + sp.eye_open_rx * 1.12)
+            & (sv1[:, 0] <= sp.rx * 0.92)
+            & (sv1[:, 2] > sp.head_cz + 4.0)
+            & (np.abs(sv1[:, 1] - sp.eye_y) < sp.eye_open_ry * 0.45)
+            & (sn1[:, 2] > 0.20)
+        )
+        if np.any(m_ltemp):
+            min_lt_nx = float(sn1[m_ltemp, 0].min())
+            assert min_lt_nx >= 0.48, f"{nm}: concave C-moat behind outer eye in 88-deg profile (min N.x={min_lt_nx:+.2f} < 0.48)"
 
         # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
         m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)

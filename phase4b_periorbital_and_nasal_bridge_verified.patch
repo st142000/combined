@@ -1,0 +1,400 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -565,19 +565,20 @@
+             lx_e = (ex_d * sgn_e) * ct_e + ey_d * st_e
+             ly_e = -(ex_d * sgn_e) * st_e + ey_d * ct_e
+ 
+-            # Whisper-soft upper-orbital lid transition strictly beneath the brow arch (never hollows the orbit!)
+-            bridge_guard = _smootherstep(sp.nose_w * 0.58, sp.nose_w * 1.22, abs(dx_f))
++            # Broad, whisper-soft supraorbital sulcus strictly beneath the brow arch (ZERO dark triangular inner-brow notch!)
++            bridge_guard = _smootherstep(sp.nose_w * 0.72, sp.nose_w * 1.48, abs(dx_f))
+             r_orb = math.hypot(
+-                (lx_e + sp.eye_open_rx * 0.08) / max(1e-4, sp.eye_open_rx * 1.26),
+-                (ey_d - sp.eye_open_ry * 0.92) / max(1e-4, sp.eye_open_ry * 2.25),
++                (lx_e - sp.eye_open_rx * 0.04) / max(1e-4, sp.eye_open_rx * 1.42),
++                (ey_d - sp.eye_open_ry * 1.15) / max(1e-4, sp.eye_open_ry * 2.45),
+             )
+             orb_dip = math.exp(-0.5 * r_orb * r_orb) * bridge_guard
+-            z -= f_mask * sp.rx * 0.018 * orb_dip
+-
+-            # Subtle clinical infraorbital slope right below lower lid so cornea sits cleanly ahead of lower cheek
++            z -= f_mask * sp.rx * 0.012 * orb_dip
++
++            # Broad, silky malar/infraorbital slope right below lower lid (keeps cornea cleanly ahead of cheek
++            # while eliminating any steep horizontal under-eye shelf shadow!)
+             r_inf = math.hypot(
+-                lx_e / max(1e-4, sp.eye_open_rx * 1.18),
+-                (ey_d + sp.eye_open_ry * 2.15) / max(1e-4, sp.eye_open_ry * 1.65),
++                lx_e / max(1e-4, sp.eye_open_rx * 1.42),
++                (ey_d + sp.eye_open_ry * 2.35) / max(1e-4, sp.eye_open_ry * 2.10),
+             )
+             z -= f_mask * sp.rx * 0.032 * math.exp(-0.5 * r_inf * r_inf) * bridge_guard
+ 
+@@ -644,10 +645,11 @@
+             dors_line = max(0.0, (0.04 + 0.96 * t_lin) - scoop_k * (math.sin(math.pi * t_lin) ** 1.35))
+             w_br_fade = 1.0 - _smootherstep(0.76, 1.24, t_br)
+ 
+-            # Slender hourglass keystone dorsal ridge + cleanly sloped lateral nasal sidewalls
++            # Slender hourglass keystone dorsal ridge + broadly sloped anatomical lateral nasal sidewalls
++            # (`wall_w = 0.72` at upper radix smoothly blending into medial canthus -> zero vertical cliff beside nose!)
+             keystone = 1.0 - 0.18 * math.sin(math.pi * (t_lin ** 0.90))
+             dors_w = sp.nose_w * (0.28 + 0.09 * (t_lin ** 1.10)) * keystone
+-            wall_w = sp.nose_w * (0.56 + 0.36 * (t_lin ** 0.95))
++            wall_w = sp.nose_w * (0.72 + 0.24 * (t_lin ** 0.95))
+ 
+             w_dors_x = _supergauss(dx_f, dors_w, p=2.4)
+             u_wall = min(1.0, abs_x / max(1e-4, wall_w))
+@@ -1051,22 +1053,58 @@
+             zone="head_skin", uvs=_head_quad_uvs((p0, p1, p2, p3)), is_skin=True,
+         )
+ 
+-    # Align the top & bottom orbital rim rows of the bilateral eye portals cleanly onto the true bony
+-    # supraorbital & infraorbital rims so the concentric eyelid loops sit on real skull landmarks with 0 bowties!
+-    y_orb_top = sp.eye_y + sp.eye_open_ry * (2.40 if sp.is_child else 2.55)
+-    y_orb_bot = sp.eye_y - sp.eye_open_ry * (2.25 if sp.is_child else 2.35)
+-    for ix_orb in (0, 1, 2, 3, 4, 8, 9, 10, 11, 12):
+-        w_orb_y = 0.55 if ix_orb in (0, 4, 8, 12) else 1.00
+-        for iy_tgt, y_tgt in ((iy_e1, y_orb_top), (iy_e0, y_orb_bot)):
+-            vid_o = v_map[(ix_orb, iy_tgt, n_grid)]
+-            p_cur = builder.verts[vid_o]
+-            y_new = p_cur[1] * (1.0 - w_orb_y) + y_tgt * w_orb_y
+-            sin_ps = max(-0.99, min(0.99, (y_new - sp.head_cy) / max(1e-4, sp.ry)))
+-            vl_n = math.asin(sin_ps) / (0.5 * math.pi)
+-            xr_n = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_n, sp, config)[0]))
+-            phi_n = math.asin(max(-0.985, min(0.985, p_cur[0] / xr_n)))
+-            _, _, z_new = _eval_craniofacial_macro(phi_n, vl_n, sp, config)
+-            builder.verts[vid_o] = [float(p_cur[0]), float(y_new), float(z_new)]
++    # Sculpt `ring_0` from a rectangular box into an ORGANIC CURVED TEARDROP ORBITAL ARCH on the skull:
++    #   - Top arch rises gracefully beneath the eyebrow curve (softer medially near radix, peaking above lateral iris,
++    #     sweeping softly down into lateral brow tail -> ZERO straight horizontal bar under eyebrows!)
++    #   - Bottom arch sweeps along the true curved palpebromalar groove (ZERO straight horizontal shelf under eyes!)
++    #   - Medial column (`ix=4,8`) shifts slightly outward/softer so the upper nose flows into the medial canthus
++    #     with a true ~40 deg human slope (ZERO vertical canyon or triangular inner-brow notch!)
++    y_top_arch_fac = (1.92, 2.52, 2.74, 2.66, 2.12) if (not sp.is_child) else (1.82, 2.34, 2.52, 2.44, 2.02)
++    y_bot_arch_fac = (1.82, 2.24, 2.48, 2.42, 1.98) if (not sp.is_child) else (1.72, 2.14, 2.34, 2.28, 1.88)
++    for sgn_o in (-1.0, 1.0):
++        for loc_i in range(5):
++            ix_o = (8 + loc_i) if sgn_o > 0.0 else (4 - loc_i)
++            for iy_tgt, y_tgt in (
++                (iy_e1, sp.eye_y + sp.eye_open_ry * y_top_arch_fac[loc_i]),
++                (iy_e0, sp.eye_y - sp.eye_open_ry * y_bot_arch_fac[loc_i]),
++            ):
++                vid_o = v_map[(ix_o, iy_tgt, n_grid)]
++                p_cur = builder.verts[vid_o]
++                # True anatomical medial-canthal saddle at `loc_i == 0` (upper nose -> inner eye corner):
++                # keeps X slightly medial to widen the slope span AND recesses Z softly (`-0.095*eye_r`) so the
++                # upper nasal sidewall flows at a continuous ~45 deg angle instead of a 75-deg vertical canyon!
++                x_new = float(p_cur[0])
++                if loc_i == 0:
++                    x_new -= sgn_o * sp.eye_open_rx * 0.075
++                w_oy = 0.78 if loc_i in (0, 4) else 1.00
++                y_new = float(p_cur[1]) * (1.0 - w_oy) + float(y_tgt) * w_oy
++                sin_ps = max(-0.99, min(0.99, (y_new - sp.head_cy) / max(1e-4, sp.ry)))
++                vl_n = math.asin(sin_ps) / (0.5 * math.pi)
++                xr_n = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_n, sp, config)[0]))
++                phi_n = math.asin(max(-0.985, min(0.985, x_new / xr_n)))
++                _, _, z_new = _eval_craniofacial_macro(phi_n, vl_n, sp, config)
++                if loc_i == 0:
++                    z_new -= sp.eye_r * (0.11 if iy_tgt == iy_e1 else 0.09)
++                builder.verts[vid_o] = [float(x_new), float(y_new), float(z_new)]
++        # Align mid-medial (`ix=4,8, iy=iy_em`) into the smooth medial lacrimal saddle (`dx=-0.10*open_rx`, `dz=-0.22*eye_r`)
++        # and mid-lateral (`ix=0,12, iy=iy_em`) cleanly onto eye-center elevation on the curved temporal wall!
++        dz_med_sad = -0.44 if sp.is_child else -0.26
++        dx_med_sad = -0.155 if sp.is_child else -0.110
++        for ix_m, dx_nudge, dz_nudge in (
++            ((8 if sgn_o > 0.0 else 4), dx_med_sad, dz_med_sad),
++            ((12 if sgn_o > 0.0 else 0), 0.0, 0.0),
++        ):
++            vid_m = v_map[(ix_m, iy_em, n_grid)]
++            p_m = builder.verts[vid_m]
++            x_m = float(p_m[0]) + sgn_o * sp.eye_open_rx * dx_nudge
++            y_m = float(p_m[1]) * 0.35 + float(sp.eye_y) * 0.65
++            sin_ps = max(-0.99, min(0.99, (y_m - sp.head_cy) / max(1e-4, sp.ry)))
++            vl_m = math.asin(sin_ps) / (0.5 * math.pi)
++            xr_m = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_m, sp, config)[0]))
++            phi_m = math.asin(max(-0.985, min(0.985, x_m / xr_m)))
++            _, _, z_m = _eval_craniofacial_macro(phi_m, vl_m, sp, config)
++            z_m += sp.eye_r * dz_nudge
++            builder.verts[vid_m] = [float(x_m), float(y_m), float(z_m)]
+ 
+     for a in range(n_grid):
+         for b in range(n_grid):
+@@ -1081,18 +1119,20 @@
+             if not (ix0 <= a < ix1 and iz0 <= b < iz1):
+                 _add_fq((a, 0, b), (a + 1, 0, b), (a + 1, 0, b + 1), (a, 0, b + 1))
+ 
+-    # ── Path-B Welded All-Quad Concentric Orbicularis Oculi Eyelid Loops (Pixar / MetaHuman Topology!) ──
+-    # Replaces each 4x2 orbital quad box with 6 concentric 12-gon rings (4 clean 5-valence poles at outer corners!)
+-    # bridging smoothly from the bony orbital rim (`ring_0`) -> preseptal hood/flat infraorbital cheek (`ring_1`) ->
+-    # crisp upper supratarsal crease / sleek lower pretarsal cushion (`ring_2`) -> outer ciliary lash rim (`ring_3`) ->
+-    # perpendicular ~1.8mm wet tarsal waterline shelf (`ring_4`) -> recessed conjunctival tuck (`ring_5`) ->
+-    # watertight all-quad 8-quad inner socket cap behind the eyeball!
++    # ── Path-B Studio Welded Concentric Orbicularis Oculi Loops (Arch-Rounded, Monotonic Temple, 3-Plane Upper Lid!) ──
++    # Replaces each 4x2 orbital portal with 6 concentric 12-gon rings bridging seamlessly from the curved orbital arch
++    # (`ring_0`) -> rounded sub-brow pad / silky malar cheek (`ring_1`) -> tight arched supratarsal levator crease /
++    # subtle lower pretarsal highlight cushion (`ring_2`) -> outer ciliary rim (`ring_3`) -> wet waterline (`ring_4`) ->
++    # conjunctival tuck (`ring_5`) -> watertight 8-quad inner socket cap behind the eyeball!
+     up_deg_e, lo_deg_e, _ = _eye_optical_params(sp, config)
+-    # Compensate Catmull-Clark L2 subdivision chord contraction so L2 limit aperture hits exact clinical angles & iris_frac!
+     up_deg_cc = up_deg_e * 1.11
+     lo_deg_cc = lo_deg_e * 1.065
+     r_ball = sp.eye_r
+-    ax_ap_max = math.radians(70.5)
++    # C-infinity asymmetric human canthal azimuth: forward anterior lacrimal crest medially (`-64.5 deg`) sweeping
++    # smoothly back to the recessed lateral canthus (`+72.5 deg`) — eliminates the sheer vertical canyon beside the nose
++    # AND makes the lateral temple flow 100% monotonically backward (ZERO C-shaped moat in 88-deg profile!).
++    ax_mid = math.radians(67.8)
++    ax_asym = math.radians(5.2)
+ 
+     def _eye_sphere_pt(cx_e: float, cy_e: float, cz_e: float, rr: float, ax_v: float, ay_v: float) -> np.ndarray:
+         c_ay, s_ay = math.cos(ay_v), math.sin(ay_v)
+@@ -1142,7 +1182,7 @@
+             is_lo = (1 <= k <= 5)
+             is_med = (k == 0)
+ 
+-            ax_k = sgn_e * (u_ap * ax_ap_max)
++            ax_k = sgn_e * (u_ap * (ax_mid + ax_asym * u_ap))
+             ay_u, ay_l = _eval_palpebral_opening(u_ap, up_deg_cc, lo_deg_cc, sp.eye_tilt_rad)
+             open_e = max(0.0, (ay_u - ay_l) / max(1e-4, math.radians(up_deg_cc + lo_deg_cc)))
+             cornea_pad = 0.054 * _gauss(u_ap, 0.44)
+@@ -1150,7 +1190,6 @@
+ 
+             # 1. Ring 3 (Outer Ciliary Lash Margin) & Ring 4 (Perpendicular ~1.8mm Inner Wet Tarsal Waterline Shelf)
+             if is_up:
+-                # Subtle lateral upper-over-lower canthal overlap (`+0.016*r_ball` laterally)
+                 lat_ov = 0.016 * _smoothstep(0.15, 0.90, u_ap)
+                 ay_3 = ay_u + math.radians(1.6) * (0.55 + 0.45 * open_e)
+                 r_3 = r_ball * (1.024 + cornea_pad + 0.062 + lat_ov)
+@@ -1162,20 +1201,18 @@
+                 ay_4 = ay_l
+                 r_4 = r_ball * (1.014 + cornea_pad * 0.90)
+             elif is_med:
+-                # Recessed medial lacrimal tear-duct corner (`med_dip` tucked neatly against nasal bridge!)
++                # Forward anterior lacrimal crest seating (`r_3 = 1.132`) -> smooth ~45 deg slope from upper nose!
+                 ay_c = 0.5 * (ay_u + ay_l) - math.radians(1.2)
+-                ax_k = sgn_e * (-ax_ap_max * 1.00)
+                 ay_3 = ay_c
+-                r_3 = r_ball * 1.072
++                r_3 = r_ball * 1.148
+                 ay_4 = ay_c
+-                r_4 = r_ball * 1.024
++                r_4 = r_ball * 1.048
+             else:  # lateral canthus (k == 6)
+                 ay_c = 0.5 * (ay_u + ay_l)
+-                ax_k = sgn_e * (+ax_ap_max * 1.00)
+                 ay_3 = ay_c
+-                r_3 = r_ball * 1.068
++                r_3 = r_ball * 1.064
+                 ay_4 = ay_c
+-                r_4 = r_ball * 1.024
++                r_4 = r_ball * 1.022
+ 
+             p3_k = _eye_sphere_pt(cx_e, cy_e, cz_e, r_3, ax_k, ay_3)
+             p4_k = _eye_sphere_pt(cx_e, cy_e, cz_e, r_4, ax_k, ay_4)
+@@ -1187,36 +1224,35 @@
+                 p4_k[2] - r_ball * 0.36,
+             ], dtype=np.float64)
+ 
+-            # 2. Ring 2 (Upper Supratarsal Levator Crease / Lower Sleek Flat-Bridged Pretarsal Cushion)
+-            #    & Ring 1 (Preseptal Brow Hood / Smooth Tangential Infraorbital Cheek Bridge -> ZERO under-eye bags!)
+-            #    NOTE: Because `apply_welded_head_detail_and_harmonic_neck` applies a C2 smooth radial blend of `(fz - mz)`
+-            #    across `ring_0 -> ring_1 -> ring_2`, `ring_1` & `ring_2` stay strictly macro-aligned at L0 -> 0.00u boundary step!
++            # 2. Ring 2 & Ring 1:
++            #    - Upper Lid: Tight arched supratarsal crease (`0.72*p3 + 0.28*p0` -> true ~2.8mm pretarsal band!)
++            #      tucked crisply `-0.036*r_ball` centrally & fading cleanly at corners, topped by a soft rounded
++            #      sub-brow pad (`p1_k` with gentle convex fullness -> ZERO flat horizontal eyebrow ledge!).
++            #    - Lower Lid: Subtle pretarsal highlight cushion (`0.70*p3 + 0.30*p0`) gliding smoothly & tangentially
++            #      across `p1_k` onto the curved malar cheek -> ZERO horizontal under-eye shelf or dark shadow!
++            #    - Lateral Temple (`k=5,6,7`): Strictly monotonic Z flow (`p3 -> p2 -> p1 -> p0`, ZERO concave moat!).
+             if is_up:
+-                p2_k = p3_k * 0.60 + p0_k * 0.40
+-                p2_k[2] -= r_ball * (0.046 * (0.55 + 0.45 * open_e))
+-                p1_k = p0_k * 0.50 + p2_k * 0.50
+-                p1_k[2] += r_ball * (0.036 * (0.55 + 0.45 * open_e))
+-                if k == 7:
+-                    # Smooth lateral supraorbital sweep receding naturally into temple
+-                    p1_k[2] -= r_ball * 0.065
+-                    p2_k[2] -= r_ball * 0.055
++                t_up_cr = 0.72 if k in (8, 9, 10) else 0.66
++                p2_k = p3_k * t_up_cr + p0_k * (1.0 - t_up_cr)
++                # Taper crease cleanly toward medial corner (`k=11`) & lateral tail (`k=7`) -> natural arched fold!
++                cr_env = (0.35 + 0.65 * open_e) * (0.42 if k in (7, 11) else 1.00)
++                p2_k[2] -= r_ball * (0.032 * cr_env)
++                # Broad, softly convex sub-brow fullness transitioning smoothly down into the supratarsal fold
++                p1_k = p0_k * 0.58 + p2_k * 0.42
++                p1_k[2] += r_ball * (0.010 * cr_env)
+             elif is_lo:
+-                # REAL HUMAN LOWER EYELID: sleek subtle pretarsal cushion (`p2_k`) sliding TANGENTIALLY straight
+-                # onto the flat/gently convex malar cheek (`p1_k` -> `p0_k`) — ZERO spherical wrap-under pouch!
+-                p2_k = p3_k * 0.62 + p0_k * 0.38
+-                p2_k[2] += r_ball * (0.012 * open_e)
++                t_lo_pt = 0.70 if k in (2, 3, 4) else 0.66
++                p2_k = p3_k * t_lo_pt + p0_k * (1.0 - t_lo_pt)
++                # Whisper-subtle natural pretarsal orbicularis highlight right below lower lashes
++                p2_k[2] += r_ball * (0.008 * open_e)
++                p1_k = p0_k * 0.54 + p2_k * 0.46
++            elif is_med:
++                # Smooth 40-deg medial canthal saddle bridging upper nose sidewall cleanly into tear duct
++                p2_k = p3_k * 0.64 + p0_k * 0.36
+                 p1_k = p0_k * 0.52 + p2_k * 0.48
+-                if k == 5:
+-                    # True lateral-inferior orbital rim recession
+-                    p1_k[2] -= r_ball * 0.065
+-                    p2_k[2] -= r_ball * 0.055
+-            else:
+-                # Seamless tangential bridge at medial nasal wall & recessed clinical Hertel lateral orbital rim
+-                p2_k = p3_k * 0.62 + p0_k * 0.38
++            else:  # lateral canthus (k == 6): strictly monotonic Z flow into temple (ZERO C-shaped moat!)
++                p2_k = p3_k * 0.64 + p0_k * 0.36
+                 p1_k = p0_k * 0.52 + p2_k * 0.48
+-                if not is_med:
+-                    p1_k[2] -= r_ball * 0.135
+-                    p2_k[2] -= r_ball * 0.115
+ 
+             ring_1.append(builder.add_vert((float(p1_k[0]), float(p1_k[1]), float(p1_k[2])), {b_head: 1.0}, tether=1.0, ao=1.0))
+             ring_2.append(builder.add_vert((float(p2_k[0]), float(p2_k[1]), float(p2_k[2])), {b_head: 1.0}, tether=1.0, ao=1.0))
+@@ -1369,6 +1405,7 @@
+     is_eyelid_inner_sim: Optional[np.ndarray] = None,
+     is_eyelid_rim_sim: Optional[np.ndarray] = None,
+     is_eyelid_socket_sim: Optional[np.ndarray] = None,
++    is_eyelid_outer_sim: Optional[np.ndarray] = None,
+ ) -> None:
+     """
+     Post-subdivision refinement for the welded Head + Neck + Body manifold:
+@@ -1426,10 +1463,10 @@
+             w_snap = _smootherstep(0.04, 0.34, cphi) * _smootherstep(y_lo, y_hi, y) * w_front_n
+             if has_welded_eye_loops:
+                 r_e_env = math.hypot(
+-                    (abs(x) - float(sp.eye_x)) / max(1e-4, float(sp.eye_open_rx) * 1.04),
+-                    (y - float(sp.eye_y)) / max(1e-4, float(sp.eye_open_ry) * 1.38),
++                    (abs(x) - float(sp.eye_x)) / max(1e-4, float(sp.eye_open_rx) * 1.06),
++                    (y - float(sp.eye_y)) / max(1e-4, float(sp.eye_open_ry) * 1.44),
+                 )
+-                w_snap *= _smootherstep(1.02, 1.85, r_e_env)
++                w_snap *= _smootherstep(1.00, 1.98, r_e_env)
+             if w_snap <= 1e-4:
+                 continue
+             sin_p = max(-0.999, min(0.999, (y - float(sp.head_cy)) * inv_ry))
+@@ -1445,6 +1482,30 @@
+             _, _, fz, ao_v = _eval_craniofacial_surface(phi, v_lat, sp, config, skip_eye_pocket=has_welded_eye_loops)
+             sv[vi, 2] = np.float32(z + (fz - mz) * w_snap)
+             ao_sim[vi] = np.float32(max(0.96, 1.0 - (1.0 - ao_v) * w_snap))
++
++        # 2-pass outer periorbital C2 fairing strictly on the orbital rim & outer transition ring (`ring_0..ring_1`,
++        # NEVER touching the crisp `ring_2` supratarsal crease, `ring_3/4` lid rims, or central nasal dorsum!):
++        # polishes away any residual cube-sphere corner kink around the upper nose, sub-brow, lateral temple & under-eye!
++        if has_welded_eye_loops and is_eyelid_outer_sim is not None and np.any(is_eyelid_outer_sim):
++            fair_mask = is_eyelid_outer_sim.copy()
++            # Exclude inner eyelid folds/rims/socket and central nasal bridge (`|x| < 0.42 * nose_w`)
++            fair_mask &= (~is_eyelid_inner_sim)
++            fair_idx = np.nonzero(fair_mask)[0]
++            if len(fair_idx) > 0:
++                x_nose_keep = float(sp.nose_w) * 0.48
++                for _ in range(3):
++                    upd_pos = np.empty((len(fair_idx), 3), dtype=np.float32)
++                    for ii_f, vi in enumerate(fair_idx):
++                        st_n = int(nbr_offsets[vi])
++                        en_n = int(nbr_offsets[vi + 1])
++                        if en_n <= st_n:
++                            upd_pos[ii_f] = sv[vi]
++                            continue
++                        nbs = nbr_indices[st_n:en_n]
++                        avg_p = np.mean(sv[nbs], axis=0)
++                        w_f = 0.34 * _smootherstep(x_nose_keep, x_nose_keep * 1.38, abs(float(sv[vi, 0])))
++                        upd_pos[ii_f] = sv[vi] * (1.0 - w_f) + avg_p * w_f
++                    sv[fair_idx] = upd_pos
+ 
+         # Exact Corneal Clearance Guard & Delicate Anatomical Margin Tinting on Path-B Welded Eyelids:
+         #   - Guarantees 0.000 eyelid-cornea clipping at L1/L2 Catmull-Clark limit
+@@ -2584,10 +2645,10 @@
+           1. Moist rose medial lacrimal caruncle (`plica semilunaris`) tucked inside the inner eye corner.
+           2. Ultra-thin hydrated lower tear-meniscus filament bridging the lower waterline & sclera.
+         """
+-        ax_car = sgn * (-0.94 * 0.86 * ang_x_max)
++        ax_car = sgn * (-math.radians(61.5))
+         ay_u_c, ay_l_c = _eval_palpebral_opening(-0.96, up_deg, lo_deg, sp.eye_tilt_rad)
+-        ay_car = 0.5 * (ay_u_c + ay_l_c) - math.radians(0.8)
+-        p_car = np.asarray(_sphere_pt(cx, cy, cz, r_ball * 1.015, ax_car, ay_car), dtype=np.float64)
++        ay_car = 0.5 * (ay_u_c + ay_l_c) - math.radians(0.9)
++        p_car = np.asarray(_sphere_pt(cx, cy, cz, r_ball * 1.028, ax_car, ay_car), dtype=np.float64)
+         rx_c, ry_c, rz_c = r_ball * 0.055, r_ball * 0.045, r_ball * 0.036
+         nm_c, nl_c = 10, 6
+         c_top = len(all_v)
+diff --git a/engine/characters/_body_3d.py b/engine/characters/_body_3d.py
+--- a/engine/characters/_body_3d.py
++++ b/engine/characters/_body_3d.py
+@@ -1330,6 +1330,7 @@
+     is_r_low = np.zeros(n_q * 2, dtype=bool)
+     is_head_skin_tri = np.zeros(n_q * 2, dtype=bool)
+     is_head_neck_tri = np.zeros(n_q * 2, dtype=bool)
++    is_eyelid_outer_tri = np.zeros(n_q * 2, dtype=bool)
+     is_eyelid_inner_tri = np.zeros(n_q * 2, dtype=bool)
+     is_eyelid_rim_tri = np.zeros(n_q * 2, dtype=bool)
+     is_eyelid_socket_tri = np.zeros(n_q * 2, dtype=bool)
+@@ -1343,6 +1344,9 @@
+         elif zn in ("head_skin", "head_eyelid_outer", "head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket"):
+             is_head_skin_tri[fi * 2] = True
+             is_head_skin_tri[fi * 2 + 1] = True
++            if zn == "head_eyelid_outer":
++                is_eyelid_outer_tri[fi * 2] = True
++                is_eyelid_outer_tri[fi * 2 + 1] = True
+             if zn in ("head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket"):
+                 is_eyelid_inner_tri[fi * 2] = True
+                 is_eyelid_inner_tri[fi * 2 + 1] = True
+@@ -1393,9 +1397,12 @@
+             is_head_neck_sim[np.unique(mesh.sim_tris[is_head_neck_tri])] = True
+         # Portal rim vertices belong to neck-to-head transition; exclude `head_neck` from front-face snap
+         is_head_skin_pure = is_head_skin_sim & (~is_head_neck_sim)
++        is_eyelid_outer_sim = np.zeros(n_sv, dtype=bool)
+         is_eyelid_inner_sim = np.zeros(n_sv, dtype=bool)
+         is_eyelid_rim_sim = np.zeros(n_sv, dtype=bool)
+         is_eyelid_socket_sim = np.zeros(n_sv, dtype=bool)
++        if np.any(is_eyelid_outer_tri):
++            is_eyelid_outer_sim[np.unique(mesh.sim_tris[is_eyelid_outer_tri])] = True
+         if np.any(is_eyelid_inner_tri):
+             is_eyelid_inner_sim[np.unique(mesh.sim_tris[is_eyelid_inner_tri])] = True
+         if np.any(is_eyelid_rim_tri):
+@@ -1409,6 +1416,7 @@
+             is_eyelid_inner_sim=is_eyelid_inner_sim,
+             is_eyelid_rim_sim=is_eyelid_rim_sim,
+             is_eyelid_socket_sim=is_eyelid_socket_sim,
++            is_eyelid_outer_sim=is_eyelid_outer_sim,
+         )
+ 
+     b0_arr = mesh.bone_ids[:, 0]
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -222,7 +222,30 @@
+         )
+         assert np.any(m_lo_trans), f"{nm}: missing welded lower eyelid-to-cheek transition strip"
+         min_lo_ny = float(sn1[m_lo_trans, 1].min())
+-        assert min_lo_ny > -0.66, f"{nm}: lower eyelid forms downward bag/pouch (min N.y={min_lo_ny:+.2f} <= -0.66)"
++        assert min_lo_ny > -0.60, f"{nm}: lower eyelid forms downward bag/pouch (min N.y={min_lo_ny:+.2f} <= -0.60)"
++        # 1d. Smooth Upper Nasal Sidewall & Monotonic Lateral Temple Invariants (ZERO vertical nose canyon / 88-deg moat!):
++        m_nside = (
++            (sv1[:, 0] >= sp.nose_w * 0.45)
++            & (sv1[:, 0] <= sp.eye_x - sp.eye_open_rx * 1.02)
++            & (sv1[:, 2] > sp.eye_cz + sp.eye_r * 0.45)
++            & (np.abs(sv1[:, 1] - sp.eye_y) < sp.eye_open_ry * 0.65)
++            & (sn1[:, 2] > 0.25)
++        )
++        if np.any(m_nside):
++            max_ns_nx = float(sn1[m_nside, 0].max())
++            ns_lim = 0.94 if sp.is_child else 0.91
++            assert max_ns_nx < ns_lim, f"{nm}: sheer vertical canyon beside upper nose (max N.x={max_ns_nx:+.2f} >= {ns_lim:.2f})"
++        # Lateral temple outside outer canthus must slope monotonically back without dipping into a concave moat
++        m_ltemp = (
++            (sv1[:, 0] >= sp.eye_x + sp.eye_open_rx * 1.12)
++            & (sv1[:, 0] <= sp.rx * 0.92)
++            & (sv1[:, 2] > sp.head_cz + 4.0)
++            & (np.abs(sv1[:, 1] - sp.eye_y) < sp.eye_open_ry * 0.45)
++            & (sn1[:, 2] > 0.20)
++        )
++        if np.any(m_ltemp):
++            min_lt_nx = float(sn1[m_ltemp, 0].min())
++            assert min_lt_nx >= 0.48, f"{nm}: concave C-moat behind outer eye in 88-deg profile (min N.x={min_lt_nx:+.2f} < 0.48)"
+ 
+         # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
+         m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)

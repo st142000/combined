@@ -1330,6 +1330,10 @@ def build_bare_anatomical_body(
     is_r_low = np.zeros(n_q * 2, dtype=bool)
     is_head_skin_tri = np.zeros(n_q * 2, dtype=bool)
     is_head_neck_tri = np.zeros(n_q * 2, dtype=bool)
+    is_eyelid_outer_tri = np.zeros(n_q * 2, dtype=bool)
+    is_eyelid_inner_tri = np.zeros(n_q * 2, dtype=bool)
+    is_eyelid_rim_tri = np.zeros(n_q * 2, dtype=bool)
+    is_eyelid_socket_tri = np.zeros(n_q * 2, dtype=bool)
     for fi, zn in enumerate(sub.quad_zones):
         if zn == "arm_L_lower":
             is_l_low[fi * 2] = True
@@ -1337,9 +1341,21 @@ def build_bare_anatomical_body(
         elif zn == "arm_R_lower":
             is_r_low[fi * 2] = True
             is_r_low[fi * 2 + 1] = True
-        elif zn == "head_skin":
+        elif zn in ("head_skin", "head_eyelid_outer", "head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket"):
             is_head_skin_tri[fi * 2] = True
             is_head_skin_tri[fi * 2 + 1] = True
+            if zn == "head_eyelid_outer":
+                is_eyelid_outer_tri[fi * 2] = True
+                is_eyelid_outer_tri[fi * 2 + 1] = True
+            if zn in ("head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket"):
+                is_eyelid_inner_tri[fi * 2] = True
+                is_eyelid_inner_tri[fi * 2 + 1] = True
+            if zn == "head_eyelid_rim":
+                is_eyelid_rim_tri[fi * 2] = True
+                is_eyelid_rim_tri[fi * 2 + 1] = True
+            elif zn == "head_eyelid_socket":
+                is_eyelid_socket_tri[fi * 2] = True
+                is_eyelid_socket_tri[fi * 2 + 1] = True
         elif zn == "head_neck":
             is_head_neck_tri[fi * 2] = True
             is_head_neck_tri[fi * 2 + 1] = True
@@ -1381,10 +1397,26 @@ def build_bare_anatomical_body(
             is_head_neck_sim[np.unique(mesh.sim_tris[is_head_neck_tri])] = True
         # Portal rim vertices belong to neck-to-head transition; exclude `head_neck` from front-face snap
         is_head_skin_pure = is_head_skin_sim & (~is_head_neck_sim)
+        is_eyelid_outer_sim = np.zeros(n_sv, dtype=bool)
+        is_eyelid_inner_sim = np.zeros(n_sv, dtype=bool)
+        is_eyelid_rim_sim = np.zeros(n_sv, dtype=bool)
+        is_eyelid_socket_sim = np.zeros(n_sv, dtype=bool)
+        if np.any(is_eyelid_outer_tri):
+            is_eyelid_outer_sim[np.unique(mesh.sim_tris[is_eyelid_outer_tri])] = True
+        if np.any(is_eyelid_inner_tri):
+            is_eyelid_inner_sim[np.unique(mesh.sim_tris[is_eyelid_inner_tri])] = True
+        if np.any(is_eyelid_rim_tri):
+            is_eyelid_rim_sim[np.unique(mesh.sim_tris[is_eyelid_rim_tri])] = True
+        if np.any(is_eyelid_socket_tri):
+            is_eyelid_socket_sim[np.unique(mesh.sim_tris[is_eyelid_socket_tri])] = True
         from ._head_3d import apply_welded_head_detail_and_harmonic_neck
         apply_welded_head_detail_and_harmonic_neck(
             mesh, is_head_skin_pure, is_head_neck_sim, is_head_skin_tri,
             nbr_offsets, nbr_indices, welded_head_specs, config, subdiv_levels, th,
+            is_eyelid_inner_sim=is_eyelid_inner_sim,
+            is_eyelid_rim_sim=is_eyelid_rim_sim,
+            is_eyelid_socket_sim=is_eyelid_socket_sim,
+            is_eyelid_outer_sim=is_eyelid_outer_sim,
         )
 
     b0_arr = mesh.bone_ids[:, 0]
