@@ -465,6 +465,28 @@ void main() {
             float term_w = pow(clamp(1.0 - abs(ndl_k + 0.06), 0.0, 1.0), 1.85);
             vec3 sss_glow = baseSrgb * vec3(1.16, 0.44, 0.28) * term_w * (0.105 * clamp(u_sss_strength * 3.0, 0.0, 1.0));
 
+            // Physical thin-cartilage ear Thickness SSS transmission (GDC Barre-Brisebois / MetaHuman approximation):
+            // Activates smoothly ONLY inside the two dedicated ear UV islands (`v_uv.y > 0.875`, left/right margins),
+            // transmitting warm crimson-amber backlit & rim-lit light through the thin outer helix rim, scapha & earlobe
+            // while remaining 0.0 on the thick anterior cheek border, deep concha core & solid cranium!
+            if (v_uv.y > 0.875 && (v_uv.x < 0.22 || v_uv.x > 0.78)) {
+                float uc_e = (v_uv.x > 0.5) ? 0.890 : 0.110;
+                float dv_e = (v_uv.x - uc_e) / 0.092;
+                float du_e = (0.935 - v_uv.y) / 0.048;
+                float r_e = length(vec2(du_e, dv_e));
+                float thin_rim = smoothstep(0.46, 0.82, r_e) * (1.0 - smoothstep(0.96, 1.12, r_e));
+                float thin_lobe = (1.0 - smoothstep(-0.78, -0.34, dv_e)) * (1.0 - smoothstep(0.55, 1.05, r_e));
+                float thick_ant_mask = 1.0 - smoothstep(0.32, 0.64, du_e);
+                float ear_thin = clamp((thin_rim * 0.90 + thin_lobe * 0.85) * thick_ant_mask, 0.0, 1.0);
+                vec3 H_tr_k = normalize(L_key + N_st * 0.36);
+                float tr_k = pow(clamp(dot(V_st, -H_tr_k), 0.0, 1.0), 2.4);
+                vec3 H_tr_r = normalize(L_rim + N_st * 0.34);
+                float tr_r = pow(clamp(dot(V_st, -H_tr_r), 0.0, 1.0), 2.0);
+                float tr_wrap = clamp((ndl_k + 0.68) / 1.68, 0.0, 1.0) * (1.0 - max(ndl_k, 0.0) * 0.55);
+                float ear_trans = ear_thin * (0.40 * tr_k + 0.52 * tr_r + 0.30 * tr_wrap);
+                sss_glow += baseSrgb * vec3(1.24, 0.35, 0.19) * ear_trans * (0.22 * clamp(u_sss_strength * 3.0, 0.0, 1.0));
+            }
+
             // Dual-lobe GGX satin skin specular (crisp T-zone micro-oil + broad velvety peach-fuzz sheen)
             vec3 H_k = normalize(L_key + V_st);
             float ndh_k = max(dot(N_st, H_k), 0.0);

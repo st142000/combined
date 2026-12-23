@@ -469,6 +469,13 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             sk_ant_e = _eval_local_skull_abs_x(sp.ear_y, float(er_v[ant_ear_m, 2].mean()), sp, cfg)
             ant_lip = float(er_v[ant_ear_m, 0].max()) - sk_ant_e
             assert ant_lip <= sp.rx * 0.065, f"{nm}: anterior ear border protrudes off cheek ({ant_lip:+.2f}u > {sp.rx*0.065:.2f}u)"
+        # Open-front cheek-to-ear continuity at BOTH upper temple root & lower jaw-lobe join (ZERO vertical front line!):
+        for _lbl_a, _y_a in (("upper_temple_root", sp.ear_y + sp.ear_h * 0.34), ("lower_lobe_join", sp.ear_y - sp.ear_h * 0.34)):
+            _m_a = (np.abs(er_v[:, 1] - _y_a) < sp.ear_h * 0.12) & (er_v[:, 2] >= float(er_v[:, 2].max()) - 0.85)
+            if np.any(_m_a):
+                _sk_a = _eval_local_skull_abs_x(_y_a, float(er_v[_m_a, 2].mean()), sp, cfg)
+                _lip_a = float(er_v[_m_a, 0].max()) - _sk_a
+                assert _lip_a <= sp.rx * 0.055, f"{nm}: anterior {_lbl_a} forms protruding front line ({_lip_a:+.2f}u > {sp.rx*0.055:.2f}u)"
         # Smooth Front-View Silhouette Invariant (ZERO top-ear Spock horn, ZERO mid-ear pinch, plump rounded earlobe!):
         top_e_m = er_v[:, 1] >= sp.ear_y + sp.ear_h * 0.42
         mid_e_m = np.abs(er_v[:, 1] - (sp.ear_y + sp.ear_h * 0.08)) <= sp.ear_h * 0.16

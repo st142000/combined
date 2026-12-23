@@ -969,10 +969,10 @@ def build_bare_anatomical_body(
             or _cid_nk in ("woman_leader", "flavia", "female")
         )
         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
-        _rx_mul = 1.04 if _is_ch_nk else (1.16 if _is_ath_nk else (1.07 if _is_fem_nk else 1.11))
-        _rz_mul = 1.18 if _is_ch_nk else (1.30 if _is_ath_nk else (1.20 if _is_fem_nk else 1.26))
-        nk_r_x = min(sh_x_hyb * 0.510, nk_r_x * _rx_mul)
-        nk_r_z = min(td_base * 0.405, nk_r_x * 1.00, nk_r_z * _rz_mul)
+        _rx_mul = 0.92 if _is_ch_nk else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
+        _rz_mul = 1.08 if _is_ch_nk else (1.18 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
+        nk_r_x = min(sh_x_hyb * 0.470, nk_r_x * _rx_mul)
+        nk_r_z = min(td_base * 0.370, nk_r_x * 0.98, nk_r_z * _rz_mul)
     # Monotonic Y spacing (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`) and smooth Z sweep
     # with ZERO inward trench and ZERO downward-facing overhanging shelf across the front throat!
     nk_zc_top = tw_2d * 0.088

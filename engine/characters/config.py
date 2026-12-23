@@ -288,8 +288,8 @@ class CharacterConfig:
         base = {
             BodyType.AVERAGE: {"torso_w": 1.0,  "torso_h": 1.0,  "arm_len": 1.0,  "leg_len": 1.0,  "head_scale": 1.0,  "limb_thick": 1.0},
             BodyType.SLIM:    {"torso_w": 0.84, "torso_h": 1.03, "arm_len": 1.02, "leg_len": 1.02, "head_scale": 0.96, "limb_thick": 0.93},
-            BodyType.STOCKY:  {"torso_w": 1.16, "torso_h": 0.96, "arm_len": 0.96, "leg_len": 0.96, "head_scale": 1.02, "limb_thick": 1.0},
-            BodyType.CHILD:   {"torso_w": 0.82, "torso_h": 0.72, "arm_len": 0.76, "leg_len": 0.72, "head_scale": 0.88, "limb_thick": 1.0},
+            BodyType.STOCKY:  {"torso_w": 1.16, "torso_h": 0.96, "arm_len": 0.96, "leg_len": 0.96, "head_scale": 0.96, "limb_thick": 1.0},
+            BodyType.CHILD:   {"torso_w": 0.82, "torso_h": 0.72, "arm_len": 0.76, "leg_len": 0.72, "head_scale": 0.86, "limb_thick": 1.0},
             BodyType.TALL:    {"torso_w": 0.86, "torso_h": 1.06, "arm_len": 1.04, "leg_len": 1.05, "head_scale": 0.96, "limb_thick": 0.95},
         }
         p = base.get(self.body_type, base[BodyType.AVERAGE]).copy()
