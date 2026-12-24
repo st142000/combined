@@ -1,0 +1,857 @@
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -408,10 +408,13 @@
+     vl_tragus = anc["vl_tragus"]
+ 
+     phi_corner = max(0.76, phi_sb - 0.62)
+-    temple_rec = 0.040 * math.exp(-0.5 * ((ap - phi_corner) / 0.24) ** 2)
+-    widow_dip = -0.018 * math.exp(-0.5 * (ap / 0.34) ** 2)
+-    # Subtle natural curved forehead edge (gentle organic wave, never jagged spikes or ruler-flat!)
+-    fore_soft = -0.008 * math.cos(3.0 * phi) * math.exp(-0.5 * (ap / 0.72) ** 2)
++    temple_rec = 0.036 * math.exp(-0.5 * ((ap - phi_corner) / 0.28) ** 2)
++    widow_dip = -0.015 * math.exp(-0.5 * (ap / 0.36) ** 2)
++    # Soft organic forehead curve with subtle natural asymmetry along part_pos (never ruler-flat!)
++    fore_soft = (
++        -0.010 * math.cos(2.0 * phi - 0.35 * part_pos)
++        - 0.006 * math.sin(5.0 * phi + 0.6)
++    ) * math.exp(-0.5 * (ap / 0.80) ** 2)
+ 
+     if style == HairStyle.SHORT:
+         v_fore = 0.42 + temple_rec * 0.85 + widow_dip + fore_soft * 0.6
+@@ -454,7 +457,7 @@
+     nape_curve = v_nape_mid - 0.040 * math.exp(-0.5 * ((math.pi - ap) / 0.58) ** 2)
+ 
+     if ap <= phi_sb:
+-        t_to_sb = _smootherstep(phi_corner + 0.14, phi_sb, ap)
++        t_to_sb = _smootherstep(phi_corner - 0.06, phi_sb, ap)
+         v_lat = v_fore * (1.0 - t_to_sb) + v_sb_tip * t_to_sb
+     elif ap <= phi_top:
+         t_arc = max(0.0, min(1.0, (ap - phi_sb) / max(0.04, phi_top - phi_sb)))
+@@ -475,109 +478,122 @@
+     hh: float,
+     texture: str,
+     is_light_hair: bool = False,
++    part_pos: float = 0.0,
+ ) -> Tuple[float, float]:
+     """
+     Evaluates the **single continuous C2-smooth sculpted hair volume** `(radial_lift, vertex_ao)`
+-    for every hairstyle — ZERO overlapping separate pieces, ZERO bare scalp, ZERO back-view seam!
++    for every hairstyle with tangential hairline takeoff (zero dark bevel lip) and full side volume.
+     """
+     ap = abs(phi)
+     if tv <= 0.001:
+-        # Flush-tucked perimeter edge (zero floating gap, zero visible scalp seam!)
+-        return -hh * 0.0010, (0.86 if is_light_hair else 0.80)
+-
+-    # Silky C2 perimeter fade: soft organic roll on forehead, clean barber fade on sides & nape!
+-    is_back_or_side = _smoothstep(0.82, 1.28, ap)
+-    t_fr = max(0.0, min(1.0, tv / 0.34))
+-    front_bevel = (math.sin(0.5 * math.pi * t_fr)) ** 1.45
+-    t_bf = max(0.0, min(1.0, tv / 0.44))
+-    barber_fade = (math.sin(0.5 * math.pi * t_bf)) ** 1.90
+-    edge_env = front_bevel * (1.0 - is_back_or_side) + barber_fade * is_back_or_side
+-
+-    t_par = _smootherstep(0.16, 0.58, tv)
+-    t_cr = _smootherstep(0.38, 0.82, tv)
++        # Flush-positive tangential takeoff (never dips negative into skull; zero dark rim AO!)
++        return hh * 0.0024, (0.98 if is_light_hair else 0.96)
++
++    is_back_or_side = _smoothstep(0.84, 1.32, ap)
++    is_tight_fade = style in (HairStyle.SHORT, HairStyle.MOHAWK)
++
++    # Silky tangential front ramp + fuller parietal side ramp on medium/side-part/spiky/long cuts
++    t_fr = max(0.0, min(1.0, tv / 0.26))
++    front_bevel = (math.sin(0.5 * math.pi * t_fr)) ** 1.15
++    t_bf = max(0.0, min(1.0, tv / (0.34 if is_tight_fade else 0.22)))
++    side_bevel = (math.sin(0.5 * math.pi * t_bf)) ** (1.45 if is_tight_fade else 1.12)
++    edge_env = front_bevel * (1.0 - is_back_or_side) + side_bevel * is_back_or_side
++
++    t_par = _smootherstep(0.10, 0.46, tv)
++    t_cr = _smootherstep(0.32, 0.78, tv)
+     t_front = math.exp(-0.5 * (ap / 1.05) ** 2)
++    # Dedicated temple/parietal lateral fullness bell peaking above the temples & ears
++    t_side_band = math.exp(-0.5 * ((ap - 1.42) / 0.58) ** 2)
+     t_back = _smootherstep(1.65, 2.55, ap)
+ 
+     extra_sculpt = 0.0
+     extra_ao = 1.0
+ 
+     if style == HairStyle.SHORT:
+-        # Clean athletic high-fade: tight sides/nape (`0.30u`) -> neat cropped top (`1.25u`)
+-        low_t = hh * (0.0082 + 0.0020 * t_back)
+-        mid_t = hh * (0.017 + 0.008 * t_front) * vol
+-        top_t = hh * (0.034 + 0.010 * t_front) * vol
++        # Clean athletic cut: structured sides/nape rising into fuller cropped top
++        low_t = hh * (0.012 + 0.006 * t_side_band + 0.004 * t_back) * vol
++        mid_t = hh * (0.030 + 0.014 * t_side_band + 0.011 * t_front) * vol
++        top_t = hh * (0.050 + 0.015 * t_front + 0.008 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+     elif style == HairStyle.SIDE_PART:
+-        # Clean executive professional cut: neat tapered sides/nape, poised sculpted top fullness
+-        low_t = hh * (0.0090 + 0.0030 * t_back)
+-        mid_t = hh * (0.024 + 0.009 * t_front) * vol
+-        top_t = hh * (0.044 + 0.014 * t_front) * vol
++        # Executive professional cut: full tailored sides, plush sculpted crown & front sweep
++        low_t = hh * (0.016 + 0.014 * t_side_band + 0.006 * t_back) * vol
++        mid_t = hh * (0.048 + 0.026 * t_side_band + 0.016 * t_front) * vol
++        top_t = hh * (0.072 + 0.020 * t_front + 0.014 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+     elif style == HairStyle.MEDIUM:
+-        # Clean modern studio-presenter cut (`gridnum`): natural layered fullness, crisp tapered sides
+-        low_t = hh * (0.0095 + 0.0035 * t_back)
+-        mid_t = hh * (0.027 + 0.010 * t_front) * vol
+-        top_t = hh * (0.047 + 0.015 * t_front) * vol
++        # Rich modern studio-presenter cut (`gridnum`): thick layered fullness & wide parietal sides
++        low_t = hh * (0.018 + 0.015 * t_side_band + 0.007 * t_back) * vol
++        mid_t = hh * (0.052 + 0.028 * t_side_band + 0.017 * t_front) * vol
++        top_t = hh * (0.076 + 0.022 * t_front + 0.016 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+     elif style == HairStyle.LONG:
+-        # Natural graceful feminine crown (not bulbous!) flowing seamlessly into shoulder drape
+-        low_t = hh * (0.016 + 0.010 * t_back) * vol
+-        mid_t = hh * (0.032 + 0.006 * t_front) * vol
+-        top_t = hh * (0.038 + 0.006 * t_front) * vol
++        # Lush natural feminine crown flowing seamlessly into full shoulder drape
++        low_t = hh * (0.022 + 0.014 * t_side_band + 0.010 * t_back) * vol
++        mid_t = hh * (0.046 + 0.018 * t_side_band + 0.008 * t_front) * vol
++        top_t = hh * (0.054 + 0.010 * t_front + 0.012 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+     elif style == HairStyle.BUN:
+-        # Sleek combed-back wrap converging smoothly to the chignon bun
+-        low_t = hh * 0.0095
+-        top_t = hh * 0.028 * vol
++        # Plush combed-back wrap converging smoothly to the chignon bun
++        low_t = hh * (0.014 + 0.009 * t_side_band) * vol
++        top_t = hh * (0.042 + 0.012 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + top_t * t_par
+     elif style == HairStyle.MOHAWK:
+-        # Full-scalp tight buzzed sides (`0.30u`, zero bare scalp!) rising cleanly into a sculpted central crest!
+-        crest_env = math.exp(-0.5 * (math.sin(phi) / 0.24) ** 2) * _smoothstep(0.08, 0.28, tv)
+-        base_lift = hh * 0.0085 + hh * 0.115 * vol * crest_env
+-        extra_ao = 0.88 + 0.14 * crest_env
++        # Full-scalp tight buzzed sides rising cleanly into a bold central crest
++        crest_env = math.exp(-0.5 * (math.sin(phi) / 0.25) ** 2) * _smoothstep(0.08, 0.28, tv)
++        base_lift = hh * 0.0105 + hh * 0.125 * vol * crest_env
++        extra_ao = 0.90 + 0.12 * crest_env
+     else:
+-        # `SPIKY` (`Child`): ONE continuous unified sculpted Pixar tousled crown with smooth organic lobes
+-        # (Zero detached colliding spikes, zero exposed scalp, rich warm golden crevice contrast!)
+-        low_t = hh * (0.010 + 0.003 * t_back)
+-        mid_t = hh * (0.032 + 0.010 * t_front) * vol
+-        top_t = hh * (0.054 + 0.016 * t_front) * vol
++        # `SPIKY` (`Child`): fuller organic Pixar tousled crown with smooth sculpted tuft lobes
++        low_t = hh * (0.015 + 0.011 * t_side_band + 0.005 * t_back) * vol
++        mid_t = hh * (0.046 + 0.022 * t_side_band + 0.014 * t_front) * vol
++        top_t = hh * (0.070 + 0.020 * t_front + 0.012 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+ 
+-        # Smooth continuous Pixar tousled crest waves carved directly into the unified mesh!
+-        lobe_env = _smoothstep(0.18, 0.48, tv) * (1.0 - 0.35 * _smoothstep(0.88, 1.0, tv))
+-        # Multi-lobe radial + swept harmonic peaks (strictly periodic in phi -> 0.0000 back seam!)
++        lobe_env = _smoothstep(0.16, 0.44, tv) * (1.0 - 0.32 * _smoothstep(0.88, 1.0, tv))
+         p1 = max(0.0, math.cos(7.0 * (phi - 0.15 * tv) + 0.3)) ** 2.2
+         p2 = max(0.0, math.sin(11.0 * (phi + 0.12 * tv) - 0.6)) ** 2.4
+         p3 = max(0.0, math.cos(5.0 * phi - 0.2)) ** 2.0 * (0.5 + 0.5 * math.sin(tv * math.pi))
+         tuft_h = (0.48 * p1 + 0.32 * p2 + 0.28 * p3) * lobe_env
+-        extra_sculpt = hh * 0.034 * vol * tuft_h
+-        extra_ao = 0.84 + 0.22 * tuft_h
+-
+-    # Subtle, clean C2-smooth combed-bundle sculpting carved directly into the single continuous surface!
+-    # Strictly integer periodic harmonics in `phi` -> 100.0% continuous across `phi = +-pi` (Back View!)
++        extra_sculpt = hh * 0.038 * vol * tuft_h
++        extra_ao = 0.86 + 0.20 * tuft_h
++
++    # Subtle asymmetric side-part crown lift on swept side
++    if style in (HairStyle.MEDIUM, HairStyle.SIDE_PART):
++        part_phi = max(-0.85, min(0.85, part_pos * 0.85))
++        sweep_side = _smoothstep(-0.35, 0.65, (phi - part_phi) * (-1.0 if part_phi >= 0.0 else 1.0))
++        extra_sculpt += hh * 0.011 * vol * sweep_side * t_front * _smoothstep(0.14, 0.55, tv)
++
++    # 2-scale organic combed-lock sculpting strictly integer-periodic in `phi` -> 0.0000 back seam!
+     tex_mul = 1.45 if texture in ("wavy", "curly") else (1.75 if texture == "coily" else 1.0)
+-    flute_env = _smoothstep(0.10, 0.34, tv) * (1.0 - _smoothstep(0.86, 0.995, tv))
+-    # Gentle combed-sweep phase shift from crown down to hairline
+-    phi_flow = phi + 0.18 * math.sin(phi) * (1.0 - tv)
+-    flute_wave = (
+-        0.52 * math.cos(12.0 * phi_flow)
+-        + 0.30 * math.cos(20.0 * phi_flow + 1.1)
+-        + 0.18 * math.sin(30.0 * phi_flow - 0.7)
++    flute_env = _smoothstep(0.08, 0.30, tv) * (1.0 - _smoothstep(0.86, 0.995, tv))
++    phi_flow = phi + 0.22 * math.sin(phi) * ((1.0 - tv) ** 1.25)
++    macro_locks = (
++        0.52 * math.cos(6.0 * phi_flow + 0.4)
++        + 0.34 * math.sin(10.0 * phi_flow - 0.9)
++        + 0.22 * math.cos(15.0 * phi_flow + 1.5)
++    )
++    micro_locks = (
++        0.55 * math.cos(24.0 * phi_flow - 0.5)
++        + 0.45 * math.sin(36.0 * phi_flow + 1.2)
+     )
+     if texture in ("curly", "coily"):
+-        flute_wave += 0.28 * math.sin(tv * (10.0 if texture == "curly" else 16.0) * math.pi + 12.0 * phi)
+-    flute_amp = hh * (0.0026 if style == HairStyle.SHORT else 0.0044) * tex_mul * flute_env
+-    flute_ao = 1.0 + (0.065 if is_light_hair else 0.075) * flute_wave * flute_env
+-
+-    # Guaranteed positive interior clearance (`>= 0.0078*hh` ~ 0.29u) keeps subdivided skull 100% covered!
+-    min_int_lift = hh * 0.0078
++        macro_locks += 0.30 * math.sin(tv * (10.0 if texture == "curly" else 16.0) * math.pi + 10.0 * phi)
++    macro_amp = hh * (0.0052 if is_tight_fade else 0.0096) * tex_mul * flute_env
++    micro_amp = hh * (0.0018 if is_tight_fade else 0.0032) * tex_mul * flute_env
++    lock_disp = macro_locks * macro_amp + micro_locks * micro_amp
++    flute_ao = 1.0 + (0.055 if is_light_hair else 0.068) * (0.72 * macro_locks + 0.28 * micro_locks) * flute_env
++
++    # Smooth tangential clearance ramp: hugs forehead skin softly at j=0..1, clears skull cleanly for j>=2
++    min_int_lift = hh * (0.0024 + 0.0064 * _smoothstep(0.0, 0.045, tv))
+     lift = max(
+         min_int_lift,
+-        min_int_lift * (1.0 - edge_env) + (base_lift + extra_sculpt + flute_wave * flute_amp) * edge_env,
++        min_int_lift * (1.0 - edge_env) + (base_lift + extra_sculpt + lock_disp) * edge_env,
+     )
+-    ao_base = (0.86 + 0.14 * _smoothstep(0.0, 0.32, tv)) if is_light_hair else (0.82 + 0.18 * _smoothstep(0.0, 0.32, tv))
++    # Bright root AO (eliminates dark stripe along the hairline base!)
++    ao_base = (0.97 + 0.03 * _smoothstep(0.0, 0.28, tv)) if is_light_hair else (0.95 + 0.05 * _smoothstep(0.0, 0.28, tv))
+     ao = ao_base * extra_ao * flute_ao
+-    return float(lift), float(max(0.70, min(1.08, ao)))
++    return float(lift), float(max(0.76, min(1.08, ao)))
+ 
+ 
+ def _enforce_zero_scalp_poke_through(
+@@ -657,9 +673,9 @@
+     luma = (0.299 * hair_rgb[0] + 0.587 * hair_rgb[1] + 0.114 * hair_rgb[2]) / 255.0
+     is_light = (luma > 0.52)
+ 
+-    # Exact outer ear X envelope so the hanging side curve clears BOTH ears smoothly & globally (0 lump!)
++    # Exact outer ear X envelope so the hanging side curve clears BOTH ears smoothly & with fuller width!
+     x_ear_max = float(sp.rx) + float(sp.ear_w)
+-    r_lat_ear_clear = max(rx * 1.18, x_ear_max + hh * 0.036) * vol
++    r_lat_ear_clear = max(rx * 1.24, x_ear_max + hh * 0.050) * vol
+ 
+     n_phi = 128
+     n_cols = n_phi + 1
+@@ -670,6 +686,8 @@
+     # Precompute outer surface grid `P_out[j, i]`, `AO_out[j, i]` for `j = 0..n_out-1`, `i = 0..n_cols-1`
+     P_out = np.zeros((n_out, n_cols, 3), dtype=np.float64)
+     AO_out = np.zeros((n_out, n_cols), dtype=np.float64)
++    AL_out = np.ones((n_out, n_cols), dtype=np.float64)
++    SKN_out = np.zeros((n_out, n_cols, 3), dtype=np.float32)
+     UV_out = np.zeros((n_out, n_cols, 2), dtype=np.float64)
+     INT_out = np.zeros((n_out, n_cols), dtype=bool)
+     W_drape_col = np.zeros(n_cols, dtype=np.float64)
+@@ -679,7 +697,7 @@
+     y_hem_side = float(sp.chin_y) - hh * 0.135   # ~36.1 (just below chin, framing neck cleanly)
+     y_hem_back = float(sp.chin_y) - hh * 0.215   # ~33.0 (soft U-curve resting sleekly over upper back)
+     y_ear_mid = float(sp.ear_y)
+-    y_crown_top = cy + ry + hh * 0.038 * vol
++    y_crown_top = cy + ry + hh * 0.054 * vol
+ 
+     tex_wave_amp = hh * (0.008 if texture == "straight" else (0.020 if texture == "wavy" else 0.028))
+ 
+@@ -716,19 +734,20 @@
+             # Slightly denser sampling near bottom hem & forehead bevel for silky curves
+             tv_e = 0.45 * (tv ** 1.18) + 0.55 * tv
+ 
+-            # ── A. Cranial-dome trajectory (exact head surface + sleek feminine crown lift) ──
++            # ── A. Cranial-dome trajectory (exact head surface + fuller feminine crown lift) ──
+             v_lat_cr = v_fore + (0.986 - v_fore) * (tv_e ** 0.90)
+             sk_p, sk_n = cache.eval_pos_nrm(phi, v_lat_cr)
+-            # Smooth perimeter tuck on forehead (`w_d == 0`), smooth positive crown fullness everywhere else
+-            t_fr_bev = max(0.0, min(1.0, tv_e / 0.28))
+-            fr_bev = (math.sin(0.5 * math.pi * t_fr_bev)) ** 1.45
+-            lift_cr_base = hh * (0.030 + 0.009 * _smootherstep(0.25, 0.85, tv_e)) * vol
++            SKN_out[j, i] = sk_n.astype(np.float32)
++            # Tangential forehead takeoff (`w_d == 0`), full plush crown & side volume everywhere else
++            t_fr_bev = max(0.0, min(1.0, tv_e / 0.24))
++            fr_bev = (math.sin(0.5 * math.pi * t_fr_bev)) ** 1.15
++            lift_cr_base = hh * (0.044 + 0.014 * _smootherstep(0.22, 0.85, tv_e)) * vol
+             if j == 0 and w_d < 0.02:
+-                lift_cr = -hh * 0.0010
++                lift_cr = hh * 0.0024
+             else:
+-                # On forehead (`w_d=0`) bevel softly from skin; on draped sides (`w_d=1`) keep full plush volume!
+                 bev_eff = fr_bev * (1.0 - w_d) + 1.0 * w_d
+-                lift_cr = max(hh * 0.0080, hh * 0.0080 * (1.0 - bev_eff) + lift_cr_base * bev_eff)
++                min_cr = hh * (0.0024 + 0.0064 * _smoothstep(0.0, 0.05, tv_e))
++                lift_cr = max(min_cr, min_cr * (1.0 - bev_eff) + lift_cr_base * bev_eff)
+             p_cr = sk_p + sk_n * lift_cr
+ 
+             # ── B. Continuous hanging salon-drape trajectory (`s_down = 0` at crown -> `1` at bottom hem) ──
+@@ -755,10 +774,10 @@
+                 s_wave = tex_wave_amp * math.sin(u_drop * 2.0 * math.pi + 0.6) * _smoothstep(0.25, 0.65, u_drop)
+ 
+                 # Smooth target lateral X & posterior Z radii (globally clears ears with ZERO localized lump!)
+-                rad_x_dr = (rx * 1.09 * vol) + (r_lat_ear_clear - rx * 1.09 * vol) * ear_bell + neck_taper + tip_curl + s_wave
++                rad_x_dr = (rx * 1.15 * vol) + (r_lat_ear_clear - rx * 1.15 * vol) * ear_bell + neck_taper + tip_curl + s_wave
+                 # Back depth clears occiput & upper trapezius smoothly (curves gently back over suit collar!)
+-                sh_back_clear = hh * 0.076 * _smootherstep(0.56, 1.0, u_drop) * _smoothstep(1.22, 2.05, ap)
+-                rad_z_dr = (rz_b * 1.11 * vol) + hh * 0.012 * ear_bell + neck_taper * 0.45 + sh_back_clear + tip_curl * 0.6 + s_wave * 0.6
++                sh_back_clear = hh * 0.082 * _smootherstep(0.56, 1.0, u_drop) * _smoothstep(1.22, 2.05, ap)
++                rad_z_dr = (rz_b * 1.15 * vol) + hh * 0.016 * ear_bell + neck_taper * 0.45 + sh_back_clear + tip_curl * 0.6 + s_wave * 0.6
+ 
+                 # Smoothly map hanging point `(px_dr, y_dr, pz_dr)`:
+                 # On the anterior framing edge (`ap in [0.64 .. 1.35]`), sweep softly back along the cheek/jaw
+@@ -804,19 +823,32 @@
+                     avoid_ears=False, avoid_face=(w_d > 0.35),
+                 )
+ 
+-            # Warm studio AO: soft shadow near forehead edge & gentle combed-strand micro-depth
+-            ao_edge = 0.84 + 0.16 * _smoothstep(0.0, 0.28, tv_e)
++            # Bright root AO (no dark forehead hairline stripe!) & soft organic forehead alpha feathering
++            ao_edge = 0.95 + 0.05 * _smoothstep(0.0, 0.28, tv_e)
+             ao = ao_edge * (1.0 + 0.055 * flute_w * flute_env)
++            fore_m = 1.0 - _smoothstep(0.08, 0.34, w_d)
++            if j == 0:
++                al_v = 1.0 - fore_m
++            elif j == 1:
++                wisp_l = 0.12 * math.cos(14.0 * phi) + 0.08 * math.sin(23.0 * phi - 0.4)
++                al_v = 1.0 - fore_m * (1.0 - max(0.28, min(0.76, 0.52 + wisp_l)))
++            elif j == 2:
++                wisp_l = 0.06 * math.cos(14.0 * phi)
++                al_v = 1.0 - fore_m * (1.0 - max(0.82, min(0.97, 0.91 + wisp_l)))
++            else:
++                al_v = 1.0
+ 
+             P_out[j, i] = p
+-            AO_out[j, i] = max(0.72, min(1.06, ao))
++            AO_out[j, i] = max(0.76, min(1.06, ao))
++            AL_out[j, i] = float(al_v)
+             UV_out[j, i] = (i / float(n_phi), 0.04 + 0.92 * (1.0 - tv_e))
+-            INT_out[j, i] = (j >= 1) and (float(p[1]) >= float(sp.chin_y) + 2.0)
++            INT_out[j, i] = (j >= 2 or w_d >= 0.20) and (float(p[1]) >= float(sp.chin_y) + 2.0)
+ 
+     # ── Build Watertight Rolled Bottom Hem + Inner Lining in ROW-MAJOR `(j, i)` order ──
+     n_tot_rows = n_in + n_bevel + n_out
+     P_all = np.zeros((n_tot_rows, n_cols, 3), dtype=np.float64)
+     AO_all = np.zeros((n_tot_rows, n_cols), dtype=np.float64)
++    AL_all = np.ones((n_tot_rows, n_cols), dtype=np.float64)
+     UV_all = np.zeros((n_tot_rows, n_cols, 2), dtype=np.float64)
+     INT_all = np.zeros((n_tot_rows, n_cols), dtype=bool)
+ 
+@@ -854,6 +886,7 @@
+                 ao_i = 0.56 + 0.16 * ti
+             P_all[ji, i] = pi_pt
+             AO_all[ji, i] = ao_i
++            AL_all[ji, i] = float(AL_out[0, i]) if w_d < 0.05 else 1.0
+             UV_all[ji, i] = (u_col, 0.96 if w_d < 0.05 else (0.95 + 0.02 * ti))
+ 
+         for jb in range(n_bevel):
+@@ -869,12 +902,14 @@
+                 ao_b = 0.72 + 0.14 * tb
+             P_all[n_in + jb, i] = pb_pt
+             AO_all[n_in + jb, i] = ao_b
++            AL_all[n_in + jb, i] = float(AL_out[0, i]) if w_d < 0.05 else 1.0
+             UV_all[n_in + jb, i] = (u_col, 0.97)
+ 
+         for jo in range(n_out):
+             r_id = n_in + n_bevel + jo
+             P_all[r_id, i] = P_out[jo, i]
+             AO_all[r_id, i] = AO_out[jo, i]
++            AL_all[r_id, i] = AL_out[jo, i]
+             UV_all[r_id, i] = UV_out[jo, i]
+             INT_all[r_id, i] = INT_out[jo, i]
+ 
+@@ -891,13 +926,13 @@
+             p_ji = P_all[j, i]
+             ao_ji = float(AO_all[j, i])
+             verts.append([float(p_ji[0]), float(p_ji[1]), float(p_ji[2])])
+-            cols.append([ao_ji, ao_ji, ao_ji, 1.0])
++            cols.append([ao_ji, ao_ji, ao_ji, float(AL_all[j, i])])
+             uvs.append([float(UV_all[j, i, 0]), float(UV_all[j, i, 1])])
+             is_interior.append(bool(INT_all[j, i]))
+ 
+     # Smooth crown pole vertex
+     p_top, n_top = cache.eval_pos_nrm(0.0, 0.996)
+-    p_top = p_top + n_top * (hh * 0.038 * vol)
++    p_top = p_top + n_top * (hh * 0.054 * vol)
+     v_pole = len(verts)
+     verts.append([float(p_top[0]), float(p_top[1]), float(p_top[2])])
+     cols.append([0.98, 0.98, 0.98, 1.0])
+@@ -923,6 +958,21 @@
+     if float(np.mean(np.sum(n_arr[outer_top_idx] * (v_arr[outer_top_idx] - ctr_h[None, :]), axis=1))) < 0.0:
+         t_arr = t_arr[:, [0, 2, 1]]
+         n_arr = compute_normals_numba(v_arr, t_arr)
++
++    # Blend forehead hairline normals smoothly into the cranial normal to eliminate bevel rim shading!
++    _long_root_w = (0.90, 0.72, 0.48, 0.26, 0.10)
++    for jo_r, w_sk in enumerate(_long_root_w):
++        r_id = n_in + n_bevel + jo_r
++        for i in range(n_cols):
++            fore_m = 1.0 - _smoothstep(0.08, 0.42, float(W_drape_col[i]))
++            if fore_m <= 1e-4:
++                continue
++            w_eff = w_sk * fore_m
++            vid = int(grid_idx[r_id, i])
++            nb = n_arr[vid] * (1.0 - w_eff) + SKN_out[jo_r, i] * w_eff
++            nl = float(np.linalg.norm(nb))
++            if nl > 1e-6:
++                n_arr[vid] = nb / nl
+ 
+     # Exact back-view normal welding across `phi = +-pi` (`dN = 0.0000` on EVERY row!)
+     for j in range(n_tot_rows):
+@@ -949,8 +999,8 @@
+     """Appends a clean spiral-fluted 3D chignon bun seated smoothly on the upper occiput."""
+     hh = float(cache.sp.head_h)
+     bun_c, bun_n = cache.eval_pos_nrm(math.pi, 0.28)
+-    bun_r = hh * 0.165 * vol
+-    center = bun_c + bun_n * (bun_r * 0.62)
++    bun_r = hh * 0.172 * vol
++    center = bun_c + bun_n * (bun_r * 0.68)
+ 
+     n_u, n_v = 32, 18
+     grid = np.zeros((n_v, n_u + 1), dtype=np.int32)
+@@ -972,7 +1022,7 @@
+             out_v.append([float(p[0]), float(p[1]), float(p[2])])
+             out_c.append([float(ao), float(ao), float(ao), 1.0])
+             out_uv.append([float(tu), float(tv)])
+-            out_int.append(False)
++            out_int.append(True)
+ 
+     for j in range(n_v - 1):
+         for i in range(n_u):
+@@ -987,10 +1037,11 @@
+     vol: float,
+     texture: str,
+     hair_rgb: Tuple[int, int, int],
++    part_pos: float = 0.0,
+ ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     """
+-    Builds ONE single, clean, watertight, C2-smooth sculpted 3D hair manifold (`129 x 40`, `0.0000`
+-    back-view seam, ZERO overlapping/pasted-on hair strips, 100% full scalp coverage!).
++    Builds ONE single, clean, watertight, C2-smooth sculpted 3D hair manifold (`129 x 44`, `0.0000`
++    back-view seam, feathered natural hairline, fuller/wider side profile, 100% full scalp coverage!).
+     """
+     if style == HairStyle.LONG:
+         return _build_unified_long_hair_manifold(cache, vol, texture, hair_rgb)
+@@ -1002,37 +1053,89 @@
+ 
+     n_phi = 128
+     n_cols = n_phi + 1
+-    n_lat = 40
++    n_lat = 44
+ 
+     verts: List[List[float]] = []
+     cols: List[List[float]] = []
+     uvs: List[List[float]] = []
+     tris: List[List[int]] = []
+     is_interior: List[bool] = []
++    sk_norms_grid = np.zeros((n_lat, n_cols, 3), dtype=np.float32)
++
++    is_full_style = style in (HairStyle.MEDIUM, HairStyle.SIDE_PART, HairStyle.SPIKY)
++    side_puff_k = 0.036 if is_full_style else (0.016 if style == HairStyle.SHORT else 0.022)
++    front_lift_k = 0.020 if is_full_style else 0.008
++    back_puff_k = 0.020 if is_full_style else 0.010
+ 
+     grid_idx = np.zeros((n_lat, n_cols), dtype=np.int32)
+     for j in range(n_lat):
+         tv = j / float(n_lat - 1)
+-        # Cluster extra resolution near the hairline bevel (`tv < 0.20`) for silky smooth barber edges!
++        # Cluster extra resolution near the feathered hairline (`tv < 0.20`) for silky organic blending!
+         tv_e = 0.54 * (tv ** 1.30) + 0.46 * tv
+         for i in range(n_cols):
+             phi = -math.pi + (2.0 * math.pi) * (i / float(n_phi))
+-            v_lo = _hairline_vlat(phi, style, 0.0, anchors=cache.anchors)
++            ap = abs(phi)
++            v_lo = _hairline_vlat(phi, style, part_pos, anchors=cache.anchors)
+             v_lat = v_lo + (0.988 - v_lo) * (tv_e ** 0.90)
+             sk_p, sk_n = cache.eval_pos_nrm(phi, v_lat)
+-            lift, ao = _eval_unified_hair_height_and_ao(phi, tv_e, style, vol, hh, texture, is_light_hair=is_light)
++            sk_norms_grid[j, i] = sk_n.astype(np.float32)
++            lift, ao = _eval_unified_hair_height_and_ao(
++                phi, tv_e, style, vol, hh, texture, is_light_hair=is_light, part_pos=part_pos,
++            )
+             p = sk_p + sk_n * lift
++
++            # 1. Dedicated lateral side widening (+-X) over temples & parietals, safely gated above ear core!
++            if j >= 1 and ap > 0.14:
++                t_side_w = math.exp(-0.5 * ((ap - 1.42) / 0.60) ** 2)
++                t_par_v = _smoothstep(0.06, 0.34, tv_e) * (1.0 - 0.34 * _smoothstep(0.74, 1.0, tv_e))
++                ear_top_gate = _smoothstep(
++                    float(sp.ear_y) + float(sp.ear_h) * 0.26,
++                    float(sp.ear_y) + float(sp.ear_h) * 0.56,
++                    float(sk_p[1]),
++                )
++                temple_gate = _smoothstep(1.38, 1.05, ap) * _smoothstep(0.08, 0.28, tv_e)
++                lat_gate = max(ear_top_gate, 0.65 * temple_gate)
++                p[0] += math.copysign(hh * side_puff_k * vol * t_side_w * t_par_v * lat_gate, math.sin(phi))
++
++            # 2. Gentle forward-lifted frontal body (+Z / slight +Y) for plush non-flat forehead hair
++            if j >= 2 and ap < 1.25:
++                t_fr_b = math.exp(-0.5 * (ap / 0.78) ** 2)
++                t_fr_v = _smoothstep(0.08, 0.32, tv_e) * (1.0 - _smoothstep(0.62, 0.95, tv_e))
++                p[2] += hh * front_lift_k * vol * t_fr_b * t_fr_v
++                p[1] += hh * (front_lift_k * 0.42) * vol * t_fr_b * t_fr_v
++
++            # 3. Balanced occipital back fullness (-Z) for rich 3/4 and profile proportions
++            if j >= 2 and ap > 1.70:
++                t_bk_b = _smoothstep(1.70, 2.55, ap)
++                t_bk_v = _smoothstep(0.14, 0.45, tv_e) * (1.0 - 0.35 * _smoothstep(0.80, 1.0, tv_e))
++                p[2] -= hh * back_puff_k * vol * t_bk_b * t_bk_v
++
++            # Soft organic alpha root skirt on j=0..2 (paired with fragment-level per-strand feathering!)
++            if j == 0:
++                v_alpha = 0.0
++            elif j == 1:
++                wisp = 0.12 * math.cos(14.0 * phi) + 0.08 * math.sin(23.0 * phi - 0.4)
++                v_alpha = max(0.28, min(0.76, 0.52 + wisp))
++            elif j == 2:
++                wisp = 0.06 * math.cos(14.0 * phi)
++                v_alpha = max(0.82, min(0.97, 0.91 + wisp))
++            else:
++                v_alpha = 1.0
++
+             grid_idx[j, i] = len(verts)
+             verts.append([float(p[0]), float(p[1]), float(p[2])])
+-            cols.append([ao, ao, ao, 1.0])
+-            # Tile `u` 3x periodically around head (`0 -> 3.0`, exact integer wrap -> 0 seam!) for fine silky fibers!
+-            u_val = i / float(n_phi)
++            cols.append([ao, ao, ao, float(v_alpha)])
++            # Monotonic combed-flow UV sweep (exact 0.0 at i=0 and 1.0 at i=n_phi -> 0 back seam!)
++            u_off = 0.024 * math.sin(phi) * ((1.0 - tv_e) ** 1.35)
++            u_val = max(0.0, min(1.0, i / float(n_phi) + u_off))
+             v_val = 0.04 + 0.92 * (1.0 - tv_e)
+             uvs.append([float(u_val), float(v_val)])
+-            is_interior.append(j >= 1)
++            is_interior.append(j >= 2)
+ 
+     p_top, n_top = cache.eval_pos_nrm(0.0, 0.996)
+-    lift_top, ao_top = _eval_unified_hair_height_and_ao(0.0, 1.0, style, vol, hh, texture, is_light_hair=is_light)
++    lift_top, ao_top = _eval_unified_hair_height_and_ao(
++        0.0, 1.0, style, vol, hh, texture, is_light_hair=is_light, part_pos=part_pos,
++    )
+     p_top = p_top + n_top * lift_top
+     v_pole = len(verts)
+     verts.append([float(p_top[0]), float(p_top[1]), float(p_top[2])])
+@@ -1074,6 +1177,18 @@
+     if float(np.mean(np.sum(n_arr[:n_dome_v] * (v_arr[:n_dome_v] - ctr_h[None, :]), axis=1))) < 0.0:
+         t_arr[:n_dome_t] = t_arr[:n_dome_t, [0, 2, 1]]
+         n_arr = compute_normals_numba(v_arr, t_arr)
++
++    # Blend hairline-border normals smoothly into the cranial surface normal to eliminate dark bevel shading!
++    _root_nrm_w = (0.92, 0.76, 0.54, 0.32, 0.15, 0.05)
++    for j_r, w_sk in enumerate(_root_nrm_w):
++        if j_r >= n_lat:
++            break
++        for i in range(n_cols):
++            vid = int(grid_idx[j_r, i])
++            nb = n_arr[vid] * (1.0 - w_sk) + sk_norms_grid[j_r, i] * w_sk
++            nl = float(np.linalg.norm(nb))
++            if nl > 1e-6:
++                n_arr[vid] = nb / nl
+ 
+     # Exact back-view normal welding across `phi = +-pi` (`dN = 0.0000`!)
+     for j in range(n_lat):
+@@ -1145,10 +1260,16 @@
+     hair_rgb = config.get_hair_rgb() if (config is not None and hasattr(config, "get_hair_rgb")) else (60, 40, 25)
+     texture = str(getattr(config, "hair_texture", "straight") if config is not None else "straight").lower()
+     volume = float(getattr(config, "hair_volume", 1.0) if config is not None else 1.0)
++    part_pos = float(getattr(config, "hair_part_position", 0.0) if config is not None else 0.0)
++    if abs(part_pos) < 1e-4:
++        if style == HairStyle.SIDE_PART:
++            part_pos = -0.55
++        elif style == HairStyle.MEDIUM:
++            part_pos = -0.35
+ 
+     cache = _CranialSurfaceCache(sp, config, head=head)
+     cap_v, cap_n, cap_c, cap_uv, cap_t = _build_unified_hair_manifold(
+-        cache, style, volume, texture, hair_rgb,
++        cache, style, volume, texture, hair_rgb, part_pos=part_pos,
+     )
+ 
+     # Measure minimum analytical skull clearance on all interior hair vertices (`v_uv <= 0.93`)
+@@ -1162,9 +1283,13 @@
+         p_s = cap_v[idx_s]
+         if float(p_s[1]) < float(sp.chin_y):
+             continue
++        dx_n = float(p_s[0]) / rx
++        dy_n = (float(p_s[1]) - cy) / ry
+         dz = float(p_s[2]) - cz
+-        phi = math.atan2(float(p_s[0]) / rx, dz / (rz_f if dz >= 0.0 else rz_b))
+-        v_lat = math.asin(max(-0.985, min(0.985, (float(p_s[1]) - cy) / (ry * 1.06)))) / (0.5 * math.pi)
++        dz_n = dz / (rz_f if dz >= 0.0 else rz_b)
++        r_ell = max(1e-4, math.sqrt(dx_n * dx_n + dy_n * dy_n + dz_n * dz_n))
++        phi = math.atan2(dx_n, dz_n)
++        v_lat = math.asin(max(-0.985, min(0.985, dy_n / r_ell))) / (0.5 * math.pi)
+         sk_p, sk_n = cache.eval_pos_nrm(phi, v_lat)
+         sd = float(np.dot(p_s.astype(np.float64) - sk_p, sk_n))
+         if sd < sk_clear_min:
+@@ -1277,69 +1402,87 @@
+     )
+     canvas.drawRect(skia.Rect.MakeWH(S, S), skia.Paint(Shader=base_grad))
+ 
+-    n_bands = 24
+-    bw = S / float(n_bands)
+-    for b_i in range(n_bands):
+-        bx = (b_i + 0.5) * bw
+-        sh_col = mid_dark if (b_i % 2 == 0) else hi_rgb
+-        alp_b = 46 if (b_i % 2 == 0) else 32
+-        band_g = skia.GradientShader.MakeLinear(
+-            points=[skia.Point(bx - bw * 0.5, 0.0), skia.Point(bx + bw * 0.5, 0.0)],
+-            colors=[
+-                skia.ColorSetARGB(0, *sh_col),
+-                skia.ColorSetARGB(alp_b, *sh_col),
+-                skia.ColorSetARGB(0, *sh_col),
+-            ],
+-            positions=[0.0, 0.5, 1.0],
+-        )
+-        canvas.drawRect(skia.Rect.MakeXYWH(bx - bw * 0.5, 0.0, bw, S), skia.Paint(Shader=band_g))
+-
+     rng = np.random.default_rng(9137)
+-    for _ in range(640):
+-        x0 = float(rng.uniform(0.0, S))
+-        sway = float(rng.uniform(-4.5, 4.5))
+-        roll = float(rng.random())
+-        if roll < 0.42:
+-            col = mid_dark; alp = int(rng.integers(44, 90))
+-        elif roll < 0.70:
+-            col = root_rgb; alp = int(rng.integers(32, 68))
+-        else:
+-            col = hi_rgb; alp = int(rng.integers(36, 80))
+-        w_px = float(rng.uniform(1.3, 2.8))
+-
++    # 1. Irregular organic macro-lock tonal depth (eliminates repeating vertical stripe banding!)
++    for _ in range(18):
++        bx = float(rng.uniform(0.0, S))
++        bw = float(rng.uniform(S * 0.035, S * 0.11))
++        is_dk = bool(rng.random() < 0.55)
++        sh_col = mid_dark if is_dk else hi_rgb
++        alp_b = int(rng.integers(18, 34)) if is_dk else int(rng.integers(14, 28))
+         for x_off in (0.0, -S, +S):
+-            xx = x0 + x_off
+-            if xx < -18.0 or xx > S + 18.0:
++            cx_b = bx + x_off
++            if cx_b + bw < 0.0 or cx_b - bw > S:
+                 continue
+-            p = skia.Path()
+-            p.moveTo(xx, 0.0)
+-            p.cubicTo(xx + sway, S * 0.33, xx - sway * 0.7, S * 0.67, xx, S)
+-            canvas.drawPath(
+-                p,
+-                skia.Paint(
+-                    Color=skia.ColorSetARGB(alp, *col),
+-                    Style=skia.Paint.kStroke_Style,
+-                    StrokeWidth=w_px,
+-                    AntiAlias=True,
+-                ),
++            band_g = skia.GradientShader.MakeLinear(
++                points=[skia.Point(cx_b - bw * 0.5, 0.0), skia.Point(cx_b + bw * 0.5, 0.0)],
++                colors=[
++                    skia.ColorSetARGB(0, *sh_col),
++                    skia.ColorSetARGB(alp_b, *sh_col),
++                    skia.ColorSetARGB(0, *sh_col),
++                ],
++                positions=[0.0, 0.5, 1.0],
+             )
++            canvas.drawRect(skia.Rect.MakeXYWH(cx_b - bw * 0.5, 0.0, bw, S), skia.Paint(Shader=band_g))
++
++    # 2. 3-tier layered combed hair fibers (soft lock body -> medium strands -> fine individual hairs)
++    tiers = (
++        (220, 3.8, 7.2, 16, 34, 14.0),
++        (580, 1.6, 3.2, 26, 56, 9.0),
++        (720, 0.7, 1.5, 24, 66, 6.0),
++    )
++    for count, w_lo, w_hi, a_lo, a_hi, sway_max in tiers:
++        for _ in range(count):
++            x0 = float(rng.uniform(0.0, S))
++            sw1 = float(rng.uniform(-sway_max, sway_max))
++            sw2 = float(rng.uniform(-sway_max, sway_max))
++            roll = float(rng.random())
++            if roll < 0.40:
++                col = mid_dark
++            elif roll < 0.66:
++                col = root_rgb
++            elif roll < 0.88:
++                col = hi_rgb
++            else:
++                col = tip_rgb
++            alp = int(rng.integers(a_lo, a_hi))
++            w_px = float(rng.uniform(w_lo, w_hi))
++
++            for x_off in (0.0, -S, +S):
++                xx = x0 + x_off
++                if xx < -24.0 or xx > S + 24.0:
++                    continue
++                p = skia.Path()
++                p.moveTo(xx, 0.0)
++                p.cubicTo(xx + sw1, S * 0.34, xx + sw2, S * 0.68, xx, S)
++                canvas.drawPath(
++                    p,
++                    skia.Paint(
++                        Color=skia.ColorSetARGB(alp, *col),
++                        Style=skia.Paint.kStroke_Style,
++                        StrokeWidth=w_px,
++                        AntiAlias=True,
++                    ),
++                )
+ 
+ 
+ def build_hair_3d_normal_map(size: int = _HAIR_NORM_SIZE) -> np.ndarray:
+-    """Alias-free, strictly horizontally periodic `(size, size, 3)` uint8 combed-fiber normal map."""
++    """Alias-free, strictly horizontally periodic `(size, size, 3)` uint8 multi-scale combed-fiber normal map."""
+     idx = (np.arange(size, dtype=np.float32) + 0.5) / float(size)
+     uu, vv = np.meshgrid(idx, idx)
+ 
+-    wave = 0.007 * np.sin(vv * 2.0 * math.pi) + 0.003 * np.cos(vv * 4.0 * math.pi)
++    wave = 0.011 * np.sin(vv * 2.0 * math.pi + 0.4) + 0.005 * np.cos(vv * 4.0 * math.pi)
+     u_f = uu + wave
+     height = (
+-        0.44 * np.sin(u_f * 2.0 * math.pi * 16.0)
+-        + 0.34 * np.sin(u_f * 2.0 * math.pi * 34.0 + 1.3)
+-        + 0.20 * np.sin(u_f * 2.0 * math.pi * 62.0 - 0.8 + vv * 1.4)
++        0.34 * np.sin(u_f * 2.0 * math.pi * 6.0 + 0.3)
++        + 0.28 * np.sin(u_f * 2.0 * math.pi * 11.0 - 0.9)
++        + 0.24 * np.sin(u_f * 2.0 * math.pi * 22.0 + 1.3)
++        + 0.18 * np.sin(u_f * 2.0 * math.pi * 42.0 - 0.5 + vv * 1.2)
++        + 0.12 * np.sin(u_f * 2.0 * math.pi * 68.0 + 0.8 + vv * 1.8)
+     )
+ 
+-    dhdx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * (0.5 * float(size) * 0.0026)
+-    dhdy = np.gradient(height, axis=0) * (float(size) * 0.0010)
++    dhdx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * (0.5 * float(size) * 0.0028)
++    dhdy = np.gradient(height, axis=0) * (float(size) * 0.0011)
+     nx = -dhdx
+     ny = -dhdy
+     nz = np.ones_like(nx)
+@@ -1357,19 +1500,19 @@
+ def build_hair_3d_strand_data_map(size: int = _HAIR_NORM_SIZE) -> np.ndarray:
+     """
+     Strictly horizontally periodic 3-channel Strand Data Texture (`size x size x 3` uint8):
+-      - `R`: Per-strand tangent shift (`36` discrete fiber bundles -> shimmering strand-broken specular!)
++      - `R`: Per-strand tangent shift (`54` fine fiber bundles -> shimmering strand-broken specular + hairline feathering!)
+       - `G`: Per-strand melanin / value ID (`±10%` natural multi-tonal combed depth)
+       - `B`: Cylindrical fiber micro-AO.
+     """
+     idx = (np.arange(size, dtype=np.float32) + 0.5) / float(size)
+     uu, vv = np.meshgrid(idx, idx)
+ 
+-    n_strands = 36
++    n_strands = 54
+     rng = np.random.default_rng(4242)
+     shift_lut = rng.uniform(0.08, 0.92, size=n_strands).astype(np.float32)
+     id_lut = rng.uniform(0.15, 0.92, size=n_strands).astype(np.float32)
+ 
+-    wave = 0.007 * np.sin(vv * 2.0 * math.pi) + 0.003 * np.cos(vv * 4.0 * math.pi)
++    wave = 0.011 * np.sin(vv * 2.0 * math.pi + 0.4) + 0.005 * np.cos(vv * 4.0 * math.pi)
+     u_s = ((uu + wave) % 1.0) * float(n_strands)
+     s_i = np.floor(u_s).astype(np.int32) % n_strands
+     s_f = u_s - np.floor(u_s)
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -4534,16 +4534,16 @@
+             _phi_s = (_si / float(_n_hl_s) - 0.5) * (2.0 * math.pi)
+             _vl_s = _hairline_vlat(_phi_s, _hs_enum, 0.0, anchors=_hl_anc)
+             _ap_s = abs(_phi_s)
+-            _fade_drop = 0.055 if (_ap_s > _hl_anc["phi_post"] + 0.06) else (0.022 if abs(_ap_s - _hl_anc["phi_sb"]) < 0.10 else 0.008)
++            _fade_drop = 0.050 if (_ap_s > _hl_anc["phi_post"] + 0.06) else (0.016 if abs(_ap_s - _hl_anc["phi_sb"]) < 0.10 else 0.002)
+             _v_s = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_s - _fade_drop))))
+             _p_scalp.lineTo(_u_s * S, _v_s * S)
+         _p_scalp.close()
+-        _fade_alp = 152 if _h_style_val == "short" else 116
++        _fade_alp = 112 if _h_style_val == "short" else 74
+         canvas.drawPath(
+             _p_scalp,
+             skia.Paint(
+                 Color=skia.ColorSetARGB(_fade_alp, *_hl_fade_rgb),
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.016 * S),
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.022 * S),
+                 AntiAlias=True,
+             ),
+         )
+@@ -4555,20 +4555,20 @@
+             for _fi in range(24, -1, -1):
+                 _u_f = 0.36 + 0.28 * (_fi / 24.0)
+                 _phi_f = ((_u_f - 0.04) / 0.92 - 0.5) * (2.0 * math.pi)
+-                _vl_f = _hairline_vlat(_phi_f, _hs_enum, 0.0, anchors=_hl_anc) - 0.055
++                _vl_f = _hairline_vlat(_phi_f, _hs_enum, _part_hl, anchors=_hl_anc) - 0.045
+                 _v_f = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_f))))
+                 _p_fr_ao.lineTo(_u_f * S, _v_f * S)
+             _p_fr_ao.close()
+             _ao_rgb = (
+-                clamp_u8(int(skin_rgb[0] * 0.68)),
+-                clamp_u8(int(skin_rgb[1] * 0.62)),
+-                clamp_u8(int(skin_rgb[2] * 0.58)),
++                clamp_u8(int(skin_rgb[0] * 0.72)),
++                clamp_u8(int(skin_rgb[1] * 0.66)),
++                clamp_u8(int(skin_rgb[2] * 0.62)),
+             )
+             canvas.drawPath(
+                 _p_fr_ao,
+                 skia.Paint(
+-                    Color=skia.ColorSetARGB(42, *_ao_rgb),
+-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.018 * S),
++                    Color=skia.ColorSetARGB(24, *_ao_rgb),
++                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.024 * S),
+                     AntiAlias=True,
+                 ),
+             )
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+--- a/engine/characters/_render_3d.py
++++ b/engine/characters/_render_3d.py
+@@ -2569,16 +2569,16 @@
+                 color=(1.0, 1.0, 1.0, 1.0),
+                 albedo_texture=hair_atlas,
+                 normal_texture=hair_norm_map,
+-                normal_scale=0.38,
++                normal_scale=0.46,
+                 roughness_texture=hair_strand_map,
+                 shading_mode="studio_hair",
+                 cull_backfaces=False,
+                 opacity=1.0,
+-                roughness=0.40,
++                roughness=0.44,
+                 metallic=0.0,
+                 ambient=0.22,
+-                specular_strength=0.78,
+-                rim_strength=0.095,
++                specular_strength=0.72,
++                rim_strength=0.125,
+                 rim_color=(1.0, 0.97, 0.93),
+                 env_strength=0.05,
+                 cast_shadows=False,
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -545,8 +545,21 @@
+         vec2 dty_h = duv2_h * vec2(3.0, 1.0);
+         vec4 albedoSample = (u_use_albedo_tex != 0) ? textureGrad(u_albedo_tex, uv_tile, dtx_h, dty_h) : vec4(1.0);
+         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
++        vec3 sData = (u_use_roughness_tex != 0) ? textureGrad(u_roughness_tex, uv_tile, dtx_h, dty_h).rgb : vec3(0.5, 0.5, 1.0);
+         float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
+-        if (alpha <= 0.015) {
++        if (v_color.a < 0.99 && u_use_roughness_tex != 0) {
++            // Per-strand follicular feathering along the root skirt (individual strands fade at staggered heights)
++            float strand_thresh = mix(0.14, 0.56, 0.62 * sData.r + 0.38 * sData.g);
++            float root_mask = smoothstep(strand_thresh, min(0.99, strand_thresh + 0.48), v_color.a);
++            alpha = clamp(u_opacity * albedoSample.a * root_mask, 0.0, 1.0);
++        }
++        if (u_alpha_pass == 1 && alpha < 0.98) {
++            discard;
++        }
++        if (u_alpha_pass == 2 && (alpha >= 0.98 || alpha <= 0.015)) {
++            discard;
++        }
++        if (u_alpha_pass == 0 && alpha <= 0.015) {
+             discard;
+         }
+ 
+@@ -581,16 +594,15 @@
+             shift_noise = (mapN_h.r - 0.5) * 0.22;
+         }
+ 
+-        // Sample 3-channel Strand-ID data map (`R=tangent_shift, G=melanin_id, B=fiber_ao`)
++        // Reuse 3-channel Strand-ID data map (`R=tangent_shift, G=melanin_id, B=fiber_ao`)
+         float strand_shift = shift_noise;
+         float fiber_ao = 1.0;
+         if (u_use_roughness_tex != 0) {
+-            vec3 sData = textureGrad(u_roughness_tex, uv_tile, dtx_h, dty_h).rgb;
+-            strand_shift = (sData.r - 0.5) * 0.42 + shift_noise * 0.45;
+-            float mel_var = mix(0.90, 1.11, sData.g);
++            strand_shift = (sData.r - 0.5) * 0.44 + shift_noise * 0.45;
++            float mel_var = mix(0.91, 1.10, sData.g);
+             vec3 warm_shift = mix(vec3(0.97, 0.98, 1.02), vec3(1.04, 1.00, 0.94), sData.g);
+             baseSrgb = clamp(baseSrgb * mel_var * warm_shift, 0.0, 1.0);
+-            fiber_ao = mix(0.76, 1.04, sData.b);
++            fiber_ao = mix(0.84, 1.04, sData.b);
+         }
+         float NdotV_h = max(dot(N_h, V_h), 1e-4);
+ 

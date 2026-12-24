@@ -545,8 +545,21 @@ void main() {
         vec2 dty_h = duv2_h * vec2(3.0, 1.0);
         vec4 albedoSample = (u_use_albedo_tex != 0) ? textureGrad(u_albedo_tex, uv_tile, dtx_h, dty_h) : vec4(1.0);
         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
+        vec3 sData = (u_use_roughness_tex != 0) ? textureGrad(u_roughness_tex, uv_tile, dtx_h, dty_h).rgb : vec3(0.5, 0.5, 1.0);
         float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
-        if (alpha <= 0.015) {
+        if (v_color.a < 0.99 && u_use_roughness_tex != 0) {
+            // Per-strand follicular feathering along the root skirt (individual strands fade at staggered heights)
+            float strand_thresh = mix(0.14, 0.56, 0.62 * sData.r + 0.38 * sData.g);
+            float root_mask = smoothstep(strand_thresh, min(0.99, strand_thresh + 0.48), v_color.a);
+            alpha = clamp(u_opacity * albedoSample.a * root_mask, 0.0, 1.0);
+        }
+        if (u_alpha_pass == 1 && alpha < 0.98) {
+            discard;
+        }
+        if (u_alpha_pass == 2 && (alpha >= 0.98 || alpha <= 0.015)) {
+            discard;
+        }
+        if (u_alpha_pass == 0 && alpha <= 0.015) {
             discard;
         }
 
@@ -581,16 +594,15 @@ void main() {
             shift_noise = (mapN_h.r - 0.5) * 0.22;
         }
 
-        // Sample 3-channel Strand-ID data map (`R=tangent_shift, G=melanin_id, B=fiber_ao`)
+        // Reuse 3-channel Strand-ID data map (`R=tangent_shift, G=melanin_id, B=fiber_ao`)
         float strand_shift = shift_noise;
         float fiber_ao = 1.0;
         if (u_use_roughness_tex != 0) {
-            vec3 sData = textureGrad(u_roughness_tex, uv_tile, dtx_h, dty_h).rgb;
-            strand_shift = (sData.r - 0.5) * 0.42 + shift_noise * 0.45;
-            float mel_var = mix(0.90, 1.11, sData.g);
+            strand_shift = (sData.r - 0.5) * 0.44 + shift_noise * 0.45;
+            float mel_var = mix(0.91, 1.10, sData.g);
             vec3 warm_shift = mix(vec3(0.97, 0.98, 1.02), vec3(1.04, 1.00, 0.94), sData.g);
             baseSrgb = clamp(baseSrgb * mel_var * warm_shift, 0.0, 1.0);
-            fiber_ao = mix(0.76, 1.04, sData.b);
+            fiber_ao = mix(0.84, 1.04, sData.b);
         }
         float NdotV_h = max(dot(N_h, V_h), 1e-4);
 

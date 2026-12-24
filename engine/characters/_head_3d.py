@@ -4524,54 +4524,31 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
             clamp_u8(int(hair_rgb[1] * 0.68 + skin_rgb[1] * 0.32)),
             clamp_u8(int(hair_rgb[2] * 0.68 + skin_rgb[2] * 0.32)),
         )
-        # Build closed scalp-mask polygon strictly following exact ear-root-anchored `_hairline_vlat(phi)`
+        # Build high-res closed scalp-mask polygon strictly following exact rounded `_hairline_vlat(phi)`
         _p_scalp = skia.Path()
-        _n_hl_s = 128
+        _n_hl_s = 256
         _p_scalp.moveTo(0.0, 0.0)
         _p_scalp.lineTo(S, 0.0)
         for _si in range(_n_hl_s, -1, -1):
             _u_s = 0.04 + 0.92 * (_si / float(_n_hl_s))
             _phi_s = (_si / float(_n_hl_s) - 0.5) * (2.0 * math.pi)
-            _vl_s = _hairline_vlat(_phi_s, _hs_enum, 0.0, anchors=_hl_anc)
+            _vl_s = _hairline_vlat(_phi_s, _hs_enum, _part_hl, anchors=_hl_anc)
             _ap_s = abs(_phi_s)
-            _fade_drop = 0.055 if (_ap_s > _hl_anc["phi_post"] + 0.06) else (0.022 if abs(_ap_s - _hl_anc["phi_sb"]) < 0.10 else 0.008)
+            # Keep scalp root tint strictly tucked ABOVE the forehead & ear-arch hairline (zero blurry brown
+            # halo or smudge bleeding onto bare forehead or ear-root skin!), with a gentle fade only at lower nape.
+            _fade_drop = 0.016 if (_ap_s > _hl_anc["phi_post"] + 0.14) else -0.028
             _v_s = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_s - _fade_drop))))
             _p_scalp.lineTo(_u_s * S, _v_s * S)
         _p_scalp.close()
-        _fade_alp = 152 if _h_style_val == "short" else 116
+        _fade_alp = 84 if _h_style_val == "short" else 52
         canvas.drawPath(
             _p_scalp,
             skia.Paint(
                 Color=skia.ColorSetARGB(_fade_alp, *_hl_fade_rgb),
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.016 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.009 * S),
                 AntiAlias=True,
             ),
         )
-        # Soft overhanging-fringe ambient contact shadow grounding staggered frontal locks onto forehead skin!
-        if _h_style_val in ("medium", "side_part", "spiky", "long"):
-            _p_fr_ao = skia.Path()
-            _p_fr_ao.moveTo(0.36 * S, 0.06 * S)
-            _p_fr_ao.lineTo(0.64 * S, 0.06 * S)
-            for _fi in range(24, -1, -1):
-                _u_f = 0.36 + 0.28 * (_fi / 24.0)
-                _phi_f = ((_u_f - 0.04) / 0.92 - 0.5) * (2.0 * math.pi)
-                _vl_f = _hairline_vlat(_phi_f, _hs_enum, 0.0, anchors=_hl_anc) - 0.055
-                _v_f = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_f))))
-                _p_fr_ao.lineTo(_u_f * S, _v_f * S)
-            _p_fr_ao.close()
-            _ao_rgb = (
-                clamp_u8(int(skin_rgb[0] * 0.68)),
-                clamp_u8(int(skin_rgb[1] * 0.62)),
-                clamp_u8(int(skin_rgb[2] * 0.58)),
-            )
-            canvas.drawPath(
-                _p_fr_ao,
-                skia.Paint(
-                    Color=skia.ColorSetARGB(42, *_ao_rgb),
-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.018 * S),
-                    AntiAlias=True,
-                ),
-            )
 
     # 3b. Whisper-soft brow follicle bed on forehead skin directly beneath 3D eyebrows (zero dark halo!)
     brow_bed_rgb = (

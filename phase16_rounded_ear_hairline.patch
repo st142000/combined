@@ -1,0 +1,191 @@
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -76,6 +76,39 @@
+     return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+ 
+ 
++def _smax_exp(a: float, b: float, s: float = 0.040) -> float:
++    """C-infinity smooth maximum (log-sum-exp fillet) for rounded anatomical hairline transitions."""
++    m = a if a >= b else b
++    inv_s = 1.0 / max(1e-5, s)
++    return m + s * math.log(math.exp((a - m) * inv_s) + math.exp((b - m) * inv_s))
++
++
++def _build_ear_refined_phi_grid(n_phi: int = 128, phi_ear: float = 1.74) -> np.ndarray:
++    """
++    Strictly monotonic, symmetric, C-inf periodic angular grid over `[-pi, +pi]` (`n_phi + 1` cols)
++    clustering ~2.8x denser columns around both ears (`|phi| ~ phi_ear`) for silky rounded ear arches
++    while preserving exact `phi[0]=-pi`, `phi[n_phi//2]=0`, `phi[n_phi]=+pi` and symmetric back-seam spacing.
++    """
++    half = n_phi // 2
++    n_dense = 2048
++    p_d = np.linspace(0.0, math.pi, n_dense, dtype=np.float64)
++    w = (
++        1.0
++        + 2.8 * np.exp(-0.5 * ((p_d - phi_ear) / 0.38) ** 2)
++        + 2.8 * np.exp(-0.5 * ((p_d + phi_ear) / 0.38) ** 2)
++        + 2.8 * np.exp(-0.5 * ((p_d - (2.0 * math.pi - phi_ear)) / 0.38) ** 2)
++    )
++    cdf = np.cumsum(0.5 * (w[:-1] + w[1:]))
++    cdf = np.concatenate([[0.0], cdf])
++    cdf /= cdf[-1]
++    u_pos = np.linspace(0.0, 1.0, half + 1, dtype=np.float64)
++    phi_pos = np.interp(u_pos, cdf, p_d)
++    phi_pos[0] = 0.0
++    phi_pos[-1] = math.pi
++    phi_neg = -phi_pos[1:][::-1]
++    return np.concatenate([phi_neg, phi_pos])
++
++
+ @dataclass
+ class Hair3DData:
+     """Clean unified single-manifold 3D hair assembly (zero colliding/overlapping strips)."""
+@@ -448,55 +481,74 @@
+ 
+     if style == HairStyle.SHORT:
+         v_fore = 0.42 + temple_rec * 0.85 + widow_dip + fore_soft * 0.6
+-        v_sb_tip = vl_tragus + 0.022
+-        v_ear_clear = vl_top + 0.008
++        v_sb_tip = vl_tragus + 0.010
++        v_ear_clear = vl_top + 0.014
+         v_nape_mid = -0.24
+     elif style == HairStyle.SIDE_PART:
+         v_fore = 0.39 + temple_rec * 0.78 + widow_dip + fore_soft
+-        v_sb_tip = vl_tragus + 0.002
+-        v_ear_clear = vl_top + 0.005
++        v_sb_tip = vl_tragus - 0.010
++        v_ear_clear = vl_top + 0.012
+         v_nape_mid = -0.29
+     elif style == HairStyle.SPIKY:
+         v_fore = 0.35 + temple_rec * 0.50 + widow_dip + fore_soft * 1.4
+-        v_sb_tip = vl_tragus + 0.016
+-        v_ear_clear = vl_top + 0.007
++        v_sb_tip = vl_tragus + 0.004
++        v_ear_clear = vl_top + 0.014
+         v_nape_mid = -0.27
+     elif style == HairStyle.BUN:
+         v_fore = 0.42 + temple_rec * 0.45 + widow_dip
+-        v_sb_tip = vl_top - 0.018
+-        v_ear_clear = vl_top + 0.006
++        v_sb_tip = vl_top - 0.028
++        v_ear_clear = vl_top + 0.012
+         v_nape_mid = -0.26
+     elif style == HairStyle.LONG:
+         v_fore = 0.39 + temple_rec * 0.42 + widow_dip + fore_soft * 0.8
+-        v_sb_tip = vl_tragus + 0.005
+-        v_ear_clear = vl_top + 0.005
++        v_sb_tip = vl_tragus - 0.006
++        v_ear_clear = vl_top + 0.012
+         v_nape_mid = -0.33
+     elif style == HairStyle.MOHAWK:
+         # Full scalp coverage even on MOHAWK (short buzzed sides + central crest — zero bare scalp!)
+         v_fore = 0.42 + temple_rec * 0.85 + widow_dip
+-        v_sb_tip = vl_tragus + 0.026
+-        v_ear_clear = vl_top + 0.010
++        v_sb_tip = vl_tragus + 0.014
++        v_ear_clear = vl_top + 0.016
+         v_nape_mid = -0.24
+     else:
+         # MEDIUM (`gridnum` signature presenter cut)
+         v_fore = 0.38 + temple_rec * 0.70 + widow_dip + fore_soft
+-        v_sb_tip = vl_tragus + 0.002
+-        v_ear_clear = vl_top + 0.005
++        v_sb_tip = vl_tragus - 0.010
++        v_ear_clear = vl_top + 0.012
+         v_nape_mid = -0.29
+ 
+     nape_curve = v_nape_mid - 0.036 * math.exp(-0.5 * ((math.pi - ap) / 0.62) ** 2)
+ 
+-    if ap <= phi_sb:
+-        t_to_sb = _smootherstep(phi_corner - 0.06, phi_sb, ap)
+-        v_lat = v_fore * (1.0 - t_to_sb) + v_sb_tip * t_to_sb
+-    elif ap <= phi_top:
+-        # Snug anterior-helix hugging curve rising cleanly over the ear apex (realistic tight barber gap, 0 ear clips!)
+-        t_arc = max(0.0, min(1.0, (ap - phi_sb) / max(0.04, phi_top - phi_sb)))
+-        s_arc = math.sin(0.5 * math.pi * t_arc) ** 0.58
+-        v_lat = v_sb_tip * (1.0 - s_arc) + v_ear_clear * s_arc
++    # ── True C-inf Rounded Anatomical Ear Arch (ZERO sharp V-notches, roof peaks, or 90-deg L-corners!) ──
++    # 1. Smooth baseline curving from forehead -> sideburn trough -> nape
++    t_fore_to_sb = _smootherstep(phi_corner - 0.06, phi_sb + 0.03, ap)
++    v_front_base = v_fore * (1.0 - t_fore_to_sb) + v_sb_tip * t_fore_to_sb
++    t_sb_to_nape = _smootherstep(phi_sb + 0.05, phi_post + 0.32, ap)
++    v_base = v_front_base * (1.0 - t_sb_to_nape) + nape_curve * t_sb_to_nape
++
++    # 2. Semi-elliptical anatomical ear halo centered over the ear apex (`phi_top`), hugging anterior,
++    #    superior & posterior ear helix uniformly with C1-continuous tangent flanks
++    phi_c = phi_top
++    r_ant = max(0.10, phi_top - phi_sb + 0.006)
++    r_post = max(0.12, (phi_post + 0.16) - phi_top)
++    u_e = (ap - phi_c) / (r_ant if ap < phi_c else r_post)
++    t_side = _smoothstep(phi_c - 0.08, phi_c + 0.08, ap)
++    v_arch_base = (v_sb_tip - 0.16) * (1.0 - t_side) + (nape_curve - 0.14) * t_side
++    dome_h = max(0.05, v_ear_clear - v_arch_base)
++    u0 = 0.88
++    if abs(u_e) < u0:
++        ell = math.sqrt(max(0.0, 1.0 - (u_e * u0) ** 2))
+     else:
+-        t_to_nape = _smootherstep(phi_top + 0.005, phi_post + 0.040, ap)
+-        v_lat = v_ear_clear * (1.0 - t_to_nape) + nape_curve * t_to_nape
++        s0 = math.sqrt(1.0 - (u0 * u0) ** 2)
++        ds0 = -(u0 * u0 * u0) / s0
++        ell = s0 + ds0 * (abs(u_e) - u0)
++    v_arch = v_arch_base + dome_h * ell
++
++    # 3. C-inf log-sum-exp circular fillet blending the rounded ear halo seamlessly into sideburn & nape!
++    s_fil = 0.044 * (1.0 - t_side) + 0.072 * t_side
++    ear_win = _smoothstep(phi_sb - 0.24, phi_sb - 0.06, ap) * (1.0 - _smoothstep(phi_post + 0.34, phi_post + 0.56, ap))
++    v_raw = _smax_exp(v_base, v_arch, s=s_fil)
++    v_lat = v_base * (1.0 - ear_win) + v_raw * ear_win
+ 
+     return float(v_lat)
+ 
+@@ -1076,12 +1128,15 @@
+     front_lift_k = 0.020 if is_full_style else 0.008
+     back_puff_k = 0.020 if is_full_style else 0.010
+ 
++    phi_ear_ctr = 0.5 * (float(cache.anchors["phi_sb"]) + float(cache.anchors["phi_post"])) + 0.06
++    phi_grid = _build_ear_refined_phi_grid(n_phi=n_phi, phi_ear=phi_ear_ctr)
++
+     grid_idx = np.zeros((n_lat, n_cols), dtype=np.int32)
+     for j in range(n_lat):
+         tv = j / float(n_lat - 1)
+         tv_e = 0.54 * (tv ** 1.30) + 0.46 * tv
+         for i in range(n_cols):
+-            phi = -math.pi + (2.0 * math.pi) * (i / float(n_phi))
++            phi = float(phi_grid[i])
+             ap = abs(phi)
+             v_lo = _hairline_vlat(phi, style, part_pos, anchors=cache.anchors)
+             v_lat = v_lo + (0.988 - v_lo) * (tv_e ** 0.90)
+@@ -1122,7 +1177,8 @@
+             cols.append([ao, ao, ao, 1.0])
+             vl_uv = max(0.0, min(1.0, (v_lat + 0.35) / 1.35))
+             u_off = 0.022 * math.sin(phi) * ((1.0 - vl_uv) ** 1.25)
+-            u_val = max(0.0, min(1.0, i / float(n_phi) + u_off))
++            u_base = (phi + math.pi) / (2.0 * math.pi)
++            u_val = max(0.0, min(1.0, u_base + u_off))
+             v_val = 0.04 + 0.92 * (1.0 - tv_e)
+             uvs.append([float(u_val), float(v_val)])
+             is_interior.append(j >= 2)
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -4524,15 +4524,15 @@
+             clamp_u8(int(hair_rgb[1] * 0.68 + skin_rgb[1] * 0.32)),
+             clamp_u8(int(hair_rgb[2] * 0.68 + skin_rgb[2] * 0.32)),
+         )
+-        # Build closed scalp-mask polygon strictly following exact ear-root-anchored `_hairline_vlat(phi)`
++        # Build high-res closed scalp-mask polygon strictly following exact rounded `_hairline_vlat(phi)`
+         _p_scalp = skia.Path()
+-        _n_hl_s = 128
++        _n_hl_s = 256
+         _p_scalp.moveTo(0.0, 0.0)
+         _p_scalp.lineTo(S, 0.0)
+         for _si in range(_n_hl_s, -1, -1):
+             _u_s = 0.04 + 0.92 * (_si / float(_n_hl_s))
+             _phi_s = (_si / float(_n_hl_s) - 0.5) * (2.0 * math.pi)
+-            _vl_s = _hairline_vlat(_phi_s, _hs_enum, 0.0, anchors=_hl_anc)
++            _vl_s = _hairline_vlat(_phi_s, _hs_enum, _part_hl, anchors=_hl_anc)
+             _ap_s = abs(_phi_s)
+             _fade_drop = 0.050 if (_ap_s > _hl_anc["phi_post"] + 0.06) else (0.016 if abs(_ap_s - _hl_anc["phi_sb"]) < 0.10 else 0.002)
+             _v_s = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_s - _fade_drop))))
