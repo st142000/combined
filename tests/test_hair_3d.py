@@ -99,6 +99,46 @@ def test_hair_3d_all_styles_clearance_and_ear_safety() -> None:
                 f"LONG outer drape shell normals inverted (mean N.z={float(np.mean(hr.cap_norms[outer_m, 2])):+.3f})"
             )
 
+    # Mathematical Ear-to-Sideburn & Ear-Arch Alignment + Zero Floating Lock-Tip Invariants:
+    from engine.characters._hair_3d import _compute_ear_hairline_anchors, _hairline_vlat
+    from engine.characters._head_3d import _eval_craniofacial_surface
+    r_uvs_h = h1.skin_mesh.render_uvs
+    ef_sv_h = np.unique(h1.skin_mesh.render_sim_idx[(r_uvs_h[:, 0] > 0.79) & (r_uvs_h[:, 1] > 0.88)])
+    ev_h = h1.skin_mesh.sim_verts[ef_sv_h]
+    z_ear_front = float(ev_h[:, 2].max())
+    y_ear_top = float(ev_h[:, 1].max())
+    y_ear_tragus = float(sp.ear_y) - float(sp.ear_h) * 0.10
+
+    for st_chk in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
+        cfg_c = replace(base_cfg, hair_style=st_chk)
+        anc_c = _compute_ear_hairline_anchors(sp, cfg_c)
+        vl_sb = _hairline_vlat(anc_c["phi_sb"], st_chk, cfg_c.hair_part_position, anchors=anc_c)
+        _, y_sb, z_sb, _ = _eval_craniofacial_surface(anc_c["phi_sb"], vl_sb, sp, cfg_c, skip_eye_pocket=True)
+        dz_sb = z_sb - z_ear_front
+        assert 0.2 <= dz_sb <= 2.6, (
+            f"{st_chk.value}: sideburn misaligned from anterior ear border (dz={dz_sb:+.2f}u, z_sb={z_sb:.2f} vs z_ear_front={z_ear_front:.2f})"
+        )
+        assert abs(y_sb - y_ear_tragus) <= sp.ear_h * 0.28, (
+            f"{st_chk.value}: sideburn tip height drifted from ear tragus (y_sb={y_sb:.2f} vs y_tragus={y_ear_tragus:.2f})"
+        )
+        vl_et = _hairline_vlat(anc_c["phi_top"], st_chk, cfg_c.hair_part_position, anchors=anc_c)
+        _, y_et, _, _ = _eval_craniofacial_surface(anc_c["phi_top"], vl_et, sp, cfg_c, skip_eye_pocket=True)
+        dy_arch = y_et - y_ear_top
+        assert 0.10 <= dy_arch <= 2.4, (
+            f"{st_chk.value}: supra-auricular ear arch misaligned above ear apex (dy={dy_arch:+.2f}u)"
+        )
+        hr_c = build_anatomical_hair_3d(h1, b1.mesh.rest_pose, cfg_c)
+        assert hr_c is not None
+        tip_pts = hr_c.card_verts[hr_c.card_uvs[:, 1] > 0.96]
+        if len(tip_pts) > 0:
+            d_mat = np.linalg.norm(tip_pts[:, None, :] - hr_c.cap_verts[None, :, :], axis=2)
+            nn_i = np.argmin(d_mat, axis=1)
+            norm_protrusion = np.sum((tip_pts - hr_c.cap_verts[nn_i]) * hr_c.cap_norms[nn_i], axis=1)
+            max_protrusion = float(np.max(norm_protrusion))
+            assert max_protrusion <= 0.55, (
+                f"{st_chk.value}: floating/poking blade lock tip protrudes off primary hair mass (max_normal_protrusion={max_protrusion:+.2f}u)"
+            )
+
     sup_cfg = replace(base_cfg, hair_style=HairStyle.LONG, suppress_base_hair=True)
     assert build_anatomical_hair_3d(h1, b1.mesh.rest_pose, sup_cfg) is None
 
@@ -133,7 +173,21 @@ def test_hair_3d_textures_archetypes_and_faceshapes() -> None:
 
 def test_hair_3d_dqs_head_bone_sync_and_pbr_assets() -> None:
     """Verifies rigid & multi-bone DQS deformation, normal map integrity, atlas draw, and GLSL mode 3."""
-    assert "u_shading_mode == 3" in _GL3D_SOLID_FRAG_SRC, "Studio anisotropic hair shader (mode 3) missing from GLSL"
+    assert _GL3D_SOLID_FRAG_SRC.count("u_shading_mode == 3") == 1, "Studio anisotropic hair shader (mode 3) missing or duplicated"
+    import re as _re
+    _frag_nc = _re.sub(r"//.*", "", _GL3D_SOLID_FRAG_SRC)
+    _frag_nc = _re.sub(r"/\*.*?\*/", "", _frag_nc, flags=_re.S)
+    _br_d = 0
+    for _ch in _frag_nc:
+        if _ch == "{":
+            _br_d += 1
+        elif _ch == "}":
+            _br_d -= 1
+            assert _br_d >= 0, "Unmatched closing brace in _GL3D_SOLID_FRAG_SRC (GLSL compile error!)"
+    assert _br_d == 0, f"Unclosed brace in _GL3D_SOLID_FRAG_SRC (depth={_br_d})"
+    assert _frag_nc.count("vec4 albedoSample =") == 4, (
+        f"Unexpected albedoSample blocks in _GL3D_SOLID_FRAG_SRC ({_frag_nc.count('vec4 albedoSample =')})"
+    )
 
     nmap = build_hair_3d_normal_map(size=256)
     assert nmap.shape == (256, 256, 3) and nmap.dtype == np.uint8

@@ -4508,22 +4508,45 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
             clamp_u8(int(hair_rgb[1] * 0.55 + skin_rgb[1] * 0.45)),
             clamp_u8(int(hair_rgb[2] * 0.55 + skin_rgb[2] * 0.45)),
         )
-        # Crisp, tight hairline contact shadow strictly tucked beneath the sculpted hairline (`v_n <= 0.225`)
-        # so the forehead stays clean & bright while hair roots feel physically seated on skin!
-        _y_hl_top = 0.06 * S
-        _y_hl_bot = 0.23 * S if _h_style_val != "mohawk" else 0.16 * S
-        _hl_g = skia.GradientShader.MakeLinear(
-            points=[skia.Point(0.5 * S, _y_hl_top), skia.Point(0.5 * S, _y_hl_bot)],
-            colors=[
-                skia.ColorSetARGB(115, *_hl_rgb),
-                skia.ColorSetARGB(46, *_hl_rgb),
-                skia.ColorSetARGB(0, *_hl_rgb),
-            ],
-            positions=[0.0, 0.62, 1.0],
+        # Exact UV-mapped anatomical barber taper-fade & hairline root blend synced 1:1 with `_hairline_vlat`:
+        #   - Softly feathers hair-to-skin along the forehead, sideburn tabs, ear arches, AND lower nape
+        #     so `SHORT`, `SIDE_PART`, `MEDIUM`, and `SPIKY` melt organically into neck & temple skin!
+        from ._hair_3d import _compute_ear_hairline_anchors, _hairline_vlat
+        from .types import HairStyle as _HS_hl
+        try:
+            _hs_enum = _HS_hl(_h_style_val)
+        except ValueError:
+            _hs_enum = _HS_hl.SHORT
+        _part_hl = float(getattr(cfg, "hair_part_position", 0.0) if cfg is not None else 0.0)
+        _hl_anc = _compute_ear_hairline_anchors(sp, cfg)
+        _hl_fade_rgb = (
+            clamp_u8(int(hair_rgb[0] * 0.68 + skin_rgb[0] * 0.32)),
+            clamp_u8(int(hair_rgb[1] * 0.68 + skin_rgb[1] * 0.32)),
+            clamp_u8(int(hair_rgb[2] * 0.68 + skin_rgb[2] * 0.32)),
         )
-        canvas.drawRect(
-            skia.Rect.MakeXYWH(0.0, _y_hl_top, S, _y_hl_bot - _y_hl_top),
-            skia.Paint(Shader=_hl_g, AntiAlias=True),
+        # Build closed scalp-mask polygon strictly following landmark-anchored `_hairline_vlat(phi)` across `u in [0.04..0.96]`
+        _p_scalp = skia.Path()
+        _n_hl_s = 72
+        _p_scalp.moveTo(0.0, 0.0)
+        _p_scalp.lineTo(S, 0.0)
+        for _si in range(_n_hl_s, -1, -1):
+            _u_s = 0.04 + 0.92 * (_si / float(_n_hl_s))
+            _phi_s = (_si / float(_n_hl_s) - 0.5) * (2.0 * math.pi)
+            _vl_s = _hairline_vlat(_phi_s, _hs_enum, _part_hl, anchors=_hl_anc)
+            # Extend soft barber taper-fade strictly below the nape & preauricular sideburn, keeping forehead & ear arch clean!
+            _ap_s = abs(_phi_s)
+            _fade_drop = 0.060 if (_ap_s > _hl_anc["phi_post"] + 0.10) else (0.030 if abs(_ap_s - _hl_anc["phi_sb"]) < 0.15 else 0.010)
+            _v_s = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_s - _fade_drop))))
+            _p_scalp.lineTo(_u_s * S, _v_s * S)
+        _p_scalp.close()
+        _fade_alp = 148 if _h_style_val == "short" else 118
+        canvas.drawPath(
+            _p_scalp,
+            skia.Paint(
+                Color=skia.ColorSetARGB(_fade_alp, *_hl_fade_rgb),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.016 * S),
+                AntiAlias=True,
+            ),
         )
 
     # 3b. Whisper-soft brow follicle bed on forehead skin directly beneath 3D eyebrows (zero dark halo!)
