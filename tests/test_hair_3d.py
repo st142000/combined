@@ -121,14 +121,21 @@ def test_hair_3d_all_styles_clearance_and_ear_safety() -> None:
         min_cov = float(np.min(r_hair - r_scalp))
         assert min_cov >= 0.12, f"{st.value}: scalp exposed / poking through hair (min radial margin={min_cov:+.3f}u)"
 
-        # Verify ZERO hair vertices penetrate either welded 3D ear core!
+        # Verify ZERO hair vertices penetrate either real backward-pitched welded 3D ear core!
+        from engine.characters._head_3d import _get_ear_archetype_profile
+        _ep_t = _get_ear_archetype_profile(cfg)
+        _pr_t = np.radians(_ep_t["pitch_deg"])
+        _cp_t, _sp_t = float(np.cos(_pr_t)), float(np.sin(_pr_t))
+        _dye = hr.cap_verts[:, 1] - float(sp.ear_y)
+        _dze = hr.cap_verts[:, 2] - float(sp.ear_z)
+        _upe = _dye * _cp_t + _dze * _sp_t - 0.015 * float(sp.ear_h)
+        _fwde = -_dye * _sp_t + _dze * _cp_t + 0.070 * float(sp.ear_h)
         ear_core = (
             (np.abs(hr.cap_verts[:, 0]) > sp.rx * 0.98)
             & (np.abs(hr.cap_verts[:, 0]) < sp.rx * 0.98 + sp.ear_w * 1.15)
-            & (np.abs(hr.cap_verts[:, 1] - sp.ear_y) < sp.ear_h * 0.34)
-            & (np.abs(hr.cap_verts[:, 2] - sp.ear_z) < sp.ear_h * 0.18)
+            & (((_upe / (sp.ear_h * 0.45)) ** 2 + (_fwde / (sp.ear_h * 0.24)) ** 2) < 1.0)
         )
-        assert int(np.sum(ear_core)) == 0, f"{st.value}: {int(np.sum(ear_core))} hair verts pierce ear core"
+        assert int(np.sum(ear_core)) == 0, f"{st.value}: {int(np.sum(ear_core))} hair verts pierce tilted ear core"
 
         # Verify LONG drape shell outer normals point strictly outward (`N.z < -0.50` at center back)!
         if st == HairStyle.LONG:
@@ -143,6 +150,21 @@ def test_hair_3d_all_styles_clearance_and_ear_safety() -> None:
             assert float(np.mean(hr.cap_norms[outer_m, 2])) < -0.50, (
                 f"LONG outer drape shell normals inverted (mean N.z={float(np.mean(hr.cap_norms[outer_m, 2])):+.3f})"
             )
+            # Mathematical Inner-Lining Enclosure Invariant: ZERO inner-lining vertices (`rows 0..11`)
+            # may ever poke outside the outer hair shell (`rows 16..55`)!
+            _cz_l = float(sp.head_cz)
+            for _ic in range(129):
+                _in_p = hr.cap_verts[0 * 129 + _ic : 12 * 129 + _ic : 129]
+                _out_p = hr.cap_verts[16 * 129 + _ic : 56 * 129 + _ic : 129]
+                if float(np.linalg.norm(_in_p[0] - _in_p[-1])) < 0.05:
+                    continue
+                _rin = np.hypot(_in_p[:, 0], _in_p[:, 2] - _cz_l)
+                _rout = np.hypot(_out_p[:, 0], _out_p[:, 2] - _cz_l)
+                _rout_y = np.interp(_in_p[:, 1], _out_p[:, 1], _rout)
+                _overshoot = float(np.max(_rin - _rout_y))
+                assert _overshoot <= -0.05, (
+                    f"LONG inner lining pokes through outer hair shell at col {_ic} (r_in - r_out={_overshoot:+.3f}u)"
+                )
 
     # Exact Ear-to-Sideburn & Tight Ear-Arch Mathematical Alignment
     for st_chk in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
@@ -194,6 +216,31 @@ def test_hair_3d_textures_archetypes_and_faceshapes() -> None:
         hx = build_anatomical_head_3d(bx, cfg, subdiv_levels=1)
         hrx = build_anatomical_hair_3d(hx, bx.mesh.rest_pose, cfg)
         assert hrx is not None and hrx.skull_clearance_min >= 0.15, f"{nm}: hair build failed or clipped skull"
+
+    # Scale-invariance & bottom-hem smoothness guard (`scale_factor=100` vs `scale_factor=560` used by `test.py`!):
+    # Ensures ZERO abrupt outward shoulder-wing flare at high `scale_factor`!
+    cfg_wl = replace(CharacterPresets.woman_leader(), head_3d=True)
+    bw_100 = build_bare_anatomical_body(cfg_wl, scale_factor=100.0, subdiv_levels=1)
+    hw_100 = build_anatomical_head_3d(bw_100, cfg_wl, subdiv_levels=1)
+    hr_100 = build_anatomical_hair_3d(hw_100, bw_100.mesh.rest_pose, cfg_wl)
+    bw_560 = build_bare_anatomical_body(cfg_wl, scale_factor=560.0, subdiv_levels=1)
+    hw_560 = build_anatomical_head_3d(bw_560, cfg_wl, subdiv_levels=1)
+    hr_560 = build_anatomical_hair_3d(hw_560, bw_560.mesh.rest_pose, cfg_wl)
+    assert hr_100 is not None and hr_560 is not None
+    for sf_nm, hx_s, hrx_s in (("sf=100", hw_100, hr_100), ("sf=560", hw_560, hr_560)):
+        sp_s = hx_s.specs
+        cv_s = hrx_s.cap_verts
+        m_mid = (cv_s[:, 1] > sp_s.chin_y) & (cv_s[:, 1] < sp_s.chin_y + sp_s.head_h * 0.12)
+        m_bot = (cv_s[:, 1] > sp_s.chin_y - sp_s.head_h * 0.22) & (cv_s[:, 1] < sp_s.chin_y - sp_s.head_h * 0.05)
+        w_mid = float(cv_s[m_mid, 0].max()) / float(sp_s.rx)
+        w_bot = float(cv_s[m_bot, 0].max()) / float(sp_s.rx)
+        assert w_bot <= w_mid + 0.04, (
+            f"woman_leader ({sf_nm}) bottom hem flared abruptly outward ({w_bot:.3f} > {w_mid:.3f} + 0.04)"
+        )
+    # Exact scale-invariance between sf=100 and sf=560 normalized by `sp.rx` (< 0.015 difference!)
+    norm_100 = float(hr_100.cap_verts[:, 0].max()) / float(hw_100.specs.rx)
+    norm_560 = float(hr_560.cap_verts[:, 0].max()) / float(hw_560.specs.rx)
+    assert abs(norm_560 - norm_100) < 0.015, f"LONG hair not scale-invariant: sf100={norm_100:.4f} vs sf560={norm_560:.4f}"
 
 
 def test_hair_3d_dqs_head_bone_sync_and_pbr_assets() -> None:

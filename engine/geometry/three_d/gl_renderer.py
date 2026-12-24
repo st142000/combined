@@ -716,8 +716,17 @@ class GL3DRenderer(_GL3DBufferMixin):
         opaque_meshes, translucent_meshes, wire_meshes = self._partition_meshes(meshes, view_mat)
 
         self._fbo.depth_mask = True
+        has_wire_overlay = bool(wire_meshes) or any(
+            (
+                bool(getattr(getattr(m, "material", None), "show_wireframe", False))
+                and getattr(m, "_vao_wire", None) is not None
+            )
+            or bool(getattr(m, "is_wireframe_mesh", False))
+            or bool(getattr(getattr(m, "material", None), "is_wireframe", False))
+            for m in meshes
+        )
         try:
-            ctx.polygon_offset = (1.5, 1.5)
+            ctx.polygon_offset = (1.5, 1.5) if has_wire_overlay else (0.0, 0.0)
         except _GL_OP_ERRS:
             pass
         for mesh, alpha_pass in opaque_meshes:

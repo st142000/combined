@@ -1,0 +1,37 @@
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -639,19 +639,23 @@
+         base_lift = hh * 0.0105 + hh * 0.125 * vol * crest_env
+         extra_ao = 0.90 + 0.12 * crest_env
+     else:
++        # Child / SPIKY: smooth, naturally rounded dome apex (ZERO isolated central crown bump or side dips!)
++        # with gentle tousled mid-surface texture strictly below the upper crown silhouette (`vl_g <= 0.70`).
++        crown_round = _smootherstep(0.58, 0.96, vl_g)
+         low_t = hh * (0.014 + 0.011 * t_side_band + 0.005 * t_back) * vol
+-        mid_t = hh * (0.044 + 0.022 * t_side_band + 0.014 * t_front) * vol
+-        top_t = hh * (0.068 + 0.018 * t_front + 0.012 * t_side_band) * vol
++        mid_t = hh * (0.044 + 0.020 * t_side_band + 0.012 * t_front) * vol
++        top_t = hh * (0.068 + 0.018 * crown_round + 0.008 * t_front + 0.008 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+ 
+-        # Smoothly decay tousled tuft lobes to 0.0 toward the crown pole (`pole_fade`) -> ZERO crown spike!
+-        lobe_env = _smoothstep(0.16, 0.44, tv) * pole_fade
+-        p1 = max(0.0, math.cos(7.0 * (phi - 0.15 * tv) + 0.3)) ** 2.2
+-        p2 = max(0.0, math.sin(11.0 * (phi + 0.12 * tv) - 0.6)) ** 2.4
+-        p3 = max(0.0, math.cos(5.0 * phi - 0.2)) ** 2.0 * (0.5 + 0.5 * math.sin(tv * math.pi))
+-        tuft_h = (0.48 * p1 + 0.32 * p2 + 0.28 * p3) * lobe_env
+-        extra_sculpt = hh * 0.034 * vol * tuft_h
+-        extra_ao = 0.90 + 0.14 * tuft_h
++        # Decay tousled texture cleanly before the top silhouette (`vl_g` 0.46..0.72) so top curve is 100% smooth!
++        lobe_env = _smoothstep(0.16, 0.40, tv) * (1.0 - _smootherstep(0.46, 0.72, vl_g))
++        tuft_w = (
++            0.50 * math.cos(7.0 * (phi - 0.12 * tv) + 0.8)
++            + 0.30 * math.sin(11.0 * (phi + 0.10 * tv) - 0.4)
++            + 0.20 * math.cos(5.0 * phi + 1.1)
++        )
++        extra_sculpt = hh * 0.0065 * vol * tuft_w * lobe_env
++        extra_ao = 0.96 + 0.045 * tuft_w * lobe_env
+ 
+     if style in (HairStyle.MEDIUM, HairStyle.SIDE_PART):
+         part_phi = max(-0.85, min(0.85, part_pos * 0.85))

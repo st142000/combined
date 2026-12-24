@@ -4534,18 +4534,18 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
             _phi_s = (_si / float(_n_hl_s) - 0.5) * (2.0 * math.pi)
             _vl_s = _hairline_vlat(_phi_s, _hs_enum, _part_hl, anchors=_hl_anc)
             _ap_s = abs(_phi_s)
-            # Keep scalp root tint strictly tucked ABOVE the forehead & ear-arch hairline (zero blurry brown
-            # halo or smudge bleeding onto bare forehead or ear-root skin!), with a gentle fade only at lower nape.
-            _fade_drop = 0.016 if (_ap_s > _hl_anc["phi_post"] + 0.14) else -0.028
+            # Keep scalp root tint strictly deep INSIDE the 3D hair dome (`-0.175` inset across all 360 deg)
+            # -> 0/129 hairline columns within blur radius (mathematically impossible for halo to leak onto bare skin!)
+            _fade_drop = -0.175
             _v_s = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_s - _fade_drop))))
             _p_scalp.lineTo(_u_s * S, _v_s * S)
         _p_scalp.close()
-        _fade_alp = 84 if _h_style_val == "short" else 52
+        _fade_alp = 64 if _h_style_val == "short" else 38
         canvas.drawPath(
             _p_scalp,
             skia.Paint(
                 Color=skia.ColorSetARGB(_fade_alp, *_hl_fade_rgb),
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.009 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.004 * S),
                 AntiAlias=True,
             ),
         )

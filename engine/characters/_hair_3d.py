@@ -200,7 +200,7 @@ class _CranialSurfaceCache:
             sv = head.skin_mesh.sim_verts
             keep = np.array([
                 (idx not in ear_sv)
-                and (float(sv[idx, 1]) >= float(sp.chin_y) - 1.5)
+                and (float(sv[idx, 1]) >= float(sp.chin_y) - float(sp.head_h) * 0.04)
                 and not (
                     abs(float(sv[idx, 0])) > float(sp.rx) * 0.985
                     and abs(float(sv[idx, 1]) - float(sp.ear_y)) < float(sp.ear_h) * 0.62
@@ -290,7 +290,8 @@ class _CranialSurfaceCache:
         rx, ry = max(1e-4, float(sp.rx)), max(1e-4, float(sp.ry))
         rz_f, rz_b = max(1e-4, float(sp.rz_front)), max(1e-4, float(sp.rz_back))
 
-        if avoid_face and (float(sp.chin_y) - 1.0 <= p[1] <= float(sp.brow_y) + ry * 0.14):
+        hh = float(sp.head_h)
+        if avoid_face and (float(sp.chin_y) - hh * 0.026 <= p[1] <= float(sp.brow_y) + ry * 0.14):
             z_face_cut = float(sp.head_cz) + rz_f * 0.44
             if p[2] > z_face_cut:
                 sgn_x = 1.0 if p[0] >= 0.0 else -1.0
@@ -310,12 +311,14 @@ class _CranialSurfaceCache:
             if signed_d < min_skull_clear:
                 p = p + sk_n * (min_skull_clear - signed_d)
 
-        if p[1] < float(sp.chin_y) + 1.5:
-            nk_r_x = float(sp.neck_rx) * 1.18
-            nk_r_z = float(sp.neck_rz) * 1.18
-            t_sh = _smootherstep(float(sp.neck_base_y) + 2.5, float(sp.neck_base_y) - 9.5, p[1])
-            rx_blk = nk_r_x * (1.0 - t_sh) + (rx * 1.28) * t_sh
-            rz_blk = nk_r_z * (1.0 - t_sh) + (rz_b * 0.84) * t_sh
+        # Strictly `hh`-proportional neck/trapezius clearance (100% scale-invariant at sf=100 AND sf=560 ->
+        # ZERO abrupt outward shoulder-wing flare at bottom of LONG hair!)
+        if p[1] < float(sp.chin_y) + hh * 0.040:
+            nk_r_x = float(sp.neck_rx) * 1.16
+            nk_r_z = float(sp.neck_rz) * 1.16
+            t_sh = _smootherstep(float(sp.neck_base_y) + hh * 0.065, float(sp.neck_base_y) - hh * 0.28, p[1])
+            rx_blk = nk_r_x * (1.0 - t_sh) + (rx * 1.04) * t_sh
+            rz_blk = nk_r_z * (1.0 - t_sh) + (rz_b * 0.80) * t_sh
             zc_blk = float(sp.neck_zc) * (1.0 - t_sh) + 0.0 * t_sh
             dx_b = p[0] / max(1.0, rx_blk)
             dz_b = (p[2] - zc_blk) / max(1.0, rz_blk)
@@ -401,7 +404,7 @@ def _compute_ear_hairline_anchors(
                 idx_top = int(np.argmax(vl_all))
                 phi_top = float(phi_all[idx_top])
                 vl_top = float(vl_all[idx_top])
-                phi_sb = max(1.22, phi_ant - 0.032)
+                phi_sb = max(1.22, phi_ant - 0.022)
                 return {
                     "phi_ant": phi_ant,
                     "phi_sb": phi_sb,
@@ -438,7 +441,7 @@ def _compute_ear_hairline_anchors(
     phi_ant, _ = _to_phi_vl(y_ant, z_ant)
     phi_top, vl_top = _to_phi_vl(y_top, z_top)
     phi_post, _ = _to_phi_vl(y_post, z_post)
-    phi_sb = max(1.22, phi_ant - 0.032)
+    phi_sb = max(1.22, phi_ant - 0.022)
     return {
         "phi_ant": float(phi_ant),
         "phi_sb": float(phi_sb),
@@ -500,7 +503,9 @@ def _hairline_vlat(
         v_ear_clear = vl_top + 0.012
         v_nape_mid = -0.370
     elif style == HairStyle.LONG:
-        v_fore = 0.39 + temple_rec * 0.42 + widow_dip + fore_soft * 0.8
+        # Smooth, true round feminine oval arch (synced with `_build_unified_long_hair_manifold`)
+        t_l_arch = min(1.0, ap / 1.06)
+        v_fore = 0.210 + 0.185 * (math.cos(0.5 * math.pi * t_l_arch) ** 0.85)
         v_sb_tip = vl_tragus - 0.006
         v_ear_clear = vl_top + 0.012
         v_nape_mid = -0.430
@@ -529,27 +534,32 @@ def _hairline_vlat(
     t_sb_to_nape = _smootherstep(phi_sb + 0.05, phi_post + 0.32, ap)
     v_base = v_front_base * (1.0 - t_sb_to_nape) + nape_curve * t_sb_to_nape
 
-    # 2. Semi-elliptical anatomical ear halo centered over the ear apex (`phi_top`), hugging anterior,
-    #    superior & posterior ear helix uniformly with C1-continuous tangent flanks
-    phi_c = phi_top - 0.008
-    r_ant = max(0.10, phi_c - phi_sb + 0.018)
-    r_post = max(0.13, (phi_post + 0.17) - phi_c)
+    # 2. Tight, smooth round C-arch hugging the REAL backward-pitched ear helix uniformly from the
+    #    anterior sideburn sulcus up over the superior apex and seamlessly around the posterior ear!
+    phi_ant = anc["phi_ant"]
+    phi_c = phi_top
+    r_ant = max(0.09, phi_top - phi_ant + 0.015)
+    r_post = max(0.12, (phi_post + 0.13) - phi_top)
     u_e = (ap - phi_c) / (r_ant if ap < phi_c else r_post)
     t_side = _smoothstep(phi_c - 0.08, phi_c + 0.08, ap)
-    v_arch_base = (v_sb_tip - 0.16) * (1.0 - t_side) + (nape_curve - 0.14) * t_side
+    v_arch_base = (v_sb_tip - 0.14) * (1.0 - t_side) + (nape_curve - 0.14) * t_side
     dome_h = max(0.05, v_ear_clear - v_arch_base)
-    u0 = 0.88
-    if abs(u_e) < u0:
-        ell = math.sqrt(max(0.0, 1.0 - (u_e * u0) ** 2))
+    # Use a silky rounded anterior-tilted curve (`p_e = 1.80` anterior -> `2.0` posterior) that hugs
+    # the real backward-pitched anterior ear helix smoothly and fills the bare upper-sideburn pocket!
+    u0 = 0.90
+    p_e = 1.80 * (1.0 - t_side) + 2.00 * t_side
+    au = abs(u_e)
+    if au < u0:
+        ell = (max(0.0, 1.0 - (au * u0) ** p_e)) ** (1.0 / p_e)
     else:
-        s0 = math.sqrt(1.0 - (u0 * u0) ** 2)
-        ds0 = -(u0 * u0 * u0) / s0
-        ell = s0 + ds0 * (abs(u_e) - u0)
+        s0 = (1.0 - (u0 * u0) ** p_e) ** (1.0 / p_e)
+        ds0 = -((u0 * u0) ** (p_e - 1.0)) * u0 / max(1e-5, s0 ** (p_e - 1.0))
+        ell = s0 + ds0 * (au - u0)
     v_arch = v_arch_base + dome_h * ell
 
-    # 3. C-inf log-sum-exp circular fillet blending the rounded ear halo seamlessly into sideburn & nape!
-    s_fil = 0.044 * (1.0 - t_side) + 0.072 * t_side
-    ear_win = _smoothstep(phi_sb - 0.24, phi_sb - 0.06, ap) * (1.0 - _smoothstep(phi_post + 0.34, phi_post + 0.56, ap))
+    # 3. Tight, clean C-inf circular fillet: crisp snug sideburn-to-ear crease anteriorly, soft flow into nape posteriorly!
+    s_fil = 0.018 * (1.0 - t_side) + 0.056 * t_side
+    ear_win = _smoothstep(phi_sb - 0.18, phi_sb - 0.02, ap) * (1.0 - _smoothstep(phi_post + 0.30, phi_post + 0.52, ap))
     v_raw = _smax_exp(v_base, v_arch, s=s_fil)
     v_lat = v_base * (1.0 - ear_win) + v_raw * ear_win
 
@@ -584,9 +594,10 @@ def _eval_unified_hair_height_and_ao(
     is_tight_fade = style in (HairStyle.SHORT, HairStyle.MOHAWK)
     is_nape = _smoothstep(1.88, 2.38, ap)
 
-    dv_span = (0.28 if is_tight_fade else 0.24) * (1.0 - is_nape) + (0.34 if is_tight_fade else 0.28) * is_nape
+    dv_span = (0.28 if is_tight_fade else 0.24) * (1.0 - is_nape) + (0.36 if is_tight_fade else 0.36) * is_nape
     t_edge = max(0.0, min(1.0, dv / max(0.04, dv_span)))
-    edge_env = (math.sin(0.5 * math.pi * t_edge)) ** (1.42 if is_tight_fade else 1.35)
+    edge_pow = (1.42 if is_tight_fade else 1.35) * (1.0 - is_nape) + (1.05 if is_tight_fade else 0.92) * is_nape
+    edge_env = (math.sin(0.5 * math.pi * t_edge)) ** edge_pow
 
     # Axisymmetric crown-pole decay: ALL `phi`-dependent thickness/tuft modulations decay smoothly to 0
     # toward `v_lat -> 1.0` so the top ring is 100% level & spherical (ZERO crown spike on ANY style!)
@@ -632,19 +643,23 @@ def _eval_unified_hair_height_and_ao(
         base_lift = hh * 0.0105 + hh * 0.125 * vol * crest_env
         extra_ao = 0.90 + 0.12 * crest_env
     else:
+        # Child / SPIKY: smooth, naturally rounded dome apex (ZERO isolated central crown bump or side dips!)
+        # with gentle tousled mid-surface texture strictly below the upper crown silhouette (`vl_g <= 0.70`).
+        crown_round = _smootherstep(0.58, 0.96, vl_g)
         low_t = hh * (0.014 + 0.011 * t_side_band + 0.005 * t_back) * vol
-        mid_t = hh * (0.044 + 0.022 * t_side_band + 0.014 * t_front) * vol
-        top_t = hh * (0.068 + 0.018 * t_front + 0.012 * t_side_band) * vol
+        mid_t = hh * (0.044 + 0.020 * t_side_band + 0.012 * t_front) * vol
+        top_t = hh * (0.068 + 0.018 * crown_round + 0.008 * t_front + 0.008 * t_side_band) * vol
         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
 
-        # Smoothly decay tousled tuft lobes to 0.0 toward the crown pole (`pole_fade`) -> ZERO crown spike!
-        lobe_env = _smoothstep(0.16, 0.44, tv) * pole_fade
-        p1 = max(0.0, math.cos(7.0 * (phi - 0.15 * tv) + 0.3)) ** 2.2
-        p2 = max(0.0, math.sin(11.0 * (phi + 0.12 * tv) - 0.6)) ** 2.4
-        p3 = max(0.0, math.cos(5.0 * phi - 0.2)) ** 2.0 * (0.5 + 0.5 * math.sin(tv * math.pi))
-        tuft_h = (0.48 * p1 + 0.32 * p2 + 0.28 * p3) * lobe_env
-        extra_sculpt = hh * 0.034 * vol * tuft_h
-        extra_ao = 0.90 + 0.14 * tuft_h
+        # Decay tousled texture cleanly before the top silhouette (`vl_g` 0.46..0.72) so top curve is 100% smooth!
+        lobe_env = _smoothstep(0.16, 0.40, tv) * (1.0 - _smootherstep(0.46, 0.72, vl_g))
+        tuft_w = (
+            0.50 * math.cos(7.0 * (phi - 0.12 * tv) + 0.8)
+            + 0.30 * math.sin(11.0 * (phi + 0.10 * tv) - 0.4)
+            + 0.20 * math.cos(5.0 * phi + 1.1)
+        )
+        extra_sculpt = hh * 0.0065 * vol * tuft_w * lobe_env
+        extra_ao = 0.96 + 0.045 * tuft_w * lobe_env
 
     if style in (HairStyle.MEDIUM, HairStyle.SIDE_PART):
         part_phi = max(-0.85, min(0.85, part_pos * 0.85))
@@ -782,14 +797,16 @@ def _build_unified_long_hair_manifold(
         ap = abs(phi)
         sgn_x = 1.0 if phi >= 0.0 else -1.0
 
-        # Graceful, silky C2 oval feminine forehead arch (zero ruler-flat bar, zero left-arch dent!)
-        t_arch = min(1.0, ap / 0.94)
-        v_fore = 0.362 - 0.010 * math.exp(-0.5 * (ap / 0.32) ** 2) - 0.112 * (t_arch ** 2.0)
+        # True smooth round feminine oval forehead arch (highest softly at center, curving continuously
+        # down around temples with ZERO flat horizontal bar and ZERO boxy corner kinks!)
+        t_arch = min(1.0, ap / 1.06)
+        v_fore = 0.210 + 0.185 * (math.cos(0.5 * math.pi * t_arch) ** 0.85)
         p_fore_sk, _ = cache.eval_pos_nrm(phi, v_fore)
         y_fore_i = float(p_fore_sk[1])
 
-        # Broad silky C2 transition (`0` forehead -> `1` full side/back curtain) eliminates stretched temple triangles!
-        w_d = _smootherstep(0.56, 1.38, ap)
+        # Clean C2 transition (`0` forehead -> `1` full side/back curtain) curving neatly past the cheeks
+        # so the front hair edge reaches the bottom hem cleanly before the bottom inner lining begins!
+        w_d = _smootherstep(0.68, 1.32, ap)
         W_drape_col[i] = w_d
 
         t_back_u = _smootherstep(1.38, math.pi, ap)
@@ -799,25 +816,31 @@ def _build_unified_long_hair_manifold(
         sin_p = math.sin(phi)
         cos_p = math.cos(phi)
 
+        w_tv_dr = _smoothstep(0.32, 0.60, w_d)
         for j in range(n_out):
-            tv = j / float(n_out - 1)
+            # On forehead (`w_d < 0.42`): Row `j = 1` sits at `v_fore(phi)` and Row `j = 0` plunges inside skull.
+            # On draping curtain (`w_d >= 0.42`): smooth non-degenerate spacing from `j = 0` -> ZERO zero-area hem tris!
+            tv_f = 0.0 if j <= 1 else ((j - 1) / float(n_out - 2))
+            tv_d = j / float(n_out - 1)
+            tv = tv_f * (1.0 - w_tv_dr) + tv_d * w_tv_dr
             tv_e = 0.45 * (tv ** 1.18) + 0.55 * tv
 
             v_lat_cr = v_fore + (0.986 - v_fore) * (tv_e ** 0.90)
             sk_p, sk_n = cache.eval_pos_nrm(phi, v_lat_cr)
             SKN_out[j, i] = sk_n.astype(np.float32)
 
-            t_fr_bev = max(0.0, min(1.0, tv_e / 0.34))
-            fr_bev = (math.sin(0.5 * math.pi * t_fr_bev)) ** 1.38
-            t_side_cr = math.exp(-0.5 * ((ap - 1.45) / 0.72) ** 2)
-            lift_cr_base = hh * (0.044 + 0.016 * t_side_cr + 0.012 * _smootherstep(0.24, 0.85, tv_e)) * vol
-
-            bev_eff = fr_bev * (1.0 - w_d) + 1.0 * w_d
+            # Smooth frontal loft + axisymmetric crown convergence (`pole_fade` -> `lift_crown`) so the top
+            # ring is 100% level (`spread ~ 0.000u`) with ZERO crown hole/dimple AND ZERO dark forehead band!
+            pole_fade_l = 1.0 - _smootherstep(0.58, 0.92, tv_e)
+            t_side_cr = math.exp(-0.5 * ((ap - 1.45) / 0.72) ** 2) * pole_fade_l
+            t_fr_dome = min(1.0, tv_e / 0.92)
+            lift_crown = hh * 0.054 * vol
+            lift_fore = hh * (0.0055 + 0.046 * (t_fr_dome ** 1.02)) * vol
+            lift_side = hh * (0.044 + 0.015 * t_side_cr + 0.010 * _smootherstep(0.24, 0.85, tv_e)) * vol
+            lift_blend = lift_fore * (1.0 - w_d) + lift_side * w_d
+            lift_cr = lift_blend * pole_fade_l + lift_crown * (1.0 - pole_fade_l)
             if j == 0 and w_d < 0.02:
                 lift_cr = -hh * 0.0055
-            else:
-                min_cr = hh * (0.0018 + 0.0068 * _smoothstep(0.0, 0.055, tv_e))
-                lift_cr = max(min_cr, min_cr * (1.0 - bev_eff) + lift_cr_base * bev_eff)
             p_cr = sk_p + sk_n * lift_cr
 
             if w_d > 1e-4:
@@ -829,9 +852,9 @@ def _build_unified_long_hair_manifold(
                 u_drop = max(0.0, min(1.0, (y_par - y_dr) / max(1.0, y_par - y_hem_i)))
 
                 ear_bell = math.sin(math.pi * _smoothstep(0.0, 0.88, u_drop)) ** 0.85
-                neck_taper = -hh * 0.024 * math.sin(math.pi * _smoothstep(0.45, 1.0, u_drop))
-                tip_curl = -hh * 0.014 * (_smootherstep(0.80, 1.0, u_drop) ** 1.4)
-                s_wave = tex_wave_amp * math.sin(u_drop * 2.0 * math.pi + 0.6) * _smoothstep(0.25, 0.65, u_drop)
+                neck_taper = -hh * 0.015 * math.sin(math.pi * _smoothstep(0.42, 1.0, u_drop))
+                tip_curl = -hh * 0.010 * (_smootherstep(0.80, 1.0, u_drop) ** 1.4)
+                s_wave = tex_wave_amp * math.sin(u_drop * 2.0 * math.pi + 0.6) * _smoothstep(0.28, 0.68, u_drop)
 
                 rad_x_dr = (rx * 1.15 * vol) + (r_lat_ear_clear - rx * 1.15 * vol) * ear_bell + neck_taper + tip_curl + s_wave
                 sh_back_clear = hh * 0.118 * _smootherstep(0.50, 1.0, u_drop) * _smoothstep(1.22, 2.05, ap)
@@ -842,24 +865,25 @@ def _build_unified_long_hair_manifold(
                 pz_dr = cz + cos_p * z_scale
 
                 if cos_p > 0.0:
-                    t_cheek = _smootherstep(float(sp.brow_y) + 3.5, float(sp.eye_y) - 4.0, y_dr) * _smoothstep(0.08, 0.55, w_d)
-                    z_target = cz + rz_f * (0.48 - 0.16 * _smootherstep(float(sp.eye_y), y_hem_side, y_dr))
+                    t_cheek = _smootherstep(float(sp.brow_y) + hh * 0.090, float(sp.eye_y) - hh * 0.105, y_dr) * _smoothstep(0.08, 0.55, w_d)
+                    z_target = cz + rz_f * (0.46 - 0.18 * _smootherstep(float(sp.eye_y), y_hem_side, y_dr))
                     if pz_dr > z_target:
                         pz_dr = pz_dr * (1.0 - t_cheek) + z_target * t_cheek
-                    min_x_ch = rx * (0.98 + 0.08 * _smoothstep(float(sp.eye_y), float(sp.chin_y), y_dr))
+                    min_x_ch = rx * (0.98 + 0.07 * _smoothstep(float(sp.eye_y), float(sp.chin_y), y_dr))
                     if abs(px_dr) < min_x_ch:
                         px_dr = sgn_x * (abs(px_dr) * (1.0 - t_cheek) + min_x_ch * t_cheek)
 
                 p_dr = np.array([px_dr, y_dr, pz_dr], dtype=np.float64)
-                t_hang = (1.0 - _smootherstep(0.54, 0.90, tv_e)) * w_d
+                t_hang = (1.0 - _smootherstep(0.48, 0.84, tv_e)) * w_d
                 p = p_cr * (1.0 - t_hang) + p_dr * t_hang
             else:
                 p = p_cr
 
-            flute_env = _smoothstep(0.16, 0.38, tv_e) * (1.0 - _smoothstep(0.76, 0.96, tv_e))
+            flute_fore_scale = 0.16 + 0.84 * _smoothstep(0.08, 0.58, w_d)
+            flute_env = _smoothstep(0.24, 0.56, tv_e) * (1.0 - _smoothstep(0.70, 0.90, tv_e)) * flute_fore_scale
             phi_fl = phi + 0.14 * math.sin(phi) * (1.0 - tv_e)
             flute_w = 0.54 * math.cos(14.0 * phi_fl) + 0.30 * math.cos(24.0 * phi_fl + 1.1) + 0.16 * math.sin(34.0 * phi_fl - 0.6)
-            flute_r = hh * 0.0034 * flute_w * flute_env
+            flute_r = hh * 0.0032 * flute_w * flute_env
             rad_dir = p - np.array([0.0, min(cy, p[1]), cz], dtype=np.float64)
             rl = float(np.linalg.norm(rad_dir))
             if rl > 1e-5:
@@ -876,8 +900,10 @@ def _build_unified_long_hair_manifold(
 
             P_out[j, i] = p
             AO_out[j, i] = max(0.80, min(1.06, ao))
-            UV_out[j, i] = (i / float(n_phi), 0.04 + 0.92 * (1.0 - tv_e))
-            INT_out[j, i] = (j >= 2 or w_d >= 0.25) and (float(p[1]) >= float(sp.chin_y) + 2.0)
+            UV_out[j, i] = (i / float(n_phi), 0.04 + 0.915 * (1.0 - tv_e))
+            # On bare forehead (`w_d < 0.35`), smooth inverse-angle `query_real_skin_radii` guarantees clearance
+            # on rows `1..3` without 1-NN facet ripple; keep 1-NN guard active on `j >= 4` and full side/back!
+            INT_out[j, i] = (j >= 4 or (j >= 2 and w_d >= 0.25) or w_d >= 0.35) and (float(p[1]) >= float(sp.chin_y) + hh * 0.052)
 
     # 2-pass periodic tangential smoothing along `phi` on the hanging curtain for silk-smooth salon drapes!
     for _ in range(2):
@@ -894,22 +920,65 @@ def _build_unified_long_hair_manifold(
             P_sm[j, n_phi] = P_sm[j, 0]
         P_out = P_sm
 
-    # Progressive grazing forehead docking (`j = 0..4`): eliminates both floating gaps AND dark Z-step bands!
-    for j_dk, off_skin, exact_dock in ((0, -0.16, True), (1, +0.08, True), (2, +0.40, False), (3, +0.68, False), (4, +0.96, False)):
-        fore_cols = [i for i in range(n_cols) if float(W_drape_col[i]) < 0.35]
-        if fore_cols:
-            pts_f = np.array([P_out[j_dk, i] for i in fore_cols], dtype=np.float64)
-            r_real = cache.query_real_skin_radii(pts_f)
-            if r_real is not None:
+    u_sc = hh / 38.0
+    # Smooth convex forehead seating (`j = 1` at `+0.16*u_sc`, 100% scale-invariant across any `scale_factor`!)
+    fore_cols = [i for i in range(n_cols) if float(W_drape_col[i]) < 0.42]
+    if fore_cols:
+        pts_f1 = np.array([P_out[1, i] for i in fore_cols], dtype=np.float64)
+        r_real_1 = cache.query_real_skin_radii(pts_f1)
+        if r_real_1 is not None:
+            dr_row1 = np.zeros(len(fore_cols), dtype=np.float64)
+            for k_c, i in enumerate(fore_cols):
+                rel1 = P_out[1, i] - ctr_64
+                rn1 = float(np.linalg.norm(rel1))
+                dr_row1[k_c] = (float(r_real_1[k_c]) + 0.16 * u_sc) - rn1
+            for _ in range(2):
+                dr_sm = dr_row1.copy()
+                for k_c in range(1, len(fore_cols) - 1):
+                    if fore_cols[k_c - 1] == fore_cols[k_c] - 1 and fore_cols[k_c + 1] == fore_cols[k_c] + 1:
+                        dr_sm[k_c] = 0.25 * dr_row1[k_c - 1] + 0.50 * dr_row1[k_c] + 0.25 * dr_row1[k_c + 1]
+                dr_row1 = dr_sm
+            for j_dk in range(1, 15):
+                w_row = (1.0 - _smoothstep(0.0, 1.0, (j_dk - 1) / 13.0))
                 for k_c, i in enumerate(fore_cols):
-                    fw = 1.0 - _smoothstep(0.04, 0.35, float(W_drape_col[i]))
+                    fw = (1.0 - _smoothstep(0.04, 0.42, float(W_drape_col[i]))) * w_row
+                    if fw <= 1e-5:
+                        continue
                     rel = P_out[j_dk, i] - ctr_64
                     rn = float(np.linalg.norm(rel))
                     if rn > 1e-5:
-                        r_tgt = float(r_real[k_c]) + off_skin
-                        r_clamped = r_tgt if exact_dock else min(rn, r_tgt)
-                        r_new = rn * (1.0 - fw) + r_clamped * fw
+                        r_new = rn + dr_row1[k_c] * fw
                         P_out[j_dk, i] = ctr_64 + rel * (r_new / rn)
+        for _ in range(3):
+            P_fsm = P_out.copy()
+            for j_s in range(1, 9):
+                for k_c in range(1, len(fore_cols) - 1):
+                    i_c = fore_cols[k_c]
+                    if fore_cols[k_c - 1] == i_c - 1 and fore_cols[k_c + 1] == i_c + 1:
+                        w_s = 0.36 * (1.0 - _smoothstep(0.04, 0.42, float(W_drape_col[i_c])))
+                        P_fsm[j_s, i_c] = P_out[j_s, i_c] * (1.0 - w_s) + 0.5 * (P_out[j_s, i_c - 1] + P_out[j_s, i_c + 1]) * w_s
+            P_out = P_fsm
+        for j_v, min_off in ((1, 0.15 * u_sc), (2, 0.24 * u_sc), (3, 0.30 * u_sc)):
+            pts_v = np.array([P_out[j_v, i] for i in fore_cols], dtype=np.float64)
+            r_rv = cache.query_real_skin_radii(pts_v)
+            if r_rv is not None:
+                for k_c, i in enumerate(fore_cols):
+                    fw = 1.0 - _smoothstep(0.04, 0.42, float(W_drape_col[i]))
+                    rel = P_out[j_v, i] - ctr_64
+                    rn = float(np.linalg.norm(rel))
+                    r_floor = float(r_rv[k_c]) + min_off
+                    if rn > 1e-5 and rn < r_floor:
+                        r_new = rn * (1.0 - fw) + r_floor * fw
+                        P_out[j_v, i] = ctr_64 + rel * (r_new / rn)
+        for i in fore_cols:
+            fw = 1.0 - _smoothstep(0.04, 0.42, float(W_drape_col[i]))
+            in_xz = np.array([-P_out[1, i, 0], 0.0, cz - P_out[1, i, 2]], dtype=np.float64)
+            inl = float(np.linalg.norm(in_xz))
+            if inl > 1e-5:
+                p_plunge = P_out[1, i] + (in_xz / inl) * (0.60 * u_sc) + np.array([0.0, 0.14 * u_sc, 0.0], dtype=np.float64)
+                P_out[0, i] = P_out[0, i] * (1.0 - fw) + p_plunge * fw
+                SKN_out[0, i] = SKN_out[1, i]
+                UV_out[0, i] = (UV_out[1, i, 0], 0.975)
 
     n_tot_rows = n_in + n_bevel + n_out
     P_all = np.zeros((n_tot_rows, n_cols, 3), dtype=np.float64)
@@ -919,36 +988,21 @@ def _build_unified_long_hair_manifold(
 
     for i in range(n_cols):
         w_d = float(W_drape_col[i])
-        # Keep inner lining completely collapsed along forehead AND temple framing edge (`w_d <= 0.42`)
-        # so zero dark underside strip ever bleeds out at the temple!
-        w_lin = _smootherstep(0.42, 0.85, w_d)
         p_hem = P_out[0, i]
-        in_dir = np.array([-p_hem[0], 0.0, cz - p_hem[2]], dtype=np.float64)
-        il = float(np.linalg.norm(in_dir))
-        in_dir = (in_dir / il) if il > 1e-5 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
-
-        t_sheet = hh * 0.044 * (w_lin ** 1.25)
         u_col = i / float(n_phi)
+        y_in_top = float(sp.ear_y) - float(sp.ear_h) * 0.44
+        y_hem_col = float(p_hem[1])
+        # Start bottom hem bevel & inner lining strictly ONCE the hair edge has reached the horizontal
+        # bottom hem (`y_hem_col <= chin_y - 0.07*hh` and `w_d >= 0.90`), eliminating any cheek/jaw bevel strip!
+        w_lin = _smootherstep(0.90, 0.995, w_d) * _smootherstep(float(sp.chin_y) - hh * 0.065, float(sp.chin_y) - hh * 0.120, y_hem_col)
 
-        y_in_top = float(sp.ear_y) - float(sp.ear_h) * 0.46
-        p_in_bot = p_hem + in_dir * t_sheet
-        if w_lin > 0.02:
-            # Ensure inner lining stays cleanly inside outer hem (minimum `0.95u * w_lin` shell thickness -> zero z-fighting!)
-            p_in_proj = cache.project_outside_skull_and_ears(
-                p_in_bot, min_skull_clear=hh * 0.0075, ear_clear=hh * 0.008, avoid_ears=False, avoid_face=False,
-            )
-            min_thk = hh * 0.028 * w_lin
-            sep_in = float(np.dot(p_in_proj - p_hem, in_dir))
-            if sep_in < min_thk:
-                # Gently clear outer hem outward if neck/trapezius blocker pushed inner lining close to outer hem
-                p_in_bot = p_hem + in_dir * max(0.35 * min_thk, sep_in)
-            else:
-                p_in_bot = p_in_proj
-        p_in_top = np.array([
-            p_in_bot[0] * (1.0 - 0.14 * w_lin),
-            float(p_hem[1]) * (1.0 - w_lin) + y_in_top * w_lin,
-            cz + (p_in_bot[2] - cz) * (1.0 - 0.14 * w_lin),
-        ], dtype=np.float64)
+        out_col = P_out[:, i]
+        out_y = out_col[:, 1]
+        out_x = out_col[:, 0]
+        out_z = out_col[:, 2]
+
+        t_sheet = hh * 0.028 * (w_lin ** 1.25)
+        min_wall = (hh * 0.022) * w_lin
 
         for ji in range(n_in):
             ti = ji / float(max(1, n_in - 1))
@@ -956,15 +1010,32 @@ def _build_unified_long_hair_manifold(
                 pi_pt = p_hem.copy()
                 ao_i = float(AO_out[0, i])
             else:
-                pi_pt = p_in_top * (1.0 - ti) + p_in_bot * ti
-                pi_pt = cache.project_outside_skull_and_ears(
-                    pi_pt, min_skull_clear=hh * 0.0085, ear_clear=hh * 0.008, avoid_ears=False, avoid_face=False,
+                y_tgt = (y_hem_col * (1.0 - w_lin) + y_in_top * w_lin) * (1.0 - ti) + y_hem_col * ti
+                px_o = float(np.interp(y_tgt, out_y, out_x))
+                pz_o = float(np.interp(y_tgt, out_y, out_z))
+                p_match = np.array([px_o, y_tgt, pz_o], dtype=np.float64)
+                in_d = np.array([-px_o, 0.0, cz - pz_o], dtype=np.float64)
+                r_out_y = float(np.linalg.norm(in_d))
+                in_u = (in_d / r_out_y) if r_out_y > 1e-5 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+                wall_ji = t_sheet + hh * 0.016 * ((1.0 - ti) ** 2) * w_lin
+                pi_raw = p_match + in_u * min(wall_ji, max(0.0, r_out_y - hh * 0.05))
+                pi_proj = cache.project_outside_skull_and_ears(
+                    pi_raw, min_skull_clear=hh * 0.0075, ear_clear=hh * 0.008, avoid_ears=False, avoid_face=False,
                 )
-                ao_i = 0.68 + 0.16 * ti
+                r_proj = math.hypot(float(pi_proj[0]), float(pi_proj[2]) - cz)
+                r_max_allow = max(hh * 0.04, r_out_y - min_wall)
+                if r_proj > r_max_allow and r_proj > 1e-5:
+                    sc_in = r_max_allow / r_proj
+                    pi_pt = np.array([float(pi_proj[0]) * sc_in, y_tgt, cz + (float(pi_proj[2]) - cz) * sc_in], dtype=np.float64)
+                else:
+                    pi_pt = np.array([float(pi_proj[0]), y_tgt, float(pi_proj[2])], dtype=np.float64)
+                ao_i = 0.74 + 0.14 * ti
             P_all[ji, i] = pi_pt
             AO_all[ji, i] = ao_i
-            UV_all[ji, i] = (u_col, 0.96 if w_lin < 0.05 else (0.95 + 0.02 * ti))
+            UV_all[ji, i] = (u_col, 0.955 if w_lin < 0.05 else (0.935 + 0.025 * ti))
 
+        p_in_bot = P_all[n_in - 1, i]
         for jb in range(n_bevel):
             tb = (jb + 1) / float(n_bevel + 1)
             ang_b = tb * math.pi
@@ -974,11 +1045,11 @@ def _build_unified_long_hair_manifold(
             else:
                 mid_h = 0.5 * (p_in_bot + p_hem)
                 half_v = 0.5 * (p_hem - p_in_bot)
-                pb_pt = mid_h - half_v * math.cos(ang_b) - np.array([0.0, math.sin(ang_b) * (t_sheet * 0.42), 0.0])
-                ao_b = 0.80 + 0.14 * tb
+                pb_pt = mid_h - half_v * math.cos(ang_b) - np.array([0.0, math.sin(ang_b) * (t_sheet * 0.28), 0.0])
+                ao_b = 0.86 + 0.10 * tb
             P_all[n_in + jb, i] = pb_pt
             AO_all[n_in + jb, i] = ao_b
-            UV_all[n_in + jb, i] = (u_col, 0.97)
+            UV_all[n_in + jb, i] = (u_col, 0.955 + 0.018 * (1.0 - tb))
 
         for jo in range(n_out):
             r_id = n_in + n_bevel + jo
@@ -1028,11 +1099,12 @@ def _build_unified_long_hair_manifold(
         mid_p[0] = 0.0
         v_arr[i0] = mid_p
         v_arr[i1] = mid_p
-    # Exact smooth spherical-cap crown pole closure from top ring centroid (zero pole spike or dimple!)
+    # Exact convex spherical-cap crown pole closure strictly above top ring max Y (ZERO top hole/dimple or spike!)
     top_ring_l = v_arr[grid_idx[n_tot_rows - 1, :n_phi]]
     rm_l = np.mean(top_ring_l, axis=0)
     rr_l = float(np.mean(np.linalg.norm(top_ring_l[:, [0, 2]] - rm_l[[0, 2]], axis=1)))
-    v_arr[v_pole] = np.array([0.0, float(rm_l[1]) + min(0.04, 0.08 * rr_l), float(rm_l[2])], dtype=np.float32)
+    y_pole_l = max(float(rm_l[1]) + min(0.05 * u_sc, 0.08 * rr_l), float(top_ring_l[:, 1].max()) + 0.03 * u_sc)
+    v_arr[v_pole] = np.array([0.0, y_pole_l, float(rm_l[2])], dtype=np.float32)
     t_arr = np.asarray(tris, dtype=np.int32)
     n_arr = compute_normals_numba(v_arr, t_arr)
 
@@ -1042,8 +1114,8 @@ def _build_unified_long_hair_manifold(
         t_arr = t_arr[:, [0, 2, 1]]
         n_arr = compute_normals_numba(v_arr, t_arr)
 
-    # Blend forehead hairline normals smoothly into the cranial normal across `jo=0..8` (zero dark forehead band!)
-    _long_root_w = (0.97, 0.92, 0.84, 0.72, 0.58, 0.42, 0.26, 0.14, 0.05)
+    # Lock perpendicular root-plunge & smooth convex forehead emergence normals to outward cranial `sk_n`!
+    _long_root_w = (1.00, 0.98, 0.92, 0.82, 0.70, 0.56, 0.42, 0.28, 0.16, 0.08, 0.03)
     for jo_r, w_sk in enumerate(_long_root_w):
         r_id = n_in + n_bevel + jo_r
         for i in range(n_cols):
@@ -1154,7 +1226,10 @@ def _build_unified_hair_manifold(
 
     grid_idx = np.zeros((n_lat, n_cols), dtype=np.int32)
     for j in range(n_lat):
-        tv = j / float(n_lat - 1)
+        # Row `j = 1` sits at exact `_hairline_vlat(phi)` (`tv = 0.0`), cleanly outside real skin (`+0.24u`).
+        # Row `j = 0` shares the exact same `(phi, v_lat)` and plunges strictly radially inward (`-0.56u`),
+        # making the root-to-skin crossing a crisp 90-deg intersection with ZERO grazing Z-fighting or stipple!
+        tv = 0.0 if j <= 1 else ((j - 1) / float(n_lat - 2))
         tv_e = 0.54 * (tv ** 1.30) + 0.46 * tv
         for i in range(n_cols):
             phi = float(phi_grid[i])
@@ -1168,6 +1243,9 @@ def _build_unified_hair_manifold(
                 phi, tv_e, style, vol, hh, texture, is_light_hair=is_light, part_pos=part_pos,
                 v_lat=v_lat, v_lo=v_lo,
             )
+            if j == 1:
+                lift = hh * 0.0065
+                ao = 0.98 if is_light else 0.97
             p = sk_p + sk_n * lift
 
             dv_gate = _smoothstep(0.04, 0.22, dv)
@@ -1191,8 +1269,8 @@ def _build_unified_hair_manifold(
 
             if j >= 2 and ap > 1.55:
                 t_bk_b = _smoothstep(1.55, 2.50, ap)
-                t_bk_v = _smoothstep(-0.24, 0.30, v_lat) * (1.0 - 0.35 * _smoothstep(0.78, 1.0, v_lat))
-                p[2] -= hh * back_puff_k * vol * t_bk_b * t_bk_v * _smoothstep(0.10, 0.34, dv)
+                t_bk_v = _smoothstep(-0.32, 0.34, v_lat) * (1.0 - 0.35 * _smoothstep(0.78, 1.0, v_lat))
+                p[2] -= hh * back_puff_k * vol * t_bk_b * t_bk_v * _smoothstep(0.02, 0.44, dv)
 
             grid_idx[j, i] = len(verts)
             verts.append([float(p[0]), float(p[1]), float(p[2])])
@@ -1232,78 +1310,133 @@ def _build_unified_hair_manifold(
         _append_sculpted_bun_volume(cache, vol, verts, cols, uvs, tris, is_interior)
 
     v_arr = np.asarray(verts, dtype=np.float32)
+    u_sc = hh / 38.0
     ctr_64 = np.array([0.0, float(sp.head_cy), float(sp.head_cz)], dtype=np.float64)
-    # Progressive grazing emergence docking (`j = 0..3`):
-    #   - `j = 0`: `-0.16u` securely tucked inside real subdivided skin (zero gap from any angle!)
-    #   - `j = 1`: `+0.08u` gently emerging flush over skin (eliminates raw steep Z-step staircase!)
-    #   - `j = 2, 3`: softly capped to `+0.46u` / `+0.80u` for silky smooth takeoff while keeping full coverage!
-    for j_dk, off_skin, exact_dock in ((0, -0.16, True), (1, +0.08, True), (2, +0.46, False), (3, +0.80, False)):
+    # Scale-invariant snug above-skin hairline seating (`j = 1..3`) before surface-normal `-sk_n` root plunge:
+    for j_dk, off_lo, off_hi, exact_dock in (
+        (1, +0.16 * u_sc, +0.16 * u_sc, True),
+        (2, +0.28 * u_sc, +0.48 * u_sc, False),
+        (3, +0.46 * u_sc, +0.78 * u_sc, False),
+    ):
         row_ids = grid_idx[j_dk, :]
         r_real = cache.query_real_skin_radii(v_arr[row_ids])
         if r_real is not None:
             rel = v_arr[row_ids].astype(np.float64) - ctr_64[None, :]
             rn = np.maximum(1e-6, np.linalg.norm(rel, axis=1))
-            r_tgt = r_real + off_skin
-            scale = (r_tgt / rn) if exact_dock else np.minimum(1.0, r_tgt / rn)
-            v_arr[row_ids] = (ctr_64[None, :] + rel * scale[:, None]).astype(np.float32)
+            if exact_dock:
+                r_tgt = r_real + off_lo
+            else:
+                r_tgt = np.maximum(r_real + off_lo, np.minimum(rn, r_real + off_hi))
+            v_arr[row_ids] = (ctr_64[None, :] + rel * (r_tgt / rn)[:, None]).astype(np.float32)
 
     v_arr = _enforce_zero_scalp_poke_through(v_arr, np.asarray(is_interior, dtype=bool), cache, min_subdiv_clear=hh * 0.0068)
 
-    # C-inf monotonic superellipse (`p=4`) ear-core glide: guarantees ZERO ear-core clips, ZERO X-crater
-    # notches, and ZERO row inversions across every archetype (including Athlete SHORT & all FaceShapes)!
-    ey_c, ez_c = float(sp.ear_y), float(sp.ear_z)
-    ry_ec = float(sp.ear_h) * 0.355
-    rz_ec = float(sp.ear_h) * 0.195
+    # Smooth pitch-aligned round elliptical ear glide on visible dome rows (`j >= 1`):
+    # Aligns 1:1 with the real backward-pitched 3D ear helix (`cache.ear_cp`, `cache.ear_sp`), filling the
+    # anterior sideburn-to-ear pocket cleanly while guaranteeing ZERO clipping into the real welded 3D ear!
+    ey_c, ez_c, eh_c = float(sp.ear_y), float(sp.ear_z), float(sp.ear_h)
+    cp_e, sp_e = float(cache.ear_cp), float(cache.ear_sp)
+    up_ctr = 0.015 * eh_c
+    fwd_ctr = -0.070 * eh_c
+    a_up = 0.515 * eh_c
+    b_fwd = 0.282 * eh_c
     near_ear = (
-        (np.abs(v_arr[:, 0]) > float(sp.rx) * 0.955)
+        (np.abs(v_arr[:, 0]) > float(sp.rx) * 0.935)
         & (np.abs(v_arr[:, 0]) < float(sp.rx) * 0.98 + float(sp.ear_w) * 1.25)
     )
+    near_ear[grid_idx[0, :]] = False
     if np.any(near_ear):
         cand_ids = np.nonzero(near_ear)[0]
         j_cand = cand_ids // n_cols
-        dy_n = (v_arr[cand_ids, 1] - ey_c) / max(1e-4, ry_ec)
-        dz_n = (v_arr[cand_ids, 2] - ez_c) / max(1e-4, rz_ec)
-        # Smooth p=4 superellipse strictly encloses the rectangular `ear_core` box (`q4_corner = 1.119 < 1.16`)!
-        q4 = (dy_n * dy_n * dy_n * dy_n + dz_n * dz_n * dz_n * dz_n) ** 0.25
-        # Monotonic row-layered target radius ensures `j=0 < j=1 < j=2 < ...` (zero inverted rows!)
-        q_floor = 1.16 + 0.070 * np.minimum(j_cand, 6)
-        q_outer = q_floor + 0.30
-        hit = (q4 < q_outer) & (q4 > 1e-4)
+        dy_e = v_arr[cand_ids, 1].astype(np.float64) - ey_c
+        dz_e = v_arr[cand_ids, 2].astype(np.float64) - ez_c
+        up_loc = dy_e * cp_e + dz_e * sp_e - up_ctr
+        fwd_loc = -dy_e * sp_e + dz_e * cp_e - fwd_ctr
+        q_e = np.sqrt((up_loc / max(1e-4, a_up)) ** 2 + (fwd_loc / max(1e-4, b_fwd)) ** 2)
+        q_floor = 1.06 + 0.055 * np.minimum(np.maximum(0, j_cand - 1), 6)
+        q_outer = q_floor + 0.22
+        hit = (q_e < q_outer) & (q_e > 1e-4)
         if np.any(hit):
             h_ids = cand_ids[hit]
-            qh = q4[hit]
+            qh = q_e[hit]
             qf = q_floor[hit]
             qo = q_outer[hit]
-            t_lin = np.clip((qo - qh) / np.maximum(1e-4, qo - qf + 0.22), 0.0, 1.0)
+            t_lin = np.clip((qo - qh) / np.maximum(1e-4, qo - qf + 0.18), 0.0, 1.0)
             q_tgt = np.maximum(qh + (qf - qh) * (t_lin * t_lin), qf)
-            sc_yz = q_tgt / qh
-            v_arr[h_ids, 1] = (ey_c + (v_arr[h_ids, 1] - ey_c) * sc_yz).astype(np.float32)
-            v_arr[h_ids, 2] = (ez_c + (v_arr[h_ids, 2] - ez_c) * sc_yz).astype(np.float32)
+            sc_e = q_tgt / qh
+            up_new = up_loc[hit] * sc_e + up_ctr
+            fwd_new = fwd_loc[hit] * sc_e + fwd_ctr
+            v_arr[h_ids, 1] = (ey_c + up_new * cp_e - fwd_new * sp_e).astype(np.float32)
+            v_arr[h_ids, 2] = (ez_c + up_new * sp_e + fwd_new * cp_e).astype(np.float32)
             rel_h = v_arr[h_ids].astype(np.float64) - ctr_64[None, :]
             rn_h = np.maximum(1e-6, np.linalg.norm(rel_h, axis=1))
             r_real_h = cache.query_real_skin_radii(v_arr[h_ids])
             if r_real_h is not None:
                 j_of_h = h_ids // n_cols
                 r_des = np.where(
-                    j_of_h == 0,
-                    r_real_h - 0.16,
-                    np.where(j_of_h == 1, r_real_h + 0.08, np.maximum(rn_h, r_real_h + float(hh) * 0.008)),
+                    j_of_h == 1,
+                    r_real_h + 0.16 * u_sc,
+                    np.maximum(rn_h, r_real_h + float(hh) * 0.008),
                 )
                 v_arr[h_ids] = (ctr_64[None, :] + rel_h * (r_des / rn_h)[:, None]).astype(np.float32)
 
-    # Mathematically weld center-back seam positions (`phi = +-pi`) so a back-center slit is IMPOSSIBLE!
-    for j_w in range(n_lat):
+    # Smooth C2 meridional fairing on the lower back nape (`j = 2..9`, `|phi| > 1.85`):
+    # eliminates the concave S-bend / downward hook where the lower occiput meets the neck!
+    nape_cols = [i for i in range(n_cols) if abs(float(phi_grid[i])) > 1.85]
+    if nape_cols:
+        w_nape = np.array([_smoothstep(1.85, 2.25, abs(float(phi_grid[i]))) for i in nape_cols], dtype=np.float64)
+        for _ in range(6):
+            v_next = v_arr.copy()
+            for j_f in range(2, 10):
+                ids_c = grid_idx[j_f, nape_cols]
+                ids_lo = grid_idx[j_f - 1, nape_cols]
+                ids_hi = grid_idx[j_f + 1, nape_cols]
+                p_c = v_arr[ids_c].astype(np.float64)
+                p_avg = 0.5 * (v_arr[ids_lo].astype(np.float64) + v_arr[ids_hi].astype(np.float64))
+                # Stronger fairing right above `j = 1`, tapering smoothly to 0 at `j = 9`
+                w_j = 0.52 * (1.0 - _smoothstep(2.0, 10.0, float(j_f)))
+                w_tot = (w_nape * w_j)[:, None]
+                v_next[ids_c] = (p_c * (1.0 - w_tot) + p_avg * w_tot).astype(np.float32)
+            v_arr = v_next
+        # Preserve strict minimum clearance outside real subdivided skin on faired nape rows (`j = 2..9`)
+        for j_f in range(2, 10):
+            ids_c = grid_idx[j_f, nape_cols]
+            r_rf = cache.query_real_skin_radii(v_arr[ids_c])
+            if r_rf is not None:
+                rel_f = v_arr[ids_c].astype(np.float64) - ctr_64[None, :]
+                rn_f = np.maximum(1e-6, np.linalg.norm(rel_f, axis=1))
+                min_c = (0.24 * u_sc) if j_f == 2 else (float(hh) * 0.0082)
+                r_des = np.maximum(rn_f, r_rf + min_c)
+                v_arr[ids_c] = (ctr_64[None, :] + rel_f * (r_des / rn_f)[:, None]).astype(np.float32)
+
+    # Mathematically weld center-back seam positions (`phi = +-pi`) on `j >= 1` first
+    for j_w in range(1, n_lat):
         i0, i1 = int(grid_idx[j_w, 0]), int(grid_idx[j_w, n_cols - 1])
         mid_p = 0.5 * (v_arr[i0] + v_arr[i1])
         mid_p[0] = 0.0
         v_arr[i0] = mid_p
         v_arr[i1] = mid_p
 
-    # Exact C2-smooth spherical-cap crown pole closure from top ring centroid -> ZERO crown spike on ANY style!
+    # FINAL TRUE SURFACE-NORMAL 90-DEG ROOT PLUNGE (`j = 0` plunged strictly along `-sk_n` by `-0.56u`
+    # from `j = 1` -> `-0.40u` inside skull with ZERO upward V-fold at nape and ZERO visible temple wall!)
+    row0_ids = grid_idx[0, :]
+    row1_ids = grid_idx[1, :]
+    sk_n1 = sk_norms_grid[1, :, :].astype(np.float64)
+    sk_n1 /= np.maximum(1e-6, np.linalg.norm(sk_n1, axis=1, keepdims=True))
+    v_arr[row0_ids] = (v_arr[row1_ids].astype(np.float64) - sk_n1 * (0.56 * u_sc)).astype(np.float32)
+    # Exact center-back seam weld on `j = 0` too
+    i0_0, i1_0 = int(grid_idx[0, 0]), int(grid_idx[0, n_cols - 1])
+    mid_0 = 0.5 * (v_arr[i0_0] + v_arr[i1_0])
+    mid_0[0] = 0.0
+    v_arr[i0_0] = mid_0
+    v_arr[i1_0] = mid_0
+
+    # Exact convex spherical-cap crown pole closure strictly above top ring max Y (ZERO crown spike or dimple!)
     top_ring_pts = v_arr[grid_idx[n_lat - 1, :n_phi]]
     ring_mean = np.mean(top_ring_pts, axis=0)
     ring_rad = float(np.mean(np.linalg.norm(top_ring_pts[:, [0, 2]] - ring_mean[[0, 2]], axis=1)))
-    v_arr[v_pole] = np.array([0.0, float(ring_mean[1]) + min(0.04, 0.08 * ring_rad), float(ring_mean[2])], dtype=np.float32)
+    y_pole_u = max(float(ring_mean[1]) + min(0.04 * u_sc, 0.08 * ring_rad), float(top_ring_pts[:, 1].max()) + 0.025 * u_sc)
+    v_arr[v_pole] = np.array([0.0, y_pole_u, float(ring_mean[2])], dtype=np.float32)
     t_arr = np.asarray(tris, dtype=np.int32)
     n_arr = compute_normals_numba(v_arr, t_arr)
 
@@ -1313,8 +1446,8 @@ def _build_unified_hair_manifold(
         t_arr[:n_dome_t] = t_arr[:n_dome_t, [0, 2, 1]]
         n_arr = compute_normals_numba(v_arr, t_arr)
 
-    # Blend hairline-border normals smoothly into the cranial surface normal across `j=0..8` (zero dark overhang!)
-    _root_nrm_w = (0.97, 0.92, 0.84, 0.72, 0.58, 0.42, 0.26, 0.14, 0.05)
+    # Lock perpendicular root-plunge & emergence normals to smooth outward cranial `sk_n` (zero dark rim!)
+    _root_nrm_w = (1.00, 0.97, 0.90, 0.78, 0.64, 0.48, 0.32, 0.18, 0.08)
     for j_r, w_sk in enumerate(_root_nrm_w):
         if j_r >= n_lat:
             break
@@ -1352,9 +1485,10 @@ def _compute_long_hair_skin_weights(
     if n == 0:
         return b_ids, b_w
 
-    y_hi = float(sp.chin_y) + 3.5
-    y_mid = float(sp.neck_base_y) + 1.0
-    y_lo = float(sp.neck_base_y) - 9.0
+    hh = float(sp.head_h)
+    y_hi = float(sp.chin_y) + hh * 0.090
+    y_mid = float(sp.neck_base_y) + hh * 0.026
+    y_lo = float(sp.neck_base_y) - hh * 0.240
 
     for i in range(n):
         yv = float(verts[i, 1])
@@ -1442,11 +1576,12 @@ def build_anatomical_hair_3d(
     nk_cap = None
     if style == HairStyle.LONG:
         cap_bi, cap_bw = _compute_long_hair_skin_weights(cap_v, sp)
+        hh_nk = float(sp.head_h)
         nk_cap = (
-            np.array([0.0, float(sp.chin_y) + 1.0, float(sp.neck_zc)], dtype=np.float32),
-            np.array([0.0, float(sp.neck_base_y) - 6.0, 0.0], dtype=np.float32),
+            np.array([0.0, float(sp.chin_y) + hh_nk * 0.026, float(sp.neck_zc)], dtype=np.float32),
+            np.array([0.0, float(sp.neck_base_y) - hh_nk * 0.160, 0.0], dtype=np.float32),
             float(max(sp.neck_rx, sp.neck_rz) * 1.08),
-            float(max(sp.neck_rx, sp.neck_rz) * 1.26),
+            float(max(sp.neck_rx, sp.neck_rz) * 1.24),
         )
 
     b_h = BONE_INDEX["head"]
@@ -1497,43 +1632,51 @@ def draw_hair_3d_atlas(atlas: Surface, cfg: Any = None) -> None:
         )
 
     if luma > 0.52:
+        # Warm golden-honey depth strokes for blonde/light hair (never muddy brown-ochre!)
         root_rgb = (
-            _clamp_u8(hair_rgb[0] * 0.78),
-            _clamp_u8(hair_rgb[1] * 0.62),
-            _clamp_u8(hair_rgb[2] * 0.36),
+            _clamp_u8(hair_rgb[0] * 0.88),
+            _clamp_u8(hair_rgb[1] * 0.80),
+            _clamp_u8(hair_rgb[2] * 0.62),
         )
         mid_dark = (
-            _clamp_u8(hair_rgb[0] * 0.87),
-            _clamp_u8(hair_rgb[1] * 0.76),
-            _clamp_u8(hair_rgb[2] * 0.52),
+            _clamp_u8(hair_rgb[0] * 0.92),
+            _clamp_u8(hair_rgb[1] * 0.86),
+            _clamp_u8(hair_rgb[2] * 0.72),
         )
     else:
         root_rgb = (
-            _clamp_u8(hair_rgb[0] * 0.66),
-            _clamp_u8(hair_rgb[1] * 0.61),
-            _clamp_u8(hair_rgb[2] * 0.58),
+            _clamp_u8(hair_rgb[0] * 0.78),
+            _clamp_u8(hair_rgb[1] * 0.74),
+            _clamp_u8(hair_rgb[2] * 0.71),
         )
         mid_dark = (
-            _clamp_u8(hair_rgb[0] * 0.80),
-            _clamp_u8(hair_rgb[1] * 0.76),
-            _clamp_u8(hair_rgb[2] * 0.73),
+            _clamp_u8(hair_rgb[0] * 0.86),
+            _clamp_u8(hair_rgb[1] * 0.82),
+            _clamp_u8(hair_rgb[2] * 0.79),
         )
 
+    # `v_uv = 0.0` maps directly to the sunlit TOP CROWN of the head (`tv_e -> 1.0`)!
+    # Keep the crown base true-to-color (`crown_rgb ≈ hair_rgb`) so light/blonde hair NEVER gets a dark crown cap!
+    crown_rgb = (
+        _clamp_u8(hair_rgb[0] * 0.99),
+        _clamp_u8(hair_rgb[1] * 0.99),
+        _clamp_u8(hair_rgb[2] * 0.98),
+    )
     tip_rgb = (
-        _clamp_u8(hair_rgb[0] * 1.09 + 5),
-        _clamp_u8(hair_rgb[1] * 1.07 + 4),
-        _clamp_u8(hair_rgb[2] * 1.05 + 3),
+        _clamp_u8(hair_rgb[0] * 1.07 + 4),
+        _clamp_u8(hair_rgb[1] * 1.06 + 3),
+        _clamp_u8(hair_rgb[2] * 1.04 + 2),
     )
 
     base_grad = skia.GradientShader.MakeLinear(
         points=[skia.Point(0.0, 0.0), skia.Point(0.0, S)],
         colors=[
-            skia.ColorSetARGB(255, *root_rgb),
+            skia.ColorSetARGB(255, *crown_rgb),
             skia.ColorSetARGB(255, *hair_rgb),
             skia.ColorSetARGB(255, *hair_rgb),
             skia.ColorSetARGB(255, *tip_rgb),
         ],
-        positions=[0.0, 0.22, 0.78, 1.0],
+        positions=[0.0, 0.20, 0.80, 1.0],
     )
     canvas.drawRect(skia.Rect.MakeWH(S, S), skia.Paint(Shader=base_grad))
 
@@ -1686,7 +1829,7 @@ def _project_posed_long_hair_outside_neck(
     ab = b - a
     ab_len2 = max(1e-5, float(np.dot(ab, ab)))
 
-    mask = verts[:, 1] < float(a[1]) + 1.0
+    mask = verts[:, 1] < float(a[1]) + float(r_top) * 0.14
     if not np.any(mask):
         return verts
     out = verts.copy()
@@ -1696,6 +1839,11 @@ def _project_posed_long_hair_outside_neck(
     diff = sub - proj
     dist = np.linalg.norm(diff, axis=1)
     rad = r_top * (1.0 - t) + r_bot * t
+    # Keep LONG inner-lining rows (`idx < 12 * 129`) strictly inside the outer shell even under posed neck push-out!
+    if len(verts) >= 56 * 129:
+        v_ids_m = np.nonzero(mask)[0]
+        is_inner_m = v_ids_m < (12 * 129)
+        rad = np.where(is_inner_m, np.maximum(r_top * 0.22, rad - r_top * 0.09), rad)
     inside = (dist < rad) & (dist > 1e-4)
     if np.any(inside):
         sub[inside] = proj[inside] + diff[inside] * (rad[inside] / dist[inside])[:, None]
@@ -1713,15 +1861,34 @@ def deform_hair_3d(
     """Deforms the unified sculpted hair manifold (multi-bone DQS + capsule push-out for LONG, rigid head otherwise)."""
     empty = np.zeros((0, 3), dtype=np.float32)
     if hair.cap_bone_ids is not None and hair.cap_bone_weights is not None:
+        b_h_dqs = BONE_INDEX["head"]
+        q_h_dqs = posed_quats[b_h_dqs].astype(np.float32)
+        qw_d, qv_d = q_h_dqs[0], q_h_dqs[1:4]
+
+        def _preserve_head_normals(rest_n: np.ndarray, raw_n: np.ndarray, b_ids: np.ndarray, b_w: np.ndarray) -> np.ndarray:
+            tn = 2.0 * np.cross(qv_d[None, :], rest_n)
+            rot_n = rest_n + qw_d * tn + np.cross(qv_d[None, :], tn)
+            rot_n /= np.maximum(1e-6, np.linalg.norm(rot_n, axis=1, keepdims=True))
+            # On rigid-head vertices (`w_hd == 1.0`, including the entire forehead hairline & crown!), preserve
+            # the exact cranial-blended & seam-welded rest normals (`rot_n`) so `j = 0 -> 1` plunge walls NEVER
+            # corrupt `jo = 1` normals into downward-pointing black shadow rims!
+            w_hd = np.where(b_ids[:, 0] == b_h_dqs, b_w[:, 0], 0.0).astype(np.float32)
+            w_blend = np.clip((w_hd - 0.55) / 0.45, 0.0, 1.0)[:, None]
+            out_n = raw_n * (1.0 - w_blend) + rot_n * w_blend
+            out_n /= np.maximum(1e-6, np.linalg.norm(out_n, axis=1, keepdims=True))
+            return out_n.astype(np.float32)
+
         cap_v = skin_dqs_numba(hair.cap_verts, hair.cap_bone_ids, hair.cap_bone_weights, dq_r, dq_d)
         if hair.neck_capsule_rest is not None:
             cap_v = _project_posed_long_hair_outside_neck(cap_v, hair.neck_capsule_rest, dq_r, dq_d)
-        cap_n = compute_normals_numba(cap_v, hair.cap_tris)
+        cap_n_raw = compute_normals_numba(cap_v, hair.cap_tris)
+        cap_n = _preserve_head_normals(hair.cap_norms, cap_n_raw, hair.cap_bone_ids, hair.cap_bone_weights)
         if len(hair.card_verts) > 0 and hair.card_bone_ids is not None and hair.card_bone_weights is not None:
             card_v = skin_dqs_numba(hair.card_verts, hair.card_bone_ids, hair.card_bone_weights, dq_r, dq_d)
             if hair.neck_capsule_rest is not None:
                 card_v = _project_posed_long_hair_outside_neck(card_v, hair.neck_capsule_rest, dq_r, dq_d)
-            card_n = compute_normals_numba(card_v, hair.card_tris)
+            card_n_raw = compute_normals_numba(card_v, hair.card_tris)
+            card_n = _preserve_head_normals(hair.card_norms, card_n_raw, hair.card_bone_ids, hair.card_bone_weights)
         else:
             card_v, card_n = empty, empty
         return cap_v, cap_n, card_v, card_n

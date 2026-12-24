@@ -1,0 +1,181 @@
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -812,9 +812,13 @@
+         sin_p = math.sin(phi)
+         cos_p = math.cos(phi)
+ 
++        w_tv_dr = _smoothstep(0.32, 0.60, w_d)
+         for j in range(n_out):
+-            # Row `j = 1` sits at exact `v_fore(phi)` (`tv = 0.0`); Row `j = 0` plunges strictly along `-sk_n`!
+-            tv = 0.0 if j <= 1 else ((j - 1) / float(n_out - 2))
++            # On forehead (`w_d < 0.42`): Row `j = 1` sits at `v_fore(phi)` and Row `j = 0` plunges inside skull.
++            # On draping curtain (`w_d >= 0.42`): smooth non-degenerate spacing from `j = 0` -> ZERO zero-area hem tris!
++            tv_f = 0.0 if j <= 1 else ((j - 1) / float(n_out - 2))
++            tv_d = j / float(n_out - 1)
++            tv = tv_f * (1.0 - w_tv_dr) + tv_d * w_tv_dr
+             tv_e = 0.45 * (tv ** 1.18) + 0.55 * tv
+ 
+             v_lat_cr = v_fore + (0.986 - v_fore) * (tv_e ** 0.90)
+@@ -844,9 +848,9 @@
+                 u_drop = max(0.0, min(1.0, (y_par - y_dr) / max(1.0, y_par - y_hem_i)))
+ 
+                 ear_bell = math.sin(math.pi * _smoothstep(0.0, 0.88, u_drop)) ** 0.85
+-                neck_taper = -hh * 0.024 * math.sin(math.pi * _smoothstep(0.45, 1.0, u_drop))
+-                tip_curl = -hh * 0.014 * (_smootherstep(0.80, 1.0, u_drop) ** 1.4)
+-                s_wave = tex_wave_amp * math.sin(u_drop * 2.0 * math.pi + 0.6) * _smoothstep(0.25, 0.65, u_drop)
++                neck_taper = -hh * 0.015 * math.sin(math.pi * _smoothstep(0.42, 1.0, u_drop))
++                tip_curl = -hh * 0.010 * (_smootherstep(0.80, 1.0, u_drop) ** 1.4)
++                s_wave = tex_wave_amp * math.sin(u_drop * 2.0 * math.pi + 0.6) * _smoothstep(0.28, 0.68, u_drop)
+ 
+                 rad_x_dr = (rx * 1.15 * vol) + (r_lat_ear_clear - rx * 1.15 * vol) * ear_bell + neck_taper + tip_curl + s_wave
+                 sh_back_clear = hh * 0.118 * _smootherstep(0.50, 1.0, u_drop) * _smoothstep(1.22, 2.05, ap)
+@@ -987,36 +991,22 @@
+ 
+     for i in range(n_cols):
+         w_d = float(W_drape_col[i])
+-        # Keep inner lining completely collapsed along forehead AND temple framing edge (`w_d <= 0.42`)
+-        # so zero dark underside strip ever bleeds out at the temple!
+-        w_lin = _smootherstep(0.42, 0.85, w_d)
++        # Start inner lining strictly past the cheek-framing front edge (`w_d > 0.56`) so ZERO dark
++        # inner-lining lip can EVER peek out along the temple, cheek, or jaw in Profile views!
++        w_lin = _smootherstep(0.56, 0.92, w_d)
+         p_hem = P_out[0, i]
+-        in_dir = np.array([-p_hem[0], 0.0, cz - p_hem[2]], dtype=np.float64)
+-        il = float(np.linalg.norm(in_dir))
+-        in_dir = (in_dir / il) if il > 1e-5 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+-
+-        t_sheet = hh * 0.044 * (w_lin ** 1.25)
+         u_col = i / float(n_phi)
+-
+-        y_in_top = float(sp.ear_y) - float(sp.ear_h) * 0.46
+-        p_in_bot = p_hem + in_dir * t_sheet
+-        if w_lin > 0.02:
+-            # Ensure inner lining stays cleanly inside outer hem (minimum `0.95u * w_lin` shell thickness -> zero z-fighting!)
+-            p_in_proj = cache.project_outside_skull_and_ears(
+-                p_in_bot, min_skull_clear=hh * 0.0075, ear_clear=hh * 0.008, avoid_ears=False, avoid_face=False,
+-            )
+-            min_thk = hh * 0.028 * w_lin
+-            sep_in = float(np.dot(p_in_proj - p_hem, in_dir))
+-            if sep_in < min_thk:
+-                # Gently clear outer hem outward if neck/trapezius blocker pushed inner lining close to outer hem
+-                p_in_bot = p_hem + in_dir * max(0.35 * min_thk, sep_in)
+-            else:
+-                p_in_bot = p_in_proj
+-        p_in_top = np.array([
+-            p_in_bot[0] * (1.0 - 0.14 * w_lin),
+-            float(p_hem[1]) * (1.0 - w_lin) + y_in_top * w_lin,
+-            cz + (p_in_bot[2] - cz) * (1.0 - 0.14 * w_lin),
+-        ], dtype=np.float64)
++        y_in_top = float(sp.ear_y) - float(sp.ear_h) * 0.44
++        y_hem_col = float(p_hem[1])
++
++        # Precompute outer shell column `y` & `(x, z)` profile for exact conformal inward offset!
++        out_col = P_out[:, i]  # (n_out, 3), monotonically rising in Y
++        out_y = out_col[:, 1]
++        out_x = out_col[:, 0]
++        out_z = out_col[:, 2]
++
++        t_sheet = hh * 0.042 * (w_lin ** 1.25)
++        min_wall = max(0.75, hh * 0.026) * w_lin
+ 
+         for ji in range(n_in):
+             ti = ji / float(max(1, n_in - 1))
+@@ -1024,15 +1014,39 @@
+                 pi_pt = p_hem.copy()
+                 ao_i = float(AO_out[0, i])
+             else:
+-                pi_pt = p_in_top * (1.0 - ti) + p_in_bot * ti
+-                pi_pt = cache.project_outside_skull_and_ears(
+-                    pi_pt, min_skull_clear=hh * 0.0085, ear_clear=hh * 0.008, avoid_ears=False, avoid_face=False,
++                # Sample the EXACT outer shell point at this inner-lining height `y_tgt` (never a straight chord!)
++                y_tgt = (y_hem_col * (1.0 - w_lin) + y_in_top * w_lin) * (1.0 - ti) + y_hem_col * ti
++                px_o = float(np.interp(y_tgt, out_y, out_x))
++                pz_o = float(np.interp(y_tgt, out_y, out_z))
++                p_match = np.array([px_o, y_tgt, pz_o], dtype=np.float64)
++                in_d = np.array([-px_o, 0.0, cz - pz_o], dtype=np.float64)
++                r_out_y = float(np.linalg.norm(in_d))
++                if r_out_y > 1e-5:
++                    in_u = in_d / r_out_y
++                else:
++                    in_u = np.array([0.0, 0.0, 1.0], dtype=np.float64)
++
++                # Tuck top of inner lining smoothly deeper inside canopy (`+0.55u * (1 - ti)^2`) so it NEVER
++                # intersects the outer shell's concave neck waist at ANY angle or pose!
++                wall_ji = t_sheet + hh * 0.016 * ((1.0 - ti) ** 2) * w_lin
++                pi_raw = p_match + in_u * min(wall_ji, max(0.0, r_out_y - 2.0))
++                pi_proj = cache.project_outside_skull_and_ears(
++                    pi_raw, min_skull_clear=hh * 0.0075, ear_clear=hh * 0.008, avoid_ears=False, avoid_face=False,
+                 )
+-                ao_i = 0.68 + 0.16 * ti
++                # MATHEMATICAL ENCLOSURE INVARIANT: strictly clamp `r_in <= r_out(y) - min_wall`!
++                r_proj = math.hypot(float(pi_proj[0]), float(pi_proj[2]) - cz)
++                r_max_allow = max(1.5, r_out_y - min_wall)
++                if r_proj > r_max_allow and r_proj > 1e-5:
++                    sc_in = r_max_allow / r_proj
++                    pi_pt = np.array([float(pi_proj[0]) * sc_in, y_tgt, cz + (float(pi_proj[2]) - cz) * sc_in], dtype=np.float64)
++                else:
++                    pi_pt = np.array([float(pi_proj[0]), y_tgt, float(pi_proj[2])], dtype=np.float64)
++                ao_i = 0.74 + 0.14 * ti
+             P_all[ji, i] = pi_pt
+             AO_all[ji, i] = ao_i
+-            UV_all[ji, i] = (u_col, 0.96 if w_lin < 0.05 else (0.95 + 0.02 * ti))
+-
++            UV_all[ji, i] = (u_col, 0.96 if w_lin < 0.05 else (0.94 + 0.02 * ti))
++
++        p_in_bot = P_all[n_in - 1, i]
+         for jb in range(n_bevel):
+             tb = (jb + 1) / float(n_bevel + 1)
+             ang_b = tb * math.pi
+@@ -1042,11 +1056,11 @@
+             else:
+                 mid_h = 0.5 * (p_in_bot + p_hem)
+                 half_v = 0.5 * (p_hem - p_in_bot)
+-                pb_pt = mid_h - half_v * math.cos(ang_b) - np.array([0.0, math.sin(ang_b) * (t_sheet * 0.42), 0.0])
+-                ao_b = 0.80 + 0.14 * tb
++                pb_pt = mid_h - half_v * math.cos(ang_b) - np.array([0.0, math.sin(ang_b) * (t_sheet * 0.30), 0.0])
++                ao_b = 0.84 + 0.11 * tb
+             P_all[n_in + jb, i] = pb_pt
+             AO_all[n_in + jb, i] = ao_b
+-            UV_all[n_in + jb, i] = (u_col, 0.97)
++            UV_all[n_in + jb, i] = (u_col, 0.965)
+ 
+         for jo in range(n_out):
+             r_id = n_in + n_bevel + jo
+@@ -1835,6 +1849,11 @@
+     diff = sub - proj
+     dist = np.linalg.norm(diff, axis=1)
+     rad = r_top * (1.0 - t) + r_bot * t
++    # Keep LONG inner-lining rows (`idx < 12 * 129`) strictly inside the outer shell even under posed neck push-out!
++    if len(verts) >= 56 * 129:
++        v_ids_m = np.nonzero(mask)[0]
++        is_inner_m = v_ids_m < (12 * 129)
++        rad = np.where(is_inner_m, np.maximum(1.5, rad - 0.65), rad)
+     inside = (dist < rad) & (dist > 1e-4)
+     if np.any(inside):
+         sub[inside] = proj[inside] + diff[inside] * (rad[inside] / dist[inside])[:, None]
+diff --git a/tests/test_hair_3d.py b/tests/test_hair_3d.py
+--- a/tests/test_hair_3d.py
++++ b/tests/test_hair_3d.py
+@@ -150,6 +150,21 @@
+             assert float(np.mean(hr.cap_norms[outer_m, 2])) < -0.50, (
+                 f"LONG outer drape shell normals inverted (mean N.z={float(np.mean(hr.cap_norms[outer_m, 2])):+.3f})"
+             )
++            # Mathematical Inner-Lining Enclosure Invariant: ZERO inner-lining vertices (`rows 0..11`)
++            # may ever poke outside the outer hair shell (`rows 16..55`)!
++            _cz_l = float(sp.head_cz)
++            for _ic in range(129):
++                _in_p = hr.cap_verts[0 * 129 + _ic : 12 * 129 + _ic : 129]
++                _out_p = hr.cap_verts[16 * 129 + _ic : 56 * 129 + _ic : 129]
++                if float(np.linalg.norm(_in_p[0] - _in_p[-1])) < 0.05:
++                    continue
++                _rin = np.hypot(_in_p[:, 0], _in_p[:, 2] - _cz_l)
++                _rout = np.hypot(_out_p[:, 0], _out_p[:, 2] - _cz_l)
++                _rout_y = np.interp(_in_p[:, 1], _out_p[:, 1], _rout)
++                _overshoot = float(np.max(_rin - _rout_y))
++                assert _overshoot <= -0.05, (
++                    f"LONG inner lining pokes through outer hair shell at col {_ic} (r_in - r_out={_overshoot:+.3f}u)"
++                )
+ 
+     # Exact Ear-to-Sideburn & Tight Ear-Arch Mathematical Alignment
+     for st_chk in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):

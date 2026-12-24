@@ -1,0 +1,145 @@
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -500,7 +500,9 @@
+         v_ear_clear = vl_top + 0.012
+         v_nape_mid = -0.370
+     elif style == HairStyle.LONG:
+-        v_fore = 0.39 + temple_rec * 0.42 + widow_dip + fore_soft * 0.8
++        # Smooth, true round feminine oval arch (synced with `_build_unified_long_hair_manifold`)
++        t_l_arch = min(1.0, ap / 1.06)
++        v_fore = 0.210 + 0.185 * (math.cos(0.5 * math.pi * t_l_arch) ** 0.85)
+         v_sb_tip = vl_tragus - 0.006
+         v_ear_clear = vl_top + 0.012
+         v_nape_mid = -0.430
+@@ -782,14 +784,15 @@
+         ap = abs(phi)
+         sgn_x = 1.0 if phi >= 0.0 else -1.0
+ 
+-        # Graceful, silky C2 oval feminine forehead arch (zero ruler-flat bar, zero left-arch dent!)
+-        t_arch = min(1.0, ap / 0.94)
+-        v_fore = 0.362 - 0.010 * math.exp(-0.5 * (ap / 0.32) ** 2) - 0.112 * (t_arch ** 2.0)
++        # True smooth round feminine oval forehead arch (highest softly at center, curving continuously
++        # down around temples with ZERO flat horizontal bar and ZERO boxy corner kinks!)
++        t_arch = min(1.0, ap / 1.06)
++        v_fore = 0.210 + 0.185 * (math.cos(0.5 * math.pi * t_arch) ** 0.85)
+         p_fore_sk, _ = cache.eval_pos_nrm(phi, v_fore)
+         y_fore_i = float(p_fore_sk[1])
+ 
+-        # Broad silky C2 transition (`0` forehead -> `1` full side/back curtain) eliminates stretched temple triangles!
+-        w_d = _smootherstep(0.56, 1.38, ap)
++        # Broad silky C2 transition (`0` forehead -> `1` full side/back curtain) starting tangentially past temple arch!
++        w_d = _smootherstep(0.68, 1.44, ap)
+         W_drape_col[i] = w_d
+ 
+         t_back_u = _smootherstep(1.38, math.pi, ap)
+@@ -800,24 +803,23 @@
+         cos_p = math.cos(phi)
+ 
+         for j in range(n_out):
+-            tv = j / float(n_out - 1)
++            # Row `j = 1` sits at exact `v_fore(phi)` (`tv = 0.0`); Row `j = 0` plunges strictly along `-sk_n`!
++            tv = 0.0 if j <= 1 else ((j - 1) / float(n_out - 2))
+             tv_e = 0.45 * (tv ** 1.18) + 0.55 * tv
+ 
+             v_lat_cr = v_fore + (0.986 - v_fore) * (tv_e ** 0.90)
+             sk_p, sk_n = cache.eval_pos_nrm(phi, v_lat_cr)
+             SKN_out[j, i] = sk_n.astype(np.float32)
+ 
+-            t_fr_bev = max(0.0, min(1.0, tv_e / 0.34))
+-            fr_bev = (math.sin(0.5 * math.pi * t_fr_bev)) ** 1.38
++            # Smooth concave-down spherical frontal loft (`sin(pi/2 * t)` across `tv_e in [0..0.90]`):
++            # Slope decreases monotonically from hairline -> crown so geometric `N.y` NEVER dips (ZERO dark headband!)
+             t_side_cr = math.exp(-0.5 * ((ap - 1.45) / 0.72) ** 2)
+-            lift_cr_base = hh * (0.044 + 0.016 * t_side_cr + 0.012 * _smootherstep(0.24, 0.85, tv_e)) * vol
+-
+-            bev_eff = fr_bev * (1.0 - w_d) + 1.0 * w_d
++            t_fr_dome = min(1.0, tv_e / 0.92)
++            lift_fore = hh * (0.0055 + 0.042 * (t_fr_dome ** 1.05)) * vol
++            lift_side = hh * (0.044 + 0.016 * t_side_cr + 0.012 * _smootherstep(0.24, 0.85, tv_e)) * vol
++            lift_cr = lift_fore * (1.0 - w_d) + lift_side * w_d
+             if j == 0 and w_d < 0.02:
+                 lift_cr = -hh * 0.0055
+-            else:
+-                min_cr = hh * (0.0018 + 0.0068 * _smoothstep(0.0, 0.055, tv_e))
+-                lift_cr = max(min_cr, min_cr * (1.0 - bev_eff) + lift_cr_base * bev_eff)
+             p_cr = sk_p + sk_n * lift_cr
+ 
+             if w_d > 1e-4:
+@@ -856,10 +858,11 @@
+             else:
+                 p = p_cr
+ 
+-            flute_env = _smoothstep(0.16, 0.38, tv_e) * (1.0 - _smoothstep(0.76, 0.96, tv_e))
++            flute_fore_scale = 0.24 + 0.76 * _smoothstep(0.05, 0.55, w_d)
++            flute_env = _smoothstep(0.22, 0.52, tv_e) * (1.0 - _smoothstep(0.76, 0.96, tv_e)) * flute_fore_scale
+             phi_fl = phi + 0.14 * math.sin(phi) * (1.0 - tv_e)
+             flute_w = 0.54 * math.cos(14.0 * phi_fl) + 0.30 * math.cos(24.0 * phi_fl + 1.1) + 0.16 * math.sin(34.0 * phi_fl - 0.6)
+-            flute_r = hh * 0.0034 * flute_w * flute_env
++            flute_r = hh * 0.0032 * flute_w * flute_env
+             rad_dir = p - np.array([0.0, min(cy, p[1]), cz], dtype=np.float64)
+             rl = float(np.linalg.norm(rad_dir))
+             if rl > 1e-5:
+@@ -894,32 +897,32 @@
+             P_sm[j, n_phi] = P_sm[j, 0]
+         P_out = P_sm
+ 
+-    # Snug surface-normal forehead root plunge (`j = 1` at `+0.16u` outside real skin, `j = 0` plunged
+-    # strictly along `-sk_n` by `-0.56u` with matched UVs -> ZERO grazing Z-fighting, ZERO visible plunge wall!)
+-    fore_cols = [i for i in range(n_cols) if float(W_drape_col[i]) < 0.35]
++    # Smooth convex forehead seating (`j = 1` snugly at `+0.16u`, gently blending into the natural convex
++    # spherical loft over `j = 1..7` with ZERO kink, then plunging `j = 0` strictly along `-sk_n` by `-0.56u`!)
++    fore_cols = [i for i in range(n_cols) if float(W_drape_col[i]) < 0.42]
+     if fore_cols:
+-        for j_dk, off_lo, off_hi, exact_dock in (
+-            (1, +0.16, +0.16, True),
+-            (2, +0.28, +0.46, False),
+-            (3, +0.44, +0.74, False),
+-            (4, +0.62, +1.00, False),
+-        ):
+-            pts_f = np.array([P_out[j_dk, i] for i in fore_cols], dtype=np.float64)
+-            r_real = cache.query_real_skin_radii(pts_f)
+-            if r_real is not None:
++        # Compute real subdivided skin correction at `j = 1` and feather that exact offset smoothly over `j = 1..7`
++        pts_f1 = np.array([P_out[1, i] for i in fore_cols], dtype=np.float64)
++        r_real_1 = cache.query_real_skin_radii(pts_f1)
++        if r_real_1 is not None:
++            dr_row1 = np.zeros(len(fore_cols), dtype=np.float64)
++            for k_c, i in enumerate(fore_cols):
++                rel1 = P_out[1, i] - ctr_64
++                rn1 = float(np.linalg.norm(rel1))
++                dr_row1[k_c] = (float(r_real_1[k_c]) + 0.16) - rn1
++            for j_dk in range(1, 15):
++                w_row = (1.0 - _smoothstep(0.0, 1.0, (j_dk - 1) / 13.0))
+                 for k_c, i in enumerate(fore_cols):
+-                    fw = 1.0 - _smoothstep(0.04, 0.35, float(W_drape_col[i]))
++                    fw = (1.0 - _smoothstep(0.04, 0.42, float(W_drape_col[i]))) * w_row
++                    if fw <= 1e-5:
++                        continue
+                     rel = P_out[j_dk, i] - ctr_64
+                     rn = float(np.linalg.norm(rel))
+                     if rn > 1e-5:
+-                        if exact_dock:
+-                            r_clamped = float(r_real[k_c]) + off_lo
+-                        else:
+-                            r_clamped = max(float(r_real[k_c]) + off_lo, min(rn, float(r_real[k_c]) + off_hi))
+-                        r_new = rn * (1.0 - fw) + r_clamped * fw
++                        r_new = rn + dr_row1[k_c] * fw
+                         P_out[j_dk, i] = ctr_64 + rel * (r_new / rn)
+         for i in fore_cols:
+-            fw = 1.0 - _smoothstep(0.04, 0.35, float(W_drape_col[i]))
++            fw = 1.0 - _smoothstep(0.04, 0.42, float(W_drape_col[i]))
+             sk_n1 = SKN_out[1, i].astype(np.float64)
+             nl1 = float(np.linalg.norm(sk_n1))
+             if nl1 > 1e-5:
+@@ -1059,8 +1062,8 @@
+         t_arr = t_arr[:, [0, 2, 1]]
+         n_arr = compute_normals_numba(v_arr, t_arr)
+ 
+-    # Lock perpendicular root-plunge & forehead emergence normals to outward cranial `sk_n` (zero dark rim!)
+-    _long_root_w = (1.00, 0.97, 0.90, 0.78, 0.64, 0.48, 0.32, 0.18, 0.08)
++    # Lock perpendicular root-plunge & smooth convex forehead emergence normals to outward cranial `sk_n`!
++    _long_root_w = (1.00, 0.98, 0.92, 0.82, 0.70, 0.56, 0.42, 0.28, 0.16, 0.08, 0.03)
+     for jo_r, w_sk in enumerate(_long_root_w):
+         r_id = n_in + n_bevel + jo_r
+         for i in range(n_cols):
