@@ -532,12 +532,18 @@ void main() {
     }
 
     if (u_shading_mode == 3) {
-        // ── Pixar / DreamWorks Studio Sculpted Hair Shader (`shading_mode="studio_hair"`) ──
-        // Opaque MSAA sculpted solid volume + closed-tube hero locks with:
-        //   - Continuous sweeping Kajiya-Kay / Marschner dual-lobe anisotropic "angel halo" specular
-        //   - Luminance-adaptive warm shadow chroma (warm honey-amber shadows on blonde, rich espresso on dark hair!)
-        //   - Smooth macro normal + delicate combed-fiber normal perturbation (zero speckled noise!)
-        vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
+        // ── Phase 11 Strand-ID Marschner Studio Hair Shader (`shading_mode="studio_hair"`) ──
+        // Opaque MSAA 3-tier shingled M-fluted locks + 3-channel Strand Data texture (`u_roughness_tex`):
+        //   - R: per-strand tangent shift -> shatters specular bands into shimmering combed threads
+        //   - G: per-strand melanin ID    -> natural +-10% warm-cool multi-tonal strand separation
+        //   - B: cylindrical fiber micro-AO -> crisp grazing fiber depth without Moire aliasing
+        // Seamless 3x horizontal fiber tiling via `textureGrad` (zero seam even under CLAMP_TO_EDGE!)
+        vec2 duv1_h = dFdx(v_uv);
+        vec2 duv2_h = dFdy(v_uv);
+        vec2 uv_tile = vec2(fract(v_uv.x * 3.0), clamp(v_uv.y, 0.002, 0.998));
+        vec2 dtx_h = duv1_h * vec2(3.0, 1.0);
+        vec2 dty_h = duv2_h * vec2(3.0, 1.0);
+        vec4 albedoSample = (u_use_albedo_tex != 0) ? textureGrad(u_albedo_tex, uv_tile, dtx_h, dty_h) : vec4(1.0);
         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
         float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
         if (alpha <= 0.015) {
@@ -557,8 +563,6 @@ void main() {
         // Screen-space strand tangent `T_hair` aligned along combed flow `+v_uv.y`
         vec3 dp1_h = dFdx(v_world_pos);
         vec3 dp2_h = dFdy(v_world_pos);
-        vec2 duv1_h = dFdx(v_uv);
-        vec2 duv2_h = dFdy(v_uv);
         vec3 T_hair = cross(dp2_h, N_macro) * duv1_h.y + cross(N_macro, dp1_h) * duv2_h.y;
         float t_len_h = length(T_hair);
         if (t_len_h > 1e-6) {
@@ -571,10 +575,22 @@ void main() {
         vec3 N_h = N_macro;
         float shift_noise = 0.0;
         if (u_use_normal_tex != 0) {
-            vec3 mapN_h = texture(u_normal_tex, v_uv).rgb;
+            vec3 mapN_h = textureGrad(u_normal_tex, uv_tile, dtx_h, dty_h).rgb;
             N_h = perturbNormal(N_macro, v_world_pos, v_uv, mapN_h, u_normal_scale);
             T_hair = normalize(T_hair - N_macro * dot(T_hair, N_macro));
-            shift_noise = (mapN_h.r - 0.5) * 0.20;
+            shift_noise = (mapN_h.r - 0.5) * 0.22;
+        }
+
+        // Sample 3-channel Strand-ID data map (`R=tangent_shift, G=melanin_id, B=fiber_ao`)
+        float strand_shift = shift_noise;
+        float fiber_ao = 1.0;
+        if (u_use_roughness_tex != 0) {
+            vec3 sData = textureGrad(u_roughness_tex, uv_tile, dtx_h, dty_h).rgb;
+            strand_shift = (sData.r - 0.5) * 0.42 + shift_noise * 0.45;
+            float mel_var = mix(0.90, 1.11, sData.g);
+            vec3 warm_shift = mix(vec3(0.97, 0.98, 1.02), vec3(1.04, 1.00, 0.94), sData.g);
+            baseSrgb = clamp(baseSrgb * mel_var * warm_shift, 0.0, 1.0);
+            fiber_ao = mix(0.76, 1.04, sData.b);
         }
         float NdotV_h = max(dot(N_h, V_h), 1e-4);
 
@@ -582,47 +598,44 @@ void main() {
         vec3 L_fill = normalize((u_light_count >= 2) ? u_light_dirs[1] : vec3(-0.48, -0.22, 0.85));
         vec3 L_rim = normalize(vec3(-0.55, 0.55, -0.62));
         float shadowVis_h = sampleShadowFactor(N_h, L_key);
-        float vis_h = mix(0.62, 1.0, shadowVis_h);
+        float vis_h = mix(0.58, 1.0, shadowVis_h);
 
-        // Luminance-adaptive silky multiple-scattering hair wrap diffuse (warm honey blonde & rich matte-satin darks!)
+        // Rich multi-scattering hair diffuse (deep espresso valleys on dark hair, warm honey-amber valleys on blonde!)
         float ndl_k = dot(N_h, L_key);
         float ndl_f = dot(N_h, L_fill);
-        float k_wrap = clamp((ndl_k + 0.58) / 1.58, 0.0, 1.0) * vis_h;
-        float f_wrap = clamp((ndl_f + 0.60) / 1.60, 0.0, 1.0);
-        float irr_h = clamp(0.64 * k_wrap + 0.28 * f_wrap + 0.08 * pow(NdotV_h, 0.65), 0.0, 1.0);
+        float k_wrap = clamp((ndl_k + 0.48) / 1.48, 0.0, 1.0) * vis_h;
+        float f_wrap = clamp((ndl_f + 0.54) / 1.54, 0.0, 1.0);
+        float irr_h = clamp(0.68 * k_wrap + 0.24 * f_wrap + 0.08 * pow(NdotV_h, 0.65), 0.0, 1.0);
         float hair_luma = dot(baseSrgb, vec3(0.299, 0.587, 0.114));
         float light_k = smoothstep(0.30, 0.68, hair_luma);
-        vec3 dark_sh = vec3(0.50, 0.44, 0.41);
-        vec3 blonde_sh = vec3(0.76, 0.58, 0.34);
+        vec3 dark_sh = vec3(0.34, 0.28, 0.25);
+        vec3 blonde_sh = vec3(0.62, 0.44, 0.22);
         vec3 hair_sh = mix(dark_sh, blonde_sh, light_k);
-        vec3 hair_hi = mix(vec3(1.14, 1.10, 1.06), vec3(1.05, 1.03, 0.99), light_k);
-        vec3 lit_rgb = baseSrgb * mix(hair_sh, hair_hi, smoothstep(0.02, 0.96, irr_h));
+        vec3 hair_hi = mix(vec3(1.16, 1.11, 1.06), vec3(1.06, 1.03, 0.98), light_k);
+        vec3 lit_rgb = baseSrgb * mix(hair_sh, hair_hi, smoothstep(0.02, 0.96, irr_h)) * fiber_ao;
 
-        // Controlled strand-broken Kajiya-Kay / Marschner silky sheen (NO plastic egg bullseye!)
-        float rough_h = clamp(u_roughness, 0.26, 0.88);
+        // Strand-broken Marschner dual-lobe specular (`R` root-shifted glint + `TRT` rich hair-colored sheen!)
+        float rough_h = clamp(u_roughness, 0.20, 0.88);
         vec3 H_k = normalize(L_key + V_h);
-        vec3 N_spec = normalize(mix(N_macro, N_h, 0.45));
-        float strand_shift = shift_noise * 1.65;
-        vec3 T1 = normalize(T_hair + N_spec * (-0.18 + strand_shift));
-        vec3 T2 = normalize(T_hair + N_spec * (0.24 + strand_shift * 1.20));
+        vec3 N_spec = normalize(mix(N_macro, N_h, 0.42));
+        vec3 T1 = normalize(T_hair + N_spec * (-0.14 + strand_shift * 0.85));
+        vec3 T2 = normalize(T_hair + N_spec * (0.22 + strand_shift * 1.10));
         float dotTH1 = clamp(dot(T1, H_k), -1.0, 1.0);
         float sinTH1 = sqrt(max(1e-4, 1.0 - dotTH1 * dotTH1));
         float dotTH2 = clamp(dot(T2, H_k), -1.0, 1.0);
         float sinTH2 = sqrt(max(1e-4, 1.0 - dotTH2 * dotTH2));
-        float spec_gate = smoothstep(-0.18, 0.34, dot(N_macro, L_key)) * vis_h;
-        // Subtle fiber modulation breaks specular ribbon into realistic silky hair strands!
-        float fiber_mod = 0.72 + 0.28 * clamp(0.5 + shift_noise * 3.8, 0.0, 1.0);
-        float p1 = mix(64.0, 20.0, rough_h);
-        float p2 = mix(24.0, 8.0, rough_h);
-        float dark_boost = mix(1.08, 0.42, light_k);
-        vec3 spec_r = vec3(0.98, 0.95, 0.92) * pow(sinTH1, p1) * (u_specular_strength * 0.11 * dark_boost) * spec_gate * fiber_mod;
-        vec3 trt_tint = clamp(baseSrgb * 1.35 + vec3(0.05, 0.035, 0.02), 0.0, 1.0);
-        vec3 spec_trt = trt_tint * pow(sinTH2, p2) * (u_specular_strength * 0.18 * mix(1.05, 0.48, light_k)) * spec_gate * fiber_mod;
+        float spec_gate = smoothstep(-0.18, 0.32, dot(N_macro, L_key)) * vis_h * fiber_ao;
+        float p1 = mix(74.0, 22.0, rough_h);
+        float p2 = mix(26.0, 8.0, rough_h);
+        float dark_boost = mix(1.26, 0.48, light_k);
+        vec3 spec_r = vec3(0.99, 0.96, 0.93) * pow(sinTH1, p1) * (u_specular_strength * 0.17 * dark_boost) * spec_gate;
+        vec3 trt_tint = clamp(baseSrgb * 1.48 + vec3(0.06, 0.04, 0.022), 0.0, 1.0);
+        vec3 spec_trt = trt_tint * pow(sinTH2, p2) * (u_specular_strength * 0.28 * mix(1.16, 0.52, light_k)) * spec_gate;
 
-        // Delicate studio rim separation along silhouette edges
-        float rim_vis = smoothstep(0.04, 0.32, abs(raw_ndv)) * (0.45 + 0.55 * clamp(dot(N_macro, L_rim) * 0.5 + 0.5, 0.0, 1.0));
-        float rim_f = pow(1.0 - NdotV_h, 2.8) * (u_rim_strength * 0.95) * rim_vis;
-        vec3 rim_col = mix(trt_tint, u_rim_color, 0.55);
+        // Silky studio rim backscatter along outer hair silhouettes
+        float rim_vis = smoothstep(0.03, 0.30, abs(raw_ndv)) * (0.48 + 0.52 * clamp(dot(N_macro, L_rim) * 0.5 + 0.5, 0.0, 1.0));
+        float rim_f = pow(1.0 - NdotV_h, 2.6) * (u_rim_strength * 1.15) * rim_vis;
+        vec3 rim_col = mix(trt_tint, u_rim_color, 0.52);
 
         vec3 outSrgb = clamp(lit_rgb + spec_r + spec_trt + rim_col * rim_f, 0.0, 1.0);
         if (u_target_bgra != 0) {

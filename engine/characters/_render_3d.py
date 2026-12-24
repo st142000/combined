@@ -49,6 +49,7 @@ from ._hair_3d import (
     _HAIR_NORM_SIZE,
     build_anatomical_hair_3d,
     build_hair_3d_normal_map,
+    build_hair_3d_strand_data_map,
     deform_hair_3d,
     draw_hair_3d_atlas,
 )
@@ -2563,21 +2564,23 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             hair_atlas = Surface(_HAIR_ATLAS_SIZE, _HAIR_ATLAS_SIZE)
             draw_hair_3d_atlas(hair_atlas, cfg)
             hair_norm_map = build_hair_3d_normal_map(size=_HAIR_NORM_SIZE)
+            hair_strand_map = build_hair_3d_strand_data_map(size=_HAIR_NORM_SIZE)
             mat_hair_cap = GL3DMaterial(
                 color=(1.0, 1.0, 1.0, 1.0),
                 albedo_texture=hair_atlas,
                 normal_texture=hair_norm_map,
-                normal_scale=0.32,
+                normal_scale=0.38,
+                roughness_texture=hair_strand_map,
                 shading_mode="studio_hair",
                 cull_backfaces=False,
                 opacity=1.0,
-                roughness=0.50,
+                roughness=0.40,
                 metallic=0.0,
                 ambient=0.22,
-                specular_strength=0.64,
-                rim_strength=0.085,
+                specular_strength=0.78,
+                rim_strength=0.095,
                 rim_color=(1.0, 0.97, 0.93),
-                env_strength=0.04,
+                env_strength=0.05,
                 cast_shadows=False,
                 receive_shadows=False,
             )
@@ -2586,29 +2589,31 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
                 hair_3d.cap_tris[:, [0, 2, 1]],
                 uvs=hair_3d.cap_uvs, material=mat_hair_cap,
             )
-            mat_hair_cards = GL3DMaterial(
-                color=(1.0, 1.0, 1.0, 1.0),
-                albedo_texture=hair_atlas,
-                normal_texture=hair_norm_map,
-                normal_scale=0.30,
-                shading_mode="studio_hair",
-                cull_backfaces=False,
-                opacity=1.0,
-                roughness=0.45,
-                metallic=0.0,
-                ambient=0.22,
-                specular_strength=0.70,
-                rim_strength=0.095,
-                rim_color=(1.0, 0.97, 0.93),
-                env_strength=0.05,
-                cast_shadows=False,
-                receive_shadows=False,
-            )
-            mesh_head_hair_cards = GL3DMesh(
-                hair_3d.card_verts, hair_3d.card_norms, hair_3d.card_colors,
-                hair_3d.card_tris[:, [0, 2, 1]],
-                uvs=hair_3d.card_uvs, material=mat_hair_cards,
-            )
+            if len(hair_3d.card_tris) > 0:
+                mat_hair_cards = GL3DMaterial(
+                    color=(1.0, 1.0, 1.0, 1.0),
+                    albedo_texture=hair_atlas,
+                    normal_texture=hair_norm_map,
+                    normal_scale=0.36,
+                    roughness_texture=hair_strand_map,
+                    shading_mode="studio_hair",
+                    cull_backfaces=False,
+                    opacity=1.0,
+                    roughness=0.38,
+                    metallic=0.0,
+                    ambient=0.22,
+                    specular_strength=0.82,
+                    rim_strength=0.105,
+                    rim_color=(1.0, 0.97, 0.93),
+                    env_strength=0.05,
+                    cast_shadows=False,
+                    receive_shadows=False,
+                )
+                mesh_head_hair_cards = GL3DMesh(
+                    hair_3d.card_verts, hair_3d.card_norms, hair_3d.card_colors,
+                    hair_3d.card_tris[:, [0, 2, 1]],
+                    uvs=hair_3d.card_uvs, material=mat_hair_cards,
+                )
 
     state = {
         "cfg_sig": cfg_sig,
