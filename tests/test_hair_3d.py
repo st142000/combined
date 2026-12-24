@@ -166,6 +166,43 @@ def test_hair_3d_all_styles_clearance_and_ear_safety() -> None:
                     f"LONG inner lining pokes through outer hair shell at col {_ic} (r_in - r_out={_overshoot:+.3f}u)"
                 )
 
+        # Verify BUN chignon is strictly outward-facing, closed at both poles, and seam-welded (`dN == 0.0000`)!
+        if st == HairStyle.BUN:
+            _n_dv = 44 * 129 + 1
+            _bv = hr.cap_verts[_n_dv:]
+            _bn = hr.cap_norms[_n_dv:]
+            assert len(_bv) >= 33 * 18 + 2, f"BUN missing closed pole caps ({len(_bv)} verts)"
+            _bc = np.mean(_bv, axis=0)
+            _b_rad = _bv - _bc[None, :]
+            _b_cos = np.sum(_bn * _b_rad, axis=1) / np.maximum(1e-6, np.linalg.norm(_b_rad, axis=1))
+            assert float(np.mean(_b_cos)) >= 0.85 and float(np.min(_b_cos)) > 0.0, (
+                f"BUN chignon normals inverted (mean={float(np.mean(_b_cos)):+.3f}, min={float(np.min(_b_cos)):+.3f})"
+            )
+            _b_seam = float(np.linalg.norm(_bn[9 * 33 + 0] - _bn[9 * 33 + 32]))
+            assert _b_seam <= 1e-4, f"BUN chignon seam normal discontinuity (dN={_b_seam:.4f})"
+
+        # Verify rounded unimodal Front crown dome on all rounded styles (eliminates flat-top plateaus!)
+        if st in (HairStyle.SHORT, HairStyle.MEDIUM, HairStyle.SIDE_PART, HairStyle.SPIKY, HairStyle.LONG, HairStyle.BUN):
+            _y_c = float(hr.cap_verts[np.abs(hr.cap_verts[:, 0]) < sp.rx * 0.25, 1].max())
+            _y_m = float(hr.cap_verts[(np.abs(hr.cap_verts[:, 0]) >= sp.rx * 0.45) & (np.abs(hr.cap_verts[:, 0]) <= sp.rx * 0.70), 1].max())
+            assert _y_c >= _y_m + float(sp.ry) * 0.012, (
+                f"{st.value}: flat/boxy crown top (y_ctr={_y_c:.2f} vs y_mid={_y_m:.2f})"
+            )
+
+        # Verify MOHAWK center-back profile is strictly convex from nape to crown (ZERO ducktail bulge or S-dent!)
+        if st == HairStyle.MOHAWK:
+            _mk_angs = [
+                float(np.degrees(np.arctan2(
+                    float(hr.cap_verts[(j + 1) * 129 + 0, 1] - hr.cap_verts[j * 129 + 0, 1]),
+                    float(-(hr.cap_verts[(j + 1) * 129 + 0, 2] - hr.cap_verts[j * 129 + 0, 2])),
+                )))
+                for j in range(1, 38)
+            ]
+            _mk_min_step = min(b - a for a, b in zip(_mk_angs, _mk_angs[1:]))
+            assert _mk_min_step >= -0.25, (
+                f"MOHAWK center-back profile has concave dent/bulge (min turning step={_mk_min_step:+.2f} deg)"
+            )
+
     # Exact Ear-to-Sideburn & Tight Ear-Arch Mathematical Alignment
     for st_chk in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
         cfg_c = replace(base_cfg, hair_style=st_chk)

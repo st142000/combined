@@ -1,0 +1,64 @@
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -640,10 +640,20 @@
+         base_lift = low_t * (1.0 - t_par) + top_t * t_par
+     elif style == HairStyle.MOHAWK:
+         # Lateral distance `|sin(phi) * cos(vl_g * pi/2)|` vanishes smoothly at the crown pole -> zero pole pinch!
++        # Use a broad, strictly convex full-arc sagittal crest envelope (no abrupt `_smoothstep(0.08, 0.28, tv)`
++        # shelf at lower occiput or forehead!) so the back profile sweeps in ONE continuous rounded arc!
+         lat_x = abs(math.sin(phi)) * math.cos(max(-0.98, min(0.98, vl_g)) * 0.5 * math.pi)
+-        crest_env = math.exp(-0.5 * (lat_x / 0.22) ** 2) * _smoothstep(0.08, 0.28, tv)
+-        base_lift = hh * 0.0105 + hh * 0.125 * vol * crest_env
+-        extra_ao = 0.90 + 0.12 * crest_env
++        w_back_mk = _smoothstep(1.20, 2.05, ap)
++        # Back side: rises gently from nape (`vl_g = -0.35`) all the way to upper crown (`vl_g = 0.95`)
++        t_bk_arc = max(0.0, min(1.0, (vl_g - (-0.35)) / 1.30))
++        arc_back = math.sin(0.5 * math.pi * t_bk_arc) ** 1.15
++        # Front side: rises cleanly from forehead hairline (`dv = 0..0.46`) into the rounded crown crest
++        t_fr_arc = max(0.0, min(1.0, dv / 0.46))
++        arc_front = math.sin(0.5 * math.pi * t_fr_arc) ** 0.92
++        arc_long = arc_front * (1.0 - w_back_mk) + arc_back * w_back_mk
++        crest_env = math.exp(-0.5 * (lat_x / 0.22) ** 2) * arc_long
++        base_lift = hh * 0.0105 + hh * 0.118 * vol * crest_env
++        extra_ao = 0.91 + 0.11 * crest_env
+     else:
+         # Child / SPIKY: smooth, naturally rounded dome apex (ZERO isolated central crown bump or side dips!)
+         # with gentle tousled mid-surface texture strictly below the upper crown silhouette (`vl_g <= 0.70`).
+@@ -1241,9 +1251,9 @@
+     sk_norms_grid = np.zeros((n_lat, n_cols, 3), dtype=np.float32)
+ 
+     is_full_style = style in (HairStyle.MEDIUM, HairStyle.SIDE_PART, HairStyle.SPIKY)
+-    side_puff_k = 0.032 if is_full_style else (0.016 if style == HairStyle.SHORT else 0.022)
+-    front_lift_k = 0.012 if is_full_style else 0.007
+-    back_puff_k = 0.020 if is_full_style else 0.010
++    side_puff_k = 0.032 if is_full_style else (0.014 if style in (HairStyle.SHORT, HairStyle.MOHAWK) else 0.022)
++    front_lift_k = 0.012 if is_full_style else (0.002 if style == HairStyle.MOHAWK else 0.007)
++    back_puff_k = 0.020 if is_full_style else (0.000 if style == HairStyle.MOHAWK else 0.010)
+ 
+     phi_ear_ctr = 0.5 * (float(cache.anchors["phi_sb"]) + float(cache.anchors["phi_post"])) + 0.06
+     phi_grid = _build_ear_refined_phi_grid(n_phi=n_phi, phi_ear=phi_ear_ctr)
+diff --git a/tests/test_hair_3d.py b/tests/test_hair_3d.py
+--- a/tests/test_hair_3d.py
++++ b/tests/test_hair_3d.py
+@@ -189,6 +189,20 @@
+                 f"{st.value}: flat/boxy crown top (y_ctr={_y_c:.2f} vs y_mid={_y_m:.2f})"
+             )
+ 
++        # Verify MOHAWK center-back profile is strictly convex from nape to crown (ZERO ducktail bulge or S-dent!)
++        if st == HairStyle.MOHAWK:
++            _mk_angs = [
++                float(np.degrees(np.arctan2(
++                    float(hr.cap_verts[(j + 1) * 129 + 0, 1] - hr.cap_verts[j * 129 + 0, 1]),
++                    float(-(hr.cap_verts[(j + 1) * 129 + 0, 2] - hr.cap_verts[j * 129 + 0, 2])),
++                )))
++                for j in range(1, 38)
++            ]
++            _mk_min_step = min(b - a for a, b in zip(_mk_angs, _mk_angs[1:]))
++            assert _mk_min_step >= -0.25, (
++                f"MOHAWK center-back profile has concave dent/bulge (min turning step={_mk_min_step:+.2f} deg)"
++            )
++
+     # Exact Ear-to-Sideburn & Tight Ear-Arch Mathematical Alignment
+     for st_chk in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
+         cfg_c = replace(base_cfg, hair_style=st_chk)

@@ -1,0 +1,234 @@
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -618,14 +618,16 @@
+         top_t = hh * (0.048 + 0.014 * t_front + 0.008 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+     elif style == HairStyle.SIDE_PART:
++        crown_round = _smootherstep(0.56, 0.96, vl_g)
+         low_t = hh * (0.015 + 0.014 * t_side_band + 0.006 * t_back) * vol
+-        mid_t = hh * (0.046 + 0.026 * t_side_band + 0.015 * t_front) * vol
+-        top_t = hh * (0.070 + 0.018 * t_front + 0.014 * t_side_band) * vol
++        mid_t = hh * (0.046 + 0.023 * t_side_band + 0.013 * t_front) * vol
++        top_t = hh * (0.068 + 0.022 * crown_round + 0.009 * t_front + 0.009 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+     elif style == HairStyle.MEDIUM:
++        crown_round = _smootherstep(0.56, 0.96, vl_g)
+         low_t = hh * (0.016 + 0.016 * t_side_band + 0.007 * t_back) * vol
+-        mid_t = hh * (0.050 + 0.028 * t_side_band + 0.016 * t_front) * vol
+-        top_t = hh * (0.074 + 0.020 * t_front + 0.016 * t_side_band) * vol
++        mid_t = hh * (0.050 + 0.025 * t_side_band + 0.014 * t_front) * vol
++        top_t = hh * (0.072 + 0.024 * crown_round + 0.010 * t_front + 0.010 * t_side_band) * vol
+         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
+     elif style == HairStyle.LONG:
+         low_t = hh * (0.022 + 0.014 * t_side_band + 0.010 * t_back) * vol
+@@ -664,7 +666,8 @@
+     if style in (HairStyle.MEDIUM, HairStyle.SIDE_PART):
+         part_phi = max(-0.85, min(0.85, part_pos * 0.85))
+         sweep_side = _smoothstep(-0.35, 0.65, (phi - part_phi) * (-1.0 if part_phi >= 0.0 else 1.0))
+-        extra_sculpt += hh * 0.010 * vol * sweep_side * t_front * _smoothstep(0.32, 0.72, vl_g)
++        sweep_v = _smoothstep(0.32, 0.62, vl_g) * (1.0 - _smootherstep(0.64, 0.88, vl_g))
++        extra_sculpt += hh * 0.0075 * vol * sweep_side * t_front * sweep_v
+ 
+     tex_mul = 1.45 if texture in ("wavy", "curly") else (1.75 if texture == "coily" else 1.0)
+     flute_env = _smoothstep(0.08, 0.28, dv) * pole_fade
+@@ -1149,8 +1152,8 @@
+     out_uv: List[List[float]],
+     out_t: List[List[int]],
+     out_int: List[bool],
+-) -> None:
+-    """Appends a clean spiral-fluted 3D chignon bun seated smoothly on the upper occiput."""
++) -> Tuple[np.ndarray, int, int, np.ndarray]:
++    """Appends a watertight, outward-wound, seam-welded spiral-fluted 3D chignon bun on the upper occiput."""
+     hh = float(cache.sp.head_h)
+     bun_c, bun_n = cache.eval_pos_nrm(math.pi, 0.28)
+     bun_r = hh * 0.172 * vol
+@@ -1160,29 +1163,50 @@
+     grid = np.zeros((n_v, n_u + 1), dtype=np.int32)
+     for j in range(n_v):
+         tv = j / float(n_v - 1)
+-        lat = -0.45 * math.pi + 0.94 * math.pi * tv
++        lat = -0.44 * math.pi + 0.90 * math.pi * tv
+         cl, sl = math.cos(lat), math.sin(lat)
+         for i in range(n_u + 1):
+             tu = i / float(n_u)
+-            th = tu * 2.0 * math.pi
+-            flute = 1.0 + 0.060 * math.sin(6.0 * th + tv * 5.2) * math.sin(math.pi * tv)
++            th = 0.0 if (i == 0 or i == n_u) else (tu * 2.0 * math.pi)
++            flute = 1.0 + 0.055 * math.sin(6.0 * th + tv * 5.2) * (math.sin(math.pi * tv) ** 1.2)
+             p = center + np.array([
+                 bun_r * 1.04 * flute * cl * math.cos(th),
+                 bun_r * 0.96 * flute * cl * math.sin(th),
+                 -bun_r * 0.80 * flute * sl,
+             ], dtype=np.float64)
+-            ao = (0.80 + 0.20 * tv) * (1.0 + 0.055 * math.sin(6.0 * th + tv * 5.2))
++            ao = (0.84 + 0.16 * tv) * (1.0 + 0.048 * math.sin(6.0 * th + tv * 5.2) * math.sin(math.pi * tv))
+             grid[j, i] = len(out_v)
+             out_v.append([float(p[0]), float(p[1]), float(p[2])])
+             out_c.append([float(ao), float(ao), float(ao), 1.0])
+-            out_uv.append([float(tu), float(tv)])
++            out_uv.append([float(tu), 0.12 + 0.76 * float(tv)])
+             out_int.append(True)
+ 
++    # Closed front & rear pole caps -> 100% watertight chignon with ZERO rear apex hole!
++    p_front = center + np.array([0.0, 0.0, +bun_r * 0.80], dtype=np.float64)
++    v_front = len(out_v)
++    out_v.append([float(p_front[0]), float(p_front[1]), float(p_front[2])])
++    out_c.append([0.84, 0.84, 0.84, 1.0])
++    out_uv.append([0.5, 0.10])
++    out_int.append(True)
++
++    p_rear = center + np.array([0.0, 0.0, -bun_r * 0.80], dtype=np.float64)
++    v_rear = len(out_v)
++    out_v.append([float(p_rear[0]), float(p_rear[1]), float(p_rear[2])])
++    out_c.append([0.98, 0.98, 0.98, 1.0])
++    out_uv.append([0.5, 0.90])
++    out_int.append(True)
++
++    # Outward-facing CCW winding (`a -> c -> b`, `a -> d -> c` since `dp/dth x dp/dlat` points inward!)
+     for j in range(n_v - 1):
+         for i in range(n_u):
+             a, b = int(grid[j, i]), int(grid[j, i + 1])
+             c, d = int(grid[j + 1, i + 1]), int(grid[j + 1, i])
+-            out_t.append([a, b, c]); out_t.append([a, c, d])
++            out_t.append([a, c, b]); out_t.append([a, d, c])
++    for i in range(n_u):
++        out_t.append([v_front, int(grid[0, i]), int(grid[0, i + 1])])
++        out_t.append([v_rear, int(grid[n_v - 1, i + 1]), int(grid[n_v - 1, i])])
++
++    return grid, v_front, v_rear, center.astype(np.float32)
+ 
+ 
+ def _build_unified_hair_manifold(
+@@ -1217,8 +1241,8 @@
+     sk_norms_grid = np.zeros((n_lat, n_cols, 3), dtype=np.float32)
+ 
+     is_full_style = style in (HairStyle.MEDIUM, HairStyle.SIDE_PART, HairStyle.SPIKY)
+-    side_puff_k = 0.036 if is_full_style else (0.016 if style == HairStyle.SHORT else 0.022)
+-    front_lift_k = 0.020 if is_full_style else 0.008
++    side_puff_k = 0.032 if is_full_style else (0.016 if style == HairStyle.SHORT else 0.022)
++    front_lift_k = 0.012 if is_full_style else 0.007
+     back_puff_k = 0.020 if is_full_style else 0.010
+ 
+     phi_ear_ctr = 0.5 * (float(cache.anchors["phi_sb"]) + float(cache.anchors["phi_post"])) + 0.06
+@@ -1252,7 +1276,7 @@
+ 
+             if j >= 2 and ap > 0.14:
+                 t_side_w = math.exp(-0.5 * ((ap - 1.50) / 0.72) ** 2)
+-                t_par_v = _smoothstep(0.06, 0.42, v_lat) * (1.0 - 0.34 * _smoothstep(0.74, 1.0, v_lat))
++                t_par_v = _smoothstep(0.06, 0.42, v_lat) * (1.0 - 0.56 * _smoothstep(0.64, 0.96, v_lat))
+                 ear_top_gate = _smoothstep(
+                     float(sp.ear_y) + float(sp.ear_h) * 0.26,
+                     float(sp.ear_y) + float(sp.ear_h) * 0.56,
+@@ -1263,9 +1287,9 @@
+ 
+             if j >= 2 and ap < 1.35:
+                 t_fr_b = math.exp(-0.5 * (ap / 0.82) ** 2)
+-                t_fr_v = _smoothstep(0.52, 0.74, v_lat) * (1.0 - _smoothstep(0.76, 0.94, v_lat))
++                t_fr_v = _smoothstep(0.46, 0.68, v_lat) * (1.0 - _smoothstep(0.70, 0.90, v_lat))
+                 p[2] += hh * front_lift_k * vol * t_fr_b * t_fr_v * dv_gate
+-                p[1] += hh * (front_lift_k * 0.40) * vol * t_fr_b * t_fr_v * dv_gate
++                p[1] += hh * (front_lift_k * 0.22) * vol * t_fr_b * t_fr_v * dv_gate
+ 
+             if j >= 2 and ap > 1.55:
+                 t_bk_b = _smoothstep(1.55, 2.50, ap)
+@@ -1306,8 +1330,9 @@
+         tris.append([int(grid_idx[j_top, i]), int(grid_idx[j_top, i + 1]), v_pole])
+ 
+     n_dome_t = len(tris)
++    bun_meta: Optional[Tuple[np.ndarray, int, int, np.ndarray]] = None
+     if style == HairStyle.BUN:
+-        _append_sculpted_bun_volume(cache, vol, verts, cols, uvs, tris, is_interior)
++        bun_meta = _append_sculpted_bun_volume(cache, vol, verts, cols, uvs, tris, is_interior)
+ 
+     v_arr = np.asarray(verts, dtype=np.float32)
+     u_sc = hh / 38.0
+@@ -1442,8 +1467,16 @@
+ 
+     ctr_h = np.array([0.0, float(sp.head_cy), float(sp.head_cz)], dtype=np.float32)
+     n_dome_v = v_pole + 1
++    flipped_any = False
+     if float(np.mean(np.sum(n_arr[:n_dome_v] * (v_arr[:n_dome_v] - ctr_h[None, :]), axis=1))) < 0.0:
+         t_arr[:n_dome_t] = t_arr[:n_dome_t, [0, 2, 1]]
++        flipped_any = True
++    if bun_meta is not None and len(t_arr) > n_dome_t:
++        _, _, _, bun_ctr = bun_meta
++        if float(np.mean(np.sum(n_arr[n_dome_v:] * (v_arr[n_dome_v:] - bun_ctr[None, :]), axis=1))) < 0.0:
++            t_arr[n_dome_t:] = t_arr[n_dome_t:, [0, 2, 1]]
++            flipped_any = True
++    if flipped_any:
+         n_arr = compute_normals_numba(v_arr, t_arr)
+ 
+     # Lock perpendicular root-plunge & emergence normals to smooth outward cranial `sk_n` (zero dark rim!)
+@@ -1467,6 +1500,21 @@
+             avg_n /= al
+             n_arr[i0] = avg_n; n_arr[i1] = avg_n
+     n_arr[v_pole] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
++
++    # Exact seam normal welding & pole normals on sculpted 3D chignon bun (`seam_dN == 0.0000`)!
++    if bun_meta is not None:
++        bun_grid, v_bun_front, v_bun_rear, _ = bun_meta
++        n_bv, n_bu_c = bun_grid.shape
++        for jb in range(n_bv):
++            b0, b1 = int(bun_grid[jb, 0]), int(bun_grid[jb, n_bu_c - 1])
++            avg_bn = n_arr[b0] + n_arr[b1]
++            bl = float(np.linalg.norm(avg_bn))
++            if bl > 1e-6:
++                avg_bn /= bl
++                n_arr[b0] = avg_bn
++                n_arr[b1] = avg_bn
++        n_arr[v_bun_front] = np.array([0.0, 0.0, +1.0], dtype=np.float32)
++        n_arr[v_bun_rear] = np.array([0.0, 0.0, -1.0], dtype=np.float32)
+ 
+     return v_arr, n_arr, np.asarray(cols, dtype=np.float32), np.asarray(uvs, dtype=np.float32), t_arr
+ 
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -4534,9 +4534,10 @@
+             _phi_s = (_si / float(_n_hl_s) - 0.5) * (2.0 * math.pi)
+             _vl_s = _hairline_vlat(_phi_s, _hs_enum, _part_hl, anchors=_hl_anc)
+             _ap_s = abs(_phi_s)
+-            # Keep scalp root tint strictly deep INSIDE the 3D hair dome (`-0.175` inset across all 360 deg)
+-            # -> 0/129 hairline columns within blur radius (mathematically impossible for halo to leak onto bare skin!)
+-            _fade_drop = -0.175
++            # Keep scalp root tint strictly deep INSIDE the 3D hair dome (`-0.175` baseline + extra inset over
++            # the posterior-superior ear glide band) -> 0/129 hairline columns bleed on ALL 7 hairstyles!
++            _ear_post_inset = 0.16 * math.exp(-0.5 * ((_ap_s - (_hl_anc["phi_post"] + 0.14)) / 0.25) ** 2)
++            _fade_drop = -0.175 - _ear_post_inset
+             _v_s = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_s - _fade_drop))))
+             _p_scalp.lineTo(_u_s * S, _v_s * S)
+         _p_scalp.close()
+diff --git a/tests/test_hair_3d.py b/tests/test_hair_3d.py
+--- a/tests/test_hair_3d.py
++++ b/tests/test_hair_3d.py
+@@ -166,6 +166,29 @@
+                     f"LONG inner lining pokes through outer hair shell at col {_ic} (r_in - r_out={_overshoot:+.3f}u)"
+                 )
+ 
++        # Verify BUN chignon is strictly outward-facing, closed at both poles, and seam-welded (`dN == 0.0000`)!
++        if st == HairStyle.BUN:
++            _n_dv = 44 * 129 + 1
++            _bv = hr.cap_verts[_n_dv:]
++            _bn = hr.cap_norms[_n_dv:]
++            assert len(_bv) >= 33 * 18 + 2, f"BUN missing closed pole caps ({len(_bv)} verts)"
++            _bc = np.mean(_bv, axis=0)
++            _b_rad = _bv - _bc[None, :]
++            _b_cos = np.sum(_bn * _b_rad, axis=1) / np.maximum(1e-6, np.linalg.norm(_b_rad, axis=1))
++            assert float(np.mean(_b_cos)) >= 0.85 and float(np.min(_b_cos)) > 0.0, (
++                f"BUN chignon normals inverted (mean={float(np.mean(_b_cos)):+.3f}, min={float(np.min(_b_cos)):+.3f})"
++            )
++            _b_seam = float(np.linalg.norm(_bn[9 * 33 + 0] - _bn[9 * 33 + 32]))
++            assert _b_seam <= 1e-4, f"BUN chignon seam normal discontinuity (dN={_b_seam:.4f})"
++
++        # Verify rounded unimodal Front crown dome on all rounded styles (eliminates flat-top plateaus!)
++        if st in (HairStyle.SHORT, HairStyle.MEDIUM, HairStyle.SIDE_PART, HairStyle.SPIKY, HairStyle.LONG, HairStyle.BUN):
++            _y_c = float(hr.cap_verts[np.abs(hr.cap_verts[:, 0]) < sp.rx * 0.25, 1].max())
++            _y_m = float(hr.cap_verts[(np.abs(hr.cap_verts[:, 0]) >= sp.rx * 0.45) & (np.abs(hr.cap_verts[:, 0]) <= sp.rx * 0.70), 1].max())
++            assert _y_c >= _y_m + float(sp.ry) * 0.012, (
++                f"{st.value}: flat/boxy crown top (y_ctr={_y_c:.2f} vs y_mid={_y_m:.2f})"
++            )
++
+     # Exact Ear-to-Sideburn & Tight Ear-Arch Mathematical Alignment
+     for st_chk in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
+         cfg_c = replace(base_cfg, hair_style=st_chk)

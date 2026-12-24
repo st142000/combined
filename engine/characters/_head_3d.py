@@ -4534,9 +4534,10 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
             _phi_s = (_si / float(_n_hl_s) - 0.5) * (2.0 * math.pi)
             _vl_s = _hairline_vlat(_phi_s, _hs_enum, _part_hl, anchors=_hl_anc)
             _ap_s = abs(_phi_s)
-            # Keep scalp root tint strictly deep INSIDE the 3D hair dome (`-0.175` inset across all 360 deg)
-            # -> 0/129 hairline columns within blur radius (mathematically impossible for halo to leak onto bare skin!)
-            _fade_drop = -0.175
+            # Keep scalp root tint strictly deep INSIDE the 3D hair dome (`-0.175` baseline + extra inset over
+            # the posterior-superior ear glide band) -> 0/129 hairline columns bleed on ALL 7 hairstyles!
+            _ear_post_inset = 0.16 * math.exp(-0.5 * ((_ap_s - (_hl_anc["phi_post"] + 0.14)) / 0.25) ** 2)
+            _fade_drop = -0.175 - _ear_post_inset
             _v_s = 0.06 + 0.82 * (0.5 * (1.0 - max(-0.95, min(0.95, _vl_s - _fade_drop))))
             _p_scalp.lineTo(_u_s * S, _v_s * S)
         _p_scalp.close()
