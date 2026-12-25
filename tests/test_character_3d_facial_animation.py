@@ -604,12 +604,12 @@ def test_phase52_realistic_continuous_dental_arches_outward_normals_and_warm_ena
     # 2. Central labial enamel faces stay smooth & forward-facing (NO 90-deg picket-fence dark stripes!)
     for k in ("upper_teeth", "lower_teeth"):
         s0, s1 = pr[k]
-        pts, nrm = mv0[s0:s1], mn0[s0:s1]
-        # Middle labial strip across central & lateral incisors (`|x| < 1.8`, front-most 40% in Z)
-        z_lab = np.percentile(pts[:, 2], 62)
-        lab_c = (np.abs(pts[:, 0]) < 1.8) & (pts[:, 2] >= z_lab) & (np.abs(nrm[:, 1]) < 0.55)
-        assert np.sum(lab_c) >= 20
-        assert float(nrm[lab_c, 2].min()) > 0.70, f"{k}: labial incisors roll off too sharply (min N.z={nrm[lab_c,2].min():+.3f})"
+        # Slice rows iv=1..3 (the 3 visible front labial crown bands of the 9x109 dental ribbon)
+        pts_g = mv0[s0:s1].reshape(9, 109, 3)[1:4].reshape(-1, 3)
+        nrm_g = mn0[s0:s1].reshape(9, 109, 3)[1:4].reshape(-1, 3)
+        lab_c = (np.abs(pts_g[:, 0]) < 1.8) & (np.abs(nrm_g[:, 1]) < 0.55)
+        assert np.sum(lab_c) >= 40
+        assert float(nrm_g[lab_c, 2].min()) > 0.70, f"{k}: labial incisors roll off too sharply (min N.z={nrm_g[lab_c,2].min():+.3f})"
 
     # 3. Clinical exposure & upper-incisor dominance in Viseme D AA and Smile 0.90 (plus deformed outward normals!)
     ch.reset_pose().set_viseme("D", 1.0)
@@ -640,3 +640,75 @@ def test_phase52_realistic_continuous_dental_arches_outward_normals_and_warm_ena
     for k, s0, s1 in (("upper_teeth", ut0, ut1), ("lower_teeth", lt0, lt1)):
         c_m = mcols[s0:s1, :3].mean(axis=0)
         assert c_m[0] > c_m[1] > c_m[2], f"{k}: lost warm ivory chroma in oral shading (mean RGB={c_m.round(3).tolist()})"
+
+
+def test_phase53_biomechanical_facs_d_shaped_smile_laugh_cylindrical_wrap_and_nasolabial_psd() -> None:
+    """Locks Phase 53 biomechanical 3D expressions: D-shaped upper lip (no 2D banana), cylindrical corner wrap, Duchenne AU6 squint, and nasolabial PSD."""
+    from engine.characters.three_d.facial import (
+        EXPRESSION_PRESETS_3D,
+        apply_facial_skin_colors,
+        apply_facial_skin_morph_rest,
+        resolve_facial_state_3d,
+    )
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv0 = bm.sim_verts.astype(np.float64)
+    head_m = ch.body.body_region_id == 5
+    role = ch.body.mouth_vert_role
+    W = ch.body.facial_harmonic_weights
+
+    # 1. Duchenne Grin & Laugh: upper lip MUST be D-shaped (`y_mid_up >= y_corner - 0.15u`, NEVER +0.85u banana!)
+    #    AND corners wrap posteriorly (`dz < -0.55u`) along the curved dental/facial cylinder!
+    for pname in ("duchenne_smile", "laugh"):
+        ch.reset_pose().set_facial_blendshapes(EXPRESSION_PRESETS_3D[pname])
+        st = resolve_facial_state_3d(ch)
+        sv1 = apply_facial_skin_morph_rest(
+            bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+            mouth_vert_role=role, facial_harmonic_weights=W,
+        ).astype(np.float64)
+        mu_mid = head_m & (role == 1) & (np.abs(sv0[:, 0]) < 0.35) & (sv0[:, 2] > 19.5)
+        ml_mid = head_m & (role == 2) & (np.abs(sv0[:, 0]) < 0.35) & (sv0[:, 2] > 19.5)
+        mc = head_m & (role == 3) & (sv0[:, 0] > 4.0)
+        y_up_mid = float(sv1[mu_mid, 1].min())
+        y_lo_mid = float(sv1[ml_mid, 1].max())
+        ic = np.nonzero(mc)[0][np.argmax(sv0[mc, 0])]
+        y_corner = float(sv1[ic, 1])
+        dz_corner = float(sv1[ic, 2] - sv0[ic, 2])
+        assert y_corner <= y_up_mid + 0.15, f"{pname}: banana upper lip detected (y_corner={y_corner:.2f} vs y_up_mid={y_up_mid:.2f})"
+        assert dz_corner < -0.55, f"{pname}: corners failed to wrap posteriorly along dental cylinder (dz={dz_corner:+.2f}u)"
+        assert (y_up_mid - y_lo_mid) > 1.25, f"{pname}: open teeth aperture too narrow ({y_up_mid - y_lo_mid:.2f}u)"
+        # Authentic Duchenne AU6 squint coupling (> 0.25)
+        assert st.squint_L >= 0.28 and st.squint_R >= 0.28, f"{pname}: missing Duchenne eye squint ({st.squint_L:.2f})"
+        # Dynamic warm hemoglobin nasolabial crease shading activates without turning grey
+        cols = apply_facial_skin_colors(bm.render_colors, bm.sim_verts, bm.render_sim_idx, sp, st, head_mask=head_m)
+        diff_c = bm.render_colors[:, :3] - cols[:, :3]
+        assert float(diff_c.max()) > 0.03, f"{pname}: nasolabial dynamic crease shading inactive"
+        peak_i = int(np.argmax(diff_c[:, 2]))
+        assert diff_c[peak_i, 2] > diff_c[peak_i, 0], f"{pname}: crease tint not warm-rosy (dRGB={diff_c[peak_i].tolist()})"
+
+    # 2. All 10 FACS Expression Presets deform cleanly with finite vertices & bounded lower-face edge strain
+    edges_set = set()
+    y_sub_eye = float(sp.eye_y) - float(sp.eye_open_ry) * 1.15
+    for a, b, c in bm.sim_tris:
+        if head_m[a] and head_m[b] and head_m[c]:
+            for u, v in ((a, b), (b, c), (c, a)):
+                if (role[u] < 4 or role[u] == 7) and (role[v] < 4 or role[v] == 7):
+                    if sv0[u, 1] < y_sub_eye and sv0[v, 1] < y_sub_eye:
+                        edges_set.add((min(int(u), int(v)), max(int(u), int(v))))
+    e_ext = np.asarray(sorted(edges_set), dtype=np.int32)
+    e_len0 = np.maximum(1e-5, np.linalg.norm(sv0[e_ext[:, 1]] - sv0[e_ext[:, 0]], axis=1))
+
+    for pname, bs in EXPRESSION_PRESETS_3D.items():
+        ch.reset_pose().set_facial_blendshapes(bs)
+        d = ch.deform(include_garment=False, include_hair=False)
+        assert np.all(np.isfinite(d.body_verts)) and np.all(np.isfinite(d.head_mouth_verts))
+        st = resolve_facial_state_3d(ch)
+        sv1 = apply_facial_skin_morph_rest(
+            bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+            mouth_vert_role=role, facial_harmonic_weights=W,
+        ).astype(np.float64)
+        disp = sv1 - sv0
+        grad = np.linalg.norm(disp[e_ext[:, 1]] - disp[e_ext[:, 0]], axis=1) / e_len0
+        assert float(grad.max()) < 1.65, f"Expression '{pname}' exceeded smooth strain bound (max_grad={grad.max():.3f})"

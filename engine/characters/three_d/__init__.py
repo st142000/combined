@@ -115,6 +115,7 @@ from .motion_clip import (
 )
 from .facial import (
     ARKIT_TO_CANONICAL_BLENDSHAPE,
+    EXPRESSION_PRESETS_3D,
     FacialState3D,
     VISEME_BLENDSHAPES,
     apply_facial_skin_colors,
@@ -243,6 +244,7 @@ __all__ = [
     "FacialState3D",
     "VISEME_BLENDSHAPES",
     "ARKIT_TO_CANONICAL_BLENDSHAPE",
+    "EXPRESSION_PRESETS_3D",
     "resolve_facial_state_3d",
     "apply_facial_skin_colors",
     "apply_facial_skin_morph_rest",

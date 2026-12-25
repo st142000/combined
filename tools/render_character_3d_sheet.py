@@ -25,7 +25,7 @@ if ROOT_DIR not in sys.path:
 
 import skia
 
-from engine.characters import Character3D, WalkCycleConfig
+from engine.characters import Character3D, EXPRESSION_PRESETS_3D, WalkCycleConfig
 from engine.core.surface import Surface
 
 
@@ -81,6 +81,36 @@ def _build_mouth_sheet_poses() -> Tuple[
     return row1, row2
 
 
+def _build_expression_sheet_poses() -> Tuple[
+    List[Tuple[str, Callable[[Character3D], None], str, float]],
+    List[Tuple[str, Callable[[Character3D], None], str, float]],
+]:
+    """Returns a 2x7 close-up sheet showcasing full-face Phase 53 biomechanical FACS 3D expressions."""
+    def _p(name: str) -> Callable[[Character3D], None]:
+        bs = dict(EXPRESSION_PRESETS_3D[name])
+        return lambda c, w=bs: c.reset_pose().pose_idle_3d().set_facial_blendshapes(w)
+
+    row1: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
+        ("Neutral",        _p("neutral"),        "head_closeup",  0.0),
+        ("Polite Smile",   _p("polite_smile"),   "head_closeup",  0.0),
+        ("Duchenne Grin",  _p("duchenne_smile"), "head_closeup",  0.0),
+        ("Laugh",          _p("laugh"),          "head_closeup",  0.0),
+        ("Sad",            _p("sad"),            "head_closeup",  0.0),
+        ("Angry",          _p("angry"),          "head_closeup",  0.0),
+        ("Surprised",      _p("surprised"),      "head_closeup",  0.0),
+    ]
+    row2: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
+        ("Thinking",       _p("thinking"),       "head_closeup",  8.0),
+        ("Wink Smile",     _p("wink_smile"),     "head_closeup",  0.0),
+        ("Skeptical",      _p("skeptical"),      "head_closeup",  8.0),
+        ("Grin 3/4",       _p("duchenne_smile"), "head_closeup", 28.0),
+        ("Laugh 3/4",      _p("laugh"),          "head_closeup", 28.0),
+        ("Viseme D AA",    lambda c: c.reset_pose().pose_idle_3d().set_viseme("D", 1.0), "head_closeup", 10.0),
+        ("Viseme F OO",    lambda c: c.reset_pose().pose_idle_3d().set_viseme("F", 1.0), "head_closeup", 14.0),
+    ]
+    return row1, row2
+
+
 def render_character_3d_sheet(
     preset_name: str = "businessman",
     output_path: str = "character_3d_sheet.png",
@@ -92,7 +122,13 @@ def render_character_3d_sheet(
 ) -> Path:
     """Renders a 2x7 studio contact sheet PNG (`mode='studio'` or `mode='mouth'`) using pure `Character3D`."""
     ch = Character3D.from_preset(preset_name, scale_factor=100.0, subdiv_levels=int(subdiv_levels))
-    loco_row, face_row = _build_mouth_sheet_poses() if str(mode).strip().lower() == "mouth" else _build_sheet_poses()
+    _mode_k = str(mode).strip().lower()
+    if _mode_k == "mouth":
+        loco_row, face_row = _build_mouth_sheet_poses()
+    elif _mode_k == "expression":
+        loco_row, face_row = _build_expression_sheet_poses()
+    else:
+        loco_row, face_row = _build_sheet_poses()
 
     out = Surface(width, height)
     canvas = out.canvas
@@ -164,7 +200,7 @@ def main() -> None:
     parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
     parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
     parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
-    parser.add_argument("--mode", default="studio", choices=("studio", "mouth"), help="Sheet layout: studio (default) or mouth (all 14 mouth shapes).")
+    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression"), help="Sheet layout: studio (default), mouth (all 14 mouth shapes), or expression (all 14 3D FACS expressions).")
     args = parser.parse_args()
     out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv, mode=args.mode)
     print(f"Saved Character3D studio sheet -> {out_file}")

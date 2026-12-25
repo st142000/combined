@@ -3601,7 +3601,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
                         _f_st_ren,
                         head_mask=(hyb.body_region_id == 5),
                     )
-                    if _f_st_ren.jaw_open >= 0.04
+                    if not _f_st_ren.is_neutral()
                     else None
                 )
                 _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, _h_cols_ren)

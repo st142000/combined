@@ -674,7 +674,7 @@ class Character3DRenderer:
 
         f_state = resolve_facial_state_3d(ch)
         body_ren_cols = body.mesh.render_colors
-        if st["is_welded"] and body.welded_head_specs is not None and f_state.jaw_open >= 0.04:
+        if st["is_welded"] and body.welded_head_specs is not None and not f_state.is_neutral():
             body_ren_cols = apply_facial_skin_colors(
                 body_ren_cols,
                 body.mesh.sim_verts,
