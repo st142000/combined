@@ -502,6 +502,47 @@ void main() {
             float rim_vis = smoothstep(0.03, 0.28, raw_ndv) * (0.52 + 0.48 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0));
             float rim_f = pow(1.0 - NdotV_st, 2.7) * (u_rim_strength * 1.25) * rim_vis;
             outSrgb = clamp(lit_rgb + sss_glow + spec_st + u_rim_color * rim_f, 0.0, 1.0);
+        } else if (u_sss_strength > 0.03) {
+            // Phase 52 Wet Dental Enamel & Oral Mucosa PBR (`mat_mouth`: `sss_strength ~ 0.08`):
+            //   - Warm dentin subsurface wrap (red wraps wider than blue -> natural ivory shadow, ZERO cool grey!)
+            //   - Hydrated saliva enamel sheen (`u_clearcoat`) gated by surface luminance so matte dark throat stays dry
+            //   - Zero cool-blue corneal sky-dome reflection glaze & zero artificial white rim inside the mouth!
+            float ndl_k = dot(N_st, L_key);
+            float ndl_f = dot(N_st, L_fill);
+            float ndl_b = dot(N_st, L_bnc);
+            vec3 k_en = vec3(
+                clamp((ndl_k + 0.56) / 1.56, 0.0, 1.0),
+                clamp((ndl_k + 0.44) / 1.44, 0.0, 1.0),
+                clamp((ndl_k + 0.34) / 1.34, 0.0, 1.0)
+            ) * sss_vis;
+            vec3 f_en = vec3(
+                clamp((ndl_f + 0.58) / 1.58, 0.0, 1.0),
+                clamp((ndl_f + 0.48) / 1.48, 0.0, 1.0),
+                clamp((ndl_f + 0.40) / 1.40, 0.0, 1.0)
+            );
+            float b_en = clamp((ndl_b + 0.52) / 1.52, 0.0, 1.0);
+            vec3 irr_en = 0.64 * k_en + 0.28 * f_en + 0.08 * vec3(b_en);
+            vec3 sh_en = vec3(0.62, 0.52, 0.46);
+            vec3 hi_en = vec3(1.04, 1.02, 0.99);
+            vec3 lit_rgb = baseSrgb * mix(sh_en, hi_en, smoothstep(vec3(0.02), vec3(0.95), irr_en));
+
+            // Soft hydrated wet-enamel specular (modulated by base luminance so deep dark throat stays matte!)
+            vec3 spec_en = vec3(0.0);
+            float enamel_luma = dot(baseSrgb, vec3(0.299, 0.587, 0.114));
+            float wet_mask = smoothstep(0.14, 0.52, enamel_luma);
+            if (u_clearcoat > 0.05 && wet_mask > 0.001) {
+                float r_en = clamp(u_clearcoat_roughness, 0.08, 0.35);
+                vec3 H_ek = normalize(L_key + V_st);
+                float ndh_ek = max(dot(N_st, H_ek), 0.0);
+                float D_ek = D_GGX(ndh_ek, r_en);
+                float F_ek = 0.04 + 0.96 * pow(1.0 - max(dot(V_st, H_ek), 0.0), 5.0);
+                float sp_k = D_ek * F_ek * max(ndl_k, 0.0) * (u_clearcoat * 0.32) * wet_mask;
+                vec3 H_ef = normalize(L_fill + V_st);
+                float D_ef = D_GGX(max(dot(N_st, H_ef), 0.0), min(0.45, r_en * 1.45));
+                float sp_f = D_ef * 0.035 * max(ndl_f, 0.0) * (u_clearcoat * 0.14) * wet_mask;
+                spec_en = vec3(1.0, 0.992, 0.978) * clamp(sp_k + sp_f, 0.0, 0.34);
+            }
+            outSrgb = clamp(lit_rgb + spec_en, 0.0, 1.0);
         } else {
             // Non-skin studio head parts (eyeballs with wet corneal clearcoat + alpha-feathered hair brows)
             float ndl_k = dot(N_st, L_key);

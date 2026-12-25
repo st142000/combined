@@ -1157,18 +1157,29 @@ def compute_mouth_interior_colors(
         out_c[:, :3] *= np.float32(s_all)
         return out_c
 
+    # Warm chroma-preserving oral bounce attenuation: light inside a human mouth picks up warm
+    # coral/red bounce from lips, cheeks & tongue (never cool grey linear scaling!).
     part_scales = {
-        "upper_teeth": 0.16 + 0.80 * light_in,
-        "upper_gums":  0.14 + 0.64 * light_in,
-        "lower_teeth": 0.14 + 0.66 * light_in,
-        "lower_gums":  0.12 + 0.56 * light_in,
-        "tongue":      0.14 + 0.70 * light_in,
-        "backdrop":    0.18 + 0.38 * light_in,
+        "upper_teeth": 0.16 + 0.81 * light_in,
+        "upper_gums":  0.14 + 0.68 * light_in,
+        "lower_teeth": 0.14 + 0.64 * light_in,
+        "lower_gums":  0.12 + 0.58 * light_in,
+        "tongue":      0.14 + 0.72 * light_in,
+        "backdrop":    0.20 + 0.30 * light_in,
     }
     for pname, sc in part_scales.items():
         if pname in part_ranges:
             s0, s1 = part_ranges[pname]
-            out_c[s0:s1, :3] *= np.float32(sc)
+            if pname in ("upper_teeth", "lower_teeth"):
+                # Preserve warm ivory/dentin chroma in shadow (R attenuates slower than G, G slower than B!)
+                s_r = np.float32(sc ** 0.82)
+                s_g = np.float32(sc ** 0.96)
+                s_b = np.float32(sc ** 1.12)
+                out_c[s0:s1, 0] *= s_r
+                out_c[s0:s1, 1] *= s_g
+                out_c[s0:s1, 2] *= s_b
+            else:
+                out_c[s0:s1, :3] *= np.float32(sc)
     return out_c
 
 

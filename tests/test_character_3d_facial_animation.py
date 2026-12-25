@@ -567,3 +567,76 @@ def test_phase51_decoupled_exterior_lip_normals_zero_black_band_and_convex_lip_p
     z_stom = float(sv0[mid_m & (role == 1), 2][np.argmin(sv0[mid_m & (role == 1), 1])])
     z_lo_crest = float(sv0[mid_m & (role == 2) & (sv0[:, 1] < float(sp.mouth_y) - 0.35), 2].max())
     assert z_lo_crest >= z_stom + 0.04, f"Lower lip lacks convex forward swell over stomion (z_lo={z_lo_crest:.3f} vs z_stom={z_stom:.3f})"
+
+
+def test_phase52_realistic_continuous_dental_arches_outward_normals_and_warm_enamel() -> None:
+    """Locks Phase 52 dental realism: outward CCW normals on all 6 oral parts, flat-convex labial faces, dominant upper incisors & warm chroma shading."""
+    from engine.characters.three_d.facial import compute_mouth_interior_colors, resolve_facial_state_3d
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    pr = ch.head.mouth_part_ranges
+    assert pr is not None
+
+    mv0 = ch.head.mouth_verts.astype(np.float64)
+    mn0 = ch.head.mouth_norms.astype(np.float64)
+
+    # 1. Strictly outward-facing normals on ALL 6 oral parts (ZERO inside-out `-0.99` normals!)
+    for k in ("upper_teeth", "lower_teeth", "backdrop"):
+        s0, s1 = pr[k]
+        pts, nrm = mv0[s0:s1], mn0[s0:s1]
+        z_thr = np.percentile(pts[:, 2], 72)
+        front = (pts[:, 2] >= z_thr) & (np.abs(pts[:, 0]) < float(sp.mouth_half_w) * 0.45) & (np.abs(nrm[:, 1]) < 0.65)
+        assert np.any(front), f"{k}: empty front labial slice"
+        assert float(nrm[front, 2].mean()) > 0.80, f"{k}: front labial normals inverted or sideways (mean N.z={nrm[front,2].mean():+.3f})"
+    for k in ("upper_gums", "lower_gums"):
+        s0, s1 = pr[k]
+        pts, nrm = mv0[s0:s1], mn0[s0:s1]
+        # First half of rows is the outer labial alveolar wall; second half is the inner lingual wall
+        half_n = len(pts) // 2
+        lab_p, lab_n = pts[:half_n], nrm[:half_n]
+        front_g = (np.abs(lab_p[:, 0]) < float(sp.mouth_half_w) * 0.45) & (np.abs(lab_n[:, 1]) < 0.65)
+        assert np.any(front_g), f"{k}: empty labial gum wall"
+        assert float(lab_n[front_g, 2].mean()) > 0.85, f"{k}: labial gum normals inverted (mean N.z={lab_n[front_g,2].mean():+.3f})"
+    tg0, tg1 = pr["tongue"]
+    assert float(mn0[tg0:tg1, 1].mean()) > 0.35, f"tongue dorsal normals not facing upward ({mn0[tg0:tg1,1].mean():+.3f})"
+
+    # 2. Central labial enamel faces stay smooth & forward-facing (NO 90-deg picket-fence dark stripes!)
+    for k in ("upper_teeth", "lower_teeth"):
+        s0, s1 = pr[k]
+        pts, nrm = mv0[s0:s1], mn0[s0:s1]
+        # Middle labial strip across central & lateral incisors (`|x| < 1.8`, front-most 40% in Z)
+        z_lab = np.percentile(pts[:, 2], 62)
+        lab_c = (np.abs(pts[:, 0]) < 1.8) & (pts[:, 2] >= z_lab) & (np.abs(nrm[:, 1]) < 0.55)
+        assert np.sum(lab_c) >= 20
+        assert float(nrm[lab_c, 2].min()) > 0.70, f"{k}: labial incisors roll off too sharply (min N.z={nrm[lab_c,2].min():+.3f})"
+
+    # 3. Clinical exposure & upper-incisor dominance in Viseme D AA and Smile 0.90 (plus deformed outward normals!)
+    ch.reset_pose().set_viseme("D", 1.0)
+    d_d = ch.deform(include_garment=False, include_hair=False)
+    ut0, ut1 = pr["upper_teeth"]
+    lt0, lt1 = pr["lower_teeth"]
+    # Verify deformed lower teeth normals remain outward-facing after TMJ rotation!
+    lt_d_pts, lt_d_nrm = d_d.head_mouth_verts[lt0:lt1], d_d.head_mouth_norms[lt0:lt1]
+    lt_front = (lt_d_pts[:, 2] >= np.percentile(lt_d_pts[:, 2], 72)) & (np.abs(lt_d_pts[:, 0]) < 1.8) & (np.abs(lt_d_nrm[:, 1]) < 0.65)
+    assert float(lt_d_nrm[lt_front, 2].mean()) > 0.80, f"Deformed lower teeth normals flipped (mean N.z={lt_d_nrm[lt_front,2].mean():+.3f})!"
+
+    bm = ch.body.mesh
+    rrole = ch.body.mouth_vert_role[bm.render_sim_idx]
+    rv = d_d.body_verts
+    mid_r = (np.abs(rv[:, 0]) < 1.0) & (rv[:, 2] > float(sp.head_cz) + 6.0)
+    up_lip_bot = float(rv[mid_r & (rrole == 1), 1].min())
+    lo_lip_top = float(rv[mid_r & (rrole == 2), 1].max())
+    ut_mid = d_d.head_mouth_verts[ut0:ut1]
+    ut_mid = ut_mid[np.abs(ut_mid[:, 0]) < 1.5]
+    lt_mid = lt_d_pts[np.abs(lt_d_pts[:, 0]) < 1.5]
+    ut_vis = up_lip_bot - float(ut_mid[:, 1].min())
+    lt_vis = float(lt_mid[:, 1].max()) - lo_lip_top
+    assert ut_vis >= 0.90, f"Viseme D AA upper incisors barely visible ({ut_vis:.2f}u)"
+    assert ut_vis > lt_vis, f"Upper incisors should dominate lower teeth in Viseme D AA (up={ut_vis:.2f}u vs lo={lt_vis:.2f}u)"
+
+    # 4. Warm chroma-preserving oral shading (R > G > B on both upper & shaded lower teeth, zero grey/blue tint!)
+    mcols = compute_mouth_interior_colors(ch.head.mouth_colors, resolve_facial_state_3d(ch), part_ranges=pr)
+    for k, s0, s1 in (("upper_teeth", ut0, ut1), ("lower_teeth", lt0, lt1)):
+        c_m = mcols[s0:s1, :3].mean(axis=0)
+        assert c_m[0] > c_m[1] > c_m[2], f"{k}: lost warm ivory chroma in oral shading (mean RGB={c_m.round(3).tolist()})"

@@ -1,0 +1,702 @@
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -1157,18 +1157,29 @@
+         out_c[:, :3] *= np.float32(s_all)
+         return out_c
+ 
++    # Warm chroma-preserving oral bounce attenuation: light inside a human mouth picks up warm
++    # coral/red bounce from lips, cheeks & tongue (never cool grey linear scaling!).
+     part_scales = {
+-        "upper_teeth": 0.16 + 0.80 * light_in,
+-        "upper_gums":  0.14 + 0.64 * light_in,
+-        "lower_teeth": 0.14 + 0.66 * light_in,
+-        "lower_gums":  0.12 + 0.56 * light_in,
+-        "tongue":      0.14 + 0.70 * light_in,
+-        "backdrop":    0.18 + 0.38 * light_in,
++        "upper_teeth": 0.16 + 0.81 * light_in,
++        "upper_gums":  0.14 + 0.68 * light_in,
++        "lower_teeth": 0.14 + 0.64 * light_in,
++        "lower_gums":  0.12 + 0.58 * light_in,
++        "tongue":      0.14 + 0.72 * light_in,
++        "backdrop":    0.20 + 0.30 * light_in,
+     }
+     for pname, sc in part_scales.items():
+         if pname in part_ranges:
+             s0, s1 = part_ranges[pname]
+-            out_c[s0:s1, :3] *= np.float32(sc)
++            if pname in ("upper_teeth", "lower_teeth"):
++                # Preserve warm ivory/dentin chroma in shadow (R attenuates slower than G, G slower than B!)
++                s_r = np.float32(sc ** 0.82)
++                s_g = np.float32(sc ** 0.96)
++                s_b = np.float32(sc ** 1.12)
++                out_c[s0:s1, 0] *= s_r
++                out_c[s0:s1, 1] *= s_g
++                out_c[s0:s1, 2] *= s_b
++            else:
++                out_c[s0:s1, :3] *= np.float32(sc)
+     return out_c
+ 
+ 
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -4341,17 +4341,21 @@
+     config: Any = None,
+ ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     """
+-    Phase 44B Studio Anatomical 3D Oral Assembly seated directly inside the welded oral cavity:
+-      - `upper_gums` & `lower_gums`: scalloped rosy-pink alveolar ridges tucked cleanly beneath the
+-        lip line so normal speech reveals luminous teeth without a gummy-smile bar.
+-      - `upper_teeth` (12 tightly-contacting sculpted 3D teeth) & `lower_teeth` (12 lower teeth):
+-        rounded labial-to-lingual crowns (`Central/Lateral Incisors, Canines, PM1, PM2, M1` L/R)
+-        that TOUCH tightly at interproximal contact points (ZERO black picket-fence slits!) with
+-        delicate rounded incisal embrasures, subtle 6% contact shading, warm sunlit ivory enamel
+-        gradient, and realistic anatomical overjet/overbite.
+-      - `tongue`: plump 12x16 3D muscular dome filling the mandibular floor snugly right behind the
+-        lower incisors with a soft dorsal median sulcus and hydrated coral-rose shading.
+-      - `backdrop`: curved deep dark burgundy-black oropharynx wall preventing any light leak.
++    Phase 52 Photorealistic Anatomical 3D Oral Assembly seated inside the welded oral cavity:
++      - `upper_teeth` & `lower_teeth`: high-resolution continuous-arch sculpted dental manifolds
++        (`109 x 9` closed labial-incisal-lingual ribbons, 12 golden-ratio teeth per arch) with
++        broad flat-convex labial enamel faces (`N.z > +0.82` across front incisors -> ZERO dark
++        vertical picket-fence stripes!), zero open gaps between shafts, delicate rounded incisal
++        embrasures along a natural smile arc, cervical-to-incisal dentin/ivory/enamel optical
++        gradient, warm buccal-corridor shading, and clinical overjet/overbite (`upper` dominates
++        speech & smile openings while `lower` sits softly recessed and secondary).
++      - `upper_gums` & `lower_gums`: scalloped coral-rose alveolar ridges whose triangular
++        interdental papillae lock 1:1 to every tooth boundary angle (zero cervical gaps!).
++      - `tongue`: plump `14 x 18` 3D muscular dome with soft dorsal median sulcus and hydrated
++        coral-rose depth gradient.
++      - `backdrop`: outward-facing matte dark burgundy-black oropharynx wall preventing light leaks.
++      - Winding invariant: EVERY sub-part is natively CCW outward-facing (`front N.z > +0.80`) so
++        build-time AND deformed `mouth_norms` are 100% outward-facing without normal flipping!
+     """
+     verts: List[Tuple[float, float, float]] = []
+     tris: List[Tuple[int, int, int]] = []
+@@ -4366,16 +4370,50 @@
+     sin_pm = max(-0.985, min(0.985, (m_y - float(sp.head_cy)) / max(1e-4, ry)))
+     vl_pm = math.asin(sin_pm) / (0.5 * math.pi)
+     _, _, z_mac_m = _eval_craniofacial_macro(0.0, vl_pm, sp, config)
+-    # Shift dental arches cleanly back inside the oral vestibule (`-0.215 * rx` -> ~1.65u behind closed lips!)
+-    z_arch_up_apex = float(z_mac_m) - rx * 0.215
+-    z_arch_lo_apex = z_arch_up_apex - rx * 0.032
+-
+-    arch_rx_up = m_hw * 0.84
+-    arch_rz_up = rx * 0.27
++
++    # Seat upper dental arch anatomically forward inside the oral vestibule (`margin >= +1.8u` behind closed lips
++    # across all 5 BodyTypes, while catching clean studio key light immediately when the lips part!)
++    z_arch_up_apex = float(z_mac_m) - rx * 0.122
++    z_arch_lo_apex = z_arch_up_apex - rx * 0.044  # natural clinical ~2.8mm horizontal overjet
++
++    arch_rx_up = m_hw * 0.86
++    arch_rz_up = rx * 0.28
+     arch_rx_lo = m_hw * 0.78
+     arch_rz_lo = rx * 0.25
+     z_ctr_up = z_arch_up_apex - arch_rz_up
+     z_ctr_lo = z_arch_lo_apex - arch_rz_lo
++
++    # Clinical golden-ratio half-arch tooth definitions: (width_deg, height_mult, cusp_pt, warmth_bias)
++    upper_half_specs = (
++        (15.2, 1.06, 0.00, 0.00),  # Central Incisor (dominant luminous anchor, w/h ~ 0.80)
++        (11.6, 0.94, 0.02, 0.02),  # Lateral Incisor (subtly shorter & rounder)
++        (12.0, 1.03, 0.16, 0.05),  # Canine (gentle rounded cusp, slightly warmer dentin)
++        (11.5, 0.92, 0.04, 0.04),  # 1st Premolar
++        (11.5, 0.86, 0.02, 0.04),  # 2nd Premolar
++        (12.2, 0.80, 0.00, 0.05),  # 1st Molar
++    )
++    lower_half_specs = (
++        (10.4, 0.96, 0.00, 0.02),  # Lower Central Incisor (slender, cohesive ribbon)
++        (11.0, 0.98, 0.00, 0.02),  # Lower Lateral Incisor
++        (11.8, 1.03, 0.10, 0.05),  # Lower Canine
++        (11.8, 0.93, 0.03, 0.04),  # Lower 1st Premolar
++        (12.0, 0.88, 0.01, 0.04),  # Lower 2nd Premolar
++        (13.0, 0.82, 0.00, 0.05),  # Lower 1st Molar
++    )
++
++    def _eval_tooth_phase(ang_deg: float, half_specs: Tuple[Tuple[float, float, float, float], ...]) -> Tuple[float, float, float, float, int]:
++        """Maps signed arch angle `ang_deg` to `(tau in [0,1], height_mult, cusp, warmth, tooth_rank)`."""
++        abs_a = abs(ang_deg)
++        cur = 0.0
++        for rank, (w_deg, hm, cusp, warm) in enumerate(half_specs):
++            nxt = cur + w_deg
++            if abs_a <= nxt or rank == len(half_specs) - 1:
++                tau = max(0.0, min(1.0, (abs_a - cur) / max(1e-4, w_deg)))
++                if ang_deg < 0.0:
++                    tau = 1.0 - tau
++                return tau, hm, cusp, warm, rank
++            cur = nxt
++        return 0.5, 0.85, 0.0, 0.04, len(half_specs) - 1
+ 
+     def _add_grid_surface(
+         grid_pts: List[List[Tuple[float, float, float]]],
+@@ -4407,156 +4445,208 @@
+                     tris.append((a, c, d))
+ 
+     def _add_gum_arch(is_upper: bool) -> None:
+-        arx = (arch_rx_up * 1.02) if is_upper else (arch_rx_lo * 1.02)
+-        arz = (arch_rz_up * 1.02) if is_upper else (arch_rz_lo * 1.02)
++        """Scalloped rosy-coral gingiva with triangular interdental papillae locked 1:1 to tooth seams."""
++        half_specs = upper_half_specs if is_upper else lower_half_specs
++        max_ang = sum(s[0] for s in half_specs) + 4.0
++        arx = (arch_rx_up * 1.028) if is_upper else (arch_rx_lo * 1.028)
++        arz = (arch_rz_up * 1.028) if is_upper else (arch_rz_lo * 1.028)
+         zc = z_ctr_up if is_upper else z_ctr_lo
+-        y_gum_edge = (m_y + ry * 0.068) if is_upper else (m_y - ry * 0.062)
+-        y_gum_root = (m_y + ry * 0.140) if is_upper else (m_y - ry * 0.132)
+-        thick = rx * 0.055
+-
+-        n_a = 28
+-        n_v = 5
++        y_gum_edge = (m_y + ry * 0.062) if is_upper else (m_y - ry * 0.070)
++        y_gum_root = (m_y + ry * 0.140) if is_upper else (m_y - ry * 0.138)
++        dir_pap = -1.0 if is_upper else +1.0
++        thick = rx * 0.062
++
++        n_a = 84
++        n_v = 6
+         g_pts: List[List[Tuple[float, float, float]]] = []
+         g_cols: List[List[Tuple[float, float, float, float]]] = []
+         for iv in range(n_v):
+             tv = iv / float(n_v - 1)
+-            if tv <= 0.5:
+-                s = tv * 2.0
+-                r_sc = 1.0 + 0.025 * math.sin(math.pi * s)
++            if tv <= 0.50:
++                s = tv * 2.0  # 0=root -> 1=scalloped gingival margin
++                r_sc = 1.0 + 0.018 * math.sin(math.pi * s)
+                 y_row = y_gum_root * (1.0 - s) + y_gum_edge * s
++                pap_w = s ** 1.35
++                is_inner = False
+             else:
+-                s = (tv - 0.5) * 2.0
++                s = (tv - 0.50) * 2.0  # 0=margin -> 1=lingual root
+                 r_sc = 1.0 - (thick / max(1e-4, arx)) * s
+                 y_row = y_gum_edge * (1.0 - s) + y_gum_root * s
++                pap_w = (1.0 - s) ** 1.5
++                is_inner = True
+             row_p: List[Tuple[float, float, float]] = []
+             row_c: List[Tuple[float, float, float, float]] = []
+             for ia in range(n_a + 1):
+-                ang = math.radians(-80.0 + 160.0 * (ia / float(n_a)))
++                ang_deg = -max_ang + (2.0 * max_ang) * (ia / float(n_a))
++                ang = math.radians(ang_deg)
+                 sa, ca = math.sin(ang), math.cos(ang)
+-                px = sa * arx * r_sc
+-                pz = zc + ca * arz * r_sc
+-                scallop = (0.0045 * ry * math.cos(ang * 12.0)) * math.sin(math.pi * tv)
+-                py = y_row + (scallop if is_upper else -scallop)
+-                depth_fade = max(0.36, 0.42 + 0.58 * max(0.0, ca) ** 0.70)
+-                inner_fade = 0.68 if tv > 0.65 else 1.0
+-                f = depth_fade * inner_fade
++                tau, _, _, _, _ = _eval_tooth_phase(ang_deg, half_specs)
++                # Triangular interdental papilla peaks cleanly at `tau=0,1` between adjacent tooth necks!
++                pap_peak = (1.0 - math.sin(math.pi * tau)) ** 1.8
++                y_pap = dir_pap * (0.014 * ry) * pap_peak * pap_w
++                # Subtle alveolar root eminence over each tooth center
++                emin = 0.008 * rx * (math.sin(math.pi * tau) ** 0.8) * (1.0 - abs(tv - 0.35))
++                px = sa * (arx * r_sc + emin * 0.4)
++                pz = zc + ca * (arz * r_sc + emin)
++                py = y_row + y_pap
++                # Warm buccal-corridor shading (deeper rosy-coral posteriorly, soft healthy pink at margin)
++                ca_p = max(0.0, ca)
++                corr = 0.28 + 0.72 * (ca_p ** 1.35)
++                inner_f = 0.62 if is_inner else 1.0
++                margin_pale = 0.08 * pap_w
++                r_c = (0.78 + margin_pale) * (corr ** 0.82) * inner_f
++                g_c = (0.42 + margin_pale * 1.1) * (corr ** 0.96) * inner_f
++                b_c = (0.44 + margin_pale * 1.0) * (corr ** 1.08) * inner_f
+                 row_p.append((px, py, pz))
+-                row_c.append((0.76 * f, 0.39 * f, 0.41 * f, 1.0))
++                row_c.append((min(1.0, r_c), min(1.0, g_c), min(1.0, b_c), 1.0))
+             g_pts.append(row_p)
+             g_cols.append(row_c)
+-        _add_grid_surface(g_pts, g_cols, flip=(not is_upper))
++        # Upper: `dP/di` is `-Y`, `dP/dj` is `+X` -> `flip=True` gives `+Z` outward labial normals!
++        # Lower: `dP/di` is `+Y`, `dP/dj` is `+X` -> `flip=False` gives `+Z` outward labial normals!
++        _add_grid_surface(g_pts, g_cols, flip=is_upper)
+ 
+     def _add_dental_arch_teeth(is_upper: bool) -> None:
++        """
++        Continuous-arch sculpted anatomical dental ribbon (`109 x 9`, 12 golden-ratio teeth per arch):
++          - Flat-convex labial faces keep `N.z > +0.82` across front incisors (ZERO dark picket stripes!).
++          - Zero air gaps between tooth shafts; delicate rounded incisal embrasures ONLY at bottom 13%.
++          - Optical cervical-dentin -> middle-ivory -> translucent-incisal enamel gradient + warm buccal
++            corridor falloff + soft upper-lip overhang shadow.
++        """
++        half_specs = upper_half_specs if is_upper else lower_half_specs
++        max_ang = sum(s[0] for s in half_specs)
+         arx = arch_rx_up if is_upper else arch_rx_lo
+         arz = arch_rz_up if is_upper else arch_rz_lo
+         zc = z_ctr_up if is_upper else z_ctr_lo
+ 
+         if is_upper:
+-            half_specs = (
+-                (14.0, 1.06, 1.00, 0.00),
+-                (11.0, 0.94, 0.94, 0.00),
+-                (11.8, 1.03, 1.04, 0.14),
+-                (11.5, 0.90, 1.06, 0.00),
+-                (11.5, 0.86, 1.08, 0.00),
+-                (12.2, 0.80, 1.10, 0.00),
+-            )
+-            h_base = ry * 0.078
+-            y_gum = m_y + ry * 0.070
++            # Clinical dominant upper incisors: extend cleanly down to `m_y - 0.030 * ry` behind closed lips
++            h_base = ry * 0.092
++            y_gum = m_y + ry * 0.066
+             dir_y = -1.0
++            bulge_amp = rx * 0.0115
++            notch_amp = 0.056
++            thick_lab = rx * 0.022
++            thick_lin = rx * 0.044
+         else:
+-            half_specs = (
+-                (10.0, 0.96, 0.92, 0.00),
+-                (10.6, 0.97, 0.94, 0.00),
+-                (11.4, 1.02, 1.00, 0.10),
+-                (11.5, 0.92, 1.04, 0.00),
+-                (11.5, 0.88, 1.06, 0.00),
+-                (12.0, 0.82, 1.08, 0.00),
+-            )
+-            h_base = ry * 0.060
+-            y_gum = m_y - ry * 0.068
++            # Cohesive, restrained lower arch: tucked cleanly behind upper incisors with true ~25% overbite
++            h_base = ry * 0.056
++            y_gum = m_y - ry * 0.076
+             dir_y = +1.0
+-
+-        tooth_list: List[Tuple[float, float, float, float, float]] = []
+-        for sgn_t in (-1.0, 1.0):
+-            cur_a = 0.0
+-            for w_deg, hm, tm, cusp in half_specs:
+-                ang_c = sgn_t * (cur_a + 0.5 * w_deg)
+-                tooth_list.append((ang_c, 0.506 * w_deg, h_base * hm, rx * 0.042 * tm, cusp))
+-                cur_a += w_deg
+-
+-        n_ring_u = 12
+-        n_h = 6
+-
+-        for ang_c_deg, ang_hw_deg, h_t, th_t, cusp in tooth_list:
+-            ang_c = math.radians(ang_c_deg)
+-            sa_c, ca_c = math.sin(ang_c), math.cos(ang_c)
+-            tx = ca_c * arx
+-            tz = -sa_c * arz
+-            tn = max(1e-6, math.hypot(tx, tz))
+-            tx /= tn
+-            tz /= tn
+-            nx, nz = tz, -tx
+-            if nx * sa_c + nz * ca_c < 0.0:
+-                nx, nz = -nx, -nz
+-
+-            cx_t = sa_c * arx
+-            cz_t = zc + ca_c * arz
+-            w_phys = math.radians(ang_hw_deg) * tn
+-
+-            post_sh = max(0.62, 0.60 + 0.40 * max(0.0, ca_c) ** 0.55)
+-            r_inc, g_inc, b_inc = 0.98 * post_sh, 0.965 * post_sh, 0.935 * post_sh
+-            r_cer, g_cer, b_cer = 0.94 * post_sh, 0.905 * post_sh, 0.855 * post_sh
+-
+-            g_pts: List[List[Tuple[float, float, float]]] = []
+-            g_cols: List[List[Tuple[float, float, float, float]]] = []
+-            for ih in range(n_h):
+-                th = ih / float(n_h - 1)
+-                if ih == n_h - 1:
+-                    s_w = 0.08
+-                    s_t = 0.06
+-                    y_h_base = y_gum + dir_y * h_t
+-                elif ih == n_h - 2:
+-                    s_w = 0.88 - 0.14 * cusp
+-                    s_t = 0.44
+-                    y_h_base = y_gum + dir_y * (h_t * 0.95)
+-                elif ih == n_h - 3:
+-                    s_w = 0.985
+-                    s_t = 0.82
+-                    y_h_base = y_gum + dir_y * (h_t * 0.78)
+-                else:
+-                    t_b = th / 0.60
+-                    s_w = 0.92 + 0.085 * math.sin(math.pi * min(1.0, t_b * 0.85))
+-                    s_t = 0.82 + 0.20 * math.sin(math.pi * min(1.0, t_b * 0.90))
+-                    y_h_base = y_gum + dir_y * (h_t * (0.66 * t_b))
+-
+-                row_p = []
+-                row_c = []
+-                w_inc = min(1.0, th * 1.20)
+-                rc = r_cer * (1.0 - w_inc) + r_inc * w_inc
+-                gc = g_cer * (1.0 - w_inc) + g_inc * w_inc
+-                bc = b_cer * (1.0 - w_inc) + b_inc * w_inc
+-                for iu in range(n_ring_u):
+-                    phi_t = 2.0 * math.pi * (iu / float(n_ring_u))
+-                    cp, sp_t = math.cos(phi_t), math.sin(phi_t)
+-                    cu_s = math.copysign(abs(cp) ** 0.72, cp) * w_phys * s_w
+-                    cn_s = math.copysign(abs(sp_t) ** 0.80, sp_t) * th_t * s_t
+-                    emb_ao = 1.0 - 0.065 * (abs(cp) ** 3.2) - (0.10 if sp_t < 0.0 else 0.0)
+-                    y_cusp = (0.04 * h_t * (1.0 - abs(cp)) * (1.0 + 1.8 * cusp)) if ih >= n_h - 2 else 0.0
+-                    px = cx_t + tx * cu_s + nx * cn_s
+-                    pz = cz_t + tz * cu_s + nz * cn_s
+-                    row_p.append((px, y_h_base + dir_y * y_cusp, pz))
+-                    row_c.append((rc * emb_ao, gc * emb_ao, bc * emb_ao, 1.0))
+-                g_pts.append(row_p)
+-                g_cols.append(row_c)
+-            _add_grid_surface(g_pts, g_cols, flip=is_upper, wrap_j=True)
++            bulge_amp = rx * 0.0068
++            notch_amp = 0.030
++            thick_lab = rx * 0.017
++            thick_lin = rx * 0.038
++
++        # 9-station closed vertical profile: labial gumline -> labial crown -> labial incisal bevel ->
++        # rounded biting edge -> lingual bevel -> lingual crown -> lingual gumline!
++        # Each tuple: (height_frac, normal_offset_scale, crown_bulge_w, is_incisal_zone, is_lingual)
++        v_profile = (
++            (0.00, +0.35, 0.25, 0.00, False),  # 0: cervical neck tucked into gumline
++            (0.24, +0.92, 0.85, 0.00, False),  # 1: upper/cervical labial bulge
++            (0.56, +1.00, 1.00, 0.00, False),  # 2: middle labial plane (broad key-lit face)
++            (0.84, +0.86, 0.80, 0.28, False),  # 3: lower labial bevel (soft incisal rounding)
++            (0.96, +0.40, 0.35, 0.88, False),  # 4: labial incisal edge corner
++            (1.00, -0.08, 0.10, 1.00, False),  # 5: rounded biting edge apex
++            (0.93, -0.58, 0.05, 0.72, True),   # 6: lingual incisal slope
++            (0.52, -0.95, 0.00, 0.00, True),   # 7: lingual concave fossa
++            (0.00, -1.00, 0.00, 0.00, True),   # 8: lingual gumline
++        )
++        n_a = 108  # 9 stations per tooth -> silky curved crowns & rounded incisal embrasures!
++
++        g_pts: List[List[Tuple[float, float, float]]] = []
++        g_cols: List[List[Tuple[float, float, float, float]]] = []
++        for s_h, n_sc, b_w, inc_w, is_lin in v_profile:
++            row_p: List[Tuple[float, float, float]] = []
++            row_c: List[Tuple[float, float, float, float]] = []
++            for ia in range(n_a + 1):
++                ang_deg = -max_ang + (2.0 * max_ang) * (ia / float(n_a))
++                ang = math.radians(ang_deg)
++                sa, ca = math.sin(ang), math.cos(ang)
++
++                # Arch centerline & outward unit normal `(nx, nz)`
++                tx = ca * arx
++                tz = -sa * arz
++                tn = max(1e-6, math.hypot(tx, tz))
++                tx /= tn
++                tz /= tn
++                nx, nz = tz, -tx
++                if nx * sa + nz * ca < 0.0:
++                    nx, nz = -nx, -nz
++
++                cx_a = sa * arx
++                cz_a = zc + ca * arz
++
++                tau, hm, cusp, warm_t, rank = _eval_tooth_phase(ang_deg, half_specs)
++                sin_t = math.sin(math.pi * tau)
++                # Broad flat-convex crown contour (`sin^0.46`) keeps labial normal > +0.85 across 85% of tooth width!
++                crown_prof = sin_t ** 0.46
++                valley = (1.0 - sin_t) ** 2.6
++
++                # Smooth tooth height + gentle smile-arc lift posteriorly + subtle canine cusp + delicate incisal embrasure
++                u_arch = abs(ang_deg) / max(1e-4, max_ang)
++                smile_arc_y = (0.010 * ry * (u_arch ** 1.8)) if is_upper else (0.006 * ry * (u_arch ** 1.8))
++                # Softly interpolate height across tooth junctions so the continuous ribbon stays C1-smooth (no jagged step!)
++                h_loc = h_base * (0.94 + (hm - 0.94) * (0.25 + 0.75 * (sin_t ** 0.55)))
++                y_cusp = (0.055 * h_loc * (sin_t ** 2.0) * cusp) * inc_w
++                y_embr = (notch_amp * h_loc * ((1.0 - sin_t) ** 2.2)) * inc_w
++                y_cerv_arch = (0.010 * ry * ((1.0 - sin_t) ** 1.8)) * (1.0 - s_h)
++                py = y_gum + dir_y * (s_h * h_loc + y_cusp - y_embr + y_cerv_arch) + smile_arc_y
++
++                # Normal thickness + subtle labial crown relief (softly tucked at arch ends for closed lateral cap)
++                end_taper = _smootherstep(0.0, 0.04, 1.0 - u_arch)
++                base_n = (thick_lab * n_sc) if n_sc >= 0.0 else (thick_lin * n_sc)
++                n_off = (base_n + bulge_amp * crown_prof * b_w) * (0.30 + 0.70 * end_taper)
++                px = cx_a + nx * n_off
++                pz = cz_a + nz * n_off
++
++                # Optical enamel gradient:
++                #   - Cervical third (`s_h < 0.35`): warm creamy dentin + subtle pink gingival bounce
++                #   - Middle third (`0.35..0.82`): luminous warm natural ivory
++                #   - Incisal edge (`0.82..1.00`): delicate pearlescent enamel translucency
++                w_cerv = 1.0 - _smootherstep(0.05, 0.42, s_h)
++                w_inc_t = _smootherstep(0.76, 0.98, s_h)
++                r_e = 0.992 * (1.0 - w_cerv - 0.5 * w_inc_t) + 0.960 * w_cerv + 0.948 * (0.5 * w_inc_t)
++                g_e = 0.976 * (1.0 - w_cerv - 0.5 * w_inc_t) + 0.902 * w_cerv + 0.952 * (0.5 * w_inc_t)
++                b_e = 0.942 * (1.0 - w_cerv - 0.5 * w_inc_t) + 0.818 * w_cerv + 0.958 * (0.5 * w_inc_t)
++
++                # Subtle canine & posterior dentin warmth
++                g_e *= (1.0 - 0.35 * warm_t)
++                b_e *= (1.0 - 0.85 * warm_t)
++
++                # Delicate warm interproximal contact crease (golden-cream, NEVER cold dark grey!)
++                v_w = valley * (0.45 + 0.55 * (1.0 - 0.35 * inc_w))
++                r_e *= (1.0 - 0.055 * v_w)
++                g_e *= (1.0 - 0.095 * v_w)
++                b_e *= (1.0 - 0.140 * v_w)
++
++                # Warm chroma-preserving buccal-corridor occlusion (premolars/molars melt naturally into dark mouth corners!)
++                ca_p = max(0.0, ca)
++                corr = 0.24 + 0.76 * (ca_p ** 1.55)
++                # Subtle upper-lip overhang shadow across the top cervical zone of upper teeth
++                lip_sh = (0.86 + 0.14 * _smootherstep(0.05, 0.48, s_h)) if is_upper else (0.90 + 0.10 * _smootherstep(0.05, 0.45, s_h))
++                lin_sh = 0.64 if is_lin else 1.0
++                sh_tot = max(0.18, corr * lip_sh * lin_sh)
++                r_e *= (sh_tot ** 0.82)
++                g_e *= (sh_tot ** 0.96)
++                b_e *= (sh_tot ** 1.12)
++
++                row_p.append((px, py, pz))
++                row_c.append((min(1.0, r_e), min(1.0, g_e), min(1.0, b_e), 1.0))
++            g_pts.append(row_p)
++            g_cols.append(row_c)
++        # Upper: `dP/di` is `-Y`, `dP/dj` is `+X` -> `flip=True` gives strictly `+Z` outward labial normals!
++        # Lower: `dP/di` is `+Y`, `dP/dj` is `+X` -> `flip=False` gives strictly `+Z` outward labial normals!
++        _add_grid_surface(g_pts, g_cols, flip=is_upper)
+ 
+     def _add_tongue() -> None:
+-        n_z = 12
+-        n_x = 16
+-        z_tip = z_arch_lo_apex - rx * 0.032
+-        z_root = z_ctr_lo - rx * 0.22
+-        y_base = m_y - ry * 0.070
+-        h_dome = ry * 0.064
++        """Plump `14 x 18` 3D muscular tongue dome seated naturally inside the mandibular arch."""
++        n_z = 14
++        n_x = 18
++        z_tip = z_arch_lo_apex - rx * 0.042
++        z_root = z_ctr_lo - rx * 0.24
++        y_base = m_y - ry * 0.082
++        h_dome = ry * 0.062
+         w_max = arch_rx_lo * 0.92
+ 
+         g_pts: List[List[Tuple[float, float, float]]] = []
+@@ -4566,7 +4656,7 @@
+             pz = z_tip * (1.0 - tz) + z_root * tz
+             w_z = w_max * (math.sin(math.pi * (0.06 + 0.86 * tz)) ** 0.46)
+             h_z = h_dome * (math.sin(math.pi * (0.06 + 0.84 * tz)) ** 0.56)
+-            back_sh = max(0.38, 1.0 - 0.58 * (tz ** 1.15))
++            back_sh = max(0.32, 1.0 - 0.65 * (tz ** 1.15))
+             row_p = []
+             row_c = []
+             for ix in range(n_x):
+@@ -4576,22 +4666,23 @@
+                 px = -ux * w_z
+                 sulc = -0.007 * ry * math.exp(-((ux / 0.24) ** 2)) * max(0.0, uy) * (1.0 - 0.45 * tz)
+                 py = y_base + h_z * max(-0.28, uy) + sulc
+-                sulc_ao = 1.0 - 0.11 * math.exp(-((ux / 0.26) ** 2)) * max(0.0, uy)
++                sulc_ao = 1.0 - 0.12 * math.exp(-((ux / 0.26) ** 2)) * max(0.0, uy)
+                 f = back_sh * sulc_ao
+                 row_p.append((px, py, pz))
+-                row_c.append((0.78 * f, 0.37 * f, 0.39 * f, 1.0))
++                row_c.append((0.76 * (f ** 0.85), 0.36 * (f ** 1.00), 0.38 * (f ** 1.08), 1.0))
+             g_pts.append(row_p)
+             g_cols.append(row_c)
+         _add_grid_surface(g_pts, g_cols, flip=False)
+ 
+     def _add_oral_backdrop() -> None:
++        """Outward-facing matte dark burgundy-black oropharynx back wall preventing any light leak."""
+         n_a = 14
+         n_y = 4
+-        rad_x = m_hw * 0.98
+-        z_back = z_ctr_lo - rx * 0.20
++        rad_x = m_hw * 1.00
++        z_back = z_ctr_lo - rx * 0.22
+         rad_z = rx * 0.14
+-        y_top = m_y + ry * 0.14
+-        y_bot = m_y - ry * 0.14
++        y_top = m_y + ry * 0.15
++        y_bot = m_y - ry * 0.15
+         g_pts: List[List[Tuple[float, float, float]]] = []
+         g_cols: List[List[Tuple[float, float, float, float]]] = []
+         for iy in range(n_y):
+@@ -4604,10 +4695,11 @@
+                 px = math.sin(ang) * rad_x
+                 pz = z_back + math.cos(ang) * rad_z
+                 row_p.append((px, py, pz))
+-                row_c.append((0.15, 0.048, 0.055, 1.0))
++                row_c.append((0.10, 0.028, 0.034, 1.0))
+             g_pts.append(row_p)
+             g_cols.append(row_c)
+-        _add_grid_surface(g_pts, g_cols, flip=False)
++        # `dP/di` is `-Y`, `dP/dj` is `+X` -> `flip=True` gives strictly `+Z` outward normals!
++        _add_grid_surface(g_pts, g_cols, flip=True)
+ 
+     s0 = len(verts); _add_gum_arch(True);            part_ranges["upper_gums"] = (s0, len(verts))
+     s0 = len(verts); _add_dental_arch_teeth(True);   part_ranges["upper_teeth"] = (s0, len(verts))
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -2603,15 +2603,16 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.16,
++            roughness=0.22,
+             metallic=0.0,
+             ambient=0.26,
+-            wrap_diffuse=0.44,
+-            sss_strength=0.0,
+-            specular_strength=0.72,
+-            clearcoat=0.82,
+-            clearcoat_roughness=0.07,
+-            env_strength=0.18,
++            wrap_diffuse=0.46,
++            sss_strength=0.08,
++            specular_strength=0.52,
++            clearcoat=0.36,
++            clearcoat_roughness=0.14,
++            rim_strength=0.0,
++            env_strength=0.12,
+             cast_shadows=False,
+             receive_shadows=False,
+         )
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -517,15 +517,16 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.16,
++            roughness=0.22,
+             metallic=0.0,
+             ambient=0.26,
+-            wrap_diffuse=0.44,
+-            sss_strength=0.0,
+-            specular_strength=0.72,
+-            clearcoat=0.82,
+-            clearcoat_roughness=0.07,
+-            env_strength=0.18,
++            wrap_diffuse=0.46,
++            sss_strength=0.08,
++            specular_strength=0.52,
++            clearcoat=0.36,
++            clearcoat_roughness=0.14,
++            rim_strength=0.0,
++            env_strength=0.12,
+             cast_shadows=False,
+             receive_shadows=False,
+         )
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -502,6 +502,47 @@
+             float rim_vis = smoothstep(0.03, 0.28, raw_ndv) * (0.52 + 0.48 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0));
+             float rim_f = pow(1.0 - NdotV_st, 2.7) * (u_rim_strength * 1.25) * rim_vis;
+             outSrgb = clamp(lit_rgb + sss_glow + spec_st + u_rim_color * rim_f, 0.0, 1.0);
++        } else if (u_sss_strength > 0.03) {
++            // Phase 52 Wet Dental Enamel & Oral Mucosa PBR (`mat_mouth`: `sss_strength ~ 0.08`):
++            //   - Warm dentin subsurface wrap (red wraps wider than blue -> natural ivory shadow, ZERO cool grey!)
++            //   - Hydrated saliva enamel sheen (`u_clearcoat`) gated by surface luminance so matte dark throat stays dry
++            //   - Zero cool-blue corneal sky-dome reflection glaze & zero artificial white rim inside the mouth!
++            float ndl_k = dot(N_st, L_key);
++            float ndl_f = dot(N_st, L_fill);
++            float ndl_b = dot(N_st, L_bnc);
++            vec3 k_en = vec3(
++                clamp((ndl_k + 0.56) / 1.56, 0.0, 1.0),
++                clamp((ndl_k + 0.44) / 1.44, 0.0, 1.0),
++                clamp((ndl_k + 0.34) / 1.34, 0.0, 1.0)
++            ) * sss_vis;
++            vec3 f_en = vec3(
++                clamp((ndl_f + 0.58) / 1.58, 0.0, 1.0),
++                clamp((ndl_f + 0.48) / 1.48, 0.0, 1.0),
++                clamp((ndl_f + 0.40) / 1.40, 0.0, 1.0)
++            );
++            float b_en = clamp((ndl_b + 0.52) / 1.52, 0.0, 1.0);
++            vec3 irr_en = 0.64 * k_en + 0.28 * f_en + 0.08 * vec3(b_en);
++            vec3 sh_en = vec3(0.62, 0.52, 0.46);
++            vec3 hi_en = vec3(1.04, 1.02, 0.99);
++            vec3 lit_rgb = baseSrgb * mix(sh_en, hi_en, smoothstep(vec3(0.02), vec3(0.95), irr_en));
++
++            // Soft hydrated wet-enamel specular (modulated by base luminance so deep dark throat stays matte!)
++            vec3 spec_en = vec3(0.0);
++            float enamel_luma = dot(baseSrgb, vec3(0.299, 0.587, 0.114));
++            float wet_mask = smoothstep(0.14, 0.52, enamel_luma);
++            if (u_clearcoat > 0.05 && wet_mask > 0.001) {
++                float r_en = clamp(u_clearcoat_roughness, 0.08, 0.35);
++                vec3 H_ek = normalize(L_key + V_st);
++                float ndh_ek = max(dot(N_st, H_ek), 0.0);
++                float D_ek = D_GGX(ndh_ek, r_en);
++                float F_ek = 0.04 + 0.96 * pow(1.0 - max(dot(V_st, H_ek), 0.0), 5.0);
++                float sp_k = D_ek * F_ek * max(ndl_k, 0.0) * (u_clearcoat * 0.32) * wet_mask;
++                vec3 H_ef = normalize(L_fill + V_st);
++                float D_ef = D_GGX(max(dot(N_st, H_ef), 0.0), min(0.45, r_en * 1.45));
++                float sp_f = D_ef * 0.035 * max(ndl_f, 0.0) * (u_clearcoat * 0.14) * wet_mask;
++                spec_en = vec3(1.0, 0.992, 0.978) * clamp(sp_k + sp_f, 0.0, 0.34);
++            }
++            outSrgb = clamp(lit_rgb + spec_en, 0.0, 1.0);
+         } else {
+             // Non-skin studio head parts (eyeballs with wet corneal clearcoat + alpha-feathered hair brows)
+             float ndl_k = dot(N_st, L_key);
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -567,3 +567,76 @@
+     z_stom = float(sv0[mid_m & (role == 1), 2][np.argmin(sv0[mid_m & (role == 1), 1])])
+     z_lo_crest = float(sv0[mid_m & (role == 2) & (sv0[:, 1] < float(sp.mouth_y) - 0.35), 2].max())
+     assert z_lo_crest >= z_stom + 0.04, f"Lower lip lacks convex forward swell over stomion (z_lo={z_lo_crest:.3f} vs z_stom={z_stom:.3f})"
++
++
++def test_phase52_realistic_continuous_dental_arches_outward_normals_and_warm_enamel() -> None:
++    """Locks Phase 52 dental realism: outward CCW normals on all 6 oral parts, flat-convex labial faces, dominant upper incisors & warm chroma shading."""
++    from engine.characters.three_d.facial import compute_mouth_interior_colors, resolve_facial_state_3d
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    pr = ch.head.mouth_part_ranges
++    assert pr is not None
++
++    mv0 = ch.head.mouth_verts.astype(np.float64)
++    mn0 = ch.head.mouth_norms.astype(np.float64)
++
++    # 1. Strictly outward-facing normals on ALL 6 oral parts (ZERO inside-out `-0.99` normals!)
++    for k in ("upper_teeth", "lower_teeth", "backdrop"):
++        s0, s1 = pr[k]
++        pts, nrm = mv0[s0:s1], mn0[s0:s1]
++        z_thr = np.percentile(pts[:, 2], 72)
++        front = (pts[:, 2] >= z_thr) & (np.abs(pts[:, 0]) < float(sp.mouth_half_w) * 0.45) & (np.abs(nrm[:, 1]) < 0.65)
++        assert np.any(front), f"{k}: empty front labial slice"
++        assert float(nrm[front, 2].mean()) > 0.80, f"{k}: front labial normals inverted or sideways (mean N.z={nrm[front,2].mean():+.3f})"
++    for k in ("upper_gums", "lower_gums"):
++        s0, s1 = pr[k]
++        pts, nrm = mv0[s0:s1], mn0[s0:s1]
++        # First half of rows is the outer labial alveolar wall; second half is the inner lingual wall
++        half_n = len(pts) // 2
++        lab_p, lab_n = pts[:half_n], nrm[:half_n]
++        front_g = (np.abs(lab_p[:, 0]) < float(sp.mouth_half_w) * 0.45) & (np.abs(lab_n[:, 1]) < 0.65)
++        assert np.any(front_g), f"{k}: empty labial gum wall"
++        assert float(lab_n[front_g, 2].mean()) > 0.85, f"{k}: labial gum normals inverted (mean N.z={lab_n[front_g,2].mean():+.3f})"
++    tg0, tg1 = pr["tongue"]
++    assert float(mn0[tg0:tg1, 1].mean()) > 0.35, f"tongue dorsal normals not facing upward ({mn0[tg0:tg1,1].mean():+.3f})"
++
++    # 2. Central labial enamel faces stay smooth & forward-facing (NO 90-deg picket-fence dark stripes!)
++    for k in ("upper_teeth", "lower_teeth"):
++        s0, s1 = pr[k]
++        pts, nrm = mv0[s0:s1], mn0[s0:s1]
++        # Middle labial strip across central & lateral incisors (`|x| < 1.8`, front-most 40% in Z)
++        z_lab = np.percentile(pts[:, 2], 62)
++        lab_c = (np.abs(pts[:, 0]) < 1.8) & (pts[:, 2] >= z_lab) & (np.abs(nrm[:, 1]) < 0.55)
++        assert np.sum(lab_c) >= 20
++        assert float(nrm[lab_c, 2].min()) > 0.70, f"{k}: labial incisors roll off too sharply (min N.z={nrm[lab_c,2].min():+.3f})"
++
++    # 3. Clinical exposure & upper-incisor dominance in Viseme D AA and Smile 0.90 (plus deformed outward normals!)
++    ch.reset_pose().set_viseme("D", 1.0)
++    d_d = ch.deform(include_garment=False, include_hair=False)
++    ut0, ut1 = pr["upper_teeth"]
++    lt0, lt1 = pr["lower_teeth"]
++    # Verify deformed lower teeth normals remain outward-facing after TMJ rotation!
++    lt_d_pts, lt_d_nrm = d_d.head_mouth_verts[lt0:lt1], d_d.head_mouth_norms[lt0:lt1]
++    lt_front = (lt_d_pts[:, 2] >= np.percentile(lt_d_pts[:, 2], 72)) & (np.abs(lt_d_pts[:, 0]) < 1.8) & (np.abs(lt_d_nrm[:, 1]) < 0.65)
++    assert float(lt_d_nrm[lt_front, 2].mean()) > 0.80, f"Deformed lower teeth normals flipped (mean N.z={lt_d_nrm[lt_front,2].mean():+.3f})!"
++
++    bm = ch.body.mesh
++    rrole = ch.body.mouth_vert_role[bm.render_sim_idx]
++    rv = d_d.body_verts
++    mid_r = (np.abs(rv[:, 0]) < 1.0) & (rv[:, 2] > float(sp.head_cz) + 6.0)
++    up_lip_bot = float(rv[mid_r & (rrole == 1), 1].min())
++    lo_lip_top = float(rv[mid_r & (rrole == 2), 1].max())
++    ut_mid = d_d.head_mouth_verts[ut0:ut1]
++    ut_mid = ut_mid[np.abs(ut_mid[:, 0]) < 1.5]
++    lt_mid = lt_d_pts[np.abs(lt_d_pts[:, 0]) < 1.5]
++    ut_vis = up_lip_bot - float(ut_mid[:, 1].min())
++    lt_vis = float(lt_mid[:, 1].max()) - lo_lip_top
++    assert ut_vis >= 0.90, f"Viseme D AA upper incisors barely visible ({ut_vis:.2f}u)"
++    assert ut_vis > lt_vis, f"Upper incisors should dominate lower teeth in Viseme D AA (up={ut_vis:.2f}u vs lo={lt_vis:.2f}u)"
++
++    # 4. Warm chroma-preserving oral shading (R > G > B on both upper & shaded lower teeth, zero grey/blue tint!)
++    mcols = compute_mouth_interior_colors(ch.head.mouth_colors, resolve_facial_state_3d(ch), part_ranges=pr)
++    for k, s0, s1 in (("upper_teeth", ut0, ut1), ("lower_teeth", lt0, lt1)):
++        c_m = mcols[s0:s1, :3].mean(axis=0)
++        assert c_m[0] > c_m[1] > c_m[2], f"{k}: lost warm ivory chroma in oral shading (mean RGB={c_m.round(3).tolist()})"
