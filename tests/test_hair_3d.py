@@ -271,6 +271,24 @@ def test_hair_3d_textures_archetypes_and_faceshapes() -> None:
         hx = build_anatomical_head_3d(bx, cfg, subdiv_levels=1)
         hrx = build_anatomical_hair_3d(hx, bx.mesh.rest_pose, cfg)
         assert hrx is not None and hrx.skull_clearance_min >= 0.15, f"{nm}: hair build failed or clipped skull"
+        # Landmark-anchored nape consistency & convexity guard across ALL BodyTypes & FaceShapes:
+        if cfg.hair_style != HairStyle.LONG:
+            _sp_n = hx.specs
+            _y_np = float(hrx.cap_verts[1 * 129 + 0, 1])
+            _np_pct = (_y_np - float(_sp_n.chin_y)) / float(_sp_n.head_h)
+            assert 0.165 <= _np_pct <= 0.194, (
+                f"{nm}: center-back nape height out of consistent anatomical range ({_np_pct*100:.1f}% hh above chin)"
+            )
+            _np_angs = [
+                float(np.degrees(np.arctan2(
+                    float(hrx.cap_verts[(j + 1) * 129 + 0, 1] - hrx.cap_verts[j * 129 + 0, 1]),
+                    float(-(hrx.cap_verts[(j + 1) * 129 + 0, 2] - hrx.cap_verts[j * 129 + 0, 2])),
+                )))
+                for j in range(1, 14)
+            ]
+            assert min(b - a for a, b in zip(_np_angs, _np_angs[1:])) >= -0.15, (
+                f"{nm}: nape profile kinked/flared onto neck cylinder"
+            )
 
     # Scale-invariance & bottom-hem smoothness guard (`scale_factor=100` vs `scale_factor=560` used by `test.py`!):
     # Ensures ZERO abrupt outward shoulder-wing flare at high `scale_factor`!

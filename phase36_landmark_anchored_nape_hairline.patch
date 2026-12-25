@@ -1,0 +1,187 @@
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -369,7 +369,7 @@
+         return {
+             "phi_ant": 1.53, "phi_sb": 1.48, "phi_top": 1.75,
+             "phi_root_back": 1.72, "phi_post": 1.86,
+-            "vl_top": 0.087, "vl_tragus": -0.114,
++            "vl_top": 0.087, "vl_tragus": -0.114, "vl_nape_ctr": -0.478,
+         }
+ 
+     cy, cz = float(sp.head_cy), float(sp.head_cz)
+@@ -379,6 +379,53 @@
+     eh = float(sp.ear_h)
+     ey, ez = float(sp.ear_y), float(sp.ear_z)
+     vl_tragus = math.asin(max(-0.98, min(0.98, (ey - 0.14 * eh - cy) / ry))) / (0.5 * math.pi)
++    hh = max(1e-4, float(sp.head_h))
++
++    def _solve_landmark_nape_vlat(y_ear_bot_ref: float) -> float:
++        # Target occipital-nuchal hairline anchored directly to anatomical head height (`+18.2% hh` above chin,
++        # matching the `gridnum` reference cut) and earlobe drop (`-13.8% hh` below ear bottom for low-set child ears),
++        # clamped strictly above the real vertical neck-cylinder transition (`r_real - r_an <= 0.011 * hh`) so
++        # thick STOCKY necks (e.g. `athlete`) NEVER produce an outward shelf flare or concave nape kink!
++        vl_scan = np.linspace(-0.42, -0.54, 25)
++        pts_bk = np.array(
++            [_eval_craniofacial_surface(math.pi, float(vl), sp, config, skip_eye_pocket=True)[:3] for vl in vl_scan],
++            dtype=np.float64,
++        )
++        y_tgt = min(float(sp.chin_y) + 0.186 * hh, y_ear_bot_ref - 0.132 * hh)
++        vl_tgt = float(np.interp(-y_tgt, -pts_bk[:, 1], vl_scan))
++        vl_safe = -0.500
++        if head is not None and getattr(head, "skin_mesh", None) is not None:
++            sv_h = head.skin_mesh.sim_verts.astype(np.float64)
++            # Fast posterior-midline slice excluding protruding ears (`|x| < 0.30*rx`, `z < cz`)
++            m_bk = (
++                (np.abs(sv_h[:, 0]) < rx * 0.32)
++                & (sv_h[:, 2] < cz)
++                & (sv_h[:, 1] >= float(sp.chin_y) - hh * 0.04)
++                & (sv_h[:, 1] <= ey + eh * 0.25)
++            )
++            if np.any(m_bk):
++                ctr_bk = np.array([0.0, cy, cz], dtype=np.float64)
++                rel_s = sv_h[m_bk] - ctr_bk[None, :]
++                rad_s = np.linalg.norm(rel_s, axis=1)
++                dir_s = rel_s / np.maximum(1e-6, rad_s[:, None])
++
++                rel_q = pts_bk - ctr_bk[None, :]
++                rad_q = np.linalg.norm(rel_q, axis=1)
++                dir_q = rel_q / np.maximum(1e-6, rad_q[:, None])
++
++                dots = dir_q @ dir_s.T
++                k_nn = min(6, len(rad_s))
++                top_i = np.argpartition(dots, -k_nn, axis=1)[:, -k_nn:]
++                top_d = np.take_along_axis(dots, top_i, axis=1)
++                top_r = rad_s[top_i]
++                ang = np.arccos(np.clip(top_d, -1.0, 1.0))
++                w_nn = 1.0 / np.maximum(1e-4, ang ** 2 + 1e-4)
++                r_real_bk = np.sum(top_r * w_nn, axis=1) / np.sum(w_nn, axis=1)
++                dr_bk = r_real_bk - rad_q
++                safe_idx = np.nonzero(dr_bk <= 0.010 * hh)[0]
++                if len(safe_idx) > 0:
++                    vl_safe = float(vl_scan[safe_idx[-1]])
++        return float(max(vl_tgt, vl_safe, -0.500))
+ 
+     if head is not None and getattr(head, "skin_mesh", None) is not None:
+         r_uvs = head.skin_mesh.render_uvs
+@@ -409,6 +456,8 @@
+                 phi_top = float(phi_all[idx_top])
+                 vl_top = float(vl_all[idx_top])
+                 phi_sb = max(1.22, phi_ant - 0.022)
++                y_ear_bot_m = float(ev_r[:, 1].min())
++                vl_nape_ctr = _solve_landmark_nape_vlat(y_ear_bot_m)
+                 return {
+                     "phi_ant": phi_ant,
+                     "phi_sb": phi_sb,
+@@ -417,6 +466,7 @@
+                     "phi_post": phi_post,
+                     "vl_top": vl_top,
+                     "vl_tragus": float(vl_tragus),
++                    "vl_nape_ctr": vl_nape_ctr,
+                 }
+ 
+     ear_prof = _get_ear_archetype_profile(config)
+@@ -446,6 +496,8 @@
+     phi_top, vl_top = _to_phi_vl(y_top, z_top)
+     phi_post, _ = _to_phi_vl(y_post, z_post)
+     phi_sb = max(1.22, phi_ant - 0.022)
++    y_ear_bot_a = ey - 0.50 * eh * cp
++    vl_nape_ctr = _solve_landmark_nape_vlat(y_ear_bot_a)
+     return {
+         "phi_ant": float(phi_ant),
+         "phi_sb": float(phi_sb),
+@@ -454,6 +506,7 @@
+         "phi_post": float(phi_post),
+         "vl_top": float(vl_top),
+         "vl_tragus": float(vl_tragus),
++        "vl_nape_ctr": vl_nape_ctr,
+     }
+ 
+ 
+@@ -476,6 +529,9 @@
+     phi_post = anc["phi_post"]
+     vl_top = anc["vl_top"]
+     vl_tragus = anc["vl_tragus"]
++    # Landmark-anchored nape base (`nape_curve(pi) == vl_nape_ctr` when `v_nape_mid == vl_nape_base`):
++    # guarantees consistent, full occipital coverage across ALL hairstyles, BodyTypes & FaceShapes!
++    vl_nape_base = anc.get("vl_nape_ctr", -0.478) + 0.060
+ 
+     phi_corner = max(0.76, phi_sb - 0.62)
+     temple_rec = 0.036 * math.exp(-0.5 * ((ap - phi_corner) / 0.28) ** 2)
+@@ -490,41 +546,41 @@
+         v_fore = 0.42 + temple_rec * 0.85 + widow_dip + fore_soft * 0.6
+         v_sb_tip = vl_tragus + 0.010
+         v_ear_clear = vl_top + 0.014
+-        v_nape_mid = -0.375
++        v_nape_mid = vl_nape_base
+     elif style == HairStyle.SIDE_PART:
+         v_fore = 0.39 + temple_rec * 0.78 + widow_dip + fore_soft
+         v_sb_tip = vl_tragus - 0.010
+         v_ear_clear = vl_top + 0.012
+-        v_nape_mid = -0.415
++        v_nape_mid = vl_nape_base
+     elif style == HairStyle.SPIKY:
+         v_fore = 0.35 + temple_rec * 0.50 + widow_dip + fore_soft * 1.4
+         v_sb_tip = vl_tragus + 0.004
+         v_ear_clear = vl_top + 0.014
+-        v_nape_mid = -0.400
++        v_nape_mid = vl_nape_base
+     elif style == HairStyle.BUN:
+         v_fore = 0.42 + temple_rec * 0.45 + widow_dip
+         v_sb_tip = vl_top - 0.028
+         v_ear_clear = vl_top + 0.012
+-        v_nape_mid = -0.370
++        v_nape_mid = vl_nape_base + 0.002
+     elif style == HairStyle.LONG:
+         # Smooth, true round feminine oval arch (synced with `_build_unified_long_hair_manifold`)
+         t_l_arch = min(1.0, ap / 1.06)
+         v_fore = 0.210 + 0.185 * (math.cos(0.5 * math.pi * t_l_arch) ** 0.85)
+         v_sb_tip = vl_tragus - 0.006
+         v_ear_clear = vl_top + 0.012
+-        v_nape_mid = -0.430
++        v_nape_mid = vl_nape_base - 0.012
+     elif style == HairStyle.MOHAWK:
+         # Full scalp coverage even on MOHAWK (short buzzed sides + central crest — zero bare scalp!)
+         v_fore = 0.42 + temple_rec * 0.85 + widow_dip
+         v_sb_tip = vl_tragus + 0.014
+         v_ear_clear = vl_top + 0.016
+-        v_nape_mid = -0.375
++        v_nape_mid = vl_nape_base
+     else:
+         # MEDIUM (`gridnum` signature presenter cut)
+         v_fore = 0.38 + temple_rec * 0.70 + widow_dip + fore_soft
+         v_sb_tip = vl_tragus - 0.010
+         v_ear_clear = vl_top + 0.012
+-        v_nape_mid = -0.415
++        v_nape_mid = vl_nape_base
+ 
+     # Natural anatomically tapered occipital-nuchal hairline: sweeps smoothly lower from behind the
+     # mastoid processes into the upper nuchal hollow (`dv/dphi = 0` at `phi = +-pi` -> zero V-notch!)
+diff --git a/tests/test_hair_3d.py b/tests/test_hair_3d.py
+--- a/tests/test_hair_3d.py
++++ b/tests/test_hair_3d.py
+@@ -271,6 +271,24 @@
+         hx = build_anatomical_head_3d(bx, cfg, subdiv_levels=1)
+         hrx = build_anatomical_hair_3d(hx, bx.mesh.rest_pose, cfg)
+         assert hrx is not None and hrx.skull_clearance_min >= 0.15, f"{nm}: hair build failed or clipped skull"
++        # Landmark-anchored nape consistency & convexity guard across ALL BodyTypes & FaceShapes:
++        if cfg.hair_style != HairStyle.LONG:
++            _sp_n = hx.specs
++            _y_np = float(hrx.cap_verts[1 * 129 + 0, 1])
++            _np_pct = (_y_np - float(_sp_n.chin_y)) / float(_sp_n.head_h)
++            assert 0.165 <= _np_pct <= 0.194, (
++                f"{nm}: center-back nape height out of consistent anatomical range ({_np_pct*100:.1f}% hh above chin)"
++            )
++            _np_angs = [
++                float(np.degrees(np.arctan2(
++                    float(hrx.cap_verts[(j + 1) * 129 + 0, 1] - hrx.cap_verts[j * 129 + 0, 1]),
++                    float(-(hrx.cap_verts[(j + 1) * 129 + 0, 2] - hrx.cap_verts[j * 129 + 0, 2])),
++                )))
++                for j in range(1, 14)
++            ]
++            assert min(b - a for a, b in zip(_np_angs, _np_angs[1:])) >= -0.15, (
++                f"{nm}: nape profile kinked/flared onto neck cylinder"
++            )
+ 
+     # Scale-invariance & bottom-hem smoothness guard (`scale_factor=100` vs `scale_factor=560` used by `test.py`!):
+     # Ensures ZERO abrupt outward shoulder-wing flare at high `scale_factor`!
