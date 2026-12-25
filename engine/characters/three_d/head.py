@@ -152,6 +152,7 @@ class Head3DData:
     eye_wet_norms: Optional[np.ndarray] = None
     eye_wet_tris: Optional[np.ndarray] = None
     eye_wet_colors: Optional[np.ndarray] = None
+    mouth_part_ranges: Optional[Dict[str, Tuple[int, int]]] = None
 
 
 def _smoothstep(edge0: float, edge1: float, x: float) -> float:
@@ -984,7 +985,13 @@ def append_welded_head_and_neck_l0(
     iz_ear0, iz_ear1 = 3, 6
     iy_ear0, iy_ear1 = 2, 7
 
-    # Create all cube-sphere boundary vertices (excluding interiors of neck, bilateral eye, and bilateral ear portals)
+    # Phase 44 Studio Mouth Topology: symmetric `10x2` (`24`-gon) orbicularis oris mouth portal on `+Z` face!
+    # Spans `ix in [1..11], iy in [0..2], iz=12`, sitting cleanly below subnasale & above chin across all presets.
+    ix_m0, ix_m1 = 1, 11
+    iy_m0, iy_m1 = 0, 2
+    iy_mm = 1
+
+    # Create all cube-sphere boundary vertices (excluding interiors of neck, eye, ear, and mouth portals)
     v_map: Dict[Tuple[int, int, int], int] = {}
     for ix in range(n_grid + 1):
         for iy in range(n_grid + 1):
@@ -994,6 +1001,8 @@ def append_welded_head_and_neck_l0(
                 if (iy == 0) and (ix0 < ix < ix1) and (iz0 < iz < iz1):
                     continue
                 if (iz == n_grid) and (iy == iy_em) and ((0 < ix < 4) or (8 < ix < 12)):
+                    continue
+                if (iz == n_grid) and (iy == iy_mm) and (ix_m0 < ix < ix_m1):
                     continue
                 if (ix in (0, n_grid)) and (iy_ear0 < iy < iy_ear1) and (iz_ear0 < iz < iz_ear1):
                     continue
@@ -1256,7 +1265,8 @@ def append_welded_head_and_neck_l0(
         for b in range(n_grid):
             # Front (+Z minus bilateral 4x2 eye portals), Back (-Z), Right/Left (+/-X minus bilateral 3x5 ear portals), Top (+Y), Bottom (-Y minus neck portal)
             in_eye_portal = (iy_e0 <= b < iy_e1) and ((0 <= a < 4) or (8 <= a < 12))
-            if not in_eye_portal:
+            in_mouth_portal = (iy_m0 <= b < iy_m1) and (ix_m0 <= a < ix_m1)
+            if (not in_eye_portal) and (not in_mouth_portal):
                 _add_fq((a, b, n_grid), (a + 1, b, n_grid), (a + 1, b + 1, n_grid), (a, b + 1, n_grid))
             _add_fq((a + 1, b, 0), (a, b, 0), (a, b + 1, 0), (a + 1, b + 1, 0))
             in_ear_portal = (iy_ear0 <= b < iy_ear1) and (iz_ear0 <= a < iz_ear1)
@@ -1472,6 +1482,228 @@ def append_welded_head_and_neck_l0(
                 builder.add_quad(q0, q1, q2, q3, zone="head_eyelid_socket", uvs=[uv_cap] * 4, is_skin=True)
             else:
                 builder.add_quad(q1, q0, q3, q2, zone="head_eyelid_socket", uvs=[uv_cap] * 4, is_skin=True)
+
+    # ── Phase 44 Studio Welded Concentric Orbicularis Oris Mouth Portal & Watertight 3D Oral Cavity ──
+    # Replaces the `10x2` (`24`-gon) mouth portal with 7 concentric all-quad loops (`ring_0 .. ring_6`)
+    # + a watertight `20`-quad (`10x2`) back pharynx cap:
+    #   - `ring_0` (perioral frame) -> `ring_1` (cutaneous lip / white roll) -> `ring_2` (outer vermilion border) ->
+    #     `ring_3` (convex vermilion pillow crest) -> `ring_4` (inner wet stomion seam, 100% sealed at rest!) ->
+    #     `ring_5` (inner labial mucosa collar) -> `ring_6` (deep oral vestibule) -> `20`-quad back pharynx cap.
+    # Align lateral mouth-portal mid-sides `(ix_m0, iy_mm)` & `(ix_m1, iy_mm)` cleanly to the commissure elevation
+    # so `ring_0 -> ring_1 -> ring_2` radiates outward with 0 twisted/bowtie corner quads across all 5 FaceShapes!
+    y_comm_ref = float(sp.mouth_y) + float(sp.ry) * 0.015
+    for ix_lat_m in (ix_m0, ix_m1):
+        vid_lm = v_map[(ix_lat_m, iy_mm, n_grid)]
+        p_lm = builder.verts[vid_lm]
+        y_lm = float(p_lm[1]) * 0.25 + y_comm_ref * 0.75
+        sin_lm = max(-0.985, min(0.985, (y_lm - float(sp.head_cy)) / max(1e-4, float(sp.ry))))
+        vl_lm = math.asin(sin_lm) / (0.5 * math.pi)
+        xr_lm = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_lm, sp, config)[0]))
+        phi_lm = math.asin(max(-0.985, min(0.985, float(p_lm[0]) / xr_lm)))
+        _, _, z_lm = _eval_craniofacial_macro(phi_lm, vl_lm, sp, config)
+        builder.verts[vid_lm] = [float(p_lm[0]), float(y_lm), float(z_lm)]
+
+    if sp.is_child:
+        for ix_mc in range(ix_m0 + 1, ix_m1):
+            vid_mc = v_map[(ix_mc, iy_m0, n_grid)]
+            p_mc = builder.verts[vid_mc]
+            w_mc = math.sin(math.pi * float(ix_mc - ix_m0) / float(ix_m1 - ix_m0)) ** 0.7
+            y_mc = max(float(sp.chin_y) + float(sp.ry) * 0.14, float(p_mc[1]) - float(sp.ry) * 0.042 * w_mc)
+            sin_mc = max(-0.985, min(0.985, (y_mc - float(sp.head_cy)) / max(1e-4, float(sp.ry))))
+            vl_mc = math.asin(sin_mc) / (0.5 * math.pi)
+            xr_mc = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_mc, sp, config)[0]))
+            phi_mc = math.asin(max(-0.985, min(0.985, float(p_mc[0]) / xr_mc)))
+            _, _, z_mc = _eval_craniofacial_macro(phi_mc, vl_mc, sp, config)
+            builder.verts[vid_mc] = [float(p_mc[0]), float(y_mc), float(z_mc)]
+
+    m_ring_0_keys: List[Tuple[int, int, int]] = (
+        [(ix_m0, iy_mm, n_grid)]
+        + [(ix_q, iy_m0, n_grid) for ix_q in range(ix_m0, ix_m1 + 1)]
+        + [(ix_m1, iy_mm, n_grid)]
+        + [(ix_q, iy_m1, n_grid) for ix_q in range(ix_m1, ix_m0 - 1, -1)]
+    )
+    m_ring_0: List[int] = [v_map[k_m] for k_m in m_ring_0_keys]
+    assert len(m_ring_0) == 24
+
+    _u_11 = (-0.91, -0.77, -0.60, -0.41, -0.21, 0.0, 0.21, 0.41, 0.60, 0.77, 0.91)
+    _mouth_u24: List[float] = [-1.0] + list(_u_11) + [1.0] + list(reversed(_u_11))
+
+    def _mouth_surf_pt(x_w: float, y_w: float) -> Tuple[float, float, float]:
+        sin_p = max(-0.985, min(0.985, (y_w - float(sp.head_cy)) / max(1e-4, float(sp.ry))))
+        vl_p = math.asin(sin_p) / (0.5 * math.pi)
+        xr_p = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_p, sp, config)[0]))
+        phi_p = math.asin(max(-0.985, min(0.985, x_w / xr_p)))
+        for _ in range(2):
+            _, my_p, _ = _eval_craniofacial_macro(phi_p, vl_p, sp, config)
+            vl_p = max(-0.99, min(0.99, vl_p + (y_w - my_p) / max(1e-4, float(sp.ry) * 1.45)))
+            xr_p = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_p, sp, config)[0]))
+            phi_p = math.asin(max(-0.985, min(0.985, x_w / xr_p)))
+        mx_p, my_p, mz_p = _eval_craniofacial_macro(phi_p, vl_p, sp, config)
+        _, _, fz_p, _ = _eval_craniofacial_surface(phi_p, vl_p, sp, config, skip_eye_pocket=True)
+        return float(mx_p), float(my_p), float(fz_p)
+
+    def _mouth_macro_z(x_w: float, y_w: float) -> float:
+        sin_p = max(-0.985, min(0.985, (y_w - float(sp.head_cy)) / max(1e-4, float(sp.ry))))
+        vl_p = math.asin(sin_p) / (0.5 * math.pi)
+        xr_p = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_p, sp, config)[0]))
+        phi_p = math.asin(max(-0.985, min(0.985, x_w / xr_p)))
+        _, _, mz_p = _eval_craniofacial_macro(phi_p, vl_p, sp, config)
+        return float(mz_p)
+
+    def _mouth_pt_uv(pt: np.ndarray, *, y_bias: float = 0.0) -> Tuple[float, float]:
+        sin_ph = max(-0.96, min(0.96, float(pt[0]) / max(1e-4, float(sp.rx))))
+        phi_u = math.asin(sin_ph)
+        sin_ps = max(-0.98, min(0.98, (float(pt[1]) + y_bias - float(sp.head_cy)) / max(1e-4, float(sp.ry))))
+        vl_u = math.asin(sin_ps) / (0.5 * math.pi)
+        u = 0.04 + 0.92 * (0.5 + phi_u / (2.0 * math.pi))
+        v = 0.06 + 0.82 * (0.5 * (1.0 - vl_u))
+        return float(u), float(v)
+
+    m_ring_1: List[int] = []
+    m_ring_2: List[int] = []
+    m_ring_3: List[int] = []
+    m_ring_4: List[int] = []
+    m_ring_5: List[int] = []
+    m_ring_6: List[int] = []
+
+    z_cav_back = float(sp.head_cz) + float(sp.rz_front) * 0.14
+    m_hw_s = float(sp.mouth_half_w)
+    ry_m = float(sp.ry)
+    rx_m = float(sp.rx)
+    lf_m = float(sp.lip_full)
+
+    for k_m in range(24):
+        p0_m = np.asarray(builder.verts[m_ring_0[k_m]], dtype=np.float64)
+        u_m = _mouth_u24[k_m]
+        abs_u = abs(u_m)
+        is_m_lo = (1 <= k_m <= 11)
+        is_m_up = (13 <= k_m <= 23)
+        is_m_corner = (k_m in (0, 12))
+
+        tub_dip = -ry_m * 0.008 * _gauss(u_m, 0.18)
+        part_y_k = float(sp.mouth_y) + tub_dip + ry_m * 0.015 * (u_m * u_m)
+        env_k = (1.0 - _smootherstep(0.0, 1.06, abs_u)) ** 0.85
+        cupid_k = 1.0 + 0.22 * _gauss(abs_u - 0.22, 0.16) - 0.15 * _gauss(u_m, 0.11)
+        lip_h_u_k = ry_m * 0.058 * lf_m * (0.28 + 0.72 * env_k) * cupid_k
+        lip_h_l_k = ry_m * (0.060 if sp.is_child else 0.068) * lf_m * (0.26 + 0.74 * env_k)
+
+        x_lip_k = u_m * m_hw_s * (1.03 if is_m_corner else 1.00)
+        z_mac_k = _mouth_macro_z(x_lip_k, part_y_k)
+        z_bar_k = z_mac_k + rx_m * 0.044 * _gauss(u_m, 0.85) * _gauss(part_y_k - float(sp.mouth_y) - ry_m * 0.065, ry_m * 0.165)
+
+        if is_m_up:
+            y_r2 = part_y_k + lip_h_u_k
+            y_r3 = part_y_k + lip_h_u_k * 0.46
+            y_r4 = part_y_k + 0.008
+            z_r2_surf = _mouth_surf_pt(x_lip_k, y_r2)[2]
+            z_r2 = z_r2_surf - rx_m * (0.022 * env_k)
+            z_r3_target = z_bar_k + rx_m * lf_m * (0.044 * env_k + 0.010 * _gauss(u_m, 0.18))
+            z_r3 = max(z_r2 + rx_m * 0.003 * (1.0 - 0.85 * env_k), z_r3_target)
+            z_r4 = min(z_r3 - rx_m * 0.020, z_bar_k - rx_m * (0.018 * env_k + 0.022 * (1.0 - env_k)))
+            # Flush inner labial shelf (`part_y + 0.014`) seals closed lips cleanly at L2 Catmull-Clark!
+            y_r5 = part_y_k + 0.014 + ry_m * (0.004 * env_k)
+            y_r6 = float(sp.mouth_y) + ry_m * (0.110 + 0.050 * env_k)
+        elif is_m_lo:
+            y_r2 = part_y_k - lip_h_l_k
+            y_r3 = part_y_k - lip_h_l_k * 0.44
+            y_r4 = part_y_k - 0.008
+            z_r2_surf = _mouth_surf_pt(x_lip_k, y_r2)[2]
+            z_r2 = z_r2_surf - rx_m * (0.014 * env_k)
+            z_r3_target = z_bar_k + rx_m * (0.022 if sp.is_child else 0.020) * lf_m * env_k - rx_m * 0.020 * env_k
+            z_r3 = max(z_r2 + rx_m * 0.003 * (1.0 - 0.85 * env_k), z_r3_target)
+            z_r4 = min(z_r3 - rx_m * 0.020, z_bar_k - rx_m * (0.028 * env_k + 0.022 * (1.0 - env_k)))
+            y_r5 = part_y_k - 0.014 - ry_m * (0.004 * env_k)
+            y_r6 = float(sp.mouth_y) - ry_m * (0.110 + 0.050 * env_k)
+        else:
+            # Commissure corner (`k=0, 12`): exact monotonic swell matching adjacent lip stations (`0` bowties!)
+            y_r2 = part_y_k
+            y_r3 = part_y_k
+            y_r4 = part_y_k
+            z_c0 = _mouth_surf_pt(x_lip_k, part_y_k)[2]
+            z_r2 = z_c0
+            z_r3 = z_c0 + rx_m * 0.003
+            z_r4 = z_c0 - rx_m * 0.020
+            y_r5 = part_y_k
+            y_r6 = float(sp.mouth_y)
+
+        p2_m = np.array([x_lip_k, y_r2, z_r2], dtype=np.float64)
+        p3_m = np.array([x_lip_k * (0.995 if not is_m_corner else 0.992), y_r3, z_r3], dtype=np.float64)
+        p4_m = np.array([x_lip_k * (0.985 if not is_m_corner else 0.970), y_r4, z_r4], dtype=np.float64)
+
+        t_r1 = 0.50 if is_m_corner else 0.54
+        x_r1 = p0_m[0] * (1.0 - t_r1) + p2_m[0] * t_r1
+        y_r1 = p0_m[1] * (1.0 - t_r1) + p2_m[1] * t_r1
+        # Keep `m_ring_1` on macro contour (`mz`) so post-subdivision detail projection applies `(fz - mz)` exactly ONCE!
+        z_r1 = _mouth_macro_z(x_r1, y_r1)
+        p1_m = np.array([x_r1, y_r1, z_r1], dtype=np.float64)
+
+        z_r5 = z_r4 - rx_m * 0.135
+        x_r5 = x_lip_k * (0.955 if not is_m_corner else 0.925)
+        p5_m = np.array([x_r5, y_r5, z_r5], dtype=np.float64)
+
+        x_r6 = u_m * m_hw_s * 1.04
+        z_r6 = max(z_cav_back, z_r5 - rx_m * 0.36)
+        p6_m = np.array([x_r6, y_r6, z_r6], dtype=np.float64)
+
+        m_ring_1.append(builder.add_vert((float(p1_m[0]), float(p1_m[1]), float(p1_m[2])), {b_head: 1.0}, tether=1.0, ao=1.0))
+        m_ring_2.append(builder.add_vert((float(p2_m[0]), float(p2_m[1]), float(p2_m[2])), {b_head: 1.0}, tether=1.0, ao=1.0))
+        m_ring_3.append(builder.add_vert((float(p3_m[0]), float(p3_m[1]), float(p3_m[2])), {b_head: 1.0}, tether=1.0, ao=1.0))
+        m_ring_4.append(builder.add_vert((float(p4_m[0]), float(p4_m[1]), float(p4_m[2])), {b_head: 1.0}, tether=1.0, ao=1.0))
+        m_ring_5.append(builder.add_vert((float(p5_m[0]), float(p5_m[1]), float(p5_m[2])), {b_head: 1.0}, tether=1.0, ao=0.65))
+        m_ring_6.append(builder.add_vert((float(p6_m[0]), float(p6_m[1]), float(p6_m[2])), {b_head: 1.0}, tether=1.0, ao=0.48))
+
+    mouth_ring_chain = (
+        (m_ring_0, m_ring_1, "outer"),
+        (m_ring_1, m_ring_2, "outer"),
+        (m_ring_2, m_ring_3, "lip"),
+        (m_ring_3, m_ring_4, "lip"),
+        (m_ring_4, m_ring_5, "cavity"),
+        (m_ring_5, m_ring_6, "cavity"),
+    )
+    uv_mcav = _mouth_pt_uv(np.array([0.0, float(sp.mouth_y), z_cav_back], dtype=np.float64))
+    for ra_m, rb_m, kind_m in mouth_ring_chain:
+        for k_m in range(24):
+            kn_m = (k_m + 1) % 24
+            is_lo_q = (k_m < 12)
+            if kind_m == "outer":
+                zn_m = "head_mouth_outer"
+                yb_m = 0.0
+            elif kind_m == "lip":
+                zn_m = "head_mouth_lip_lo" if is_lo_q else "head_mouth_lip_up"
+                yb_m = (-0.005 * ry_m) if is_lo_q else (+0.005 * ry_m)
+            else:
+                zn_m = "head_mouth_cavity_lo" if is_lo_q else "head_mouth_cavity_up"
+                yb_m = 0.0
+            q_m_ids = (ra_m[k_m], ra_m[kn_m], rb_m[kn_m], rb_m[k_m])
+            if kind_m == "cavity":
+                q_m_uvs = [uv_mcav] * 4
+            else:
+                q_m_uvs = [_mouth_pt_uv(np.asarray(builder.verts[vid], dtype=np.float64), y_bias=yb_m) for vid in q_m_ids]
+            builder.add_quad(q_m_ids[0], q_m_ids[1], q_m_ids[2], q_m_ids[3], zone=zn_m, uvs=q_m_uvs, is_skin=True)
+
+    r6_pts = np.asarray([builder.verts[vid] for vid in m_ring_6], dtype=np.float64)
+    z_pharynx = float(np.min(r6_pts[:, 2])) - rx_m * 0.08
+    m_mid_cap: List[int] = [m_ring_6[0]]
+    for i_mc in range(1, 10):
+        u_c = _u_11[i_mc]
+        m_mid_cap.append(
+            builder.add_vert(
+                (float(u_c * m_hw_s * 1.04), float(sp.mouth_y), float(z_pharynx)),
+                {b_head: 1.0}, tether=1.0, ao=0.42,
+            )
+        )
+    m_mid_cap.append(m_ring_6[12])
+    m_bot_cap = [m_ring_6[1 + i_c] for i_c in range(11)]
+    m_top_cap = [m_ring_6[23 - i_c] for i_c in range(11)]
+    for i_c in range(10):
+        builder.add_quad(
+            m_bot_cap[i_c], m_bot_cap[i_c + 1], m_mid_cap[i_c + 1], m_mid_cap[i_c],
+            zone="head_mouth_cavity_back", uvs=[uv_mcav] * 4, is_skin=True,
+        )
+        builder.add_quad(
+            m_mid_cap[i_c], m_mid_cap[i_c + 1], m_top_cap[i_c + 1], m_top_cap[i_c],
+            zone="head_mouth_cavity_back", uvs=[uv_mcav] * 4, is_skin=True,
+        )
 
     # ── Phase-6B Sketch-Matched Studio Welded 3D Human Ears (11-Ring Folded Helix Undercut + S-Curve Lobule!) ──
     # Extrudes BOTH ears directly out of the bilateral `3x5` (`16`-gon) cranial portals (`ix=n_grid` Right, `ix=0` Left)
@@ -2008,6 +2240,7 @@ def apply_welded_head_detail_and_harmonic_neck(
     is_eyelid_outer_sim: Optional[np.ndarray] = None,
     is_ear_sim: Optional[np.ndarray] = None,
     is_ear_front_sim: Optional[np.ndarray] = None,
+    mouth_vert_role: Optional[np.ndarray] = None,
 ) -> None:
     """
     Post-subdivision refinement for the welded Head + Neck + Body manifold:
@@ -2029,6 +2262,7 @@ def apply_welded_head_detail_and_harmonic_neck(
     #    `ny ~ -1`) can NEVER be teleported forward onto the front chin wall (eliminates 100% of submental folds!).
     ao_sim = np.ones(n_sv, dtype=np.float32)
     has_welded_eye_loops = (is_eyelid_inner_sim is not None) and bool(np.any(is_eyelid_inner_sim))
+    has_welded_mouth = (mouth_vert_role is not None) and bool(np.any(mouth_vert_role > 0))
     tint_rgb = np.ones((n_sv, 3), dtype=np.float32)
     if subdiv_levels >= 1 and np.any(is_head_skin_sim):
         pre_n = compute_normals_numba(sv, mesh.sim_tris)
@@ -2044,6 +2278,10 @@ def apply_welded_head_detail_and_harmonic_neck(
             # (`w_eye_blend`) so brow hood & infraorbital cheek flow with ZERO stair-step AND full clinical Hertel/InfVec!
             if is_ear_sim is not None and bool(is_ear_sim[vi]):
                 continue
+            if has_welded_mouth:
+                m_r = int(mouth_vert_role[vi])
+                if 1 <= m_r <= 6:
+                    continue
             if has_welded_eye_loops:
                 if (is_eyelid_socket_sim is not None and bool(is_eyelid_socket_sim[vi])) or (
                     is_eyelid_rim_sim is not None and bool(is_eyelid_rim_sim[vi])
@@ -2071,6 +2309,12 @@ def apply_welded_head_detail_and_harmonic_neck(
                     (y - float(sp.eye_y)) / max(1e-4, float(sp.eye_open_ry) * 1.44),
                 )
                 w_snap *= _smootherstep(1.00, 1.98, r_e_env)
+            if has_welded_mouth:
+                r_m_env = math.hypot(
+                    abs(x) / max(1e-4, float(sp.mouth_half_w) * 1.05),
+                    (y - float(sp.mouth_y)) / max(1e-4, float(sp.ry) * 0.105 * float(sp.lip_full)),
+                )
+                w_snap *= _smootherstep(0.95, 1.55, r_m_env)
             if w_snap <= 1e-4:
                 continue
             sin_p = max(-0.999, min(0.999, (y - float(sp.head_cy)) * inv_ry))
@@ -2288,6 +2532,36 @@ def apply_welded_head_detail_and_harmonic_neck(
                         tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.05 * oh_e))
                         tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.09 * oh_e))
 
+        if has_welded_mouth:
+            m_out_idx = np.nonzero(mouth_vert_role == 7)[0]
+            if len(m_out_idx) > 0:
+                for _ in range(3):
+                    upd_m = np.empty((len(m_out_idx), 3), dtype=np.float32)
+                    for ii_m, vi in enumerate(m_out_idx):
+                        st_n = int(nbr_offsets[vi])
+                        en_n = int(nbr_offsets[vi + 1])
+                        if en_n <= st_n:
+                            upd_m[ii_m] = sv[vi]
+                            continue
+                        nbs = nbr_indices[st_n:en_n]
+                        avg_p = np.mean(sv[nbs], axis=0)
+                        upd_m[ii_m] = sv[vi] * 0.65 + avg_p * 0.35
+                    sv[m_out_idx] = upd_m
+
+            cav_idx = np.nonzero((mouth_vert_role >= 4) & (mouth_vert_role <= 6))[0]
+            if len(cav_idx) > 0:
+                z_front_m = float(sp.head_cz) + float(sp.rz_front) * 0.90
+                z_deep_m = float(sp.head_cz) + float(sp.rz_front) * 0.36
+                for vi in cav_idx:
+                    if int(mouth_vert_role[vi]) == 6:
+                        d_cav = 1.0
+                    else:
+                        d_cav = _smootherstep(z_front_m, z_deep_m, float(sv[vi, 2]))
+                    ao_sim[vi] = np.float32(0.92 * (1.0 - d_cav) + 0.42 * d_cav)
+                    tint_rgb[vi, 0] = np.float32(0.84 * (1.0 - d_cav) + 0.22 * d_cav)
+                    tint_rgb[vi, 1] = np.float32(0.48 * (1.0 - d_cav) + 0.070 * d_cav)
+                    tint_rgb[vi, 2] = np.float32(0.50 * (1.0 - d_cav) + 0.080 * d_cav)
+
         # Propagate refined facial AO, eyelid margin tint & exact front-face UVs onto head_skin render vertices
         if np.any(tri_mask_head_skin):
             hs_ridx = np.unique(mesh.render_tris[tri_mask_head_skin])
@@ -2307,15 +2581,18 @@ def apply_welded_head_detail_and_harmonic_neck(
                     continue
                 if has_welded_eye_loops and is_eyelid_socket_sim is not None and bool(is_eyelid_socket_sim[si]) and not (is_eyelid_rim_sim is not None and bool(is_eyelid_rim_sim[si])):
                     continue
+                m_role_u = int(mouth_vert_role[si]) if has_welded_mouth else 0
+                if 4 <= m_role_u <= 6:
+                    continue
                 nz_u = float(pre_n[si, 2])
-                if nz_u <= 0.18 and not (has_welded_eye_loops and is_eyelid_inner_sim[si]):
+                if nz_u <= 0.18 and not (has_welded_eye_loops and is_eyelid_inner_sim[si]) and not (1 <= m_role_u <= 3):
                     continue
                 vx, vy, vz = float(sv[si, 0]), float(sv[si, 1]), float(sv[si, 2])
                 dx_u = vx / rx_s
                 dz_u = (vz - cz_s) / rzf_s
                 cphi_u = dz_u / max(1e-5, math.hypot(dx_u, dz_u))
                 if cphi_u > 0.18 and vy >= float(sp.chin_y) + ry_s * 0.02:
-                    if has_welded_eye_loops and is_eyelid_inner_sim[si]:
+                    if (has_welded_eye_loops and is_eyelid_inner_sim[si]) or (1 <= m_role_u <= 3):
                         w_u = 1.0
                     else:
                         w_u = (
@@ -2325,7 +2602,8 @@ def apply_welded_head_detail_and_harmonic_neck(
                         )
                     sin_ph = max(-0.96, min(0.96, vx / rx_s))
                     phi_u = math.asin(sin_ph)
-                    sin_ps = max(-0.98, min(0.98, (vy - cy_s) / ry_s))
+                    vy_uv = vy + (0.005 * ry_s if m_role_u == 1 else (-0.005 * ry_s if m_role_u == 2 else 0.0))
+                    sin_ps = max(-0.98, min(0.98, (vy_uv - cy_s) / ry_s))
                     v_lat_u = math.asin(sin_ps) / (0.5 * math.pi)
                     u_tgt = 0.04 + 0.92 * (0.5 + phi_u / (2.0 * math.pi))
                     v_tgt = 0.06 + 0.82 * (0.5 * (1.0 - v_lat_u))
@@ -3688,7 +3966,7 @@ def _eval_eyeball_lid_shadow_colors(
     env_u = np.clip(s_u / 0.965, 0.0, 1.0) ** 0.78
     med_dip = -math.radians(1.8) * (np.maximum(0.0, 1.0 - t_pos) ** 2.5)
     canthal_y = float(sp.eye_tilt_rad) * 0.42 * u_ap + med_dip
-    ay_up_lid = math.radians(up_deg) * env_u + canthal_y - lid_drop_rad
+    ay_up_lid = math.radians(up_deg) * env_u + canthal_y - lid_drop_rad * env_u
 
     # Soft arched cast shadow starting ~11.5 deg below the upper lid margin and deepening smoothly under the lid
     dist_below_lid = ay_up_lid - ay_h  # positive below lid, <= 0 under lid
@@ -3986,45 +4264,291 @@ def _build_3d_eyebrows(
     return v_arr, n_arr, t_arr, c_arr, uv_arr
 
 
-def _build_3d_mouth_interior(sp: HeadLandmarkSpecs) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Builds curved 3D upper & lower ivory dental arches + oral cavity deeply recessed behind closed lips."""
+def _build_3d_mouth_interior(
+    sp: HeadLandmarkSpecs,
+    config: Any = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Phase 44B Studio Anatomical 3D Oral Assembly seated directly inside the welded oral cavity:
+      - `upper_gums` & `lower_gums`: scalloped rosy-pink alveolar ridges tucked cleanly beneath the
+        lip line so normal speech reveals luminous teeth without a gummy-smile bar.
+      - `upper_teeth` (12 tightly-contacting sculpted 3D teeth) & `lower_teeth` (12 lower teeth):
+        rounded labial-to-lingual crowns (`Central/Lateral Incisors, Canines, PM1, PM2, M1` L/R)
+        that TOUCH tightly at interproximal contact points (ZERO black picket-fence slits!) with
+        delicate rounded incisal embrasures, subtle 6% contact shading, warm sunlit ivory enamel
+        gradient, and realistic anatomical overjet/overbite.
+      - `tongue`: plump 12x16 3D muscular dome filling the mandibular floor snugly right behind the
+        lower incisors with a soft dorsal median sulcus and hydrated coral-rose shading.
+      - `backdrop`: curved deep dark burgundy-black oropharynx wall preventing any light leak.
+    """
     verts: List[Tuple[float, float, float]] = []
     tris: List[Tuple[int, int, int]] = []
     cols: List[Tuple[float, float, float, float]] = []
+    part_ranges: Dict[str, Tuple[int, int]] = {}
 
-    z_mouth_back = sp.head_cz + sp.rz_front * 0.30
-    r_arch = sp.mouth_half_w * 0.84
+    ry = float(sp.ry)
+    rx = float(sp.rx)
+    m_y = float(sp.mouth_y)
+    m_hw = float(sp.mouth_half_w)
 
-    def _add_arch_strip(y_top: float, y_bot: float, rad_x: float, rad_z: float, col: Tuple[float, float, float, float]) -> None:
+    sin_pm = max(-0.985, min(0.985, (m_y - float(sp.head_cy)) / max(1e-4, ry)))
+    vl_pm = math.asin(sin_pm) / (0.5 * math.pi)
+    _, _, z_mac_m = _eval_craniofacial_macro(0.0, vl_pm, sp, config)
+    z_arch_up_apex = float(z_mac_m) - rx * 0.140
+    z_arch_lo_apex = z_arch_up_apex - rx * 0.030
+
+    arch_rx_up = m_hw * 0.84
+    arch_rz_up = rx * 0.27
+    arch_rx_lo = m_hw * 0.78
+    arch_rz_lo = rx * 0.25
+    z_ctr_up = z_arch_up_apex - arch_rz_up
+    z_ctr_lo = z_arch_lo_apex - arch_rz_lo
+
+    def _add_grid_surface(
+        grid_pts: List[List[Tuple[float, float, float]]],
+        grid_cols: List[List[Tuple[float, float, float, float]]],
+        *,
+        flip: bool = False,
+        wrap_j: bool = False,
+    ) -> None:
+        ni = len(grid_pts)
+        nj = len(grid_pts[0])
         base = len(verts)
-        n_s = 12
-        for i in range(n_s + 1):
-            ang = math.radians(-64.0 + 128.0 * (i / float(n_s)))
-            px = math.sin(ang) * rad_x
-            pz = z_mouth_back + math.cos(ang) * rad_z
-            verts.append((px, y_top, pz))
-            verts.append((px, y_bot, pz))
-            cols.append(col)
-            cols.append((col[0] * 0.90, col[1] * 0.90, col[2] * 0.92, 1.0))
-        for i in range(n_s):
-            a0, b0 = base + i * 2, base + i * 2 + 1
-            a1, b1 = base + (i + 1) * 2, base + (i + 1) * 2 + 1
-            tris.append((a0, b0, b1))
-            tris.append((a0, b1, a1))
+        for i_g in range(ni):
+            for j_g in range(nj):
+                verts.append(grid_pts[i_g][j_g])
+                cols.append(grid_cols[i_g][j_g])
+        j_lim = nj if wrap_j else (nj - 1)
+        for i_g in range(ni - 1):
+            for j_g in range(j_lim):
+                jn = (j_g + 1) % nj
+                a = base + i_g * nj + j_g
+                b = base + i_g * nj + jn
+                c = base + (i_g + 1) * nj + jn
+                d = base + (i_g + 1) * nj + j_g
+                if flip:
+                    tris.append((a, c, b))
+                    tris.append((a, d, c))
+                else:
+                    tris.append((a, b, c))
+                    tris.append((a, c, d))
 
-    ivory = (0.95, 0.94, 0.91, 1.0)
-    _add_arch_strip(sp.mouth_y + sp.ry * 0.045, sp.mouth_y + sp.ry * 0.004, r_arch * 0.92, sp.rx * 0.10, ivory)
-    _add_arch_strip(sp.mouth_y - sp.ry * 0.006, sp.mouth_y - sp.ry * 0.045, r_arch * 0.86, sp.rx * 0.09, ivory)
+    def _add_gum_arch(is_upper: bool) -> None:
+        arx = (arch_rx_up * 1.02) if is_upper else (arch_rx_lo * 1.02)
+        arz = (arch_rz_up * 1.02) if is_upper else (arch_rz_lo * 1.02)
+        zc = z_ctr_up if is_upper else z_ctr_lo
+        y_gum_edge = (m_y + ry * 0.056) if is_upper else (m_y - ry * 0.054)
+        y_gum_root = (m_y + ry * 0.130) if is_upper else (m_y - ry * 0.125)
+        thick = rx * 0.055
 
-    cav_col = (0.20, 0.07, 0.08, 1.0)
-    _add_arch_strip(sp.mouth_y + sp.ry * 0.08, sp.mouth_y - sp.ry * 0.08, r_arch * 1.00, sp.rx * 0.03, cav_col)
+        n_a = 28
+        n_v = 5
+        g_pts: List[List[Tuple[float, float, float]]] = []
+        g_cols: List[List[Tuple[float, float, float, float]]] = []
+        for iv in range(n_v):
+            tv = iv / float(n_v - 1)
+            if tv <= 0.5:
+                s = tv * 2.0
+                r_sc = 1.0 + 0.025 * math.sin(math.pi * s)
+                y_row = y_gum_root * (1.0 - s) + y_gum_edge * s
+            else:
+                s = (tv - 0.5) * 2.0
+                r_sc = 1.0 - (thick / max(1e-4, arx)) * s
+                y_row = y_gum_edge * (1.0 - s) + y_gum_root * s
+            row_p: List[Tuple[float, float, float]] = []
+            row_c: List[Tuple[float, float, float, float]] = []
+            for ia in range(n_a + 1):
+                ang = math.radians(-80.0 + 160.0 * (ia / float(n_a)))
+                sa, ca = math.sin(ang), math.cos(ang)
+                px = sa * arx * r_sc
+                pz = zc + ca * arz * r_sc
+                scallop = (0.0045 * ry * math.cos(ang * 12.0)) * math.sin(math.pi * tv)
+                py = y_row + (scallop if is_upper else -scallop)
+                depth_fade = max(0.36, 0.42 + 0.58 * max(0.0, ca) ** 0.70)
+                inner_fade = 0.68 if tv > 0.65 else 1.0
+                f = depth_fade * inner_fade
+                row_p.append((px, py, pz))
+                row_c.append((0.76 * f, 0.39 * f, 0.41 * f, 1.0))
+            g_pts.append(row_p)
+            g_cols.append(row_c)
+        _add_grid_surface(g_pts, g_cols, flip=(not is_upper))
 
+    def _add_dental_arch_teeth(is_upper: bool) -> None:
+        arx = arch_rx_up if is_upper else arch_rx_lo
+        arz = arch_rz_up if is_upper else arch_rz_lo
+        zc = z_ctr_up if is_upper else z_ctr_lo
+
+        if is_upper:
+            half_specs = (
+                (14.0, 1.06, 1.00, 0.00),
+                (11.0, 0.94, 0.94, 0.00),
+                (11.8, 1.03, 1.04, 0.14),
+                (11.5, 0.90, 1.06, 0.00),
+                (11.5, 0.86, 1.08, 0.00),
+                (12.2, 0.80, 1.10, 0.00),
+            )
+            h_base = ry * 0.082
+            y_gum = m_y + ry * 0.066
+            dir_y = -1.0
+        else:
+            half_specs = (
+                (10.0, 0.96, 0.92, 0.00),
+                (10.6, 0.97, 0.94, 0.00),
+                (11.4, 1.02, 1.00, 0.10),
+                (11.5, 0.92, 1.04, 0.00),
+                (11.5, 0.88, 1.06, 0.00),
+                (12.0, 0.82, 1.08, 0.00),
+            )
+            h_base = ry * 0.066
+            y_gum = m_y - ry * 0.064
+            dir_y = +1.0
+
+        tooth_list: List[Tuple[float, float, float, float, float]] = []
+        for sgn_t in (-1.0, 1.0):
+            cur_a = 0.0
+            for w_deg, hm, tm, cusp in half_specs:
+                ang_c = sgn_t * (cur_a + 0.5 * w_deg)
+                tooth_list.append((ang_c, 0.506 * w_deg, h_base * hm, rx * 0.042 * tm, cusp))
+                cur_a += w_deg
+
+        n_ring_u = 12
+        n_h = 6
+
+        for ang_c_deg, ang_hw_deg, h_t, th_t, cusp in tooth_list:
+            ang_c = math.radians(ang_c_deg)
+            sa_c, ca_c = math.sin(ang_c), math.cos(ang_c)
+            tx = ca_c * arx
+            tz = -sa_c * arz
+            tn = max(1e-6, math.hypot(tx, tz))
+            tx /= tn
+            tz /= tn
+            nx, nz = tz, -tx
+            if nx * sa_c + nz * ca_c < 0.0:
+                nx, nz = -nx, -nz
+
+            cx_t = sa_c * arx
+            cz_t = zc + ca_c * arz
+            w_phys = math.radians(ang_hw_deg) * tn
+
+            post_sh = max(0.62, 0.60 + 0.40 * max(0.0, ca_c) ** 0.55)
+            r_inc, g_inc, b_inc = 0.98 * post_sh, 0.965 * post_sh, 0.935 * post_sh
+            r_cer, g_cer, b_cer = 0.94 * post_sh, 0.905 * post_sh, 0.855 * post_sh
+
+            g_pts: List[List[Tuple[float, float, float]]] = []
+            g_cols: List[List[Tuple[float, float, float, float]]] = []
+            for ih in range(n_h):
+                th = ih / float(n_h - 1)
+                if ih == n_h - 1:
+                    s_w = 0.08
+                    s_t = 0.06
+                    y_h_base = y_gum + dir_y * h_t
+                elif ih == n_h - 2:
+                    s_w = 0.88 - 0.14 * cusp
+                    s_t = 0.44
+                    y_h_base = y_gum + dir_y * (h_t * 0.95)
+                elif ih == n_h - 3:
+                    s_w = 0.985
+                    s_t = 0.82
+                    y_h_base = y_gum + dir_y * (h_t * 0.78)
+                else:
+                    t_b = th / 0.60
+                    s_w = 0.92 + 0.085 * math.sin(math.pi * min(1.0, t_b * 0.85))
+                    s_t = 0.82 + 0.20 * math.sin(math.pi * min(1.0, t_b * 0.90))
+                    y_h_base = y_gum + dir_y * (h_t * (0.66 * t_b))
+
+                row_p = []
+                row_c = []
+                w_inc = min(1.0, th * 1.20)
+                rc = r_cer * (1.0 - w_inc) + r_inc * w_inc
+                gc = g_cer * (1.0 - w_inc) + g_inc * w_inc
+                bc = b_cer * (1.0 - w_inc) + b_inc * w_inc
+                for iu in range(n_ring_u):
+                    phi_t = 2.0 * math.pi * (iu / float(n_ring_u))
+                    cp, sp_t = math.cos(phi_t), math.sin(phi_t)
+                    cu_s = math.copysign(abs(cp) ** 0.72, cp) * w_phys * s_w
+                    cn_s = math.copysign(abs(sp_t) ** 0.80, sp_t) * th_t * s_t
+                    emb_ao = 1.0 - 0.065 * (abs(cp) ** 3.2) - (0.10 if sp_t < 0.0 else 0.0)
+                    y_cusp = (0.04 * h_t * (1.0 - abs(cp)) * (1.0 + 1.8 * cusp)) if ih >= n_h - 2 else 0.0
+                    px = cx_t + tx * cu_s + nx * cn_s
+                    pz = cz_t + tz * cu_s + nz * cn_s
+                    row_p.append((px, y_h_base + dir_y * y_cusp, pz))
+                    row_c.append((rc * emb_ao, gc * emb_ao, bc * emb_ao, 1.0))
+                g_pts.append(row_p)
+                g_cols.append(row_c)
+            _add_grid_surface(g_pts, g_cols, flip=is_upper, wrap_j=True)
+
+    def _add_tongue() -> None:
+        n_z = 12
+        n_x = 16
+        z_tip = z_arch_lo_apex - rx * 0.032
+        z_root = z_ctr_lo - rx * 0.22
+        y_base = m_y - ry * 0.070
+        h_dome = ry * 0.064
+        w_max = arch_rx_lo * 0.92
+
+        g_pts: List[List[Tuple[float, float, float]]] = []
+        g_cols: List[List[Tuple[float, float, float, float]]] = []
+        for iz in range(n_z):
+            tz = iz / float(n_z - 1)
+            pz = z_tip * (1.0 - tz) + z_root * tz
+            w_z = w_max * (math.sin(math.pi * (0.06 + 0.86 * tz)) ** 0.46)
+            h_z = h_dome * (math.sin(math.pi * (0.06 + 0.84 * tz)) ** 0.56)
+            back_sh = max(0.38, 1.0 - 0.58 * (tz ** 1.15))
+            row_p = []
+            row_c = []
+            for ix in range(n_x):
+                ang = math.pi * (-0.16 + 1.32 * (ix / float(n_x - 1)))
+                ux = math.cos(ang)
+                uy = math.sin(ang)
+                px = -ux * w_z
+                sulc = -0.007 * ry * math.exp(-((ux / 0.24) ** 2)) * max(0.0, uy) * (1.0 - 0.45 * tz)
+                py = y_base + h_z * max(-0.28, uy) + sulc
+                sulc_ao = 1.0 - 0.11 * math.exp(-((ux / 0.26) ** 2)) * max(0.0, uy)
+                f = back_sh * sulc_ao
+                row_p.append((px, py, pz))
+                row_c.append((0.78 * f, 0.37 * f, 0.39 * f, 1.0))
+            g_pts.append(row_p)
+            g_cols.append(row_c)
+        _add_grid_surface(g_pts, g_cols, flip=False)
+
+    def _add_oral_backdrop() -> None:
+        n_a = 14
+        n_y = 4
+        rad_x = m_hw * 0.98
+        z_back = z_ctr_lo - rx * 0.20
+        rad_z = rx * 0.14
+        y_top = m_y + ry * 0.14
+        y_bot = m_y - ry * 0.14
+        g_pts: List[List[Tuple[float, float, float]]] = []
+        g_cols: List[List[Tuple[float, float, float, float]]] = []
+        for iy in range(n_y):
+            ty = iy / float(n_y - 1)
+            py = y_top * (1.0 - ty) + y_bot * ty
+            row_p = []
+            row_c = []
+            for ia in range(n_a + 1):
+                ang = math.radians(-84.0 + 168.0 * (ia / float(n_a)))
+                px = math.sin(ang) * rad_x
+                pz = z_back + math.cos(ang) * rad_z
+                row_p.append((px, py, pz))
+                row_c.append((0.15, 0.048, 0.055, 1.0))
+            g_pts.append(row_p)
+            g_cols.append(row_c)
+        _add_grid_surface(g_pts, g_cols, flip=False)
+
+    s0 = len(verts); _add_gum_arch(True);            part_ranges["upper_gums"] = (s0, len(verts))
+    s0 = len(verts); _add_dental_arch_teeth(True);   part_ranges["upper_teeth"] = (s0, len(verts))
+    s0 = len(verts); _add_gum_arch(False);           part_ranges["lower_gums"] = (s0, len(verts))
+    s0 = len(verts); _add_dental_arch_teeth(False);  part_ranges["lower_teeth"] = (s0, len(verts))
+    s0 = len(verts); _add_tongue();                  part_ranges["tongue"] = (s0, len(verts))
+    s0 = len(verts); _add_oral_backdrop();           part_ranges["backdrop"] = (s0, len(verts))
+
+    _build_3d_mouth_interior._last_part_ranges = part_ranges  # type: ignore[attr-defined]
     v_arr = np.asarray(verts, dtype=np.float32)
     t_arr = np.asarray(tris, dtype=np.uint32)
     n_arr = compute_normals_numba(v_arr, t_arr.astype(np.int32))
     c_arr = np.asarray(cols, dtype=np.float32)
     return v_arr, n_arr, t_arr, c_arr
-
 
 def build_anatomical_head_3d(
     body: Any,
@@ -4058,7 +4582,8 @@ def build_anatomical_head_3d(
         ev_r, en_r, euv_r, et_r, ec_r = _build_3d_eyeball_mesh(eye_ctr_r, sp.eye_r)
         lid_v, lid_n, lid_t, lid_c = _build_3d_eyelids(sp, config)
         bv, bn, bt, bc, buv = _build_3d_eyebrows(sp, config, skin_mesh.sim_verts, skin_mesh.sim_normals)
-        mv, mn, mt, mc = _build_3d_mouth_interior(sp)
+        mv, mn, mt, mc = _build_3d_mouth_interior(sp, config)
+        m_part_ranges = dict(getattr(_build_3d_mouth_interior, '_last_part_ranges', {}))
         return Head3DData(
             specs=sp,
             skin_mesh=skin_mesh,
@@ -4069,6 +4594,7 @@ def build_anatomical_head_3d(
             eyelid_verts=lid_v, eyelid_norms=lid_n, eyelid_tris=lid_t, eyelid_colors=lid_c,
             brow_verts=bv, brow_norms=bn, brow_tris=bt, brow_colors=bc,
             mouth_verts=mv, mouth_norms=mn, mouth_tris=mt, mouth_colors=mc,
+            mouth_part_ranges=m_part_ranges,
             head_rest_anchor=rest.bone_heads[b_head].astype(np.float32).copy(),
             neck_rest_anchor=rest.bone_heads[b_neck].astype(np.float32).copy(),
             brow_uvs=buv,
@@ -4170,7 +4696,8 @@ def build_anatomical_head_3d(
         lid_v, lid_n, lid_t, lid_c = _build_3d_eyelids(sp, config, welded_eyelids=True)
         _lash_sub, _wet_sub = getattr(_build_3d_eyelids, "_last_split", (None, None))
         bv, bn, bt, bc, buv = _build_3d_eyebrows(sp, config, bm.sim_verts[h_sv_idx], bm.sim_normals[h_sv_idx])
-        mv, mn, mt, mc = _build_3d_mouth_interior(sp)
+        mv, mn, mt, mc = _build_3d_mouth_interior(sp, config)
+        m_part_ranges = dict(getattr(_build_3d_mouth_interior, '_last_part_ranges', {}))
         return Head3DData(
             specs=sp,
             skin_mesh=skin_mesh,
@@ -4181,6 +4708,7 @@ def build_anatomical_head_3d(
             eyelid_verts=lid_v, eyelid_norms=lid_n, eyelid_tris=lid_t, eyelid_colors=lid_c,
             brow_verts=bv, brow_norms=bn, brow_tris=bt, brow_colors=bc,
             mouth_verts=mv, mouth_norms=mn, mouth_tris=mt, mouth_colors=mc,
+            mouth_part_ranges=m_part_ranges,
             head_rest_anchor=rest.bone_heads[b_head].astype(np.float32).copy(),
             neck_rest_anchor=rest.bone_heads[b_neck].astype(np.float32).copy(),
             brow_uvs=buv,
@@ -4370,7 +4898,8 @@ def build_anatomical_head_3d(
     lid_v, lid_n, lid_t, lid_c = _build_3d_eyelids(sp, config)
     _lash_sub, _wet_sub = getattr(_build_3d_eyelids, "_last_split", (None, None))
     bv, bn, bt, bc, buv = _build_3d_eyebrows(sp, config, skin_mesh.sim_verts, skin_mesh.sim_normals)
-    mv, mn, mt, mc = _build_3d_mouth_interior(sp)
+    mv, mn, mt, mc = _build_3d_mouth_interior(sp, config)
+    m_part_ranges = dict(getattr(_build_3d_mouth_interior, '_last_part_ranges', {}))
 
     return Head3DData(
         specs=sp,
@@ -4382,6 +4911,7 @@ def build_anatomical_head_3d(
         eyelid_verts=lid_v, eyelid_norms=lid_n, eyelid_tris=lid_t, eyelid_colors=lid_c,
         brow_verts=bv, brow_norms=bn, brow_tris=bt, brow_colors=bc,
         mouth_verts=mv, mouth_norms=mn, mouth_tris=mt, mouth_colors=mc,
+        mouth_part_ranges=m_part_ranges,
         head_rest_anchor=rest.bone_heads[b_head].astype(np.float32).copy(),
         neck_rest_anchor=rest.bone_heads[b_neck].astype(np.float32).copy(),
         brow_uvs=buv,
@@ -4639,34 +5169,35 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         mid_ln.append(_face_xy_to_uv_px(xw, y_mid))
         lo_bot.append(_face_xy_to_uv_px(xw, y_lo))
 
+    # Unified vermilion under-fill spanning upper-to-lower border eliminates any pale blurred seam strip on open lips!
+    p_lip_full = skia.Path()
+    p_lip_full.moveTo(*up_top[0])
+    for pt in up_top[1:]:
+        p_lip_full.lineTo(*pt)
+    for pt in reversed(lo_bot):
+        p_lip_full.lineTo(*pt)
+    p_lip_full.close()
+    canvas.drawPath(
+        p_lip_full,
+        skia.Paint(
+            Color=skia.ColorSetARGB(198, *lo_lip_rgb),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.6),
+            AntiAlias=True,
+        ),
+    )
+
     p_ulip = skia.Path()
     p_ulip.moveTo(*up_top[0])
     for pt in up_top[1:]:
         p_ulip.lineTo(*pt)
     for pt in reversed(mid_ln):
-        p_ulip.lineTo(*pt)
+        p_ulip.lineTo(pt[0], pt[1] + S * 0.0020)
     p_ulip.close()
     canvas.drawPath(
         p_ulip,
         skia.Paint(
-            Color=skia.ColorSetARGB(195, *up_lip_sh),
-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.8),
-            AntiAlias=True,
-        ),
-    )
-
-    p_llip = skia.Path()
-    p_llip.moveTo(*mid_ln[0])
-    for pt in mid_ln[1:]:
-        p_llip.lineTo(*pt)
-    for pt in reversed(lo_bot):
-        p_llip.lineTo(*pt)
-    p_llip.close()
-    canvas.drawPath(
-        p_llip,
-        skia.Paint(
-            Color=skia.ColorSetARGB(188, *lo_lip_rgb),
-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.9),
+            Color=skia.ColorSetARGB(155, *up_lip_sh),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.4),
             AntiAlias=True,
         ),
     )
@@ -4689,9 +5220,9 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         points=[skia.Point(*mid_ln[0]), skia.Point(*mid_ln[-1])],
         colors=[
             skia.ColorSetARGB(0, *part_rgb),
-            skia.ColorSetARGB(102, *part_rgb),
-            skia.ColorSetARGB(114, *part_rgb),
-            skia.ColorSetARGB(102, *part_rgb),
+            skia.ColorSetARGB(38, *part_rgb),
+            skia.ColorSetARGB(46, *part_rgb),
+            skia.ColorSetARGB(38, *part_rgb),
             skia.ColorSetARGB(0, *part_rgb),
         ],
         positions=[0.0, 0.18, 0.50, 0.82, 1.0],
@@ -5430,7 +5961,7 @@ def build_head_3d_normal_map(
     seam_guard = 1.0 - np.exp(-0.5 * ((y_w - part_y) / max(0.16, ry * 0.012)) ** 2)
     lip_ridges = np.sin(u_m * 32.0 + np.sin(dy_m * 3.2) * 0.45) * (lip_mask * seam_guard) * 0.006
     # Subtle organic closed lip parting valley (lets 3D sculpted lip curvature lead, zero sharp ink crease)
-    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.26, ry * 0.016)) ** 2) * np.exp(-0.5 * (u_m / 0.80) ** 2) * 0.14
+    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.26, ry * 0.016)) ** 2) * np.exp(-0.5 * (u_m / 0.80) ** 2) * 0.055
 
     # 3. Broad, soft alar-facial & philtrum micro-relief (exact pre-phase3m look — zero doubled normal crease!)
     y_nas = float(sp.eye_y) + ry * 0.045
@@ -5444,8 +5975,8 @@ def build_head_3d_normal_map(
     # 3b. Soft upper-eyelid supratarsal & mentolabial micro-relief
     lid_cr_y = float(sp.eye_y) + float(sp.eye_open_ry) * 1.48
     lid_cr = -np.exp(-0.5 * ((np.abs(x_w) - sp.eye_x) / max(0.45, sp.eye_open_rx * 0.78)) ** 2) * np.exp(
-        -0.5 * ((y_w - lid_cr_y) / max(0.28, sp.eye_open_ry * 0.36)) ** 2
-    ) * 0.10
+        -0.5 * ((y_w - lid_cr_y) / max(0.28, sp.eye_open_ry * 0.38)) ** 2
+    ) * 0.045
     mento_y = float(sp.mouth_y) - ry * (0.115 * sp.lip_full + 0.026)
     mento_dip = -np.exp(-0.5 * (u_m / 0.68) ** 2) * np.exp(
         -0.5 * ((y_w - mento_y) / max(0.38, ry * 0.045)) ** 2
@@ -5915,12 +6446,34 @@ def draw_eyeball_3d_atlas(atlas: Surface, cfg: Any) -> None:
         center=skia.Point(cx, cy), radius=r_iris * 1.04,
         colors=[
             skia.ColorSetARGB(0, 245, 250, 255),
-            skia.ColorSetARGB(14, 240, 248, 255),
+            skia.ColorSetARGB(18, 240, 248, 255),
             skia.ColorSetARGB(0, 240, 248, 255),
         ],
         positions=[0.35, 0.82, 1.0],
     )
     canvas.drawCircle(cx, cy, r_iris * 1.04, skia.Paint(Shader=cornea_sheen, AntiAlias=True))
+
+    # Crisp dual studio softbox corneal catchlight (primary upper-left window + subtle lower-right bounce sparkle)
+    canvas.save()
+    canvas.translate(cx - r_iris * 0.34, cy - r_iris * 0.28)
+    canvas.rotate(-22.0)
+    canvas.drawOval(
+        skia.Rect.MakeXYWH(-r_iris * 0.20, -r_iris * 0.14, r_iris * 0.40, r_iris * 0.28),
+        skia.Paint(
+            Color=skia.ColorSetARGB(232, 255, 254, 252),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.2, r_iris * 0.022)),
+            AntiAlias=True,
+        ),
+    )
+    canvas.restore()
+    canvas.drawCircle(
+        cx + r_iris * 0.32, cy + r_iris * 0.30, r_iris * 0.075,
+        skia.Paint(
+            Color=skia.ColorSetARGB(165, 252, 254, 255),
+            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.8, r_iris * 0.015)),
+            AntiAlias=True,
+        ),
+    )
 
 
 def deform_head_3d_ears(
@@ -6177,8 +6730,10 @@ def deform_head_3d(
 
     mouth_rest_v = head.mouth_verts
     mouth_rest_n = head.mouth_norms
-    if f_state.jaw_open > 1e-4 and len(mouth_rest_v) > 0:
-        mouth_rest_v = deform_mouth_interior_rest(mouth_rest_v, head.specs, f_state)
+    if (f_state.jaw_open > 1e-4 or f_state.tongue_lift > 1e-4) and len(mouth_rest_v) > 0:
+        mouth_rest_v = deform_mouth_interior_rest(
+            mouth_rest_v, head.specs, f_state, part_ranges=head.mouth_part_ranges,
+        )
         mouth_rest_n = compute_normals_numba(mouth_rest_v, head.mouth_tris.astype(np.int32))
     eyelid_v, eyelid_n = _xform_rigid(head.eyelid_verts, head.eyelid_norms)
     brow_v, brow_n = _xform_rigid(brow_rest_v, brow_rest_n)

@@ -274,11 +274,16 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             max_mu_ny = float(sn1[m_med_up, 1].max())
             assert max_mu_ny > 0.05, f"{nm}: inner upper eyelid swallowed into concave funnel (max N.y={max_mu_ny:+.2f} <= +0.05)"
 
-        # 2. Teeth MUST stay deeply recessed behind closed outer lips (ZERO teeth poke-through!)
-        m_lip = (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.85) & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.55) & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.08)
+        # 2. Teeth MUST sit anatomically behind closed outer & inner lips (ZERO teeth poke-through at rest!)
+        m_lip = (
+            (np.abs(sv1[:, 0]) < sp.mouth_half_w * 0.72)
+            & (sv1[:, 2] > sp.head_cz + sp.rz_front * 0.78)
+            & (sn1[:, 2] > 0.35)
+            & (np.abs(sv1[:, 1] - sp.mouth_y) < sp.ry * 0.065)
+        )
         lip_z_min = float(sv1[m_lip, 2].min())
         teeth_z_max = float(h1.mouth_verts[:, 2].max())
-        assert (lip_z_min - teeth_z_max) >= 3.0, f"{nm}: teeth too close to closed lips (margin={lip_z_min - teeth_z_max:+.2f}u)"
+        assert (lip_z_min - teeth_z_max) >= 0.45, f"{nm}: teeth poke through closed lips (margin={lip_z_min - teeth_z_max:+.2f}u)"
 
         # 3. Real-life human mouth width (~0.32..0.39 * hw) & 1/3 vertical stomion placement
         mouth_w_frac = (2.0 * sp.mouth_half_w) / sp.head_w

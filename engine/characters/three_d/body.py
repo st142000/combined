@@ -144,6 +144,7 @@ class BareBodyData:
     has_welded_head: bool = False
     tri_mask_head: Optional[np.ndarray] = None
     welded_head_specs: Optional[Any] = None
+    mouth_vert_role: Optional[np.ndarray] = None
 
 
 def _torso_ring_16_coords(
@@ -1346,6 +1347,12 @@ def build_bare_anatomical_body(
     is_eyelid_socket_tri = np.zeros(n_q * 2, dtype=bool)
     is_ear_tri = np.zeros(n_q * 2, dtype=bool)
     is_ear_front_tri = np.zeros(n_q * 2, dtype=bool)
+    is_mouth_outer_tri = np.zeros(n_q * 2, dtype=bool)
+    is_mouth_lip_up_tri = np.zeros(n_q * 2, dtype=bool)
+    is_mouth_lip_lo_tri = np.zeros(n_q * 2, dtype=bool)
+    is_mouth_cav_up_tri = np.zeros(n_q * 2, dtype=bool)
+    is_mouth_cav_lo_tri = np.zeros(n_q * 2, dtype=bool)
+    is_mouth_cav_bk_tri = np.zeros(n_q * 2, dtype=bool)
     for fi, zn in enumerate(sub.quad_zones):
         if zn == "arm_L_lower":
             is_l_low[fi * 2] = True
@@ -1353,7 +1360,13 @@ def build_bare_anatomical_body(
         elif zn == "arm_R_lower":
             is_r_low[fi * 2] = True
             is_r_low[fi * 2 + 1] = True
-        elif zn in ("head_skin", "head_eyelid_outer", "head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket", "head_ear_back", "head_ear_rim", "head_ear_front"):
+        elif zn in (
+            "head_skin",
+            "head_eyelid_outer", "head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket",
+            "head_ear_back", "head_ear_rim", "head_ear_front",
+            "head_mouth_outer", "head_mouth_lip_up", "head_mouth_lip_lo",
+            "head_mouth_cavity_up", "head_mouth_cavity_lo", "head_mouth_cavity_back",
+        ):
             is_head_skin_tri[fi * 2] = True
             is_head_skin_tri[fi * 2 + 1] = True
             if zn in ("head_ear_back", "head_ear_rim", "head_ear_front"):
@@ -1374,6 +1387,24 @@ def build_bare_anatomical_body(
             elif zn == "head_eyelid_socket":
                 is_eyelid_socket_tri[fi * 2] = True
                 is_eyelid_socket_tri[fi * 2 + 1] = True
+            elif zn == "head_mouth_outer":
+                is_mouth_outer_tri[fi * 2] = True
+                is_mouth_outer_tri[fi * 2 + 1] = True
+            elif zn == "head_mouth_lip_up":
+                is_mouth_lip_up_tri[fi * 2] = True
+                is_mouth_lip_up_tri[fi * 2 + 1] = True
+            elif zn == "head_mouth_lip_lo":
+                is_mouth_lip_lo_tri[fi * 2] = True
+                is_mouth_lip_lo_tri[fi * 2 + 1] = True
+            elif zn == "head_mouth_cavity_up":
+                is_mouth_cav_up_tri[fi * 2] = True
+                is_mouth_cav_up_tri[fi * 2 + 1] = True
+            elif zn == "head_mouth_cavity_lo":
+                is_mouth_cav_lo_tri[fi * 2] = True
+                is_mouth_cav_lo_tri[fi * 2 + 1] = True
+            elif zn == "head_mouth_cavity_back":
+                is_mouth_cav_bk_tri[fi * 2] = True
+                is_mouth_cav_bk_tri[fi * 2 + 1] = True
         elif zn == "head_neck":
             is_head_neck_tri[fi * 2] = True
             is_head_neck_tri[fi * 2 + 1] = True
@@ -1408,6 +1439,7 @@ def build_bare_anatomical_body(
 
     is_head_skin_sim = np.zeros(n_sv, dtype=bool)
     is_head_neck_sim = np.zeros(n_sv, dtype=bool)
+    mouth_vert_role: Optional[np.ndarray] = None
     if use_welded_head and welded_head_specs is not None:
         if np.any(is_head_skin_tri):
             is_head_skin_sim[np.unique(mesh.sim_tris[is_head_skin_tri])] = True
@@ -1433,6 +1465,34 @@ def build_bare_anatomical_body(
             is_ear_sim[np.unique(mesh.sim_tris[is_ear_tri])] = True
         if np.any(is_ear_front_tri):
             is_ear_front_sim[np.unique(mesh.sim_tris[is_ear_front_tri])] = True
+        m_out_s = np.zeros(n_sv, dtype=bool)
+        m_lu_s = np.zeros(n_sv, dtype=bool)
+        m_ll_s = np.zeros(n_sv, dtype=bool)
+        m_cu_s = np.zeros(n_sv, dtype=bool)
+        m_cl_s = np.zeros(n_sv, dtype=bool)
+        m_cb_s = np.zeros(n_sv, dtype=bool)
+        if np.any(is_mouth_outer_tri):
+            m_out_s[np.unique(mesh.sim_tris[is_mouth_outer_tri])] = True
+        if np.any(is_mouth_lip_up_tri):
+            m_lu_s[np.unique(mesh.sim_tris[is_mouth_lip_up_tri])] = True
+        if np.any(is_mouth_lip_lo_tri):
+            m_ll_s[np.unique(mesh.sim_tris[is_mouth_lip_lo_tri])] = True
+        if np.any(is_mouth_cav_up_tri):
+            m_cu_s[np.unique(mesh.sim_tris[is_mouth_cav_up_tri])] = True
+        if np.any(is_mouth_cav_lo_tri):
+            m_cl_s[np.unique(mesh.sim_tris[is_mouth_cav_lo_tri])] = True
+        if np.any(is_mouth_cav_bk_tri):
+            m_cb_s[np.unique(mesh.sim_tris[is_mouth_cav_bk_tri])] = True
+        mouth_vert_role = np.zeros(n_sv, dtype=np.int8)
+        mouth_vert_role[m_out_s] = 7
+        mouth_vert_role[m_cu_s] = 4
+        mouth_vert_role[m_cl_s] = 5
+        mouth_vert_role[m_cb_s] = 6
+        mouth_vert_role[m_lu_s] = 1
+        mouth_vert_role[m_ll_s] = 2
+        m_comm_s = (m_lu_s | m_cu_s) & (m_ll_s | m_cl_s) & (~m_cb_s)
+        mouth_vert_role[m_comm_s] = 3
+
         from .head import apply_welded_head_detail_and_harmonic_neck
         apply_welded_head_detail_and_harmonic_neck(
             mesh, is_head_skin_pure, is_head_neck_sim, is_head_skin_tri,
@@ -1443,6 +1503,7 @@ def build_bare_anatomical_body(
             is_eyelid_outer_sim=is_eyelid_outer_sim,
             is_ear_sim=is_ear_sim,
             is_ear_front_sim=is_ear_front_sim,
+            mouth_vert_role=mouth_vert_role,
         )
 
     b0_arr = mesh.bone_ids[:, 0]
@@ -1709,6 +1770,7 @@ def build_bare_anatomical_body(
         has_welded_head=bool(use_welded_head),
         tri_mask_head=is_head_tri if use_welded_head else None,
         welded_head_specs=welded_head_specs,
+        mouth_vert_role=mouth_vert_role if use_welded_head else None,
     )
 
 
@@ -1786,6 +1848,7 @@ def deform_bare_body_3d(
                 f_state,
                 config=getattr(rig, "config", None),
                 head_mask=(body.body_region_id == 5),
+                mouth_vert_role=body.mouth_vert_role,
             )
 
     dqs_verts = skin_dqs_numba(

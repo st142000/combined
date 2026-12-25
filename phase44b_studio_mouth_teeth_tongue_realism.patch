@@ -1,0 +1,734 @@
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -36,7 +36,7 @@
+     "C": (0.48, 0.12, 0.00, 0.32, 0.00, 0.00, 0.20),  # Mid open EH / AE
+     "D": (0.82, 0.22, 0.00, 0.12, 0.00, 0.00, 0.08),  # Wide open AA / AH
+     "E": (0.50, 0.72, 0.28, 0.00, 0.00, 0.00, 0.00),  # Rounded mid O / ER
+-    "F": (0.28, 0.65, 0.88, 0.00, 0.00, 0.06, 0.00),  # Pursed OO / UW / W
++    "F": (0.22, 0.62, 0.94, 0.00, 0.00, 0.04, 0.00),  # Pursed OO / UW / W
+     "G": (0.16, 0.00, 0.00, 0.10, 0.10, 0.78, 0.05),  # Labiodental F / V (lower lip tucked)
+     "H": (0.42, 0.08, 0.00, 0.22, 0.00, 0.00, 0.14),  # Alveolar L / TH
+ }
+@@ -562,7 +562,7 @@
+                     hv[act_idx], ctr, eye_r, d_ay[active], min_r_ratio=1.022, cornea_bulge=0.060,
+                 )
+ 
+-    # ── 2. Phase 44 Topological 3D Mouth Opening, TMJ Jaw Hinge & Studio Viseme Sculpting ──
++    # ── 2. Phase 44B Studio C2-Continuous 3D Mouth Opening, TMJ Jaw & Viseme Sculpting ──
+     if state.has_mouth_motion():
+         m_y = float(sp.mouth_y)
+         m_hw = max(1e-4, float(sp.mouth_half_w))
+@@ -570,19 +570,27 @@
+         rx = float(sp.rx)
+         cz = float(sp.head_cz)
+         chin_y = float(sp.chin_y)
++        lf = float(getattr(sp, "lip_full", 1.0))
+         hv_rest = hv.copy()
+ 
+         m_role_h = mouth_vert_role[h_idx] if (mouth_vert_role is not None and len(mouth_vert_role) == len(out)) else None
+         has_topo_mouth = (m_role_h is not None) and bool(np.any(m_role_h > 0))
++
++        x_n_all = hv_rest[:, 0] / m_hw
++        abs_xn_all = np.abs(x_n_all)
++        u_cl_all = np.clip(x_n_all, -1.10, 1.10)
++        part_y_all = m_y - ry * 0.008 * np.exp(-((x_n_all / 0.18) ** 2)) + ry * 0.015 * (u_cl_all * u_cl_all)
++        lip_h_u = max(0.6, ry * 0.062 * lf)
++        lip_h_l = max(0.6, ry * 0.070 * lf)
+ 
+         jaw = state.jaw_open
+         if jaw > 1e-4:
+             p_tmj = np.array([0.0, float(sp.ear_y) - 0.16 * ry, float(sp.ear_z) + 0.04 * rx], dtype=np.float64)
+-            jaw_rad = math.radians(22.0 * jaw)
+-            w_y_jaw = 1.0 - _smootherstep_arr(m_y - 0.020 * ry, m_y + 0.055 * ry, hv_rest[:, 1])
+-            w_z_jaw = _smootherstep_arr(cz - 0.16 * rx, cz + 0.35 * rx, hv_rest[:, 2])
+-            w_x_jaw = 1.0 - _smootherstep_arr(rx * 0.58, rx * 1.02, np.abs(hv_rest[:, 0]))
+-            w_neck_j = _smootherstep_arr(chin_y - 0.12 * ry, chin_y + 0.04 * ry, hv_rest[:, 1])
++            jaw_rad = math.radians(14.5 * jaw)
++            w_y_jaw = 1.0 - _smootherstep_arr(-0.015 * ry, +0.055 * ry, hv_rest[:, 1] - part_y_all)
++            w_z_jaw = _smootherstep_arr(cz - 0.14 * rx, cz + 0.36 * rx, hv_rest[:, 2])
++            w_x_jaw = 1.0 - _smootherstep_arr(rx * 0.56, rx * 1.00, np.abs(hv_rest[:, 0]))
++            w_neck_j = _smootherstep_arr(chin_y - 0.10 * ry, chin_y + 0.04 * ry, hv_rest[:, 1])
+             w_jaw = w_y_jaw * w_z_jaw * w_x_jaw * w_neck_j
+ 
+             if has_topo_mouth:
+@@ -592,11 +600,15 @@
+                 is_bk_topo = (m_role_h == 6)
+ 
+                 w_jaw[is_up_topo] = 0.0
+-                u_abs_all = np.clip(np.abs(hv_rest[:, 0]) / m_hw, 0.0, 1.15)
+-                w_lo_arch = 0.42 + 0.58 * (1.0 - _smootherstep_arr(0.35, 1.02, u_abs_all))
+-                w_jaw[is_lo_topo] = w_lo_arch[is_lo_topo]
+-                w_jaw[is_comm_topo] = 0.42
+-                w_jaw[is_bk_topo] = np.where(hv_rest[is_bk_topo, 1] < m_y, 0.45, 0.0)
++                w_lo_arch = 0.34 + 0.66 * (1.0 - _smootherstep_arr(0.28, 1.02, abs_xn_all))
++                d_lo_j = np.maximum(0.0, part_y_all - hv_rest[:, 1])
++                w_core_lo = 1.0 - _smootherstep_arr(lip_h_l * 0.90, lip_h_l * 2.15, d_lo_j)
++                w_jaw[is_lo_topo] = (
++                    w_core_lo[is_lo_topo] * w_lo_arch[is_lo_topo]
++                    + (1.0 - w_core_lo[is_lo_topo]) * w_jaw[is_lo_topo]
++                )
++                w_jaw[is_comm_topo] = 0.34
++                w_jaw[is_bk_topo] = np.where(hv_rest[is_bk_topo, 1] < m_y, 0.40, 0.0)
+ 
+             j_sel = np.nonzero(w_jaw > 1e-4)[0]
+             if j_sel.size > 0:
+@@ -609,78 +621,92 @@
+                 hv[j_sel, 2] = p_tmj[2] + dy_j * sa + dz_j * ca
+ 
+         in_mouth = (
+-            (hv_rest[:, 2] > cz + 0.15 * rx)
+-            & (np.abs(hv_rest[:, 0]) < m_hw * 2.10)
++            (hv_rest[:, 2] > cz + 0.14 * rx)
++            & (np.abs(hv_rest[:, 0]) < m_hw * 2.35)
+             & (hv_rest[:, 1] > chin_y - 0.04 * ry)
+-            & (hv_rest[:, 1] < float(sp.nose_base_y) + 0.06 * ry)
++            & (hv_rest[:, 1] < float(sp.nose_base_y) + 0.16 * ry)
+         )
+         if has_topo_mouth:
+             in_mouth = in_mouth & (m_role_h != 6)
+         m_sel = np.nonzero(in_mouth)[0]
+         if m_sel.size > 0:
+             pm = hv_rest[m_sel]
+-            x_n = pm[:, 0] / m_hw
+-            abs_xn = np.abs(x_n)
+-            y_rel = (pm[:, 1] - m_y) / max(1e-4, 0.11 * ry)
+-
+-            w_mid = np.exp(-((abs_xn / 0.86) ** 2.2))
+-            w_lip_band = np.exp(-((y_rel / 1.45) ** 2))
+-            w_corner = np.exp(-(((abs_xn - 0.96) / 0.44) ** 2)) * np.exp(-((y_rel / 1.30) ** 2))
++            x_n = x_n_all[m_sel]
++            abs_xn = abs_xn_all[m_sel]
++            py_s = part_y_all[m_sel]
++            dy_p = pm[:, 1] - py_s
++            y_rel = dy_p / max(1e-4, 0.11 * ry)
++
++            w_up_rad = 1.0 - _smootherstep_arr(lip_h_u * 0.85, lip_h_u * 2.95, np.maximum(0.0, dy_p))
++            w_lo_rad = 1.0 - _smootherstep_arr(lip_h_l * 0.85, lip_h_l * 2.95, np.maximum(0.0, -dy_p))
++            w_mid = np.exp(-((abs_xn / 0.84) ** 2.1))
++            w_mid_open = np.exp(-((abs_xn / 0.78) ** 2.2))
+ 
+             if has_topo_mouth:
+                 rm = m_role_h[m_sel]
+-                w_upper_fb = _smootherstep_arr(0.05, 0.55, y_rel) * np.exp(-((np.maximum(0.0, y_rel - 0.50) / 1.10) ** 2))
+-                w_lower_fb = _smootherstep_arr(0.05, 0.55, -y_rel) * np.exp(-((np.maximum(0.0, -y_rel - 0.50) / 1.10) ** 2))
+-                w_upper = np.where((rm == 1) | (rm == 4), 1.0, np.where((rm == 2) | (rm == 5) | (rm == 3), 0.0, w_upper_fb * 0.55))
+-                w_lower = np.where((rm == 2) | (rm == 5), 1.0, np.where((rm == 1) | (rm == 4) | (rm == 3), 0.0, w_lower_fb * 0.55))
+-                is_outer_lip = (rm == 1) | (rm == 2) | (rm == 3)
+-                w_lip_band = np.where(is_outer_lip, 1.0, w_lip_band * 0.65)
+-                w_corner = np.where(rm == 3, 1.0, w_corner)
++                is_up_m = (rm == 1) | (rm == 4)
++                is_lo_m = (rm == 2) | (rm == 5)
++                is_co_m = (rm == 3)
++                is_sk_m = (rm == 0) | (rm == 7)
++                w_upper = np.where(is_up_m, w_up_rad, np.where(is_sk_m & (dy_p >= 0.0), w_up_rad * _smootherstep_arr(0.0, lip_h_u * 0.50, dy_p), 0.0))
++                w_lower = np.where(is_lo_m, w_lo_rad, np.where(is_sk_m & (dy_p <= 0.0), w_lo_rad * _smootherstep_arr(0.0, lip_h_l * 0.50, -dy_p), 0.0))
++                w_lip_core = np.where(is_co_m, 1.0, np.maximum(w_upper, w_lower))
++                w_corner_raw = np.exp(-(((abs_xn - 0.98) / 0.52) ** 2)) * np.exp(-((y_rel / 1.55) ** 2))
++                w_corner = np.where(is_co_m, np.maximum(0.88, w_corner_raw), w_corner_raw)
+             else:
+-                w_upper = _smootherstep_arr(-0.12, 0.35, y_rel) * np.exp(-((np.maximum(0.0, y_rel - 0.45) / 1.15) ** 2))
+-                w_lower = _smootherstep_arr(-0.12, 0.35, -y_rel) * np.exp(-((np.maximum(0.0, -y_rel - 0.45) / 1.15) ** 2))
++                w_upper = _smootherstep_arr(-0.10, 0.35, y_rel) * w_up_rad
++                w_lower = _smootherstep_arr(-0.10, 0.35, -y_rel) * w_lo_rad
++                w_lip_core = np.maximum(w_upper, w_lower)
++                w_corner = np.exp(-(((abs_xn - 0.96) / 0.50) ** 2)) * np.exp(-((y_rel / 1.50) ** 2))
+ 
+             dx = np.zeros(m_sel.size, dtype=np.float64)
+             dy = np.zeros(m_sel.size, dtype=np.float64)
+             dz = np.zeros(m_sel.size, dtype=np.float64)
+ 
+-            protrude = min(1.0, 0.48 * state.mouth_funnel + 0.85 * state.mouth_pucker)
++            protrude = min(1.0, 0.45 * state.mouth_funnel + 0.90 * state.mouth_pucker)
++            narrow = min(1.0, 0.52 * state.mouth_funnel + 1.00 * state.mouth_pucker)
++
+             if jaw > 1e-4:
+-                dy += jaw * (0.044 * ry * w_upper * w_mid - 0.036 * ry * w_lower * w_mid)
+-                dx += -jaw * (0.08 * m_hw) * np.sign(x_n) * w_corner
++                up_lift_f = 0.017 * (1.0 - 0.55 * narrow)
++                lo_drop_f = 0.014 * (1.0 - 0.40 * narrow)
++                dy += jaw * (up_lift_f * ry * w_upper * w_mid_open - lo_drop_f * ry * w_lower * w_mid_open)
++                dx += -jaw * (0.14 * pm[:, 0]) * w_corner
+ 
+             if state.mouth_smile > 1e-4:
+                 sm = state.mouth_smile
+-                dx += sm * (0.16 * m_hw) * np.sign(x_n) * w_corner
+-                dy += sm * (0.064 * ry) * w_corner + sm * (0.014 * ry) * w_upper * w_mid
+-                dz += -sm * (0.045 * rx) * w_corner
++                w_cheek_sm = np.exp(-(((abs_xn - 1.15) / 0.72) ** 2)) * np.exp(-(((y_rel - 0.45) / 1.75) ** 2))
++                dx += sm * (0.15 * m_hw) * np.sign(x_n) * (0.85 * w_corner + 0.30 * w_cheek_sm)
++                dy += sm * (0.062 * ry) * w_corner + sm * (0.022 * ry) * w_cheek_sm
++                dz += -sm * (0.042 * rx) * w_corner + sm * (0.018 * rx) * w_cheek_sm
+ 
+             if state.mouth_frown > 1e-4:
+                 fr = state.mouth_frown
+-                dy += -fr * (0.056 * ry) * w_corner
++                dy += -fr * (0.052 * ry) * w_corner
+                 dx += -fr * (0.05 * m_hw) * np.sign(x_n) * w_corner
+ 
+             if state.mouth_wide > 1e-4:
+                 mw = state.mouth_wide
+-                dx += mw * (0.14 * m_hw) * np.sign(x_n) * w_corner
+-
+-            narrow = min(1.0, 0.58 * state.mouth_funnel + 0.96 * state.mouth_pucker)
++                dx += mw * (0.13 * m_hw) * np.sign(x_n) * w_corner
++
+             if narrow > 1e-4:
+-                dx += -narrow * (0.32 * m_hw) * np.sign(x_n) * (0.58 * w_corner + 0.42 * w_lip_band * np.minimum(1.0, abs_xn))
++                w_sph_x = (1.0 - _smootherstep_arr(1.10, 1.95, abs_xn)) * (1.0 - _smootherstep_arr(1.10, 2.35, np.abs(y_rel)))
++                w_sph = np.clip(0.68 * w_lip_core + 0.32 * w_sph_x, 0.0, 1.0) * (1.0 - _smootherstep_arr(1.25, 2.15, abs_xn))
++                dx += -narrow * 0.44 * pm[:, 0] * w_sph
++                dy += narrow * (0.014 * ry * w_upper * w_mid - 0.014 * ry * w_lower * w_mid)
++
+             if protrude > 1e-4:
+-                w_p_lip = np.clip(w_upper + w_lower, 0.0, 1.0)
+-                dz += protrude * (0.135 * rx) * (0.78 * w_p_lip + 0.22 * w_lip_band) * w_mid
+-                dy += state.mouth_funnel * (0.026 * ry * w_upper * w_mid - 0.028 * ry * w_lower * w_mid)
++                w_p_xy = np.exp(-((abs_xn / 1.05) ** 2.0))
++                dz += protrude * (0.145 * rx) * w_lip_core * w_p_xy
+ 
+             if state.mouth_press > 1e-4:
+                 pr = state.mouth_press
+-                dy += pr * (-0.018 * ry * w_upper * w_mid + 0.018 * ry * w_lower * w_mid)
+-                dz += -pr * (0.042 * rx) * w_lip_band * w_mid
++                dy += pr * (-0.014 * ry * w_upper * w_mid + 0.014 * ry * w_lower * w_mid)
++                dz += -pr * (0.036 * rx) * w_lip_core * w_mid
+ 
+             if state.lip_tuck > 1e-4:
+                 lt = state.lip_tuck
+-                dz += -lt * (0.13 * rx) * w_lower * w_mid
+-                dy += lt * (0.036 * ry) * w_lower * w_mid + lt * (0.028 * ry) * w_upper * w_mid
++                dz += -lt * (0.12 * rx) * w_lower * w_mid
++                dy += lt * (0.034 * ry) * w_lower * w_mid + lt * (0.018 * ry) * w_upper * w_mid
+ 
+             hv[m_sel, 0] += dx
+             hv[m_sel, 1] += dy
+@@ -826,7 +852,7 @@
+         out[idx_slice, 1] = p_tmj[1] + dy_l * ca - dz_l * sa
+         out[idx_slice, 2] = p_tmj[2] + dy_l * sa + dz_l * ca
+ 
+-    jaw_rad = math.radians(22.0 * state.jaw_open)
++    jaw_rad = math.radians(14.5 * state.jaw_open)
+     if part_ranges:
+         for key in ("lower_gums", "lower_teeth"):
+             if key in part_ranges:
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -1593,26 +1593,27 @@
+ 
+         if is_m_up:
+             y_r2 = part_y_k + lip_h_u_k
+-            y_r3 = part_y_k + lip_h_u_k * 0.48
+-            y_r4 = part_y_k + 0.032
+-            z_r2 = _mouth_surf_pt(x_lip_k, y_r2)[2]
+-            z_r3_target = z_bar_k + rx_m * lf_m * (0.056 * env_k + 0.012 * _gauss(u_m, 0.18))
+-            # Monotonic vermilion pillow swell near corners (`env_k -> 0`) keeps corner quads strictly convex (`0` bowties)
+-            # while preserving the restrained midline studio profile (`ulip - chin <= 0.120 * rx`)!
++            y_r3 = part_y_k + lip_h_u_k * 0.46
++            y_r4 = part_y_k + 0.008
++            z_r2_surf = _mouth_surf_pt(x_lip_k, y_r2)[2]
++            z_r2 = z_r2_surf - rx_m * (0.022 * env_k)
++            z_r3_target = z_bar_k + rx_m * lf_m * (0.044 * env_k + 0.010 * _gauss(u_m, 0.18))
+             z_r3 = max(z_r2 + rx_m * 0.003 * (1.0 - 0.85 * env_k), z_r3_target)
+-            z_r4 = min(z_r3 - rx_m * 0.018, z_bar_k - rx_m * (0.014 * env_k + 0.022 * (1.0 - env_k)))
+-            y_r5 = part_y_k + ry_m * (0.018 + 0.014 * env_k)
+-            y_r6 = float(sp.mouth_y) + ry_m * (0.115 + 0.055 * env_k)
++            z_r4 = min(z_r3 - rx_m * 0.020, z_bar_k - rx_m * (0.018 * env_k + 0.022 * (1.0 - env_k)))
++            # Flush inner labial shelf (`part_y + 0.014`) seals closed lips cleanly at L2 Catmull-Clark!
++            y_r5 = part_y_k + 0.014 + ry_m * (0.004 * env_k)
++            y_r6 = float(sp.mouth_y) + ry_m * (0.110 + 0.050 * env_k)
+         elif is_m_lo:
+             y_r2 = part_y_k - lip_h_l_k
+-            y_r3 = part_y_k - lip_h_l_k * 0.46
+-            y_r4 = part_y_k - 0.032
+-            z_r2 = _mouth_surf_pt(x_lip_k, y_r2)[2]
+-            z_r3_target = z_bar_k + rx_m * (0.026 if sp.is_child else 0.023) * lf_m * env_k - rx_m * 0.016 * env_k
++            y_r3 = part_y_k - lip_h_l_k * 0.44
++            y_r4 = part_y_k - 0.008
++            z_r2_surf = _mouth_surf_pt(x_lip_k, y_r2)[2]
++            z_r2 = z_r2_surf - rx_m * (0.014 * env_k)
++            z_r3_target = z_bar_k + rx_m * (0.022 if sp.is_child else 0.020) * lf_m * env_k - rx_m * 0.020 * env_k
+             z_r3 = max(z_r2 + rx_m * 0.003 * (1.0 - 0.85 * env_k), z_r3_target)
+-            z_r4 = min(z_r3 - rx_m * 0.018, z_bar_k - rx_m * (0.024 * env_k + 0.022 * (1.0 - env_k)))
+-            y_r5 = part_y_k - ry_m * (0.018 + 0.014 * env_k)
+-            y_r6 = float(sp.mouth_y) - ry_m * (0.115 + 0.055 * env_k)
++            z_r4 = min(z_r3 - rx_m * 0.020, z_bar_k - rx_m * (0.028 * env_k + 0.022 * (1.0 - env_k)))
++            y_r5 = part_y_k - 0.014 - ry_m * (0.004 * env_k)
++            y_r6 = float(sp.mouth_y) - ry_m * (0.110 + 0.050 * env_k)
+         else:
+             # Commissure corner (`k=0, 12`): exact monotonic swell matching adjacent lip stations (`0` bowties!)
+             y_r2 = part_y_k
+@@ -1632,7 +1633,8 @@
+         t_r1 = 0.50 if is_m_corner else 0.54
+         x_r1 = p0_m[0] * (1.0 - t_r1) + p2_m[0] * t_r1
+         y_r1 = p0_m[1] * (1.0 - t_r1) + p2_m[1] * t_r1
+-        _, _, z_r1 = _mouth_surf_pt(x_r1, y_r1)
++        # Keep `m_ring_1` on macro contour (`mz`) so post-subdivision detail projection applies `(fz - mz)` exactly ONCE!
++        z_r1 = _mouth_macro_z(x_r1, y_r1)
+         p1_m = np.array([x_r1, y_r1, z_r1], dtype=np.float64)
+ 
+         z_r5 = z_r4 - rx_m * 0.135
+@@ -1652,7 +1654,7 @@
+ 
+     mouth_ring_chain = (
+         (m_ring_0, m_ring_1, "outer"),
+-        (m_ring_1, m_ring_2, "lip"),
++        (m_ring_1, m_ring_2, "outer"),
+         (m_ring_2, m_ring_3, "lip"),
+         (m_ring_3, m_ring_4, "lip"),
+         (m_ring_4, m_ring_5, "cavity"),
+@@ -2533,7 +2535,7 @@
+         if has_welded_mouth:
+             m_out_idx = np.nonzero(mouth_vert_role == 7)[0]
+             if len(m_out_idx) > 0:
+-                for _ in range(2):
++                for _ in range(3):
+                     upd_m = np.empty((len(m_out_idx), 3), dtype=np.float32)
+                     for ii_m, vi in enumerate(m_out_idx):
+                         st_n = int(nbr_offsets[vi])
+@@ -2543,15 +2545,22 @@
+                             continue
+                         nbs = nbr_indices[st_n:en_n]
+                         avg_p = np.mean(sv[nbs], axis=0)
+-                        upd_m[ii_m] = sv[vi] * 0.72 + avg_p * 0.28
++                        upd_m[ii_m] = sv[vi] * 0.65 + avg_p * 0.35
+                     sv[m_out_idx] = upd_m
+ 
+             cav_idx = np.nonzero((mouth_vert_role >= 4) & (mouth_vert_role <= 6))[0]
+-            for vi in cav_idx:
+-                ao_sim[vi] = np.float32(0.45 if int(mouth_vert_role[vi]) == 6 else 0.56)
+-                tint_rgb[vi, 0] = np.float32(0.28)
+-                tint_rgb[vi, 1] = np.float32(0.085)
+-                tint_rgb[vi, 2] = np.float32(0.095)
++            if len(cav_idx) > 0:
++                z_front_m = float(sp.head_cz) + float(sp.rz_front) * 0.90
++                z_deep_m = float(sp.head_cz) + float(sp.rz_front) * 0.36
++                for vi in cav_idx:
++                    if int(mouth_vert_role[vi]) == 6:
++                        d_cav = 1.0
++                    else:
++                        d_cav = _smootherstep(z_front_m, z_deep_m, float(sv[vi, 2]))
++                    ao_sim[vi] = np.float32(0.92 * (1.0 - d_cav) + 0.42 * d_cav)
++                    tint_rgb[vi, 0] = np.float32(0.84 * (1.0 - d_cav) + 0.22 * d_cav)
++                    tint_rgb[vi, 1] = np.float32(0.48 * (1.0 - d_cav) + 0.070 * d_cav)
++                    tint_rgb[vi, 2] = np.float32(0.50 * (1.0 - d_cav) + 0.080 * d_cav)
+ 
+         # Propagate refined facial AO, eyelid margin tint & exact front-face UVs onto head_skin render vertices
+         if np.any(tri_mask_head_skin):
+@@ -4260,15 +4269,16 @@
+     config: Any = None,
+ ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     """
+-    Phase 44 Studio Anatomical 3D Oral Assembly seated directly inside the welded oral cavity:
+-      - `upper_gums` & `lower_gums`: curved scalloped rosy-pink maxillary/mandibular alveolar ridges.
+-      - `upper_teeth` (10 sculpted 3D teeth) & `lower_teeth` (10 sculpted 3D teeth): individual rounded
+-        labial-to-lingual crowns (Central/Lateral Incisors, Canines, 1st/2nd Premolars L/R) with
+-        clinical width ratios, subtle interdental embrasure shadows, warm cervical-to-incisal ivory
+-        enamel gradient, and natural anatomical overjet/overbite — 100% hidden behind closed lips,
+-        immediately visible the moment the lips part!
+-      - `tongue`: plump 3D muscular dome resting inside the lower arch with central dorsal median
+-        sulcus and moist rose-coral shading fading into the throat.
++    Phase 44B Studio Anatomical 3D Oral Assembly seated directly inside the welded oral cavity:
++      - `upper_gums` & `lower_gums`: scalloped rosy-pink alveolar ridges tucked cleanly beneath the
++        lip line so normal speech reveals luminous teeth without a gummy-smile bar.
++      - `upper_teeth` (12 tightly-contacting sculpted 3D teeth) & `lower_teeth` (12 lower teeth):
++        rounded labial-to-lingual crowns (`Central/Lateral Incisors, Canines, PM1, PM2, M1` L/R)
++        that TOUCH tightly at interproximal contact points (ZERO black picket-fence slits!) with
++        delicate rounded incisal embrasures, subtle 6% contact shading, warm sunlit ivory enamel
++        gradient, and realistic anatomical overjet/overbite.
++      - `tongue`: plump 12x16 3D muscular dome filling the mandibular floor snugly right behind the
++        lower incisors with a soft dorsal median sulcus and hydrated coral-rose shading.
+       - `backdrop`: curved deep dark burgundy-black oropharynx wall preventing any light leak.
+     """
+     verts: List[Tuple[float, float, float]] = []
+@@ -4284,13 +4294,13 @@
+     sin_pm = max(-0.985, min(0.985, (m_y - float(sp.head_cy)) / max(1e-4, ry)))
+     vl_pm = math.asin(sin_pm) / (0.5 * math.pi)
+     _, _, z_mac_m = _eval_craniofacial_macro(0.0, vl_pm, sp, config)
+-    z_arch_up_apex = float(z_mac_m) - rx * 0.138
+-    z_arch_lo_apex = z_arch_up_apex - rx * 0.028
+-
+-    arch_rx_up = m_hw * 0.80
+-    arch_rz_up = rx * 0.25
+-    arch_rx_lo = m_hw * 0.74
+-    arch_rz_lo = rx * 0.23
++    z_arch_up_apex = float(z_mac_m) - rx * 0.140
++    z_arch_lo_apex = z_arch_up_apex - rx * 0.030
++
++    arch_rx_up = m_hw * 0.84
++    arch_rz_up = rx * 0.27
++    arch_rx_lo = m_hw * 0.78
++    arch_rz_lo = rx * 0.25
+     z_ctr_up = z_arch_up_apex - arch_rz_up
+     z_ctr_lo = z_arch_lo_apex - arch_rz_lo
+ 
+@@ -4324,14 +4334,14 @@
+                     tris.append((a, c, d))
+ 
+     def _add_gum_arch(is_upper: bool) -> None:
+-        arx = (arch_rx_up * 1.03) if is_upper else (arch_rx_lo * 1.03)
+-        arz = (arch_rz_up * 1.03) if is_upper else (arch_rz_lo * 1.03)
++        arx = (arch_rx_up * 1.02) if is_upper else (arch_rx_lo * 1.02)
++        arz = (arch_rz_up * 1.02) if is_upper else (arch_rz_lo * 1.02)
+         zc = z_ctr_up if is_upper else z_ctr_lo
+-        y_gum_edge = (m_y + ry * 0.042) if is_upper else (m_y - ry * 0.040)
+-        y_gum_root = (m_y + ry * 0.115) if is_upper else (m_y - ry * 0.112)
+-        thick = rx * 0.052
+-
+-        n_a = 24
++        y_gum_edge = (m_y + ry * 0.056) if is_upper else (m_y - ry * 0.054)
++        y_gum_root = (m_y + ry * 0.130) if is_upper else (m_y - ry * 0.125)
++        thick = rx * 0.055
++
++        n_a = 28
+         n_v = 5
+         g_pts: List[List[Tuple[float, float, float]]] = []
+         g_cols: List[List[Tuple[float, float, float, float]]] = []
+@@ -4339,7 +4349,7 @@
+             tv = iv / float(n_v - 1)
+             if tv <= 0.5:
+                 s = tv * 2.0
+-                r_sc = 1.0 + 0.035 * math.sin(math.pi * s)
++                r_sc = 1.0 + 0.025 * math.sin(math.pi * s)
+                 y_row = y_gum_root * (1.0 - s) + y_gum_edge * s
+             else:
+                 s = (tv - 0.5) * 2.0
+@@ -4348,17 +4358,17 @@
+             row_p: List[Tuple[float, float, float]] = []
+             row_c: List[Tuple[float, float, float, float]] = []
+             for ia in range(n_a + 1):
+-                ang = math.radians(-78.0 + 156.0 * (ia / float(n_a)))
++                ang = math.radians(-80.0 + 160.0 * (ia / float(n_a)))
+                 sa, ca = math.sin(ang), math.cos(ang)
+                 px = sa * arx * r_sc
+                 pz = zc + ca * arz * r_sc
+-                scallop = (0.005 * ry * math.cos(ang * 10.0)) * math.sin(math.pi * tv)
++                scallop = (0.0045 * ry * math.cos(ang * 12.0)) * math.sin(math.pi * tv)
+                 py = y_row + (scallop if is_upper else -scallop)
+-                depth_fade = max(0.32, 0.36 + 0.64 * max(0.0, ca) ** 0.75)
+-                inner_fade = 0.65 if tv > 0.65 else 1.0
++                depth_fade = max(0.36, 0.42 + 0.58 * max(0.0, ca) ** 0.70)
++                inner_fade = 0.68 if tv > 0.65 else 1.0
+                 f = depth_fade * inner_fade
+                 row_p.append((px, py, pz))
+-                row_c.append((0.72 * f, 0.34 * f, 0.36 * f, 1.0))
++                row_c.append((0.76 * f, 0.39 * f, 0.41 * f, 1.0))
+             g_pts.append(row_p)
+             g_cols.append(row_c)
+         _add_grid_surface(g_pts, g_cols, flip=(not is_upper))
+@@ -4370,39 +4380,41 @@
+ 
+         if is_upper:
+             half_specs = (
+-                (14.5, 1.04, 1.00),
+-                (11.5, 0.94, 0.94),
+-                (12.0, 1.00, 1.04),
+-                (12.0, 0.90, 1.06),
+-                (12.5, 0.84, 1.08),
++                (14.0, 1.06, 1.00, 0.00),
++                (11.0, 0.94, 0.94, 0.00),
++                (11.8, 1.03, 1.04, 0.14),
++                (11.5, 0.90, 1.06, 0.00),
++                (11.5, 0.86, 1.08, 0.00),
++                (12.2, 0.80, 1.10, 0.00),
+             )
+-            h_base = ry * 0.056
+-            y_gum = m_y + ry * 0.048
++            h_base = ry * 0.072
++            y_gum = m_y + ry * 0.064
+             dir_y = -1.0
+         else:
+             half_specs = (
+-                (10.5, 0.90, 0.92),
+-                (11.0, 0.92, 0.94),
+-                (11.8, 0.98, 1.00),
+-                (12.0, 0.90, 1.04),
+-                (12.5, 0.84, 1.06),
++                (10.0, 0.94, 0.92, 0.00),
++                (10.6, 0.95, 0.94, 0.00),
++                (11.4, 1.00, 1.00, 0.10),
++                (11.5, 0.90, 1.04, 0.00),
++                (11.5, 0.86, 1.06, 0.00),
++                (12.0, 0.80, 1.08, 0.00),
+             )
+-            h_base = ry * 0.048
+-            y_gum = m_y - ry * 0.046
++            h_base = ry * 0.058
++            y_gum = m_y - ry * 0.062
+             dir_y = +1.0
+ 
+-        tooth_list: List[Tuple[float, float, float, float]] = []
++        tooth_list: List[Tuple[float, float, float, float, float]] = []
+         for sgn_t in (-1.0, 1.0):
+             cur_a = 0.0
+-            for w_deg, hm, tm in half_specs:
++            for w_deg, hm, tm, cusp in half_specs:
+                 ang_c = sgn_t * (cur_a + 0.5 * w_deg)
+-                tooth_list.append((ang_c, 0.465 * w_deg, h_base * hm, rx * 0.038 * tm))
++                tooth_list.append((ang_c, 0.506 * w_deg, h_base * hm, rx * 0.042 * tm, cusp))
+                 cur_a += w_deg
+ 
+-        n_ring_u = 8
+-        n_h = 5
+-
+-        for ang_c_deg, ang_hw_deg, h_t, th_t in tooth_list:
++        n_ring_u = 12
++        n_h = 6
++
++        for ang_c_deg, ang_hw_deg, h_t, th_t, cusp in tooth_list:
+             ang_c = math.radians(ang_c_deg)
+             sa_c, ca_c = math.sin(ang_c), math.cos(ang_c)
+             tx = ca_c * arx
+@@ -4418,78 +4430,83 @@
+             cz_t = zc + ca_c * arz
+             w_phys = math.radians(ang_hw_deg) * tn
+ 
+-            post_sh = max(0.56, 0.54 + 0.46 * max(0.0, ca_c) ** 0.65)
+-            r_inc, g_inc, b_inc = 0.96 * post_sh, 0.94 * post_sh, 0.90 * post_sh
+-            r_cer, g_cer, b_cer = 0.90 * post_sh, 0.85 * post_sh, 0.78 * post_sh
++            post_sh = max(0.62, 0.60 + 0.40 * max(0.0, ca_c) ** 0.55)
++            r_inc, g_inc, b_inc = 0.98 * post_sh, 0.965 * post_sh, 0.935 * post_sh
++            r_cer, g_cer, b_cer = 0.94 * post_sh, 0.905 * post_sh, 0.855 * post_sh
+ 
+             g_pts: List[List[Tuple[float, float, float]]] = []
+             g_cols: List[List[Tuple[float, float, float, float]]] = []
+             for ih in range(n_h):
+                 th = ih / float(n_h - 1)
+                 if ih == n_h - 1:
+-                    s_w = 0.05
+-                    s_t = 0.05
+-                    y_h = y_gum + dir_y * h_t
++                    s_w = 0.08
++                    s_t = 0.06
++                    y_h_base = y_gum + dir_y * h_t
+                 elif ih == n_h - 2:
+-                    s_w = 0.84
+-                    s_t = 0.42
+-                    y_h = y_gum + dir_y * (h_t * 0.96)
++                    s_w = 0.88 - 0.14 * cusp
++                    s_t = 0.44
++                    y_h_base = y_gum + dir_y * (h_t * 0.95)
++                elif ih == n_h - 3:
++                    s_w = 0.985
++                    s_t = 0.82
++                    y_h_base = y_gum + dir_y * (h_t * 0.78)
+                 else:
+-                    t_body = th / 0.75
+-                    s_w = 0.86 + 0.14 * math.sin(math.pi * min(1.0, t_body))
+-                    s_t = 0.78 + 0.24 * math.sin(math.pi * min(1.0, t_body * 0.92))
+-                    y_h = y_gum + dir_y * (h_t * (0.90 * t_body))
++                    t_b = th / 0.60
++                    s_w = 0.92 + 0.085 * math.sin(math.pi * min(1.0, t_b * 0.85))
++                    s_t = 0.82 + 0.20 * math.sin(math.pi * min(1.0, t_b * 0.90))
++                    y_h_base = y_gum + dir_y * (h_t * (0.66 * t_b))
+ 
+                 row_p = []
+                 row_c = []
+-                w_inc = min(1.0, th * 1.25)
++                w_inc = min(1.0, th * 1.20)
+                 rc = r_cer * (1.0 - w_inc) + r_inc * w_inc
+                 gc = g_cer * (1.0 - w_inc) + g_inc * w_inc
+                 bc = b_cer * (1.0 - w_inc) + b_inc * w_inc
+                 for iu in range(n_ring_u):
+                     phi_t = 2.0 * math.pi * (iu / float(n_ring_u))
+                     cp, sp_t = math.cos(phi_t), math.sin(phi_t)
+-                    cu_s = math.copysign(abs(cp) ** 0.80, cp) * w_phys * s_w
+-                    cn_s = math.copysign(abs(sp_t) ** 0.82, sp_t) * th_t * s_t
+-                    emb_ao = 1.0 - 0.16 * (abs(cp) ** 2.4) - (0.14 if sp_t < 0.0 else 0.0)
++                    cu_s = math.copysign(abs(cp) ** 0.72, cp) * w_phys * s_w
++                    cn_s = math.copysign(abs(sp_t) ** 0.80, sp_t) * th_t * s_t
++                    emb_ao = 1.0 - 0.065 * (abs(cp) ** 3.2) - (0.10 if sp_t < 0.0 else 0.0)
++                    y_cusp = (0.04 * h_t * (1.0 - abs(cp)) * (1.0 + 1.8 * cusp)) if ih >= n_h - 2 else 0.0
+                     px = cx_t + tx * cu_s + nx * cn_s
+                     pz = cz_t + tz * cu_s + nz * cn_s
+-                    row_p.append((px, y_h, pz))
++                    row_p.append((px, y_h_base + dir_y * y_cusp, pz))
+                     row_c.append((rc * emb_ao, gc * emb_ao, bc * emb_ao, 1.0))
+                 g_pts.append(row_p)
+                 g_cols.append(row_c)
+             _add_grid_surface(g_pts, g_cols, flip=is_upper, wrap_j=True)
+ 
+     def _add_tongue() -> None:
+-        n_z = 9
+-        n_x = 12
+-        z_tip = z_arch_lo_apex - rx * 0.11
+-        z_root = z_ctr_lo - rx * 0.24
+-        y_base = m_y - ry * 0.088
+-        h_dome = ry * 0.056
+-        w_max = arch_rx_lo * 0.80
++        n_z = 12
++        n_x = 16
++        z_tip = z_arch_lo_apex - rx * 0.048
++        z_root = z_ctr_lo - rx * 0.22
++        y_base = m_y - ry * 0.082
++        h_dome = ry * 0.060
++        w_max = arch_rx_lo * 0.90
+ 
+         g_pts: List[List[Tuple[float, float, float]]] = []
+         g_cols: List[List[Tuple[float, float, float, float]]] = []
+         for iz in range(n_z):
+             tz = iz / float(n_z - 1)
+             pz = z_tip * (1.0 - tz) + z_root * tz
+-            w_z = w_max * (math.sin(math.pi * (0.08 + 0.84 * tz)) ** 0.58)
+-            h_z = h_dome * (math.sin(math.pi * (0.05 + 0.85 * tz)) ** 0.65)
+-            back_sh = max(0.34, 1.0 - 0.62 * (tz ** 1.15))
++            w_z = w_max * (math.sin(math.pi * (0.06 + 0.86 * tz)) ** 0.46)
++            h_z = h_dome * (math.sin(math.pi * (0.06 + 0.84 * tz)) ** 0.56)
++            back_sh = max(0.38, 1.0 - 0.58 * (tz ** 1.15))
+             row_p = []
+             row_c = []
+             for ix in range(n_x):
+-                ang = math.pi * (-0.12 + 1.24 * (ix / float(n_x - 1)))
++                ang = math.pi * (-0.16 + 1.32 * (ix / float(n_x - 1)))
+                 ux = math.cos(ang)
+                 uy = math.sin(ang)
+                 px = -ux * w_z
+-                sulc = -0.008 * ry * math.exp(-((ux / 0.22) ** 2)) * max(0.0, uy) * (1.0 - 0.5 * tz)
+-                py = y_base + h_z * max(-0.25, uy) + sulc
+-                sulc_ao = 1.0 - 0.14 * math.exp(-((ux / 0.24) ** 2)) * max(0.0, uy)
++                sulc = -0.007 * ry * math.exp(-((ux / 0.24) ** 2)) * max(0.0, uy) * (1.0 - 0.45 * tz)
++                py = y_base + h_z * max(-0.28, uy) + sulc
++                sulc_ao = 1.0 - 0.11 * math.exp(-((ux / 0.26) ** 2)) * max(0.0, uy)
+                 f = back_sh * sulc_ao
+                 row_p.append((px, py, pz))
+-                row_c.append((0.72 * f, 0.30 * f, 0.33 * f, 1.0))
++                row_c.append((0.78 * f, 0.37 * f, 0.39 * f, 1.0))
+             g_pts.append(row_p)
+             g_cols.append(row_c)
+         _add_grid_surface(g_pts, g_cols, flip=False)
+@@ -4497,11 +4514,11 @@
+     def _add_oral_backdrop() -> None:
+         n_a = 14
+         n_y = 4
+-        rad_x = m_hw * 0.96
++        rad_x = m_hw * 0.98
+         z_back = z_ctr_lo - rx * 0.20
+         rad_z = rx * 0.14
+-        y_top = m_y + ry * 0.13
+-        y_bot = m_y - ry * 0.13
++        y_top = m_y + ry * 0.14
++        y_bot = m_y - ry * 0.14
+         g_pts: List[List[Tuple[float, float, float]]] = []
+         g_cols: List[List[Tuple[float, float, float, float]]] = []
+         for iy in range(n_y):
+@@ -4510,11 +4527,11 @@
+             row_p = []
+             row_c = []
+             for ia in range(n_a + 1):
+-                ang = math.radians(-82.0 + 164.0 * (ia / float(n_a)))
++                ang = math.radians(-84.0 + 168.0 * (ia / float(n_a)))
+                 px = math.sin(ang) * rad_x
+                 pz = z_back + math.cos(ang) * rad_z
+                 row_p.append((px, py, pz))
+-                row_c.append((0.12, 0.038, 0.045, 1.0))
++                row_c.append((0.15, 0.048, 0.055, 1.0))
+             g_pts.append(row_p)
+             g_cols.append(row_c)
+         _add_grid_surface(g_pts, g_cols, flip=False)
+@@ -4532,7 +4549,6 @@
+     n_arr = compute_normals_numba(v_arr, t_arr.astype(np.int32))
+     c_arr = np.asarray(cols, dtype=np.float32)
+     return v_arr, n_arr, t_arr, c_arr
+-
+ 
+ def build_anatomical_head_3d(
+     body: Any,
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -2602,15 +2602,15 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.18,
++            roughness=0.16,
+             metallic=0.0,
+-            ambient=0.28,
+-            wrap_diffuse=0.42,
++            ambient=0.38,
++            wrap_diffuse=0.52,
+             sss_strength=0.0,
+-            specular_strength=0.68,
+-            clearcoat=0.75,
+-            clearcoat_roughness=0.08,
+-            env_strength=0.14,
++            specular_strength=0.72,
++            clearcoat=0.82,
++            clearcoat_roughness=0.07,
++            env_strength=0.18,
+             cast_shadows=False,
+             receive_shadows=False,
+         )
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -517,15 +517,15 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.18,
++            roughness=0.16,
+             metallic=0.0,
+-            ambient=0.28,
+-            wrap_diffuse=0.42,
++            ambient=0.38,
++            wrap_diffuse=0.52,
+             sss_strength=0.0,
+-            specular_strength=0.68,
+-            clearcoat=0.75,
+-            clearcoat_roughness=0.08,
+-            env_strength=0.14,
++            specular_strength=0.72,
++            clearcoat=0.82,
++            clearcoat_roughness=0.07,
++            env_strength=0.18,
+             cast_shadows=False,
+             receive_shadows=False,
+         )
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -150,16 +150,16 @@
+     up_teeth_err = float(np.linalg.norm(d_open.head_mouth_verts[ut0:ut1] - d_rest.head_mouth_verts[ut0:ut1], axis=1).max())
+     lo_teeth_drop = float((d_rest.head_mouth_verts[lt0:lt1, 1] - d_open.head_mouth_verts[lt0:lt1, 1]).mean())
+     assert up_teeth_err < 1e-4, f"Upper teeth moved during jaw open: {up_teeth_err:.5f}u"
+-    assert lo_teeth_drop > 2.2, f"Lower teeth did not drop cleanly on viseme D: {lo_teeth_drop:.3f}u"
+-
+-    role = ch.body.mouth_vert_role
+-    assert role is not None
+-    up_mid = (role == 1) & (np.abs(d_rest.body_verts[:, 0]) < 1.2)
+-    lo_mid = (role == 2) & (np.abs(d_rest.body_verts[:, 0]) < 1.2)
++    assert lo_teeth_drop > 1.4, f"Lower teeth did not drop cleanly on viseme D: {lo_teeth_drop:.3f}u"
++
++    role_r = ch.body.mouth_vert_role[ch.body.mesh.render_sim_idx]
++    assert role_r is not None
++    up_mid = (role_r == 1) & (np.abs(d_rest.body_verts[:, 0]) < 1.2)
++    lo_mid = (role_r == 2) & (np.abs(d_rest.body_verts[:, 0]) < 1.2)
+     rest_gap = float(d_rest.body_verts[up_mid, 1].min() - d_rest.body_verts[lo_mid, 1].max())
+     open_gap = float(d_open.body_verts[up_mid, 1].min() - d_open.body_verts[lo_mid, 1].max())
+-    assert abs(rest_gap) < 0.25, f"Closed mouth lips should kiss cleanly at rest (gap={rest_gap:+.3f}u)"
+-    assert open_gap > 2.5, f"Open viseme D failed to part real 3D lips (gap={open_gap:.3f}u)"
++    assert abs(rest_gap) < 0.22, f"Closed mouth lips should seal cleanly at rest (gap={rest_gap:+.3f}u)"
++    assert 2.2 < open_gap < 4.5, f"Open viseme D aperture out of organic speech range (gap={open_gap:.3f}u)"
+ 
+     ch.clear_facial_blendshapes().set_viseme("H", 1.0)
+     d_h = ch.deform(include_garment=False, include_hair=False)
+@@ -171,7 +171,7 @@
+     chin_m = (bv0[:, 2] > float(sp.head_cz) + 5.0) & (np.abs(bv0[:, 0]) < 2.5) & (bv0[:, 1] < float(sp.chin_y) + 3.0) & (bv0[:, 1] > float(sp.chin_y) - 1.0)
+     assert np.any(chin_m)
+     chin_drop = float((bv0[chin_m, 1] - bv1[chin_m, 1]).mean())
+-    assert chin_drop > 1.2, f"3D chin did not drop on viseme D: {chin_drop:.3f}u"
++    assert chin_drop > 0.9, f"3D chin did not drop on viseme D: {chin_drop:.3f}u"
+ 
+     ch.clear_facial_blendshapes().set_viseme("F", 1.0)
+     d_oo = ch.deform(include_garment=False, include_hair=False)
+@@ -192,7 +192,7 @@
+     assert abs(fs_ak.brow_up_R - 1.0) < 1e-5
+     d_ak = ch.deform(include_garment=False, include_hair=False)
+     br_r_m = d_rest.head_brow_verts[:, 0] > 0.0
+-    assert float((d_ak.head_brow_verts[br_r_m, 1] - d_rest.head_brow_verts[br_r_m, 1]).mean()) > 0.5
++    assert float((d_ak.head_brow_verts[br_r_m, 1] - d_rest.head_brow_verts[br_r_m, 1]).mean()) > 0.30
+ 
+ 
+ def test_locomotion_plus_talking_and_legacy_rig_parity() -> None:

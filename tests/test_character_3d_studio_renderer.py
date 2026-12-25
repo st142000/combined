@@ -105,14 +105,8 @@ def test_studio_renderer_eye_atlas_suit_shim_and_oral_cavity_invariants() -> Non
     assert float(ph[BONE_INDEX["foot_L"], 2]) > 20.0, f"Walk heel-strike stride too short: {ph[BONE_INDEX['foot_L'], 2]:.1f}"
     assert float(ph[BONE_INDEX["lower_arm_L"], 2]) > -16.0, f"Walk backswing ripped elbow behind back: {ph[BONE_INDEX['lower_arm_L'], 2]:.1f}"
 
-    ch.reset_pose().set_viseme("D", 1.0)
-    fs_d = resolve_facial_state_3d(ch)
-    cols_d = apply_facial_skin_colors(
-        ch.body.mesh.render_colors,
-        ch.body.mesh.sim_verts,
-        ch.body.mesh.render_sim_idx,
-        ch.head.specs,
-        fs_d,
-        head_mask=(ch.body.body_region_id == 5),
-    )
-    assert float(cols_d[:, 1].min()) < 0.15, "Open viseme D failed to shade recessed dark oral cavity!"
+    role = ch.body.mouth_vert_role
+    assert role is not None and np.any(role == 1) and np.any(role == 2) and np.any(role == 6)
+    cav_r = np.isin(role[ch.body.mesh.render_sim_idx], [4, 5, 6])
+    assert float(ch.body.mesh.render_colors[cav_r, 1].min()) < 0.15, "Welded 3D oral cavity missing dark mucosa shading!"
+    assert ch.head.mouth_part_ranges is not None and len(ch.head.mouth_verts) > 600

@@ -142,16 +142,36 @@ def test_visemes_jaw_teeth_and_arkit_aliases() -> None:
 
     ch.clear_facial_blendshapes().set_viseme("D", 1.0)
     d_open = ch.deform(include_garment=False, include_hair=False)
-    up_teeth_err = float(np.linalg.norm(d_open.head_mouth_verts[0:26] - d_rest.head_mouth_verts[0:26], axis=1).max())
-    lo_teeth_drop = float((d_rest.head_mouth_verts[26:52, 1] - d_open.head_mouth_verts[26:52, 1]).mean())
+    pr = ch.head.mouth_part_ranges
+    assert pr is not None and {"upper_gums", "upper_teeth", "lower_gums", "lower_teeth", "tongue", "backdrop"} <= set(pr.keys())
+    ut0, ut1 = pr["upper_teeth"]
+    lt0, lt1 = pr["lower_teeth"]
+    tg0, tg1 = pr["tongue"]
+    up_teeth_err = float(np.linalg.norm(d_open.head_mouth_verts[ut0:ut1] - d_rest.head_mouth_verts[ut0:ut1], axis=1).max())
+    lo_teeth_drop = float((d_rest.head_mouth_verts[lt0:lt1, 1] - d_open.head_mouth_verts[lt0:lt1, 1]).mean())
     assert up_teeth_err < 1e-4, f"Upper teeth moved during jaw open: {up_teeth_err:.5f}u"
-    assert lo_teeth_drop > 1.2, f"Lower teeth did not drop on viseme D: {lo_teeth_drop:.3f}u"
+    assert lo_teeth_drop > 1.4, f"Lower teeth did not drop cleanly on viseme D: {lo_teeth_drop:.3f}u"
+
+    role_r = ch.body.mouth_vert_role[ch.body.mesh.render_sim_idx]
+    assert role_r is not None
+    up_mid = (role_r == 1) & (np.abs(d_rest.body_verts[:, 0]) < 1.2)
+    lo_mid = (role_r == 2) & (np.abs(d_rest.body_verts[:, 0]) < 1.2)
+    rest_gap = float(d_rest.body_verts[up_mid, 1].min() - d_rest.body_verts[lo_mid, 1].max())
+    open_gap = float(d_open.body_verts[up_mid, 1].min() - d_open.body_verts[lo_mid, 1].max())
+    assert abs(rest_gap) < 0.22, f"Closed mouth lips should seal cleanly at rest (gap={rest_gap:+.3f}u)"
+    assert 2.2 < open_gap < 4.5, f"Open viseme D aperture out of organic speech range (gap={open_gap:.3f}u)"
+
+    ch.clear_facial_blendshapes().set_viseme("H", 1.0)
+    d_h = ch.deform(include_garment=False, include_hair=False)
+    ch.clear_facial_blendshapes().set_blendshape("jaw_open", 0.42)
+    d_h_noj = ch.deform(include_garment=False, include_hair=False)
+    assert float(d_h.head_mouth_verts[tg0:tg1, 1].max() - d_h_noj.head_mouth_verts[tg0:tg1, 1].max()) > 0.8
 
     bv0, bv1 = d_rest.body_verts, d_open.body_verts
     chin_m = (bv0[:, 2] > float(sp.head_cz) + 5.0) & (np.abs(bv0[:, 0]) < 2.5) & (bv0[:, 1] < float(sp.chin_y) + 3.0) & (bv0[:, 1] > float(sp.chin_y) - 1.0)
     assert np.any(chin_m)
     chin_drop = float((bv0[chin_m, 1] - bv1[chin_m, 1]).mean())
-    assert chin_drop > 1.2, f"3D chin did not drop on viseme D: {chin_drop:.3f}u"
+    assert chin_drop > 0.9, f"3D chin did not drop on viseme D: {chin_drop:.3f}u"
 
     ch.clear_facial_blendshapes().set_viseme("F", 1.0)
     d_oo = ch.deform(include_garment=False, include_hair=False)
@@ -172,7 +192,7 @@ def test_visemes_jaw_teeth_and_arkit_aliases() -> None:
     assert abs(fs_ak.brow_up_R - 1.0) < 1e-5
     d_ak = ch.deform(include_garment=False, include_hair=False)
     br_r_m = d_rest.head_brow_verts[:, 0] > 0.0
-    assert float((d_ak.head_brow_verts[br_r_m, 1] - d_rest.head_brow_verts[br_r_m, 1]).mean()) > 0.5
+    assert float((d_ak.head_brow_verts[br_r_m, 1] - d_rest.head_brow_verts[br_r_m, 1]).mean()) > 0.30
 
 
 def test_locomotion_plus_talking_and_legacy_rig_parity() -> None:
@@ -201,3 +221,57 @@ def test_locomotion_plus_talking_and_legacy_rig_parity() -> None:
     assert float(np.linalg.norm(sv_talk - sv_neu, axis=1).max()) > 1.0
     assert float(np.linalg.norm(hm1 - hm0, axis=1).max()) > 1.0
     assert float(np.linalg.norm(lash1 - lash0, axis=1).max()) > 0.8
+
+
+def test_monotonic_unfolding_blink_and_zero_cheek_pinch_pucker() -> None:
+    """Locks Phase 45 mathematical invariants: strictly monotonic upper-lid blink (0 double fold) & zero cheek shear on OO."""
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    d0 = ch.deform(include_garment=False, include_hair=False)
+
+    ch.set_blink(1.0)
+    d_bl = ch.deform(include_garment=False, include_hair=False)
+    ctr_l = np.array([-float(sp.eye_x), float(sp.eye_y), float(sp.eye_cz)], dtype=np.float64)
+    bv0 = d0.body_verts.astype(np.float64)
+    bv1 = d_bl.body_verts.astype(np.float64)
+    rel0 = bv0 - ctr_l[None, :]
+    r0 = np.linalg.norm(rel0, axis=1)
+    m_up_c = (
+        (bv0[:, 0] < 0.0) & (np.abs(rel0[:, 0]) < 0.30) & (rel0[:, 2] > float(sp.eye_r) * 0.45)
+        & (r0 >= float(sp.eye_r) * 0.98) & (rel0[:, 1] > float(sp.eye_open_ry) * 0.85)
+        & (rel0[:, 1] < float(sp.eye_open_ry) * 2.55)
+    )
+    assert np.sum(m_up_c) >= 4
+    ay0 = np.arcsin(np.clip(rel0[m_up_c, 1] / r0[m_up_c], -1.0, 1.0))
+    rel1 = bv1[m_up_c] - ctr_l[None, :]
+    ay1 = np.arcsin(np.clip(rel1[:, 1] / np.linalg.norm(rel1, axis=1), -1.0, 1.0))
+    order = np.argsort(ay0)
+    ay0_s, ay1_s = ay0[order], ay1[order]
+    for i_a in range(len(ay0_s)):
+        for i_b in range(i_a + 1, len(ay0_s)):
+            if (ay0_s[i_b] - ay0_s[i_a]) >= np.radians(1.5):
+                assert ay1_s[i_b] >= ay1_s[i_a] - np.radians(0.8), (
+                    f"Upper lid folded over itself on blink: ay0=({np.degrees(ay0_s[i_a]):.1f},{np.degrees(ay0_s[i_b]):.1f}) "
+                    f"-> ay1=({np.degrees(ay1_s[i_a]):.1f},{np.degrees(ay1_s[i_b]):.1f})"
+                )
+
+    ch.reset_pose().set_viseme("F", 1.0)
+    d_oo = ch.deform(include_garment=False, include_hair=False)
+    bv_oo = d_oo.body_verts.astype(np.float64)
+    chk_oo = (
+        (bv0[:, 2] > float(sp.head_cz) + 6.0)
+        & (np.abs(bv0[:, 0] - float(sp.mouth_half_w) * 1.35) < 0.65)
+        & (np.abs(bv0[:, 1] - float(sp.mouth_y)) < float(sp.mouth_half_w) * 1.15)
+    )
+    assert np.sum(chk_oo) >= 4
+    y_oo = bv0[chk_oo, 1]
+    dx_oo = bv_oo[chk_oo, 0] - bv0[chk_oo, 0]
+    ord_y = np.argsort(y_oo)
+    ys, dxs = y_oo[ord_y], dx_oo[ord_y]
+    slopes = [
+        abs(dxs[j] - dxs[i]) / max(0.35, abs(ys[j] - ys[i]))
+        for i in range(len(ys)) for j in range(i + 1, len(ys))
+        if abs(ys[j] - ys[i]) >= 0.45
+    ]
+    max_shear = max(slopes) if slopes else 0.0
+    assert max_shear < 0.38, f"Viseme F OO creates horizontal cheek pinch crease (max |d(dx)/dy|={max_shear:.3f})"

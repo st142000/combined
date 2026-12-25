@@ -47,7 +47,7 @@ def _build_sheet_poses() -> Tuple[
         ("Neutral",     lambda c: c.reset_pose().pose_idle_3d(),                                              "head_closeup",   0.0),
         ("Blink 1.0",   lambda c: c.reset_pose().pose_idle_3d().set_blink(1.0),                               "head_closeup",   0.0),
         ("Wink L",      lambda c: c.reset_pose().pose_idle_3d().set_blink(left=1.0, right=0.0),               "head_closeup",   0.0),
-        ("Squint+Gaze", lambda c: c.reset_pose().pose_idle_3d().set_squint(0.85).set_gaze(4.0, 2.0),          "head_closeup",  12.0),
+        ("Squint+Gaze", lambda c: c.reset_pose().pose_idle_3d().set_squint(0.75).set_gaze(3.5, 0.5),          "head_closeup",  12.0),
         ("Viseme D AA", lambda c: c.reset_pose().pose_idle_3d().set_viseme("D", 1.0),                         "head_closeup",  10.0),
         ("Viseme F OO", lambda c: c.reset_pose().pose_idle_3d().set_viseme("F", 1.0),                         "head_closeup",  14.0),
         ("Smile+Brow",  lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.9, "brow_up_L": 0.65, "brow_up_R": 0.65}), "head_closeup", 0.0),
