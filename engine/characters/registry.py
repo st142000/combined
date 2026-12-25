@@ -209,7 +209,7 @@ def validate_client_characters(client_name: str, render_smoke: bool = True) -> L
     if render_smoke:
         from engine import Camera2D
         from engine.core.surface import Surface
-        from .rig import PuppetCharacter
+        from .two_d.rig import PuppetCharacter
         from .types import Expression
 
         surf = Surface(320, 320)

@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import Optional
 
 from .config import CharacterConfig
-from .rig import PuppetCharacter
+from .two_d.rig import PuppetCharacter
 from .types import BodyType, FaceShape, HairStyle, ShirtStyle
 
 

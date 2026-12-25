@@ -776,7 +776,7 @@ def render_dna_verification_sheet(
     import skia
     from engine.camera import Camera2D
     from engine.graphics import GraphicCanvas
-    from .rig import PuppetCharacter
+    from .two_d.rig import PuppetCharacter
 
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

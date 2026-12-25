@@ -1,7 +1,9 @@
 """
 Engine Characters Package
-Modular, production-grade 2D rigged puppet characters with Forward Kinematics (FK),
-procedural facial expressions, customizable hair, clothing, and accessories.
+Contains shared character identity/DNA/presets plus separated 2D and 3D character engines.
+Subpackages:
+  - two_d: 2D Skia rigged puppet characters, vector primitives, clothing, and hair
+  - three_d: 3D procedural DQS/XPBD/ModernGL humanoids, heads, hair, garments, and legs
 """
 
 from .types import (
@@ -91,7 +93,9 @@ from ._geom_math import (
     _draw_ellipse_alpha,
 )
 
-from ._prim_base import (
+from . import two_d, three_d
+
+from .two_d._prim_base import (
     WHITE,
     FEATURE_COLOR,
     MOUTH_COLOR,
@@ -100,8 +104,8 @@ from ._prim_base import (
     PuppetCircle,
     PuppetEllipse,
 )
-from ._prim_face import PuppetEye, PuppetEyebrow, PuppetHead, PuppetNose
-from ._prim_torso import (
+from .two_d._prim_face import PuppetEye, PuppetEyebrow, PuppetHead, PuppetNose
+from .two_d._prim_torso import (
     PuppetNeck,
     get_neck_specs,
     get_torso_path,
@@ -109,7 +113,7 @@ from ._prim_torso import (
     get_arm_clearance_mask,
     PuppetTorso,
 )
-from ._prim_mouths import (
+from .two_d._prim_mouths import (
     PuppetSmile,
     PuppetFrown,
     PuppetPill,
@@ -118,43 +122,44 @@ from ._prim_mouths import (
     PuppetTalkingMouth,
 )
 
-from .hair import (
+from .two_d.hair import (
     _draw_head_mask,
     _draw_hair_back_drape,
     _draw_hair,
 )
 
-from .accessories import (
+from .two_d.accessories import (
     _draw_accessories,
 )
 
-from .clothing import (
+from .two_d.clothing import (
     _draw_bowtie,
     _make_ribbon_polygon,
     _draw_shirt_and_neckwear,
     _get_shirt_mods,
 )
 
-from .hands import (
+from .two_d.hands import (
     render_character_arm_and_hand,
 )
-from .feet import (
+from .two_d.feet import (
     render_character_leg_and_foot,
 )
 
-from ._body_3d import (
+from .three_d.body import (
     BareBodyData,
     build_bare_anatomical_body,
     deform_bare_body_3d,
 )
-from ._garment_3d import (
+from .three_d.garment import (
     GarmentShellData,
     build_garment_shell,
 )
-from ._cloth_solver_3d import (
+from .three_d.cloth_solver import (
     deform_layered_garment_3d,
 )
-from .rig import PuppetCharacter
+from .two_d.rig import PuppetCharacter
+from .two_d import PuppetCharacter2D
 from .studio_comp import draw_studio_composited_character
 from .mocap import (
     DEFAULT_MEDIAPIPE_MODELS_DIR,
@@ -282,7 +287,10 @@ __all__ = [
     "GarmentShellData",
     "build_garment_shell",
     "deform_layered_garment_3d",
+    "two_d",
+    "three_d",
     "PuppetCharacter",
+    "PuppetCharacter2D",
     "DEFAULT_MEDIAPIPE_MODELS_DIR",
     "MocapClip",
     "MocapSample",
