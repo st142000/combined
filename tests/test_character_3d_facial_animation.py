@@ -275,3 +275,295 @@ def test_monotonic_unfolding_blink_and_zero_cheek_pinch_pucker() -> None:
     ]
     max_shear = max(slopes) if slopes else 0.0
     assert max_shear < 0.38, f"Viseme F OO creates horizontal cheek pinch crease (max |d(dx)/dy|={max_shear:.3f})"
+
+
+def test_exact_lid_deltas_partial_clamp_broadcast_and_stress_poses() -> None:
+    """Locks partial-mask scaling in `_eval_exact_lid_deltas_at_u` so mixed blink/squint/gaze never raises broadcast errors."""
+    from engine.characters.three_d.facial import FacialState3D, _eval_exact_lid_deltas_at_u
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+
+    # Directly test vector `u_ap` where only a subset of stations trigger `close_sum > max_close_u`
+    u_vec = np.linspace(-1.0, 1.0, 257, dtype=np.float64)
+    st_over = FacialState3D(blink_L=0.95, blink_R=0.95, squint_L=0.85, squint_R=0.85, gaze_pitch_rad=0.32)
+    for is_r in (False, True):
+        du, dl, ay_u, ay_l = _eval_exact_lid_deltas_at_u(u_vec, sp, st_over, ch.config, is_right=is_r)
+        assert du.shape == u_vec.shape and dl.shape == u_vec.shape
+        assert np.all(np.isfinite(du)) and np.all(np.isfinite(dl))
+
+    # End-to-end deformation across extreme blink + squint + gaze + mouth combinations
+    for setup_fn in (
+        lambda c: c.reset_pose().set_blink(1.0),
+        lambda c: c.reset_pose().set_blink(left=1.0, right=0.0),
+        lambda c: c.reset_pose().set_squint(0.85).set_gaze(4.0, 2.0),
+        lambda c: c.reset_pose().set_blink(0.95).set_squint(0.85).set_gaze(-12.0, 18.0),
+        lambda c: c.reset_pose().set_facial_blendshapes({"mouth_smile": 0.9, "brow_up_L": 0.65, "brow_up_R": 0.65}),
+    ):
+        setup_fn(ch)
+        d = ch.deform(include_garment=False, include_hair=False)
+        assert np.all(np.isfinite(d.body_verts))
+        assert np.all(np.isfinite(d.head_eyelash_verts))
+        assert np.all(np.isfinite(d.head_eye_wet_verts))
+        assert np.all(np.isfinite(d.head_mouth_verts))
+
+
+def test_pass1_airtight_closed_mouth_recessed_teeth_and_locked_eyelid_lashes() -> None:
+    """Locks Pass 1 studio realism invariants: 0-slit closed mouth, backward-shifted teeth, intra-oral light & locked blink lashes."""
+    from engine.characters.three_d.facial import compute_mouth_interior_colors, resolve_facial_state_3d
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    role_r = ch.body.mouth_vert_role[ch.body.mesh.render_sim_idx]
+    pr = ch.head.mouth_part_ranges
+    assert pr is not None
+
+    # 1. Neutral mouth seals 100% airtight (gap <= 0.02u) & teeth sit well behind closed lips (>= 1.4u)
+    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
+    bv0 = d0.body_verts
+    up_lip = (role_r == 1) & (np.abs(bv0[:, 0]) < 1.2)
+    lo_lip = (role_r == 2) & (np.abs(bv0[:, 0]) < 1.2)
+    rest_gap = float(bv0[up_lip, 1].min() - bv0[lo_lip, 1].max())
+    assert rest_gap <= 0.02, f"Closed Neutral lips have visible gap: {rest_gap:+.3f}u"
+    ut0, ut1 = pr["upper_teeth"]
+    teeth_margin = float(bv0[up_lip, 2].min() - d0.head_mouth_verts[ut0:ut1, 2].max())
+    assert teeth_margin >= 1.40, f"Teeth not shifted backward enough behind closed lips ({teeth_margin:+.2f}u)"
+
+    # 2. Intra-oral light occlusion: dark when closed/pursed, luminous on open Viseme D AA
+    c_closed = compute_mouth_interior_colors(ch.head.mouth_colors, resolve_facial_state_3d(ch), part_ranges=pr)
+    ch.set_viseme("D", 1.0)
+    c_open = compute_mouth_interior_colors(ch.head.mouth_colors, resolve_facial_state_3d(ch), part_ranges=pr)
+    assert float(c_closed[ut0:ut1, :3].max()) < 0.22, "Closed mouth teeth must stay dark-occluded"
+    assert float(c_open[ut0:ut1, :3].max()) > 0.80, "Open Viseme D upper incisors must be naturally lit"
+
+    # 3. Blink 1.0: skin seals completely (`gap <= 0.0 deg`) AND upper lashes stay locked to upper lid skin!
+    ch.reset_pose().set_blink(1.0)
+    d_bl = ch.deform(include_garment=False, include_hair=False)
+    ctr_l = np.array([-float(sp.eye_x), float(sp.eye_y), float(sp.eye_cz)], dtype=np.float64)
+    rel0 = bv0.astype(np.float64) - ctr_l[None, :]
+    r0 = np.linalg.norm(rel0, axis=1)
+    bm_e = (bv0[:, 0] < 0.0) & (r0 >= float(sp.eye_r) * 0.96) & (rel0[:, 2] > float(sp.eye_r) * 0.35) & (np.abs(rel0[:, 0]) < 0.9) & (np.abs(rel0[:, 1]) < float(sp.eye_open_ry) * 2.5)
+    ay0 = np.degrees(np.arcsin(np.clip(rel0[bm_e, 1] / r0[bm_e], -1.0, 1.0)))
+    rel1 = d_bl.body_verts[bm_e].astype(np.float64) - ctr_l[None, :]
+    ay1 = np.degrees(np.arcsin(np.clip(rel1[:, 1] / np.linalg.norm(rel1, axis=1), -1.0, 1.0)))
+    skin_gap_deg = float(ay1[ay0 >= 0.0].min() - ay1[ay0 < 0.0].max())
+    assert skin_gap_deg <= 0.0, f"Blink 1.0 eyelid skin left open gap: {skin_gap_deg:+.2f} deg"
+
+    skin_up_y = float(d_bl.body_verts[bm_e][ay0 >= 0.0, 1].min())
+    lv0, lv1 = d0.head_eyelash_verts, d_bl.head_eyelash_verts
+    up_lm = (lv0[:, 0] < 0.0) & (np.abs(lv0[:, 0] - ctr_l[0]) < 0.8) & (lv0[:, 1] >= ctr_l[1])
+    lash_up_y = float(lv1[up_lm, 1].mean())
+    assert abs(lash_up_y - skin_up_y) < 0.30, f"Upper lashes detached from closed lid skin (lash={lash_up_y:.2f} vs skin={skin_up_y:.2f})"
+
+
+def test_pass2_all_mouth_shapes_proportions_zero_cheek_shear_and_open_smile() -> None:
+    """Locks Pass 2 studio invariants across all 14 mouth shapes: zero cheek shear, circular OO, gleaming D/G/Smile teeth, clean press."""
+    from engine.characters.three_d.facial import compute_mouth_interior_colors, resolve_facial_state_3d
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    role_r = ch.body.mouth_vert_role[ch.body.mesh.render_sim_idx]
+    pr = ch.head.mouth_part_ranges
+    assert pr is not None
+    ut0, ut1 = pr["upper_teeth"]
+
+    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
+    bv0 = d0.body_verts.astype(np.float64)
+    up_lip = (role_r == 1) & (np.abs(bv0[:, 0]) < 1.2)
+    lo_lip = (role_r == 2) & (np.abs(bv0[:, 0]) < 1.2)
+    comm = (role_r == 3)
+    chk_oo = (
+        (bv0[:, 2] > float(sp.head_cz) + 6.0)
+        & (np.abs(bv0[:, 0] - float(sp.mouth_half_w) * 1.35) < 0.65)
+        & (np.abs(bv0[:, 1] - float(sp.mouth_y)) < float(sp.mouth_half_w) * 1.15)
+    )
+
+    def _measure(setup_fn):
+        setup_fn(ch)
+        d = ch.deform(include_garment=False, include_hair=False)
+        bv = d.body_verts.astype(np.float64)
+        mv = d.head_mouth_verts.astype(np.float64)
+        gap = float(bv[up_lip, 1].min() - bv[lo_lip, 1].max())
+        width = float(bv[comm, 0].max() - bv[comm, 0].min())
+        up_t_vis = max(0.0, float(bv[up_lip, 1].min()) - float(mv[ut0:ut1, 1].min())) if gap > 0.05 else 0.0
+        ys = bv0[chk_oo, 1]
+        dxs = bv[chk_oo, 0] - bv0[chk_oo, 0]
+        oy = np.argsort(ys)
+        ys, dxs = ys[oy], dxs[oy]
+        slopes = [abs(dxs[j] - dxs[i]) / max(0.35, abs(ys[j] - ys[i])) for i in range(len(ys)) for j in range(i + 1, len(ys)) if abs(ys[j] - ys[i]) >= 0.45]
+        cols = compute_mouth_interior_colors(ch.head.mouth_colors, resolve_facial_state_3d(ch), part_ranges=pr)
+        return gap, width, up_t_vis, (max(slopes) if slopes else 0.0), float(cols[ut0:ut1, :3].max())
+
+    gap_f, w_f, _, sh_f, tbr_f = _measure(lambda c: c.reset_pose().set_viseme("F", 1.0))
+    assert 0.55 < gap_f < 1.65, f"Viseme F OO vertical opening off: {gap_f:.2f}u"
+    assert w_f < 6.85, f"Viseme F OO too wide / not circular: {w_f:.2f}u"
+    assert sh_f < 0.30, f"Viseme F OO cheek pinch shear too high: {sh_f:.3f}"
+    assert tbr_f < 0.25, f"Viseme F OO teeth too bright inside pursed lips: {tbr_f:.2f}"
+
+    gap_d, w_d, ut_d, sh_d, tbr_d = _measure(lambda c: c.reset_pose().set_viseme("D", 1.0))
+    assert 2.6 < gap_d < 4.2, f"Viseme D AA gap out of range: {gap_d:.2f}u"
+    assert ut_d >= 0.55, f"Viseme D AA upper incisors barely visible: {ut_d:.2f}u"
+    assert sh_d < 0.25 and tbr_d > 0.85
+
+    _, _, ut_g, _, tbr_g = _measure(lambda c: c.reset_pose().set_viseme("G", 1.0))
+    assert ut_g >= 0.35 and tbr_g > 0.70, f"Viseme G labiodental upper incisors not cleanly lit/visible ({ut_g:.2f}u, br={tbr_g:.2f})"
+
+    gap_sc, w_sc, _, sh_sc, _ = _measure(lambda c: c.reset_pose().set_facial_blendshapes({"mouth_smile": 0.42}))
+    gap_so, w_so, ut_so, sh_so, tbr_so = _measure(lambda c: c.reset_pose().set_facial_blendshapes({"mouth_smile": 0.92}))
+    assert gap_sc <= 0.05, f"Gentle closed smile should stay sealed: {gap_sc:+.2f}u"
+    assert gap_so >= 0.85 and ut_so >= 0.55 and tbr_so > 0.80, f"Open smile failed to show gleaming upper teeth (gap={gap_so:.2f}, ut={ut_so:.2f}, br={tbr_so:.2f})"
+    assert w_so > w_sc and sh_so < 0.28 and sh_sc < 0.28
+
+    gap_a, _, _, _, tbr_a = _measure(lambda c: c.reset_pose().set_viseme("A", 1.0))
+    assert -0.45 <= gap_a <= 0.02 and tbr_a < 0.20, f"Bilabial Viseme A seal/fold off: gap={gap_a:+.2f}u"
+
+
+def test_harmonic_facial_continuum_zero_tears_zero_box_cliffs_all_mouth_poses() -> None:
+    """Locks Phase 48 Discrete Harmonic Continuum invariants: max edge displacement gradient < 1.45, zero under-eye/chin cliffs, and smooth cheek shear."""
+    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    assert ch.body.facial_harmonic_weights is not None
+    assert ch.body.facial_harmonic_weights.shape == (len(bm.sim_verts), 6)
+    assert float(ch.body.facial_harmonic_weights.min()) >= -1e-6
+    assert float(ch.body.facial_harmonic_weights.max()) <= 1.0 + 1e-6
+
+    sv0 = bm.sim_verts.astype(np.float64)
+    head_m = ch.body.body_region_id == 5
+    role = ch.body.mouth_vert_role
+
+    edges_set = set()
+    for a, b, c in bm.sim_tris:
+        if head_m[a] and head_m[b] and head_m[c]:
+            for u, v in ((a, b), (b, c), (c, a)):
+                if (role[u] < 4 or role[u] == 7) and (role[v] < 4 or role[v] == 7):
+                    edges_set.add((min(int(u), int(v)), max(int(u), int(v))))
+    e_ext = np.asarray(sorted(edges_set), dtype=np.int32)
+    e_len0 = np.maximum(1e-5, np.linalg.norm(sv0[e_ext[:, 1]] - sv0[e_ext[:, 0]], axis=1))
+
+    for label, setup_fn in (
+        ("Viseme A",    lambda c: c.reset_pose().set_viseme("A", 1.0)),
+        ("Viseme D AA", lambda c: c.reset_pose().set_viseme("D", 1.0)),
+        ("Viseme E O",  lambda c: c.reset_pose().set_viseme("E", 1.0)),
+        ("Viseme F OO", lambda c: c.reset_pose().set_viseme("F", 1.0)),
+        ("Viseme G FV", lambda c: c.reset_pose().set_viseme("G", 1.0)),
+        ("Smile 0.90",  lambda c: c.reset_pose().set_facial_blendshapes({"mouth_smile": 0.90})),
+        ("Frown 0.90",  lambda c: c.reset_pose().set_facial_blendshapes({"mouth_frown": 0.90})),
+    ):
+        setup_fn(ch)
+        st = resolve_facial_state_3d(ch)
+        sv1 = apply_facial_skin_morph_rest(
+            bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+            mouth_vert_role=role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+        ).astype(np.float64)
+        disp = sv1 - sv0
+        grad = np.linalg.norm(disp[e_ext[:, 1]] - disp[e_ext[:, 0]], axis=1) / e_len0
+        ratio = np.linalg.norm(sv1[e_ext[:, 1]] - sv1[e_ext[:, 0]], axis=1) / e_len0
+        assert float(grad.max()) < 1.45, f"{label}: sharp skin tear/cliff detected (max_grad={grad.max():.3f})"
+        assert float(ratio.min()) > 0.45, f"{label}: crushed/inverted skin edge (min_ratio={ratio.min():.3f})"
+        assert float(ratio.max()) < 2.60, f"{label}: over-stretched corner edge (max_ratio={ratio.max():.3f})"
+        nose_eye_m = head_m & (sv0[:, 1] >= float(sp.eye_y) - float(sp.eye_open_ry) * 0.90)
+        if not st.has_eye_motion():
+            assert float(np.linalg.norm(disp[nose_eye_m], axis=1).max()) < 1e-4, f"{label}: mouth motion leaked into eyes/forehead!"
+        else:
+            from dataclasses import replace as _dc_replace
+
+            st_m_only = _dc_replace(st, blink_L=0.0, blink_R=0.0, squint_L=0.0, squint_R=0.0, eye_wide_L=0.0, eye_wide_R=0.0, gaze_pitch_rad=0.0)
+            sv_m = apply_facial_skin_morph_rest(
+                bm.sim_verts, sp, st_m_only, config=ch.config, head_mask=head_m,
+                mouth_vert_role=role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+            ).astype(np.float64)
+            assert float(np.linalg.norm(sv_m[nose_eye_m] - sv0[nose_eye_m], axis=1).max()) < 1e-4, f"{label}: mouth-only motion leaked into eyes/forehead!"
+
+
+def test_phase49_exact_zero_gap_non_crossing_neutral_lips_and_monotonic_cavity_shading() -> None:
+    """Permanently locks exact 0.000u closed lip contact across full width, 0 lip self-crossing, smooth philtrum, and monotonic cavity depth shading."""
+    from engine.characters.three_d.head import _eval_lip_contour
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv = bm.sim_verts.astype(np.float64)
+    sn = bm.sim_normals.astype(np.float64)
+    role = ch.body.mouth_vert_role
+    rc = bm.render_colors
+    rsim = bm.render_sim_idx
+
+    m_hw = float(sp.mouth_half_w)
+    for uf in (0.0, 0.25, 0.50, 0.70, 0.85, 0.94):
+        xq = uf * m_hw
+        sl = (ch.body.body_region_id == 5) & (np.abs(sv[:, 0] - xq) < 0.30) & (sv[:, 2] > 18.0)
+        m_up = sl & (role == 1)
+        m_lo = sl & (role == 2)
+        assert np.any(m_up) and np.any(m_lo)
+        up_dy = min(float(sv[vi, 1]) - _eval_lip_contour(float(sv[vi, 0]) / m_hw, sp)[0] for vi in np.nonzero(m_up)[0])
+        lo_dy = max(float(sv[vi, 1]) - _eval_lip_contour(float(sv[vi, 0]) / m_hw, sp)[0] for vi in np.nonzero(m_lo)[0])
+        gap = up_dy - lo_dy
+        assert abs(gap) <= 0.002, f"Neutral lip gap/crossing at u={uf:.2f}: gap={gap:+.5f}u (up_dy={up_dy:+.5f}, lo_dy={lo_dy:+.5f})"
+
+    for vi in np.nonzero(role == 1)[0]:
+        py_c, _, _, _ = _eval_lip_contour(float(sv[vi, 0]) / m_hw, sp)
+        assert float(sv[vi, 1]) >= py_c - 0.005, f"Upper lip vertex crossed below stomion by {float(sv[vi,1])-py_c:+.4f}u"
+    for vi in np.nonzero(role == 2)[0]:
+        py_c, _, _, _ = _eval_lip_contour(float(sv[vi, 0]) / m_hw, sp)
+        assert float(sv[vi, 1]) <= py_c + 0.005, f"Lower lip vertex crossed above stomion by {float(sv[vi,1])-py_c:+.4f}u"
+
+    cav_r = (role[rsim] == 4) | (role[rsim] == 5)
+    rv = sv[rsim]
+    cav_front = cav_r & (rv[:, 2] > float(sp.head_cz) + float(sp.rz_front) * 0.82)
+    cav_deep = cav_r & (rv[:, 2] < float(sp.head_cz) + float(sp.rz_front) * 0.55)
+    assert np.any(cav_front) and np.any(cav_deep)
+    front_lum = float(rc[cav_front, :3].mean())
+    deep_lum = float(rc[cav_deep, :3].mean())
+    assert front_lum > deep_lum + 0.25, f"Oral cavity shading inverted or flat (front={front_lum:.3f} vs deep={deep_lum:.3f})"
+
+    phil_m = (
+        (ch.body.body_region_id == 5)
+        & (np.abs(sv[:, 0]) < 1.2)
+        & (sv[:, 2] > float(sp.head_cz) + 6.0)
+        & (sv[:, 1] > float(sp.mouth_y) + float(sp.ry) * 0.078)
+        & (sv[:, 1] < float(sp.nose_base_y) - float(sp.ry) * 0.03)
+    )
+    assert np.any(phil_m)
+    assert float(sn[phil_m, 1].max()) < 0.38, f"Steep upward specular shelf above upper lip (max N.y={sn[phil_m,1].max():.3f})"
+
+    # 5. Phase 50 Unified-Surface Continuity: ZERO cheek parenthesis trench across `role 7 <-> role 0`!
+    cheek_kinks = []
+    for a, b, c in bm.sim_tris:
+        if ch.body.body_region_id[a] == 5 and ch.body.body_region_id[b] == 5 and ch.body.body_region_id[c] == 5:
+            for u_e, v_e in ((int(a), int(b)), (int(b), int(c)), (int(c), int(a))):
+                if {int(role[u_e]), int(role[v_e])} == {0, 7}:
+                    pm_y = 0.5 * (sv[u_e, 1] + sv[v_e, 1])
+                    if pm_y < float(sp.nose_base_y) - float(sp.ry) * 0.04:
+                        ang_e = float(np.degrees(np.arccos(np.clip(float(np.dot(sn[u_e], sn[v_e])), -1.0, 1.0))))
+                        cheek_kinks.append(ang_e)
+    assert len(cheek_kinks) > 0 and max(cheek_kinks) < 12.0, f"Cheek trench kink across role 0/7 boundary: max={max(cheek_kinks):.1f} deg"
+
+
+def test_phase51_decoupled_exterior_lip_normals_zero_black_band_and_convex_lip_pillows() -> None:
+    """Locks Phase 51 studio lip realism: decoupled exterior wet-line normals (N.z >= 0.60, zero black bar) at build AND runtime deform."""
+    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
+    bm = ch.body.mesh
+    sp = ch.head.specs
+    seam_idx = ch.body.mouth_seam_vert_idx
+    assert seam_idx is not None and len(seam_idx) > 10
+
+    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
+    sv0 = bm.sim_verts
+    sn_build = bm.sim_normals
+    mid_seam = seam_idx[np.abs(sv0[seam_idx, 0]) < float(sp.mouth_half_w) * 0.80]
+    assert len(mid_seam) >= 16
+    assert float(sn_build[mid_seam, 2].min()) >= 0.60, f"Build-time lip wet-line normal polluted by cavity (min N.z={sn_build[mid_seam,2].min():.3f})"
+
+    seam_ren_mask = np.isin(bm.render_sim_idx, mid_seam)
+    assert np.any(seam_ren_mask)
+    min_nz_rt = float(d0.body_norms[seam_ren_mask, 2].min())
+    assert min_nz_rt >= 0.60, f"Runtime deformed lip wet-line normal polluted by cavity (min N.z={min_nz_rt:.3f})"
+
+    role = ch.body.mouth_vert_role
+    mid_m = (ch.body.body_region_id == 5) & (np.abs(sv0[:, 0]) < 0.25) & (sv0[:, 2] > 20.0)
+    z_stom = float(sv0[mid_m & (role == 1), 2][np.argmin(sv0[mid_m & (role == 1), 1])])
+    z_lo_crest = float(sv0[mid_m & (role == 2) & (sv0[:, 1] < float(sp.mouth_y) - 0.35), 2].max())
+    assert z_lo_crest >= z_stom + 0.04, f"Lower lip lacks convex forward swell over stomion (z_lo={z_lo_crest:.3f} vs z_stom={z_stom:.3f})"

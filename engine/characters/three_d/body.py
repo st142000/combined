@@ -43,6 +43,7 @@ from .manifold import (
 )
 from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
 from .skinning import (
+    compute_normals_numba,
     _get_cached_arm_vert_lists,
     _q_rot_s,
     _q_slerp_s,
@@ -145,6 +146,9 @@ class BareBodyData:
     tri_mask_head: Optional[np.ndarray] = None
     welded_head_specs: Optional[Any] = None
     mouth_vert_role: Optional[np.ndarray] = None
+    facial_harmonic_weights: Optional[np.ndarray] = None
+    mouth_seam_vert_idx: Optional[np.ndarray] = None
+    mouth_seam_ext_tris: Optional[np.ndarray] = None
 
 
 def _torso_ring_16_coords(
@@ -1440,6 +1444,8 @@ def build_bare_anatomical_body(
     is_head_skin_sim = np.zeros(n_sv, dtype=bool)
     is_head_neck_sim = np.zeros(n_sv, dtype=bool)
     mouth_vert_role: Optional[np.ndarray] = None
+    mouth_seam_vert_idx: Optional[np.ndarray] = None
+    mouth_seam_ext_tris: Optional[np.ndarray] = None
     if use_welded_head and welded_head_specs is not None:
         if np.any(is_head_skin_tri):
             is_head_skin_sim[np.unique(mesh.sim_tris[is_head_skin_tri])] = True
@@ -1490,8 +1496,24 @@ def build_bare_anatomical_body(
         mouth_vert_role[m_cb_s] = 6
         mouth_vert_role[m_lu_s] = 1
         mouth_vert_role[m_ll_s] = 2
-        m_comm_s = (m_lu_s | m_cu_s) & (m_ll_s | m_cl_s) & (~m_cb_s)
+        # Exterior commissure seam (`m_ring_2..m_ring_4`) strictly excludes recessed cavity corners (`m_ring_5..m_ring_6`)!
+        m_comm_s = m_lu_s & m_ll_s & (~m_cb_s)
         mouth_vert_role[m_comm_s] = 3
+        # Exact subdivided topological wet-line seam loops (shared vertices between lip and cavity = exact image of `m_ring_4`!)
+        m_seam_up_s = m_lu_s & m_cu_s & (~m_comm_s)
+        m_seam_lo_s = m_ll_s & m_cl_s & (~m_comm_s)
+        m_seam_all_s = m_seam_up_s | m_seam_lo_s | m_comm_s
+        mouth_seam_vert_idx = np.nonzero(m_seam_all_s)[0].astype(np.int32)
+        is_mouth_cav_tri = is_mouth_cav_up_tri | is_mouth_cav_lo_tri | is_mouth_cav_bk_tri
+        if len(mouth_seam_vert_idx) > 0:
+            _t_touches_seam = (
+                m_seam_all_s[mesh.sim_tris[:, 0]]
+                | m_seam_all_s[mesh.sim_tris[:, 1]]
+                | m_seam_all_s[mesh.sim_tris[:, 2]]
+            )
+            mouth_seam_ext_tris = mesh.sim_tris[_t_touches_seam & (~is_mouth_cav_tri)].astype(np.int32)
+        else:
+            mouth_seam_ext_tris = np.zeros((0, 3), dtype=np.int32)
 
         from .head import apply_welded_head_detail_and_harmonic_neck
         apply_welded_head_detail_and_harmonic_neck(
@@ -1504,6 +1526,10 @@ def build_bare_anatomical_body(
             is_ear_sim=is_ear_sim,
             is_ear_front_sim=is_ear_front_sim,
             mouth_vert_role=mouth_vert_role,
+            mouth_seam_up_sim=m_seam_up_s,
+            mouth_seam_lo_sim=m_seam_lo_s,
+            mouth_seam_ext_tris=mouth_seam_ext_tris,
+            mouth_seam_vert_idx=mouth_seam_vert_idx,
         )
 
     b0_arr = mesh.bone_ids[:, 0]
@@ -1519,6 +1545,13 @@ def build_bare_anatomical_body(
     if use_welded_head:
         # Tag welded Head + Neck strictly above `y_nk_base` as region 5 so torso cloth binding (`reg == 0`) stays untouched!
         body_region_id[(is_head_skin_sim | is_head_neck_sim) & (mesh.sim_verts[:, 1] > y_nk_base + 0.05)] = 5
+    facial_harmonic_weights: Optional[np.ndarray] = None
+    if use_welded_head and welded_head_specs is not None and mouth_vert_role is not None:
+        from .facial import build_facial_harmonic_weights
+
+        facial_harmonic_weights = build_facial_harmonic_weights(
+            mesh.sim_verts, mesh.sim_quads, welded_head_specs, body_region_id, mouth_vert_role,
+        )
 
     wrist_idx_L = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_L"], BONE_INDEX["forearm_twist_L"]]))[0].astype(np.int32)
     wrist_idx_R = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_R"], BONE_INDEX["forearm_twist_R"]]))[0].astype(np.int32)
@@ -1771,6 +1804,9 @@ def build_bare_anatomical_body(
         tri_mask_head=is_head_tri if use_welded_head else None,
         welded_head_specs=welded_head_specs,
         mouth_vert_role=mouth_vert_role if use_welded_head else None,
+        facial_harmonic_weights=facial_harmonic_weights if use_welded_head else None,
+        mouth_seam_vert_idx=mouth_seam_vert_idx if use_welded_head else None,
+        mouth_seam_ext_tris=mouth_seam_ext_tris if use_welded_head else None,
     )
 
 
@@ -1849,6 +1885,7 @@ def deform_bare_body_3d(
                 config=getattr(rig, "config", None),
                 head_mask=(body.body_region_id == 5),
                 mouth_vert_role=body.mouth_vert_role,
+                facial_harmonic_weights=body.facial_harmonic_weights,
             )
 
     dqs_verts = skin_dqs_numba(
@@ -2018,9 +2055,40 @@ def deform_bare_body_3d(
     return s_verts, posed_arm_pts[:8], dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
 
 
+
+def compute_body_skin_normals(s_verts: np.ndarray, body: BareBodyData) -> np.ndarray:
+    """
+    Computes smooth vertex normals for `BareBodyData` while decoupling exterior lip wet-line
+    normals (`mouth_seam_vert_idx`) from the large recessed oral-cavity ceiling/floor quads.
+    Prevents huge interior cavity faces from pulling closed upper/lower lip rim normals to
+    `(0, +-1, 0)`, eliminating the artificial dark black band between closed lips while keeping
+    the mesh 100% watertight and manifold for deformation.
+    """
+    s_norms = compute_normals_numba(s_verts, body.mesh.sim_tris)
+    seam_idx = body.mouth_seam_vert_idx
+    ext_tris = body.mouth_seam_ext_tris
+    if seam_idx is not None and ext_tris is not None and len(seam_idx) > 0 and len(ext_tris) > 0:
+        v0 = s_verts[ext_tris[:, 0]].astype(np.float64)
+        v1 = s_verts[ext_tris[:, 1]].astype(np.float64)
+        v2 = s_verts[ext_tris[:, 2]].astype(np.float64)
+        fn = np.cross(v1 - v0, v2 - v0)
+        acc = np.zeros((len(s_verts), 3), dtype=np.float64)
+        np.add.at(acc, ext_tris[:, 0], fn)
+        np.add.at(acc, ext_tris[:, 1], fn)
+        np.add.at(acc, ext_tris[:, 2], fn)
+        sn_sub = acc[seam_idx]
+        nlen = np.linalg.norm(sn_sub, axis=1, keepdims=True)
+        valid = (nlen[:, 0] > 1e-10)
+        if np.any(valid):
+            s_norms = s_norms.copy()
+            s_norms[seam_idx[valid]] = (sn_sub[valid] / nlen[valid]).astype(np.float32)
+    return s_norms
+
+
 __all__ = [
     "BareBodyData",
     "build_bare_anatomical_body",
+    "compute_body_skin_normals",
     "deform_bare_body_3d",
     "deform_bare_body_numba",
     "eval_body_sdf_and_normal_numba",

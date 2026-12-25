@@ -14,7 +14,7 @@ import numpy as np
 from ..config import CharacterConfig
 from ..presets import CharacterPresets
 from ..types import Expression
-from .body import BareBodyData, build_bare_anatomical_body, deform_bare_body_3d
+from .body import BareBodyData, build_bare_anatomical_body, compute_body_skin_normals, deform_bare_body_3d
 from .cloth_solver import deform_layered_garment_3d
 from .garment import GarmentShellData, build_garment_shell
 from .hair import Hair3DData, build_anatomical_hair_3d, deform_hair_3d
@@ -653,7 +653,7 @@ class Character3D:
         s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, _, _ = deform_bare_body_3d(
             self._body, self, tilt_wrist_bone=True, apply_hand_psd=True,
         )
-        s_norms = compute_normals_numba(s_verts, self._body.mesh.sim_tris)
+        s_norms = compute_body_skin_normals(s_verts, self._body)
 
         leg_v, leg_n = deform_connected_legs(self._legs, self, dq_r=dq_r, dq_d=dq_d)
 

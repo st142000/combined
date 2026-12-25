@@ -1,0 +1,54 @@
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -475,8 +475,10 @@
+     over = close_sum > max_close_u
+     if np.any(over):
+         sc = max_close_u[over] / np.maximum(1e-6, close_sum[over])
+-        d_up_u = np.where(over, d_up_u * sc, d_up_u)
+-        d_lo_u = np.where(over, d_lo_u * sc, d_lo_u)
++        d_up_u = np.array(d_up_u, dtype=np.float64, copy=True)
++        d_lo_u = np.array(d_lo_u, dtype=np.float64, copy=True)
++        d_up_u[over] *= sc
++        d_lo_u[over] *= sc
+     return d_up_u, d_lo_u, ay_u, ay_l
+ 
+ 
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -275,3 +275,34 @@
+     ]
+     max_shear = max(slopes) if slopes else 0.0
+     assert max_shear < 0.38, f"Viseme F OO creates horizontal cheek pinch crease (max |d(dx)/dy|={max_shear:.3f})"
++
++
++def test_exact_lid_deltas_partial_clamp_broadcast_and_stress_poses() -> None:
++    """Locks partial-mask scaling in `_eval_exact_lid_deltas_at_u` so mixed blink/squint/gaze never raises broadcast errors."""
++    from engine.characters.three_d.facial import FacialState3D, _eval_exact_lid_deltas_at_u
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++
++    # Directly test vector `u_ap` where only a subset of stations trigger `close_sum > max_close_u`
++    u_vec = np.linspace(-1.0, 1.0, 257, dtype=np.float64)
++    st_over = FacialState3D(blink_L=0.95, blink_R=0.95, squint_L=0.85, squint_R=0.85, gaze_pitch_rad=0.32)
++    for is_r in (False, True):
++        du, dl, ay_u, ay_l = _eval_exact_lid_deltas_at_u(u_vec, sp, st_over, ch.config, is_right=is_r)
++        assert du.shape == u_vec.shape and dl.shape == u_vec.shape
++        assert np.all(np.isfinite(du)) and np.all(np.isfinite(dl))
++
++    # End-to-end deformation across extreme blink + squint + gaze + mouth combinations
++    for setup_fn in (
++        lambda c: c.reset_pose().set_blink(1.0),
++        lambda c: c.reset_pose().set_blink(left=1.0, right=0.0),
++        lambda c: c.reset_pose().set_squint(0.85).set_gaze(4.0, 2.0),
++        lambda c: c.reset_pose().set_blink(0.95).set_squint(0.85).set_gaze(-12.0, 18.0),
++        lambda c: c.reset_pose().set_facial_blendshapes({"mouth_smile": 0.9, "brow_up_L": 0.65, "brow_up_R": 0.65}),
++    ):
++        setup_fn(ch)
++        d = ch.deform(include_garment=False, include_hair=False)
++        assert np.all(np.isfinite(d.body_verts))
++        assert np.all(np.isfinite(d.head_eyelash_verts))
++        assert np.all(np.isfinite(d.head_eye_wet_verts))
++        assert np.all(np.isfinite(d.head_mouth_verts))

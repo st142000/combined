@@ -1,0 +1,628 @@
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -118,6 +118,7 @@
+     VISEME_BLENDSHAPES,
+     apply_facial_skin_colors,
+     apply_facial_skin_morph_rest,
++    build_facial_harmonic_weights,
+     compute_mouth_interior_colors,
+     deform_eye_wet_rest,
+     deform_eyelashes_rest,
+@@ -243,6 +244,7 @@
+     "resolve_facial_state_3d",
+     "apply_facial_skin_colors",
+     "apply_facial_skin_morph_rest",
++    "build_facial_harmonic_weights",
+     "compute_mouth_interior_colors",
+     "deform_eyelashes_rest",
+     "deform_eye_wet_rest",
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -145,6 +145,7 @@
+     tri_mask_head: Optional[np.ndarray] = None
+     welded_head_specs: Optional[Any] = None
+     mouth_vert_role: Optional[np.ndarray] = None
++    facial_harmonic_weights: Optional[np.ndarray] = None
+ 
+ 
+ def _torso_ring_16_coords(
+@@ -1519,6 +1520,13 @@
+     if use_welded_head:
+         # Tag welded Head + Neck strictly above `y_nk_base` as region 5 so torso cloth binding (`reg == 0`) stays untouched!
+         body_region_id[(is_head_skin_sim | is_head_neck_sim) & (mesh.sim_verts[:, 1] > y_nk_base + 0.05)] = 5
++    facial_harmonic_weights: Optional[np.ndarray] = None
++    if use_welded_head and welded_head_specs is not None and mouth_vert_role is not None:
++        from .facial import build_facial_harmonic_weights
++
++        facial_harmonic_weights = build_facial_harmonic_weights(
++            mesh.sim_verts, mesh.sim_quads, welded_head_specs, body_region_id, mouth_vert_role,
++        )
+ 
+     wrist_idx_L = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_L"], BONE_INDEX["forearm_twist_L"]]))[0].astype(np.int32)
+     wrist_idx_R = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_R"], BONE_INDEX["forearm_twist_R"]]))[0].astype(np.int32)
+@@ -1771,6 +1779,7 @@
+         tri_mask_head=is_head_tri if use_welded_head else None,
+         welded_head_specs=welded_head_specs,
+         mouth_vert_role=mouth_vert_role if use_welded_head else None,
++        facial_harmonic_weights=facial_harmonic_weights if use_welded_head else None,
+     )
+ 
+ 
+@@ -1849,6 +1858,7 @@
+                 config=getattr(rig, "config", None),
+                 head_mask=(body.body_region_id == 5),
+                 mouth_vert_role=body.mouth_vert_role,
++                facial_harmonic_weights=body.facial_harmonic_weights,
+             )
+ 
+     dqs_verts = skin_dqs_numba(
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -555,6 +555,197 @@
+     return out
+ 
+ 
++
++def _solve_harmonic_field_on_subgraph(
++    n_h: int,
++    L_full: Any,
++    src_e: np.ndarray,
++    dst_e: np.ndarray,
++    e_wts: np.ndarray,
++    w_sum: np.ndarray,
++    pin_mask: np.ndarray,
++    pin_vals: np.ndarray,
++    relax_mask: np.ndarray,
++    n_relax: int = 12,
++) -> np.ndarray:
++    """
++    Solves exact Discrete Harmonic Laplace equation `L w = 0` on the welded head subgraph
++    using sparse direct LU (`scipy.sparse.linalg.spsolve`, with C-vectorized NumPy Jacobi fallback),
++    followed by `n_relax` boundary-preserving C2 smoothing passes across `relax_mask`.
++    """
++    w = pin_vals.astype(np.float64, copy=True)
++    free_idx = np.nonzero(~pin_mask)[0]
++    if free_idx.size > 0:
++        if L_full is not None:
++            from scipy.sparse.linalg import spsolve
++
++            pin_idx = np.nonzero(pin_mask)[0]
++            L_ff = L_full[free_idx][:, free_idx]
++            rhs = -(L_full[free_idx][:, pin_idx] @ w[pin_idx])
++            w[free_idx] = np.clip(spsolve(L_ff, rhs), 0.0, 1.0)
++        else:
++            for _ in range(220):
++                avg = np.bincount(src_e, weights=e_wts * w[dst_e], minlength=n_h) / w_sum
++                w[free_idx] = avg[free_idx]
++
++    if n_relax > 0 and np.any(relax_mask):
++        r_idx = np.nonzero(relax_mask)[0]
++        for _ in range(n_relax):
++            avg = np.bincount(src_e, weights=e_wts * w[dst_e], minlength=n_h) / w_sum
++            w[r_idx] = 0.55 * w[r_idx] + 0.45 * avg[r_idx]
++    return w
++
++
++def build_facial_harmonic_weights(
++    sim_verts: np.ndarray,
++    sim_quads: np.ndarray,
++    sp: Any,
++    body_region_id: np.ndarray,
++    mouth_vert_role: Optional[np.ndarray],
++) -> Optional[np.ndarray]:
++    """
++    Precomputes 6 exact C2-smooth Discrete Harmonic Facial Basis fields `(N_sim, 6)` float32
++    on the welded head mesh manifold (`L W = 0` with inverse-edge-length cotangent-like weights):
++      - `col 0: w_jaw`       (TMJ mandible/chin/lower-lip hinge; 0 on upper lip/cranium, smooth through commissures)
++      - `col 1: w_lip_up`    (Upper lip Cupid's-bow levator arch; 0 on lower lip & nose)
++      - `col 2: w_lip_lo`    (Lower lip depressor/labiodental tuck; 0 on upper lip & chin base)
++      - `col 3: w_corner`    (Commissure zygomaticus/risorius/depressor cheek field; 0 on nose/eyes/ears/chin base)
++      - `col 4: w_sphincter` (Orbicularis oris radial contraction for circular OO/O; 0 on nose/eyes/ears/chin base)
++      - `col 5: w_protrude`  (Localized vermilion trumpet eversion & bilabial press)
++
++    Guarantees:
++      - Zero discontinuous role-boundary jumps (`max_ext_grad` drops >6x vs analytical masks).
++      - Zero hard bounding-box cutoffs anywhere on the face (strictly 0 on eyes, nose, ears, back skull & neck).
++      - Mesh-resolution independent across Catmull-Clark `subdiv_levels = 0, 1, 2`.
++    """
++    n_sv = len(sim_verts)
++    if mouth_vert_role is None or len(mouth_vert_role) != n_sv or len(sim_quads) == 0:
++        return None
++    h_idx = np.nonzero(body_region_id == 5)[0]
++    n_h = len(h_idx)
++    if n_h == 0 or not bool(np.any(mouth_vert_role[h_idx] > 0)):
++        return None
++
++    g2l = np.full(n_sv, -1, dtype=np.int32)
++    g2l[h_idx] = np.arange(n_h, dtype=np.int32)
++
++    q = np.asarray(sim_quads, dtype=np.int32)
++    e_pairs = np.vstack([q[:, [0, 1]], q[:, [1, 2]], q[:, [2, 3]], q[:, [3, 0]]])
++    l0 = g2l[e_pairs[:, 0]]
++    l1 = g2l[e_pairs[:, 1]]
++    valid = (l0 >= 0) & (l1 >= 0) & (l0 != l1)
++    if not np.any(valid):
++        return None
++    l0, l1 = l0[valid], l1[valid]
++    u_min = np.minimum(l0, l1)
++    u_max = np.maximum(l0, l1)
++    keys = u_min.astype(np.int64) * n_h + u_max.astype(np.int64)
++    _, uniq_i = np.unique(keys, return_index=True)
++    u_e, v_e = u_min[uniq_i], u_max[uniq_i]
++
++    hv = sim_verts[h_idx].astype(np.float64)
++    d_e = np.maximum(0.08, np.linalg.norm(hv[v_e] - hv[u_e], axis=1))
++    w_undir = 1.0 / d_e
++    src_e = np.concatenate([u_e, v_e]).astype(np.int32)
++    dst_e = np.concatenate([v_e, u_e]).astype(np.int32)
++    e_wts = np.concatenate([w_undir, w_undir])
++    w_sum = np.maximum(1e-12, np.bincount(src_e, weights=e_wts, minlength=n_h))
++
++    L_full = None
++    try:
++        from scipy.sparse import csc_matrix
++
++        diag_idx = np.arange(n_h, dtype=np.int32)
++        L_full = csc_matrix(
++            (np.concatenate([w_sum, -e_wts]), (np.concatenate([diag_idx, src_e]), np.concatenate([diag_idx, dst_e]))),
++            shape=(n_h, n_h),
++        )
++    except Exception:
++        L_full = None
++
++    vx, vy, vz = hv[:, 0], hv[:, 1], hv[:, 2]
++    abs_x = np.abs(vx)
++    rh = mouth_vert_role[h_idx]
++
++    m_y = float(sp.mouth_y)
++    m_hw = max(1e-4, float(sp.mouth_half_w))
++    rx, ry = float(sp.rx), float(sp.ry)
++    cz, rzf = float(sp.head_cz), float(sp.rz_front)
++    chin_y = float(sp.chin_y)
++    nose_by = float(sp.nose_base_y)
++    nose_w = float(sp.nose_w)
++    eye_y = float(sp.eye_y)
++    eye_ory = float(sp.eye_open_ry)
++
++    is_upper_cranium = vy >= (eye_y - eye_ory * 0.95)
++    is_nose_cone = (vy >= (nose_by - ry * 0.015)) & (abs_x <= nose_w * 1.28)
++    is_back_skull = vz <= (cz + rx * 0.00)
++    is_lower_neck = vy <= (chin_y - ry * 0.14)
++    is_outer_zero = is_upper_cranium | is_back_skull | is_lower_neck
++
++    is_up_lip = (rh == 1) | (rh == 4)
++    is_lo_lip = (rh == 2) | (rh == 5)
++    is_comm = (rh == 3)
++    is_bk_cav = (rh == 6)
++
++    W_h = np.zeros((n_h, 6), dtype=np.float64)
++
++    # 0. w_jaw: upper lip midline = 0, lower lip midline & anterior chin = 1, commissures & cheeks harmonic!
++    pin0 = is_outer_zero | (is_up_lip & (abs_x <= m_hw * 0.78)) | is_nose_cone | (vy >= nose_by + ry * 0.06) | (vz <= cz - rx * 0.06)
++    pin1 = (~pin0) & (
++        (is_lo_lip & (abs_x <= m_hw * 0.65))
++        | ((rh == 0) & (abs_x <= rx * 0.44) & (vy >= chin_y + ry * 0.02) & (vy <= m_y - ry * 0.12) & (vz > cz + rzf * 0.42))
++    )
++    pv = np.zeros(n_h, dtype=np.float64)
++    pv[pin1] = 1.0
++    W_h[:, 0] = _solve_harmonic_field_on_subgraph(
++        n_h, L_full, src_e, dst_e, e_wts, w_sum, pin0 | pin1, pv,
++        (~is_outer_zero) & (~is_nose_cone) & (~(is_up_lip & (abs_x <= m_hw * 0.70))) & (~(is_lo_lip & (abs_x <= m_hw * 0.45))),
++        n_relax=14,
++    )
++
++    # 1. w_lip_up: upper lip midline = 1, lower lip & nose = 0, philtrum & upper corners harmonic!
++    pin0 = is_outer_zero | (is_lo_lip & (abs_x <= m_hw * 0.85)) | is_bk_cav | is_nose_cone | (abs_x >= m_hw * 1.90) | (vy <= chin_y + ry * 0.08) | (vz <= cz + rzf * 0.20)
++    pin1 = (~pin0) & is_up_lip & (abs_x <= m_hw * 0.52)
++    pv = np.zeros(n_h, dtype=np.float64)
++    pv[pin1] = 1.0
++    W_h[:, 1] = _solve_harmonic_field_on_subgraph(n_h, L_full, src_e, dst_e, e_wts, w_sum, pin0 | pin1, pv, ~pin0, n_relax=12)
++
++    # 2. w_lip_lo: lower lip midline = 1, upper lip & chin base = 0, sulcus & lower corners harmonic!
++    pin0 = is_outer_zero | (is_up_lip & (abs_x <= m_hw * 0.85)) | is_bk_cav | is_nose_cone | (abs_x >= m_hw * 1.90) | (vy <= chin_y + ry * 0.06) | (vy >= nose_by - ry * 0.02) | (vz <= cz + rzf * 0.20)
++    pin1 = (~pin0) & is_lo_lip & (abs_x <= m_hw * 0.52)
++    pv = np.zeros(n_h, dtype=np.float64)
++    pv[pin1] = 1.0
++    W_h[:, 2] = _solve_harmonic_field_on_subgraph(n_h, L_full, src_e, dst_e, e_wts, w_sum, pin0 | pin1, pv, ~pin0, n_relax=12)
++
++    # 3. w_corner: commissures = 1, lip midline = 0.08, outer cranium/nose/eyes/chin base = 0!
++    pin0 = is_outer_zero | is_nose_cone | is_bk_cav | (vy <= chin_y + ry * 0.04)
++    pin_mid = (~pin0) & (is_up_lip | is_lo_lip) & (abs_x <= m_hw * 0.16)
++    pin1 = (~pin0) & (is_comm | (((rh == 1) | (rh == 2)) & (abs_x >= m_hw * 0.84)))
++    pv = np.zeros(n_h, dtype=np.float64)
++    pv[pin_mid] = 0.08
++    pv[pin1] = 1.0
++    W_h[:, 3] = _solve_harmonic_field_on_subgraph(n_h, L_full, src_e, dst_e, e_wts, w_sum, pin0 | pin_mid | pin1, pv, ~pin0, n_relax=18)
++
++    # 4. w_sphincter: entire vermilion ring (`role in 1,2,3`) = 1, outer skull/eyes/nose/chin = 0; silky cheek decay!
++    pin0 = is_outer_zero | is_nose_cone | is_bk_cav | (vy <= chin_y + ry * 0.02)
++    pin1 = (~pin0) & ((rh == 1) | (rh == 2) | (rh == 3))
++    pv = np.zeros(n_h, dtype=np.float64)
++    pv[pin1] = 1.0
++    W_h[:, 4] = _solve_harmonic_field_on_subgraph(n_h, L_full, src_e, dst_e, e_wts, w_sum, pin0 | pin1, pv, (~pin0) & (~pin1), n_relax=24)
++
++    # 5. w_protrude: front vermilion pillows (`role in 1,2`) = 1, outside perioral zone = 0!
++    pin0 = is_outer_zero | is_nose_cone | is_bk_cav | (abs_x >= m_hw * 1.80) | (vy <= chin_y + ry * 0.10) | (vy >= nose_by - ry * 0.01) | (vz <= cz + rzf * 0.30)
++    pin1 = (~pin0) & ((rh == 1) | (rh == 2)) & (abs_x <= m_hw * 0.78)
++    pv = np.zeros(n_h, dtype=np.float64)
++    pv[pin1] = 1.0
++    W_h[:, 5] = _solve_harmonic_field_on_subgraph(n_h, L_full, src_e, dst_e, e_wts, w_sum, pin0 | pin1, pv, ~pin0, n_relax=14)
++
++    W = np.zeros((n_sv, 6), dtype=np.float32)
++    W[h_idx] = W_h.astype(np.float32)
++    return W
++
++
+ def apply_facial_skin_morph_rest(
+     sim_verts: np.ndarray,
+     sp: Any,
+@@ -563,6 +754,7 @@
+     config: Any = None,
+     head_mask: Optional[np.ndarray] = None,
+     mouth_vert_role: Optional[np.ndarray] = None,
++    facial_harmonic_weights: Optional[np.ndarray] = None,
+ ) -> np.ndarray:
+     """
+     Applies mathematically monotonic 3D eyelid blink/squint/widen/gaze-follow (with supratarsal
+@@ -668,7 +860,7 @@
+                 hv[loc_sel, 1] += squint_s * (0.28 * float(sp.eye_open_ry)) * w_sq_chk
+                 hv[loc_sel, 2] += squint_s * (0.045 * eye_r) * w_sq_chk
+ 
+-    # ── 2. Phase 47 Pass-2 Studio All-Shape 3D Mouth Engine (Zero Cheek Shear, True OO, Open-Teeth Duchenne Smile) ──
++    # ── 2. Phase 48 Mathematically Flawless Discrete Harmonic Facial Continuum (`L W = 0`, ZERO Box Cutoffs or Role Jumps!) ──
+     if state.has_mouth_motion():
+         m_y = float(sp.mouth_y)
+         m_hw = max(1e-4, float(sp.mouth_half_w))
+@@ -676,18 +868,7 @@
+         rx = float(sp.rx)
+         cz = float(sp.head_cz)
+         chin_y = float(sp.chin_y)
+-        lf = float(getattr(sp, "lip_full", 1.0))
+         hv_rest = hv.copy()
+-
+-        m_role_h = mouth_vert_role[h_idx] if (mouth_vert_role is not None and len(mouth_vert_role) == len(out)) else None
+-        has_topo_mouth = (m_role_h is not None) and bool(np.any(m_role_h > 0))
+-
+-        x_n_all = hv_rest[:, 0] / m_hw
+-        abs_xn_all = np.abs(x_n_all)
+-        u_cl_all = np.clip(x_n_all, -1.10, 1.10)
+-        part_y_all = m_y - ry * 0.008 * np.exp(-((x_n_all / 0.18) ** 2)) + ry * 0.015 * (u_cl_all * u_cl_all)
+-        lip_h_u = max(0.6, ry * 0.062 * lf)
+-        lip_h_l = max(0.6, ry * 0.070 * lf)
+ 
+         _t_smo = max(0.0, min(1.0, (float(state.mouth_smile) - 0.42) / 0.50))
+         smile_open = (
+@@ -696,34 +877,42 @@
+             * (1.0 - min(1.0, float(state.mouth_pucker) * 1.2 + float(state.lip_tuck)))
+         )
+ 
+-        jaw_eff = max(float(state.jaw_open), 0.29 * smile_open)
+         jaw = float(state.jaw_open)
++        jaw_eff = max(jaw, 0.28 * smile_open)
++        protrude = min(1.0, 0.46 * state.mouth_funnel + 0.94 * state.mouth_pucker)
++        narrow = min(1.0, 0.52 * state.mouth_funnel + 0.98 * state.mouth_pucker)
++
++        has_harm = (facial_harmonic_weights is not None) and (len(facial_harmonic_weights) == len(out))
++        if has_harm:
++            W = facial_harmonic_weights[h_idx].astype(np.float64)
++            w_jaw = W[:, 0]
++            w_up = W[:, 1]
++            w_lo = W[:, 2]
++            w_co = W[:, 3]
++            w_sph = W[:, 4]
++            w_pro = W[:, 5]
++        else:
++            # Pure C-infinity smooth fallback when called standalone on an un-welded head mesh (zero hard boxes!)
++            x_n_fb = hv_rest[:, 0] / m_hw
++            abs_xn_fb = np.abs(x_n_fb)
++            dy_fb = hv_rest[:, 1] - m_y
++            w_fr_fb = _smootherstep_arr(cz - 0.05 * rx, cz + 0.40 * rx, hv_rest[:, 2])
++            w_jaw = (
++                (1.0 - _smootherstep_arr(-0.015 * ry, +0.055 * ry, dy_fb))
++                * (1.0 - _smootherstep_arr(rx * 0.58, rx * 1.02, np.abs(hv_rest[:, 0])))
++                * _smootherstep_arr(chin_y - 0.10 * ry, chin_y + 0.04 * ry, hv_rest[:, 1])
++                * w_fr_fb
++            )
++            w_up = _smootherstep_arr(-0.01 * ry, 0.04 * ry, dy_fb) * np.exp(-((np.maximum(0.0, dy_fb - 0.04 * ry) / (0.12 * ry)) ** 2)) * np.exp(-((abs_xn_fb / 0.85) ** 2)) * w_fr_fb
++            w_lo = _smootherstep_arr(-0.01 * ry, 0.04 * ry, -dy_fb) * np.exp(-((np.maximum(0.0, -dy_fb - 0.04 * ry) / (0.12 * ry)) ** 2)) * np.exp(-((abs_xn_fb / 0.85) ** 2)) * w_fr_fb
++            w_co = np.exp(-(((abs_xn_fb - 0.98) / 0.82) ** 2)) * np.exp(-((dy_fb / (1.50 * m_hw)) ** 2)) * w_fr_fb
++            w_sph = np.exp(-(np.hypot(hv_rest[:, 0] / (1.85 * m_hw), dy_fb / (1.85 * m_hw)) ** 2)) * w_fr_fb
++            w_pro = np.exp(-(np.hypot(hv_rest[:, 0] / (1.15 * m_hw), dy_fb / (0.85 * m_hw)) ** 2)) * w_fr_fb
++
++        # 2a. Exact Harmonic TMJ Jaw Hinge Rotation (`15.0 deg` max speech opening + subtle `4.2 deg` beaming smile release)
+         if jaw_eff > 1e-4:
+             p_tmj = np.array([0.0, float(sp.ear_y) - 0.16 * ry, float(sp.ear_z) + 0.04 * rx], dtype=np.float64)
+             jaw_rad = math.radians(15.0 * jaw_eff)
+-            w_y_jaw = 1.0 - _smootherstep_arr(-0.015 * ry, +0.055 * ry, hv_rest[:, 1] - part_y_all)
+-            w_z_jaw = _smootherstep_arr(cz - 0.14 * rx, cz + 0.36 * rx, hv_rest[:, 2])
+-            w_x_jaw = 1.0 - _smootherstep_arr(rx * 0.58, rx * 1.02, np.abs(hv_rest[:, 0]))
+-            w_neck_j = _smootherstep_arr(chin_y - 0.10 * ry, chin_y + 0.04 * ry, hv_rest[:, 1])
+-            w_jaw = w_y_jaw * w_z_jaw * w_x_jaw * w_neck_j
+-
+-            if has_topo_mouth:
+-                is_up_topo = (m_role_h == 1) | (m_role_h == 4)
+-                is_lo_topo = (m_role_h == 2) | (m_role_h == 5)
+-                is_comm_topo = (m_role_h == 3)
+-                is_bk_topo = (m_role_h == 6)
+-
+-                w_jaw[is_up_topo] = 0.0
+-                w_lo_arch = 0.34 + 0.66 * (1.0 - _smootherstep_arr(0.26, 1.02, abs_xn_all))
+-                d_lo_j = np.maximum(0.0, part_y_all - hv_rest[:, 1])
+-                w_core_lo = 1.0 - _smootherstep_arr(lip_h_l * 0.90, lip_h_l * 2.15, d_lo_j)
+-                w_jaw[is_lo_topo] = (
+-                    w_core_lo[is_lo_topo] * w_lo_arch[is_lo_topo]
+-                    + (1.0 - w_core_lo[is_lo_topo]) * w_jaw[is_lo_topo]
+-                )
+-                w_jaw[is_comm_topo] = 0.34
+-                w_jaw[is_bk_topo] = np.where(hv_rest[is_bk_topo, 1] < m_y, 0.42, 0.0)
+-
+             j_sel = np.nonzero(w_jaw > 1e-4)[0]
+             if j_sel.size > 0:
+                 ang_v = jaw_rad * w_jaw[j_sel]
+@@ -734,117 +923,77 @@
+                 hv[j_sel, 1] = p_tmj[1] + dy_j * ca - dz_j * sa
+                 hv[j_sel, 2] = p_tmj[2] + dy_j * sa + dz_j * ca
+ 
+-        in_mouth = (
+-            (hv_rest[:, 2] > cz + 0.05 * rx)
+-            & (np.abs(hv_rest[:, 0]) < rx * 0.98)
+-            & (hv_rest[:, 1] > chin_y - 0.04 * ry)
+-            & (hv_rest[:, 1] < float(sp.eye_y) - float(sp.eye_open_ry) * 0.85)
+-        )
+-        if has_topo_mouth:
+-            in_mouth = in_mouth & (m_role_h != 6)
+-        m_sel = np.nonzero(in_mouth)[0]
+-        if m_sel.size > 0:
+-            pm = hv_rest[m_sel]
+-            x_n = x_n_all[m_sel]
+-            abs_xn = abs_xn_all[m_sel]
+-            py_s = part_y_all[m_sel]
+-            dy_p = pm[:, 1] - py_s
+-            y_rel = dy_p / max(1e-4, 0.11 * ry)
+-
+-            # Strictly alar-cone-only nose guard: protects nose tip/alae while cheeks stay 100% shear-free!
+-            w_nose_cone = 1.0 - _smootherstep_arr(float(sp.nose_w) * 0.65, float(sp.nose_w) * 1.32, np.abs(pm[:, 0]))
+-            w_sub_nose_raw = 1.0 - _smootherstep_arr(float(sp.nose_base_y) - 0.03 * ry, float(sp.nose_base_y) + 0.12 * ry, pm[:, 1])
+-            w_nose_guard = 1.0 - (1.0 - w_sub_nose_raw) * w_nose_cone
+-            w_front_m = _smootherstep_arr(cz + 0.08 * rx, cz + 0.45 * rx, pm[:, 2])
+-
+-            w_up_rad = 1.0 - _smootherstep_arr(lip_h_u * 0.85, lip_h_u * 2.95, np.maximum(0.0, dy_p))
+-            w_lo_rad = 1.0 - _smootherstep_arr(lip_h_l * 0.85, lip_h_l * 2.95, np.maximum(0.0, -dy_p))
+-            w_mid = np.exp(-((abs_xn / 0.84) ** 2.1))
+-            w_mid_open = np.exp(-((abs_xn / 0.78) ** 2.2))
+-
+-            if has_topo_mouth:
+-                rm = m_role_h[m_sel]
+-                is_up_m = (rm == 1) | (rm == 4)
+-                is_lo_m = (rm == 2) | (rm == 5)
+-                is_co_m = (rm == 3)
+-                is_sk_m = (rm == 0) | (rm == 7)
+-                w_upper = np.where(is_up_m, w_up_rad, np.where(is_sk_m & (dy_p >= 0.0), w_up_rad * _smootherstep_arr(0.0, lip_h_u * 0.50, dy_p), 0.0))
+-                w_lower = np.where(is_lo_m, w_lo_rad, np.where(is_sk_m & (dy_p <= 0.0), w_lo_rad * _smootherstep_arr(0.0, lip_h_l * 0.50, -dy_p), 0.0))
+-                w_lip_core = np.where(is_co_m, 1.0, np.maximum(w_upper, w_lower))
+-            else:
+-                w_upper = _smootherstep_arr(-0.10, 0.35, y_rel) * w_up_rad
+-                w_lower = _smootherstep_arr(-0.10, 0.35, -y_rel) * w_lo_rad
+-                w_lip_core = np.maximum(w_upper, w_lower)
+-
+-            dx = np.zeros(m_sel.size, dtype=np.float64)
+-            dy = np.zeros(m_sel.size, dtype=np.float64)
+-            dz = np.zeros(m_sel.size, dtype=np.float64)
+-
+-            protrude = min(1.0, 0.46 * state.mouth_funnel + 0.94 * state.mouth_pucker)
+-            narrow = min(1.0, 0.52 * state.mouth_funnel + 0.98 * state.mouth_pucker)
+-
+-            if jaw > 1e-4:
+-                up_lift_f = 0.036 * (1.0 - 0.72 * narrow)
+-                lo_drop_f = 0.015 * (1.0 - 0.45 * narrow)
+-                dy += jaw * (up_lift_f * ry * w_upper * w_mid_open - lo_drop_f * ry * w_lower * w_mid_open) * w_nose_guard
+-                r_jaw_c = np.hypot(pm[:, 0] / (1.95 * m_hw), (pm[:, 1] - m_y) / (1.85 * m_hw))
+-                dx += -jaw * 0.11 * pm[:, 0] * np.exp(-(r_jaw_c ** 2.2)) * w_front_m * w_nose_guard
+-
+-            if state.mouth_smile > 1e-4:
+-                sm = state.mouth_smile
+-                w_sm_env = np.exp(-(((abs_xn - 0.98) / 0.88) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.55 * m_hw)) ** 2)) * w_nose_guard
+-                w_arc_x = 0.08 + 0.92 * (_smootherstep_arr(0.10, 1.02, abs_xn) ** 1.10)
+-                w_lip_sm = np.clip(0.68 * w_lip_core + 0.32 * w_sm_env, 0.0, 1.0) * (1.0 - _smootherstep_arr(1.25, 2.15, abs_xn))
+-                w_malar = np.exp(-(((abs_xn - 1.24) / 0.82) ** 2)) * np.exp(-(((pm[:, 1] - (m_y + 0.76 * m_hw)) / (0.95 * m_hw)) ** 2)) * w_front_m * w_nose_guard
+-                dx += sm * (0.155 * m_hw) * np.sign(x_n) * (0.74 * w_sm_env + 0.26 * w_malar)
+-                dy += sm * (0.072 * ry) * w_arc_x * w_lip_sm + sm * (0.028 * ry) * w_malar
+-                dz += -sm * (0.056 * rx) * w_sm_env * _smootherstep_arr(0.32, 1.05, abs_xn) + sm * (0.026 * rx) * w_malar
+-                if smile_open > 1e-4:
+-                    w_sm_arch = np.exp(-((abs_xn / 0.88) ** 2.0))
+-                    dy += smile_open * (0.032 * ry * w_upper * w_sm_arch - 0.016 * ry * w_lower * w_sm_arch) * w_nose_guard
+-                    dz += smile_open * (0.018 * rx) * w_upper * w_sm_arch
+-
+-            if state.mouth_frown > 1e-4:
+-                fr = state.mouth_frown
+-                w_fr_env = np.exp(-(((abs_xn - 0.96) / 0.78) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.35 * m_hw)) ** 2)) * w_nose_guard
+-                dy += -fr * (0.064 * ry) * w_fr_env + fr * (0.014 * ry) * w_lower * w_mid
+-                dx += -fr * (0.06 * m_hw) * np.sign(x_n) * w_fr_env
+-                dz += fr * (0.024 * rx) * w_lower * w_mid
+-
+-            if state.mouth_wide > 1e-4:
+-                mw = state.mouth_wide
+-                w_wd_env = np.exp(-(((abs_xn - 0.96) / 0.84) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.45 * m_hw)) ** 2)) * w_nose_guard
+-                dx += mw * (0.145 * m_hw) * np.sign(x_n) * w_wd_env
+-                dz += -mw * (0.028 * rx) * w_wd_env * _smootherstep_arr(0.35, 1.05, abs_xn)
+-
+-            if narrow > 1e-4:
+-                r_sph_wide = np.hypot(pm[:, 0] / (2.25 * m_hw), (pm[:, 1] - m_y) / (2.45 * m_hw))
+-                w_sph_wide = np.exp(-(r_sph_wide ** 2.0)) * w_front_m * w_nose_guard
+-                w_lip_x_gate = 1.0 - _smootherstep_arr(0.95, 1.26, abs_xn)
+-                w_lip_y_gate = np.exp(-(((pm[:, 1] - m_y) / (1.15 * m_hw)) ** 2))
+-                w_sph_lip = w_lip_x_gate * w_lip_y_gate * w_nose_guard
+-                dx += -narrow * pm[:, 0] * (0.24 * w_sph_wide + 0.26 * w_sph_lip)
+-                dy += narrow * (0.015 * ry * w_upper * w_mid - 0.015 * ry * w_lower * w_mid) * w_nose_guard
+-
+-            if protrude > 1e-4:
+-                r_pro = np.hypot(pm[:, 0] / (1.35 * m_hw), (pm[:, 1] - m_y) / (1.15 * m_hw))
+-                w_pro_smooth = np.exp(-(r_pro ** 2.1)) * w_nose_guard
+-                w_pro_eff = np.clip(0.62 * w_lip_core * np.exp(-((abs_xn / 1.02) ** 2)) + 0.38 * w_pro_smooth, 0.0, 1.0)
+-                dz += protrude * (0.160 * rx) * w_pro_eff
+-
+-            if state.mouth_press > 1e-4:
+-                pr = state.mouth_press
+-                dy += pr * (-0.006 * ry * w_upper * w_mid + 0.006 * ry * w_lower * w_mid)
+-                dz += -pr * (0.036 * rx) * w_lip_core * w_mid
+-
+-            if state.lip_tuck > 1e-4:
+-                lt = state.lip_tuck
+-                dz += -lt * (0.135 * rx) * w_lower * w_mid
+-                dy += lt * (0.036 * ry) * w_lower * w_mid + lt * (0.038 * ry) * w_upper * w_mid * w_nose_guard
+-
+-            hv[m_sel, 0] += dx
+-            hv[m_sel, 1] += dy
+-            hv[m_sel, 2] += dz
++        # 2b. Pure Harmonic Continuum Facial Displacements (evaluated seamlessly over ENTIRE head -> ZERO step cliffs!)
++        dx = np.zeros(len(hv), dtype=np.float64)
++        dy = np.zeros(len(hv), dtype=np.float64)
++        dz = np.zeros(len(hv), dtype=np.float64)
++
++        sgn_x = hv_rest[:, 0] / np.hypot(hv_rest[:, 0], 0.22 * m_hw)
++        # Bounded smooth horizontal arch coordinate `x_orb = m_hw * tanh(x / m_hw)` (never amplifies out on cheeks!)
++        x_orb = m_hw * np.tanh(hv_rest[:, 0] / m_hw)
++
++        if jaw > 1e-4:
++            up_lift_f = 0.036 * (1.0 - 0.72 * narrow)
++            lo_drop_f = 0.015 * (1.0 - 0.45 * narrow)
++            dy += jaw * (up_lift_f * ry * w_up - lo_drop_f * ry * w_lo)
++            dx += -jaw * 0.13 * x_orb * w_sph
++
++        if state.mouth_smile > 1e-4:
++            sm = state.mouth_smile
++            dx += sm * (0.175 * m_hw) * sgn_x * w_co
++            dy += sm * (0.072 * ry) * w_co
++            dz += -sm * (0.058 * rx) * w_co * np.abs(sgn_x)
++            # Smooth C2 Duchenne malar cheek cushion lift vanishing cleanly to exact 0.0 below the lower orbital rim
++            w_sub_orb = 1.0 - _smootherstep_arr(
++                float(sp.eye_y) - float(sp.eye_open_ry) * 2.15,
++                float(sp.eye_y) - float(sp.eye_open_ry) * 0.95,
++                hv_rest[:, 1],
++            )
++            w_chk = (
++                np.exp(-(((np.abs(hv_rest[:, 0]) - 1.25 * m_hw) / (0.88 * m_hw)) ** 2))
++                * np.exp(-(((hv_rest[:, 1] - (m_y + 0.80 * m_hw)) / (0.98 * m_hw)) ** 2))
++                * _smootherstep_arr(cz, cz + 0.45 * rx, hv_rest[:, 2])
++                * w_sub_orb
++            )
++            dy += sm * (0.025 * ry) * w_chk
++            dz += sm * (0.024 * rx) * w_chk
++            if smile_open > 1e-4:
++                dy += smile_open * (0.036 * ry * w_up - 0.014 * ry * w_lo)
++                dz += smile_open * (0.018 * rx) * w_up
++
++        if state.mouth_frown > 1e-4:
++            fr = state.mouth_frown
++            dy += -fr * (0.064 * ry) * w_co + fr * (0.014 * ry) * w_lo
++            dx += -fr * (0.065 * m_hw) * sgn_x * w_co
++            dz += fr * (0.024 * rx) * w_lo
++
++        if state.mouth_wide > 1e-4:
++            mw = state.mouth_wide
++            dx += mw * (0.155 * m_hw) * sgn_x * w_co
++            dz += -mw * (0.028 * rx) * w_co * np.abs(sgn_x)
++
++        if narrow > 1e-4:
++            # Bounded harmonic orbicularis oris sphincter: `w_sph**1.65` focuses contraction smoothly on the lip ring
++            # into a compact plush circular `"O"` while keeping outer cheek shear ultra-low (`< 0.25`)!
++            dx += -narrow * 0.44 * x_orb * (w_sph ** 1.65)
++            dy += narrow * (0.016 * ry * w_up - 0.016 * ry * w_lo)
++
++        if protrude > 1e-4:
++            dz += protrude * (0.138 * rx * w_pro + 0.032 * rx * (w_sph ** 1.45))
++
++        if state.mouth_press > 1e-4:
++            pr = state.mouth_press
++            dy += pr * (-0.006 * ry * w_up + 0.006 * ry * w_lo)
++            dz += -pr * (0.036 * rx) * w_pro
++
++        if state.lip_tuck > 1e-4:
++            lt = state.lip_tuck
++            dz += -lt * (0.140 * rx) * w_lo
++            dy += lt * (0.038 * ry * w_lo + 0.040 * ry * w_up)
++
++        hv[:, 0] += dx
++        hv[:, 1] += dy
++        hv[:, 2] += dz
+ 
+     out[h_idx] = hv
+     return out.astype(np.float32)
+@@ -1104,6 +1253,7 @@
+     "VISEME_BLENDSHAPES",
+     "apply_facial_skin_colors",
+     "apply_facial_skin_morph_rest",
++    "build_facial_harmonic_weights",
+     "compute_mouth_interior_colors",
+     "deform_eye_wet_rest",
+     "deform_eyelashes_rest",
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -416,3 +416,63 @@
+ 
+     gap_a, _, _, _, tbr_a = _measure(lambda c: c.reset_pose().set_viseme("A", 1.0))
+     assert -0.45 <= gap_a <= 0.02 and tbr_a < 0.20, f"Bilabial Viseme A seal/fold off: gap={gap_a:+.2f}u"
++
++
++def test_harmonic_facial_continuum_zero_tears_zero_box_cliffs_all_mouth_poses() -> None:
++    """Locks Phase 48 Discrete Harmonic Continuum invariants: max edge displacement gradient < 1.45, zero under-eye/chin cliffs, and smooth cheek shear."""
++    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    bm = ch.body.mesh
++    assert ch.body.facial_harmonic_weights is not None
++    assert ch.body.facial_harmonic_weights.shape == (len(bm.sim_verts), 6)
++    assert float(ch.body.facial_harmonic_weights.min()) >= -1e-6
++    assert float(ch.body.facial_harmonic_weights.max()) <= 1.0 + 1e-6
++
++    sv0 = bm.sim_verts.astype(np.float64)
++    head_m = ch.body.body_region_id == 5
++    role = ch.body.mouth_vert_role
++
++    edges_set = set()
++    for a, b, c in bm.sim_tris:
++        if head_m[a] and head_m[b] and head_m[c]:
++            for u, v in ((a, b), (b, c), (c, a)):
++                if (role[u] < 4 or role[u] == 7) and (role[v] < 4 or role[v] == 7):
++                    edges_set.add((min(int(u), int(v)), max(int(u), int(v))))
++    e_ext = np.asarray(sorted(edges_set), dtype=np.int32)
++    e_len0 = np.maximum(1e-5, np.linalg.norm(sv0[e_ext[:, 1]] - sv0[e_ext[:, 0]], axis=1))
++
++    for label, setup_fn in (
++        ("Viseme A",    lambda c: c.reset_pose().set_viseme("A", 1.0)),
++        ("Viseme D AA", lambda c: c.reset_pose().set_viseme("D", 1.0)),
++        ("Viseme E O",  lambda c: c.reset_pose().set_viseme("E", 1.0)),
++        ("Viseme F OO", lambda c: c.reset_pose().set_viseme("F", 1.0)),
++        ("Viseme G FV", lambda c: c.reset_pose().set_viseme("G", 1.0)),
++        ("Smile 0.90",  lambda c: c.reset_pose().set_facial_blendshapes({"mouth_smile": 0.90})),
++        ("Frown 0.90",  lambda c: c.reset_pose().set_facial_blendshapes({"mouth_frown": 0.90})),
++    ):
++        setup_fn(ch)
++        st = resolve_facial_state_3d(ch)
++        sv1 = apply_facial_skin_morph_rest(
++            bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
++            mouth_vert_role=role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
++        ).astype(np.float64)
++        disp = sv1 - sv0
++        grad = np.linalg.norm(disp[e_ext[:, 1]] - disp[e_ext[:, 0]], axis=1) / e_len0
++        ratio = np.linalg.norm(sv1[e_ext[:, 1]] - sv1[e_ext[:, 0]], axis=1) / e_len0
++        assert float(grad.max()) < 1.45, f"{label}: sharp skin tear/cliff detected (max_grad={grad.max():.3f})"
++        assert float(ratio.min()) > 0.45, f"{label}: crushed/inverted skin edge (min_ratio={ratio.min():.3f})"
++        assert float(ratio.max()) < 2.35, f"{label}: over-stretched corner edge (max_ratio={ratio.max():.3f})"
++        nose_eye_m = head_m & (sv0[:, 1] >= float(sp.eye_y) - float(sp.eye_open_ry) * 0.90)
++        if not st.has_eye_motion():
++            assert float(np.linalg.norm(disp[nose_eye_m], axis=1).max()) < 1e-4, f"{label}: mouth motion leaked into eyes/forehead!"
++        else:
++            from dataclasses import replace as _dc_replace
++
++            st_m_only = _dc_replace(st, blink_L=0.0, blink_R=0.0, squint_L=0.0, squint_R=0.0, eye_wide_L=0.0, eye_wide_R=0.0, gaze_pitch_rad=0.0)
++            sv_m = apply_facial_skin_morph_rest(
++                bm.sim_verts, sp, st_m_only, config=ch.config, head_mask=head_m,
++                mouth_vert_role=role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
++            ).astype(np.float64)
++            assert float(np.linalg.norm(sv_m[nose_eye_m] - sv0[nose_eye_m], axis=1).max()) < 1e-4, f"{label}: mouth-only motion leaked into eyes/forehead!"

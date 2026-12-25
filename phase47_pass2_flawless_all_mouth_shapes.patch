@@ -1,0 +1,409 @@
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -31,14 +31,14 @@
+ # Rhubarb / SpeechSync viseme letters -> (jaw_open, funnel, pucker, wide, press, lip_tuck, smile)
+ VISEME_BLENDSHAPES: Dict[str, Tuple[float, float, float, float, float, float, float]] = {
+     "X": (0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00),  # Neutral closed rest
+-    "A": (0.00, 0.00, 0.00, 0.00, 0.85, 0.20, 0.00),  # Bilabial pressed M / B / P
+-    "B": (0.22, 0.00, 0.00, 0.35, 0.00, 0.00, 0.25),  # Relaxed EE / S / T / K
+-    "C": (0.48, 0.12, 0.00, 0.32, 0.00, 0.00, 0.20),  # Mid open EH / AE
+-    "D": (0.82, 0.22, 0.00, 0.12, 0.00, 0.00, 0.08),  # Wide open AA / AH
+-    "E": (0.50, 0.72, 0.28, 0.00, 0.00, 0.00, 0.00),  # Rounded mid O / ER
+-    "F": (0.22, 0.62, 0.94, 0.00, 0.00, 0.04, 0.00),  # Pursed OO / UW / W
+-    "G": (0.16, 0.00, 0.00, 0.10, 0.10, 0.78, 0.05),  # Labiodental F / V (lower lip tucked)
+-    "H": (0.42, 0.08, 0.00, 0.22, 0.00, 0.00, 0.14),  # Alveolar L / TH
++    "A": (0.00, 0.00, 0.00, 0.00, 0.85, 0.10, 0.00),  # Bilabial pressed M / B / P
++    "B": (0.22, 0.00, 0.00, 0.56, 0.00, 0.00, 0.42),  # Tight wide EE / S / T / K
++    "C": (0.50, 0.10, 0.00, 0.34, 0.00, 0.00, 0.22),  # Mid open EH / AE
++    "D": (0.82, 0.18, 0.00, 0.12, 0.00, 0.00, 0.10),  # Wide open AA / AH
++    "E": (0.52, 0.76, 0.34, 0.00, 0.00, 0.00, 0.00),  # Rounded mid O / ER
++    "F": (0.16, 0.58, 0.96, 0.00, 0.00, 0.02, 0.00),  # Tight pursed circular OO / UW / W
++    "G": (0.16, 0.00, 0.00, 0.12, 0.06, 0.82, 0.08),  # Labiodental F / V (lower lip tucked under upper incisors)
++    "H": (0.44, 0.06, 0.00, 0.24, 0.00, 0.00, 0.16),  # Alveolar L / TH (anterior tongue raised behind upper incisors)
+ }
+ 
+ # Standard ARKit / MediaPipe / Blender Rigify shape-key alias normalization -> canonical key
+@@ -668,7 +668,7 @@
+                 hv[loc_sel, 1] += squint_s * (0.28 * float(sp.eye_open_ry)) * w_sq_chk
+                 hv[loc_sel, 2] += squint_s * (0.045 * eye_r) * w_sq_chk
+ 
+-    # ── 2. Phase 45 Continuum C-Infinity 3D Mouth Opening, Zero-Shear Sphincter OO & Duchenne Smile ──
++    # ── 2. Phase 47 Pass-2 Studio All-Shape 3D Mouth Engine (Zero Cheek Shear, True OO, Open-Teeth Duchenne Smile) ──
+     if state.has_mouth_motion():
+         m_y = float(sp.mouth_y)
+         m_hw = max(1e-4, float(sp.mouth_half_w))
+@@ -689,11 +689,18 @@
+         lip_h_u = max(0.6, ry * 0.062 * lf)
+         lip_h_l = max(0.6, ry * 0.070 * lf)
+ 
+-        # 2a. Anatomical TMJ Jaw Hinge (`15.0 deg` max speech opening -> natural oval showing luminous upper incisors!)
+-        jaw = state.jaw_open
+-        if jaw > 1e-4:
++        _t_smo = max(0.0, min(1.0, (float(state.mouth_smile) - 0.42) / 0.50))
++        smile_open = (
++            (_t_smo * _t_smo * _t_smo * (10.0 + _t_smo * (-15.0 + 6.0 * _t_smo)))
++            * (1.0 - min(1.0, float(state.mouth_press) * 1.4))
++            * (1.0 - min(1.0, float(state.mouth_pucker) * 1.2 + float(state.lip_tuck)))
++        )
++
++        jaw_eff = max(float(state.jaw_open), 0.29 * smile_open)
++        jaw = float(state.jaw_open)
++        if jaw_eff > 1e-4:
+             p_tmj = np.array([0.0, float(sp.ear_y) - 0.16 * ry, float(sp.ear_z) + 0.04 * rx], dtype=np.float64)
+-            jaw_rad = math.radians(15.0 * jaw)
++            jaw_rad = math.radians(15.0 * jaw_eff)
+             w_y_jaw = 1.0 - _smootherstep_arr(-0.015 * ry, +0.055 * ry, hv_rest[:, 1] - part_y_all)
+             w_z_jaw = _smootherstep_arr(cz - 0.14 * rx, cz + 0.36 * rx, hv_rest[:, 2])
+             w_x_jaw = 1.0 - _smootherstep_arr(rx * 0.58, rx * 1.02, np.abs(hv_rest[:, 0]))
+@@ -727,12 +734,11 @@
+                 hv[j_sel, 1] = p_tmj[1] + dy_j * ca - dz_j * sa
+                 hv[j_sel, 2] = p_tmj[2] + dy_j * sa + dz_j * ca
+ 
+-        # 2b. Continuum C-Infinity Perioral & Lip Sculpting (wide harmonic support -> ZERO cheek shear creases!)
+         in_mouth = (
+             (hv_rest[:, 2] > cz + 0.05 * rx)
+             & (np.abs(hv_rest[:, 0]) < rx * 0.98)
+             & (hv_rest[:, 1] > chin_y - 0.04 * ry)
+-            & (hv_rest[:, 1] < float(sp.eye_y) - float(sp.eye_open_ry) * 1.1)
++            & (hv_rest[:, 1] < float(sp.eye_y) - float(sp.eye_open_ry) * 0.85)
+         )
+         if has_topo_mouth:
+             in_mouth = in_mouth & (m_role_h != 6)
+@@ -744,8 +750,11 @@
+             py_s = part_y_all[m_sel]
+             dy_p = pm[:, 1] - py_s
+             y_rel = dy_p / max(1e-4, 0.11 * ry)
+-            # Soft cheek attenuation near nose & eye sockets so wide harmonic cheek fields stay strictly below nose/eyes!
+-            w_sub_nose = 1.0 - _smootherstep_arr(float(sp.nose_base_y) - 0.03 * ry, float(sp.nose_base_y) + 0.10 * ry, pm[:, 1])
++
++            # Strictly alar-cone-only nose guard: protects nose tip/alae while cheeks stay 100% shear-free!
++            w_nose_cone = 1.0 - _smootherstep_arr(float(sp.nose_w) * 0.65, float(sp.nose_w) * 1.32, np.abs(pm[:, 0]))
++            w_sub_nose_raw = 1.0 - _smootherstep_arr(float(sp.nose_base_y) - 0.03 * ry, float(sp.nose_base_y) + 0.12 * ry, pm[:, 1])
++            w_nose_guard = 1.0 - (1.0 - w_sub_nose_raw) * w_nose_cone
+             w_front_m = _smootherstep_arr(cz + 0.08 * rx, cz + 0.45 * rx, pm[:, 2])
+ 
+             w_up_rad = 1.0 - _smootherstep_arr(lip_h_u * 0.85, lip_h_u * 2.95, np.maximum(0.0, dy_p))
+@@ -762,78 +771,76 @@
+                 w_upper = np.where(is_up_m, w_up_rad, np.where(is_sk_m & (dy_p >= 0.0), w_up_rad * _smootherstep_arr(0.0, lip_h_u * 0.50, dy_p), 0.0))
+                 w_lower = np.where(is_lo_m, w_lo_rad, np.where(is_sk_m & (dy_p <= 0.0), w_lo_rad * _smootherstep_arr(0.0, lip_h_l * 0.50, -dy_p), 0.0))
+                 w_lip_core = np.where(is_co_m, 1.0, np.maximum(w_upper, w_lower))
+-                w_corner_raw = np.exp(-(((abs_xn - 0.98) / 0.58) ** 2)) * np.exp(-((y_rel / 1.85) ** 2))
+-                w_corner = np.where(is_co_m, np.maximum(0.88, w_corner_raw), w_corner_raw)
+             else:
+                 w_upper = _smootherstep_arr(-0.10, 0.35, y_rel) * w_up_rad
+                 w_lower = _smootherstep_arr(-0.10, 0.35, -y_rel) * w_lo_rad
+                 w_lip_core = np.maximum(w_upper, w_lower)
+-                w_corner = np.exp(-(((abs_xn - 0.96) / 0.56) ** 2)) * np.exp(-((y_rel / 1.80) ** 2))
+ 
+             dx = np.zeros(m_sel.size, dtype=np.float64)
+             dy = np.zeros(m_sel.size, dtype=np.float64)
+             dz = np.zeros(m_sel.size, dtype=np.float64)
+ 
+-            protrude = min(1.0, 0.45 * state.mouth_funnel + 0.92 * state.mouth_pucker)
+-            narrow = min(1.0, 0.50 * state.mouth_funnel + 0.95 * state.mouth_pucker)
++            protrude = min(1.0, 0.46 * state.mouth_funnel + 0.94 * state.mouth_pucker)
++            narrow = min(1.0, 0.52 * state.mouth_funnel + 0.98 * state.mouth_pucker)
+ 
+             if jaw > 1e-4:
+-                # Subtle natural upper-lip lift (`+0.024 * ry` -> reveals warm upper incisors cleanly without gums!)
+-                up_lift_f = 0.024 * (1.0 - 0.60 * narrow)
+-                lo_drop_f = 0.014 * (1.0 - 0.40 * narrow)
+-                dy += jaw * (up_lift_f * ry * w_upper * w_mid_open - lo_drop_f * ry * w_lower * w_mid_open)
+-                # Isotropic smooth corner inward relaxation during jaw opening (zero cheek crease!)
+-                r_jaw_c = np.hypot(pm[:, 0] / (1.85 * m_hw), (pm[:, 1] - m_y) / (1.55 * m_hw))
+-                dx += -jaw * 0.11 * pm[:, 0] * np.exp(-(r_jaw_c ** 2.2)) * w_front_m
++                up_lift_f = 0.036 * (1.0 - 0.72 * narrow)
++                lo_drop_f = 0.015 * (1.0 - 0.45 * narrow)
++                dy += jaw * (up_lift_f * ry * w_upper * w_mid_open - lo_drop_f * ry * w_lower * w_mid_open) * w_nose_guard
++                r_jaw_c = np.hypot(pm[:, 0] / (1.95 * m_hw), (pm[:, 1] - m_y) / (1.85 * m_hw))
++                dx += -jaw * 0.11 * pm[:, 0] * np.exp(-(r_jaw_c ** 2.2)) * w_front_m * w_nose_guard
+ 
+             if state.mouth_smile > 1e-4:
+-                # Warm full-arch Duchenne smile: curves entire outer lip seam smoothly upward along a real parabolic
+-                # zygomaticus arc with cylindrical cheek retraction & soft malar fullness (ZERO stiff flat smirk!)
+                 sm = state.mouth_smile
+-                w_sm_env = np.exp(-(((abs_xn - 0.95) / 0.85) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.35 * m_hw)) ** 2)) * w_sub_nose
+-                w_arc_x = 0.06 + 0.94 * (_smootherstep_arr(0.12, 1.05, abs_xn) ** 1.15)
+-                w_lip_sm = np.clip(0.70 * w_lip_core + 0.30 * w_sm_env, 0.0, 1.0) * (1.0 - _smootherstep_arr(1.20, 2.05, abs_xn))
+-                w_malar = np.exp(-(((abs_xn - 1.22) / 0.78) ** 2)) * np.exp(-(((pm[:, 1] - (m_y + 0.72 * m_hw)) / (0.85 * m_hw)) ** 2)) * w_front_m
+-                dx += sm * (0.14 * m_hw) * np.sign(x_n) * (0.72 * w_sm_env + 0.28 * w_malar)
+-                dy += sm * (0.072 * ry) * w_arc_x * w_lip_sm + sm * (0.026 * ry) * w_malar
+-                dz += -sm * (0.052 * rx) * w_sm_env * _smootherstep_arr(0.35, 1.05, abs_xn) + sm * (0.024 * rx) * w_malar
++                w_sm_env = np.exp(-(((abs_xn - 0.98) / 0.88) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.55 * m_hw)) ** 2)) * w_nose_guard
++                w_arc_x = 0.08 + 0.92 * (_smootherstep_arr(0.10, 1.02, abs_xn) ** 1.10)
++                w_lip_sm = np.clip(0.68 * w_lip_core + 0.32 * w_sm_env, 0.0, 1.0) * (1.0 - _smootherstep_arr(1.25, 2.15, abs_xn))
++                w_malar = np.exp(-(((abs_xn - 1.24) / 0.82) ** 2)) * np.exp(-(((pm[:, 1] - (m_y + 0.76 * m_hw)) / (0.95 * m_hw)) ** 2)) * w_front_m * w_nose_guard
++                dx += sm * (0.155 * m_hw) * np.sign(x_n) * (0.74 * w_sm_env + 0.26 * w_malar)
++                dy += sm * (0.072 * ry) * w_arc_x * w_lip_sm + sm * (0.028 * ry) * w_malar
++                dz += -sm * (0.056 * rx) * w_sm_env * _smootherstep_arr(0.32, 1.05, abs_xn) + sm * (0.026 * rx) * w_malar
++                if smile_open > 1e-4:
++                    w_sm_arch = np.exp(-((abs_xn / 0.88) ** 2.0))
++                    dy += smile_open * (0.032 * ry * w_upper * w_sm_arch - 0.016 * ry * w_lower * w_sm_arch) * w_nose_guard
++                    dz += smile_open * (0.018 * rx) * w_upper * w_sm_arch
+ 
+             if state.mouth_frown > 1e-4:
+                 fr = state.mouth_frown
+-                w_fr_env = np.exp(-(((abs_xn - 0.95) / 0.75) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.20 * m_hw)) ** 2))
+-                dy += -fr * (0.055 * ry) * w_fr_env
+-                dx += -fr * (0.05 * m_hw) * np.sign(x_n) * w_fr_env
++                w_fr_env = np.exp(-(((abs_xn - 0.96) / 0.78) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.35 * m_hw)) ** 2)) * w_nose_guard
++                dy += -fr * (0.064 * ry) * w_fr_env + fr * (0.014 * ry) * w_lower * w_mid
++                dx += -fr * (0.06 * m_hw) * np.sign(x_n) * w_fr_env
++                dz += fr * (0.024 * rx) * w_lower * w_mid
+ 
+             if state.mouth_wide > 1e-4:
+                 mw = state.mouth_wide
+-                w_wd_env = np.exp(-(((abs_xn - 0.95) / 0.80) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.30 * m_hw)) ** 2))
+-                dx += mw * (0.13 * m_hw) * np.sign(x_n) * w_wd_env
++                w_wd_env = np.exp(-(((abs_xn - 0.96) / 0.84) ** 2)) * np.exp(-(((pm[:, 1] - m_y) / (1.45 * m_hw)) ** 2)) * w_nose_guard
++                dx += mw * (0.145 * m_hw) * np.sign(x_n) * w_wd_env
++                dz += -mw * (0.028 * rx) * w_wd_env * _smootherstep_arr(0.35, 1.05, abs_xn)
+ 
+             if narrow > 1e-4:
+-                # Zero-Shear Harmonic Radial Orbicularis Oris Sphincter (`exp(-r^2.2)` isotropic in X & Y!):
+-                # Mathematically guarantees `max |d(dx)/dy| < 0.25` across cheeks -> 100% ZERO horizontal cheek pinch creases!
+-                r_sph = np.hypot(pm[:, 0] / (1.85 * m_hw), (pm[:, 1] - m_y) / (1.65 * m_hw))
+-                w_sph_iso = np.exp(-(r_sph ** 2.2)) * w_front_m * w_sub_nose
+-                dx += -narrow * 0.34 * pm[:, 0] * w_sph_iso
+-                # Gentle rounded O-ring vertical fullness on central upper & lower lips
+-                dy += narrow * (0.016 * ry * w_upper * w_mid - 0.016 * ry * w_lower * w_mid)
++                r_sph_wide = np.hypot(pm[:, 0] / (2.25 * m_hw), (pm[:, 1] - m_y) / (2.45 * m_hw))
++                w_sph_wide = np.exp(-(r_sph_wide ** 2.0)) * w_front_m * w_nose_guard
++                w_lip_x_gate = 1.0 - _smootherstep_arr(0.95, 1.26, abs_xn)
++                w_lip_y_gate = np.exp(-(((pm[:, 1] - m_y) / (1.15 * m_hw)) ** 2))
++                w_sph_lip = w_lip_x_gate * w_lip_y_gate * w_nose_guard
++                dx += -narrow * pm[:, 0] * (0.24 * w_sph_wide + 0.26 * w_sph_lip)
++                dy += narrow * (0.015 * ry * w_upper * w_mid - 0.015 * ry * w_lower * w_mid) * w_nose_guard
+ 
+             if protrude > 1e-4:
+-                # Plush 3D trumpet lip eversion (`+Z` forward roll peaking cleanly on vermilion pillows, fading C2 into cheeks)
+-                r_pro = np.hypot(pm[:, 0] / (1.28 * m_hw), (pm[:, 1] - m_y) / (0.95 * m_hw))
+-                w_pro_smooth = np.exp(-(r_pro ** 2.2)) * w_sub_nose
+-                w_pro_eff = np.clip(0.62 * w_lip_core * np.exp(-((abs_xn / 1.05) ** 2)) + 0.38 * w_pro_smooth, 0.0, 1.0)
+-                dz += protrude * (0.155 * rx) * w_pro_eff
++                r_pro = np.hypot(pm[:, 0] / (1.35 * m_hw), (pm[:, 1] - m_y) / (1.15 * m_hw))
++                w_pro_smooth = np.exp(-(r_pro ** 2.1)) * w_nose_guard
++                w_pro_eff = np.clip(0.62 * w_lip_core * np.exp(-((abs_xn / 1.02) ** 2)) + 0.38 * w_pro_smooth, 0.0, 1.0)
++                dz += protrude * (0.160 * rx) * w_pro_eff
+ 
+             if state.mouth_press > 1e-4:
+                 pr = state.mouth_press
+-                dy += pr * (-0.014 * ry * w_upper * w_mid + 0.014 * ry * w_lower * w_mid)
++                dy += pr * (-0.006 * ry * w_upper * w_mid + 0.006 * ry * w_lower * w_mid)
+                 dz += -pr * (0.036 * rx) * w_lip_core * w_mid
+ 
+             if state.lip_tuck > 1e-4:
+                 lt = state.lip_tuck
+-                dz += -lt * (0.12 * rx) * w_lower * w_mid
+-                dy += lt * (0.034 * ry) * w_lower * w_mid + lt * (0.018 * ry) * w_upper * w_mid
++                dz += -lt * (0.135 * rx) * w_lower * w_mid
++                dy += lt * (0.036 * ry) * w_lower * w_mid + lt * (0.038 * ry) * w_upper * w_mid * w_nose_guard
+ 
+             hv[m_sel, 0] += dx
+             hv[m_sel, 1] += dy
+@@ -986,8 +993,14 @@
+ 
+     _t_o = max(0.0, min(1.0, (float(state.jaw_open) - 0.06) / (0.52 - 0.06)))
+     open_l = _t_o * _t_o * _t_o * (10.0 + _t_o * (-15.0 + 6.0 * _t_o))
+-    pucker_occl = 1.0 - 0.72 * min(1.0, float(state.mouth_pucker) + 0.30 * float(state.mouth_funnel))
+-    light_in = max(0.0, min(1.0, open_l * pucker_occl))
++    _t_sm = max(0.0, min(1.0, (float(state.mouth_smile) - 0.42) / 0.50))
++    smile_l = (
++        (_t_sm * _t_sm * _t_sm * (10.0 + _t_sm * (-15.0 + 6.0 * _t_sm)))
++        * (1.0 - min(1.0, float(state.mouth_press) * 1.4))
++    )
++    tuck_l = max(0.0, min(1.0, (float(state.lip_tuck) - 0.20) / 0.55)) * 0.85
++    pucker_occl = 1.0 - 0.82 * min(1.0, float(state.mouth_pucker) + 0.32 * float(state.mouth_funnel))
++    light_in = max(0.0, min(1.0, max(open_l, 0.92 * smile_l, tuck_l) * pucker_occl))
+ 
+     out_c = base_colors.astype(np.float32, copy=True)
+     if not part_ranges:
+@@ -1025,7 +1038,7 @@
+         on alveolar `H` (`L`/`TH`, `state.tongue_lift > 0`), and retracts slightly on pursed `F` (`OO`/`UW`).
+       - `backdrop`: expands downward softly with the lower jaw so no throat gap ever appears.
+     """
+-    if (state.jaw_open < 1e-4 and state.tongue_lift < 1e-4) or len(mouth_verts) == 0:
++    if (state.jaw_open < 1e-4 and state.tongue_lift < 1e-4 and state.mouth_smile < 0.42) or len(mouth_verts) == 0:
+         return mouth_verts
+ 
+     out = mouth_verts.astype(np.float64, copy=True)
+@@ -1042,7 +1055,13 @@
+         out[idx_slice, 1] = p_tmj[1] + dy_l * ca - dz_l * sa
+         out[idx_slice, 2] = p_tmj[2] + dy_l * sa + dz_l * ca
+ 
+-    jaw_rad = math.radians(15.0 * state.jaw_open)
++    _t_smo_i = max(0.0, min(1.0, (float(state.mouth_smile) - 0.42) / 0.50))
++    _sm_open_i = (
++        (_t_smo_i * _t_smo_i * _t_smo_i * (10.0 + _t_smo_i * (-15.0 + 6.0 * _t_smo_i)))
++        * (1.0 - min(1.0, float(state.mouth_press) * 1.4))
++        * (1.0 - min(1.0, float(state.mouth_pucker) * 1.2 + float(state.lip_tuck)))
++    )
++    jaw_rad = math.radians(15.0 * max(float(state.jaw_open), 0.29 * _sm_open_i))
+     if part_ranges:
+         for key in ("lower_gums", "lower_teeth"):
+             if key in part_ranges:
+@@ -1057,9 +1076,9 @@
+             z_min_t = float(pts_t[:, 2].min())
+             t_tip = np.clip((pts_t[:, 2] - z_min_t) / max(1e-4, z_max_t - z_min_t), 0.0, 1.0)
+             if state.tongue_lift > 1e-4:
+-                w_tip = t_tip ** 1.65
+-                out[t0:t1, 1] += state.tongue_lift * (0.095 * ry) * w_tip
+-                out[t0:t1, 2] += state.tongue_lift * (0.055 * rx) * w_tip
++                w_tip = t_tip ** 1.45
++                out[t0:t1, 1] += state.tongue_lift * (0.125 * ry) * w_tip
++                out[t0:t1, 2] += state.tongue_lift * (0.075 * rx) * w_tip
+             if state.mouth_pucker > 1e-4:
+                 out[t0:t1, 2] -= state.mouth_pucker * (0.045 * rx) * t_tip
+ 
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -4414,8 +4414,8 @@
+                 (11.5, 0.86, 1.08, 0.00),
+                 (12.2, 0.80, 1.10, 0.00),
+             )
+-            h_base = ry * 0.072
+-            y_gum = m_y + ry * 0.074
++            h_base = ry * 0.078
++            y_gum = m_y + ry * 0.070
+             dir_y = -1.0
+         else:
+             half_specs = (
+@@ -6757,7 +6757,7 @@
+ 
+     mouth_rest_v = head.mouth_verts
+     mouth_rest_n = head.mouth_norms
+-    if (f_state.jaw_open > 1e-4 or f_state.tongue_lift > 1e-4) and len(mouth_rest_v) > 0:
++    if (f_state.jaw_open > 1e-4 or f_state.tongue_lift > 1e-4 or f_state.mouth_smile > 0.42) and len(mouth_rest_v) > 0:
+         mouth_rest_v = deform_mouth_interior_rest(
+             mouth_rest_v, head.specs, f_state, part_ranges=head.mouth_part_ranges,
+         )
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -354,3 +354,65 @@
+     up_lm = (lv0[:, 0] < 0.0) & (np.abs(lv0[:, 0] - ctr_l[0]) < 0.8) & (lv0[:, 1] >= ctr_l[1])
+     lash_up_y = float(lv1[up_lm, 1].mean())
+     assert abs(lash_up_y - skin_up_y) < 0.30, f"Upper lashes detached from closed lid skin (lash={lash_up_y:.2f} vs skin={skin_up_y:.2f})"
++
++
++def test_pass2_all_mouth_shapes_proportions_zero_cheek_shear_and_open_smile() -> None:
++    """Locks Pass 2 studio invariants across all 14 mouth shapes: zero cheek shear, circular OO, gleaming D/G/Smile teeth, clean press."""
++    from engine.characters.three_d.facial import compute_mouth_interior_colors, resolve_facial_state_3d
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    role_r = ch.body.mouth_vert_role[ch.body.mesh.render_sim_idx]
++    pr = ch.head.mouth_part_ranges
++    assert pr is not None
++    ut0, ut1 = pr["upper_teeth"]
++
++    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
++    bv0 = d0.body_verts.astype(np.float64)
++    up_lip = (role_r == 1) & (np.abs(bv0[:, 0]) < 1.2)
++    lo_lip = (role_r == 2) & (np.abs(bv0[:, 0]) < 1.2)
++    comm = (role_r == 3)
++    chk_oo = (
++        (bv0[:, 2] > float(sp.head_cz) + 6.0)
++        & (np.abs(bv0[:, 0] - float(sp.mouth_half_w) * 1.35) < 0.65)
++        & (np.abs(bv0[:, 1] - float(sp.mouth_y)) < float(sp.mouth_half_w) * 1.15)
++    )
++
++    def _measure(setup_fn):
++        setup_fn(ch)
++        d = ch.deform(include_garment=False, include_hair=False)
++        bv = d.body_verts.astype(np.float64)
++        mv = d.head_mouth_verts.astype(np.float64)
++        gap = float(bv[up_lip, 1].min() - bv[lo_lip, 1].max())
++        width = float(bv[comm, 0].max() - bv[comm, 0].min())
++        up_t_vis = max(0.0, float(bv[up_lip, 1].min()) - float(mv[ut0:ut1, 1].min())) if gap > 0.05 else 0.0
++        ys = bv0[chk_oo, 1]
++        dxs = bv[chk_oo, 0] - bv0[chk_oo, 0]
++        oy = np.argsort(ys)
++        ys, dxs = ys[oy], dxs[oy]
++        slopes = [abs(dxs[j] - dxs[i]) / max(0.35, abs(ys[j] - ys[i])) for i in range(len(ys)) for j in range(i + 1, len(ys)) if abs(ys[j] - ys[i]) >= 0.45]
++        cols = compute_mouth_interior_colors(ch.head.mouth_colors, resolve_facial_state_3d(ch), part_ranges=pr)
++        return gap, width, up_t_vis, (max(slopes) if slopes else 0.0), float(cols[ut0:ut1, :3].max())
++
++    gap_f, w_f, _, sh_f, tbr_f = _measure(lambda c: c.reset_pose().set_viseme("F", 1.0))
++    assert 0.55 < gap_f < 1.65, f"Viseme F OO vertical opening off: {gap_f:.2f}u"
++    assert w_f < 6.85, f"Viseme F OO too wide / not circular: {w_f:.2f}u"
++    assert sh_f < 0.30, f"Viseme F OO cheek pinch shear too high: {sh_f:.3f}"
++    assert tbr_f < 0.25, f"Viseme F OO teeth too bright inside pursed lips: {tbr_f:.2f}"
++
++    gap_d, w_d, ut_d, sh_d, tbr_d = _measure(lambda c: c.reset_pose().set_viseme("D", 1.0))
++    assert 2.6 < gap_d < 4.2, f"Viseme D AA gap out of range: {gap_d:.2f}u"
++    assert ut_d >= 0.55, f"Viseme D AA upper incisors barely visible: {ut_d:.2f}u"
++    assert sh_d < 0.25 and tbr_d > 0.85
++
++    _, _, ut_g, _, tbr_g = _measure(lambda c: c.reset_pose().set_viseme("G", 1.0))
++    assert ut_g >= 0.35 and tbr_g > 0.70, f"Viseme G labiodental upper incisors not cleanly lit/visible ({ut_g:.2f}u, br={tbr_g:.2f})"
++
++    gap_sc, w_sc, _, sh_sc, _ = _measure(lambda c: c.reset_pose().set_facial_blendshapes({"mouth_smile": 0.42}))
++    gap_so, w_so, ut_so, sh_so, tbr_so = _measure(lambda c: c.reset_pose().set_facial_blendshapes({"mouth_smile": 0.92}))
++    assert gap_sc <= 0.05, f"Gentle closed smile should stay sealed: {gap_sc:+.2f}u"
++    assert gap_so >= 0.85 and ut_so >= 0.55 and tbr_so > 0.80, f"Open smile failed to show gleaming upper teeth (gap={gap_so:.2f}, ut={ut_so:.2f}, br={tbr_so:.2f})"
++    assert w_so > w_sc and sh_so < 0.28 and sh_sc < 0.28
++
++    gap_a, _, _, _, tbr_a = _measure(lambda c: c.reset_pose().set_viseme("A", 1.0))
++    assert -0.45 <= gap_a <= 0.02 and tbr_a < 0.20, f"Bilabial Viseme A seal/fold off: gap={gap_a:+.2f}u"
+diff --git a/tools/render_character_3d_sheet.py b/tools/render_character_3d_sheet.py
+--- a/tools/render_character_3d_sheet.py
++++ b/tools/render_character_3d_sheet.py
+@@ -55,6 +55,32 @@
+     return loco_row, face_row
+ 
+ 
++def _build_mouth_sheet_poses() -> Tuple[
++    List[Tuple[str, Callable[[Character3D], None], str, float]],
++    List[Tuple[str, Callable[[Character3D], None], str, float]],
++]:
++    """Returns a 2x7 close-up sheet covering every Rhubarb viseme (X, A-H) and expression mouth shape."""
++    row1: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
++        ("Neutral X",   lambda c: c.reset_pose().pose_idle_3d(),                                               "head_closeup",  0.0),
++        ("A (M/B/P)",   lambda c: c.reset_pose().pose_idle_3d().set_viseme("A", 1.0),                          "head_closeup",  6.0),
++        ("B (EE)",      lambda c: c.reset_pose().pose_idle_3d().set_viseme("B", 1.0),                          "head_closeup",  6.0),
++        ("C (EH)",      lambda c: c.reset_pose().pose_idle_3d().set_viseme("C", 1.0),                          "head_closeup",  8.0),
++        ("D (AA)",      lambda c: c.reset_pose().pose_idle_3d().set_viseme("D", 1.0),                          "head_closeup", 10.0),
++        ("E (O)",       lambda c: c.reset_pose().pose_idle_3d().set_viseme("E", 1.0),                          "head_closeup", 12.0),
++        ("F (OO)",      lambda c: c.reset_pose().pose_idle_3d().set_viseme("F", 1.0),                          "head_closeup", 14.0),
++    ]
++    row2: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
++        ("G (F/V)",     lambda c: c.reset_pose().pose_idle_3d().set_viseme("G", 1.0),                          "head_closeup", 10.0),
++        ("H (L/TH)",    lambda c: c.reset_pose().pose_idle_3d().set_viseme("H", 1.0),                          "head_closeup", 10.0),
++        ("Smile Close", lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.42}), "head_closeup",  0.0),
++        ("Smile Open",  lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.92}), "head_closeup",  0.0),
++        ("Frown",       lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_frown": 0.90}), "head_closeup",  0.0),
++        ("Wide",        lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_wide": 1.00}),  "head_closeup",  0.0),
++        ("Lip Press",   lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_press": 1.00}), "head_closeup",  8.0),
++    ]
++    return row1, row2
++
++
+ def render_character_3d_sheet(
+     preset_name: str = "businessman",
+     output_path: str = "character_3d_sheet.png",
+@@ -62,10 +88,11 @@
+     width: int = 1920,
+     height: int = 1080,
+     subdiv_levels: int = 2,
++    mode: str = "studio",
+ ) -> Path:
+-    """Renders a 2x7 studio contact sheet PNG for `preset_name` using pure `Character3D`."""
++    """Renders a 2x7 studio contact sheet PNG (`mode='studio'` or `mode='mouth'`) using pure `Character3D`."""
+     ch = Character3D.from_preset(preset_name, scale_factor=100.0, subdiv_levels=int(subdiv_levels))
+-    loco_row, face_row = _build_sheet_poses()
++    loco_row, face_row = _build_mouth_sheet_poses() if str(mode).strip().lower() == "mouth" else _build_sheet_poses()
+ 
+     out = Surface(width, height)
+     canvas = out.canvas
+@@ -138,7 +165,7 @@
+     parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
+     parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
+     args = parser.parse_args()
+-    out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv)
++    out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv, mode=args.mode)
+     print(f"Saved Character3D studio sheet -> {out_file}")
+ 
+ 

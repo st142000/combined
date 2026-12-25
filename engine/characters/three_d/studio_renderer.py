@@ -37,7 +37,7 @@ from .cloth_solver import (
     compute_garment_dynamic_ao_numba,
     compute_hem_cast_shadow_on_legs_numba,
 )
-from .facial import apply_facial_skin_colors, resolve_facial_state_3d
+from .facial import apply_facial_skin_colors, compute_mouth_interior_colors, resolve_facial_state_3d
 from .hair import (
     _HAIR_ATLAS_SIZE,
     _HAIR_NORM_SIZE,
@@ -519,8 +519,8 @@ class Character3DRenderer:
             cull_backfaces=False,
             roughness=0.16,
             metallic=0.0,
-            ambient=0.38,
-            wrap_diffuse=0.52,
+            ambient=0.26,
+            wrap_diffuse=0.44,
             sss_strength=0.0,
             specular_strength=0.72,
             clearcoat=0.82,
@@ -732,7 +732,16 @@ class Character3DRenderer:
             if st["mesh_head_brows"] is not None and d.head_brow_verts is not None:
                 st["mesh_head_brows"].update_geometry(verts=d.head_brow_verts, normals=d.head_brow_norms)
             if st["mesh_head_mouth"] is not None and d.head_mouth_verts is not None:
-                st["mesh_head_mouth"].update_geometry(verts=d.head_mouth_verts, normals=d.head_mouth_norms)
+                m_cols = (
+                    compute_mouth_interior_colors(
+                        ch.head.mouth_colors, f_state, part_ranges=ch.head.mouth_part_ranges,
+                    )
+                    if ch.head is not None
+                    else None
+                )
+                st["mesh_head_mouth"].update_geometry(
+                    verts=d.head_mouth_verts, normals=d.head_mouth_norms, colors=m_cols,
+                )
             if st["mesh_hair_cap"] is not None and d.hair_cap_verts is not None:
                 st["mesh_hair_cap"].update_geometry(verts=d.hair_cap_verts, normals=d.hair_cap_norms)
             if st["mesh_hair_cards"] is not None and d.hair_cards_verts is not None:

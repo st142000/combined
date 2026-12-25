@@ -14,6 +14,7 @@ from .character import (
 from .body import (
     BareBodyData,
     build_bare_anatomical_body,
+    compute_body_skin_normals,
     deform_bare_body_3d,
 )
 from .cloth_solver import deform_layered_garment_3d
@@ -118,6 +119,8 @@ from .facial import (
     VISEME_BLENDSHAPES,
     apply_facial_skin_colors,
     apply_facial_skin_morph_rest,
+    build_facial_harmonic_weights,
+    compute_mouth_interior_colors,
     deform_eye_wet_rest,
     deform_eyelashes_rest,
     deform_mouth_interior_rest,
@@ -155,6 +158,7 @@ __all__ = [
     # Bare Body & Skinning
     "BareBodyData",
     "build_bare_anatomical_body",
+    "compute_body_skin_normals",
     "deform_bare_body_3d",
     "compute_normals_numba",
     "evaluate_pose_dq_3d",
@@ -242,6 +246,8 @@ __all__ = [
     "resolve_facial_state_3d",
     "apply_facial_skin_colors",
     "apply_facial_skin_morph_rest",
+    "build_facial_harmonic_weights",
+    "compute_mouth_interior_colors",
     "deform_eyelashes_rest",
     "deform_eye_wet_rest",
     "deform_mouth_interior_rest",

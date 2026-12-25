@@ -1,0 +1,11 @@
+diff --git a/tools/render_character_3d_sheet.py b/tools/render_character_3d_sheet.py
+--- a/tools/render_character_3d_sheet.py
++++ b/tools/render_character_3d_sheet.py
+@@ -164,6 +164,7 @@
+     parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
+     parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
+     parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
++    parser.add_argument("--mode", default="studio", choices=("studio", "mouth"), help="Sheet layout: studio (default) or mouth (all 14 mouth shapes).")
+     args = parser.parse_args()
+     out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv, mode=args.mode)
+     print(f"Saved Character3D studio sheet -> {out_file}")

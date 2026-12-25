@@ -19,6 +19,7 @@ from engine.shaders import shared_gl_context
 from .body import (
     BareBodyData,
     build_bare_anatomical_body,
+    compute_body_skin_normals,
     deform_bare_body_3d,
 )
 from .garment import (
@@ -2604,8 +2605,8 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             cull_backfaces=False,
             roughness=0.16,
             metallic=0.0,
-            ambient=0.38,
-            wrap_diffuse=0.52,
+            ambient=0.26,
+            wrap_diffuse=0.44,
             sss_strength=0.0,
             specular_strength=0.72,
             clearcoat=0.82,
@@ -3163,7 +3164,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp = deform_connected_torso_arms(
             hyb, rig, tilt_wrist_bone=True, apply_hand_psd=True,
         )
-    s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
+    s_norms = compute_body_skin_normals(s_verts, hyb) if is_bare_hyb else compute_normals_numba(s_verts, m_data.sim_tris)
     g_ren_v: Optional[np.ndarray] = None
     g_ren_n: Optional[np.ndarray] = None
     dyn_garment_cols: Optional[np.ndarray] = None
@@ -3633,7 +3634,12 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
             if mesh_head_brows is not None:
                 mesh_head_brows.update_geometry(verts=hb_v, normals=hb_n)
             if mesh_head_mouth is not None:
-                mesh_head_mouth.update_geometry(verts=hm_v, normals=hm_n)
+                from .facial import compute_mouth_interior_colors, resolve_facial_state_3d
+
+                _m_cols_r = compute_mouth_interior_colors(
+                    head_3d.mouth_colors, resolve_facial_state_3d(rig), part_ranges=head_3d.mouth_part_ranges,
+                )
+                mesh_head_mouth.update_geometry(verts=hm_v, normals=hm_n, colors=_m_cols_r)
             if hair_3d is not None and (mesh_head_hair_cap is not None or mesh_head_hair_cards is not None):
                 hcap_v, hcap_n, hcrd_v, hcrd_n = deform_hair_3d(hair_3d, dq_r, dq_d, posed_quats)
                 if mesh_head_hair_cap is not None:

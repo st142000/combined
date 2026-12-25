@@ -1,0 +1,394 @@
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -14,6 +14,7 @@
+ from .body import (
+     BareBodyData,
+     build_bare_anatomical_body,
++    compute_body_skin_normals,
+     deform_bare_body_3d,
+ )
+ from .cloth_solver import deform_layered_garment_3d
+@@ -157,6 +158,7 @@
+     # Bare Body & Skinning
+     "BareBodyData",
+     "build_bare_anatomical_body",
++    "compute_body_skin_normals",
+     "deform_bare_body_3d",
+     "compute_normals_numba",
+     "evaluate_pose_dq_3d",
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -43,6 +43,7 @@
+ )
+ from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
+ from .skinning import (
++    compute_normals_numba,
+     _get_cached_arm_vert_lists,
+     _q_rot_s,
+     _q_slerp_s,
+@@ -146,6 +147,8 @@
+     welded_head_specs: Optional[Any] = None
+     mouth_vert_role: Optional[np.ndarray] = None
+     facial_harmonic_weights: Optional[np.ndarray] = None
++    mouth_seam_vert_idx: Optional[np.ndarray] = None
++    mouth_seam_ext_tris: Optional[np.ndarray] = None
+ 
+ 
+ def _torso_ring_16_coords(
+@@ -1441,6 +1444,8 @@
+     is_head_skin_sim = np.zeros(n_sv, dtype=bool)
+     is_head_neck_sim = np.zeros(n_sv, dtype=bool)
+     mouth_vert_role: Optional[np.ndarray] = None
++    mouth_seam_vert_idx: Optional[np.ndarray] = None
++    mouth_seam_ext_tris: Optional[np.ndarray] = None
+     if use_welded_head and welded_head_specs is not None:
+         if np.any(is_head_skin_tri):
+             is_head_skin_sim[np.unique(mesh.sim_tris[is_head_skin_tri])] = True
+@@ -1497,6 +1502,18 @@
+         # Exact subdivided topological wet-line seam loops (shared vertices between lip and cavity = exact image of `m_ring_4`!)
+         m_seam_up_s = m_lu_s & m_cu_s & (~m_comm_s)
+         m_seam_lo_s = m_ll_s & m_cl_s & (~m_comm_s)
++        m_seam_all_s = m_seam_up_s | m_seam_lo_s | m_comm_s
++        mouth_seam_vert_idx = np.nonzero(m_seam_all_s)[0].astype(np.int32)
++        is_mouth_cav_tri = is_mouth_cav_up_tri | is_mouth_cav_lo_tri | is_mouth_cav_bk_tri
++        if len(mouth_seam_vert_idx) > 0:
++            _t_touches_seam = (
++                m_seam_all_s[mesh.sim_tris[:, 0]]
++                | m_seam_all_s[mesh.sim_tris[:, 1]]
++                | m_seam_all_s[mesh.sim_tris[:, 2]]
++            )
++            mouth_seam_ext_tris = mesh.sim_tris[_t_touches_seam & (~is_mouth_cav_tri)].astype(np.int32)
++        else:
++            mouth_seam_ext_tris = np.zeros((0, 3), dtype=np.int32)
+ 
+         from .head import apply_welded_head_detail_and_harmonic_neck
+         apply_welded_head_detail_and_harmonic_neck(
+@@ -1511,6 +1528,8 @@
+             mouth_vert_role=mouth_vert_role,
+             mouth_seam_up_sim=m_seam_up_s,
+             mouth_seam_lo_sim=m_seam_lo_s,
++            mouth_seam_ext_tris=mouth_seam_ext_tris,
++            mouth_seam_vert_idx=mouth_seam_vert_idx,
+         )
+ 
+     b0_arr = mesh.bone_ids[:, 0]
+@@ -1786,6 +1805,8 @@
+         welded_head_specs=welded_head_specs,
+         mouth_vert_role=mouth_vert_role if use_welded_head else None,
+         facial_harmonic_weights=facial_harmonic_weights if use_welded_head else None,
++        mouth_seam_vert_idx=mouth_seam_vert_idx if use_welded_head else None,
++        mouth_seam_ext_tris=mouth_seam_ext_tris if use_welded_head else None,
+     )
+ 
+ 
+@@ -2034,9 +2055,40 @@
+     return s_verts, posed_arm_pts[:8], dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
+ 
+ 
++
++def compute_body_skin_normals(s_verts: np.ndarray, body: BareBodyData) -> np.ndarray:
++    """
++    Computes smooth vertex normals for `BareBodyData` while decoupling exterior lip wet-line
++    normals (`mouth_seam_vert_idx`) from the large recessed oral-cavity ceiling/floor quads.
++    Prevents huge interior cavity faces from pulling closed upper/lower lip rim normals to
++    `(0, +-1, 0)`, eliminating the artificial dark black band between closed lips while keeping
++    the mesh 100% watertight and manifold for deformation.
++    """
++    s_norms = compute_normals_numba(s_verts, body.mesh.sim_tris)
++    seam_idx = body.mouth_seam_vert_idx
++    ext_tris = body.mouth_seam_ext_tris
++    if seam_idx is not None and ext_tris is not None and len(seam_idx) > 0 and len(ext_tris) > 0:
++        v0 = s_verts[ext_tris[:, 0]].astype(np.float64)
++        v1 = s_verts[ext_tris[:, 1]].astype(np.float64)
++        v2 = s_verts[ext_tris[:, 2]].astype(np.float64)
++        fn = np.cross(v1 - v0, v2 - v0)
++        acc = np.zeros((len(s_verts), 3), dtype=np.float64)
++        np.add.at(acc, ext_tris[:, 0], fn)
++        np.add.at(acc, ext_tris[:, 1], fn)
++        np.add.at(acc, ext_tris[:, 2], fn)
++        sn_sub = acc[seam_idx]
++        nlen = np.linalg.norm(sn_sub, axis=1, keepdims=True)
++        valid = (nlen[:, 0] > 1e-10)
++        if np.any(valid):
++            s_norms = s_norms.copy()
++            s_norms[seam_idx[valid]] = (sn_sub[valid] / nlen[valid]).astype(np.float32)
++    return s_norms
++
++
+ __all__ = [
+     "BareBodyData",
+     "build_bare_anatomical_body",
++    "compute_body_skin_normals",
+     "deform_bare_body_3d",
+     "deform_bare_body_numba",
+     "eval_body_sdf_and_normal_numba",
+diff --git a/engine/characters/three_d/character.py b/engine/characters/three_d/character.py
+--- a/engine/characters/three_d/character.py
++++ b/engine/characters/three_d/character.py
+@@ -14,7 +14,7 @@
+ from ..config import CharacterConfig
+ from ..presets import CharacterPresets
+ from ..types import Expression
+-from .body import BareBodyData, build_bare_anatomical_body, deform_bare_body_3d
++from .body import BareBodyData, build_bare_anatomical_body, compute_body_skin_normals, deform_bare_body_3d
+ from .cloth_solver import deform_layered_garment_3d
+ from .garment import GarmentShellData, build_garment_shell
+ from .hair import Hair3DData, build_anatomical_hair_3d, deform_hair_3d
+@@ -653,7 +653,7 @@
+         s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, _, _ = deform_bare_body_3d(
+             self._body, self, tilt_wrist_bone=True, apply_hand_psd=True,
+         )
+-        s_norms = compute_normals_numba(s_verts, self._body.mesh.sim_tris)
++        s_norms = compute_body_skin_normals(s_verts, self._body)
+ 
+         leg_v, leg_n = deform_connected_legs(self._legs, self, dq_r=dq_r, dq_d=dq_d)
+ 
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -813,9 +813,9 @@
+         dy_m = y - sp.mouth_y
+         u_m = dx_f / max(1e-4, sp.mouth_half_w)
+         if abs(u_m) < 2.80 and abs(dy_m) < sp.ry * 0.56:
+-            # Smooth maxillary support right under the nose & upper lip (keeps philtrum flat, zero hollow pit!)
+-            w_barrel = _gauss(u_m, 0.85) * _gauss(dy_m - sp.ry * 0.065, sp.ry * 0.165)
+-            z += f_mask * sp.rx * 0.044 * w_barrel
++            # Smooth broad maxillary support across philtrum & upper lip (eliminates horizontal specular shelf bar!)
++            w_barrel = _gauss(u_m, 0.88) * _gauss(dy_m - sp.ry * 0.072, sp.ry * 0.195)
++            z += f_mask * sp.rx * 0.046 * w_barrel
+ 
+             # Subtle philtral column detail only (no scooped-out concavity!)
+             y_phil_c = 0.5 * (y_nbase + sp.mouth_y + sp.ry * 0.088)
+@@ -823,8 +823,8 @@
+             w_phil_y = _gauss(y - y_phil_c, max(0.55, h_phil * 0.90))
+             w_phil_dip = _gauss(dx_f, sp.mouth_half_w * 0.11) * w_phil_y
+             w_phil_col = _gauss(abs(dx_f) - sp.mouth_half_w * 0.21, sp.mouth_half_w * 0.085) * w_phil_y
+-            z -= f_mask * sp.rx * 0.008 * w_phil_dip
+-            z += f_mask * sp.rx * 0.010 * w_phil_col
++            z -= f_mask * sp.rx * 0.006 * w_phil_dip
++            z += f_mask * sp.rx * 0.008 * w_phil_col
+ 
+             # Natural M-shaped lip parting seam (`stomion`)
+             u_cl = max(-1.12, min(1.12, u_m))
+@@ -837,21 +837,20 @@
+             lip_h_up = sp.ry * 0.060 * sp.lip_full * (0.24 + 0.76 * env_m)
+             lip_h_lo = sp.ry * (0.066 if sp.is_child else 0.072) * sp.lip_full * (0.24 + 0.76 * env_m)
+ 
+-            # Trim, natural Upper Lip pillow aligned 1:1 with `_eval_lip_contour`
++            # Soft, gently rolled Upper Lip pillow (broad upper transition -> no pale bar above upper lip!)
+             cupid = 1.0 + 0.24 * _gauss(abs(u_m) - 0.22, 0.16) - 0.16 * _gauss(u_m, 0.11)
+-            w_up = _gauss(d_part - lip_h_up * 0.52 * cupid, max(0.34, lip_h_up * 0.48)) * env_m
+-            w_tub = _gauss(u_m, 0.18) * _gauss(d_part - lip_h_up * 0.36, max(0.28, lip_h_up * 0.38))
+-            z += f_mask * sp.rx * sp.lip_full * (0.046 * w_up + 0.012 * w_tub)
+-
+-            # Plush, natural Lower Lip pillow tucked softly beneath upper lip
++            w_up = _gauss(d_part - lip_h_up * 0.56 * cupid, max(0.38, lip_h_up * 0.58)) * env_m
++            w_tub = _gauss(u_m, 0.18) * _gauss(d_part - lip_h_up * 0.38, max(0.30, lip_h_up * 0.42))
++            z += f_mask * sp.rx * sp.lip_full * (0.044 * w_up + 0.010 * w_tub)
++
++            # True convex Lower Lip pillow swelling gently forward from tucked stomion (`z_lo > z_stom`, `+N.y` top bevel!)
+             lo_pillow = 0.92 + 0.16 * _gauss(abs(u_m) - 0.25, 0.26) - 0.08 * _gauss(u_m, 0.10)
+-            w_lo = _gauss(d_part + lip_h_lo * 0.50, max(0.34, lip_h_lo * 0.46)) * env_m * lo_pillow
+-            z += f_mask * sp.rx * (0.032 if sp.is_child else 0.030) * sp.lip_full * w_lo
+-
+-            # Soft organic closed lip parting valley (zero deep canyon on high-res welded seam!)
+-            w_line = _gauss(d_part, max(0.32 if sp.is_child else 0.26, sp.ry * (0.026 if sp.is_child else 0.022))) * (env_m ** 0.85)
+-            z -= f_mask * sp.rx * 0.024 * w_line
+-            ao -= 0.022 * w_line
++            w_lo = _gauss(d_part + lip_h_lo * 0.54, max(0.34, lip_h_lo * 0.48)) * env_m * lo_pillow
++            z += f_mask * sp.rx * (0.038 if sp.is_child else 0.036) * sp.lip_full * w_lo
++
++            # Gentle organic kissing recess at stomion (tucked softly behind both lip pillows, ZERO black vertex-AO stain!)
++            w_line = _gauss(d_part, max(0.28 if sp.is_child else 0.24, sp.ry * (0.022 if sp.is_child else 0.017))) * (env_m ** 0.85)
++            z -= f_mask * sp.rx * 0.048 * w_line
+             # Whisper-soft natural corner dimple (fades seamlessly into cheek — zero lateral corner line!)
+             w_comm = _gauss(abs(u_m) - 0.99, 0.22) * _gauss(d_part, sp.ry * 0.045)
+             z -= f_mask * sp.rx * 0.005 * w_comm
+@@ -2257,6 +2256,8 @@
+     mouth_vert_role: Optional[np.ndarray] = None,
+     mouth_seam_up_sim: Optional[np.ndarray] = None,
+     mouth_seam_lo_sim: Optional[np.ndarray] = None,
++    mouth_seam_ext_tris: Optional[np.ndarray] = None,
++    mouth_seam_vert_idx: Optional[np.ndarray] = None,
+ ) -> None:
+     """
+     Post-subdivision refinement for the welded Head + Neck + Body manifold:
+@@ -2667,7 +2668,22 @@
+                     mesh.render_uvs[ri, 0] = np.float32(u_cur * (1.0 - w_u) + u_tgt * w_u)
+                     mesh.render_uvs[ri, 1] = np.float32(v_cur * (1.0 - w_u) + v_tgt * w_u)
+ 
+-        mesh.sim_normals = compute_normals_numba(mesh.sim_verts, mesh.sim_tris)
++        sim_n_out = compute_normals_numba(mesh.sim_verts, mesh.sim_tris)
++        if mouth_seam_vert_idx is not None and mouth_seam_ext_tris is not None and len(mouth_seam_vert_idx) > 0 and len(mouth_seam_ext_tris) > 0:
++            _v0 = mesh.sim_verts[mouth_seam_ext_tris[:, 0]].astype(np.float64)
++            _v1 = mesh.sim_verts[mouth_seam_ext_tris[:, 1]].astype(np.float64)
++            _v2 = mesh.sim_verts[mouth_seam_ext_tris[:, 2]].astype(np.float64)
++            _fn = np.cross(_v1 - _v0, _v2 - _v0)
++            _acc = np.zeros((len(mesh.sim_verts), 3), dtype=np.float64)
++            np.add.at(_acc, mouth_seam_ext_tris[:, 0], _fn)
++            np.add.at(_acc, mouth_seam_ext_tris[:, 1], _fn)
++            np.add.at(_acc, mouth_seam_ext_tris[:, 2], _fn)
++            _sn_s = _acc[mouth_seam_vert_idx]
++            _nl = np.linalg.norm(_sn_s, axis=1, keepdims=True)
++            _ok = (_nl[:, 0] > 1e-10)
++            if np.any(_ok):
++                sim_n_out[mouth_seam_vert_idx[_ok]] = (_sn_s[_ok] / _nl[_ok]).astype(np.float32)
++        mesh.sim_normals = sim_n_out
+ 
+     # 2. Discrete Harmonic Laplace Cervical Skinning (`L W = 0`) across `spine_chest -> neck -> head`
+     b_chest = BONE_INDEX["spine_chest"]
+@@ -5229,11 +5245,18 @@
+     for pt in reversed(lo_bot):
+         p_lip_full.lineTo(*pt)
+     p_lip_full.close()
++    # Organically feathered natural vermilion tint (soft living lip border, ZERO painted sticker edge or dark seam ink!)
++    is_fem_lip = (
++        str(getattr(cfg, "gender", "")).lower() in ("female", "woman", "f")
++        or str(getattr(getattr(cfg, "body_type", None), "value", "")).lower() in ("female", "woman", "curvy", "slim_female")
++    )
++    lip_alpha_full = 188 if is_fem_lip else 156
++    lip_alpha_up = 132 if is_fem_lip else 102
+     canvas.drawPath(
+         p_lip_full,
+         skia.Paint(
+-            Color=skia.ColorSetARGB(198, *lo_lip_rgb),
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.6),
++            Color=skia.ColorSetARGB(lip_alpha_full, *lo_lip_rgb),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 2.4),
+             AntiAlias=True,
+         ),
+     )
+@@ -5248,51 +5271,18 @@
+     canvas.drawPath(
+         p_ulip,
+         skia.Paint(
+-            Color=skia.ColorSetARGB(155, *up_lip_sh),
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.4),
++            Color=skia.ColorSetARGB(lip_alpha_up, *up_lip_sh),
++            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 2.0),
+             AntiAlias=True,
+         ),
+     )
+ 
+-    # Soft moist satin sheen across center lower lip pillow + delicate Cupid's bow philtral ridge highlight!
++    # Whisper-soft hydrated central lower-lip bloom (lets real 3D lip curvature + PBR roughness lead!)
+     sh_x, sh_y = _face_xy_to_uv_px(0.0, sp.mouth_y - sp.ry * 0.036 * sp.lip_full)
+-    lip_hi = (min(255, int(lo_lip_rgb[0] * 1.18 + 24)), min(255, int(lo_lip_rgb[1] * 1.16 + 22)), min(255, int(lo_lip_rgb[2] * 1.14 + 20)))
++    lip_hi = (min(255, int(lo_lip_rgb[0] * 1.14 + 18)), min(255, int(lo_lip_rgb[1] * 1.12 + 16)), min(255, int(lo_lip_rgb[2] * 1.10 + 14)))
+     canvas.drawOval(
+-        skia.Rect.MakeXYWH(sh_x - S * 0.022, sh_y - S * 0.0046, S * 0.044, S * 0.0092),
+-        skia.Paint(Color=skia.ColorSetARGB(72, *lip_hi), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 2.2), AntiAlias=True),
+-    )
+-    cb_x, cb_y = _face_xy_to_uv_px(0.0, sp.mouth_y + sp.ry * 0.068 * sp.lip_full)
+-    canvas.drawOval(
+-        skia.Rect.MakeXYWH(cb_x - S * 0.016, cb_y - S * 0.0025, S * 0.032, S * 0.0050),
+-        skia.Paint(Color=skia.ColorSetARGB(34, *skin_hi_rgb), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 1.8), AntiAlias=True),
+-    )
+-
+-    # Delicate natural lip parting line fading cleanly toward corners (ZERO dark corner dot smudges!)
+-    part_g = skia.GradientShader.MakeLinear(
+-        points=[skia.Point(*mid_ln[0]), skia.Point(*mid_ln[-1])],
+-        colors=[
+-            skia.ColorSetARGB(0, *part_rgb),
+-            skia.ColorSetARGB(22, *part_rgb),
+-            skia.ColorSetARGB(28, *part_rgb),
+-            skia.ColorSetARGB(22, *part_rgb),
+-            skia.ColorSetARGB(0, *part_rgb),
+-        ],
+-        positions=[0.0, 0.18, 0.50, 0.82, 1.0],
+-    )
+-    p_part = skia.Path()
+-    p_part.moveTo(*mid_ln[0])
+-    for pt in mid_ln[1:]:
+-        p_part.lineTo(*pt)
+-    canvas.drawPath(
+-        p_part,
+-        skia.Paint(
+-            Shader=part_g,
+-            Style=skia.Paint.kStroke_Style,
+-            StrokeWidth=max(1.2, S * 0.0020),
+-            StrokeCap=skia.Paint.kRound_Cap,
+-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0008 * S),
+-            AntiAlias=True,
+-        ),
++        skia.Rect.MakeXYWH(sh_x - S * 0.022, sh_y - S * 0.0044, S * 0.044, S * 0.0088),
++        skia.Paint(Color=skia.ColorSetARGB(34, *lip_hi), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 3.2), AntiAlias=True),
+     )
+ 
+     # Soft zero-feathered mentolabial shadow beneath lower lip pillow (smooth studio chin separation, zero oval edge!)
+@@ -6011,8 +6001,8 @@
+     )
+     seam_guard = 1.0 - np.exp(-0.5 * ((y_w - part_y) / max(0.16, ry * 0.012)) ** 2)
+     lip_ridges = np.sin(u_m * 32.0 + np.sin(dy_m * 3.2) * 0.45) * (lip_mask * seam_guard) * 0.005
+-    # Whisper-soft normal-map valley (real 3D welded kissing lips already carry full geometric curvature!)
+-    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.24, ry * 0.014)) ** 2) * np.exp(-0.5 * (u_m / 0.80) ** 2) * 0.014
++    # Zero synthetic normal-map seam groove: real 3D welded kissing lips carry true geometric curvature!
++    lip_seam = 0.0
+ 
+     # 3. Broad, soft alar-facial & philtrum micro-relief (exact pre-phase3m look — zero doubled normal crease!)
+     y_nas = float(sp.eye_y) + ry * 0.045
+@@ -6188,7 +6178,7 @@
+     rough -= 0.13 * cheek_hi
+     rough -= 0.10 * chin_hi
+     rough = np.maximum(0.34, rough)
+-    rough = np.maximum(0.28, rough - 0.26 * lip_lo)
++    rough = np.maximum(0.34, rough - 0.14 * lip_lo)
+ 
+     # Matte outer lateral face, temples, under-chin & neck transition
+     lat_m = np.clip((np.abs(x_w) / rx - 0.64) / 0.36, 0.0, 1.0)
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -19,6 +19,7 @@
+ from .body import (
+     BareBodyData,
+     build_bare_anatomical_body,
++    compute_body_skin_normals,
+     deform_bare_body_3d,
+ )
+ from .garment import (
+@@ -3163,7 +3164,7 @@
+         s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp = deform_connected_torso_arms(
+             hyb, rig, tilt_wrist_bone=True, apply_hand_psd=True,
+         )
+-    s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
++    s_norms = compute_body_skin_normals(s_verts, hyb) if is_bare_hyb else compute_normals_numba(s_verts, m_data.sim_tris)
+     g_ren_v: Optional[np.ndarray] = None
+     g_ren_n: Optional[np.ndarray] = None
+     dyn_garment_cols: Optional[np.ndarray] = None
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -540,3 +540,30 @@
+                         ang_e = float(np.degrees(np.arccos(np.clip(float(np.dot(sn[u_e], sn[v_e])), -1.0, 1.0))))
+                         cheek_kinks.append(ang_e)
+     assert len(cheek_kinks) > 0 and max(cheek_kinks) < 12.0, f"Cheek trench kink across role 0/7 boundary: max={max(cheek_kinks):.1f} deg"
++
++
++def test_phase51_decoupled_exterior_lip_normals_zero_black_band_and_convex_lip_pillows() -> None:
++    """Locks Phase 51 studio lip realism: decoupled exterior wet-line normals (N.z >= 0.60, zero black bar) at build AND runtime deform."""
++    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
++    bm = ch.body.mesh
++    sp = ch.head.specs
++    seam_idx = ch.body.mouth_seam_vert_idx
++    assert seam_idx is not None and len(seam_idx) > 10
++
++    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
++    sv0 = bm.sim_verts
++    sn_build = bm.sim_normals
++    mid_seam = seam_idx[np.abs(sv0[seam_idx, 0]) < float(sp.mouth_half_w) * 0.80]
++    assert len(mid_seam) >= 16
++    assert float(sn_build[mid_seam, 2].min()) >= 0.60, f"Build-time lip wet-line normal polluted by cavity (min N.z={sn_build[mid_seam,2].min():.3f})"
++
++    seam_ren_mask = np.isin(bm.render_sim_idx, mid_seam)
++    assert np.any(seam_ren_mask)
++    min_nz_rt = float(d0.body_norms[seam_ren_mask, 2].min())
++    assert min_nz_rt >= 0.60, f"Runtime deformed lip wet-line normal polluted by cavity (min N.z={min_nz_rt:.3f})"
++
++    role = ch.body.mouth_vert_role
++    mid_m = (ch.body.body_region_id == 5) & (np.abs(sv0[:, 0]) < 0.25) & (sv0[:, 2] > 20.0)
++    z_stom = float(sv0[mid_m & (role == 1), 2][np.argmin(sv0[mid_m & (role == 1), 1])])
++    z_lo_crest = float(sv0[mid_m & (role == 2) & (sv0[:, 1] < float(sp.mouth_y) - 0.35), 2].max())
++    assert z_lo_crest >= z_stom + 0.04, f"Lower lip lacks convex forward swell over stomion (z_lo={z_lo_crest:.3f} vs z_stom={z_stom:.3f})"

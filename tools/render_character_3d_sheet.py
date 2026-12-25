@@ -55,6 +55,32 @@ def _build_sheet_poses() -> Tuple[
     return loco_row, face_row
 
 
+def _build_mouth_sheet_poses() -> Tuple[
+    List[Tuple[str, Callable[[Character3D], None], str, float]],
+    List[Tuple[str, Callable[[Character3D], None], str, float]],
+]:
+    """Returns a 2x7 close-up sheet covering every Rhubarb viseme (X, A-H) and expression mouth shape."""
+    row1: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
+        ("Neutral X",   lambda c: c.reset_pose().pose_idle_3d(),                                               "head_closeup",  0.0),
+        ("A (M/B/P)",   lambda c: c.reset_pose().pose_idle_3d().set_viseme("A", 1.0),                          "head_closeup",  6.0),
+        ("B (EE)",      lambda c: c.reset_pose().pose_idle_3d().set_viseme("B", 1.0),                          "head_closeup",  6.0),
+        ("C (EH)",      lambda c: c.reset_pose().pose_idle_3d().set_viseme("C", 1.0),                          "head_closeup",  8.0),
+        ("D (AA)",      lambda c: c.reset_pose().pose_idle_3d().set_viseme("D", 1.0),                          "head_closeup", 10.0),
+        ("E (O)",       lambda c: c.reset_pose().pose_idle_3d().set_viseme("E", 1.0),                          "head_closeup", 12.0),
+        ("F (OO)",      lambda c: c.reset_pose().pose_idle_3d().set_viseme("F", 1.0),                          "head_closeup", 14.0),
+    ]
+    row2: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
+        ("G (F/V)",     lambda c: c.reset_pose().pose_idle_3d().set_viseme("G", 1.0),                          "head_closeup", 10.0),
+        ("H (L/TH)",    lambda c: c.reset_pose().pose_idle_3d().set_viseme("H", 1.0),                          "head_closeup", 10.0),
+        ("Smile Close", lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.42}), "head_closeup",  0.0),
+        ("Smile Open",  lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.92}), "head_closeup",  0.0),
+        ("Frown",       lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_frown": 0.90}), "head_closeup",  0.0),
+        ("Wide",        lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_wide": 1.00}),  "head_closeup",  0.0),
+        ("Lip Press",   lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_press": 1.00}), "head_closeup",  8.0),
+    ]
+    return row1, row2
+
+
 def render_character_3d_sheet(
     preset_name: str = "businessman",
     output_path: str = "character_3d_sheet.png",
@@ -62,10 +88,11 @@ def render_character_3d_sheet(
     width: int = 1920,
     height: int = 1080,
     subdiv_levels: int = 2,
+    mode: str = "studio",
 ) -> Path:
-    """Renders a 2x7 studio contact sheet PNG for `preset_name` using pure `Character3D`."""
+    """Renders a 2x7 studio contact sheet PNG (`mode='studio'` or `mode='mouth'`) using pure `Character3D`."""
     ch = Character3D.from_preset(preset_name, scale_factor=100.0, subdiv_levels=int(subdiv_levels))
-    loco_row, face_row = _build_sheet_poses()
+    loco_row, face_row = _build_mouth_sheet_poses() if str(mode).strip().lower() == "mouth" else _build_sheet_poses()
 
     out = Surface(width, height)
     canvas = out.canvas
@@ -137,8 +164,9 @@ def main() -> None:
     parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
     parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
     parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
+    parser.add_argument("--mode", default="studio", choices=("studio", "mouth"), help="Sheet layout: studio (default) or mouth (all 14 mouth shapes).")
     args = parser.parse_args()
-    out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv)
+    out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv, mode=args.mode)
     print(f"Saved Character3D studio sheet -> {out_file}")
 
 

@@ -1,0 +1,415 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1493,6 +1493,9 @@
+         mouth_vert_role[m_ll_s] = 2
+         m_comm_s = (m_lu_s | m_cu_s) & (m_ll_s | m_cl_s) & (~m_cb_s)
+         mouth_vert_role[m_comm_s] = 3
++        # Exact subdivided topological wet-line seam loops (shared vertices between lip and cavity = exact image of `m_ring_4`!)
++        m_seam_up_s = m_lu_s & m_cu_s & (~m_comm_s)
++        m_seam_lo_s = m_ll_s & m_cl_s & (~m_comm_s)
+ 
+         from .head import apply_welded_head_detail_and_harmonic_neck
+         apply_welded_head_detail_and_harmonic_neck(
+@@ -1505,6 +1508,8 @@
+             is_ear_sim=is_ear_sim,
+             is_ear_front_sim=is_ear_front_sim,
+             mouth_vert_role=mouth_vert_role,
++            mouth_seam_up_sim=m_seam_up_s,
++            mouth_seam_lo_sim=m_seam_lo_s,
+         )
+ 
+     b0_arr = mesh.bone_ids[:, 0]
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -169,6 +169,25 @@
+ def _gauss(d: float, sigma: float) -> float:
+     u = d / max(1e-5, sigma)
+     return math.exp(-0.5 * u * u)
++
++
++def _eval_lip_contour(u_m: float, sp: HeadLandmarkSpecs) -> Tuple[float, float, float, float]:
++    """
++    Single-source-of-truth analytical human lip contour `(part_y, y_up_border, y_lo_border, env)`
++    shared 1:1 by the 3D welded mouth rings, post-subdivision exact seam closure, albedo atlas,
++    and micro-normal map — guarantees 0.000-px alignment (ZERO 'lips on lips' mismatch!).
++    """
++    u_cl = max(-1.0, min(1.0, float(u_m)))
++    ry = float(sp.ry)
++    lf = float(sp.lip_full)
++    tub_dip = -ry * 0.008 * _gauss(u_cl, 0.18)
++    part_y = float(sp.mouth_y) + tub_dip + ry * 0.015 * (u_cl * u_cl)
++    # Strictly C1 taper reaching exact 0.0 at commissures `|u| = 1.0` for natural pointed mouth corners!
++    env = max(0.0, 1.0 - (u_cl * u_cl)) ** 0.92
++    cupid = 1.0 + 0.24 * _gauss(abs(u_cl) - 0.22, 0.16) - 0.16 * _gauss(u_cl, 0.11)
++    y_up = part_y + ry * 0.060 * lf * env * cupid
++    y_lo = part_y - ry * (0.066 if sp.is_child else 0.072) * lf * env
++    return part_y, y_up, y_lo, env
+ 
+ 
+ def _supergauss(d: float, sigma: float, p: float = 2.4) -> float:
+@@ -1580,61 +1599,64 @@
+         is_m_up = (13 <= k_m <= 23)
+         is_m_corner = (k_m in (0, 12))
+ 
+-        tub_dip = -ry_m * 0.008 * _gauss(u_m, 0.18)
+-        part_y_k = float(sp.mouth_y) + tub_dip + ry_m * 0.015 * (u_m * u_m)
+-        env_k = (1.0 - _smootherstep(0.0, 1.06, abs_u)) ** 0.85
+-        cupid_k = 1.0 + 0.22 * _gauss(abs_u - 0.22, 0.16) - 0.15 * _gauss(u_m, 0.11)
+-        lip_h_u_k = ry_m * 0.058 * lf_m * (0.28 + 0.72 * env_k) * cupid_k
+-        lip_h_l_k = ry_m * (0.060 if sp.is_child else 0.068) * lf_m * (0.26 + 0.74 * env_k)
+-
+-        x_lip_k = u_m * m_hw_s * (1.03 if is_m_corner else 1.00)
++        part_y_k, y_up_k, y_lo_k, env_k = _eval_lip_contour(u_m, sp)
++        lip_h_u_k = max(0.08 * ry_m * 0.060, y_up_k - part_y_k)
++        lip_h_l_k = max(0.08 * ry_m * 0.068, part_y_k - y_lo_k)
++
++        x_lip_k = u_m * m_hw_s * (1.02 if is_m_corner else 1.00)
+         z_mac_k = _mouth_macro_z(x_lip_k, part_y_k)
+         z_bar_k = z_mac_k + rx_m * 0.044 * _gauss(u_m, 0.85) * _gauss(part_y_k - float(sp.mouth_y) - ry_m * 0.065, ry_m * 0.165)
++        # Exact shared kissing contact depth `z_seam_k` for BOTH upper & lower inner wet-lines (`m_ring_4`)!
++        z_seam_k = z_bar_k - rx_m * (0.016 * env_k + 0.018 * (1.0 - env_k))
+ 
+         if is_m_up:
+             y_r2 = part_y_k + lip_h_u_k
+-            y_r3 = part_y_k + lip_h_u_k * 0.44
+-            # Zero-slit airtight rest seal: `r4` & `r5` form a flat horizontal contact shelf along `part_y_k`!
+-            y_r4 = part_y_k + 0.002
+-            z_r2_surf = _mouth_surf_pt(x_lip_k, y_r2)[2]
+-            z_r2 = z_r2_surf - rx_m * (0.022 * env_k)
+-            z_r3_target = z_bar_k + rx_m * lf_m * (0.044 * env_k + 0.010 * _gauss(u_m, 0.18))
++            y_r3 = part_y_k + lip_h_u_k * 0.48
++            y_r4 = part_y_k
++            z_r2_mac = _mouth_macro_z(x_lip_k, y_r2) + rx_m * 0.044 * _gauss(u_m, 0.85) * _gauss(y_r2 - float(sp.mouth_y) - ry_m * 0.065, ry_m * 0.165)
++            z_r2 = z_r2_mac + rx_m * (0.016 * env_k)
++            z_r3_target = z_bar_k + rx_m * lf_m * (0.042 * env_k + 0.008 * _gauss(u_m, 0.18))
+             z_r3 = max(z_r2 + rx_m * 0.003 * (1.0 - 0.85 * env_k), z_r3_target)
+-            z_r4 = min(z_r3 - rx_m * 0.020, z_bar_k - rx_m * (0.018 * env_k + 0.022 * (1.0 - env_k)))
++            z_r4 = min(z_r3 - rx_m * 0.016, z_seam_k)
+             y_r5 = part_y_k + 0.004
+             y_r6 = float(sp.mouth_y) + ry_m * (0.115 + 0.055 * env_k)
+         elif is_m_lo:
+             y_r2 = part_y_k - lip_h_l_k
+-            y_r3 = part_y_k - lip_h_l_k * 0.42
+-            y_r4 = part_y_k - 0.002
++            y_r3 = part_y_k - lip_h_l_k * 0.46
++            y_r4 = part_y_k
+             z_r2_surf = _mouth_surf_pt(x_lip_k, y_r2)[2]
+-            z_r2 = z_r2_surf - rx_m * (0.014 * env_k)
+-            z_r3_target = z_bar_k + rx_m * (0.022 if sp.is_child else 0.020) * lf_m * env_k - rx_m * 0.020 * env_k
++            z_r2 = z_r2_surf - rx_m * (0.010 * env_k)
++            z_r3_target = z_bar_k + rx_m * (0.016 if sp.is_child else 0.014) * lf_m * env_k - rx_m * 0.012 * env_k
+             z_r3 = max(z_r2 + rx_m * 0.003 * (1.0 - 0.85 * env_k), z_r3_target)
+-            z_r4 = min(z_r3 - rx_m * 0.020, z_bar_k - rx_m * (0.028 * env_k + 0.022 * (1.0 - env_k)))
++            z_r4 = min(z_r3 - rx_m * 0.012, z_seam_k)
+             y_r5 = part_y_k - 0.004
+             y_r6 = float(sp.mouth_y) - ry_m * (0.115 + 0.055 * env_k)
+         else:
+-            # Commissure corner (`k=0, 12`): exact monotonic swell matching adjacent lip stations (`0` bowties!)
+             y_r2 = part_y_k
+             y_r3 = part_y_k
+             y_r4 = part_y_k
+-            z_c0 = _mouth_surf_pt(x_lip_k, part_y_k)[2]
++            z_c0 = _mouth_macro_z(x_lip_k, part_y_k) + rx_m * 0.044 * _gauss(u_m, 0.85) * _gauss(part_y_k - float(sp.mouth_y) - ry_m * 0.065, ry_m * 0.165)
+             z_r2 = z_c0
+             z_r3 = z_c0 + rx_m * 0.003
+-            z_r4 = z_c0 - rx_m * 0.020
++            z_r4 = z_seam_k
+             y_r5 = part_y_k
+-            y_r6 = float(sp.mouth_y)
++            y_r6 = part_y_k
+ 
+         p2_m = np.array([x_lip_k, y_r2, z_r2], dtype=np.float64)
+-        p3_m = np.array([x_lip_k * (0.995 if not is_m_corner else 0.992), y_r3, z_r3], dtype=np.float64)
+-        p4_m = np.array([x_lip_k * (0.985 if not is_m_corner else 0.970), y_r4, z_r4], dtype=np.float64)
++        p3_m = np.array([x_lip_k * (0.996 if not is_m_corner else 0.992), y_r3, z_r3], dtype=np.float64)
++        p4_m = np.array([x_lip_k * (0.992 if not is_m_corner else 0.975), y_r4, z_r4], dtype=np.float64)
+ 
+         t_r1 = 0.50 if is_m_corner else 0.54
+         x_r1 = p0_m[0] * (1.0 - t_r1) + p2_m[0] * t_r1
+         y_r1 = p0_m[1] * (1.0 - t_r1) + p2_m[1] * t_r1
+-        # Keep `m_ring_1` on macro contour (`mz`) so post-subdivision detail projection applies `(fz - mz)` exactly ONCE!
+-        z_r1 = _mouth_macro_z(x_r1, y_r1)
++        # Seat cutaneous `m_ring_1` smoothly on the continuous maxillary/mentolabial contour (ZERO concave philtrum pit
++        # and ZERO upward-facing specular shelf bar above the upper lip!)
++        u_r1 = x_r1 / max(1e-4, m_hw_s)
++        z_r1_mac = _mouth_macro_z(x_r1, y_r1)
++        z_r1_bar = rx_m * 0.044 * _gauss(u_r1, 0.85) * _gauss(y_r1 - float(sp.mouth_y) - ry_m * 0.065, ry_m * 0.165)
++        y_sulc_r1 = float(sp.mouth_y) - ry_m * (0.125 * lf_m + 0.036)
++        z_r1_ment = -rx_m * (0.084 if sp.is_child else 0.074) * _gauss(y_r1 - y_sulc_r1, ry_m * (0.048 if sp.is_child else 0.060)) * _gauss(u_r1, 0.72)
++        z_r1 = z_r1_mac + z_r1_bar + (z_r1_ment if y_r1 < part_y_k else 0.0)
+         p1_m = np.array([x_r1, y_r1, z_r1], dtype=np.float64)
+ 
+         z_r5 = z_r4 - rx_m * 0.155
+@@ -1670,7 +1692,7 @@
+                 yb_m = 0.0
+             elif kind_m == "lip":
+                 zn_m = "head_mouth_lip_lo" if is_lo_q else "head_mouth_lip_up"
+-                yb_m = (-0.005 * ry_m) if is_lo_q else (+0.005 * ry_m)
++                yb_m = 0.0
+             else:
+                 zn_m = "head_mouth_cavity_lo" if is_lo_q else "head_mouth_cavity_up"
+                 yb_m = 0.0
+@@ -2241,6 +2263,8 @@
+     is_ear_sim: Optional[np.ndarray] = None,
+     is_ear_front_sim: Optional[np.ndarray] = None,
+     mouth_vert_role: Optional[np.ndarray] = None,
++    mouth_seam_up_sim: Optional[np.ndarray] = None,
++    mouth_seam_lo_sim: Optional[np.ndarray] = None,
+ ) -> None:
+     """
+     Post-subdivision refinement for the welded Head + Neck + Body manifold:
+@@ -2280,7 +2304,7 @@
+                 continue
+             if has_welded_mouth:
+                 m_r = int(mouth_vert_role[vi])
+-                if 1 <= m_r <= 6:
++                if 1 <= m_r <= 7:
+                     continue
+             if has_welded_eye_loops:
+                 if (is_eyelid_socket_sim is not None and bool(is_eyelid_socket_sim[vi])) or (
+@@ -2548,32 +2572,57 @@
+                         upd_m[ii_m] = sv[vi] * 0.65 + avg_p * 0.35
+                     sv[m_out_idx] = upd_m
+ 
+-            # Exact post-subdivision closed-lip contact seal: cancels L2 Catmull-Clark pull-apart along the
+-            # inner wet lip seam (`role == 1` upper & `role == 2` lower) so Neutral lips seal 100.0% airtight!
++            # Phase 49 Exact Zero-Gap, Zero-Crossing Kissing Contact Projection on Subdivided `m_ring_4`:
++            # Projects BOTH upper wet-line (`mouth_seam_up_sim`) and lower wet-line (`mouth_seam_lo_sim`)
++            # onto the EXACT SAME 3D space curve `(x, part_y(x), z_seam(x))` across 100% of `u in [-1, +1]`.
+             m_hw_s2 = max(1e-4, float(sp.mouth_half_w))
++            rx_s2 = float(sp.rx)
+             ry_s2 = float(sp.ry)
+-            lip_se_idx = np.nonzero((mouth_vert_role == 1) | (mouth_vert_role == 2))[0]
+-            for vi in lip_se_idx:
+-                px_l = float(sv[vi, 0])
+-                py_l = float(sv[vi, 1])
+-                u_l = max(-1.05, min(1.05, px_l / m_hw_s2))
+-                env_l = (1.0 - _smootherstep(0.0, 1.02, abs(u_l))) ** 0.75
+-                if env_l <= 1e-4:
+-                    continue
+-                part_y_l = float(sp.mouth_y) - ry_s2 * 0.008 * _gauss(u_l, 0.18) + ry_s2 * 0.015 * (u_l * u_l)
+-                if int(mouth_vert_role[vi]) == 1:
+-                    d_up = py_l - part_y_l
+-                    if d_up < ry_s2 * 0.028:
+-                        w_seal = (1.0 - _smootherstep(0.0, ry_s2 * 0.028, max(0.0, d_up))) * env_l
+-                        y_tgt = part_y_l - 0.032 * env_l
+-                        sv[vi, 1] = np.float32(py_l * (1.0 - w_seal) + y_tgt * w_seal)
+-                else:
+-                    d_lo = part_y_l - py_l
+-                    if d_lo < ry_s2 * 0.028:
+-                        w_seal = (1.0 - _smootherstep(0.0, ry_s2 * 0.028, max(0.0, d_lo))) * env_l
+-                        y_tgt = part_y_l + 0.032 * env_l
+-                        sv[vi, 1] = np.float32(py_l * (1.0 - w_seal) + y_tgt * w_seal)
+-
++
++            def _eval_seam_z(px_s: float, py_s: float, u_s: float, env_s: float) -> float:
++                sin_ps = max(-0.985, min(0.985, (py_s - float(sp.head_cy)) / max(1e-4, ry_s2)))
++                vl_ps = math.asin(sin_ps) / (0.5 * math.pi)
++                xr_ps = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_ps, sp, config)[0]))
++                phi_ps = math.asin(max(-0.985, min(0.985, px_s / xr_ps)))
++                _, _, mz_ps = _eval_craniofacial_macro(phi_ps, vl_ps, sp, config)
++                z_bar_ps = float(mz_ps) + rx_s2 * 0.044 * _gauss(u_s, 0.85) * _gauss(py_s - float(sp.mouth_y) - ry_s2 * 0.065, ry_s2 * 0.165)
++                return z_bar_ps - rx_s2 * (0.016 * env_s + 0.018 * (1.0 - env_s))
++
++            if mouth_seam_up_sim is not None and mouth_seam_lo_sim is not None:
++                seam_both = np.nonzero(mouth_seam_up_sim | mouth_seam_lo_sim)[0]
++                for vi in seam_both:
++                    px_l = float(sv[vi, 0])
++                    u_l = max(-1.0, min(1.0, px_l / m_hw_s2))
++                    part_y_l, _, _, env_l = _eval_lip_contour(u_l, sp)
++                    z_s_l = _eval_seam_z(px_l, part_y_l, u_l, env_l)
++                    sv[vi, 1] = np.float32(part_y_l)
++                    sv[vi, 2] = np.float32(z_s_l)
++
++                for vi in np.nonzero((mouth_vert_role == 1) & (~mouth_seam_up_sim))[0]:
++                    u_l = max(-1.0, min(1.0, float(sv[vi, 0]) / m_hw_s2))
++                    part_y_l, _, _, _ = _eval_lip_contour(u_l, sp)
++                    if float(sv[vi, 1]) < part_y_l:
++                        sv[vi, 1] = np.float32(part_y_l)
++                for vi in np.nonzero((mouth_vert_role == 2) & (~mouth_seam_lo_sim))[0]:
++                    px_l = float(sv[vi, 0])
++                    u_l = max(-1.0, min(1.0, px_l / m_hw_s2))
++                    part_y_l, _, y_lo_b, env_l = _eval_lip_contour(u_l, sp)
++                    if float(sv[vi, 1]) > part_y_l:
++                        sv[vi, 1] = np.float32(part_y_l)
++                    # Keep upper half of lower-lip pillow convex (`z >= z_seam`) so no sub-seam indentation forms!
++                    if float(sv[vi, 1]) > 0.5 * (part_y_l + y_lo_b):
++                        z_s_l = _eval_seam_z(px_l, part_y_l, u_l, env_l)
++                        if float(sv[vi, 2]) < z_s_l:
++                            sv[vi, 2] = np.float32(z_s_l)
++
++                for vi in np.nonzero(mouth_vert_role == 3)[0]:
++                    if float(sv[vi, 2]) > float(sp.head_cz) + float(sp.rz_front) * 0.65:
++                        u_l = max(-1.0, min(1.0, float(sv[vi, 0]) / m_hw_s2))
++                        part_y_l, _, _, _ = _eval_lip_contour(u_l, sp)
++                        sv[vi, 1] = np.float32(part_y_l)
++
++            # Fixed monotonic oral-cavity depth shading: `d_cav = 0.0` at front wet-line (`z >= z_front_m`, warm rose)
++            # ramping smoothly to `d_cav = 1.0` deep in the oral cavity (`z <= z_deep_m`, deep burgundy throat)!
+             cav_idx = np.nonzero((mouth_vert_role >= 4) & (mouth_vert_role <= 6))[0]
+             if len(cav_idx) > 0:
+                 z_front_m = float(sp.head_cz) + float(sp.rz_front) * 0.90
+@@ -2582,11 +2631,11 @@
+                     if int(mouth_vert_role[vi]) == 6:
+                         d_cav = 1.0
+                     else:
+-                        d_cav = _smootherstep(z_front_m, z_deep_m, float(sv[vi, 2]))
++                        d_cav = 1.0 - _smootherstep(z_deep_m, z_front_m, float(sv[vi, 2]))
+                     ao_sim[vi] = np.float32(0.92 * (1.0 - d_cav) + 0.42 * d_cav)
+-                    tint_rgb[vi, 0] = np.float32(0.84 * (1.0 - d_cav) + 0.22 * d_cav)
+-                    tint_rgb[vi, 1] = np.float32(0.48 * (1.0 - d_cav) + 0.070 * d_cav)
+-                    tint_rgb[vi, 2] = np.float32(0.50 * (1.0 - d_cav) + 0.080 * d_cav)
++                    tint_rgb[vi, 0] = np.float32(0.86 * (1.0 - d_cav) + 0.22 * d_cav)
++                    tint_rgb[vi, 1] = np.float32(0.54 * (1.0 - d_cav) + 0.070 * d_cav)
++                    tint_rgb[vi, 2] = np.float32(0.55 * (1.0 - d_cav) + 0.080 * d_cav)
+ 
+         # Propagate refined facial AO, eyelid margin tint & exact front-face UVs onto head_skin render vertices
+         if np.any(tri_mask_head_skin):
+@@ -2628,7 +2677,7 @@
+                         )
+                     sin_ph = max(-0.96, min(0.96, vx / rx_s))
+                     phi_u = math.asin(sin_ph)
+-                    vy_uv = vy + (0.005 * ry_s if m_role_u == 1 else (-0.005 * ry_s if m_role_u == 2 else 0.0))
++                    vy_uv = vy
+                     sin_ps = max(-0.98, min(0.98, (vy_uv - cy_s) / ry_s))
+                     v_lat_u = math.asin(sin_ps) / (0.5 * math.pi)
+                     u_tgt = 0.04 + 0.92 * (0.5 + phi_u / (2.0 * math.pi))
+@@ -5185,13 +5234,8 @@
+     lo_bot: List[Tuple[float, float]] = []
+     for k in range(n_lip + 1):
+         u_m = -1.0 + 2.0 * (k / float(n_lip))
+-        env = max(0.0, 1.0 - (u_m * u_m) * 0.88) ** 1.18
+-        cupid = 1.0 + 0.25 * _gauss(abs(u_m) - 0.22, 0.16) - 0.17 * _gauss(u_m, 0.11)
+-        tub_dip = -sp.ry * 0.010 * _gauss(u_m, 0.18)
+         xw = u_m * sp.mouth_half_w
+-        y_mid = sp.mouth_y + tub_dip + sp.ry * 0.016 * (u_m * u_m)
+-        y_up = y_mid + sp.ry * 0.064 * sp.lip_full * env * cupid
+-        y_lo = y_mid - sp.ry * 0.082 * sp.lip_full * env
++        y_mid, y_up, y_lo, _ = _eval_lip_contour(u_m, sp)
+         up_top.append(_face_xy_to_uv_px(xw, y_up))
+         mid_ln.append(_face_xy_to_uv_px(xw, y_mid))
+         lo_bot.append(_face_xy_to_uv_px(xw, y_lo))
+@@ -5218,7 +5262,7 @@
+     for pt in up_top[1:]:
+         p_ulip.lineTo(*pt)
+     for pt in reversed(mid_ln):
+-        p_ulip.lineTo(pt[0], pt[1] + S * 0.0020)
++        p_ulip.lineTo(pt[0], pt[1])
+     p_ulip.close()
+     canvas.drawPath(
+         p_ulip,
+@@ -5247,9 +5291,9 @@
+         points=[skia.Point(*mid_ln[0]), skia.Point(*mid_ln[-1])],
+         colors=[
+             skia.ColorSetARGB(0, *part_rgb),
+-            skia.ColorSetARGB(38, *part_rgb),
+-            skia.ColorSetARGB(46, *part_rgb),
+-            skia.ColorSetARGB(38, *part_rgb),
++            skia.ColorSetARGB(22, *part_rgb),
++            skia.ColorSetARGB(28, *part_rgb),
++            skia.ColorSetARGB(22, *part_rgb),
+             skia.ColorSetARGB(0, *part_rgb),
+         ],
+         positions=[0.0, 0.18, 0.50, 0.82, 1.0],
+@@ -5968,27 +6012,26 @@
+     u_m = x_w / max(1e-4, float(sp.mouth_half_w))
+     dy_m = y_w - float(sp.mouth_y)
+     u_cl = np.clip(u_m, -1.0, 1.0)
+-    env_m = np.maximum(0.0, 1.0 - (u_cl * u_cl) * 0.90) ** 1.25
++    env_m = np.maximum(0.0, 1.0 - (u_cl * u_cl)) ** 0.92
+     cupid_m = (
+         1.0
+-        + 0.25 * np.exp(-0.5 * ((np.abs(u_cl) - 0.22) / 0.16) ** 2)
+-        - 0.17 * np.exp(-0.5 * (u_cl / 0.11) ** 2)
+-    )
+-    tub_dip_m = -ry * 0.010 * np.exp(-0.5 * (u_cl / 0.18) ** 2)
+-    part_y = float(sp.mouth_y) + tub_dip_m + ry * 0.016 * (u_cl * u_cl)
+-    y_lip_top = part_y + ry * 0.056 * sp.lip_full * env_m * cupid_m
+-    y_lip_bot = part_y - ry * 0.072 * sp.lip_full * env_m
++        + 0.24 * np.exp(-0.5 * ((np.abs(u_cl) - 0.22) / 0.16) ** 2)
++        - 0.16 * np.exp(-0.5 * (u_cl / 0.11) ** 2)
++    )
++    tub_dip_m = -ry * 0.008 * np.exp(-0.5 * (u_cl / 0.18) ** 2)
++    part_y = float(sp.mouth_y) + tub_dip_m + ry * 0.015 * (u_cl * u_cl)
++    y_lip_top = part_y + ry * 0.060 * sp.lip_full * env_m * cupid_m
++    y_lip_bot = part_y - ry * (0.066 if sp.is_child else 0.072) * sp.lip_full * env_m
+     edge_eps = max(0.16, ry * 0.014)
+     lip_mask = (
+         np.clip((y_lip_top - y_w) / edge_eps, 0.0, 1.0)
+         * np.clip((y_w - y_lip_bot) / edge_eps, 0.0, 1.0)
+-        * np.clip((0.90 - np.abs(u_m)) / 0.20, 0.0, 1.0)
+-    )
+-    # Feather out lip micro-grain near the parting seam so only silky horizontal lip contour shows
++        * np.clip((0.96 - np.abs(u_m)) / 0.16, 0.0, 1.0)
++    )
+     seam_guard = 1.0 - np.exp(-0.5 * ((y_w - part_y) / max(0.16, ry * 0.012)) ** 2)
+-    lip_ridges = np.sin(u_m * 32.0 + np.sin(dy_m * 3.2) * 0.45) * (lip_mask * seam_guard) * 0.006
+-    # Subtle organic closed lip parting valley (lets 3D sculpted lip curvature lead, zero sharp ink crease)
+-    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.26, ry * 0.016)) ** 2) * np.exp(-0.5 * (u_m / 0.80) ** 2) * 0.055
++    lip_ridges = np.sin(u_m * 32.0 + np.sin(dy_m * 3.2) * 0.45) * (lip_mask * seam_guard) * 0.005
++    # Whisper-soft normal-map valley (real 3D welded kissing lips already carry full geometric curvature!)
++    lip_seam = -np.exp(-0.5 * ((y_w - part_y) / max(0.24, ry * 0.014)) ** 2) * np.exp(-0.5 * (u_m / 0.80) ** 2) * 0.014
+ 
+     # 3. Broad, soft alar-facial & philtrum micro-relief (exact pre-phase3m look — zero doubled normal crease!)
+     y_nas = float(sp.eye_y) + ry * 0.045
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -476,3 +476,55 @@
+                 mouth_vert_role=role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+             ).astype(np.float64)
+             assert float(np.linalg.norm(sv_m[nose_eye_m] - sv0[nose_eye_m], axis=1).max()) < 1e-4, f"{label}: mouth-only motion leaked into eyes/forehead!"
++
++
++def test_phase49_exact_zero_gap_non_crossing_neutral_lips_and_monotonic_cavity_shading() -> None:
++    """Permanently locks exact 0.000u closed lip contact across full width, 0 lip self-crossing, smooth philtrum, and monotonic cavity depth shading."""
++    from engine.characters.three_d.head import _eval_lip_contour
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    bm = ch.body.mesh
++    sv = bm.sim_verts.astype(np.float64)
++    sn = bm.sim_normals.astype(np.float64)
++    role = ch.body.mouth_vert_role
++    rc = bm.render_colors
++    rsim = bm.render_sim_idx
++
++    m_hw = float(sp.mouth_half_w)
++    for uf in (0.0, 0.25, 0.50, 0.70, 0.85, 0.94):
++        xq = uf * m_hw
++        sl = (ch.body.body_region_id == 5) & (np.abs(sv[:, 0] - xq) < 0.30) & (sv[:, 2] > 18.0)
++        m_up = sl & (role == 1)
++        m_lo = sl & (role == 2)
++        assert np.any(m_up) and np.any(m_lo)
++        up_dy = min(float(sv[vi, 1]) - _eval_lip_contour(float(sv[vi, 0]) / m_hw, sp)[0] for vi in np.nonzero(m_up)[0])
++        lo_dy = max(float(sv[vi, 1]) - _eval_lip_contour(float(sv[vi, 0]) / m_hw, sp)[0] for vi in np.nonzero(m_lo)[0])
++        gap = up_dy - lo_dy
++        assert abs(gap) <= 0.002, f"Neutral lip gap/crossing at u={uf:.2f}: gap={gap:+.5f}u (up_dy={up_dy:+.5f}, lo_dy={lo_dy:+.5f})"
++
++    for vi in np.nonzero(role == 1)[0]:
++        py_c, _, _, _ = _eval_lip_contour(float(sv[vi, 0]) / m_hw, sp)
++        assert float(sv[vi, 1]) >= py_c - 0.005, f"Upper lip vertex crossed below stomion by {float(sv[vi,1])-py_c:+.4f}u"
++    for vi in np.nonzero(role == 2)[0]:
++        py_c, _, _, _ = _eval_lip_contour(float(sv[vi, 0]) / m_hw, sp)
++        assert float(sv[vi, 1]) <= py_c + 0.005, f"Lower lip vertex crossed above stomion by {float(sv[vi,1])-py_c:+.4f}u"
++
++    cav_r = (role[rsim] == 4) | (role[rsim] == 5)
++    rv = sv[rsim]
++    cav_front = cav_r & (rv[:, 2] > float(sp.head_cz) + float(sp.rz_front) * 0.82)
++    cav_deep = cav_r & (rv[:, 2] < float(sp.head_cz) + float(sp.rz_front) * 0.55)
++    assert np.any(cav_front) and np.any(cav_deep)
++    front_lum = float(rc[cav_front, :3].mean())
++    deep_lum = float(rc[cav_deep, :3].mean())
++    assert front_lum > deep_lum + 0.25, f"Oral cavity shading inverted or flat (front={front_lum:.3f} vs deep={deep_lum:.3f})"
++
++    phil_m = (
++        (ch.body.body_region_id == 5)
++        & (np.abs(sv[:, 0]) < 1.2)
++        & (sv[:, 2] > float(sp.head_cz) + 6.0)
++        & (sv[:, 1] > float(sp.mouth_y) + float(sp.ry) * 0.065)
++        & (sv[:, 1] < float(sp.nose_base_y) - float(sp.ry) * 0.03)
++    )
++    assert np.any(phil_m)
++    assert float(sn[phil_m, 1].max()) < 0.38, f"Steep upward specular shelf above upper lip (max N.y={sn[phil_m,1].max():.3f})"

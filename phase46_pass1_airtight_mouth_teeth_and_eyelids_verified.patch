@@ -1,0 +1,452 @@
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -118,6 +118,7 @@
+     VISEME_BLENDSHAPES,
+     apply_facial_skin_colors,
+     apply_facial_skin_morph_rest,
++    compute_mouth_interior_colors,
+     deform_eye_wet_rest,
+     deform_eyelashes_rest,
+     deform_mouth_interior_rest,
+@@ -242,6 +243,7 @@
+     "resolve_facial_state_3d",
+     "apply_facial_skin_colors",
+     "apply_facial_skin_morph_rest",
++    "compute_mouth_interior_colors",
+     "deform_eyelashes_rest",
+     "deform_eye_wet_rest",
+     "deform_mouth_interior_rest",
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -388,8 +388,8 @@
+     from .head import _eye_optical_params
+ 
+     up_deg, lo_deg, _ = _eye_optical_params(sp, config)
+-    # Exact welded palpebral span at eye center (`u_ap = 0`)
+-    open_span = math.radians(up_deg * 1.075 + lo_deg * 1.045)
++    # Exact L2 Catmull-Clark welded palpebral span at eye center (`u_ap = 0`)
++    open_span = math.radians(up_deg * 1.155 + lo_deg * 1.115)
+     blink = state.blink_R if is_right else state.blink_L
+     squint = state.squint_R if is_right else state.squint_L
+     wide = state.eye_wide_R if is_right else state.eye_wide_L
+@@ -436,7 +436,8 @@
+     from .head import _eye_optical_params
+ 
+     up_deg, lo_deg, _ = _eye_optical_params(sp, config)
+-    ay_u, ay_l = _eval_palpebral_opening_vec(u_ap, up_deg * 1.075, lo_deg * 1.045, float(sp.eye_tilt_rad))
++    # Matches the exact L2 Catmull-Clark welded upper/lower skin margin curves across `u_ap in [-1, +1]`!
++    ay_u, ay_l = _eval_palpebral_opening_vec(u_ap, up_deg * 1.155, lo_deg * 1.115, float(sp.eye_tilt_rad))
+     span_u = np.maximum(0.0, ay_u - ay_l)
+ 
+     blink = state.blink_R if is_right else state.blink_L
+@@ -444,13 +445,13 @@
+     wide = state.eye_wide_R if is_right else state.eye_wide_L
+ 
+     t_pos = 0.5 * (np.clip(u_ap, -1.0, 1.0) + 1.0)
+-    # Exact analytical closed-fissure curve: gentle downward-arched line sitting 14% above lower margin
++    # Exact analytical closed-fissure curve: smooth downward-arched seam sitting 14% above lower margin
+     ay_close = ay_l + 0.14 * span_u
+-    # Tiny 0.9 deg over-seal along the central fissure ensures zero sclera hairline at L2 subdivision
+-    seal_rad = math.radians(0.9) * (np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.75)
++    # Gentle 1.4 deg over-seal along the fissure guarantees airtight L2 skin contact (0 sclera sliver!)
++    seal_rad = math.radians(1.4) * (np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.65)
+ 
+     # Smooth horizontal envelope for squint/wide/gaze proportional to real opening `span_u`
+-    open_norm = span_u / max(1e-5, math.radians(up_deg * 1.075 + lo_deg * 1.045))
++    open_norm = span_u / max(1e-5, math.radians(up_deg * 1.155 + lo_deg * 1.115))
+     gaze_follow = (
+         (0.48 * state.gaze_pitch_rad if state.gaze_pitch_rad > 0.0 else 0.28 * state.gaze_pitch_rad)
+         * (1.0 - blink)
+@@ -621,13 +622,14 @@
+             ay_mid = 0.5 * (ay_u + ay_l)
+             is_upper = ay_e >= ay_mid
+ 
+-            # Strictly monotonic C2 stretch across `[ay_u, ay_u + 34 deg]` (upper) & `[ay_l - 24 deg, ay_l]` (lower):
+-            # guarantees `d(ay_new)/d(ay_e) > 0` EVERYWHERE -> zero crease fold-back or double line on blink!
+-            s_up = np.clip((ay_e - ay_u) / math.radians(34.0), 0.0, 1.0)
+-            s_lo = np.clip((ay_l - ay_e) / math.radians(24.0), 0.0, 1.0)
+-            w_rad_up = (1.0 - s_up) ** 1.55
+-            w_rad_lo = (1.0 - s_lo) ** 1.55
+-            w_r_fade = 1.0 - _smootherstep_arr(eye_r * 1.38, eye_r * 2.05, r_e)
++            # Pin `w_rad_up = 1.0` across the ENTIRE tarsal margin (`ring_4` waterline + `ring_3` lash-root rim,
++            # up to `ay_u + 4.8 deg`) and `w_rad_lo = 1.0` down to `ay_l - 3.6 deg`, then stretch monotonically
++            # up toward the brow/cheek so skin & dark ciliary rim seal 100% together with ZERO double-line split!
++            s_up = np.clip((ay_e - (ay_u + math.radians(4.8))) / math.radians(33.0), 0.0, 1.0)
++            s_lo = np.clip(((ay_l - math.radians(3.6)) - ay_e) / math.radians(23.0), 0.0, 1.0)
++            w_rad_up = (1.0 - s_up) ** 1.45
++            w_rad_lo = (1.0 - s_lo) ** 1.45
++            w_r_fade = 1.0 - _smootherstep_arr(eye_r * 1.52, eye_r * 2.15, r_e)
+ 
+             d_ay = np.where(
+                 is_upper,
+@@ -881,10 +883,14 @@
+         ay_mid = 0.5 * (ay_u + ay_l)
+         is_up_l = ay >= ay_mid
+ 
+-        # Subtle downward lash-tip curl relaxation on blink (`r > 1.12 * eye_r`) so closed lashes never stick upward!
+-        tip_w = _smoothstep_arr(eye_r * 1.11, eye_r * 1.24, r)
+-        lash_relax = -blink_s * math.radians(8.5) * tip_w
+-        d_ay = np.where(is_up_l, d_up_u + lash_relax, d_lo_u)
++        # Lock upper & lower lash roots 1:1 to the exact closed tarsal margin (`ay_close`) so lashes NEVER detach
++        # from the upper lid skin or split into two separate curved brackets!
++        tip_w = _smoothstep_arr(eye_r * 1.12, eye_r * 1.24, r)
++        up_relax = -blink_s * math.radians(2.6) * tip_w
++        lo_tuck = +blink_s * math.radians(2.2) * tip_w
++        up_seat_bias = +blink_s * math.radians(1.6)
++        lo_seat_bias = -blink_s * math.radians(0.8)
++        d_ay = np.where(is_up_l, d_up_u + up_seat_bias + up_relax, d_lo_u + lo_seat_bias + lo_tuck)
+ 
+         out[side_idx] = _rotate_eye_vertices_spherical(
+             out[side_idx], ctr, eye_r, d_ay, min_r_ratio=1.048, cornea_bulge=0.056,
+@@ -925,12 +931,20 @@
+         _, d_lo_u, _, _ = _eval_exact_lid_deltas_at_u(u_ap, sp, state, config, is_right=is_r)
+         w_men = _smootherstep_arr(-0.82, -0.45, u_ap)
+         d_ay = d_lo_u * w_men
+-        active = np.abs(d_ay) > 1e-5
++        blink_s = state.blink_R if is_r else state.blink_L
++        active = (np.abs(d_ay) > 1e-5) | (blink_s > 1e-4)
+         if np.any(active):
+             act_i = side_idx[active]
+-            out[act_i] = _rotate_eye_vertices_spherical(
++            rot_w = _rotate_eye_vertices_spherical(
+                 out[act_i], ctr, eye_r, d_ay[active], min_r_ratio=1.022, cornea_bulge=0.056,
+             )
++            if blink_s > 1e-4:
++                rel_w = rot_w - ctr[None, :]
++                r_w = np.maximum(1e-6, np.linalg.norm(rel_w, axis=1, keepdims=True))
++                tuck_r = (0.024 * eye_r) * blink_s * w_men[active, None]
++                r_tucked = np.maximum(eye_r * 1.022, r_w - tuck_r)
++                rot_w = ctr[None, :] + rel_w * (r_tucked / r_w)
++            out[act_i] = rot_w
+     return out.astype(np.float32)
+ 
+ 
+@@ -949,6 +963,51 @@
+     real 3D parted lips and interior cavity shading replace flat vertex darkening automatically.
+     """
+     return base_colors
++
++
++def compute_mouth_interior_colors(
++    base_colors: np.ndarray,
++    state: FacialState3D,
++    *,
++    part_ranges: Optional[Mapping[str, Tuple[int, int]]] = None,
++) -> np.ndarray:
++    """
++    Modulates 3D mouth interior vertex colors by real intra-oral light admission:
++      - Closed lips (`jaw_open ~ 0`): deep oral occlusion (`x 0.16`) so zero white enamel pixel can ever
++        bleed through a grazing sub-pixel edge!
++      - Pursed `"OO"` (`mouth_pucker -> 1`): shadowed interior (`x 0.30`) so pursed lips show a realistic
++        dark hollow rather than glowing teeth.
++      - Open speech (`Viseme D AA`, `C`, `E`): natural key light on upper front incisors (`x 0.96`),
++        soft upper-lip cast shadow on lower teeth (`x 0.78`), warm moist bounce on tongue (`x 0.84`),
++        and rich dark oropharynx backdrop (`x 0.55`).
++    """
++    if len(base_colors) == 0:
++        return base_colors
++
++    _t_o = max(0.0, min(1.0, (float(state.jaw_open) - 0.06) / (0.52 - 0.06)))
++    open_l = _t_o * _t_o * _t_o * (10.0 + _t_o * (-15.0 + 6.0 * _t_o))
++    pucker_occl = 1.0 - 0.72 * min(1.0, float(state.mouth_pucker) + 0.30 * float(state.mouth_funnel))
++    light_in = max(0.0, min(1.0, open_l * pucker_occl))
++
++    out_c = base_colors.astype(np.float32, copy=True)
++    if not part_ranges:
++        s_all = 0.16 + 0.80 * light_in
++        out_c[:, :3] *= np.float32(s_all)
++        return out_c
++
++    part_scales = {
++        "upper_teeth": 0.16 + 0.80 * light_in,
++        "upper_gums":  0.14 + 0.64 * light_in,
++        "lower_teeth": 0.14 + 0.66 * light_in,
++        "lower_gums":  0.12 + 0.56 * light_in,
++        "tongue":      0.14 + 0.70 * light_in,
++        "backdrop":    0.18 + 0.38 * light_in,
++    }
++    for pname, sc in part_scales.items():
++        if pname in part_ranges:
++            s0, s1 = part_ranges[pname]
++            out_c[s0:s1, :3] *= np.float32(sc)
++    return out_c
+ 
+ 
+ def deform_mouth_interior_rest(
+@@ -1026,6 +1085,7 @@
+     "VISEME_BLENDSHAPES",
+     "apply_facial_skin_colors",
+     "apply_facial_skin_morph_rest",
++    "compute_mouth_interior_colors",
+     "deform_eye_wet_rest",
+     "deform_eyelashes_rest",
+     "deform_mouth_interior_rest",
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -1566,7 +1566,7 @@
+     m_ring_5: List[int] = []
+     m_ring_6: List[int] = []
+ 
+-    z_cav_back = float(sp.head_cz) + float(sp.rz_front) * 0.14
++    z_cav_back = float(sp.head_cz) + float(sp.rz_front) * 0.02
+     m_hw_s = float(sp.mouth_half_w)
+     ry_m = float(sp.ry)
+     rx_m = float(sp.rx)
+@@ -1593,27 +1593,27 @@
+ 
+         if is_m_up:
+             y_r2 = part_y_k + lip_h_u_k
+-            y_r3 = part_y_k + lip_h_u_k * 0.46
+-            y_r4 = part_y_k + 0.008
++            y_r3 = part_y_k + lip_h_u_k * 0.44
++            # Zero-slit airtight rest seal: `r4` & `r5` form a flat horizontal contact shelf along `part_y_k`!
++            y_r4 = part_y_k + 0.002
+             z_r2_surf = _mouth_surf_pt(x_lip_k, y_r2)[2]
+             z_r2 = z_r2_surf - rx_m * (0.022 * env_k)
+             z_r3_target = z_bar_k + rx_m * lf_m * (0.044 * env_k + 0.010 * _gauss(u_m, 0.18))
+             z_r3 = max(z_r2 + rx_m * 0.003 * (1.0 - 0.85 * env_k), z_r3_target)
+             z_r4 = min(z_r3 - rx_m * 0.020, z_bar_k - rx_m * (0.018 * env_k + 0.022 * (1.0 - env_k)))
+-            # Flush inner labial shelf (`part_y + 0.014`) seals closed lips cleanly at L2 Catmull-Clark!
+-            y_r5 = part_y_k + 0.014 + ry_m * (0.004 * env_k)
+-            y_r6 = float(sp.mouth_y) + ry_m * (0.110 + 0.050 * env_k)
++            y_r5 = part_y_k + 0.004
++            y_r6 = float(sp.mouth_y) + ry_m * (0.115 + 0.055 * env_k)
+         elif is_m_lo:
+             y_r2 = part_y_k - lip_h_l_k
+-            y_r3 = part_y_k - lip_h_l_k * 0.44
+-            y_r4 = part_y_k - 0.008
++            y_r3 = part_y_k - lip_h_l_k * 0.42
++            y_r4 = part_y_k - 0.002
+             z_r2_surf = _mouth_surf_pt(x_lip_k, y_r2)[2]
+             z_r2 = z_r2_surf - rx_m * (0.014 * env_k)
+             z_r3_target = z_bar_k + rx_m * (0.022 if sp.is_child else 0.020) * lf_m * env_k - rx_m * 0.020 * env_k
+             z_r3 = max(z_r2 + rx_m * 0.003 * (1.0 - 0.85 * env_k), z_r3_target)
+             z_r4 = min(z_r3 - rx_m * 0.020, z_bar_k - rx_m * (0.028 * env_k + 0.022 * (1.0 - env_k)))
+-            y_r5 = part_y_k - 0.014 - ry_m * (0.004 * env_k)
+-            y_r6 = float(sp.mouth_y) - ry_m * (0.110 + 0.050 * env_k)
++            y_r5 = part_y_k - 0.004
++            y_r6 = float(sp.mouth_y) - ry_m * (0.115 + 0.055 * env_k)
+         else:
+             # Commissure corner (`k=0, 12`): exact monotonic swell matching adjacent lip stations (`0` bowties!)
+             y_r2 = part_y_k
+@@ -1637,12 +1637,12 @@
+         z_r1 = _mouth_macro_z(x_r1, y_r1)
+         p1_m = np.array([x_r1, y_r1, z_r1], dtype=np.float64)
+ 
+-        z_r5 = z_r4 - rx_m * 0.135
++        z_r5 = z_r4 - rx_m * 0.155
+         x_r5 = x_lip_k * (0.955 if not is_m_corner else 0.925)
+         p5_m = np.array([x_r5, y_r5, z_r5], dtype=np.float64)
+ 
+-        x_r6 = u_m * m_hw_s * 1.04
+-        z_r6 = max(z_cav_back, z_r5 - rx_m * 0.36)
++        x_r6 = u_m * m_hw_s * 1.05
++        z_r6 = max(z_cav_back, z_r5 - rx_m * 0.50)
+         p6_m = np.array([x_r6, y_r6, z_r6], dtype=np.float64)
+ 
+         m_ring_1.append(builder.add_vert((float(p1_m[0]), float(p1_m[1]), float(p1_m[2])), {b_head: 1.0}, tether=1.0, ao=1.0))
+@@ -2548,6 +2548,32 @@
+                         upd_m[ii_m] = sv[vi] * 0.65 + avg_p * 0.35
+                     sv[m_out_idx] = upd_m
+ 
++            # Exact post-subdivision closed-lip contact seal: cancels L2 Catmull-Clark pull-apart along the
++            # inner wet lip seam (`role == 1` upper & `role == 2` lower) so Neutral lips seal 100.0% airtight!
++            m_hw_s2 = max(1e-4, float(sp.mouth_half_w))
++            ry_s2 = float(sp.ry)
++            lip_se_idx = np.nonzero((mouth_vert_role == 1) | (mouth_vert_role == 2))[0]
++            for vi in lip_se_idx:
++                px_l = float(sv[vi, 0])
++                py_l = float(sv[vi, 1])
++                u_l = max(-1.05, min(1.05, px_l / m_hw_s2))
++                env_l = (1.0 - _smootherstep(0.0, 1.02, abs(u_l))) ** 0.75
++                if env_l <= 1e-4:
++                    continue
++                part_y_l = float(sp.mouth_y) - ry_s2 * 0.008 * _gauss(u_l, 0.18) + ry_s2 * 0.015 * (u_l * u_l)
++                if int(mouth_vert_role[vi]) == 1:
++                    d_up = py_l - part_y_l
++                    if d_up < ry_s2 * 0.028:
++                        w_seal = (1.0 - _smootherstep(0.0, ry_s2 * 0.028, max(0.0, d_up))) * env_l
++                        y_tgt = part_y_l - 0.032 * env_l
++                        sv[vi, 1] = np.float32(py_l * (1.0 - w_seal) + y_tgt * w_seal)
++                else:
++                    d_lo = part_y_l - py_l
++                    if d_lo < ry_s2 * 0.028:
++                        w_seal = (1.0 - _smootherstep(0.0, ry_s2 * 0.028, max(0.0, d_lo))) * env_l
++                        y_tgt = part_y_l + 0.032 * env_l
++                        sv[vi, 1] = np.float32(py_l * (1.0 - w_seal) + y_tgt * w_seal)
++
+             cav_idx = np.nonzero((mouth_vert_role >= 4) & (mouth_vert_role <= 6))[0]
+             if len(cav_idx) > 0:
+                 z_front_m = float(sp.head_cz) + float(sp.rz_front) * 0.90
+@@ -4294,8 +4320,9 @@
+     sin_pm = max(-0.985, min(0.985, (m_y - float(sp.head_cy)) / max(1e-4, ry)))
+     vl_pm = math.asin(sin_pm) / (0.5 * math.pi)
+     _, _, z_mac_m = _eval_craniofacial_macro(0.0, vl_pm, sp, config)
+-    z_arch_up_apex = float(z_mac_m) - rx * 0.140
+-    z_arch_lo_apex = z_arch_up_apex - rx * 0.030
++    # Shift dental arches cleanly back inside the oral vestibule (`-0.215 * rx` -> ~1.65u behind closed lips!)
++    z_arch_up_apex = float(z_mac_m) - rx * 0.215
++    z_arch_lo_apex = z_arch_up_apex - rx * 0.032
+ 
+     arch_rx_up = m_hw * 0.84
+     arch_rz_up = rx * 0.27
+@@ -4337,8 +4364,8 @@
+         arx = (arch_rx_up * 1.02) if is_upper else (arch_rx_lo * 1.02)
+         arz = (arch_rz_up * 1.02) if is_upper else (arch_rz_lo * 1.02)
+         zc = z_ctr_up if is_upper else z_ctr_lo
+-        y_gum_edge = (m_y + ry * 0.056) if is_upper else (m_y - ry * 0.054)
+-        y_gum_root = (m_y + ry * 0.130) if is_upper else (m_y - ry * 0.125)
++        y_gum_edge = (m_y + ry * 0.068) if is_upper else (m_y - ry * 0.062)
++        y_gum_root = (m_y + ry * 0.140) if is_upper else (m_y - ry * 0.132)
+         thick = rx * 0.055
+ 
+         n_a = 28
+@@ -4387,8 +4414,8 @@
+                 (11.5, 0.86, 1.08, 0.00),
+                 (12.2, 0.80, 1.10, 0.00),
+             )
+-            h_base = ry * 0.082
+-            y_gum = m_y + ry * 0.066
++            h_base = ry * 0.072
++            y_gum = m_y + ry * 0.074
+             dir_y = -1.0
+         else:
+             half_specs = (
+@@ -4399,8 +4426,8 @@
+                 (11.5, 0.88, 1.06, 0.00),
+                 (12.0, 0.82, 1.08, 0.00),
+             )
+-            h_base = ry * 0.066
+-            y_gum = m_y - ry * 0.064
++            h_base = ry * 0.060
++            y_gum = m_y - ry * 0.068
+             dir_y = +1.0
+ 
+         tooth_list: List[Tuple[float, float, float, float, float]] = []
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -2604,8 +2604,8 @@
+             cull_backfaces=False,
+             roughness=0.16,
+             metallic=0.0,
+-            ambient=0.38,
+-            wrap_diffuse=0.52,
++            ambient=0.26,
++            wrap_diffuse=0.44,
+             sss_strength=0.0,
+             specular_strength=0.72,
+             clearcoat=0.82,
+@@ -3633,7 +3633,12 @@
+             if mesh_head_brows is not None:
+                 mesh_head_brows.update_geometry(verts=hb_v, normals=hb_n)
+             if mesh_head_mouth is not None:
+-                mesh_head_mouth.update_geometry(verts=hm_v, normals=hm_n)
++                from .facial import compute_mouth_interior_colors, resolve_facial_state_3d
++
++                _m_cols_r = compute_mouth_interior_colors(
++                    head_3d.mouth_colors, resolve_facial_state_3d(rig), part_ranges=head_3d.mouth_part_ranges,
++                )
++                mesh_head_mouth.update_geometry(verts=hm_v, normals=hm_n, colors=_m_cols_r)
+             if hair_3d is not None and (mesh_head_hair_cap is not None or mesh_head_hair_cards is not None):
+                 hcap_v, hcap_n, hcrd_v, hcrd_n = deform_hair_3d(hair_3d, dq_r, dq_d, posed_quats)
+                 if mesh_head_hair_cap is not None:
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -37,7 +37,7 @@
+     compute_garment_dynamic_ao_numba,
+     compute_hem_cast_shadow_on_legs_numba,
+ )
+-from .facial import apply_facial_skin_colors, resolve_facial_state_3d
++from .facial import apply_facial_skin_colors, compute_mouth_interior_colors, resolve_facial_state_3d
+ from .hair import (
+     _HAIR_ATLAS_SIZE,
+     _HAIR_NORM_SIZE,
+@@ -519,8 +519,8 @@
+             cull_backfaces=False,
+             roughness=0.16,
+             metallic=0.0,
+-            ambient=0.38,
+-            wrap_diffuse=0.52,
++            ambient=0.26,
++            wrap_diffuse=0.44,
+             sss_strength=0.0,
+             specular_strength=0.72,
+             clearcoat=0.82,
+@@ -732,7 +732,16 @@
+             if st["mesh_head_brows"] is not None and d.head_brow_verts is not None:
+                 st["mesh_head_brows"].update_geometry(verts=d.head_brow_verts, normals=d.head_brow_norms)
+             if st["mesh_head_mouth"] is not None and d.head_mouth_verts is not None:
+-                st["mesh_head_mouth"].update_geometry(verts=d.head_mouth_verts, normals=d.head_mouth_norms)
++                m_cols = (
++                    compute_mouth_interior_colors(
++                        ch.head.mouth_colors, f_state, part_ranges=ch.head.mouth_part_ranges,
++                    )
++                    if ch.head is not None
++                    else None
++                )
++                st["mesh_head_mouth"].update_geometry(
++                    verts=d.head_mouth_verts, normals=d.head_mouth_norms, colors=m_cols,
++                )
+             if st["mesh_hair_cap"] is not None and d.hair_cap_verts is not None:
+                 st["mesh_hair_cap"].update_geometry(verts=d.hair_cap_verts, normals=d.hair_cap_norms)
+             if st["mesh_hair_cards"] is not None and d.hair_cards_verts is not None:
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -306,3 +306,51 @@
+         assert np.all(np.isfinite(d.head_eyelash_verts))
+         assert np.all(np.isfinite(d.head_eye_wet_verts))
+         assert np.all(np.isfinite(d.head_mouth_verts))
++
++
++def test_pass1_airtight_closed_mouth_recessed_teeth_and_locked_eyelid_lashes() -> None:
++    """Locks Pass 1 studio realism invariants: 0-slit closed mouth, backward-shifted teeth, intra-oral light & locked blink lashes."""
++    from engine.characters.three_d.facial import compute_mouth_interior_colors, resolve_facial_state_3d
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    role_r = ch.body.mouth_vert_role[ch.body.mesh.render_sim_idx]
++    pr = ch.head.mouth_part_ranges
++    assert pr is not None
++
++    # 1. Neutral mouth seals 100% airtight (gap <= 0.02u) & teeth sit well behind closed lips (>= 1.4u)
++    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
++    bv0 = d0.body_verts
++    up_lip = (role_r == 1) & (np.abs(bv0[:, 0]) < 1.2)
++    lo_lip = (role_r == 2) & (np.abs(bv0[:, 0]) < 1.2)
++    rest_gap = float(bv0[up_lip, 1].min() - bv0[lo_lip, 1].max())
++    assert rest_gap <= 0.02, f"Closed Neutral lips have visible gap: {rest_gap:+.3f}u"
++    ut0, ut1 = pr["upper_teeth"]
++    teeth_margin = float(bv0[up_lip, 2].min() - d0.head_mouth_verts[ut0:ut1, 2].max())
++    assert teeth_margin >= 1.40, f"Teeth not shifted backward enough behind closed lips ({teeth_margin:+.2f}u)"
++
++    # 2. Intra-oral light occlusion: dark when closed/pursed, luminous on open Viseme D AA
++    c_closed = compute_mouth_interior_colors(ch.head.mouth_colors, resolve_facial_state_3d(ch), part_ranges=pr)
++    ch.set_viseme("D", 1.0)
++    c_open = compute_mouth_interior_colors(ch.head.mouth_colors, resolve_facial_state_3d(ch), part_ranges=pr)
++    assert float(c_closed[ut0:ut1, :3].max()) < 0.22, "Closed mouth teeth must stay dark-occluded"
++    assert float(c_open[ut0:ut1, :3].max()) > 0.80, "Open Viseme D upper incisors must be naturally lit"
++
++    # 3. Blink 1.0: skin seals completely (`gap <= 0.0 deg`) AND upper lashes stay locked to upper lid skin!
++    ch.reset_pose().set_blink(1.0)
++    d_bl = ch.deform(include_garment=False, include_hair=False)
++    ctr_l = np.array([-float(sp.eye_x), float(sp.eye_y), float(sp.eye_cz)], dtype=np.float64)
++    rel0 = bv0.astype(np.float64) - ctr_l[None, :]
++    r0 = np.linalg.norm(rel0, axis=1)
++    bm_e = (bv0[:, 0] < 0.0) & (r0 >= float(sp.eye_r) * 0.96) & (rel0[:, 2] > float(sp.eye_r) * 0.35) & (np.abs(rel0[:, 0]) < 0.9) & (np.abs(rel0[:, 1]) < float(sp.eye_open_ry) * 2.5)
++    ay0 = np.degrees(np.arcsin(np.clip(rel0[bm_e, 1] / r0[bm_e], -1.0, 1.0)))
++    rel1 = d_bl.body_verts[bm_e].astype(np.float64) - ctr_l[None, :]
++    ay1 = np.degrees(np.arcsin(np.clip(rel1[:, 1] / np.linalg.norm(rel1, axis=1), -1.0, 1.0)))
++    skin_gap_deg = float(ay1[ay0 >= 0.0].min() - ay1[ay0 < 0.0].max())
++    assert skin_gap_deg <= 0.0, f"Blink 1.0 eyelid skin left open gap: {skin_gap_deg:+.2f} deg"
++
++    skin_up_y = float(d_bl.body_verts[bm_e][ay0 >= 0.0, 1].min())
++    lv0, lv1 = d0.head_eyelash_verts, d_bl.head_eyelash_verts
++    up_lm = (lv0[:, 0] < 0.0) & (np.abs(lv0[:, 0] - ctr_l[0]) < 0.8) & (lv0[:, 1] >= ctr_l[1])
++    lash_up_y = float(lv1[up_lm, 1].mean())
++    assert abs(lash_up_y - skin_up_y) < 0.30, f"Upper lashes detached from closed lid skin (lash={lash_up_y:.2f} vs skin={skin_up_y:.2f})"
