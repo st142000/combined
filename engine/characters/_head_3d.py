@@ -142,6 +142,16 @@ class Head3DData:
     neck_head_blend: Optional[np.ndarray] = None
     is_welded: bool = False
     ear_mesh: Optional[WatertightHumanoidData] = None
+    eye_sphere_verts_l: Optional[np.ndarray] = None
+    eye_sphere_verts_r: Optional[np.ndarray] = None
+    eyelash_verts: Optional[np.ndarray] = None
+    eyelash_norms: Optional[np.ndarray] = None
+    eyelash_tris: Optional[np.ndarray] = None
+    eyelash_colors: Optional[np.ndarray] = None
+    eye_wet_verts: Optional[np.ndarray] = None
+    eye_wet_norms: Optional[np.ndarray] = None
+    eye_wet_tris: Optional[np.ndarray] = None
+    eye_wet_colors: Optional[np.ndarray] = None
 
 
 def _smoothstep(edge0: float, edge1: float, x: float) -> float:
@@ -2093,9 +2103,12 @@ def apply_welded_head_detail_and_harmonic_neck(
                 dz_e = pz - float(sp.eye_cz)
                 if dz_e > 0.0:
                     dist_e = math.sqrt(dx_e * dx_e + dy_e * dy_e + dz_e * dz_e)
-                    alpha_v = math.acos(max(-1.0, min(1.0, dz_e / max(1e-5, dist_e))))
-                    c_dome = cornea_b * ((1.0 - _smoothstep(0.0, alpha_c, alpha_v)) ** 1.15)
-                    r_min = eye_r_s * (1.015 + c_dome)
+                    ax_g = math.atan2(abs(dx_e), max(1e-5, dz_e))
+                    ay_g = math.asin(max(-1.0, min(1.0, abs(dy_e) / max(1e-5, dist_e))))
+                    # Gaze-safe corneal clearance dome covering full +-24 deg horizontal & +-18 deg vertical eye rotation
+                    u_cor_gaze = math.hypot(ax_g / math.radians(44.0), ay_g / math.radians(33.0))
+                    c_dome_gaze = (cornea_b + 0.008) * (1.0 - _smoothstep(0.55, 1.08, u_cor_gaze))
+                    r_min = eye_r_s * (1.020 + c_dome_gaze)
                     if dist_e < r_min and dist_e > 1e-4:
                         sc_c = r_min / dist_e
                         sv[vi, 0] = np.float32(sgn_v * float(sp.eye_x) + dx_e * sc_c)
@@ -3362,11 +3375,21 @@ def _build_3d_eyelids(
         ax_car = sgn * (-math.radians(61.5))
         ay_u_c, ay_l_c = _eval_palpebral_opening(-0.96, up_deg, lo_deg, sp.eye_tilt_rad)
         ay_car = 0.5 * (ay_u_c + ay_l_c) - math.radians(0.9)
-        p_car = np.asarray(_sphere_pt(cx, cy, cz, r_ball * 1.028, ax_car, ay_car), dtype=np.float64)
-        rx_c, ry_c, rz_c = r_ball * 0.055, r_ball * 0.045, r_ball * 0.036
+        # Orient medial lacrimal caruncle in the local sclera tangent frame `(tan_c, up_c, rad_c)` at `1.044 * r_ball`
+        # with radial thickness `0.022 * r_ball` -> innermost point stays >= `1.022 * r_ball` (ZERO sclera clipping!)
+        p_car = np.asarray(_sphere_pt(cx, cy, cz, r_ball * 1.044, ax_car, ay_car), dtype=np.float64)
+        rad_c = p_car - np.array([cx, cy, cz], dtype=np.float64)
+        rad_c /= max(1e-6, float(np.linalg.norm(rad_c)))
+        up_c = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+        up_c -= rad_c * float(np.dot(up_c, rad_c))
+        up_c /= max(1e-6, float(np.linalg.norm(up_c)))
+        tan_c = np.cross(up_c, rad_c)
+        tan_c /= max(1e-6, float(np.linalg.norm(tan_c)))
+        rt_c, ru_c, rr_c = r_ball * 0.048, r_ball * 0.042, r_ball * 0.022
         nm_c, nl_c = 10, 6
         c_top = len(all_v)
-        all_v.append((float(p_car[0]), float(p_car[1] + ry_c), float(p_car[2])))
+        pt_top_c = p_car + up_c * ru_c
+        all_v.append((float(pt_top_c[0]), float(pt_top_c[1]), float(pt_top_c[2])))
         all_c.append(caruncle_col)
         ring_c: List[int] = []
         for jj in range(1, nl_c):
@@ -3375,14 +3398,12 @@ def _build_3d_eyelids(
             ring_c.append(len(all_v))
             for ii in range(nm_c):
                 ph_c = 2.0 * math.pi * (ii / float(nm_c))
-                all_v.append((
-                    float(p_car[0] + rx_c * st_c * math.cos(ph_c)),
-                    float(p_car[1] + ry_c * ct_c),
-                    float(p_car[2] + rz_c * st_c * math.sin(ph_c)),
-                ))
+                pt_e = p_car + tan_c * (rt_c * st_c * math.cos(ph_c)) + up_c * (ru_c * ct_c) + rad_c * (rr_c * st_c * math.sin(ph_c))
+                all_v.append((float(pt_e[0]), float(pt_e[1]), float(pt_e[2])))
                 all_c.append(caruncle_col)
         c_bot = len(all_v)
-        all_v.append((float(p_car[0]), float(p_car[1] - ry_c), float(p_car[2])))
+        pt_bot_c = p_car - up_c * ru_c
+        all_v.append((float(pt_bot_c[0]), float(pt_bot_c[1]), float(pt_bot_c[2])))
         all_c.append(caruncle_col)
         for ii in range(nm_c):
             inxt = (ii + 1) % nm_c
@@ -3414,8 +3435,8 @@ def _build_3d_eyelids(
             ax_m = sgn * (u_ap * 0.86 * ang_x_max)
             _, ay_l_m = _eval_palpebral_opening(u_ap, up_deg * 1.075, lo_deg * 1.045, sp.eye_tilt_rad)
             c_pad = 0.054 * _gauss(u_ap, 0.44)
-            # Seat strictly flush on the welded L2 sclera-hugged lower waterline shelf (zero floating gap!)
-            p_m = np.asarray(_sphere_pt(cx, cy, cz, r_ball * (1.020 + c_pad * 0.30), ax_m, ay_l_m - math.radians(1.10)), dtype=np.float64)
+            # Seat cleanly outside the gaze-safe sclera/cornea surface across the full lower waterline (zero clips!)
+            p_m = np.asarray(_sphere_pt(cx, cy, cz, r_ball * (1.036 + c_pad * 0.55), ax_m, ay_l_m - math.radians(1.05)), dtype=np.float64)
             rad_d = p_m - np.array([cx, cy, cz], dtype=np.float64)
             rad_d /= max(1e-6, float(np.linalg.norm(rad_d)))
             up_d = np.array([0.0, 1.0, 0.0], dtype=np.float64)
@@ -3454,20 +3475,201 @@ def _build_3d_eyelids(
                 else:
                     all_t.append((c_id, r0 + kn, r0 + k))
 
+    def _add_lower_lash_fringe(cx: float, cy: float, cz: float, sgn: float) -> None:
+        """
+        Appends a delicate, feathered 3D outer lower eyelash accent curling gently forward & downward
+        along the outer two-thirds of the lower ciliary margin (fine natural wispy taper, never heavy!).
+        """
+        n_ls = 22
+        n_lr = 6
+        l_starts: List[int] = []
+        lo_len_max = r_ball * ((0.088 if is_fem else (0.072 if sp.is_child else 0.056)) * (1.0 + 0.22 * lash_boost))
+        lo_th_base = max(0.026, r_ball * ((0.014 if (is_fem or sp.is_child) else 0.011) * (1.0 + 0.18 * lash_boost)))
+        lo_lash_col = (
+            min(1.0, lash_col[0] * 1.18 + 0.03),
+            min(1.0, lash_col[1] * 1.16 + 0.03),
+            min(1.0, lash_col[2] * 1.14 + 0.02),
+            1.0,
+        )
+        for i in range(n_ls + 1):
+            t_l = i / float(n_ls)
+            u_ap = -0.15 + 1.09 * t_l  # subtle mid-lateral start -> outer lateral canthus (`+0.94`)
+            u = u_ap * 0.86
+            ax = sgn * (u * ang_x_max)
+            up_l = (up_deg * 1.075) if welded_eyelids else up_deg
+            lo_l = (lo_deg * 1.045) if welded_eyelids else lo_deg
+            ay_u_raw, ay_l_raw = _eval_palpebral_opening(u_ap, up_l, lo_l, sp.eye_tilt_rad)
+            open_env = max(0.0, (ay_u_raw - ay_l_raw) / max(1e-4, math.radians(up_l + lo_l)))
+            cornea_pad = 0.054 * _gauss(u_ap, 0.44)
+            th_sc = 0.58 + 0.42 * (open_env ** 0.72)
+
+            r_root = r_ball * (1.024 + cornea_pad * 0.52 + (0.048 if welded_eyelids else 0.052) * th_sc)
+            ay_root = ay_l_raw - math.radians(1.65 if welded_eyelids else 1.25) * (0.55 + 0.45 * open_env)
+
+            tuft_mod = 1.0 + 0.14 * math.sin(t_l * 23.0 + 0.4) + 0.08 * math.cos(t_l * 39.0)
+            env_l = (math.sin(math.pi * t_l) ** 0.78) * (0.35 + 0.65 * _smoothstep(0.10, 0.75, t_l))
+            l_len = lo_len_max * env_l * (0.88 + 0.12 * tuft_mod)
+            l_th = lo_th_base * (0.28 + 0.72 * env_l)
+
+            p_root = np.asarray(_sphere_pt(cx, cy, cz, r_root, ax, ay_root), dtype=np.float64)
+            rad_dir = p_root - np.array([cx, cy, cz], dtype=np.float64)
+            rad_dir /= max(1e-6, float(np.linalg.norm(rad_dir)))
+            curl_dir = rad_dir * 0.86 + np.array([sgn * 0.18 * max(0.0, u_ap), -0.44, 0.24], dtype=np.float64)
+            curl_dir /= max(1e-6, float(np.linalg.norm(curl_dir)))
+            up_n = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+            up_n -= curl_dir * float(np.dot(up_n, curl_dir))
+            up_n /= max(1e-6, float(np.linalg.norm(up_n)))
+
+            p_mid = p_root + curl_dir * (l_len * 0.55) + up_n * (l_len * 0.04)
+            p_tip = p_root + curl_dir * l_len - up_n * (l_len * 0.14)
+            c_tip = (min(1.0, lo_lash_col[0] * 1.15 + 0.03), min(1.0, lo_lash_col[1] * 1.14 + 0.03), min(1.0, lo_lash_col[2] * 1.10 + 0.02), 1.0)
+            ring_6 = (
+                (p_root - up_n * (l_th * 0.65), lo_lash_col),
+                (p_mid  - up_n * (l_th * 0.30), lo_lash_col),
+                (p_tip,                         c_tip),
+                (p_tip  + up_n * (l_th * 0.14), c_tip),
+                (p_mid  + up_n * (l_th * 0.38), lo_lash_col),
+                (p_root + up_n * (l_th * 0.68), lo_lash_col),
+            )
+            l_starts.append(len(all_v))
+            for pt_v, col_v in ring_6:
+                all_v.append((float(pt_v[0]), float(pt_v[1]), float(pt_v[2])))
+                all_c.append(col_v)
+
+        flip_l = sgn < 0.0
+        for i in range(n_ls):
+            ra, rb = l_starts[i], l_starts[i + 1]
+            for k in range(n_lr):
+                kn = (k + 1) % n_lr
+                if flip_l:
+                    all_t.append((ra + k, rb + kn, rb + k))
+                    all_t.append((ra + k, ra + kn, rb + kn))
+                else:
+                    all_t.append((ra + k, rb + k, rb + kn))
+                    all_t.append((ra + k, rb + kn, ra + kn))
+        for end_i, is_start in ((0, True), (n_ls, False)):
+            r0 = l_starts[end_i]
+            ctr_p = np.mean(np.asarray(all_v[r0:r0 + n_lr], dtype=np.float64), axis=0)
+            c_id = len(all_v)
+            all_v.append((float(ctr_p[0]), float(ctr_p[1]), float(ctr_p[2])))
+            all_c.append(lo_lash_col)
+            c_fl = flip_l ^ is_start
+            for k in range(n_lr):
+                kn = (k + 1) % n_lr
+                if c_fl:
+                    all_t.append((c_id, r0 + k, r0 + kn))
+                else:
+                    all_t.append((c_id, r0 + kn, r0 + k))
+
+    # Build combined mesh AND track exact triangle ranges for material-separated wet vs lash rendering!
+    wet_tri_ranges: List[Tuple[int, int]] = []
+    lash_tri_ranges: List[Tuple[int, int]] = []
     for sgn in (-1.0, 1.0):
         cx = sgn * sp.eye_x
         if not welded_eyelids:
             _add_lid_shell(cx, sp.eye_y, sp.eye_cz, sgn, is_upper=True)
             _add_lid_shell(cx, sp.eye_y, sp.eye_cz, sgn, is_upper=False)
         else:
+            t0_w = len(all_t)
             _add_caruncle_and_tear_meniscus(cx, sp.eye_y, sp.eye_cz, sgn)
+            wet_tri_ranges.append((t0_w, len(all_t)))
+        t0_l = len(all_t)
         _add_upper_lash_fringe(cx, sp.eye_y, sp.eye_cz, sgn)
+        _add_lower_lash_fringe(cx, sp.eye_y, sp.eye_cz, sgn)
+        lash_tri_ranges.append((t0_l, len(all_t)))
 
     v_arr = np.asarray(all_v, dtype=np.float32)
     t_arr = np.asarray(all_t, dtype=np.uint32)
     n_arr = compute_normals_numba(v_arr, t_arr.astype(np.int32))
     c_arr = np.asarray(all_c, dtype=np.float32)
+
+    def _slice_submesh(ranges: List[Tuple[int, int]]) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+        if not ranges:
+            return None
+        tri_chunks = [t_arr[a:b] for (a, b) in ranges if b > a]
+        if not tri_chunks:
+            return None
+        sub_t_raw = np.vstack(tri_chunks)
+        uniq_v, inv = np.unique(sub_t_raw, return_inverse=True)
+        sub_v = v_arr[uniq_v].copy()
+        sub_t = inv.reshape(sub_t_raw.shape).astype(np.uint32)
+        sub_n = compute_normals_numba(sub_v, sub_t.astype(np.int32))
+        sub_c = c_arr[uniq_v].copy()
+        return sub_v, sub_n, sub_t, sub_c
+
+    _build_3d_eyelids._last_split = (_slice_submesh(lash_tri_ranges), _slice_submesh(wet_tri_ranges))
     return v_arr, n_arr, t_arr, c_arr
+
+
+def _apply_eyeball_socket_tuck(loc_pts: np.ndarray, radius: float) -> np.ndarray:
+    """
+    Applies the bony orbital socket containment tuck in HEAD SPACE (after eyeball gaze rotation!):
+      - Keeps 100% of the visible anterior fissure (`|ax_head| <= 60.5 deg`, `|ay_head| <= 34.0 deg`)
+        strictly full spherical radius (+ rotated corneal dome) -> ZERO collapsed posterior sclera
+        can EVER rotate into view at extreme yaw/pitch gaze!
+      - Smoothly tucks ONLY the invisible posterior hemisphere in head space so ZERO eyeball
+        can EVER protrude out of the lateral orbital wall in 88-deg side profile at any gaze angle!
+    """
+    pts = np.asarray(loc_pts, dtype=np.float64)
+    r_in = np.maximum(1e-6, np.linalg.norm(pts, axis=1))
+    dirs = pts / r_in[:, None]
+    nx, ny, nz = dirs[:, 0], dirs[:, 1], dirs[:, 2]
+    ax_keep = math.radians(60.5)
+    ay_keep = math.radians(34.0)
+    ax_v = np.arctan2(np.abs(nx), np.maximum(1e-5, nz))
+    ay_v = np.arcsin(np.clip(np.abs(ny), 0.0, 1.0))
+    u_el = np.hypot(ax_v / ax_keep, ay_v / ay_keep)
+    t_lin = np.clip((u_el - 0.98) / (1.24 - 0.98), 0.0, 1.0)
+    t_tuck = np.where(nz >= 0.0, t_lin * t_lin * (3.0 - 2.0 * t_lin), 1.0)
+    # Cap back-pole tuck at 0.44..0.50 * radius (matches exact rest socket geometry)
+    r_tucked = np.maximum(radius * 0.44, r_in - radius * 0.56 * t_tuck)
+    return (dirs * r_tucked[:, None]).astype(np.float32)
+
+
+def _eval_eyeball_lid_shadow_colors(
+    loc_pts: np.ndarray,
+    sp: HeadLandmarkSpecs,
+    config: Any,
+    sgn: float,
+    lid_drop_rad: float = 0.0,
+) -> np.ndarray:
+    """
+    Computes dynamic HEAD-SPACE upper-eyelid cast shadow & gentle orbital corner occlusion on eyeball
+    vertices AFTER gaze rotation so the arched eyelid shadow stays 100% locked under the real upper
+    eyelid (never slides down across the iris when looking downward or sideways!).
+    """
+    pts = np.asarray(loc_pts, dtype=np.float64)
+    r_in = np.maximum(1e-6, np.linalg.norm(pts, axis=1))
+    dirs = pts / r_in[:, None]
+    ax_h = np.arctan2(dirs[:, 0] * sgn, np.maximum(1e-5, dirs[:, 2]))
+    ay_h = np.arcsin(np.clip(dirs[:, 1], -1.0, 1.0))
+    up_deg, lo_deg, _ = _eye_optical_params(sp, config)
+    ax_span = math.radians(63.6)
+    u_ap = np.clip(ax_h / max(1e-5, ax_span), -1.0, 1.0)
+    t_pos = 0.5 * (u_ap + 1.0)
+    s_u = 4.0 * (np.maximum(0.0, t_pos) ** 0.84) * (np.maximum(0.0, 1.0 - t_pos) ** 1.18)
+    env_u = np.clip(s_u / 0.965, 0.0, 1.0) ** 0.78
+    med_dip = -math.radians(1.8) * (np.maximum(0.0, 1.0 - t_pos) ** 2.5)
+    canthal_y = float(sp.eye_tilt_rad) * 0.42 * u_ap + med_dip
+    ay_up_lid = math.radians(up_deg) * env_u + canthal_y - lid_drop_rad
+
+    # Soft arched cast shadow starting ~11.5 deg below the upper lid margin and deepening smoothly under the lid
+    dist_below_lid = ay_up_lid - ay_h  # positive below lid, <= 0 under lid
+    sh_t = np.clip((math.radians(11.5) - dist_below_lid) / math.radians(14.5), 0.0, 1.0)
+    sh_w = sh_t * sh_t * (3.0 - 2.0 * sh_t)
+    # Subtle medial/lateral canthal socket AO in far corners (`|u_ap| > 0.72`)
+    cn_t = np.clip((np.abs(u_ap) - 0.72) / 0.28, 0.0, 1.0)
+    cn_w = cn_t * cn_t * (3.0 - 2.0 * cn_t) * 0.14
+    vis_front = (dirs[:, 2] > 0.0).astype(np.float64)
+    # Slightly cool-violet plum lid shadow (living ambient sky shadow on wet eye, never muddy brown!)
+    c_r = 1.0 - vis_front * (0.36 * sh_w + cn_w * 0.75)
+    c_g = 1.0 - vis_front * (0.39 * sh_w + cn_w * 0.95)
+    c_b = 1.0 - vis_front * (0.33 * sh_w + cn_w * 0.90)
+    cols = np.ones((len(pts), 4), dtype=np.float32)
+    cols[:, 0] = np.clip(c_r, 0.48, 1.0).astype(np.float32)
+    cols[:, 1] = np.clip(c_g, 0.45, 1.0).astype(np.float32)
+    cols[:, 2] = np.clip(c_b, 0.50, 1.0).astype(np.float32)
+    return cols
 
 
 def _build_3d_eyeball_mesh(
@@ -3475,27 +3677,26 @@ def _build_3d_eyeball_mesh(
     radius: float,
     n_mer: int = 36,
     n_lat: int = 26,
+    sp: Optional[HeadLandmarkSpecs] = None,
+    config: Any = None,
+    sgn: float = 1.0,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Builds a closed watertight studio 3D eyeball mesh with optical pole along `+Z`:
       - True anatomical **3D Corneal Bulge** (`+0.052 * radius` smooth dome across `alpha < 24 deg`)
-        so ModernGL clearcoat catches a real glistening specular highlight in 0, 3/4, and 88-deg profile!
+        so ModernGL clearcoat catches real world-locked specular catchlights at every gaze & turnaround angle!
       - Nonlinear optical-pole UV mapping (`_eyeball_alpha_to_r_uv`) allocating 6.5x more pixels to the
         iris & cornea while keeping the entire visible sclera smoothly mapped.
-      - Keeps the entire visible cornea + sclera (`|ax| <= 62 deg`, `|ay| <= 29 deg`) a true spherical globe
-        while tapering the non-visible posterior globe smoothly inward to `0.50 * radius` inside the bony orbit.
+      - Stores un-tucked full spherical + corneal-dome vertices on `_build_3d_eyeball_mesh._last_sphere_verts`
+        so `deform_head_3d` can rotate the full sphere first and apply the bony orbital socket tuck in HEAD SPACE!
     """
     cx, cy, cz = center
     cornea_bulge_max = 0.052
     alpha_cornea = math.radians(24.5)
 
-    verts: List[Tuple[float, float, float]] = [(cx, cy, cz + radius * (1.0 + cornea_bulge_max))]
+    sphere_loc: List[Tuple[float, float, float]] = [(0.0, 0.0, radius * (1.0 + cornea_bulge_max))]
     uvs: List[Tuple[float, float]] = [(0.5, 0.5)]
 
-    # Keep 100% of visible anterior cornea + medial/lateral sclera (`|ax| <= 60 deg`) strictly spherical while
-    # tucking the invisible posterior hemisphere cleanly inside the recessed lateral wall for 0-split 88-deg profile!
-    ax_keep = math.radians(60.5)
-    ay_keep = math.radians(34.0)
     for j in range(1, n_lat):
         # Denser front-hemisphere rings (`^1.32`) give silky smooth curvature across the corneal dome & limbus!
         alpha = math.pi * ((j / float(n_lat)) ** 1.32)
@@ -3503,23 +3704,16 @@ def _build_3d_eyeball_mesh(
         r_uv = _eyeball_alpha_to_r_uv(alpha)
         # Smooth C2 corneal dome bulge (`+5.2%` radius at optical apex, tapering smoothly to 0 at limbus!)
         c_dome = cornea_bulge_max * ((1.0 - _smoothstep(0.0, alpha_cornea, alpha)) ** 1.15)
+        r_full = radius * (1.0 + c_dome)
         for i in range(n_mer):
             beta = 2.0 * math.pi * (i / float(n_mer))
             cb, sb = math.cos(beta), math.sin(beta)
             nx, ny, nz = sa * cb, sa * sb, ca
-            if nz >= 0.0:
-                ax_v = math.atan2(abs(nx), max(1e-5, nz))
-                ay_v = math.asin(min(1.0, abs(ny)))
-                u_el = math.hypot(ax_v / ax_keep, ay_v / ay_keep)
-                t_tuck = _smoothstep(0.98, 1.24, u_el)
-            else:
-                t_tuck = 1.0
-            r_eff = radius * (1.0 + c_dome - 0.56 * t_tuck)
-            verts.append((cx + r_eff * nx, cy + r_eff * ny, cz + r_eff * nz))
+            sphere_loc.append((r_full * nx, r_full * ny, r_full * nz))
             uvs.append((0.5 + r_uv * cb, 0.5 - r_uv * sb))
 
-    back_pole = len(verts)
-    verts.append((cx, cy, cz - radius * 0.50))
+    back_pole = len(sphere_loc)
+    sphere_loc.append((0.0, 0.0, -radius))
     uvs.append((0.5, 0.99))
 
     tris: List[Tuple[int, int, int]] = []
@@ -3538,16 +3732,25 @@ def _build_3d_eyeball_mesh(
         inxt = (i + 1) % n_mer
         tris.append((r_last + i, back_pole, r_last + inxt))
 
-    v_arr = np.asarray(verts, dtype=np.float32)
+    ctr_a = np.array([[cx, cy, cz]], dtype=np.float32)
+    sphere_loc_arr = np.asarray(sphere_loc, dtype=np.float32)
+    sphere_v_world = (ctr_a + sphere_loc_arr).astype(np.float32)
+    tucked_loc = _apply_eyeball_socket_tuck(sphere_loc_arr, radius)
+    v_arr = (ctr_a + tucked_loc).astype(np.float32)
     t_arr = np.asarray(tris, dtype=np.uint32)
     # Compute exact smooth surface normals capturing the true 3D corneal dome curvature for glistening clearcoat!
     n_arr = compute_normals_numba(v_arr, t_arr.astype(np.int32))
+    if sp is not None:
+        c_arr = _eval_eyeball_lid_shadow_colors(tucked_loc, sp, config, sgn)
+    else:
+        c_arr = np.ones((len(v_arr), 4), dtype=np.float32)
+    _build_3d_eyeball_mesh._last_sphere_verts = sphere_v_world
     return (
         v_arr,
         n_arr,
         np.asarray(uvs, dtype=np.float32),
         t_arr,
-        np.ones((len(verts), 4), dtype=np.float32),
+        c_arr,
     )
 
 
@@ -3923,9 +4126,12 @@ def build_anatomical_head_3d(
 
         eye_ctr_l = (-sp.eye_x, sp.eye_y, sp.eye_cz)
         eye_ctr_r = (+sp.eye_x, sp.eye_y, sp.eye_cz)
-        ev_l, en_l, euv_l, et_l, ec_l = _build_3d_eyeball_mesh(eye_ctr_l, sp.eye_r)
-        ev_r, en_r, euv_r, et_r, ec_r = _build_3d_eyeball_mesh(eye_ctr_r, sp.eye_r)
+        ev_l, en_l, euv_l, et_l, ec_l = _build_3d_eyeball_mesh(eye_ctr_l, sp.eye_r, sp=sp, config=config, sgn=-1.0)
+        esph_l = getattr(_build_3d_eyeball_mesh, "_last_sphere_verts", None)
+        ev_r, en_r, euv_r, et_r, ec_r = _build_3d_eyeball_mesh(eye_ctr_r, sp.eye_r, sp=sp, config=config, sgn=+1.0)
+        esph_r = getattr(_build_3d_eyeball_mesh, "_last_sphere_verts", None)
         lid_v, lid_n, lid_t, lid_c = _build_3d_eyelids(sp, config, welded_eyelids=True)
+        _lash_sub, _wet_sub = getattr(_build_3d_eyelids, "_last_split", (None, None))
         bv, bn, bt, bc, buv = _build_3d_eyebrows(sp, config, bm.sim_verts[h_sv_idx], bm.sim_normals[h_sv_idx])
         mv, mn, mt, mc = _build_3d_mouth_interior(sp)
         return Head3DData(
@@ -3944,6 +4150,16 @@ def build_anatomical_head_3d(
             neck_dock_y=float(sp.neck_base_y),
             is_welded=True,
             ear_mesh=None,
+            eye_sphere_verts_l=esph_l,
+            eye_sphere_verts_r=esph_r,
+            eyelash_verts=_lash_sub[0] if _lash_sub is not None else None,
+            eyelash_norms=_lash_sub[1] if _lash_sub is not None else None,
+            eyelash_tris=_lash_sub[2] if _lash_sub is not None else None,
+            eyelash_colors=_lash_sub[3] if _lash_sub is not None else None,
+            eye_wet_verts=_wet_sub[0] if _wet_sub is not None else None,
+            eye_wet_norms=_wet_sub[1] if _wet_sub is not None else None,
+            eye_wet_tris=_wet_sub[2] if _wet_sub is not None else None,
+            eye_wet_colors=_wet_sub[3] if _wet_sub is not None else None,
         )
 
     builder = _QuadCageBuilder()
@@ -4109,10 +4325,13 @@ def build_anatomical_head_3d(
 
     eye_ctr_l = (-sp.eye_x, sp.eye_y, sp.eye_cz)
     eye_ctr_r = (+sp.eye_x, sp.eye_y, sp.eye_cz)
-    ev_l, en_l, euv_l, et_l, ec_l = _build_3d_eyeball_mesh(eye_ctr_l, sp.eye_r)
-    ev_r, en_r, euv_r, et_r, ec_r = _build_3d_eyeball_mesh(eye_ctr_r, sp.eye_r)
+    ev_l, en_l, euv_l, et_l, ec_l = _build_3d_eyeball_mesh(eye_ctr_l, sp.eye_r, sp=sp, config=config, sgn=-1.0)
+    esph_l = getattr(_build_3d_eyeball_mesh, "_last_sphere_verts", None)
+    ev_r, en_r, euv_r, et_r, ec_r = _build_3d_eyeball_mesh(eye_ctr_r, sp.eye_r, sp=sp, config=config, sgn=+1.0)
+    esph_r = getattr(_build_3d_eyeball_mesh, "_last_sphere_verts", None)
 
     lid_v, lid_n, lid_t, lid_c = _build_3d_eyelids(sp, config)
+    _lash_sub, _wet_sub = getattr(_build_3d_eyelids, "_last_split", (None, None))
     bv, bn, bt, bc, buv = _build_3d_eyebrows(sp, config, skin_mesh.sim_verts, skin_mesh.sim_normals)
     mv, mn, mt, mc = _build_3d_mouth_interior(sp)
 
@@ -4135,6 +4354,16 @@ def build_anatomical_head_3d(
         neck_head_v_idx=neck_head_v_idx,
         neck_head_skull_idx=neck_head_skull_idx,
         neck_head_blend=neck_head_blend,
+        eye_sphere_verts_l=esph_l,
+        eye_sphere_verts_r=esph_r,
+        eyelash_verts=_lash_sub[0] if _lash_sub is not None else None,
+        eyelash_norms=_lash_sub[1] if _lash_sub is not None else None,
+        eyelash_tris=_lash_sub[2] if _lash_sub is not None else None,
+        eyelash_colors=_lash_sub[3] if _lash_sub is not None else None,
+        eye_wet_verts=_wet_sub[0] if _wet_sub is not None else None,
+        eye_wet_norms=_wet_sub[1] if _wet_sub is not None else None,
+        eye_wet_tris=_wet_sub[2] if _wet_sub is not None else None,
+        eye_wet_colors=_wet_sub[3] if _wet_sub is not None else None,
     )
 
 
@@ -5640,76 +5869,21 @@ def draw_eyeball_3d_atlas(atlas: Surface, cfg: Any) -> None:
     )
     canvas.drawCircle(cx, cy, r_pupil, skia.Paint(Color=skia.ColorSetARGB(255, 6, 7, 11), AntiAlias=True))
 
-    # 6. Arched Curved Upper-Eyelid Cast Shadow (follows the real arched upper eyelid across upper sclera & upper 26% of iris!)
-    lid_arc = skia.Path()
-    lid_arc.moveTo(0.0, 0.0)
-    lid_arc.lineTo(S, 0.0)
-    lid_arc.lineTo(S, cy - r_iris * 0.10)
-    lid_arc.quadTo(cx, cy - r_iris * 0.56, 0.0, cy - r_iris * 0.10)
-    lid_arc.close()
-    canvas.drawPath(
-        lid_arc,
-        skia.Paint(
-            Color=skia.ColorSetARGB(112, 22, 16, 26),
-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, r_iris * 0.20),
-            AntiAlias=True,
-        ),
+    # 6. Pure Rotation-Invariant Biological Corneal Luminance:
+    #    Upper-eyelid cast shadow is now computed dynamically in HEAD SPACE (`_eval_eyeball_lid_shadow_colors`),
+    #    and primary/secondary studio softbox catchlights are computed in WORLD SPACE by the clearcoat shader —
+    #    so neither shadow nor room reflections ever spin unnaturally with eye gaze!
+    #    Keep only a subtle radial wet-cornea internal glass sheen centered symmetrically around the limbus.
+    cornea_sheen = skia.GradientShader.MakeRadial(
+        center=skia.Point(cx, cy), radius=r_iris * 1.04,
+        colors=[
+            skia.ColorSetARGB(0, 245, 250, 255),
+            skia.ColorSetARGB(14, 240, 248, 255),
+            skia.ColorSetARGB(0, 240, 248, 255),
+        ],
+        positions=[0.35, 0.82, 1.0],
     )
-
-    # 7. Wet Corneal Reflections: subtle upper sky-dome veil + crisp UNCLIPPED studio softbox catchlight + fill glint + tear sparkle!
-    # 7a. Translucent sky-dome glass reflection across upper cornea
-    sky_g = skia.GradientShader.MakeRadial(
-        center=skia.Point(cx - r_iris * 0.14, cy - r_iris * 0.30), radius=r_iris * 0.72,
-        colors=[skia.ColorSetARGB(34, 232, 242, 255), skia.ColorSetARGB(0, 232, 242, 255)],
-        positions=[0.0, 1.0],
-    )
-    canvas.drawCircle(cx - r_iris * 0.14, cy - r_iris * 0.30, r_iris * 0.72, skia.Paint(Shader=sky_g, AntiAlias=True))
-
-    # 7b. Crisp primary curved studio softbox window catchlight positioned cleanly BELOW upper lid margin (`-0.30, -0.22`)!
-    cl_x, cl_y = cx - r_iris * 0.30, cy - r_iris * 0.22
-    # Soft bloom halo behind catchlight
-    bloom_g = skia.GradientShader.MakeRadial(
-        center=skia.Point(cl_x, cl_y), radius=r_iris * 0.34,
-        colors=[skia.ColorSetARGB(72, 255, 255, 255), skia.ColorSetARGB(0, 255, 255, 255)],
-        positions=[0.0, 1.0],
-    )
-    canvas.drawCircle(cl_x, cl_y, r_iris * 0.34, skia.Paint(Shader=bloom_g, AntiAlias=True))
-    canvas.save()
-    canvas.translate(cl_x, cl_y)
-    canvas.rotate(-24.0)
-    canvas.drawRoundRect(
-        skia.Rect.MakeXYWH(-r_iris * 0.21, -r_iris * 0.15, r_iris * 0.42, r_iris * 0.30),
-        r_iris * 0.09, r_iris * 0.09,
-        skia.Paint(Color=skia.ColorSetARGB(255, 255, 255, 255), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.5, S * 0.0007)), AntiAlias=True),
-    )
-    canvas.restore()
-
-    # 7c. Crisp secondary studio fill bounce catchlight inside the lower-right caustic glow
-    canvas.drawCircle(
-        cx + r_iris * 0.34, cy + r_iris * 0.28, r_iris * 0.088,
-        skia.Paint(Color=skia.ColorSetARGB(225, 255, 252, 245), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.5, S * 0.0008)), AntiAlias=True),
-    )
-    # Tiny crisp tertiary rim sparkle at upper-right limbus (high-budget lens realism)
-    canvas.drawCircle(
-        cx + r_iris * 0.46, cy - r_iris * 0.18, r_iris * 0.042,
-        skia.Paint(Color=skia.ColorSetARGB(155, 242, 248, 255), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.4, S * 0.0006)), AntiAlias=True),
-    )
-
-    # 7d. Delicate wet lower tear-meniscus sparkle arc right along lower limbus/sclera margin
-    tear_p = skia.Path()
-    tear_p.moveTo(cx - r_iris * 0.55, cy + r_iris * 0.86)
-    tear_p.quadTo(cx, cy + r_iris * 1.00, cx + r_iris * 0.55, cy + r_iris * 0.86)
-    canvas.drawPath(
-        tear_p,
-        skia.Paint(
-            Color=skia.ColorSetARGB(105, 255, 255, 255),
-            Style=skia.Paint.kStroke_Style,
-            StrokeWidth=max(1.4, r_iris * 0.032),
-            StrokeCap=skia.Paint.kRound_Cap,
-            MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.0, r_iris * 0.022)),
-            AntiAlias=True,
-        ),
-    )
+    canvas.drawCircle(cx, cy, r_iris * 1.04, skia.Paint(Shader=cornea_sheen, AntiAlias=True))
 
 
 def deform_head_3d_ears(
@@ -5840,35 +6014,68 @@ def deform_head_3d(
         return out_v.astype(np.float32), out_n.astype(np.float32)
 
     gx_raw, gy_raw = getattr(rig, "_gaze_offset", (0.0, 0.0))
+    tgx, tgy = getattr(rig, "_talk_gaze_offset", (0.0, 0.0))
     egx, egy = getattr(rig, "_expr_gaze", (0.0, 0.0))
+    # Scale-invariant normalization: `_gaze_offset` & `_talk_gaze_offset` scale linearly with `rig.scale_factor`
+    # (100.0 in unit tests, 560.0 in studio renders); normalizing keeps exact angular gaze range at ALL scales!
+    sf_gaze = max(20.0, float(getattr(rig, "scale_factor", 100.0))) / 100.0
+    gx_eff = (float(gx_raw) + float(tgx)) / sf_gaze
+    gy_eff = (float(gy_raw) + float(tgy)) / sf_gaze
     # Expressive gaze (`_expr_gaze`, e.g., THINKING look-up-side) uses a livelier angular gain than micro idle drift
-    gaze_yaw = max(-0.42, min(0.42, float(gx_raw) * 0.08 + float(egx) * 0.145))
-    gaze_pitch = max(-0.32, min(0.32, -float(gy_raw) * 0.08 - float(egy) * 0.125))
+    gaze_yaw = max(-0.42, min(0.42, gx_eff * 0.08 + float(egx) * 0.145))
+    gaze_pitch = max(-0.32, min(0.32, -gy_eff * 0.08 - float(egy) * 0.125))
     q_gaze = _quat_mul(
         _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), gaze_yaw),
         _quat_from_axis_angle(np.array([1.0, 0.0, 0.0], dtype=np.float32), gaze_pitch),
     )
 
-    def _xform_eyeball(pts: np.ndarray, nrms: np.ndarray, ctr: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        loc = pts - ctr[None, :]
+    def _xform_eyeball(
+        pts: np.ndarray,
+        nrms: np.ndarray,
+        tris: np.ndarray,
+        ctr: np.ndarray,
+        sphere_pts: Optional[np.ndarray],
+        sgn_e: float,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        src_pts = sphere_pts if sphere_pts is not None else pts
+        loc = src_pts - ctr[None, :]
         qw_g, qv_g = q_gaze[0], q_gaze[1:4]
         tg = 2.0 * np.cross(qv_g[None, :], loc)
-        loc_g = ctr[None, :] + loc + qw_g * tg + np.cross(qv_g[None, :], tg)
-        tgn = 2.0 * np.cross(qv_g[None, :], nrms)
-        n_g = nrms + qw_g * tgn + np.cross(qv_g[None, :], tgn)
-        return _xform_rigid(loc_g.astype(np.float32), n_g.astype(np.float32))
+        loc_rot = (loc + qw_g * tg + np.cross(qv_g[None, :], tg)).astype(np.float32)
+        if sphere_pts is not None:
+            # Apply orbital socket containment tuck in HEAD SPACE after gaze rotation:
+            # 100% full spherical sclera inside the visible fissure AND 0 lateral socket poke-through!
+            loc_tucked = _apply_eyeball_socket_tuck(loc_rot, float(head.specs.eye_r))
+            loc_g = (ctr[None, :] + loc_tucked).astype(np.float32)
+            n_g = compute_normals_numba(loc_g, tris.astype(np.int32))
+        else:
+            loc_tucked = loc_rot
+            loc_g = (ctr[None, :] + loc_rot).astype(np.float32)
+            tgn = 2.0 * np.cross(qv_g[None, :], nrms)
+            n_g = (nrms + qw_g * tgn + np.cross(qv_g[None, :], tgn)).astype(np.float32)
+        c_lid = _eval_eyeball_lid_shadow_colors(loc_tucked, head.specs, getattr(rig, "config", None), sgn_e)
+        ov, on = _xform_rigid(loc_g, n_g)
+        return ov, on, c_lid
 
-    ev_l, en_l = _xform_eyeball(head.eye_verts_l, head.eye_norms_l, head.eye_center_l)
-    ev_r, en_r = _xform_eyeball(head.eye_verts_r, head.eye_norms_r, head.eye_center_r)
+    ev_l, en_l, ec_l = _xform_eyeball(
+        head.eye_verts_l, head.eye_norms_l, head.eye_tris_l, head.eye_center_l, head.eye_sphere_verts_l, -1.0,
+    )
+    ev_r, en_r, ec_r = _xform_eyeball(
+        head.eye_verts_r, head.eye_norms_r, head.eye_tris_r, head.eye_center_r, head.eye_sphere_verts_r, +1.0,
+    )
     eyes_v = np.vstack([ev_l, ev_r])
     eyes_n = np.vstack([en_l, en_r])
+    # Cache dynamic head-space upper-lid shadow colors for `_render_3d.py` (`deform_head_3d_eye_accessories`)
+    head._dyn_eye_colors = np.vstack([ec_l, ec_r])
 
     # Apply live per-expression eyebrow lift & tilt (`THINKING`, `HAPPY`, `SAD`, `SURPRISED`, `ANGRY`) in head space
+    # with conformal forehead Z re-projection so brows glide over the curved skull (0 SURPRISED clip, 0 SAD float!)
     brow_rest_v = head.brow_verts
     brow_rest_n = head.brow_norms
     expr_cur = getattr(rig, "expression", None)
     if expr_cur is not None and len(brow_rest_v) > 0:
-        prof = get_eyebrow_profile(getattr(rig, "config", None))
+        rig_cfg = getattr(rig, "config", None)
+        prof = get_eyebrow_profile(rig_cfg)
         expr_map = prof.get("expressions", {})
         e_vals = expr_map.get(expr_cur)
         neu_vals = expr_map.get(next(iter(expr_map.keys()))) if expr_map else None
@@ -5879,20 +6086,38 @@ def deform_head_3d(
             d_rot_r = float(e_vals.get("rot_R", 0.0) - neu_vals.get("rot_R", 0.0))
             if max(abs(d_lift_l), abs(d_lift_r), abs(d_rot_l), abs(d_rot_r)) > 1e-5:
                 bv_expr = brow_rest_v.copy()
-                hh_b = float(head.specs.head_h)
+                sp_b = head.specs
+                hh_b = float(sp_b.head_h)
+                ry_b = max(1e-4, float(sp_b.ry))
+                cy_b = float(sp_b.head_cy)
+
+                def _forehead_z_at(x_arr: np.ndarray, y_arr: np.ndarray) -> np.ndarray:
+                    z_out = np.empty(len(x_arr), dtype=np.float64)
+                    for ii_b in range(len(x_arr)):
+                        sin_p = max(-0.96, min(0.96, (float(y_arr[ii_b]) - cy_b) / ry_b))
+                        vl_p = math.asin(sin_p) / (0.5 * math.pi)
+                        xr_p = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_p, sp_b, rig_cfg)[0]))
+                        ph_p = math.asin(max(-0.96, min(0.96, float(x_arr[ii_b]) / xr_p)))
+                        _, _, z_out[ii_b] = _eval_craniofacial_macro(ph_p, vl_p, sp_b, rig_cfg)
+                    return z_out
+
                 for is_r, d_l, d_r in ((False, d_lift_l, d_rot_l), (True, d_lift_r, d_rot_r)):
                     mask_s = (bv_expr[:, 0] >= 0.0) if is_r else (bv_expr[:, 0] < 0.0)
                     if not np.any(mask_s):
                         continue
-                    pts_s = bv_expr[mask_s]
+                    pts_s = bv_expr[mask_s].astype(np.float64)
                     ctr_s = np.mean(pts_s, axis=0)
                     ang_z = math.radians(-d_r * 0.55)
                     ca_z, sa_z = math.cos(ang_z), math.sin(ang_z)
                     rx_s = pts_s[:, 0] - ctr_s[0]
                     ry_s = pts_s[:, 1] - ctr_s[1]
-                    bv_expr[mask_s, 0] = ctr_s[0] + rx_s * ca_z - ry_s * sa_z
+                    nx_s = ctr_s[0] + rx_s * ca_z - ry_s * sa_z
                     # Negative `lift_*` in 2D Y-down profiles = raise eyebrow UP (+Y in 3D Y-up!)
-                    bv_expr[mask_s, 1] = ctr_s[1] + rx_s * sa_z + ry_s * ca_z - d_l * hh_b * 1.95
+                    ny_s = ctr_s[1] + rx_s * sa_z + ry_s * ca_z - d_l * hh_b * 1.95
+                    dz_fh = _forehead_z_at(nx_s, ny_s) - _forehead_z_at(pts_s[:, 0], pts_s[:, 1])
+                    bv_expr[mask_s, 0] = nx_s.astype(np.float32)
+                    bv_expr[mask_s, 1] = ny_s.astype(np.float32)
+                    bv_expr[mask_s, 2] = (pts_s[:, 2] + dz_fh).astype(np.float32)
                 brow_rest_v = bv_expr
 
     eyelid_v, eyelid_n = _xform_rigid(head.eyelid_verts, head.eyelid_norms)
@@ -5900,6 +6125,50 @@ def deform_head_3d(
     mouth_v, mouth_n = _xform_rigid(head.mouth_verts, head.mouth_norms)
 
     return skin_ren_v, skin_ren_n, eyes_v, eyes_n, eyelid_v, eyelid_n, brow_v, brow_n, mouth_v, mouth_n
+
+
+def deform_head_3d_eye_accessories(
+    head: Head3DData,
+    dq_r: np.ndarray,
+    dq_d: np.ndarray,
+    posed_quats: np.ndarray,
+    posed_heads: Optional[np.ndarray] = None,
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
+    """
+    Rigidly transforms the material-separated 3D eyelash fringe (`eyelash_verts`) and wet eye junctions
+    (`eye_wet_verts`: caruncle + tear meniscus) with the head bone, and returns the cached dynamic
+    head-space upper-eyelid cast-shadow colors (`eye_colors`) computed by `deform_head_3d`.
+    """
+    b_h = BONE_INDEX["head"]
+    q_h = posed_quats[b_h].astype(np.float32)
+    h0 = head.head_rest_anchor
+    if posed_heads is not None:
+        p_h = posed_heads[b_h].astype(np.float32)
+    else:
+        p_h = skin_dqs_numba(
+            h0[None, :],
+            np.array([[b_h, 0, 0, 0]], dtype=np.int32),
+            np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+            dq_r, dq_d,
+        )[0].astype(np.float32)
+
+    def _xform_acc(pts: Optional[np.ndarray], nrms: Optional[np.ndarray]) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
+        if pts is None or nrms is None or len(pts) == 0:
+            return None, None
+        rel = pts - h0[None, :]
+        qw = q_h[0]
+        qv = q_h[1:4]
+        t_v = 2.0 * np.cross(qv[None, :], rel)
+        out_v = p_h[None, :] + rel + qw * t_v + np.cross(qv[None, :], t_v)
+        t_n = 2.0 * np.cross(qv[None, :], nrms)
+        out_n = nrms + qw * t_n + np.cross(qv[None, :], t_n)
+        out_n /= np.maximum(1e-6, np.linalg.norm(out_n, axis=1, keepdims=True))
+        return out_v.astype(np.float32), out_n.astype(np.float32)
+
+    lash_v, lash_n = _xform_acc(head.eyelash_verts, head.eyelash_norms)
+    wet_v, wet_n = _xform_acc(head.eye_wet_verts, head.eye_wet_norms)
+    eye_c = getattr(head, "_dyn_eye_colors", None)
+    return lash_v, lash_n, wet_v, wet_n, eye_c
 
 
 __all__ = [
@@ -5917,6 +6186,7 @@ __all__ = [
     "compute_head_landmark_specs",
     "deform_head_3d",
     "deform_head_3d_ears",
+    "deform_head_3d_eye_accessories",
     "draw_eyeball_3d_atlas",
     "draw_eyebrow_3d_atlas",
     "draw_head_3d_atlas",

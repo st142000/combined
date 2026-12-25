@@ -512,12 +512,24 @@ void main() {
             vec3 lit_rgb = baseSrgb * lum_f;
             vec3 spec_st = vec3(0.0);
             if (u_clearcoat > 0.05) {
+                // World-locked studio corneal catchlights (primary key softbox + crisp fill glint + Fresnel wet film)
+                // Stay physically anchored to the studio lights across all eye gaze rotations & head turnarounds!
+                float r_cc = clamp(u_clearcoat_roughness, 0.03, 0.35);
                 vec3 H_cc = normalize(L_key + V_st);
                 float ndh_cc = max(dot(N_st, H_cc), 0.0);
-                float D_cc = D_GGX(ndh_cc, clamp(u_clearcoat_roughness, 0.03, 0.35));
+                float D_cc = D_GGX(ndh_cc, r_cc);
                 float F_cc = 0.045 + 0.955 * pow(1.0 - max(dot(V_st, H_cc), 0.0), 5.0);
-                float cc_val = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.32);
-                spec_st += vec3(1.0, 0.996, 0.992) * clamp(cc_val, 0.0, 0.65);
+                float cc_key = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.42);
+                // Crisp secondary opposing-fill pinpoint glint
+                vec3 H_cf = normalize(L_fill + V_st);
+                float ndh_cf = max(dot(N_st, H_cf), 0.0);
+                float D_cf = D_GGX(ndh_cf, max(0.035, r_cc * 1.25));
+                float cc_fill = D_cf * 0.045 * max(ndl_f, 0.0) * (u_clearcoat * 0.16);
+                // Subtle cool sky-dome Fresnel wet-cornea reflection glaze
+                float sky_glaze = smoothstep(0.15, 0.72, N_st.y) * (0.04 + 0.10 * pow(1.0 - NdotV_st, 2.5)) * u_clearcoat;
+                spec_st += vec3(1.0, 0.996, 0.992) * clamp(cc_key, 0.0, 0.88)
+                         + vec3(0.98, 0.99, 1.0) * clamp(cc_fill, 0.0, 0.36)
+                         + vec3(0.90, 0.95, 1.0) * sky_glaze;
             }
             float rim_f = pow(1.0 - NdotV_st, 3.0) * (u_rim_strength * 0.75) * smoothstep(0.04, 0.28, raw_ndv);
             outSrgb = clamp(lit_rgb + spec_st + u_rim_color * rim_f, 0.0, 1.0);

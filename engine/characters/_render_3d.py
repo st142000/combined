@@ -39,6 +39,7 @@ from ._head_3d import (
     build_head_3d_roughness_map,
     deform_head_3d,
     deform_head_3d_ears,
+    deform_head_3d_eye_accessories,
     draw_eyeball_3d_atlas,
     draw_eyebrow_3d_atlas,
     draw_head_3d_atlas,
@@ -2201,6 +2202,8 @@ def _release_hybrid_state(state: Dict[str, Any]) -> None:
         "mesh_head_ears",
         "mesh_head_eyes",
         "mesh_head_eyelids",
+        "mesh_head_eyelashes",
+        "mesh_head_eye_wet",
         "mesh_head_brows",
         "mesh_head_mouth",
         "mesh_head_hair_cap",
@@ -2407,6 +2410,8 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     head_skin_v_idx = np.zeros((0,), dtype=np.int32)
     mesh_head_eyes: Optional[GL3DMesh] = None
     mesh_head_eyelids: Optional[GL3DMesh] = None
+    mesh_head_eyelashes: Optional[GL3DMesh] = None
+    mesh_head_eye_wet: Optional[GL3DMesh] = None
     mesh_head_brows: Optional[GL3DMesh] = None
     mesh_head_mouth: Optional[GL3DMesh] = None
     hair_3d: Optional[Hair3DData] = None
@@ -2509,10 +2514,64 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             cast_shadows=False,
             receive_shadows=False,
         )
-        mesh_head_eyelids = GL3DMesh(
-            head_3d.eyelid_verts, head_3d.eyelid_norms, head_3d.eyelid_colors,
-            head_3d.eyelid_tris[:, [0, 2, 1]], material=mat_eyelid,
-        )
+        # In welded head mode, split dark eyelashes (matte keratin, ZERO red skin SSS!) and
+        # wet junctions (glossy clearcoat caruncle + tear meniscus) into dedicated physical materials!
+        if (
+            bool(getattr(head_3d, "is_welded", False))
+            and head_3d.eyelash_verts is not None
+            and head_3d.eyelash_tris is not None
+            and len(head_3d.eyelash_verts) > 0
+        ):
+            mat_eyelash = GL3DMaterial(
+                color=(1.0, 1.0, 1.0, 1.0),
+                shading_mode="studio_skin",
+                cull_backfaces=False,
+                roughness=0.50,
+                metallic=0.0,
+                ambient=0.22,
+                wrap_diffuse=0.40,
+                sss_strength=0.0,
+                specular_strength=0.22,
+                rim_strength=0.04,
+                env_strength=0.03,
+                cast_shadows=False,
+                receive_shadows=False,
+            )
+            mesh_head_eyelashes = GL3DMesh(
+                head_3d.eyelash_verts, head_3d.eyelash_norms, head_3d.eyelash_colors,
+                head_3d.eyelash_tris[:, [0, 2, 1]], material=mat_eyelash,
+            )
+            if (
+                head_3d.eye_wet_verts is not None
+                and head_3d.eye_wet_tris is not None
+                and len(head_3d.eye_wet_verts) > 0
+            ):
+                mat_eye_wet = GL3DMaterial(
+                    color=(1.0, 1.0, 1.0, 1.0),
+                    shading_mode="studio_skin",
+                    cull_backfaces=False,
+                    roughness=0.08,
+                    metallic=0.0,
+                    ambient=0.30,
+                    wrap_diffuse=0.45,
+                    sss_strength=0.0,
+                    specular_strength=0.85,
+                    clearcoat=1.0,
+                    clearcoat_roughness=0.04,
+                    rim_strength=0.08,
+                    env_strength=0.28,
+                    cast_shadows=False,
+                    receive_shadows=False,
+                )
+                mesh_head_eye_wet = GL3DMesh(
+                    head_3d.eye_wet_verts, head_3d.eye_wet_norms, head_3d.eye_wet_colors,
+                    head_3d.eye_wet_tris[:, [0, 2, 1]], material=mat_eye_wet,
+                )
+        else:
+            mesh_head_eyelids = GL3DMesh(
+                head_3d.eyelid_verts, head_3d.eyelid_norms, head_3d.eyelid_colors,
+                head_3d.eyelid_tris[:, [0, 2, 1]], material=mat_eyelid,
+            )
 
         # Alpha-feathered multi-strand brow hairs rendered in translucent pass strictly over forehead depth buffer
         # CRITICAL: keep `opacity=0.96` (< 0.98) so `gl_renderer` routes `mesh_head_brows` to the
@@ -2653,6 +2712,8 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         "head_skin_v_idx": head_skin_v_idx,
         "mesh_head_eyes": mesh_head_eyes,
         "mesh_head_eyelids": mesh_head_eyelids,
+        "mesh_head_eyelashes": mesh_head_eyelashes,
+        "mesh_head_eye_wet": mesh_head_eye_wet,
         "mesh_head_brows": mesh_head_brows,
         "mesh_head_mouth": mesh_head_mouth,
         "hair_3d": hair_3d,
@@ -3080,6 +3141,8 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     head_skin_v_idx: Optional[np.ndarray] = state.get("head_skin_v_idx")
     mesh_head_eyes: Optional[GL3DMesh] = state.get("mesh_head_eyes")
     mesh_head_eyelids: Optional[GL3DMesh] = state.get("mesh_head_eyelids")
+    mesh_head_eyelashes: Optional[GL3DMesh] = state.get("mesh_head_eyelashes")
+    mesh_head_eye_wet: Optional[GL3DMesh] = state.get("mesh_head_eye_wet")
     mesh_head_brows: Optional[GL3DMesh] = state.get("mesh_head_brows")
     mesh_head_mouth: Optional[GL3DMesh] = state.get("mesh_head_mouth")
     hair_3d: Optional[Hair3DData] = state.get("hair_3d")
@@ -3539,10 +3602,17 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
                     body_rim_norms=rim_n,
                 )
                 mesh_head_skin.update_geometry(verts=hs_v, normals=hs_n)
+            lash_v, lash_n, wet_v, wet_n, he_c = deform_head_3d_eye_accessories(
+                head_3d, dq_r, dq_d, posed_quats,
+            )
             if mesh_head_eyes is not None:
-                mesh_head_eyes.update_geometry(verts=he_v, normals=he_n)
+                mesh_head_eyes.update_geometry(verts=he_v, normals=he_n, colors=he_c)
             if mesh_head_eyelids is not None:
                 mesh_head_eyelids.update_geometry(verts=hl_v, normals=hl_n)
+            if mesh_head_eyelashes is not None and lash_v is not None and lash_n is not None:
+                mesh_head_eyelashes.update_geometry(verts=lash_v, normals=lash_n)
+            if mesh_head_eye_wet is not None and wet_v is not None and wet_n is not None:
+                mesh_head_eye_wet.update_geometry(verts=wet_v, normals=wet_n)
             if mesh_head_brows is not None:
                 mesh_head_brows.update_geometry(verts=hb_v, normals=hb_n)
             if mesh_head_mouth is not None:
@@ -3584,7 +3654,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     pass1_meshes: List[GL3DMesh] = [
         m for m in (
             mesh_base_cloth, mesh_base_skin, mesh_garment_cloth, mesh_legs,
-            mesh_head_skin, mesh_head_ears, mesh_head_eyes, mesh_head_eyelids, mesh_head_brows, mesh_head_mouth,
+            mesh_head_skin, mesh_head_ears, mesh_head_eyes, mesh_head_eyelids, mesh_head_eyelashes, mesh_head_eye_wet, mesh_head_brows, mesh_head_mouth,
             mesh_head_hair_cap, mesh_head_hair_cards,
         ) if m is not None
     ]

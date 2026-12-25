@@ -797,6 +797,39 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
     assert z_nose_by_pose["back"] < -16.5, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
     assert abs(eye_center_x["gaze_R"] - eye_center_x["front"]) > 0.35, "Eyeball gaze rotation did not move cornea"
 
+    # Phase 37 Guards: scale-invariant gaze + _talk_gaze_offset, head-space dynamic socket tuck (0 collapsed
+    # sclera in fissure at max gaze), separated closed eyelashes & wet junctions, and conformal brow expressions!
+    from engine.characters._head_3d import deform_head_3d_eye_accessories
+    assert h1.eyelash_verts is not None and h1.eyelash_tris is not None and len(h1.eyelash_verts) > 0
+    assert h1.eye_wet_verts is not None and h1.eye_wet_tris is not None and len(h1.eye_wet_verts) > 0
+    _assert_closed_oriented_mesh("eyelash_split", h1.eyelash_verts, h1.eyelash_tris)
+    _assert_closed_oriented_mesh("eye_wet_split", h1.eye_wet_verts, h1.eye_wet_tris)
+
+    rig_sf560 = _MockRig(0.0, 0.0, 0.0, False, 3.0 * 5.6)
+    rig_sf560.scale_factor = 560.0
+    _, _, dq_r_g, dq_d_g, pq_g, _, _ = deform_bare_body_3d(b1, rig_sf560, tilt_wrist_bone=True, apply_hand_psd=False)
+    _, _, he_560, _, _, _, _, _, _, _ = deform_head_3d(h1, rig_sf560, dq_r_g, dq_d_g, pq_g)
+    assert abs(float(he_560[0, 0]) - eye_center_x["gaze_R"]) < 1e-3, "Gaze rotation is not scale_factor-invariant"
+
+    rig_tg = _MockRig(0.0, 0.0, 0.0, False, 0.0)
+    rig_tg._talk_gaze_offset = (3.0, 0.0)
+    _, _, he_tg, _, _, _, _, _, _, _ = deform_head_3d(h1, rig_tg, dq_r_g, dq_d_g, pq_g)
+    assert abs(float(he_tg[0, 0]) - eye_center_x["gaze_R"]) < 1e-3, "_talk_gaze_offset did not drive 3D eyeball gaze"
+
+    # Head-space socket tuck guard at extreme diagonal gaze (+24 deg yaw, -18 deg pitch): ZERO collapsed sclera in fissure!
+    rig_ext = _MockRig(0.0, 0.0, 0.0, False, 6.0)
+    rig_ext._gaze_offset = (6.0, 4.5)
+    _, _, he_ext, _, _, _, _, _, _, _ = deform_head_3d(h1, rig_ext, dq_r_g, dq_d_g, pq_g)
+    _, _, _, _, ec_ext = deform_head_3d_eye_accessories(h1, dq_r_g, dq_d_g, pq_g)
+    assert ec_ext is not None and ec_ext.shape == (len(he_ext), 4)
+    ev_r_ext = he_ext[len(h1.eye_verts_l):].astype(np.float64)
+    rel_ext = ev_r_ext - h1.eye_center_r.astype(np.float64)[None, :]
+    r_ext = np.linalg.norm(rel_ext, axis=1)
+    ax_ext = np.degrees(np.arctan2(rel_ext[:, 0], np.maximum(1e-5, rel_ext[:, 2])))
+    ay_ext = np.degrees(np.arcsin(np.clip(rel_ext[:, 1] / np.maximum(1e-5, r_ext), -1.0, 1.0)))
+    tuck_vis_ext = (rel_ext[:, 2] > 0) & (r_ext < 0.92 * float(h1.specs.eye_r)) & (np.abs(ax_ext) < 55.0) & (np.abs(ay_ext) < 16.0)
+    assert int(np.sum(tuck_vis_ext)) == 0, f"Collapsed posterior sclera rotated into visible fissure ({int(np.sum(tuck_vis_ext))} verts)"
+
     # Verify live 3D expression-driven eyebrow articulation (`Expression.THINKING` asymmetrically lifts right brow!)
     rig_neu = _MockRig(0.0, 0.0, 0.0, False, 0.0, expression=Expression.NEUTRAL)
     rig_thk = _MockRig(0.0, 0.0, 0.0, False, 0.0, expression=Expression.THINKING)
