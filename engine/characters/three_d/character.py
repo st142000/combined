@@ -26,7 +26,24 @@ from .head import (
     deform_head_3d_eye_accessories,
 )
 from .legs import ConnectedLegsData, build_connected_legs, deform_connected_legs
+from .ik import (
+    ReverseFootTarget,
+    solve_arm_ik_3d,
+    solve_head_aim_3d,
+    solve_leg_ik_3d,
+    solve_reverse_foot_ik,
+    solve_two_bone_ik_3d,
+)
+from .locomotion import (
+    WalkCycleConfig,
+    evaluate_crouch_pose,
+    evaluate_idle_pose_3d,
+    evaluate_sit_pose,
+    evaluate_turn_in_place,
+    evaluate_walk_cycle,
+)
 from .manifold import BONE_INDEX, SkeletonRestPose
+from .motion_clip import MotionClip3D
 from .pose import (
     SkeletonPose3D,
     evaluate_skeleton_pose_3d_world,
@@ -284,6 +301,235 @@ class Character3D:
         bi = self.pose._resolve_bone_index(bone)
         _, posed_quats, _, _ = self.evaluate_skeleton()
         return posed_quats[bi].copy()
+
+    # ── Phase 40: 3D Pole-Vector IK, Reverse-Foot Roll & Full-Body Locomotion ─
+
+    def _is_dress_shoe(self) -> bool:
+        from ..types import ShirtStyle
+        return getattr(self.config, "shirt_style", ShirtStyle.T_SHIRT) in (
+            ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT,
+        )
+
+    def solve_two_bone_ik(
+        self,
+        upper_bone: str,
+        lower_bone: str,
+        end_bone: str,
+        target_world: Sequence[float],
+        *,
+        pole_world: Optional[Sequence[float]] = None,
+        rest_pole_dir: Sequence[float] = (0.0, 0.0, 1.0),
+        soft_ratio: float = 0.996,
+        weight: float = 1.0,
+    ) -> "Character3D":
+        """Solves 3D analytic two-bone IK directly onto `self.pose`."""
+        solve_two_bone_ik_3d(
+            self.pose, self.rest_pose, upper_bone, lower_bone, end_bone, target_world,
+            pole_world=pole_world, rest_pole_dir=rest_pole_dir, soft_ratio=soft_ratio, weight=weight,
+        )
+        return self
+
+    def solve_leg_ik(
+        self,
+        side: str,
+        ankle_world: Sequence[float],
+        *,
+        pole_world: Optional[Sequence[float]] = None,
+        soft_ratio: float = 0.996,
+        weight: float = 1.0,
+    ) -> "Character3D":
+        """Solves 3D two-bone leg IK (`thigh -> shin -> foot`) onto `self.pose`."""
+        solve_leg_ik_3d(
+            self.pose, self.rest_pose, side, ankle_world,
+            pole_world=pole_world, soft_ratio=soft_ratio, weight=weight,
+        )
+        return self
+
+    def solve_arm_ik(
+        self,
+        side: str,
+        wrist_world: Sequence[float],
+        *,
+        pole_world: Optional[Sequence[float]] = None,
+        soft_ratio: float = 0.994,
+        weight: float = 1.0,
+    ) -> "Character3D":
+        """Solves 3D two-bone arm IK (`upper_arm -> lower_arm -> hand`) onto `self.pose`."""
+        solve_arm_ik_3d(
+            self.pose, self.rest_pose, side, wrist_world,
+            pole_world=pole_world, soft_ratio=soft_ratio, weight=weight,
+        )
+        return self
+
+    def solve_foot_ik(
+        self,
+        side: str,
+        target: ReverseFootTarget,
+        *,
+        soft_ratio: float = 0.996,
+    ) -> "Character3D":
+        """Solves Rigify-style reverse-foot floor-locked IK (`heel -> ball -> toe -> bank`)."""
+        solve_reverse_foot_ik(
+            self.pose, self.rest_pose, side, target,
+            is_dress=self._is_dress_shoe(), soft_ratio=soft_ratio,
+        )
+        return self
+
+    def look_at_3d(
+        self,
+        target_world: Sequence[float],
+        *,
+        weight: float = 1.0,
+    ) -> "Character3D":
+        """Orients `spine_chest`, `neck`, and `head` naturally toward a 3D world target."""
+        solve_head_aim_3d(self.pose, self.rest_pose, target_world, weight=weight)
+        return self
+
+    def pose_idle_3d(
+        self,
+        phase: float = 0.0,
+        *,
+        floor_y: Optional[float] = None,
+        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
+        heading_deg: float = 0.0,
+    ) -> "Character3D":
+        """Applies a floor-locked grounded breathing standing pose."""
+        return self.apply_pose(
+            evaluate_idle_pose_3d(
+                self.rest_pose, phase=phase, floor_y=floor_y,
+                start_pos=start_pos, heading_deg=heading_deg, is_dress=self._is_dress_shoe(),
+            )
+        )
+
+    def pose_walk(
+        self,
+        phase: float,
+        config: Optional[WalkCycleConfig] = None,
+    ) -> "Character3D":
+        """Applies a floor-locked bipedal walk (or run) cycle pose at `phase`."""
+        return self.apply_pose(
+            evaluate_walk_cycle(self.rest_pose, phase, config=config, is_dress=self._is_dress_shoe())
+        )
+
+    def pose_run(
+        self,
+        phase: float,
+        *,
+        heading_deg: float = 0.0,
+        apply_root_motion: bool = True,
+        start_pos: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> "Character3D":
+        """Applies a floor-locked bipedal running cycle pose at `phase`."""
+        return self.pose_walk(
+            phase,
+            WalkCycleConfig(
+                gait="run",
+                heading_deg=heading_deg,
+                apply_root_motion=apply_root_motion,
+                start_pos=start_pos,
+            ),
+        )
+
+    def pose_sit(
+        self,
+        seat_height: Optional[float] = None,
+        progress: float = 1.0,
+        *,
+        floor_y: Optional[float] = None,
+        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
+        heading_deg: float = 0.0,
+        hands_on_lap: bool = True,
+    ) -> "Character3D":
+        """Applies a floor-locked stand-to-sit pose (`progress in [0, 1]`)."""
+        return self.apply_pose(
+            evaluate_sit_pose(
+                self.rest_pose, seat_height=seat_height, progress=progress,
+                floor_y=floor_y, start_pos=start_pos, heading_deg=heading_deg,
+                hands_on_lap=hands_on_lap, is_dress=self._is_dress_shoe(),
+            )
+        )
+
+    def pose_crouch(
+        self,
+        depth: float = 0.45,
+        *,
+        floor_y: Optional[float] = None,
+        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
+        heading_deg: float = 0.0,
+    ) -> "Character3D":
+        """Applies a floor-locked athletic crouch pose (`depth in [0, 1]`)."""
+        return self.apply_pose(
+            evaluate_crouch_pose(
+                self.rest_pose, depth=depth, floor_y=floor_y,
+                start_pos=start_pos, heading_deg=heading_deg, is_dress=self._is_dress_shoe(),
+            )
+        )
+
+    def pose_turn_in_place(
+        self,
+        progress: float,
+        angle_deg: float = 90.0,
+        *,
+        floor_y: Optional[float] = None,
+        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
+        start_heading_deg: float = 0.0,
+    ) -> "Character3D":
+        """Applies a two-step pivot turn-in-place pose (`progress in [0, 1]`)."""
+        return self.apply_pose(
+            evaluate_turn_in_place(
+                self.rest_pose, progress=progress, angle_deg=angle_deg,
+                floor_y=floor_y, start_pos=start_pos, start_heading_deg=start_heading_deg,
+                is_dress=self._is_dress_shoe(),
+            )
+        )
+
+    # ── Phase 41: MotionClip3D Playback & Procedural Baking ───────────────────
+
+    def play_clip(
+        self,
+        clip: MotionClip3D,
+        time_s: float,
+        *,
+        loop: bool = False,
+        speed: float = 1.0,
+        retarget: bool = True,
+        lock_feet_to_floor: bool = False,
+        floor_y: Optional[float] = None,
+    ) -> "Character3D":
+        """Samples a `MotionClip3D` (Rigify/Mixamo/BVH/baked) onto `self.pose`."""
+        if retarget or lock_feet_to_floor:
+            sampled = clip.sample_retargeted(
+                time_s,
+                self.rest_pose,
+                loop=loop,
+                speed=speed,
+                lock_feet_to_floor=lock_feet_to_floor,
+                floor_y=floor_y,
+                is_dress=self._is_dress_shoe(),
+            )
+        else:
+            sampled = clip.sample(time_s, loop=loop, speed=speed)
+        return self.apply_pose(sampled)
+
+    def bake_clip(
+        self,
+        evaluator: Any,
+        duration_s: float,
+        *,
+        fps: float = 30.0,
+        name: str = "baked_clip",
+        detect_contacts: bool = True,
+    ) -> MotionClip3D:
+        """Bakes a procedural `t_sec -> SkeletonPose3D` callable into a reusable `MotionClip3D`."""
+        return MotionClip3D.from_procedural(
+            self.rest_pose,
+            evaluator,
+            duration_s,
+            fps=fps,
+            name=name,
+            detect_contacts=detect_contacts,
+            is_dress=self._is_dress_shoe(),
+        )
 
     def deform(
         self,

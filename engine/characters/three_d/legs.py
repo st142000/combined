@@ -526,8 +526,8 @@ def _build_single_leg_and_shoe(
             w_eff = w_mix
             if f_b in w_mix and w_mix.get(f_b, 0.0) >= 0.95:
                 ball_z = toe_z * 0.56
-                if pz > ball_z * 0.72:
-                    t_tb = max(0.0, min(1.0, (pz - ball_z * 0.72) / max(1e-4, toe_z * 0.94 - ball_z * 0.72)))
+                if pz > ball_z * 0.80:
+                    t_tb = max(0.0, min(1.0, (pz - ball_z * 0.80) / max(1e-4, ball_z * 1.16 - ball_z * 0.80)))
                     w_toe = t_tb * t_tb * (3.0 - 2.0 * t_tb)
                     if w_toe > 1e-4:
                         w_eff = {f_b: 1.0 - w_toe, toe_b: w_toe}
@@ -923,8 +923,12 @@ def build_connected_legs(
     hip_y = -th * 0.44
 
     ap_y_root = hip_y - float(rest.uleg_len) - float(rest.lleg_len)
-    sole_y_root = ap_y_root - float(rest.leg_r) * 0.66
-    toe_z_root = float(rest.leg_r) * (2.42 if is_dress else 2.24)
+    sole_y_root = ap_y_root - float(rest.leg_r) * 0.78
+    leg_h_root = max(float(rest.leg_r) * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
+    toe_z_root = max(
+        float(rest.leg_r) * (3.45 if is_dress else 3.25),
+        leg_h_root * (0.375 if is_dress else 0.355),
+    )
     ball_z_root = toe_z_root * 0.56
     rest.bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_root, 0.0)
     rest.bone_dirs[BONE_INDEX["root"]] = (0.0, 1.0, 0.0)
@@ -962,6 +966,38 @@ def build_connected_legs(
     _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l)
     _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r)
     mesh = _compile_quad_manifold_data(builder, rest, subdiv_levels=subdiv_levels, smooth_interior_uvs=True)
+
+    # Exact post-subdivision ball-of-foot crease weights (`[0.86*ball_z .. 1.06*ball_z]`) so coarse
+    # outsole cap quads never bleed `foot_L/R` weight ahead of the MTP hinge at subdiv 1/2!
+    sv_lg = mesh.sim_verts
+    for f_k, toe_k in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
+        fb_i, toeb_i = BONE_INDEX[f_k], BONE_INDEX[toe_k]
+        w_f_tot = np.sum(np.where((mesh.bone_ids == fb_i) | (mesh.bone_ids == toeb_i), mesh.bone_weights, 0.0), axis=1)
+        pure_ft = w_f_tot > 0.98
+        if not np.any(pure_ft):
+            continue
+        p_idx = np.nonzero(pure_ft)[0]
+        pz_v = sv_lg[p_idx, 2]
+        z0_b = ball_z_root * 0.86
+        z1_b = ball_z_root * 1.06
+        t_b = np.clip((pz_v - z0_b) / max(1e-4, z1_b - z0_b), 0.0, 1.0)
+        w_t = (t_b * t_b * (3.0 - 2.0 * t_b)).astype(np.float32)
+        w_f = (1.0 - w_t).astype(np.float32)
+        mesh.bone_ids[p_idx, :] = 0
+        mesh.bone_weights[p_idx, :] = 0.0
+        dom_toe = w_t > w_f
+        p_toe = p_idx[dom_toe]
+        p_foot = p_idx[~dom_toe]
+        if p_toe.size > 0:
+            mesh.bone_ids[p_toe, 0] = toeb_i
+            mesh.bone_weights[p_toe, 0] = w_t[dom_toe]
+            mesh.bone_ids[p_toe, 1] = fb_i
+            mesh.bone_weights[p_toe, 1] = w_f[dom_toe]
+        if p_foot.size > 0:
+            mesh.bone_ids[p_foot, 0] = fb_i
+            mesh.bone_weights[p_foot, 0] = w_f[~dom_toe]
+            mesh.bone_ids[p_foot, 1] = toeb_i
+            mesh.bone_weights[p_foot, 1] = w_t[~dom_toe]
 
     # Precompute thigh & shin rest radii along bone axes for DQS cylindrical volume protection
     b0_arr = mesh.bone_ids[:, 0]

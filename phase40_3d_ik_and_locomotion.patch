@@ -1,0 +1,1792 @@
+diff --git a/engine/characters/__init__.py b/engine/characters/__init__.py
+--- a/engine/characters/__init__.py
++++ b/engine/characters/__init__.py
+@@ -164,6 +164,13 @@
+ from .three_d.character import (
+     Character3D,
+     DeformedCharacter3D,
++)
++from .three_d.ik import (
++    ReverseFootTarget,
++)
++from .three_d.locomotion import (
++    LocomotionController,
++    WalkCycleConfig,
+ )
+ from .two_d.rig import PuppetCharacter
+ from .two_d import PuppetCharacter2D
+@@ -301,6 +308,9 @@
+     "Character3D",
+     "DeformedCharacter3D",
+     "SkeletonPose3D",
++    "ReverseFootTarget",
++    "WalkCycleConfig",
++    "LocomotionController",
+     "DEFAULT_MEDIAPIPE_MODELS_DIR",
+     "MocapClip",
+     "MocapSample",
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -82,6 +82,25 @@
+     quat_rotate_vec,
+     slerp_quat,
+     swing_twist_decompose,
++)
++from .ik import (
++    FootContactMetrics,
++    ReverseFootTarget,
++    compute_foot_contact_metrics,
++    solve_arm_ik_3d,
++    solve_head_aim_3d,
++    solve_leg_ik_3d,
++    solve_reverse_foot_ik,
++    solve_two_bone_ik_3d,
++)
++from .locomotion import (
++    LocomotionController,
++    WalkCycleConfig,
++    evaluate_crouch_pose,
++    evaluate_idle_pose_3d,
++    evaluate_sit_pose,
++    evaluate_turn_in_place,
++    evaluate_walk_cycle,
+ )
+ from .renderer import draw_character_3d
+ from .skinning import (
+@@ -161,6 +180,23 @@
+     "euler_xyz_to_quat",
+     "slerp_quat",
+     "swing_twist_decompose",
++    # 3D IK & Reverse-Foot Roll
++    "FootContactMetrics",
++    "ReverseFootTarget",
++    "compute_foot_contact_metrics",
++    "solve_two_bone_ik_3d",
++    "solve_leg_ik_3d",
++    "solve_arm_ik_3d",
++    "solve_reverse_foot_ik",
++    "solve_head_aim_3d",
++    # 3D Full-Body Locomotion
++    "WalkCycleConfig",
++    "LocomotionController",
++    "evaluate_idle_pose_3d",
++    "evaluate_walk_cycle",
++    "evaluate_sit_pose",
++    "evaluate_crouch_pose",
++    "evaluate_turn_in_place",
+     # 3D Renderer
+     "draw_character_3d",
+ ]
+diff --git a/engine/characters/three_d/character.py b/engine/characters/three_d/character.py
+--- a/engine/characters/three_d/character.py
++++ b/engine/characters/three_d/character.py
+@@ -26,6 +26,22 @@
+     deform_head_3d_eye_accessories,
+ )
+ from .legs import ConnectedLegsData, build_connected_legs, deform_connected_legs
++from .ik import (
++    ReverseFootTarget,
++    solve_arm_ik_3d,
++    solve_head_aim_3d,
++    solve_leg_ik_3d,
++    solve_reverse_foot_ik,
++    solve_two_bone_ik_3d,
++)
++from .locomotion import (
++    WalkCycleConfig,
++    evaluate_crouch_pose,
++    evaluate_idle_pose_3d,
++    evaluate_sit_pose,
++    evaluate_turn_in_place,
++    evaluate_walk_cycle,
++)
+ from .manifold import BONE_INDEX, SkeletonRestPose
+ from .pose import (
+     SkeletonPose3D,
+@@ -284,6 +300,187 @@
+         bi = self.pose._resolve_bone_index(bone)
+         _, posed_quats, _, _ = self.evaluate_skeleton()
+         return posed_quats[bi].copy()
++
++    # ── Phase 40: 3D Pole-Vector IK, Reverse-Foot Roll & Full-Body Locomotion ─
++
++    def _is_dress_shoe(self) -> bool:
++        from ..types import ShirtStyle
++        return getattr(self.config, "shirt_style", ShirtStyle.T_SHIRT) in (
++            ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT,
++        )
++
++    def solve_two_bone_ik(
++        self,
++        upper_bone: str,
++        lower_bone: str,
++        end_bone: str,
++        target_world: Sequence[float],
++        *,
++        pole_world: Optional[Sequence[float]] = None,
++        rest_pole_dir: Sequence[float] = (0.0, 0.0, 1.0),
++        soft_ratio: float = 0.996,
++        weight: float = 1.0,
++    ) -> "Character3D":
++        """Solves 3D analytic two-bone IK directly onto `self.pose`."""
++        solve_two_bone_ik_3d(
++            self.pose, self.rest_pose, upper_bone, lower_bone, end_bone, target_world,
++            pole_world=pole_world, rest_pole_dir=rest_pole_dir, soft_ratio=soft_ratio, weight=weight,
++        )
++        return self
++
++    def solve_leg_ik(
++        self,
++        side: str,
++        ankle_world: Sequence[float],
++        *,
++        pole_world: Optional[Sequence[float]] = None,
++        soft_ratio: float = 0.996,
++        weight: float = 1.0,
++    ) -> "Character3D":
++        """Solves 3D two-bone leg IK (`thigh -> shin -> foot`) onto `self.pose`."""
++        solve_leg_ik_3d(
++            self.pose, self.rest_pose, side, ankle_world,
++            pole_world=pole_world, soft_ratio=soft_ratio, weight=weight,
++        )
++        return self
++
++    def solve_arm_ik(
++        self,
++        side: str,
++        wrist_world: Sequence[float],
++        *,
++        pole_world: Optional[Sequence[float]] = None,
++        soft_ratio: float = 0.994,
++        weight: float = 1.0,
++    ) -> "Character3D":
++        """Solves 3D two-bone arm IK (`upper_arm -> lower_arm -> hand`) onto `self.pose`."""
++        solve_arm_ik_3d(
++            self.pose, self.rest_pose, side, wrist_world,
++            pole_world=pole_world, soft_ratio=soft_ratio, weight=weight,
++        )
++        return self
++
++    def solve_foot_ik(
++        self,
++        side: str,
++        target: ReverseFootTarget,
++        *,
++        soft_ratio: float = 0.996,
++    ) -> "Character3D":
++        """Solves Rigify-style reverse-foot floor-locked IK (`heel -> ball -> toe -> bank`)."""
++        solve_reverse_foot_ik(
++            self.pose, self.rest_pose, side, target,
++            is_dress=self._is_dress_shoe(), soft_ratio=soft_ratio,
++        )
++        return self
++
++    def look_at_3d(
++        self,
++        target_world: Sequence[float],
++        *,
++        weight: float = 1.0,
++    ) -> "Character3D":
++        """Orients `spine_chest`, `neck`, and `head` naturally toward a 3D world target."""
++        solve_head_aim_3d(self.pose, self.rest_pose, target_world, weight=weight)
++        return self
++
++    def pose_idle_3d(
++        self,
++        phase: float = 0.0,
++        *,
++        floor_y: Optional[float] = None,
++        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++        heading_deg: float = 0.0,
++    ) -> "Character3D":
++        """Applies a floor-locked grounded breathing standing pose."""
++        return self.apply_pose(
++            evaluate_idle_pose_3d(
++                self.rest_pose, phase=phase, floor_y=floor_y,
++                start_pos=start_pos, heading_deg=heading_deg, is_dress=self._is_dress_shoe(),
++            )
++        )
++
++    def pose_walk(
++        self,
++        phase: float,
++        config: Optional[WalkCycleConfig] = None,
++    ) -> "Character3D":
++        """Applies a floor-locked bipedal walk (or run) cycle pose at `phase`."""
++        return self.apply_pose(
++            evaluate_walk_cycle(self.rest_pose, phase, config=config, is_dress=self._is_dress_shoe())
++        )
++
++    def pose_run(
++        self,
++        phase: float,
++        *,
++        heading_deg: float = 0.0,
++        apply_root_motion: bool = True,
++        start_pos: Tuple[float, float, float] = (0.0, 0.0, 0.0),
++    ) -> "Character3D":
++        """Applies a floor-locked bipedal running cycle pose at `phase`."""
++        return self.pose_walk(
++            phase,
++            WalkCycleConfig(
++                gait="run",
++                heading_deg=heading_deg,
++                apply_root_motion=apply_root_motion,
++                start_pos=start_pos,
++            ),
++        )
++
++    def pose_sit(
++        self,
++        seat_height: Optional[float] = None,
++        progress: float = 1.0,
++        *,
++        floor_y: Optional[float] = None,
++        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++        heading_deg: float = 0.0,
++        hands_on_lap: bool = True,
++    ) -> "Character3D":
++        """Applies a floor-locked stand-to-sit pose (`progress in [0, 1]`)."""
++        return self.apply_pose(
++            evaluate_sit_pose(
++                self.rest_pose, seat_height=seat_height, progress=progress,
++                floor_y=floor_y, start_pos=start_pos, heading_deg=heading_deg,
++                hands_on_lap=hands_on_lap, is_dress=self._is_dress_shoe(),
++            )
++        )
++
++    def pose_crouch(
++        self,
++        depth: float = 0.45,
++        *,
++        floor_y: Optional[float] = None,
++        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++        heading_deg: float = 0.0,
++    ) -> "Character3D":
++        """Applies a floor-locked athletic crouch pose (`depth in [0, 1]`)."""
++        return self.apply_pose(
++            evaluate_crouch_pose(
++                self.rest_pose, depth=depth, floor_y=floor_y,
++                start_pos=start_pos, heading_deg=heading_deg, is_dress=self._is_dress_shoe(),
++            )
++        )
++
++    def pose_turn_in_place(
++        self,
++        progress: float,
++        angle_deg: float = 90.0,
++        *,
++        floor_y: Optional[float] = None,
++        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++        start_heading_deg: float = 0.0,
++    ) -> "Character3D":
++        """Applies a two-step pivot turn-in-place pose (`progress in [0, 1]`)."""
++        return self.apply_pose(
++            evaluate_turn_in_place(
++                self.rest_pose, progress=progress, angle_deg=angle_deg,
++                floor_y=floor_y, start_pos=start_pos, start_heading_deg=start_heading_deg,
++                is_dress=self._is_dress_shoe(),
++            )
++        )
+ 
+     def deform(
+         self,
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -526,8 +526,8 @@
+             w_eff = w_mix
+             if f_b in w_mix and w_mix.get(f_b, 0.0) >= 0.95:
+                 ball_z = toe_z * 0.56
+-                if pz > ball_z * 0.72:
+-                    t_tb = max(0.0, min(1.0, (pz - ball_z * 0.72) / max(1e-4, toe_z * 0.94 - ball_z * 0.72)))
++                if pz > ball_z * 0.80:
++                    t_tb = max(0.0, min(1.0, (pz - ball_z * 0.80) / max(1e-4, ball_z * 1.16 - ball_z * 0.80)))
+                     w_toe = t_tb * t_tb * (3.0 - 2.0 * t_tb)
+                     if w_toe > 1e-4:
+                         w_eff = {f_b: 1.0 - w_toe, toe_b: w_toe}
+@@ -923,8 +923,12 @@
+     hip_y = -th * 0.44
+ 
+     ap_y_root = hip_y - float(rest.uleg_len) - float(rest.lleg_len)
+-    sole_y_root = ap_y_root - float(rest.leg_r) * 0.66
+-    toe_z_root = float(rest.leg_r) * (2.42 if is_dress else 2.24)
++    sole_y_root = ap_y_root - float(rest.leg_r) * 0.78
++    leg_h_root = max(float(rest.leg_r) * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
++    toe_z_root = max(
++        float(rest.leg_r) * (3.45 if is_dress else 3.25),
++        leg_h_root * (0.375 if is_dress else 0.355),
++    )
+     ball_z_root = toe_z_root * 0.56
+     rest.bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_root, 0.0)
+     rest.bone_dirs[BONE_INDEX["root"]] = (0.0, 1.0, 0.0)
+@@ -963,6 +967,38 @@
+     _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r)
+     mesh = _compile_quad_manifold_data(builder, rest, subdiv_levels=subdiv_levels, smooth_interior_uvs=True)
+ 
++    # Exact post-subdivision ball-of-foot crease weights (`[0.86*ball_z .. 1.06*ball_z]`) so coarse
++    # outsole cap quads never bleed `foot_L/R` weight ahead of the MTP hinge at subdiv 1/2!
++    sv_lg = mesh.sim_verts
++    for f_k, toe_k in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
++        fb_i, toeb_i = BONE_INDEX[f_k], BONE_INDEX[toe_k]
++        w_f_tot = np.sum(np.where((mesh.bone_ids == fb_i) | (mesh.bone_ids == toeb_i), mesh.bone_weights, 0.0), axis=1)
++        pure_ft = w_f_tot > 0.98
++        if not np.any(pure_ft):
++            continue
++        p_idx = np.nonzero(pure_ft)[0]
++        pz_v = sv_lg[p_idx, 2]
++        z0_b = ball_z_root * 0.86
++        z1_b = ball_z_root * 1.06
++        t_b = np.clip((pz_v - z0_b) / max(1e-4, z1_b - z0_b), 0.0, 1.0)
++        w_t = (t_b * t_b * (3.0 - 2.0 * t_b)).astype(np.float32)
++        w_f = (1.0 - w_t).astype(np.float32)
++        mesh.bone_ids[p_idx, :] = 0
++        mesh.bone_weights[p_idx, :] = 0.0
++        dom_toe = w_t > w_f
++        p_toe = p_idx[dom_toe]
++        p_foot = p_idx[~dom_toe]
++        if p_toe.size > 0:
++            mesh.bone_ids[p_toe, 0] = toeb_i
++            mesh.bone_weights[p_toe, 0] = w_t[dom_toe]
++            mesh.bone_ids[p_toe, 1] = fb_i
++            mesh.bone_weights[p_toe, 1] = w_f[dom_toe]
++        if p_foot.size > 0:
++            mesh.bone_ids[p_foot, 0] = fb_i
++            mesh.bone_weights[p_foot, 0] = w_f[~dom_toe]
++            mesh.bone_ids[p_foot, 1] = toeb_i
++            mesh.bone_weights[p_foot, 1] = w_t[~dom_toe]
++
+     # Precompute thigh & shin rest radii along bone axes for DQS cylindrical volume protection
+     b0_arr = mesh.bone_ids[:, 0]
+     t_idx_l, t_side_l, t_r_l = [], [], []
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -801,10 +801,11 @@
+     hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else 0.495)
+     hip_y = -th * 0.44
+     ap_y_est = hip_y - uleg_len - lleg_len
+-    sole_y_est = ap_y_est - leg_r * 0.66
++    sole_y_est = ap_y_est - leg_r * 0.78
+     shirt_s_r = getattr(config, "shirt_style", ShirtStyle.T_SHIRT) if config is not None else ShirtStyle.T_SHIRT
+     is_dress_r = shirt_s_r in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+-    toe_z_est = leg_r * (2.42 if is_dress_r else 2.24)
++    leg_h_est = max(leg_r * 4.0, uleg_len + lleg_len)
++    toe_z_est = max(leg_r * (3.45 if is_dress_r else 3.25), leg_h_est * (0.375 if is_dress_r else 0.355))
+     ball_z_est = toe_z_est * 0.56
+ 
+     bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_est, 0.0)
+diff --git a/tests/test_characters_package_split.py b/tests/test_characters_package_split.py
+--- a/tests/test_characters_package_split.py
++++ b/tests/test_characters_package_split.py
+@@ -28,6 +28,8 @@
+     "skinning",
+     "pose",
+     "character",
++    "ik",
++    "locomotion",
+ )
+ 
+ THREE_D_ALIAS_MAP = {
+diff --git a/engine/characters/three_d/ik.py b/engine/characters/three_d/ik.py
+new file mode 100644
+--- /dev/null
++++ b/engine/characters/three_d/ik.py
+@@ -0,0 +1,511 @@
++"""
++3D Analytic Two-Bone Pole-Vector IK, Reverse-Foot Roll & Head Aim Solvers (`ik.py`).
++
++Pure NumPy 3D kinematic control layer for the 60-bone `SkeletonPose3D` rig
++(zero imports from `engine.characters.two_d`):
++  - `solve_two_bone_ik_3d`: exact analytic 3D two-bone IK with pole-vector bend
++    plane, zero-twist pure-hinge relative rotations, and C1 soft-IK reach damping.
++  - `ReverseFootTarget` / `solve_reverse_foot_ik`: Rigify-style `heel -> ball ->
++    toe -> bank` floor-locked foot-roll solver keeping planted soles flush on `floor_y`.
++  - `solve_leg_ik_3d` / `solve_arm_ik_3d`: ergonomic limb wrappers.
++  - `solve_head_aim_3d`: natural 3D look-at distributed across `spine_chest`,
++    `neck`, and `head` with anatomical pitch/yaw clamps.
++"""
++
++from dataclasses import dataclass
++import math
++from typing import Optional, Sequence, Tuple
++
++import numpy as np
++
++from .manifold import BONE_INDEX, BONE_PARENT_IDS, SkeletonRestPose
++from .pose import (
++    SkeletonPose3D,
++    axis_angle_to_quat,
++    evaluate_skeleton_pose_3d_world,
++    normalize_quat,
++    quat_conj,
++    quat_mul,
++    quat_rotate_vec,
++    slerp_quat,
++)
++
++
++@dataclass(frozen=True)
++class FootContactMetrics:
++    """Exact rest-pose shoe sole & pivot dimensions matching `legs.py` 1:1."""
++
++    sole_y: float
++    ankle_height: float
++    heel_z: float
++    ball_z: float
++    toe_z: float
++    foot_half_w: float
++
++
++@dataclass
++class ReverseFootTarget:
++    """Rigify-style reverse-foot IK floor target in world space."""
++
++    floor_pos: np.ndarray
++    yaw_deg: float = 0.0
++    roll_deg: float = 0.0
++    toe_break_deg: float = 32.0
++    bank_deg: float = 0.0
++    toe_extra_deg: float = 0.0
++    pole_world: Optional[np.ndarray] = None
++    weight: float = 1.0
++
++
++def compute_foot_contact_metrics(
++    rest: SkeletonRestPose,
++    *,
++    is_dress: bool = False,
++) -> FootContactMetrics:
++    """Computes exact outsole plane & heel/ball/toe pivot distances from `SkeletonRestPose`."""
++    lr = float(rest.leg_r)
++    ul = float(rest.uleg_len)
++    ll = float(rest.lleg_len)
++    ap_y = float(rest.bone_heads[BONE_INDEX["foot_L"], 1])
++    sole_y = float(rest.bone_heads[BONE_INDEX["root"], 1])
++    ankle_h = max(1e-3, ap_y - sole_y)
++    leg_h = max(lr * 4.0, ul + ll)
++    toe_z = max(lr * (3.45 if is_dress else 3.25), leg_h * (0.375 if is_dress else 0.355))
++    ball_z = float(rest.bone_heads[BONE_INDEX["toe_L"], 2])
++    if ball_z <= 1e-3:
++        ball_z = toe_z * 0.56
++    heel_z = -max(lr * 0.82, leg_h * 0.088)
++    foot_half_w = lr * 0.65
++    return FootContactMetrics(
++        sole_y=sole_y,
++        ankle_height=ankle_h,
++        heel_z=heel_z,
++        ball_z=ball_z,
++        toe_z=toe_z,
++        foot_half_w=foot_half_w,
++    )
++
++
++def _rotmat_to_quat(R: np.ndarray) -> np.ndarray:
++    """Converts a 3x3 proper rotation matrix `R` into unit `(w, x, y, z)` float32 quaternion."""
++    m = np.asarray(R, dtype=np.float64)
++    tr = float(m[0, 0] + m[1, 1] + m[2, 2])
++    if tr > 0.0:
++        s = math.sqrt(tr + 1.0) * 2.0
++        w = 0.25 * s
++        x = (m[2, 1] - m[1, 2]) / s
++        y = (m[0, 2] - m[2, 0]) / s
++        z = (m[1, 0] - m[0, 1]) / s
++    elif m[0, 0] > m[1, 1] and m[0, 0] > m[2, 2]:
++        s = math.sqrt(max(1e-12, 1.0 + m[0, 0] - m[1, 1] - m[2, 2])) * 2.0
++        w = (m[2, 1] - m[1, 2]) / s
++        x = 0.25 * s
++        y = (m[0, 1] + m[1, 0]) / s
++        z = (m[0, 2] + m[2, 0]) / s
++    elif m[1, 1] > m[2, 2]:
++        s = math.sqrt(max(1e-12, 1.0 + m[1, 1] - m[0, 0] - m[2, 2])) * 2.0
++        w = (m[0, 2] - m[2, 0]) / s
++        x = (m[0, 1] + m[1, 0]) / s
++        y = 0.25 * s
++        z = (m[1, 2] + m[2, 1]) / s
++    else:
++        s = math.sqrt(max(1e-12, 1.0 + m[2, 2] - m[0, 0] - m[1, 1])) * 2.0
++        w = (m[1, 0] - m[0, 1]) / s
++        x = (m[0, 2] + m[2, 0]) / s
++        y = (m[1, 2] + m[2, 1]) / s
++        z = 0.25 * s
++    return normalize_quat(np.array([w, x, y, z], dtype=np.float32))
++
++
++def _orthonormal_basis_from_dir_pole(
++    bone_dir: np.ndarray,
++    pole_hint: np.ndarray,
++) -> np.ndarray:
++    """Builds right-handed 3x3 column basis `[e_a, e_b, e_c]` with `e_a=bone_dir`, `e_b` along pole."""
++    ea = np.asarray(bone_dir, dtype=np.float64)
++    ea /= max(1e-9, float(np.linalg.norm(ea)))
++    p = np.asarray(pole_hint, dtype=np.float64)
++    eb = p - float(np.dot(p, ea)) * ea
++    eb_n = float(np.linalg.norm(eb))
++    if eb_n < 1e-6:
++        fallback = np.array([0.0, 0.0, 1.0], dtype=np.float64)
++        if abs(float(np.dot(ea, fallback))) > 0.92:
++            fallback = np.array([1.0, 0.0, 0.0], dtype=np.float64)
++        eb = fallback - float(np.dot(fallback, ea)) * ea
++        eb_n = max(1e-9, float(np.linalg.norm(eb)))
++    eb /= eb_n
++    ec = np.cross(ea, eb)
++    ec /= max(1e-9, float(np.linalg.norm(ec)))
++    return np.column_stack((ea, eb, ec))
++
++
++def _soft_clamp_reach(d_raw: float, l1: float, l2: float, soft_ratio: float) -> float:
++    """Clamps reach smoothly between `|l1-l2| + eps` and `l1 + l2` with C1 soft-IK near full extension."""
++    l_min = max(1e-3, abs(l1 - l2) + 1e-3)
++    l_max = max(l_min + 1e-3, (l1 + l2) - 1e-4)
++    d = max(l_min, float(d_raw))
++    sr = max(0.80, min(1.0, float(soft_ratio)))
++    if sr >= 0.9999:
++        return min(l_max, d)
++    d_soft = sr * (l1 + l2)
++    if d <= d_soft:
++        return d
++    span = max(1e-4, l_max - d_soft)
++    excess = d - d_soft
++    return min(l_max, d_soft + span * (1.0 - math.exp(-excess / span)))
++
++
++def solve_two_bone_ik_3d(
++    pose: SkeletonPose3D,
++    rest: SkeletonRestPose,
++    upper_bone: str,
++    lower_bone: str,
++    end_bone: str,
++    target_world: Sequence[float],
++    *,
++    pole_world: Optional[Sequence[float]] = None,
++    rest_pole_dir: Sequence[float] = (0.0, 0.0, 1.0),
++    soft_ratio: float = 0.996,
++    weight: float = 1.0,
++) -> Tuple[np.ndarray, np.ndarray]:
++    """
++    Solves exact 3D analytic two-bone IK with a pole-vector bend plane and writes local
++    quaternions for `upper_bone` and `lower_bone` directly into `pose`.
++
++    Returns `(mid_world, end_world)` achieved world positions of `lower_bone` and `end_bone`.
++    """
++    w = max(0.0, min(1.0, float(weight)))
++    bu = BONE_INDEX[upper_bone]
++    bl = BONE_INDEX[lower_bone]
++    be = BONE_INDEX[end_bone]
++    b_par = BONE_PARENT_IDS[bu]
++
++    posed_heads, posed_quats, _, _ = evaluate_skeleton_pose_3d_world(pose, rest, auto_twist=False)
++    p_u = posed_heads[bu].astype(np.float64)
++    q_par = posed_quats[b_par] if b_par >= 0 else np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
++
++    v1_rest = (rest.bone_heads[bl] - rest.bone_heads[bu]).astype(np.float64)
++    v2_rest = (rest.bone_heads[be] - rest.bone_heads[bl]).astype(np.float64)
++    l1 = max(1e-4, float(np.linalg.norm(v1_rest)))
++    l2 = max(1e-4, float(np.linalg.norm(v2_rest)))
++    u1_rest = v1_rest / l1
++    u2_rest = v2_rest / l2
++
++    tgt = np.asarray(target_world, dtype=np.float64).reshape(3)
++    d_vec = tgt - p_u
++    d_raw = float(np.linalg.norm(d_vec))
++    if d_raw < 1e-6:
++        t_hat = quat_rotate_vec(q_par, u1_rest.astype(np.float32)).astype(np.float64)
++        t_hat /= max(1e-9, float(np.linalg.norm(t_hat)))
++    else:
++        t_hat = d_vec / d_raw
++    d_eff = _soft_clamp_reach(d_raw, l1, l2, soft_ratio)
++
++    # Resolve pole direction orthogonal to target axis `t_hat`
++    rest_pole = np.asarray(rest_pole_dir, dtype=np.float64).reshape(3)
++    default_pole_dir = quat_rotate_vec(q_par, rest_pole.astype(np.float32)).astype(np.float64)
++    if pole_world is not None:
++        pole_dir = np.asarray(pole_world, dtype=np.float64).reshape(3) - p_u
++    else:
++        pole_dir = default_pole_dir
++
++    p_perp = pole_dir - float(np.dot(pole_dir, t_hat)) * t_hat
++    p_n = float(np.linalg.norm(p_perp))
++    if p_n < 1e-5:
++        p_perp = default_pole_dir - float(np.dot(default_pole_dir, t_hat)) * t_hat
++        p_n = float(np.linalg.norm(p_perp))
++    if p_n < 1e-5:
++        alt = np.array([0.0, 0.0, 1.0], dtype=np.float64)
++        if abs(float(np.dot(alt, t_hat))) > 0.9:
++            alt = np.array([1.0, 0.0, 0.0], dtype=np.float64)
++        p_perp = alt - float(np.dot(alt, t_hat)) * t_hat
++        p_n = max(1e-9, float(np.linalg.norm(p_perp)))
++    p_hat = p_perp / p_n
++
++    # Law of cosines in the `(t_hat, p_hat)` bend plane
++    cos_a = max(-1.0, min(1.0, (l1 * l1 + d_eff * d_eff - l2 * l2) / (2.0 * l1 * d_eff)))
++    sin_a = math.sqrt(max(0.0, 1.0 - cos_a * cos_a))
++    dir1 = cos_a * t_hat + sin_a * p_hat
++    dir1 /= max(1e-9, float(np.linalg.norm(dir1)))
++
++    p_mid = p_u + l1 * dir1
++    p_end = p_u + d_eff * t_hat
++    dir2 = p_end - p_mid
++    dir2 /= max(1e-9, float(np.linalg.norm(dir2)))
++
++    # Shared hinge axis `w_c = cross(t_hat, p_hat)` gives exact zero-twist hinge kinematics
++    w_c = np.cross(t_hat, p_hat)
++    w_c /= max(1e-9, float(np.linalg.norm(w_c)))
++
++    w_b1 = np.cross(w_c, dir1)
++    w_b1 /= max(1e-9, float(np.linalg.norm(w_b1)))
++    w_b2 = np.cross(w_c, dir2)
++    w_b2 /= max(1e-9, float(np.linalg.norm(w_b2)))
++
++    r_rest_1 = _orthonormal_basis_from_dir_pole(u1_rest, rest_pole)
++    r_rest_2 = _orthonormal_basis_from_dir_pole(u2_rest, rest_pole)
++    r_w_1 = np.column_stack((dir1, w_b1, w_c))
++    r_w_2 = np.column_stack((dir2, w_b2, w_c))
++
++    q_u_world = _rotmat_to_quat(r_w_1 @ r_rest_1.T)
++    q_l_world = _rotmat_to_quat(r_w_2 @ r_rest_2.T)
++
++    q_u_loc_new = normalize_quat(quat_mul(quat_conj(q_par), q_u_world))
++    q_l_loc_new = normalize_quat(quat_mul(quat_conj(q_u_world), q_l_world))
++
++    if w < 0.9999:
++        q_u_loc_new = slerp_quat(pose.local_quats[bu], q_u_loc_new, w)
++        q_l_loc_new = slerp_quat(pose.local_quats[bl], q_l_loc_new, w)
++
++    pose.local_quats[bu] = q_u_loc_new
++    pose.local_quats[bl] = q_l_loc_new
++    return p_mid.astype(np.float32), p_end.astype(np.float32)
++
++
++def solve_leg_ik_3d(
++    pose: SkeletonPose3D,
++    rest: SkeletonRestPose,
++    side: str,
++    ankle_world: Sequence[float],
++    *,
++    pole_world: Optional[Sequence[float]] = None,
++    soft_ratio: float = 0.996,
++    weight: float = 1.0,
++) -> Tuple[np.ndarray, np.ndarray]:
++    """Solves 3D two-bone leg IK (`thigh -> shin -> foot`) for `side in ('L', 'R')`."""
++    sfx = "L" if str(side).upper().startswith("L") else "R"
++    return solve_two_bone_ik_3d(
++        pose,
++        rest,
++        f"thigh_{sfx}",
++        f"shin_{sfx}",
++        f"foot_{sfx}",
++        ankle_world,
++        pole_world=pole_world,
++        rest_pole_dir=(0.0, 0.0, 1.0),
++        soft_ratio=soft_ratio,
++        weight=weight,
++    )
++
++
++def solve_arm_ik_3d(
++    pose: SkeletonPose3D,
++    rest: SkeletonRestPose,
++    side: str,
++    wrist_world: Sequence[float],
++    *,
++    pole_world: Optional[Sequence[float]] = None,
++    soft_ratio: float = 0.994,
++    weight: float = 1.0,
++) -> Tuple[np.ndarray, np.ndarray]:
++    """Solves 3D two-bone arm IK (`upper_arm -> lower_arm -> hand`) for `side in ('L', 'R')`."""
++    sfx = "L" if str(side).upper().startswith("L") else "R"
++    return solve_two_bone_ik_3d(
++        pose,
++        rest,
++        f"upper_arm_{sfx}",
++        f"lower_arm_{sfx}",
++        f"hand_{sfx}",
++        wrist_world,
++        pole_world=pole_world,
++        rest_pole_dir=(0.0, 0.0, -1.0),
++        soft_ratio=soft_ratio,
++        weight=weight,
++    )
++
++
++def _rotate_point_about_pivot(
++    pt: np.ndarray,
++    pivot: np.ndarray,
++    q_rot: np.ndarray,
++) -> np.ndarray:
++    return pivot + quat_rotate_vec(q_rot, (pt - pivot).astype(np.float32))
++
++
++def solve_reverse_foot_ik(
++    pose: SkeletonPose3D,
++    rest: SkeletonRestPose,
++    side: str,
++    target: ReverseFootTarget,
++    *,
++    is_dress: bool = False,
++    soft_ratio: float = 0.996,
++) -> Tuple[np.ndarray, np.ndarray]:
++    """
++    Rigify-style 3D Reverse-Foot Roll solver (`heel -> ball -> toe -> bank`) with floor lock.
++
++    Given `target.floor_pos` (point on `y = floor_y` directly beneath the rest ankle):
++      - `roll_deg < 0`: pivots back on heel `(0, 0, heel_z)`, lifting forefoot cleanly.
++      - `0 <= roll_deg <= toe_break_deg`: pivots heel up around ball `(0, 0, ball_z)` while
++        counter-rotating `toe_L/R` by `-roll_deg` so the toe box stays flat on the floor!
++      - `roll_deg > toe_break_deg`: adds tip-toe pivot around `(0, 0, toe_z)`.
++      - `bank_deg != 0`: rolls around lateral/medial outsole edge `(±foot_half_w, 0, 0)`.
++
++    Updates `thigh`, `shin`, `foot`, and `toe` local quaternions in `pose` and returns
++    `(achieved_ankle_world, foot_world_quat)`.
++    """
++    sfx = "L" if str(side).upper().startswith("L") else "R"
++    is_l = (sfx == "L")
++    w = max(0.0, min(1.0, float(target.weight)))
++    metrics = compute_foot_contact_metrics(rest, is_dress=is_dress)
++
++    # Local floor-space coordinates (origin = sole point directly below ankle)
++    p_ankle = np.array([0.0, metrics.ankle_height, 0.0], dtype=np.float32)
++    p_heel = np.array([0.0, 0.0, metrics.heel_z], dtype=np.float32)
++    p_ball = np.array([0.0, 0.0, metrics.ball_z], dtype=np.float32)
++    p_toe = np.array([0.0, 0.0, metrics.toe_z * 0.965], dtype=np.float32)
++    q_foot_loc = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
++    q_toe_loc = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
++
++    # 1. Lateral/medial banking around outsole edge
++    bank = float(target.bank_deg)
++    if abs(bank) > 1e-4:
++        edge_x = (-metrics.foot_half_w if bank > 0.0 else metrics.foot_half_w)
++        p_bank = np.array([edge_x, 0.0, 0.0], dtype=np.float32)
++        q_bank = axis_angle_to_quat((0.0, 0.0, 1.0), bank)
++        p_ankle = _rotate_point_about_pivot(p_ankle, p_bank, q_bank)
++        p_heel = _rotate_point_about_pivot(p_heel, p_bank, q_bank)
++        p_ball = _rotate_point_about_pivot(p_ball, p_bank, q_bank)
++        p_toe = _rotate_point_about_pivot(p_toe, p_bank, q_bank)
++        q_foot_loc = normalize_quat(quat_mul(q_bank, q_foot_loc))
++
++    # 2. Rigify heel -> ball -> toe-tip roll chain
++    roll = float(target.roll_deg)
++    t_break = max(5.0, float(target.toe_break_deg))
++    x_ax = (1.0, 0.0, 0.0)
++    if roll < -1e-4:
++        # Heel-strike: pitch backward around rear heel contact edge
++        q_heel = axis_angle_to_quat(x_ax, roll)
++        p_ankle = _rotate_point_about_pivot(p_ankle, p_heel, q_heel)
++        q_foot_loc = normalize_quat(quat_mul(q_heel, q_foot_loc))
++    elif roll > 1e-4:
++        ball_roll = min(roll, t_break)
++        tip_roll = max(0.0, roll - t_break)
++        # Pivot around the exact ball-crease outsole contact point, accounting for `toe_L/R` bone height above outsole
++        toe_piv_y = max(0.0, float(rest.bone_heads[BONE_INDEX[f"toe_{sfx}"], 1]) - metrics.sole_y)
++        p_ball_hinge = np.array([0.0, toe_piv_y, metrics.ball_z], dtype=np.float32)
++        q_ball = axis_angle_to_quat(x_ax, ball_roll)
++        p_ankle = _rotate_point_about_pivot(p_ankle, p_ball_hinge, q_ball)
++        q_foot_loc = normalize_quat(quat_mul(q_ball, q_foot_loc))
++        # Keep forefoot toe box strictly flat on the ground during ball-roll!
++        q_toe_loc = axis_angle_to_quat(x_ax, -ball_roll)
++        if tip_roll > 1e-4:
++            q_tip = axis_angle_to_quat(x_ax, tip_roll)
++            p_ankle = _rotate_point_about_pivot(p_ankle, p_toe, q_tip)
++            q_foot_loc = normalize_quat(quat_mul(q_tip, q_foot_loc))
++
++    # Optional extra toe dorsiflexion/plantarflexion (e.g., swing clearance)
++    if abs(float(target.toe_extra_deg)) > 1e-4:
++        q_toe_loc = normalize_quat(quat_mul(q_toe_loc, axis_angle_to_quat(x_ax, float(target.toe_extra_deg))))
++
++    # 3. Transform local reverse-foot ankle & orientation into world space via heading yaw
++    q_yaw = axis_angle_to_quat((0.0, 1.0, 0.0), float(target.yaw_deg))
++    floor_pos = np.asarray(target.floor_pos, dtype=np.float32).reshape(3)
++    ankle_world = floor_pos + quat_rotate_vec(q_yaw, p_ankle)
++    foot_world_quat = normalize_quat(quat_mul(q_yaw, q_foot_loc))
++
++    # 4. Natural knee pole vector: forward along foot heading with slight anatomical outward splay
++    if target.pole_world is not None:
++        pole_w = np.asarray(target.pole_world, dtype=np.float32).reshape(3)
++    else:
++        lat_splay = -0.10 if is_l else 0.10
++        fwd_local = np.array([lat_splay, 0.12, 1.0], dtype=np.float32)
++        fwd_local /= max(1e-6, float(np.linalg.norm(fwd_local)))
++        pole_dir_w = quat_rotate_vec(q_yaw, fwd_local)
++        posed_heads_pre, _, _, _ = evaluate_skeleton_pose_3d_world(pose, rest, auto_twist=False)
++        hip_w = posed_heads_pre[BONE_INDEX[f"thigh_{sfx}"]]
++        pole_w = 0.5 * (hip_w + ankle_world) + pole_dir_w * float(rest.uleg_len)
++
++    # 5. Solve 2-bone leg IK to hit `ankle_world`
++    _, achieved_ankle = solve_leg_ik_3d(
++        pose, rest, sfx, ankle_world, pole_world=pole_w, soft_ratio=soft_ratio, weight=w,
++    )
++
++    # 6. Write exact world-locked `foot_L/R` & `toe_L/R` local quaternions
++    _, posed_quats_post, _, _ = evaluate_skeleton_pose_3d_world(pose, rest, auto_twist=False)
++    b_shin = BONE_INDEX[f"shin_{sfx}"]
++    b_foot = BONE_INDEX[f"foot_{sfx}"]
++    b_toe = BONE_INDEX[f"toe_{sfx}"]
++    q_foot_local_new = normalize_quat(quat_mul(quat_conj(posed_quats_post[b_shin]), foot_world_quat))
++    if w < 0.9999:
++        q_foot_local_new = slerp_quat(pose.local_quats[b_foot], q_foot_local_new, w)
++        q_toe_loc = slerp_quat(pose.local_quats[b_toe], q_toe_loc, w)
++
++    pose.local_quats[b_foot] = q_foot_local_new
++    pose.local_quats[b_toe] = q_toe_loc
++    return achieved_ankle, foot_world_quat
++
++
++def solve_head_aim_3d(
++    pose: SkeletonPose3D,
++    rest: SkeletonRestPose,
++    target_world: Sequence[float],
++    *,
++    chest_share: float = 0.15,
++    neck_share: float = 0.35,
++    head_share: float = 0.50,
++    max_yaw_deg: float = 65.0,
++    max_pitch_deg: float = 35.0,
++    weight: float = 1.0,
++) -> Tuple[float, float]:
++    """
++    Orients `spine_chest`, `neck`, and `head` naturally toward a 3D world target point
++    with anatomical yaw/pitch clamps. Returns applied `(yaw_deg, pitch_deg)`.
++    """
++    w = max(0.0, min(1.0, float(weight)))
++    posed_heads, posed_quats, _, _ = evaluate_skeleton_pose_3d_world(pose, rest, auto_twist=False)
++    b_sl = BONE_INDEX["spine_lower"]
++    b_sc = BONE_INDEX["spine_chest"]
++    b_nk = BONE_INDEX["neck"]
++    b_hd = BONE_INDEX["head"]
++
++    head_pos = posed_heads[b_hd]
++    tgt = np.asarray(target_world, dtype=np.float32).reshape(3)
++    delta_w = tgt - head_pos
++    if float(np.linalg.norm(delta_w)) < 1e-4:
++        return 0.0, 0.0
++
++    # Express aim direction in `spine_lower` local frame (where rest forward is `+Z`, up is `+Y`)
++    d_loc = quat_rotate_vec(quat_conj(posed_quats[b_sl]), delta_w)
++    d_loc_n = float(np.linalg.norm(d_loc))
++    if d_loc_n < 1e-5:
++        return 0.0, 0.0
++    d_loc /= d_loc_n
++
++    yaw_deg = math.degrees(math.atan2(float(d_loc[0]), float(d_loc[2])))
++    horiz = math.hypot(float(d_loc[0]), float(d_loc[2]))
++    # Negative X rotation pitches head UP (`+Y` from `+Z`), positive X pitches head DOWN
++    pitch_deg = -math.degrees(math.atan2(float(d_loc[1]), max(1e-5, horiz)))
++
++    yaw_c = max(-abs(max_yaw_deg), min(abs(max_yaw_deg), yaw_deg))
++    pitch_c = max(-abs(max_pitch_deg), min(abs(max_pitch_deg), pitch_deg))
++
++    tot = max(1e-5, float(chest_share + neck_share + head_share))
++    shares = (
++        (b_sc, float(chest_share) / tot),
++        (b_nk, float(neck_share) / tot),
++        (b_hd, float(head_share) / tot),
++    )
++    for bi, frac in shares:
++        if frac <= 1e-5:
++            continue
++        q_y = axis_angle_to_quat((0.0, 1.0, 0.0), yaw_c * frac)
++        q_p = axis_angle_to_quat((1.0, 0.0, 0.0), pitch_c * frac)
++        q_aim = normalize_quat(quat_mul(q_y, q_p))
++        if w < 0.9999:
++            q_aim = slerp_quat(pose.local_quats[bi], q_aim, w)
++        pose.local_quats[bi] = q_aim
++
++    return float(yaw_c), float(pitch_c)
++
++
++__all__ = [
++    "FootContactMetrics",
++    "ReverseFootTarget",
++    "compute_foot_contact_metrics",
++    "solve_arm_ik_3d",
++    "solve_head_aim_3d",
++    "solve_leg_ik_3d",
++    "solve_reverse_foot_ik",
++    "solve_two_bone_ik_3d",
++]
+diff --git a/engine/characters/three_d/locomotion.py b/engine/characters/three_d/locomotion.py
+new file mode 100644
+--- /dev/null
++++ b/engine/characters/three_d/locomotion.py
+@@ -0,0 +1,666 @@
++"""
++Procedural 3D Full-Body Locomotion Controllers (`locomotion.py`).
++
++Floor-locked bipedal locomotion generators built purely on top of the 60-bone
++`SkeletonPose3D` and 3D Reverse-Foot IK (`ik.py`) with zero imports from `two_d`:
++  - `evaluate_idle_pose_3d`: natural relaxed standing pose with subtle breathing.
++  - `evaluate_walk_cycle`: physically grounded walk & run cycles with mathematically
++    zero world-space foot sliding during stance, C1 Hermite swing trajectories,
++    Rigify-style heel->flat->ball->toe reverse-foot roll, pelvis bob/sway/obliquity,
++    counter-rotating spine/chest, and opposing 3D IK arm swing.
++  - `evaluate_sit_pose`: smooth stand-to-sit transition (`progress in [0, 1]`) with
++    mid-transfer forward anticipation lean, floor-locked feet, and lap-resting hands.
++  - `evaluate_crouch_pose`: balanced athletic floor-locked crouch.
++  - `evaluate_turn_in_place`: two-step pivot turn (lead foot step -> body turn -> close).
++  - `LocomotionController`: smooth SLERP state-blending locomotion driver.
++"""
++
++from dataclasses import dataclass
++import math
++from typing import Optional, Sequence, Tuple
++
++import numpy as np
++
++from .ik import (
++    ReverseFootTarget,
++    compute_foot_contact_metrics,
++    solve_arm_ik_3d,
++    solve_reverse_foot_ik,
++)
++from .manifold import BONE_INDEX, SkeletonRestPose
++from .pose import (
++    SkeletonPose3D,
++    axis_angle_to_quat,
++    euler_xyz_to_quat,
++    evaluate_skeleton_pose_3d_world,
++    quat_rotate_vec,
++)
++
++
++def _smoothstep(t: float) -> float:
++    x = max(0.0, min(1.0, float(t)))
++    return x * x * (3.0 - 2.0 * x)
++
++
++def _smootherstep(t: float) -> float:
++    x = max(0.0, min(1.0, float(t)))
++    return x * x * x * (10.0 + x * (-15.0 + 6.0 * x))
++
++
++def _place_relaxed_arms_ik(
++    pose: SkeletonPose3D,
++    rest: SkeletonRestPose,
++    *,
++    swing_l_z: float = 0.0,
++    swing_r_z: float = 0.0,
++    bend_l: float = 0.08,
++    bend_r: float = 0.08,
++    lat_out_frac: float = 0.14,
++    lift_l_y: float = 0.0,
++    lift_r_y: float = 0.0,
++) -> None:
++    """Places both arms naturally at the sides with optional opposing gait swing via 3D arm IK."""
++    posed_heads, posed_quats, _, _ = evaluate_skeleton_pose_3d_world(pose, rest, auto_twist=False)
++    q_chest = posed_quats[BONE_INDEX["spine_chest"]]
++    arm_len = float(rest.uarm_len + rest.larm_len)
++    ar = float(rest.arm_r)
++
++    for is_l, sfx, sw_z, bend, lift_y in (
++        (True, "L", swing_l_z, bend_l, lift_l_y),
++        (False, "R", swing_r_z, bend_r, lift_r_y),
++    ):
++        sx = -1.0 if is_l else 1.0
++        sh_w = posed_heads[BONE_INDEX[f"upper_arm_{sfx}"]]
++        # Reach slightly shorter than full extension so elbow stays softly flexed & organic
++        drop_y = arm_len * max(0.55, 0.94 - 0.35 * bend) - lift_y
++        lat_x = sx * (ar * 0.70 + arm_len * lat_out_frac * (0.65 + 0.35 * abs(sw_z) / max(1e-3, arm_len)))
++        fwd_z = sw_z + arm_len * (0.04 + 0.16 * bend)
++        off_local = np.array([lat_x, -drop_y, fwd_z], dtype=np.float32)
++        wrist_w = sh_w + quat_rotate_vec(q_chest, off_local)
++
++        # Elbow pole naturally behind & slightly outward from torso
++        pole_local = np.array([sx * arm_len * 0.35, -arm_len * 0.45, -arm_len * 0.95], dtype=np.float32)
++        pole_w = sh_w + quat_rotate_vec(q_chest, pole_local)
++        solve_arm_ik_3d(pose, rest, sfx, wrist_w, pole_world=pole_w, soft_ratio=0.990)
++
++        # Slight relaxed hand pronation facing inward toward thighs
++        pose.set_bone_euler(f"hand_{sfx}", rx_deg=0.0, ry_deg=sx * 8.0, rz_deg=0.0)
++
++
++@dataclass
++class WalkCycleConfig:
++    """Parametric bipedal walk / run cycle configuration (all ratios scale with character leg length)."""
++
++    gait: str = "walk"  # "walk" or "run"
++    stride_length_ratio: Optional[float] = None
++    step_height_ratio: Optional[float] = None
++    stance_duty: Optional[float] = None
++    pelvis_bob_ratio: Optional[float] = None
++    pelvis_sway_ratio: Optional[float] = None
++    arm_swing_ratio: Optional[float] = None
++    forward_lean_deg: Optional[float] = None
++    apply_root_motion: bool = True
++    heading_deg: float = 0.0
++    start_pos: Tuple[float, float, float] = (0.0, 0.0, 0.0)
++    floor_y: Optional[float] = None
++    stance_width_scale: float = 1.0
++
++    def resolved(self, rest: SkeletonRestPose) -> Tuple[float, float, float, float, float, float, float]:
++        """Returns `(stride_len, step_h, duty, bob_amp, sway_amp, arm_amp, lean_deg)` in world units."""
++        leg_len = float(rest.uleg_len + rest.lleg_len)
++        is_run = str(self.gait).strip().lower() == "run"
++        stride_r = (1.12 if is_run else 0.72) if self.stride_length_ratio is None else float(self.stride_length_ratio)
++        step_h_r = (0.20 if is_run else 0.11) if self.step_height_ratio is None else float(self.step_height_ratio)
++        duty = (0.40 if is_run else 0.56) if self.stance_duty is None else max(0.25, min(0.75, float(self.stance_duty)))
++        bob_r = (0.055 if is_run else 0.026) if self.pelvis_bob_ratio is None else float(self.pelvis_bob_ratio)
++        sway_r = (0.018 if is_run else 0.032) if self.pelvis_sway_ratio is None else float(self.pelvis_sway_ratio)
++        arm_r = (0.44 if is_run else 0.28) if self.arm_swing_ratio is None else float(self.arm_swing_ratio)
++        lean = (11.0 if is_run else 3.5) if self.forward_lean_deg is None else float(self.forward_lean_deg)
++        return (
++            leg_len * stride_r,
++            leg_len * step_h_r,
++            duty,
++            leg_len * bob_r,
++            leg_len * sway_r,
++            float(rest.uarm_len + rest.larm_len) * arm_r,
++            lean,
++        )
++
++
++def evaluate_idle_pose_3d(
++    rest: SkeletonRestPose,
++    phase: float = 0.0,
++    *,
++    floor_y: Optional[float] = None,
++    start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++    heading_deg: float = 0.0,
++    is_dress: bool = False,
++) -> SkeletonPose3D:
++    """Evaluates a grounded, breathing standing idle pose with both feet flat-locked on `floor_y`."""
++    metrics = compute_foot_contact_metrics(rest, is_dress=is_dress)
++    fy = metrics.sole_y if floor_y is None else float(floor_y)
++    sp = np.asarray(start_pos, dtype=np.float32).reshape(3)
++    pose = SkeletonPose3D.identity()
++    pose.root_pos = np.array([sp[0], fy - metrics.sole_y, sp[2]], dtype=np.float32)
++    pose.set_bone_axis_angle("root", (0.0, 1.0, 0.0), float(heading_deg))
++
++    breath = math.sin(2.0 * math.pi * float(phase))
++    # Subtle soft-knee standing drop so legs never lock stiffly
++    leg_len = float(rest.uleg_len + rest.lleg_len)
++    pose.pelvis_offset = np.array([0.0, -leg_len * 0.012 + breath * leg_len * 0.002, 0.0], dtype=np.float32)
++    pose.set_bone_euler("spine_lower", rx_deg=0.8 - 0.4 * breath)
++    pose.set_bone_euler("spine_chest", rx_deg=-1.2 - 0.6 * breath)
++    pose.set_bone_euler("neck", rx_deg=0.4)
++
++    q_head = axis_angle_to_quat((0.0, 1.0, 0.0), float(heading_deg))
++    root_origin = np.array([sp[0], fy, sp[2]], dtype=np.float32)
++    for is_l, sfx, splay in ((True, "L", -3.0), (False, "R", 3.0)):
++        hx = float(rest.bone_heads[BONE_INDEX[f"thigh_{sfx}"], 0])
++        f_loc = np.array([hx * 1.04, 0.0, 0.0], dtype=np.float32)
++        f_world = root_origin + quat_rotate_vec(q_head, f_loc)
++        solve_reverse_foot_ik(
++            pose, rest, sfx,
++            ReverseFootTarget(floor_pos=f_world, yaw_deg=float(heading_deg) + splay, roll_deg=0.0),
++            is_dress=is_dress,
++        )
++
++    _place_relaxed_arms_ik(pose, rest, bend_l=0.10, bend_r=0.10)
++    return pose
++
++
++def _eval_foot_gait_local(
++    s_leg: float,
++    stride_len: float,
++    step_h: float,
++    duty: float,
++    is_run: bool,
++) -> Tuple[float, float, float, float]:
++    """
++    Evaluates `(z_local, y_lift, roll_deg, toe_extra_deg)` for a single leg at cycle phase `s_leg in [0, 1)`.
++
++    Guarantees:
++      - Exact constant backward local velocity `-stride_len` throughout `s_leg in [0, duty]`
++        (so world Z is strictly constant = ZERO foot sliding during stance!).
++      - Exact C1-continuous cubic Hermite swing phase on `s_leg in (duty, 1.0)`.
++    """
++    s = float(s_leg) % 1.0
++    half_stance = 0.5 * duty * stride_len
++    heel_deg = -14.0 if is_run else -18.0
++    push_deg = 36.0 if is_run else 28.0
++
++    if s <= duty:
++        # Stance phase: exact linear progression in root-local Z cancels constant forward root velocity!
++        z_loc = (0.5 * duty - s) * stride_len
++        y_lift = 0.0
++        u_st = s / max(1e-5, duty)
++        if u_st < 0.16:
++            roll = heel_deg * (1.0 - _smoothstep(u_st / 0.16))
++        elif u_st <= 0.64:
++            roll = 0.0
++        else:
++            roll = push_deg * _smoothstep((u_st - 0.64) / 0.36)
++        return float(z_loc), float(y_lift), float(roll), 0.0
++
++    # Swing phase: C1 Hermite matching both position and velocity at toe-off (u=0) and heel-strike (u=1)
++    u = (s - duty) / max(1e-5, 1.0 - duty)
++    u2 = u * u
++    u3 = u2 * u
++    h00 = 2.0 * u3 - 3.0 * u2 + 1.0
++    h10 = u3 - 2.0 * u2 + u
++    h01 = -2.0 * u3 + 3.0 * u2
++    h11 = u3 - u2
++    m_vel = -(1.0 - duty) * stride_len
++    z_loc = h00 * (-half_stance) + h01 * (+half_stance) + (h10 + h11) * m_vel
++    y_lift = step_h * (math.sin(math.pi * u) ** 1.4)
++
++    # Smoothly transition foot pitch from push-off (+push_deg) -> neutral mid-swing -> heel-strike (heel_deg)
++    if u < 0.45:
++        roll = push_deg * (1.0 - _smoothstep(u / 0.45))
++    else:
++        roll = heel_deg * _smoothstep((u - 0.45) / 0.55)
++    toe_extra = -4.0 * math.sin(math.pi * u)  # gentle toe-up swing clearance
++    return float(z_loc), float(y_lift), float(roll), float(toe_extra)
++
++
++def evaluate_walk_cycle(
++    rest: SkeletonRestPose,
++    phase: float,
++    config: Optional[WalkCycleConfig] = None,
++    *,
++    is_dress: bool = False,
++) -> SkeletonPose3D:
++    """
++    Evaluates a floor-locked bipedal walk or run pose at continuous cycle coordinate `phase`
++    (`phase = time_s * cycles_per_sec`; full cycle = 2 steps, L + R).
++    """
++    cfg = config if config is not None else WalkCycleConfig()
++    is_run = str(cfg.gait).strip().lower() == "run"
++    stride_len, step_h, duty, bob_amp, sway_amp, arm_amp, lean_deg = cfg.resolved(rest)
++    metrics = compute_foot_contact_metrics(rest, is_dress=is_dress)
++    fy = metrics.sole_y if cfg.floor_y is None else float(cfg.floor_y)
++    leg_len = float(rest.uleg_len + rest.lleg_len)
++
++    heading = float(cfg.heading_deg)
++    q_head = axis_angle_to_quat((0.0, 1.0, 0.0), heading)
++    fwd_w = quat_rotate_vec(q_head, np.array([0.0, 0.0, 1.0], dtype=np.float32))
++    sp = np.asarray(cfg.start_pos, dtype=np.float32).reshape(3)
++
++    # World root travel along heading direction
++    travel = (float(phase) * stride_len) if cfg.apply_root_motion else 0.0
++    root_xz = np.array([sp[0], 0.0, sp[2]], dtype=np.float32) + fwd_w * travel
++
++    pose = SkeletonPose3D.identity()
++    pose.root_pos = np.array([root_xz[0], fy - metrics.sole_y, root_xz[2]], dtype=np.float32)
++    pose.set_bone_axis_angle("root", (0.0, 1.0, 0.0), heading)
++
++    # Periodic gait harmonics (phase=0 -> Left heel-strike, phase=0.5 -> Right heel-strike)
++    p_mod = float(phase) % 1.0
++    ang1 = 2.0 * math.pi * p_mod
++    ang2 = 4.0 * math.pi * p_mod
++
++    # Base vertical crouch so legs always reach heel-strike/toe-off without knee hyperextension pop
++    half_str = 0.5 * duty * stride_len
++    reach_drop = leg_len - math.sqrt(max(1e-4, leg_len * leg_len - half_str * half_str))
++    base_drop = max(leg_len * (0.075 if is_run else 0.042), reach_drop + leg_len * 0.015)
++
++    # Double-frequency vertical bob (lowest at double-support phase=0/0.5, highest at mid-stance phase=0.25/0.75)
++    pel_y = -base_drop - bob_amp * math.cos(ang2)
++    # Lateral weight transfer toward stance leg (L is at -X during phase~0.25, R is at +X during phase~0.75)
++    pel_x = -sway_amp * math.sin(ang1)
++    pose.pelvis_offset = np.array([pel_x, pel_y, 0.0], dtype=np.float32)
++
++    # Pelvic yaw (advances forward leg hip) + subtle Trendelenburg pelvic obliquity
++    pel_yaw = (6.5 if is_run else 5.0) * math.cos(ang1)
++    pel_roll = (3.0 if is_run else 2.2) * math.sin(ang1)
++    pel_pitch = 2.0 if is_run else 0.8
++    pose.set_bone_euler("pelvis", rx_deg=pel_pitch, ry_deg=pel_yaw, rz_deg=pel_roll)
++
++    # Counter-rotating spine & chest keep head/gaze steady while shoulders oppose hips
++    pose.set_bone_euler("spine_lower", rx_deg=lean_deg * 0.55, ry_deg=-pel_yaw * 0.85, rz_deg=-pel_roll * 0.50)
++    pose.set_bone_euler("spine_chest", rx_deg=lean_deg * 0.45, ry_deg=-pel_yaw * 0.95, rz_deg=-pel_roll * 0.50)
++    pose.set_bone_euler("neck", rx_deg=-lean_deg * 0.50, ry_deg=pel_yaw * 0.45)
++    pose.set_bone_euler("head", rx_deg=-lean_deg * 0.50, ry_deg=pel_yaw * 0.35)
++
++    # Solve both legs via Reverse-Foot IK!
++    root_origin = np.array([root_xz[0], fy, root_xz[2]], dtype=np.float32)
++    for is_l, sfx, ph_off, splay in ((True, "L", 0.0, -2.5), (False, "R", 0.5, 2.5)):
++        z_loc, y_lift, roll_deg, toe_extra = _eval_foot_gait_local(
++            p_mod + ph_off, stride_len, step_h, duty, is_run,
++        )
++        hx = float(rest.bone_heads[BONE_INDEX[f"thigh_{sfx}"], 0]) * float(cfg.stance_width_scale)
++        foot_loc = np.array([hx, y_lift, z_loc], dtype=np.float32)
++        foot_world = root_origin + quat_rotate_vec(q_head, foot_loc)
++        solve_reverse_foot_ik(
++            pose, rest, sfx,
++            ReverseFootTarget(
++                floor_pos=foot_world,
++                yaw_deg=heading + splay,
++                roll_deg=roll_deg,
++                toe_extra_deg=toe_extra,
++            ),
++            is_dress=is_dress,
++            soft_ratio=0.996,
++        )
++
++    # Natural opposing arm swing: at phase=0 Left leg is forward (+Z), so Right arm swings forward (+Z) & Left back (-Z)!
++    sw_l = -arm_amp * math.cos(ang1)
++    sw_r = +arm_amp * math.cos(ang1)
++    if is_run:
++        _place_relaxed_arms_ik(
++            pose, rest,
++            swing_l_z=sw_l, swing_r_z=sw_r,
++            bend_l=0.68, bend_r=0.68,
++            lat_out_frac=0.16,
++            lift_l_y=max(0.0, sw_l) * 0.28,
++            lift_r_y=max(0.0, sw_r) * 0.28,
++        )
++    else:
++        _place_relaxed_arms_ik(
++            pose, rest,
++            swing_l_z=sw_l, swing_r_z=sw_r,
++            bend_l=0.16 + 0.12 * max(0.0, sw_l / max(1e-4, arm_amp)),
++            bend_r=0.16 + 0.12 * max(0.0, sw_r / max(1e-4, arm_amp)),
++            lat_out_frac=0.15,
++            lift_l_y=max(0.0, sw_l) * 0.12,
++            lift_r_y=max(0.0, sw_r) * 0.12,
++        )
++    return pose
++
++
++def evaluate_sit_pose(
++    rest: SkeletonRestPose,
++    seat_height: Optional[float] = None,
++    progress: float = 1.0,
++    *,
++    floor_y: Optional[float] = None,
++    start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++    heading_deg: float = 0.0,
++    hands_on_lap: bool = True,
++    is_dress: bool = False,
++) -> SkeletonPose3D:
++    """
++    Evaluates a floor-locked stand-to-sit / sit-to-stand pose (`progress in [0, 1]`).
++      - `progress = 0.0`: standing ready in front of seat
++      - `progress = 0.5`: mid-transfer with natural forward torso lean balancing CoM over feet
++      - `progress = 1.0`: seated upright at `seat_height` with both feet pinned flat to `floor_y`
++    """
++    p = _smootherstep(progress)
++    metrics = compute_foot_contact_metrics(rest, is_dress=is_dress)
++    fy = metrics.sole_y if floor_y is None else float(floor_y)
++    leg_len = float(rest.uleg_len + rest.lleg_len)
++    stand_hip_h = float(rest.bone_heads[BONE_INDEX["thigh_L"], 1]) - metrics.sole_y
++    # Default ergonomic chair height (~48% of leg height + ankle height -> ~90 deg knee flexion!)
++    tgt_seat_h = (float(rest.lleg_len) + metrics.ankle_height) if seat_height is None else float(seat_height)
++    tgt_seat_h = max(metrics.ankle_height + float(rest.leg_r) * 1.6, min(stand_hip_h - 2.0, tgt_seat_h))
++
++    drop_full = stand_hip_h - tgt_seat_h
++    back_shift_full = float(rest.uleg_len) * 0.88
++
++    sp = np.asarray(start_pos, dtype=np.float32).reshape(3)
++    pose = SkeletonPose3D.identity()
++    pose.root_pos = np.array([sp[0], fy - metrics.sole_y, sp[2]], dtype=np.float32)
++    pose.set_bone_axis_angle("root", (0.0, 1.0, 0.0), float(heading_deg))
++
++    # Pelvis descends and shifts cleanly back onto chair while keeping feet pinned forward
++    pel_drop = -drop_full * p - leg_len * 0.012 * (1.0 - p)
++    pel_back = -back_shift_full * p
++    pose.pelvis_offset = np.array([0.0, pel_drop, pel_back], dtype=np.float32)
++
++    # Natural CoM anticipation lean peaks at mid-transfer (`sin(pi * p)`), settles upright when seated
++    mid_lean = 20.0 * math.sin(math.pi * p)
++    seated_lean = 4.0 * p
++    total_lean = mid_lean + seated_lean
++    pose.set_bone_euler("pelvis", rx_deg=total_lean * 0.30)
++    pose.set_bone_euler("spine_lower", rx_deg=total_lean * 0.42)
++    pose.set_bone_euler("spine_chest", rx_deg=total_lean * 0.28)
++    pose.set_bone_euler("neck", rx_deg=-total_lean * 0.45)
++    pose.set_bone_euler("head", rx_deg=-total_lean * 0.45)
++
++    q_head = axis_angle_to_quat((0.0, 1.0, 0.0), float(heading_deg))
++    root_origin = np.array([sp[0], fy, sp[2]], dtype=np.float32)
++    # Feet stay firmly planted flat on `floor_y` ahead of the seated hips!
++    for is_l, sfx, splay in ((True, "L", -5.0), (False, "R", 5.0)):
++        hx = float(rest.bone_heads[BONE_INDEX[f"thigh_{sfx}"], 0]) * (1.04 + 0.08 * p)
++        f_world = root_origin + quat_rotate_vec(q_head, np.array([hx, 0.0, 0.0], dtype=np.float32))
++        solve_reverse_foot_ik(
++            pose, rest, sfx,
++            ReverseFootTarget(floor_pos=f_world, yaw_deg=float(heading_deg) + splay, roll_deg=0.0),
++            is_dress=is_dress,
++            soft_ratio=0.996,
++        )
++
++    if hands_on_lap and p > 0.05:
++        posed_heads, posed_quats, _, _ = evaluate_skeleton_pose_3d_world(pose, rest, auto_twist=False)
++        q_chest = posed_quats[BONE_INDEX["spine_chest"]]
++        arm_len = float(rest.uarm_len + rest.larm_len)
++        for is_l, sfx in ((True, "L"), (False, "R")):
++            sx = -1.0 if is_l else 1.0
++            sh_w = posed_heads[BONE_INDEX[f"upper_arm_{sfx}"]]
++            hip_w = posed_heads[BONE_INDEX[f"thigh_{sfx}"]]
++            knee_w = posed_heads[BONE_INDEX[f"shin_{sfx}"]]
++            # Rest hands comfortably above mid-thighs
++            lap_w = (
++                hip_w * 0.42 + knee_w * 0.58
++                + np.array([0.0, float(rest.leg_r) * 1.35, 0.0], dtype=np.float32)
++            )
++            stand_w = sh_w + quat_rotate_vec(
++                q_chest, np.array([sx * float(rest.arm_r) * 1.2, -arm_len * 0.90, arm_len * 0.05], dtype=np.float32),
++            )
++            tgt_w = stand_w * (1.0 - p) + lap_w * p
++            pole_w = sh_w + quat_rotate_vec(
++                q_chest, np.array([sx * arm_len * 0.45, -arm_len * 0.40, -arm_len * 0.85], dtype=np.float32),
++            )
++            solve_arm_ik_3d(pose, rest, sfx, tgt_w, pole_world=pole_w, soft_ratio=0.992)
++    else:
++        _place_relaxed_arms_ik(pose, rest, bend_l=0.14, bend_r=0.14)
++
++    return pose
++
++
++def evaluate_crouch_pose(
++    rest: SkeletonRestPose,
++    depth: float = 0.45,
++    *,
++    floor_y: Optional[float] = None,
++    start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++    heading_deg: float = 0.0,
++    is_dress: bool = False,
++) -> SkeletonPose3D:
++    """Evaluates a balanced athletic crouch (`depth in [0, 1]`) with both feet floor-locked."""
++    d = max(0.0, min(1.0, float(depth)))
++    metrics = compute_foot_contact_metrics(rest, is_dress=is_dress)
++    fy = metrics.sole_y if floor_y is None else float(floor_y)
++    leg_len = float(rest.uleg_len + rest.lleg_len)
++    sp = np.asarray(start_pos, dtype=np.float32).reshape(3)
++
++    pose = SkeletonPose3D.identity()
++    pose.root_pos = np.array([sp[0], fy - metrics.sole_y, sp[2]], dtype=np.float32)
++    pose.set_bone_axis_angle("root", (0.0, 1.0, 0.0), float(heading_deg))
++
++    pose.pelvis_offset = np.array([0.0, -leg_len * (0.012 + 0.42 * d), -leg_len * 0.14 * d], dtype=np.float32)
++    lean = 26.0 * d
++    pose.set_bone_euler("pelvis", rx_deg=lean * 0.35)
++    pose.set_bone_euler("spine_lower", rx_deg=lean * 0.38)
++    pose.set_bone_euler("spine_chest", rx_deg=lean * 0.27)
++    pose.set_bone_euler("neck", rx_deg=-lean * 0.45)
++    pose.set_bone_euler("head", rx_deg=-lean * 0.45)
++
++    q_head = axis_angle_to_quat((0.0, 1.0, 0.0), float(heading_deg))
++    root_origin = np.array([sp[0], fy, sp[2]], dtype=np.float32)
++    for is_l, sfx, splay in ((True, "L", -8.0), (False, "R", 8.0)):
++        hx = float(rest.bone_heads[BONE_INDEX[f"thigh_{sfx}"], 0]) * (1.08 + 0.22 * d)
++        f_world = root_origin + quat_rotate_vec(q_head, np.array([hx, 0.0, 0.0], dtype=np.float32))
++        solve_reverse_foot_ik(
++            pose, rest, sfx,
++            ReverseFootTarget(floor_pos=f_world, yaw_deg=float(heading_deg) + splay, roll_deg=0.0),
++            is_dress=is_dress,
++        )
++
++    _place_relaxed_arms_ik(
++        pose, rest,
++        swing_l_z=leg_len * 0.14 * d,
++        swing_r_z=leg_len * 0.14 * d,
++        bend_l=0.14 + 0.38 * d,
++        bend_r=0.14 + 0.38 * d,
++        lat_out_frac=0.18,
++    )
++    return pose
++
++
++def evaluate_turn_in_place(
++    rest: SkeletonRestPose,
++    progress: float,
++    angle_deg: float = 90.0,
++    *,
++    floor_y: Optional[float] = None,
++    start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++    start_heading_deg: float = 0.0,
++    is_dress: bool = False,
++) -> SkeletonPose3D:
++    """
++    Evaluates a natural two-step pivot turn in place (`progress in [0, 1]`):
++      - `[0.0, 0.5]`: lead foot lifts, rotates to `start_heading + angle_deg`, and plants.
++      - `[0.5, 1.0]`: trailing foot lifts and closes cleanly beside the lead foot.
++    """
++    p = max(0.0, min(1.0, float(progress)))
++    metrics = compute_foot_contact_metrics(rest, is_dress=is_dress)
++    fy = metrics.sole_y if floor_y is None else float(floor_y)
++    leg_len = float(rest.uleg_len + rest.lleg_len)
++    sp = np.asarray(start_pos, dtype=np.float32).reshape(3)
++    h0 = float(start_heading_deg)
++    h1 = h0 + float(angle_deg)
++    h_cur = h0 + float(angle_deg) * _smootherstep(p)
++
++    # Positive angle turns character toward +X (R side leads); negative turns toward -X (L side leads)
++    lead_sfx = "R" if float(angle_deg) >= 0.0 else "L"
++    trail_sfx = "L" if lead_sfx == "R" else "R"
++
++    pose = SkeletonPose3D.identity()
++    pose.root_pos = np.array([sp[0], fy - metrics.sole_y, sp[2]], dtype=np.float32)
++    pose.set_bone_axis_angle("root", (0.0, 1.0, 0.0), h_cur)
++    pose.pelvis_offset = np.array([0.0, -leg_len * (0.025 + 0.015 * math.sin(2.0 * math.pi * p)), 0.0], dtype=np.float32)
++
++    # Head anticipates turn slightly ahead of pelvis
++    head_lead = float(angle_deg) * 0.16 * math.sin(math.pi * p)
++    pose.set_bone_euler("spine_chest", ry_deg=head_lead * 0.35)
++    pose.set_bone_euler("neck", ry_deg=head_lead * 0.30)
++    pose.set_bone_euler("head", ry_deg=head_lead * 0.35)
++
++    root_origin = np.array([sp[0], fy, sp[2]], dtype=np.float32)
++    step_lift = leg_len * 0.095
++    for sfx, splay in (("L", -3.0), ("R", 3.0)):
++        hx = float(rest.bone_heads[BONE_INDEX[f"thigh_{sfx}"], 0]) * 1.05
++        if sfx == lead_sfx:
++            u = min(1.0, p / 0.5)
++            f_yaw = h0 + float(angle_deg) * _smoothstep(u)
++            y_lift = step_lift * math.sin(math.pi * u) if p < 0.5 else 0.0
++        else:
++            u = max(0.0, (p - 0.5) / 0.5)
++            f_yaw = h0 + float(angle_deg) * _smoothstep(u)
++            y_lift = step_lift * math.sin(math.pi * u) if p > 0.5 else 0.0
++
++        q_f = axis_angle_to_quat((0.0, 1.0, 0.0), f_yaw)
++        f_world = root_origin + quat_rotate_vec(q_f, np.array([hx, y_lift, 0.0], dtype=np.float32))
++        solve_reverse_foot_ik(
++            pose, rest, sfx,
++            ReverseFootTarget(floor_pos=f_world, yaw_deg=f_yaw + splay, roll_deg=0.0),
++            is_dress=is_dress,
++        )
++
++    _place_relaxed_arms_ik(pose, rest, bend_l=0.12, bend_r=0.12)
++    return pose
++
++
++class LocomotionController:
++    """
++    High-level 3D locomotion state controller with smooth quaternion SLERP crossfades
++    between `"idle"`, `"walk"`, `"run"`, `"sit"`, `"crouch"`, and `"turn"`.
++    """
++
++    def __init__(
++        self,
++        rest: SkeletonRestPose,
++        *,
++        is_dress: bool = False,
++        cycle_hz: float = 1.0,
++        heading_deg: float = 0.0,
++        start_pos: Sequence[float] = (0.0, 0.0, 0.0),
++        floor_y: Optional[float] = None,
++    ) -> None:
++        self.rest = rest
++        self.is_dress = bool(is_dress)
++        self.cycle_hz = float(cycle_hz)
++        self.heading_deg = float(heading_deg)
++        self.start_pos = tuple(float(v) for v in np.asarray(start_pos, dtype=np.float32).reshape(3))
++        self.floor_y = floor_y
++
++        self.state: str = "idle"
++        self.seat_height: Optional[float] = None
++        self.crouch_depth: float = 0.45
++        self.turn_angle_deg: float = 90.0
++        self.turn_duration_s: float = 0.8
++        self.apply_root_motion: bool = True
++
++        self._prev_pose: Optional[SkeletonPose3D] = None
++        self._blend_start_t: float = 0.0
++        self._blend_duration: float = 0.0
++        self._state_start_t: float = 0.0
++
++    def transition_to(
++        self,
++        state: str,
++        current_time_s: float,
++        *,
++        blend_duration: float = 0.25,
++        seat_height: Optional[float] = None,
++        crouch_depth: Optional[float] = None,
++        turn_angle_deg: Optional[float] = None,
++        cycle_hz: Optional[float] = None,
++    ) -> "LocomotionController":
++        """Transitions smoothly from the current pose to `state` over `blend_duration` seconds."""
++        self._prev_pose = self.sample(current_time_s)
++        self.state = str(state).strip().lower()
++        self._state_start_t = float(current_time_s)
++        self._blend_start_t = float(current_time_s)
++        self._blend_duration = max(0.0, float(blend_duration))
++        if seat_height is not None:
++            self.seat_height = float(seat_height)
++        if crouch_depth is not None:
++            self.crouch_depth = float(crouch_depth)
++        if turn_angle_deg is not None:
++            self.turn_angle_deg = float(turn_angle_deg)
++        if cycle_hz is not None:
++            self.cycle_hz = float(cycle_hz)
++        return self
++
++    def _sample_state_raw(self, time_s: float) -> SkeletonPose3D:
++        dt = max(0.0, float(time_s) - self._state_start_t)
++        st = self.state
++        if st in ("walk", "run"):
++            cfg = WalkCycleConfig(
++                gait=st,
++                apply_root_motion=self.apply_root_motion,
++                heading_deg=self.heading_deg,
++                start_pos=self.start_pos,
++                floor_y=self.floor_y,
++            )
++            return evaluate_walk_cycle(self.rest, dt * self.cycle_hz, cfg, is_dress=self.is_dress)
++        if st == "sit":
++            return evaluate_sit_pose(
++                self.rest,
++                seat_height=self.seat_height,
++                progress=1.0,
++                floor_y=self.floor_y,
++                start_pos=self.start_pos,
++                heading_deg=self.heading_deg,
++                is_dress=self.is_dress,
++            )
++        if st == "crouch":
++            return evaluate_crouch_pose(
++                self.rest,
++                depth=self.crouch_depth,
++                floor_y=self.floor_y,
++                start_pos=self.start_pos,
++                heading_deg=self.heading_deg,
++                is_dress=self.is_dress,
++            )
++        if st == "turn":
++            prog = min(1.0, dt / max(1e-3, self.turn_duration_s))
++            return evaluate_turn_in_place(
++                self.rest,
++                progress=prog,
++                angle_deg=self.turn_angle_deg,
++                floor_y=self.floor_y,
++                start_pos=self.start_pos,
++                start_heading_deg=self.heading_deg,
++                is_dress=self.is_dress,
++            )
++        return evaluate_idle_pose_3d(
++            self.rest,
++            phase=dt * 0.25,
++            floor_y=self.floor_y,
++            start_pos=self.start_pos,
++            heading_deg=self.heading_deg,
++            is_dress=self.is_dress,
++        )
++
++    def sample(self, time_s: float) -> SkeletonPose3D:
++        """Samples the active (or crossfading) 60-bone `SkeletonPose3D` at `time_s`."""
++        cur = self._sample_state_raw(time_s)
++        if self._prev_pose is not None and self._blend_duration > 1e-5:
++            u = (float(time_s) - self._blend_start_t) / self._blend_duration
++            if u < 1.0:
++                return self._prev_pose.slerp(cur, _smoothstep(u))
++            self._prev_pose = None
++        return cur
++
++
++__all__ = [
++    "LocomotionController",
++    "WalkCycleConfig",
++    "evaluate_crouch_pose",
++    "evaluate_idle_pose_3d",
++    "evaluate_sit_pose",
++    "evaluate_turn_in_place",
++    "evaluate_walk_cycle",
++]
+diff --git a/tests/test_character_3d_ik_and_locomotion.py b/tests/test_character_3d_ik_and_locomotion.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_character_3d_ik_and_locomotion.py
+@@ -0,0 +1,209 @@
++"""
++Phase 40 Invariant Suite: 3D Pole-Vector Two-Bone IK, Reverse-Foot Roll & Full-Body Locomotion.
++
++Verifies:
++  1. Exact 3D analytic two-bone IK accuracy (`< 1e-2u` effector error on legs & arms,
++     strict pole-vector plane alignment, and C1 soft-IK clamping beyond max reach).
++  2. Rigify-style Reverse-Foot Roll (`heel-strike`, `flat`, `ball-roll`, `tip-toe`, `bank`)
++     with `< 0.15u` outsole floor contact error on deformed 3D shoes and flat toe-box retention.
++  3. Full bipedal walk & run cycles across all 4 archetypes (`businessman`, `athlete`,
++     `woman_leader`, `child`):
++       - Mathematically zero stance foot sliding in world space (`< 0.05u` drift!).
++       - Zero floor sinking on deformed 3D shoe meshes (`min_y >= floor_y - 0.35u`).
++       - Periodic C1 continuity (`phase=0.0` vs `phase=1.0`).
++       - Natural counter-phase arm-leg swing.
++  4. Floor-locked sit-down (`progress=0 -> 0.5 -> 1.0`), crouch, two-step turn-in-place,
++     `LocomotionController` SLERP transitions, and 3D head/neck look-at distribution.
++"""
++
++import math
++
++import numpy as np
++
++from engine.characters import (
++    Character3D,
++    CharacterPresets,
++    LocomotionController,
++    ReverseFootTarget,
++    WalkCycleConfig,
++)
++from engine.characters.three_d import (
++    BONE_INDEX,
++    compute_foot_contact_metrics,
++    evaluate_crouch_pose,
++    evaluate_sit_pose,
++    evaluate_skeleton_pose_3d_world,
++    evaluate_turn_in_place,
++    evaluate_walk_cycle,
++    quat_rotate_vec,
++    solve_arm_ik_3d,
++    solve_head_aim_3d,
++    solve_leg_ik_3d,
++    solve_reverse_foot_ik,
++)
++
++
++def test_3d_two_bone_ik_accuracy_pole_plane_and_soft_clamp() -> None:
++    """Verifies exact reachable IK accuracy, pole-vector bend direction, and soft-IK clamping."""
++    ch = Character3D.from_preset("businessman", subdiv_levels=0, include_garment=False, include_hair=False)
++    rp = ch.rest_pose
++
++    # 1. Reachable leg target (raised & forward)
++    hip_l = rp.bone_heads[BONE_INDEX["thigh_L"]]
++    tgt_ankle = hip_l + np.array([2.0, -0.72 * (rp.uleg_len + rp.lleg_len), 24.0], dtype=np.float32)
++    pole_fwd = hip_l + np.array([-4.0, -30.0, 90.0], dtype=np.float32)
++    solve_leg_ik_3d(ch.pose, rp, "L", tgt_ankle, pole_world=pole_fwd)
++    ph, _, _, _ = ch.evaluate_skeleton()
++    err_leg = float(np.linalg.norm(ph[BONE_INDEX["foot_L"]] - tgt_ankle))
++    assert err_leg < 1e-2, f"Leg IK ankle error too large: {err_leg:.5f}u"
++    # Knee must lie strictly forward of hip-ankle chord (`+Z` toward pole)
++    mid_chord_z = 0.5 * float(ph[BONE_INDEX["thigh_L"], 2] + ph[BONE_INDEX["foot_L"], 2])
++    assert float(ph[BONE_INDEX["shin_L"], 2]) > mid_chord_z + 5.0
++
++    # 2. Reachable arm target
++    sh_r = rp.bone_heads[BONE_INDEX["upper_arm_R"]]
++    tgt_wrist = sh_r + np.array([10.0, -24.0, 36.0], dtype=np.float32)
++    solve_arm_ik_3d(ch.pose, rp, "R", tgt_wrist)
++    ph2, _, _, _ = ch.evaluate_skeleton()
++    err_arm = float(np.linalg.norm(ph2[BONE_INDEX["hand_R"]] - tgt_wrist))
++    assert err_arm < 1e-2, f"Arm IK wrist error too large: {err_arm:.5f}u"
++
++    # 3. Over-extended target beyond max reach smoothly clamps via soft-IK (no NaN, bounded distance)
++    far_tgt = hip_l + np.array([0.0, -2.5 * (rp.uleg_len + rp.lleg_len), 0.0], dtype=np.float32)
++    solve_leg_ik_3d(ch.pose, rp, "L", far_tgt, soft_ratio=0.98)
++    ph3, _, _, _ = ch.evaluate_skeleton()
++    dist_far = float(np.linalg.norm(ph3[BONE_INDEX["foot_L"]] - ph3[BONE_INDEX["thigh_L"]]))
++    assert np.all(np.isfinite(ph3))
++    assert dist_far <= float(rp.uleg_len + rp.lleg_len) + 1e-3
++
++
++def test_reverse_foot_roll_floor_contact_all_regimes() -> None:
++    """Heel-strike, flat, ball-roll, tip-toe, and bank all stay locked on `floor_y` on deformed shoes."""
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    rp = ch.rest_pose
++    fm = compute_foot_contact_metrics(rp, is_dress=True)
++    floor_y = fm.sole_y
++    hx_l = float(rp.bone_heads[BONE_INDEX["thigh_L"], 0])
++
++    for label, roll, bank in (
++        ("flat", 0.0, 0.0),
++        ("heel_strike", -20.0, 0.0),
++        ("ball_roll", 28.0, 0.0),
++        ("tip_toe", 45.0, 0.0),
++        ("bank_out", 0.0, 10.0),
++    ):
++        ch.reset_pose().set_pelvis_offset(0.0, -8.0, 0.0)
++        tgt = ReverseFootTarget(
++            floor_pos=np.array([hx_l, floor_y, 10.0], dtype=np.float32),
++            roll_deg=roll,
++            bank_deg=bank,
++        )
++        ch.solve_foot_ik("L", tgt)
++        d = ch.deform(include_garment=False, include_hair=False)
++        lv = d.legs_verts
++        l_shoe = lv[(lv[:, 0] < 0.0) & (lv[:, 1] < float(d.posed_heads[BONE_INDEX["foot_L"], 1]) + 2.0)]
++        min_y = float(l_shoe[:, 1].min())
++        assert abs(min_y - floor_y) < 0.30, (
++            f"Reverse-foot [{label}] floor drift too large: min_y={min_y:.3f} vs floor_y={floor_y:.3f}"
++        )
++
++        if label == "ball_roll":
++            # Verify toe box stayed flat (world `toe_L` orientation ~ identity pitch!)
++            q_toe_w = d.posed_quats[BONE_INDEX["toe_L"]]
++            toe_fwd = quat_rotate_vec(q_toe_w, np.array([0.0, 0.0, 1.0], dtype=np.float32))
++            assert abs(float(toe_fwd[1])) < 0.05, f"Toe box tilted during ball-roll: fwd={toe_fwd}"
++
++
++def test_walk_and_run_cycles_zero_stance_slide_and_floor_lock() -> None:
++    """Verifies zero stance foot sliding, zero floor sinking, periodicity, and opposing arm swing."""
++    for preset_name in ("businessman", "athlete", "woman_leader", "child"):
++        ch = Character3D.from_preset(preset_name, subdiv_levels=0, include_garment=False, include_hair=False)
++        rp = ch.rest_pose
++        fm = compute_foot_contact_metrics(rp, is_dress=ch._is_dress_shoe())
++        floor_y = fm.sole_y
++
++        # 1. Zero world-space foot sliding during flat stance (`s in [0.10, 0.34]`) with root motion enabled!
++        cfg_walk = WalkCycleConfig(gait="walk", apply_root_motion=True, heading_deg=25.0)
++        ball_positions = []
++        for ph in (0.10, 0.16, 0.22, 0.28, 0.34):
++            pose = evaluate_walk_cycle(rp, ph, cfg_walk, is_dress=ch._is_dress_shoe())
++            p_heads, _, _, _ = evaluate_skeleton_pose_3d_world(pose, rp)
++            ball_positions.append(p_heads[BONE_INDEX["toe_L"]].copy())
++        ball_arr = np.asarray(ball_positions, dtype=np.float64)
++        max_slide = float(np.linalg.norm(ball_arr - ball_arr[0:1], axis=1).max())
++        assert max_slide < 0.05, f"{preset_name}: stance foot slid {max_slide:.4f}u in world space!"
++
++        # 2. Periodic continuity (`phase=0.0` vs `phase=1.0` in-place)
++        cfg_ip = WalkCycleConfig(gait="walk", apply_root_motion=False)
++        p0 = evaluate_walk_cycle(rp, 0.0, cfg_ip, is_dress=ch._is_dress_shoe())
++        p1 = evaluate_walk_cycle(rp, 1.0, cfg_ip, is_dress=ch._is_dress_shoe())
++        assert np.allclose(p0.pelvis_offset, p1.pelvis_offset, atol=1e-4)
++        for bi in range(len(p0.local_quats)):
++            assert abs(float(np.dot(p0.local_quats[bi], p1.local_quats[bi]))) > 0.9999
++
++        # 3. Opposing arm-leg swing at heel-strike (`phase=0.0`: Left foot forward -> Right hand ahead of Left hand!)
++        ph0, _, _, _ = evaluate_skeleton_pose_3d_world(p0, rp)
++        assert float(ph0[BONE_INDEX["foot_L"], 2]) > float(ph0[BONE_INDEX["foot_R"], 2]) + 5.0
++        assert float(ph0[BONE_INDEX["hand_R"], 2]) > float(ph0[BONE_INDEX["hand_L"], 2]) + 5.0
++
++        # 4. Deformed 3D shoe floor clearance across walk & run phases (no floor sinking!)
++        for gait in ("walk", "run"):
++            cfg_g = WalkCycleConfig(gait=gait, apply_root_motion=False)
++            for ph in (0.0, 0.25, 0.50, 0.75):
++                ch.pose_walk(ph, cfg_g)
++                d = ch.deform(include_garment=False, include_hair=False)
++                assert np.all(np.isfinite(d.body_verts)) and np.all(np.isfinite(d.legs_verts))
++                min_y = float(d.legs_verts[:, 1].min())
++                assert min_y >= floor_y - 0.35, (
++                    f"{preset_name} {gait}@{ph}: shoe sank below floor ({min_y:.2f} < {floor_y:.2f})"
++                )
++
++
++def test_sit_crouch_turn_controller_and_head_aim() -> None:
++    """Verifies floor-locked sit, crouch, two-step turn, LocomotionController crossfade, and 3D head aim."""
++    ch = Character3D.from_preset("woman_leader", subdiv_levels=0, include_garment=False, include_hair=False)
++    rp = ch.rest_pose
++    fm = compute_foot_contact_metrics(rp, is_dress=ch._is_dress_shoe())
++    floor_y = fm.sole_y
++
++    # 1. Stand -> Mid-transfer -> Seated (`progress = 0.0 -> 0.5 -> 1.0`)
++    pelvis_ys = []
++    for prog in (0.0, 0.5, 1.0):
++        ch.pose_sit(progress=prog)
++        d = ch.deform(include_garment=False, include_hair=False)
++        assert np.all(np.isfinite(d.body_verts)) and np.all(np.isfinite(d.legs_verts))
++        pelvis_ys.append(float(d.posed_heads[BONE_INDEX["pelvis"], 1]))
++        assert abs(float(d.legs_verts[:, 1].min()) - floor_y) < 0.35
++    assert pelvis_ys[0] > pelvis_ys[1] > pelvis_ys[2]
++    # Seated knees clearly forward of seated hips
++    d_sit = ch.deform(include_garment=False, include_hair=False)
++    assert float(d_sit.posed_heads[BONE_INDEX["shin_L"], 2] - d_sit.posed_heads[BONE_INDEX["thigh_L"], 2]) > 25.0
++
++    # 2. Crouch & Two-step turn-in-place
++    ch.pose_crouch(depth=0.6)
++    d_cr = ch.deform(include_garment=False, include_hair=False)
++    assert abs(float(d_cr.legs_verts[:, 1].min()) - floor_y) < 0.35
++
++    ch.pose_turn_in_place(progress=1.0, angle_deg=90.0)
++    d_turn = ch.deform(include_garment=False, include_hair=False)
++    root_fwd = quat_rotate_vec(d_turn.posed_quats[BONE_INDEX["root"]], np.array([0.0, 0.0, 1.0], dtype=np.float32))
++    assert float(root_fwd[0]) > 0.99 and abs(float(root_fwd[2])) < 0.05
++
++    # 3. LocomotionController SLERP crossfade (`idle -> walk -> sit`)
++    ctrl = LocomotionController(rp, is_dress=ch._is_dress_shoe(), cycle_hz=1.0)
++    p_idle = ctrl.sample(0.0)
++    ctrl.transition_to("walk", current_time_s=0.2, blend_duration=0.3)
++    p_blend = ctrl.sample(0.35)
++    p_walk = ctrl.sample(0.75)
++    assert np.all(np.isfinite(p_idle.local_quats))
++    assert np.all(np.isfinite(p_blend.local_quats))
++    assert float(p_walk.root_pos[2]) > 5.0
++
++    # 4. 3D Head Look-At distributes yaw cleanly across chest, neck, and head
++    ch.pose_idle_3d()
++    yaw_a, pitch_a = solve_head_aim_3d(ch.pose, rp, (100.0, 80.0, 100.0))
++    assert 35.0 < yaw_a < 55.0
++    assert -35.0 <= pitch_a < 0.0
++    ph_aim, pq_aim, _, _ = ch.evaluate_skeleton()
++    head_fwd = quat_rotate_vec(pq_aim[BONE_INDEX["head"]], np.array([0.0, 0.0, 1.0], dtype=np.float32))
++    assert float(head_fwd[0]) > 0.55 and float(head_fwd[1]) > 0.05

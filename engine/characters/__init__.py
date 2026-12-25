@@ -165,6 +165,17 @@ from .three_d.character import (
     Character3D,
     DeformedCharacter3D,
 )
+from .three_d.ik import (
+    ReverseFootTarget,
+)
+from .three_d.locomotion import (
+    LocomotionController,
+    WalkCycleConfig,
+)
+from .three_d.motion_clip import (
+    MotionClip3D,
+    load_bvh,
+)
 from .two_d.rig import PuppetCharacter
 from .two_d import PuppetCharacter2D
 from .studio_comp import draw_studio_composited_character
@@ -301,6 +312,11 @@ __all__ = [
     "Character3D",
     "DeformedCharacter3D",
     "SkeletonPose3D",
+    "ReverseFootTarget",
+    "WalkCycleConfig",
+    "LocomotionController",
+    "MotionClip3D",
+    "load_bvh",
     "DEFAULT_MEDIAPIPE_MODELS_DIR",
     "MocapClip",
     "MocapSample",

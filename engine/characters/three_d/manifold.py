@@ -801,10 +801,11 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
     hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else 0.495)
     hip_y = -th * 0.44
     ap_y_est = hip_y - uleg_len - lleg_len
-    sole_y_est = ap_y_est - leg_r * 0.66
+    sole_y_est = ap_y_est - leg_r * 0.78
     shirt_s_r = getattr(config, "shirt_style", ShirtStyle.T_SHIRT) if config is not None else ShirtStyle.T_SHIRT
     is_dress_r = shirt_s_r in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
-    toe_z_est = leg_r * (2.42 if is_dress_r else 2.24)
+    leg_h_est = max(leg_r * 4.0, uleg_len + lleg_len)
+    toe_z_est = max(leg_r * (3.45 if is_dress_r else 3.25), leg_h_est * (0.375 if is_dress_r else 0.355))
     ball_z_est = toe_z_est * 0.56
 
     bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_est, 0.0)

@@ -28,6 +28,9 @@ CORE_3D_MODULES = (
     "skinning",
     "pose",
     "character",
+    "ik",
+    "locomotion",
+    "motion_clip",
 )
 
 THREE_D_ALIAS_MAP = {

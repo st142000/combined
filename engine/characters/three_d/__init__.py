@@ -83,6 +83,35 @@ from .pose import (
     slerp_quat,
     swing_twist_decompose,
 )
+from .ik import (
+    FootContactMetrics,
+    ReverseFootTarget,
+    compute_foot_contact_metrics,
+    solve_arm_ik_3d,
+    solve_head_aim_3d,
+    solve_leg_ik_3d,
+    solve_reverse_foot_ik,
+    solve_two_bone_ik_3d,
+)
+from .locomotion import (
+    LocomotionController,
+    WalkCycleConfig,
+    evaluate_crouch_pose,
+    evaluate_idle_pose_3d,
+    evaluate_sit_pose,
+    evaluate_turn_in_place,
+    evaluate_walk_cycle,
+)
+from .motion_clip import (
+    BLENDER_TO_CANONICAL_MAT,
+    MIXAMO_TO_CANONICAL,
+    MotionClip3D,
+    RIGIFY_TO_CANONICAL,
+    load_bvh,
+    parse_bvh,
+    resolve_canonical_bone_name,
+    retarget_world_deltas_to_clip,
+)
 from .renderer import draw_character_3d
 from .skinning import (
     compute_normals_numba,
@@ -161,6 +190,32 @@ __all__ = [
     "euler_xyz_to_quat",
     "slerp_quat",
     "swing_twist_decompose",
+    # 3D IK & Reverse-Foot Roll
+    "FootContactMetrics",
+    "ReverseFootTarget",
+    "compute_foot_contact_metrics",
+    "solve_two_bone_ik_3d",
+    "solve_leg_ik_3d",
+    "solve_arm_ik_3d",
+    "solve_reverse_foot_ik",
+    "solve_head_aim_3d",
+    # 3D Full-Body Locomotion
+    "WalkCycleConfig",
+    "LocomotionController",
+    "evaluate_idle_pose_3d",
+    "evaluate_walk_cycle",
+    "evaluate_sit_pose",
+    "evaluate_crouch_pose",
+    "evaluate_turn_in_place",
+    # 3D Motion Clips & Rigify/Mixamo/BVH Retargeting
+    "MotionClip3D",
+    "BLENDER_TO_CANONICAL_MAT",
+    "RIGIFY_TO_CANONICAL",
+    "MIXAMO_TO_CANONICAL",
+    "resolve_canonical_bone_name",
+    "retarget_world_deltas_to_clip",
+    "parse_bvh",
+    "load_bvh",
     # 3D Renderer
     "draw_character_3d",
 ]
