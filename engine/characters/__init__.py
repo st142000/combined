@@ -177,6 +177,9 @@ from .three_d.motion_clip import (
     load_bvh,
 )
 from .three_d.facial import (
+    ARKIT_TO_CANONICAL_BLENDSHAPE,
+    EXPRESSION_PRESETS_3D,
+    FACS_MATRIX_16_SPECS,
     FacialState3D,
     VISEME_BLENDSHAPES,
 )
@@ -187,7 +190,6 @@ from .three_d.studio_renderer import (
     render_character_3d,
 )
 from .two_d.rig import PuppetCharacter
-from .two_d import PuppetCharacter2D
 from .studio_comp import draw_studio_composited_character
 from .mocap import (
     DEFAULT_MEDIAPIPE_MODELS_DIR,
@@ -318,7 +320,6 @@ __all__ = [
     "two_d",
     "three_d",
     "PuppetCharacter",
-    "PuppetCharacter2D",
     "Character3D",
     "DeformedCharacter3D",
     "SkeletonPose3D",
@@ -327,6 +328,9 @@ __all__ = [
     "LocomotionController",
     "MotionClip3D",
     "load_bvh",
+    "ARKIT_TO_CANONICAL_BLENDSHAPE",
+    "EXPRESSION_PRESETS_3D",
+    "FACS_MATRIX_16_SPECS",
     "FacialState3D",
     "VISEME_BLENDSHAPES",
     "Character3DRenderer",

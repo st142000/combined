@@ -25,7 +25,7 @@ if ROOT_DIR not in sys.path:
 
 import skia
 
-from engine.characters import Character3D, EXPRESSION_PRESETS_3D, WalkCycleConfig
+from engine.characters import Character3D, EXPRESSION_PRESETS_3D, FACS_MATRIX_16_SPECS, WalkCycleConfig
 from engine.core.surface import Surface
 
 
@@ -120,42 +120,73 @@ def render_character_3d_sheet(
     subdiv_levels: int = 2,
     mode: str = "studio",
 ) -> Path:
-    """Renders a 2x7 studio contact sheet PNG (`mode='studio'` or `mode='mouth'`) using pure `Character3D`."""
+    """Renders a studio contact sheet PNG (`studio`, `mouth`, `expression`, or 4x4 `facs_matrix`) using pure `Character3D`."""
     ch = Character3D.from_preset(preset_name, scale_factor=100.0, subdiv_levels=int(subdiv_levels))
     _mode_k = str(mode).strip().lower()
-    if _mode_k == "mouth":
-        loco_row, face_row = _build_mouth_sheet_poses()
+    is_matrix = (_mode_k == "facs_matrix")
+    if is_matrix:
+        rows_data: List[List[Tuple[str, Callable[[Character3D], None], str, float]]] = []
+        for r_i in range(4):
+            r_cells = []
+            for c_i in range(4):
+                _k, title_s, au_s, bs_w = FACS_MATRIX_16_SPECS[r_i * 4 + c_i]
+                w_copy = dict(bs_w)
+                r_cells.append((
+                    f"{title_s}  ({au_s})",
+                    lambda c, w=w_copy: c.reset_pose().pose_idle_3d().set_facial_blendshapes(w),
+                    "head_closeup",
+                    0.0,
+                ))
+            rows_data.append(r_cells)
+    elif _mode_k == "mouth":
+        r1, r2 = _build_mouth_sheet_poses()
+        rows_data = [r1, r2]
     elif _mode_k == "expression":
-        loco_row, face_row = _build_expression_sheet_poses()
+        r1, r2 = _build_expression_sheet_poses()
+        rows_data = [r1, r2]
     else:
-        loco_row, face_row = _build_sheet_poses()
+        r1, r2 = _build_sheet_poses()
+        rows_data = [r1, r2]
 
     out = Surface(width, height)
     canvas = out.canvas
     canvas.clear(skia.ColorSetARGB(255, 240, 243, 248))
 
     pad_x, pad_top, pad_bot = 24, 56, 20
-    gap_x, gap_y = 14, 18
-    cols = len(loco_row)
+    gap_x, gap_y = 14, 14 if is_matrix else 18
+    cols = len(rows_data[0])
+    n_rows = len(rows_data)
     cell_w = (width - 2 * pad_x - (cols - 1) * gap_x) // cols
-    row_h_top = int((height - pad_top - pad_bot - gap_y) * 0.56)
-    row_h_bot = (height - pad_top - pad_bot - gap_y) - row_h_top
+    avail_h = height - pad_top - pad_bot - (n_rows - 1) * gap_y
+    if is_matrix:
+        row_heights = [avail_h // n_rows] * n_rows
+    else:
+        rh_top = int(avail_h * 0.56)
+        row_heights = [rh_top, avail_h - rh_top]
 
     tf_bold = skia.Typeface("Segoe UI", skia.FontStyle.Bold())
     font_title = skia.Font(tf_bold, 24.0)
-    font_lbl = skia.Font(tf_bold, 15.0)
+    font_lbl = skia.Font(tf_bold, 13.5 if is_matrix else 15.0)
     p_title = skia.Paint(Color=skia.ColorSetARGB(255, 28, 36, 50), AntiAlias=True)
     p_card = skia.Paint(Color=skia.ColorSetARGB(255, 252, 253, 255), AntiAlias=True)
     p_border = skia.Paint(Color=skia.ColorSetARGB(255, 212, 220, 232), Style=skia.Paint.kStroke_Style, StrokeWidth=1.5, AntiAlias=True)
     p_lbl = skia.Paint(Color=skia.ColorSetARGB(255, 42, 52, 68), AntiAlias=True)
 
-    canvas.drawString(
-        f"Character3D Locomotion & Facial Animation Studio Sheet  —  Preset: {preset_name}",
-        float(pad_x), 36.0, font_title, p_title,
+    sheet_title = (
+        f"3D Character Facial Expression Matrix (16 FACS Calibration)  —  Preset: {preset_name}"
+        if is_matrix
+        else f"Character3D Locomotion & Facial Animation Studio Sheet  —  Preset: {preset_name}"
     )
+    canvas.drawString(sheet_title, float(pad_x), 36.0, font_title, p_title)
+
+    row_layout = []
+    cur_y = pad_top
+    for r_specs, rh in zip(rows_data, row_heights):
+        row_layout.append((r_specs, cur_y, rh))
+        cur_y += rh + gap_y
 
     try:
-        for row_specs, ry, rh in ((loco_row, pad_top, row_h_top), (face_row, pad_top + row_h_top + gap_y, row_h_bot)):
+        for row_specs, ry, rh in row_layout:
             label_h = 28
             ren_h = max(64, rh - label_h)
             for col_i, (lbl, apply_fn, mode, az) in enumerate(row_specs):
@@ -200,7 +231,7 @@ def main() -> None:
     parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
     parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
     parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
-    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression"), help="Sheet layout: studio (default), mouth (all 14 mouth shapes), or expression (all 14 3D FACS expressions).")
+    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression", "facs_matrix"), help="Sheet layout: studio (default), mouth (14 mouth shapes), expression (14 expressions), or facs_matrix (4x4 16-expression FACS matrix).")
     args = parser.parse_args()
     out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv, mode=args.mode)
     print(f"Saved Character3D studio sheet -> {out_file}")

@@ -1,0 +1,789 @@
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -36,7 +36,6 @@
+     build_anatomical_head_3d,
+     build_head_3d_normal_map,
+     build_head_3d_roughness_map,
+-    build_head_3d_wrinkle_map,
+     compute_head_landmark_specs,
+     deform_head_3d,
+     deform_head_3d_ears,
+@@ -119,7 +118,6 @@
+     FACS_MATRIX_16_SPECS,
+     FacialState3D,
+     VISEME_BLENDSHAPES,
+-    apply_facial_skin_colors,
+     apply_facial_skin_morph_rest,
+     build_facial_harmonic_weights,
+     compute_mouth_interior_colors,
+@@ -129,7 +127,6 @@
+     eval_brow_blendshape_offsets,
+     eval_eyelid_shadow_drop_rad,
+     eval_upper_face_muscle_offsets,
+-    eval_wrinkle_weights_3d,
+     resolve_facial_state_3d,
+ )
+ from .renderer import bake_character_3d_atlases, draw_character_3d
+@@ -180,7 +177,6 @@
+     "draw_eyebrow_3d_atlas",
+     "build_head_3d_normal_map",
+     "build_head_3d_roughness_map",
+-    "build_head_3d_wrinkle_map",
+     "CANONICAL_MORPH_KEYS",
+     "resolve_head_asset_path",
+     "resolve_head_morph_weights",
+@@ -250,7 +246,6 @@
+     "EXPRESSION_PRESETS_3D",
+     "FACS_MATRIX_16_SPECS",
+     "resolve_facial_state_3d",
+-    "apply_facial_skin_colors",
+     "apply_facial_skin_morph_rest",
+     "build_facial_harmonic_weights",
+     "compute_mouth_interior_colors",
+@@ -259,7 +254,6 @@
+     "deform_mouth_interior_rest",
+     "eval_eyelid_shadow_drop_rad",
+     "eval_upper_face_muscle_offsets",
+-    "eval_wrinkle_weights_3d",
+     "eval_brow_blendshape_offsets",
+     # 3D Renderer & Standalone Character3D Studio Renderer
+     "bake_character_3d_atlases",
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -860,39 +860,6 @@
+     return dx, dy, dz
+ 
+ 
+-def eval_wrinkle_weights_3d(
+-    state: FacialState3D,
+-) -> Tuple[Tuple[float, float, float, float], Tuple[float, float, float, float]]:
+-    """
+-    Maps the 28-AU `FacialState3D` to per-side 4-channel GPU wrinkle map weights:
+-      `(forehead_waves, glabella_nose, crows_feet, nasolabial_chin)` for Left (`-X`) and Right (`+X`).
+-    """
+-    in_l = max(float(state.brow_inner_up_L), float(state.brow_inner_up) if state.brow_inner_up_R < 1e-4 and state.brow_inner_up_L < 1e-4 else 0.0)
+-    in_r = max(float(state.brow_inner_up_R), float(state.brow_inner_up) if state.brow_inner_up_R < 1e-4 and state.brow_inner_up_L < 1e-4 else 0.0)
+-    sm_l = max(float(state.mouth_smile_L), float(state.mouth_smile) if state.mouth_smile_L < 1e-4 and state.mouth_smile_R < 1e-4 else 0.0)
+-    sm_r = max(float(state.mouth_smile_R), float(state.mouth_smile) if state.mouth_smile_L < 1e-4 and state.mouth_smile_R < 1e-4 else 0.0)
+-    fr_l = max(float(state.mouth_frown_L), float(state.mouth_frown) if state.mouth_frown_L < 1e-4 and state.mouth_frown_R < 1e-4 else 0.0)
+-    fr_r = max(float(state.mouth_frown_R), float(state.mouth_frown) if state.mouth_frown_L < 1e-4 and state.mouth_frown_R < 1e-4 else 0.0)
+-
+-    def _side(b_in: float, b_up: float, b_dn: float, chk: float, sq: float, blk: float, sm: float, dm: float, fr: float) -> Tuple[float, float, float, float]:
+-        w_fore = _clamp01(0.72 * b_in + 0.68 * b_up)
+-        w_glab = _clamp01(0.88 * b_dn + 0.76 * float(state.nose_sneer))
+-        w_crow = _clamp01(0.86 * chk + 0.45 * sq + 0.30 * blk * chk)
+-        w_naso = _clamp01(
+-            0.78 * sm
+-            + 0.48 * float(state.lip_upper_up)
+-            + 0.48 * float(state.nose_sneer)
+-            + 0.46 * float(state.chin_raise)
+-            + 0.40 * dm
+-            + 0.38 * fr
+-            + 0.32 * float(state.mouth_stretch)
+-        )
+-        return (w_fore, w_glab, w_crow, w_naso)
+-
+-    wl = _side(in_l, float(state.brow_up_L), float(state.brow_down_L), float(state.cheek_squint_L), float(state.squint_L), float(state.blink_L), sm_l, float(state.mouth_dimple_L), fr_l)
+-    wr = _side(in_r, float(state.brow_up_R), float(state.brow_down_R), float(state.cheek_squint_R), float(state.squint_R), float(state.blink_R), sm_r, float(state.mouth_dimple_R), fr_r)
+-    return wl, wr
+-
+ def _rotate_eye_vertices_spherical(
+     pts: np.ndarray,
+     ctr: np.ndarray,
+@@ -1129,70 +1096,6 @@
+     W[h_idx] = W_h.astype(np.float32)
+     return W
+ 
+-
+-
+-def _eval_nasolabial_fold_coords(
+-    pts: np.ndarray,
+-    sp: Any,
+-) -> Tuple[np.ndarray, np.ndarray]:
+-    """
+-    Exact continuous closest-point projection of 3D head vertices onto the bilateral
+-    anatomical nasolabial quadratic Bézier fold curves `Gamma_nl(t)` (alar base -> modiolus).
+-    Projects onto each curve segment continuously (`u_seg in [0, 1]`) for exact C1 smooth
+-    signed perpendicular distance `d_signed` and curve parameter `t_best in [0, 1]` with zero
+-    discrete sample quantization:
+-      - `d_signed > 0`: lateral cheek/buccal-fat side (buckles outward)
+-      - `d_signed == 0`: nasolabial crease valley (tucks softly inward)
+-    """
+-    m_y = float(sp.mouth_y)
+-    m_hw = max(1e-4, float(sp.mouth_half_w))
+-    ry = float(sp.ry)
+-    nose_by = float(sp.nose_base_y)
+-    nose_w = float(sp.nose_w)
+-
+-    ax = np.abs(pts[:, 0])
+-    py = pts[:, 1]
+-
+-    p0x, p0y = nose_w * 1.04, nose_by + ry * 0.012
+-    p1x, p1y = m_hw * 1.18, 0.56 * m_y + 0.44 * nose_by
+-    p2x, p2y = m_hw * 1.28, m_y - ry * 0.055
+-
+-    # 12 continuous quadratic-Bézier segments (`13` endpoints) with exact segment projection
+-    ts = np.linspace(0.0, 1.0, 13, dtype=np.float64)
+-    omt = 1.0 - ts
+-    cx = omt * omt * p0x + 2.0 * omt * ts * p1x + ts * ts * p2x
+-    cy = omt * omt * p0y + 2.0 * omt * ts * p1y + ts * ts * p2y
+-
+-    ax0, ay0 = cx[:-1], cy[:-1]
+-    sx = cx[1:] - ax0
+-    sy = cy[1:] - ay0
+-    s_len2 = np.maximum(1e-10, sx * sx + sy * sy)
+-
+-    # Project every point onto all 12 segments continuously (`(N, 12)`)
+-    px_rel = ax[:, None] - ax0[None, :]
+-    py_rel = py[:, None] - ay0[None, :]
+-    u_seg = np.clip((px_rel * sx[None, :] + py_rel * sy[None, :]) / s_len2[None, :], 0.0, 1.0)
+-    qx = ax0[None, :] + u_seg * sx[None, :]
+-    qy = ay0[None, :] + u_seg * sy[None, :]
+-    dx_q = ax[:, None] - qx
+-    dy_q = py[:, None] - qy
+-    d2 = dx_q * dx_q + dy_q * dy_q
+-
+-    best = np.argmin(d2, axis=1)
+-    idx_n = np.arange(len(pts))
+-    u_best = u_seg[idx_n, best]
+-    t_best = ts[best] + u_best * (ts[best + 1] - ts[best])
+-
+-    # Evaluate exact analytical Bézier outward cheek normal at `t_best`
+-    omt_b = 1.0 - t_best
+-    tx = 2.0 * omt_b * (p1x - p0x) + 2.0 * t_best * (p2x - p1x)
+-    ty = 2.0 * omt_b * (p1y - p0y) + 2.0 * t_best * (p2y - p1y)
+-    tlen = np.maximum(1e-6, np.hypot(tx, ty))
+-    nx = -ty / tlen
+-    ny = tx / tlen
+-
+-    d_signed = dx_q[idx_n, best] * nx + dy_q[idx_n, best] * ny
+-    return d_signed, t_best
+ 
+ 
+ def apply_facial_skin_morph_rest(
+@@ -1504,26 +1407,6 @@
+             dy += au6_v * (0.048 * ry) * w_malar
+             dz += au6_v * (0.038 * rx) * w_malar
+ 
+-        # Analytical Bilateral Nasolabial Fold PSD (buccal fat pad buckling ridge + crease tuck!)
+-        nl_v = np.minimum(1.0, 0.82 * sm_v + 0.42 * au10_eff + 0.45 * n_snr + 0.35 * dm_v)
+-        if float(nl_v.max()) > 1e-4:
+-            nl_cand = (
+-                (hv_rest[:, 2] > cz + 0.12 * rx)
+-                & (hv_rest[:, 1] > m_y - 0.12 * ry)
+-                & (hv_rest[:, 1] < float(sp.eye_y) - float(sp.eye_open_ry) * 0.95)
+-                & (np.abs(hv_rest[:, 0]) > nose_w * 0.55)
+-                & (np.abs(hv_rest[:, 0]) < rx * 0.88)
+-            )
+-            nl_idx = np.nonzero(nl_cand)[0]
+-            if nl_idx.size > 0:
+-                d_s, t_nl = _eval_nasolabial_fold_coords(hv_rest[nl_idx], sp)
+-                e_t = np.clip(np.sin(math.pi * t_nl), 0.0, 1.0) ** 0.65
+-                w_nl_orb = w_sub_orb[nl_idx] * w_front_h[nl_idx]
+-                w_ridge = np.exp(-(((d_s - 0.095 * rx) / (0.088 * rx)) ** 2)) * e_t * w_nl_orb
+-                w_crease = np.exp(-((d_s / (0.040 * rx)) ** 2)) * e_t * w_nl_orb
+-                dz[nl_idx] += nl_v[nl_idx] * (0.030 * rx * w_ridge - 0.016 * rx * w_crease)
+-                dy[nl_idx] += nl_v[nl_idx] * (0.022 * ry * w_ridge)
+-
+         # AU 9 (Levator Labii Alaeque Nasi — Nose Wrinkler / Alar Flare for `12. DISGUST`, `11. PAIN`, `09. ANGRY`)
+         flare_drive = min(1.0, 0.32 * sm_max + 0.32 * au10_eff + 0.92 * n_snr)
+         if flare_drive > 1e-4:
+@@ -1693,82 +1576,6 @@
+                 rot_w = ctr[None, :] + rel_w * (r_tucked / r_w)
+             out[act_i] = rot_w
+     return out.astype(np.float32)
+-
+-
+-def apply_facial_skin_colors(
+-    base_colors: np.ndarray,
+-    sim_verts_rest: np.ndarray,
+-    render_sim_idx: np.ndarray,
+-    sp: Any,
+-    state: FacialState3D,
+-    *,
+-    head_mask: Optional[np.ndarray] = None,
+-) -> np.ndarray:
+-    """
+-    Phase 53 Dynamic Warm Hemoglobin Crease Shading:
+-      - Adds whisper-soft, complexion-warm rosy occlusion (`R > G > B`, never dirty grey!)
+-        inside active nasolabial folds (`AU12`/`AU10`) and Duchenne infraorbital squint creases (`AU6`)
+-        so 3D skin folds read naturally under soft studio lighting.
+-      - Exact zero-cost identity bypass when no fold-driving AU is active.
+-    """
+-    nl_drive = min(1.0, 0.82 * float(state.mouth_smile) + 0.42 * float(state.lip_upper_up) + 0.25 * float(state.nose_sneer))
+-    au6_max = max(float(state.cheek_squint_L), float(state.cheek_squint_R))
+-    if (nl_drive < 0.08 and au6_max < 0.12) or len(base_colors) == 0:
+-        return base_colors
+-
+-    sv = sim_verts_rest.astype(np.float64)
+-    rx = float(sp.rx)
+-    ry = float(sp.ry)
+-    cz = float(sp.head_cz)
+-    m_y = float(sp.mouth_y)
+-    nose_w = float(sp.nose_w)
+-    h_m = head_mask if (head_mask is not None and len(head_mask) == len(sv)) else np.ones(len(sv), dtype=bool)
+-
+-    fold_w = np.zeros(len(sv), dtype=np.float64)
+-    if nl_drive >= 0.08:
+-        nl_cand = (
+-            h_m
+-            & (sv[:, 2] > cz + 0.20 * rx)
+-            & (sv[:, 1] > m_y - 0.10 * ry)
+-            & (sv[:, 1] < float(sp.eye_y) - float(sp.eye_open_ry) * 1.10)
+-            & (np.abs(sv[:, 0]) > nose_w * 0.60)
+-            & (np.abs(sv[:, 0]) < rx * 0.82)
+-        )
+-        nl_idx = np.nonzero(nl_cand)[0]
+-        if nl_idx.size > 0:
+-            d_s, t_nl = _eval_nasolabial_fold_coords(sv[nl_idx], sp)
+-            e_t = np.clip(np.sin(math.pi * t_nl), 0.0, 1.0) ** 0.70
+-            fold_w[nl_idx] = np.maximum(fold_w[nl_idx], nl_drive * np.exp(-((d_s / (0.042 * rx)) ** 2)) * e_t)
+-
+-    if au6_max >= 0.12:
+-        sq_cand = (
+-            h_m
+-            & (sv[:, 2] > cz + 0.35 * rx)
+-            & (sv[:, 1] < float(sp.eye_y) - float(sp.eye_open_ry) * 0.85)
+-            & (sv[:, 1] > float(sp.eye_y) - float(sp.eye_open_ry) * 3.10)
+-        )
+-        sq_idx = np.nonzero(sq_cand)[0]
+-        if sq_idx.size > 0:
+-            pts_s = sv[sq_idx]
+-            au6_v = np.where(pts_s[:, 0] < 0.0, float(state.cheek_squint_L), float(state.cheek_squint_R))
+-            dx_e = np.abs(pts_s[:, 0]) - float(sp.eye_x)
+-            dy_e = pts_s[:, 1] - (float(sp.eye_y) - float(sp.eye_open_ry) * 1.70)
+-            w_sq = (
+-                np.exp(-((dx_e / max(1e-4, float(sp.eye_open_rx) * 1.05)) ** 2))
+-                * np.exp(-((dy_e / max(1e-4, float(sp.eye_open_ry) * 0.55)) ** 2))
+-            )
+-            fold_w[sq_idx] = np.maximum(fold_w[sq_idx], 0.55 * au6_v * w_sq)
+-
+-    if float(fold_w.max()) < 1e-4:
+-        return base_colors
+-
+-    fw_r = fold_w[render_sim_idx].astype(np.float32)
+-    out_c = base_colors.astype(np.float32, copy=True)
+-    # Warm rosy subsurface crease tint (`R` drops least, `B` drops slightly more -> living skin fold!)
+-    out_c[:, 0] *= (1.0 - 0.048 * fw_r)
+-    out_c[:, 1] *= (1.0 - 0.088 * fw_r)
+-    out_c[:, 2] *= (1.0 - 0.108 * fw_r)
+-    return out_c
+ 
+ 
+ def compute_mouth_interior_colors(
+@@ -1919,7 +1726,6 @@
+     "FACS_MATRIX_16_SPECS",
+     "FacialState3D",
+     "VISEME_BLENDSHAPES",
+-    "apply_facial_skin_colors",
+     "apply_facial_skin_morph_rest",
+     "build_facial_harmonic_weights",
+     "compute_mouth_interior_colors",
+@@ -1929,6 +1735,5 @@
+     "eval_brow_blendshape_offsets",
+     "eval_eyelid_shadow_drop_rad",
+     "eval_upper_face_muscle_offsets",
+-    "eval_wrinkle_weights_3d",
+     "resolve_facial_state_3d",
+ ]
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -6327,112 +6327,6 @@
+ 
+ 
+ 
+-_HEAD_WRINKLE_SIZE = 512
+-
+-
+-def build_head_3d_wrinkle_map(
+-    head: Head3DData,
+-    cfg: Any = None,
+-    size: int = _HEAD_WRINKLE_SIZE,
+-) -> np.ndarray:
+-    """
+-    Phase 56 4-Channel Dynamic FACS Wrinkle Height Map (`(size, size, 4)` uint8 RGBA, centered at 128)
+-    aligned 1:1 with `draw_head_3d_atlas()` UVs (`+u = +X`, `+v = -Y` top-down):
+-      - R: Horizontal forehead waves (`AU 1`, `AU 2`)
+-      - G: Vertical glabellar "11" furrows + diagonal nasal-bridge bunny lines (`AU 4`, `AU 9`)
+-      - B: Radial crow's feet fanning from lateral canthi + infraorbital cheek crinkles (`AU 6`, `AU 43`)
+-      - A: Quadratic-Bézier nasolabial fold ridge/valley + chin-pad micro-dimpling (`AU 10/12`, `AU 14`, `AU 15`, `AU 17`)
+-    """
+-    sp = head.specs
+-    x_w, y_w = _head_uv_grid_to_face_xy(sp, size)
+-    rx = max(1e-4, float(sp.rx))
+-    ry = max(1e-4, float(sp.ry))
+-    abs_x = np.abs(x_w)
+-    front_m = np.clip(1.0 - np.maximum(0.0, (abs_x / rx) - 0.72) / 0.28, 0.0, 1.0)
+-
+-    # ── Channel R: Horizontal Forehead Expression Waves (`AU 1 + AU 2`) ──
+-    brow_y = float(sp.brow_y)
+-    fh_y0 = brow_y + ry * 0.08
+-    fh_y1 = brow_y + ry * 0.48
+-    # Gentle downward arch following natural frontalis curvature
+-    y_fh = (y_w - fh_y0) / max(1e-4, fh_y1 - fh_y0)
+-    arch_fh = 0.08 * ((x_w / (rx * 0.65)) ** 2) - 0.04 * np.cos(math.pi * x_w / (rx * 0.45))
+-    fh_env_y = np.clip(np.sin(np.clip(y_fh, 0.0, 1.0) * math.pi), 0.0, 1.0) ** 0.75
+-    fh_env_x = np.exp(-0.5 * ((x_w / (rx * 0.48)) ** 2.6))
+-    w_fore = np.cos(2.0 * math.pi * (3.4 * (y_fh + arch_fh))) * fh_env_y * fh_env_x * front_m * 0.78
+-
+-    # ── Channel G: Glabellar "11" Vertical Furrows (`AU 4`) + Nasal-Bridge Bunny Lines (`AU 9`) ──
+-    gl_y_c = brow_y + ry * 0.015
+-    gl_env_y = np.exp(-0.5 * (((y_w - gl_y_c) / (ry * 0.095)) ** 2))
+-    # Two curved vertical "11" grooves straddling glabella midline + gentle central ridge between them
+-    x_gl_curve = abs_x - (rx * 0.095 + rx * 0.025 * ((y_w - gl_y_c) / (ry * 0.10)))
+-    gl_valley1 = -np.exp(-0.5 * ((x_gl_curve / (rx * 0.024)) ** 2)) * 0.92
+-    gl_ridge1 = +np.exp(-0.5 * (((abs_x - rx * 0.040) / (rx * 0.032)) ** 2)) * 0.42
+-    gl_ridge2 = +np.exp(-0.5 * (((x_gl_curve - rx * 0.042) / (rx * 0.030)) ** 2)) * 0.40
+-    # Horizontal procerus bridge crease right across nasion (`y ~ eye_y + 0.055*ry`)
+-    y_proc = float(sp.eye_y) + ry * 0.055
+-    proc_line = -np.exp(-0.5 * (((y_w - y_proc) / (ry * 0.018)) ** 2)) * np.exp(-0.5 * ((abs_x / (rx * 0.14)) ** 2)) * 0.65
+-    # Diagonal nasal-sidewall bunny lines (`y ~ eye_y - 0.12*ry .. eye_y + 0.02*ry`)
+-    y_bun_c = float(sp.eye_y) - ry * 0.055
+-    bun_coord = ((y_w - y_bun_c) / (ry * 0.038)) - 0.55 * (abs_x / (rx * 0.18))
+-    bun_env = (
+-        np.exp(-0.5 * (((abs_x - rx * 0.13) / (rx * 0.11)) ** 2))
+-        * np.exp(-0.5 * (((y_w - y_bun_c) / (ry * 0.085)) ** 2))
+-    )
+-    bunny = np.cos(2.0 * math.pi * (1.35 * bun_coord)) * bun_env * 0.58
+-    w_glab = np.clip((gl_valley1 + gl_ridge1 + gl_ridge2) * gl_env_y + proc_line + bunny, -1.0, 1.0) * front_m
+-
+-    # ── Channel B: Radial Crow's Feet (`AU 6`) + Infraorbital Smile Crinkles ──
+-    cx_lc = float(sp.eye_x) + float(sp.eye_open_rx) * 0.92
+-    cy_lc = float(sp.eye_y)
+-    dx_c = abs_x - cx_lc
+-    dy_c = y_w - cy_lc
+-    r_c = np.hypot(dx_c, dy_c)
+-    ang_c = np.arctan2(dy_c, np.maximum(1e-4, dx_c))
+-    # Fan of 3.5 fine radial creases strictly lateral to outer canthus (`dx_c > 0`, `|ang| < 52 deg`)
+-    fan_r = np.exp(-0.5 * (((r_c - rx * 0.155) / (rx * 0.095)) ** 2)) * np.clip(dx_c / (rx * 0.045), 0.0, 1.0)
+-    fan_a = np.exp(-0.5 * ((ang_c / math.radians(38.0)) ** 2))
+-    crows = -np.cos(ang_c * 7.5) * fan_r * fan_a * 0.72
+-    # Soft curved infraorbital under-eye crease (`y ~ eye_y - 1.55 * eye_open_ry`)
+-    y_io_curve = float(sp.eye_y) - float(sp.eye_open_ry) * (1.58 - 0.25 * (((abs_x - float(sp.eye_x)) / max(1e-4, float(sp.eye_open_rx))) ** 2))
+-    io_env = np.exp(-0.5 * (((abs_x - float(sp.eye_x) * 1.04) / (float(sp.eye_open_rx) * 0.92)) ** 2))
+-    io_line = (
+-        -np.exp(-0.5 * (((y_w - y_io_curve) / (ry * 0.016)) ** 2)) * 0.62
+-        + np.exp(-0.5 * (((y_w - (y_io_curve - ry * 0.026)) / (ry * 0.022)) ** 2)) * 0.34
+-    ) * io_env
+-    w_crow = np.clip(crows + io_line, -1.0, 1.0) * front_m
+-
+-    # ── Channel A: Nasolabial Fold (`AU 10/12/9`) + Mentalis Chin Dimples (`AU 17`) ──
+-    m_y = float(sp.mouth_y)
+-    m_hw = max(1e-4, float(sp.mouth_half_w))
+-    nose_by = float(sp.nose_base_y)
+-    nose_w = float(sp.nose_w)
+-    # Approximate quadratic Bézier nasolabial curve `x_nl(y)` for fast vectorized grid evaluation
+-    t_nl = np.clip((nose_by + ry * 0.012 - y_w) / max(1e-4, (nose_by + ry * 0.012) - (m_y - ry * 0.055)), 0.0, 1.0)
+-    omt = 1.0 - t_nl
+-    x_nl = omt * omt * (nose_w * 1.04) + 2.0 * omt * t_nl * (m_hw * 1.18) + t_nl * t_nl * (m_hw * 1.28)
+-    d_nl = abs_x - x_nl
+-    nl_env = (np.sin(t_nl * math.pi) ** 0.68) * (y_w <= nose_by + ry * 0.025) * (y_w >= m_y - ry * 0.075)
+-    nl_crease = (
+-        -np.exp(-0.5 * ((d_nl / (rx * 0.024)) ** 2)) * 0.85
+-        + np.exp(-0.5 * (((d_nl - rx * 0.052) / (rx * 0.044)) ** 2)) * 0.55
+-    ) * nl_env
+-    # Subtle pebbled mentalis chin-pad micro-dimples (`AU 17` on Sad / Crying / Pensive)
+-    y_ch_c = float(sp.chin_y) + ry * 0.145
+-    ch_env = np.exp(-0.5 * ((x_w / (rx * 0.24)) ** 2 + ((y_w - y_ch_c) / (ry * 0.085)) ** 2))
+-    chin_peb = (
+-        np.sin(x_w * 2.6 + np.sin(y_w * 2.4) * 0.8) * np.cos(y_w * 2.8)
+-    ) * ch_env * 0.42
+-    w_naso = np.clip(nl_crease + chin_peb, -1.0, 1.0) * front_m
+-
+-    rgba = np.stack([
+-        np.clip((w_fore * 0.5 + 0.5) * 255.0, 0.0, 255.0),
+-        np.clip((w_glab * 0.5 + 0.5) * 255.0, 0.0, 255.0),
+-        np.clip((w_crow * 0.5 + 0.5) * 255.0, 0.0, 255.0),
+-        np.clip((w_naso * 0.5 + 0.5) * 255.0, 0.0, 255.0),
+-    ], axis=-1).astype(np.uint8)
+-    return np.ascontiguousarray(rgba)
+-
+ def draw_eyeball_3d_atlas(atlas: Surface, cfg: Any) -> None:
+     """
+     Bakes a high-budget feature-film studio 1024x1024 optical-pole 3D eyeball texture synced 1:1 with
+@@ -7029,7 +6923,6 @@
+     "build_anatomical_head_3d",
+     "build_head_3d_normal_map",
+     "build_head_3d_roughness_map",
+-    "build_head_3d_wrinkle_map",
+     "compute_head_landmark_specs",
+     "deform_head_3d",
+     "deform_head_3d_ears",
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -38,7 +38,6 @@
+     build_anatomical_head_3d,
+     build_head_3d_normal_map,
+     build_head_3d_roughness_map,
+-    build_head_3d_wrinkle_map,
+     deform_head_3d,
+     deform_head_3d_ears,
+     deform_head_3d_eye_accessories,
+@@ -2428,7 +2427,6 @@
+         draw_eyebrow_3d_atlas(brow_atlas, head_3d, cfg)
+         head_norm_map = build_head_3d_normal_map(head_3d, cfg, size=_HEAD_NORM_SIZE)
+         head_rough_map = build_head_3d_roughness_map(head_3d, cfg, size=_HEAD_ROUGH_SIZE)
+-        head_wrinkle_map = build_head_3d_wrinkle_map(head_3d, cfg, size=512)
+ 
+         mat_head_skin = GL3DMaterial(
+             color=(1.0, 1.0, 1.0, 1.0),
+@@ -2436,8 +2434,6 @@
+             normal_texture=head_norm_map,
+             normal_scale=0.52,
+             roughness_texture=head_rough_map,
+-            wrinkle_texture=head_wrinkle_map,
+-            wrinkle_scale=0.72,
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+             roughness=1.0,
+@@ -2711,7 +2707,6 @@
+         "eye_atlas": eye_atlas,
+         "brow_atlas": brow_atlas,
+         "head_norm_map": head_norm_map,
+-        "mat_head_skin": mat_head_skin,
+         "head_rough_map": head_rough_map,
+         "mesh_head_skin": mesh_head_skin,
+         "mesh_head_ears": mesh_head_ears,
+@@ -3591,27 +3586,7 @@
+         if has_head_3d:
+             is_w_head = bool(getattr(head_3d, "is_welded", False)) and (head_skin_v_idx is not None) and (len(head_skin_v_idx) > 0)
+             if is_w_head:
+-                from .facial import apply_facial_skin_colors, eval_wrinkle_weights_3d, resolve_facial_state_3d
+-
+-                _f_st_ren = resolve_facial_state_3d(rig)
+-                _mat_hs_r = state.get("mat_head_skin")
+-                if _mat_hs_r is not None:
+-                    _wl_r, _wr_r = eval_wrinkle_weights_3d(_f_st_ren)
+-                    _mat_hs_r.wrinkle_weights_l = _wl_r
+-                    _mat_hs_r.wrinkle_weights_r = _wr_r
+-                _h_cols_ren = (
+-                    apply_facial_skin_colors(
+-                        m_data.render_colors,
+-                        m_data.sim_verts,
+-                        m_data.render_sim_idx,
+-                        head_3d.specs,
+-                        _f_st_ren,
+-                        head_mask=(hyb.body_region_id == 5),
+-                    )
+-                    if not _f_st_ren.is_neutral()
+-                    else None
+-                )
+-                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, _h_cols_ren)
++                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, None)
+                 _, _, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+                     head_3d, rig, dq_r, dq_d, posed_quats, skip_skin=True,
+                 )
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -37,7 +37,7 @@
+     compute_garment_dynamic_ao_numba,
+     compute_hem_cast_shadow_on_legs_numba,
+ )
+-from .facial import apply_facial_skin_colors, compute_mouth_interior_colors, eval_wrinkle_weights_3d, resolve_facial_state_3d
++from .facial import compute_mouth_interior_colors, resolve_facial_state_3d
+ from .hair import (
+     _HAIR_ATLAS_SIZE,
+     _HAIR_NORM_SIZE,
+@@ -54,7 +54,6 @@
+     _HEAD_ROUGH_SIZE,
+     build_head_3d_normal_map,
+     build_head_3d_roughness_map,
+-    build_head_3d_wrinkle_map,
+     draw_eyeball_3d_atlas,
+     draw_eyebrow_3d_atlas,
+     draw_head_3d_atlas,
+@@ -356,7 +355,6 @@
+         draw_eyebrow_3d_atlas(brow_atlas, head, cfg)
+         head_norm_map = build_head_3d_normal_map(head, cfg, size=_HEAD_NORM_SIZE)
+         head_rough_map = build_head_3d_roughness_map(head, cfg, size=_HEAD_ROUGH_SIZE)
+-        head_wrinkle_map = build_head_3d_wrinkle_map(head, cfg, size=512)
+ 
+         mat_head_skin = GL3DMaterial(
+             color=(1.0, 1.0, 1.0, 1.0),
+@@ -364,8 +362,6 @@
+             normal_texture=head_norm_map,
+             normal_scale=0.52,
+             roughness_texture=head_rough_map,
+-            wrinkle_texture=head_wrinkle_map,
+-            wrinkle_scale=0.72,
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+             roughness=1.0,
+@@ -616,7 +612,6 @@
+             "mesh_garment": mesh_garment,
+             "mesh_legs": mesh_legs,
+             "mesh_head_skin": mesh_head_skin,
+-            "mat_head_skin": mat_head_skin,
+             "head_skin_v_idx": head_skin_v_idx,
+             "mesh_head_ears": mesh_head_ears,
+             "mesh_head_eyes": mesh_head_eyes,
+@@ -678,21 +673,7 @@
+                     dyn_grm_cols = gm.render_colors
+ 
+         f_state = resolve_facial_state_3d(ch)
+-        mat_hs_dyn = st.get("mat_head_skin")
+-        if mat_hs_dyn is not None:
+-            wl_wr, wr_wr = eval_wrinkle_weights_3d(f_state)
+-            mat_hs_dyn.wrinkle_weights_l = wl_wr
+-            mat_hs_dyn.wrinkle_weights_r = wr_wr
+         body_ren_cols = body.mesh.render_colors
+-        if st["is_welded"] and body.welded_head_specs is not None and not f_state.is_neutral():
+-            body_ren_cols = apply_facial_skin_colors(
+-                body_ren_cols,
+-                body.mesh.sim_verts,
+-                body.mesh.render_sim_idx,
+-                body.welded_head_specs,
+-                f_state,
+-                head_mask=(body.body_region_id == 5),
+-            )
+ 
+         with shared_gl_context():
+             m_body = st["mesh_body_skin"]
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -123,11 +123,6 @@
+ uniform sampler2D u_metallic_tex;
+ uniform int u_use_mr_tex;              // Packed glTF MetallicRoughness (G=rough, B=metal)
+ uniform sampler2D u_mr_tex;
+-uniform int u_use_wrinkle_tex;         // Phase 56 4-ch Dynamic FACS Wrinkle Height Map (R=forehead, G=glabella/nose, B=crows_feet, A=nasolabial/chin)
+-uniform sampler2D u_wrinkle_tex;
+-uniform float u_wrinkle_scale;
+-uniform vec4 u_wrinkle_weights_l;
+-uniform vec4 u_wrinkle_weights_r;
+ 
+ // Directional Shadow Map (PCF)
+ uniform int u_use_shadows;
+@@ -418,29 +413,6 @@
+         vec3 N_st = (raw_ndv < 0.0) ? -N_raw : N_raw;
+         if (u_use_normal_tex != 0) {
+             N_st = perturbNormal(N_st, v_world_pos, v_uv, texture(u_normal_tex, v_uv).rgb, u_normal_scale);
+-        }
+-        if (u_use_wrinkle_tex != 0 && u_sss_strength > 0.12) {
+-            float wr_energy = dot(u_wrinkle_weights_l, vec4(1.0)) + dot(u_wrinkle_weights_r, vec4(1.0));
+-            if (wr_energy > 0.005) {
+-                float wr_side = smoothstep(0.472, 0.528, v_uv.x);
+-                vec4 w_wr = mix(u_wrinkle_weights_l, u_wrinkle_weights_r, wr_side);
+-                float eps_w = 1.0 / 512.0;
+-                float hc_w = dot((texture(u_wrinkle_tex, v_uv).rgba - 0.5) * 2.0, w_wr);
+-                float hpx_w = dot((texture(u_wrinkle_tex, v_uv + vec2(eps_w, 0.0)).rgba - 0.5) * 2.0, w_wr);
+-                float hmx_w = dot((texture(u_wrinkle_tex, v_uv - vec2(eps_w, 0.0)).rgba - 0.5) * 2.0, w_wr);
+-                float hpy_w = dot((texture(u_wrinkle_tex, v_uv + vec2(0.0, eps_w)).rgba - 0.5) * 2.0, w_wr);
+-                float hmy_w = dot((texture(u_wrinkle_tex, v_uv - vec2(0.0, eps_w)).rgba - 0.5) * 2.0, w_wr);
+-                float dhdu_w = (hpx_w - hmx_w) * 1.45;
+-                float dhdv_w = (hpy_w - hmy_w) * 1.45;
+-                vec3 wr_n_enc = normalize(vec3(-dhdu_w, -dhdv_w, 1.0)) * 0.5 + 0.5;
+-                N_st = perturbNormal(N_st, v_world_pos, v_uv, wr_n_enc, u_wrinkle_scale);
+-                float trough_w = clamp(-hc_w, 0.0, 1.0);
+-                baseSrgb *= vec3(
+-                    1.0 - 0.068 * trough_w,
+-                    1.0 - 0.124 * trough_w,
+-                    1.0 - 0.152 * trough_w
+-                );
+-            }
+         }
+         float NdotV_st = max(dot(N_st, V_st), 1e-4);
+ 
+diff --git a/engine/geometry/three_d/gl_material.py b/engine/geometry/three_d/gl_material.py
+--- a/engine/geometry/three_d/gl_material.py
++++ b/engine/geometry/three_d/gl_material.py
+@@ -18,7 +18,6 @@
+     ("_gl_roughness_tex", "_gl_roughness_tex_source"),
+     ("_gl_metallic_tex", "_gl_metallic_tex_source"),
+     ("_gl_mr_tex", "_gl_mr_tex_source"),
+-    ("_gl_wrinkle_tex", "_gl_wrinkle_tex_source"),
+ )
+ 
+ 
+@@ -74,12 +73,6 @@
+         self.roughness_texture = opts.pop("roughness_texture", None)
+         self.metallic_texture = opts.pop("metallic_texture", None)
+         self.metallic_roughness_texture = opts.pop("metallic_roughness_texture", None)
+-        self.wrinkle_texture = opts.pop("wrinkle_texture", None)
+-        self.wrinkle_scale = float(opts.pop("wrinkle_scale", 0.72))
+-        wl = opts.pop("wrinkle_weights_l", (0.0, 0.0, 0.0, 0.0))
+-        wr = opts.pop("wrinkle_weights_r", (0.0, 0.0, 0.0, 0.0))
+-        self.wrinkle_weights_l = tuple(float(c) for c in wl[:4])
+-        self.wrinkle_weights_r = tuple(float(c) for c in wr[:4])
+         self.cast_shadows = bool(opts.pop("cast_shadows", True))
+         self.receive_shadows = bool(opts.pop("receive_shadows", True))
+         for tex_attr, src_attr in _MATERIAL_TEX_SLOTS:
+@@ -113,8 +106,6 @@
+             albedo_texture=self.albedo_texture, normal_texture=self.normal_texture,
+             normal_scale=self.normal_scale, roughness_texture=self.roughness_texture,
+             metallic_texture=self.metallic_texture, metallic_roughness_texture=self.metallic_roughness_texture,
+-            wrinkle_texture=self.wrinkle_texture, wrinkle_scale=self.wrinkle_scale,
+-            wrinkle_weights_l=self.wrinkle_weights_l, wrinkle_weights_r=self.wrinkle_weights_r,
+             cast_shadows=self.cast_shadows, receive_shadows=self.receive_shadows,
+             show_faces=self.show_faces, show_wireframe=self.show_wireframe,
+             wire_color=self.wire_color, wire_depth_bias=self.wire_depth_bias, wire_width=self.wire_width,
+diff --git a/engine/geometry/three_d/gl_renderer.py b/engine/geometry/three_d/gl_renderer.py
+--- a/engine/geometry/three_d/gl_renderer.py
++++ b/engine/geometry/three_d/gl_renderer.py
+@@ -187,9 +187,6 @@
+             ("u_emissive", tuple(getattr(mat, "emissive", (0.0, 0.0, 0.0))[:3])),
+             ("u_emissive_strength", float(getattr(mat, "emissive_strength", 0.0))),
+             ("u_normal_scale", float(getattr(mat, "normal_scale", 1.0))),
+-            ("u_wrinkle_scale", float(getattr(mat, "wrinkle_scale", 0.72))),
+-            ("u_wrinkle_weights_l", tuple(float(c) for c in getattr(mat, "wrinkle_weights_l", (0.0, 0.0, 0.0, 0.0))[:4])),
+-            ("u_wrinkle_weights_r", tuple(float(c) for c in getattr(mat, "wrinkle_weights_r", (0.0, 0.0, 0.0, 0.0))[:4])),
+             ("u_is_backface", 1.0 if is_backface else 0.0),
+             ("u_alpha_pass", int(alpha_pass)),
+             ("u_depth_bias", float(getattr(mat, "wire_depth_bias", 0.0))),
+@@ -205,7 +202,6 @@
+             (2, "roughness_texture", "_gl_roughness_tex", "_gl_roughness_tex_source", "u_roughness_tex", "u_use_roughness_tex"),
+             (3, "metallic_texture", "_gl_metallic_tex", "_gl_metallic_tex_source", "u_metallic_tex", "u_use_metallic_tex"),
+             (4, "metallic_roughness_texture", "_gl_mr_tex", "_gl_mr_tex_source", "u_mr_tex", "u_use_mr_tex"),
+-            (6, "wrinkle_texture", "_gl_wrinkle_tex", "_gl_wrinkle_tex_source", "u_wrinkle_tex", "u_use_wrinkle_tex"),
+         ):
+             t_obj = self._ensure_material_texture_slot(mat, src_a, tex_a, cache_a)
+             if t_obj is not None:
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -642,11 +642,10 @@
+         assert c_m[0] > c_m[1] > c_m[2], f"{k}: lost warm ivory chroma in oral shading (mean RGB={c_m.round(3).tolist()})"
+ 
+ 
+-def test_phase53_biomechanical_facs_d_shaped_smile_laugh_cylindrical_wrap_and_nasolabial_psd() -> None:
+-    """Locks Phase 53 biomechanical 3D expressions: D-shaped upper lip (no 2D banana), cylindrical corner wrap, Duchenne AU6 squint, and nasolabial PSD."""
++def test_phase53_biomechanical_facs_d_shaped_smile_laugh_and_cylindrical_wrap() -> None:
++    """Locks Phase 53 biomechanical 3D expressions: D-shaped upper lip (no 2D banana), cylindrical corner wrap & Duchenne AU6 squint."""
+     from engine.characters.three_d.facial import (
+         EXPRESSION_PRESETS_3D,
+-        apply_facial_skin_colors,
+         apply_facial_skin_morph_rest,
+         resolve_facial_state_3d,
+     )
+@@ -659,8 +658,6 @@
+     role = ch.body.mouth_vert_role
+     W = ch.body.facial_harmonic_weights
+ 
+-    # 1. Duchenne Grin & Laugh: upper lip MUST be D-shaped (`y_mid_up >= y_corner - 0.15u`, NEVER +0.85u banana!)
+-    #    AND corners wrap posteriorly (`dz < -0.55u`) along the curved dental/facial cylinder!
+     for pname in ("duchenne_smile", "laugh"):
+         ch.reset_pose().set_facial_blendshapes(EXPRESSION_PRESETS_3D[pname])
+         st = resolve_facial_state_3d(ch)
+@@ -679,50 +676,16 @@
+         assert y_corner <= y_up_mid + 0.15, f"{pname}: banana upper lip detected (y_corner={y_corner:.2f} vs y_up_mid={y_up_mid:.2f})"
+         assert dz_corner < -0.55, f"{pname}: corners failed to wrap posteriorly along dental cylinder (dz={dz_corner:+.2f}u)"
+         assert (y_up_mid - y_lo_mid) > 1.25, f"{pname}: open teeth aperture too narrow ({y_up_mid - y_lo_mid:.2f}u)"
+-        # Authentic Duchenne AU6 squint coupling (> 0.25)
+         assert st.squint_L >= 0.28 and st.squint_R >= 0.28, f"{pname}: missing Duchenne eye squint ({st.squint_L:.2f})"
+-        # Dynamic warm hemoglobin nasolabial crease shading activates without turning grey
+-        cols = apply_facial_skin_colors(bm.render_colors, bm.sim_verts, bm.render_sim_idx, sp, st, head_mask=head_m)
+-        diff_c = bm.render_colors[:, :3] - cols[:, :3]
+-        assert float(diff_c.max()) > 0.03, f"{pname}: nasolabial dynamic crease shading inactive"
+-        peak_i = int(np.argmax(diff_c[:, 2]))
+-        assert diff_c[peak_i, 2] > diff_c[peak_i, 0], f"{pname}: crease tint not warm-rosy (dRGB={diff_c[peak_i].tolist()})"
+-
+-    # 2. All 10 FACS Expression Presets deform cleanly with finite vertices & bounded lower-face edge strain
+-    edges_set = set()
+-    y_sub_eye = float(sp.eye_y) - float(sp.eye_open_ry) * 1.15
+-    for a, b, c in bm.sim_tris:
+-        if head_m[a] and head_m[b] and head_m[c]:
+-            for u, v in ((a, b), (b, c), (c, a)):
+-                if (role[u] < 4 or role[u] == 7) and (role[v] < 4 or role[v] == 7):
+-                    if sv0[u, 1] < y_sub_eye and sv0[v, 1] < y_sub_eye:
+-                        edges_set.add((min(int(u), int(v)), max(int(u), int(v))))
+-    e_ext = np.asarray(sorted(edges_set), dtype=np.int32)
+-    e_len0 = np.maximum(1e-5, np.linalg.norm(sv0[e_ext[:, 1]] - sv0[e_ext[:, 0]], axis=1))
+-
+-    for pname, bs in EXPRESSION_PRESETS_3D.items():
+-        ch.reset_pose().set_facial_blendshapes(bs)
+-        d = ch.deform(include_garment=False, include_hair=False)
+-        assert np.all(np.isfinite(d.body_verts)) and np.all(np.isfinite(d.head_mouth_verts))
+-        st = resolve_facial_state_3d(ch)
+-        sv1 = apply_facial_skin_morph_rest(
+-            bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+-            mouth_vert_role=role, facial_harmonic_weights=W,
+-        ).astype(np.float64)
+-        disp = sv1 - sv0
+-        grad = np.linalg.norm(disp[e_ext[:, 1]] - disp[e_ext[:, 0]], axis=1) / e_len0
+-        assert float(grad.max()) < 1.65, f"Expression '{pname}' exceeded smooth strain bound (max_grad={grad.max():.3f})"
+-
+-
+-def test_phase55_56_full_16_facs_matrix_spline_brows_oculomotor_lids_and_wrinkle_maps() -> None:
+-    """Locks Phase 55+56: all 16 FACS matrix expressions, non-rigid spline brow bending, AU5/AU7/AU41 lids, unilateral smirk & 4-ch GPU wrinkle maps."""
++
++
++def test_phase55_57_full_16_facs_matrix_spline_brows_oculomotor_lids_smooth_wrinkle_free_skin() -> None:
++    """Locks Phase 55+57: all 16 FACS matrix expressions, non-rigid spline brow bending, AU5/AU7/AU41 lids, unilateral smirk & clean wrinkle-free skin."""
+     from engine.characters.three_d.facial import (
+         FACS_MATRIX_16_SPECS,
+         apply_facial_skin_morph_rest,
+-        eval_wrinkle_weights_3d,
+         resolve_facial_state_3d,
+     )
+-    from engine.characters.three_d.head import build_head_3d_wrinkle_map
+ 
+     ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+     sp = ch.head.specs
+@@ -732,14 +695,6 @@
+     role = ch.body.mouth_vert_role
+     W = ch.body.facial_harmonic_weights
+ 
+-    # 1. 4-channel procedural GPU wrinkle height map is valid RGBA uint8 with non-flat relief across all 4 channels
+-    wmap = build_head_3d_wrinkle_map(ch.head, ch.config, size=256)
+-    assert wmap.shape == (256, 256, 4) and wmap.dtype == np.uint8
+-    for ch_i, ch_name in enumerate(("forehead", "glabella_nose", "crows_feet", "nasolabial_chin")):
+-        c_std = float(wmap[:, :, ch_i].std())
+-        assert c_std > 2.0, f"Wrinkle map channel '{ch_name}' is flat (std={c_std:.2f})"
+-
+-    # 2. All 16 FACS Matrix expressions deform cleanly with finite vertices & bounded skin strain
+     assert len(FACS_MATRIX_16_SPECS) == 16
+     edges_set = set()
+     y_sub_eye = float(sp.eye_y) - float(sp.eye_open_ry) * 1.15
+@@ -768,7 +723,6 @@
+         grad = np.linalg.norm(disp[e_ext[:, 1]] - disp[e_ext[:, 0]], axis=1) / e_len0
+         assert float(grad.max()) < 1.85, f"FACS expression '{key}' exceeded smooth strain bound (max_grad={grad.max():.3f})"
+ 
+-    # 3. Non-rigid spline brow bending: `05_sad` raises medial brow head UP while keeping outer tail lower (oblique grief arch!)
+     ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[4][3]))  # 05_sad
+     d_sad = ch.deform(include_garment=False, include_hair=False)
+     dy_brow_sad = d_sad.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
+@@ -776,21 +730,16 @@
+     out_m = np.abs(brow_x_rest) > float(sp.eye_x) * 1.15
+     assert float(dy_brow_sad[in_m].mean()) > float(dy_brow_sad[out_m].mean()) + 0.35, "05_sad failed oblique inverted-V brow bend"
+ 
+-    # 4. `09_angry` drops medial brow heads sharply DOWN & IN with strong glabella wrinkle weight
+     ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[8][3]))  # 09_angry
+     d_ang = ch.deform(include_garment=False, include_hair=False)
+     dy_brow_ang = d_ang.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
+     assert float(dy_brow_ang[in_m].mean()) < -0.55, f"09_angry medial brow did not lower ({dy_brow_ang[in_m].mean():+.2f}u)"
+-    wl_ang, wr_ang = eval_wrinkle_weights_3d(resolve_facial_state_3d(ch))
+-    assert wl_ang[1] > 0.75 and wr_ang[1] > 0.75, "09_angry missing glabella/nose wrinkle activation"
+-
+-    # 5. `15_confused` asymmetrical brows (Right outer brow significantly higher than Left brow!)
++
+     ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[14][3]))  # 15_confused
+     d_cnf = ch.deform(include_garment=False, include_hair=False)
+     dy_brow_cnf = d_cnf.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
+     assert float(dy_brow_cnf[brow_x_rest > 0.0].mean()) > float(dy_brow_cnf[brow_x_rest < 0.0].mean()) + 0.55, "15_confused missing L/R brow asymmetry"
+ 
+-    # 6. `16_contempt` unilateral left smirk (`mouth_smile_L + mouth_dimple_L`) lifts left corner far more than right corner!
+     ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[15][3]))  # 16_contempt
+     st_cnt = resolve_facial_state_3d(ch)
+     sv_cnt = apply_facial_skin_morph_rest(
+@@ -802,5 +751,3 @@
+     dy_cl = float((sv_cnt[mc_l, 1] - sv0[mc_l, 1]).mean())
+     dy_cr = float((sv_cnt[mc_r, 1] - sv0[mc_r, 1]).mean())
+     assert dy_cl > dy_cr + 0.35, f"16_contempt failed unilateral left smirk (dy_L={dy_cl:+.2f} vs dy_R={dy_cr:+.2f})"
+-    wl_cnt, wr_cnt = eval_wrinkle_weights_3d(st_cnt)
+-    assert wl_cnt[3] > wr_cnt[3] + 0.30, "16_contempt missing unilateral left nasolabial/dimple wrinkle weight"
+diff --git a/tests/test_character_3d_studio_renderer.py b/tests/test_character_3d_studio_renderer.py
+--- a/tests/test_character_3d_studio_renderer.py
++++ b/tests/test_character_3d_studio_renderer.py
+@@ -87,7 +87,6 @@
+ 
+ def test_studio_renderer_eye_atlas_suit_shim_and_oral_cavity_invariants() -> None:
+     """Locks down the 5 visual studio invariants: 1024px eye iris, suit lapels/tie, tight blink, upright walk, dark oral cavity."""
+-    from engine.characters.three_d.facial import apply_facial_skin_colors, resolve_facial_state_3d
+     from engine.characters.three_d.head import _EYE_ATLAS_SIZE, _HEAD_ATLAS_SIZE
+     from engine.characters.three_d.renderer import _AtlasRigShim
+     from engine.characters.three_d.studio_renderer import _EYE_ATLAS_SIZE as SR_EYE_SZ, _HEAD_ATLAS_SIZE as SR_HEAD_SZ

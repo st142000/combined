@@ -2053,6 +2053,7 @@ def _draw_layered_garment_atlas(
             # onto sleeveless & casual/short-sleeve layered 3D atlases too!
             from .._anatomy_specs import get_neck_specs
             from ..two_d.clothing import (
+                _draw_chest_logo,
                 _draw_compositional_inner_top,
                 _draw_necklace,
                 _draw_standalone_neckwear,
@@ -2083,11 +2084,7 @@ def _draw_layered_garment_atlas(
                 )
                 draw_registered_layers(tuple(custom_torso_g), ctx_g)
             if getattr(cfg, "chest_logo_path", None):
-                try:
-                    from ..two_d._clothing_casual import _draw_chest_logo
-                    _draw_chest_logo(canvas, ox, oy, tw_px, th_px, cfg)
-                except Exception:
-                    pass
+                _draw_chest_logo(canvas, p_comp_g)
         canvas.restore()
 
     # ── 3 & 4. Open Short Sleeves (`T_SHIRT`) or Flush Ribbed Armhole Binding (`TANK_TOP`) ──
@@ -3589,22 +3586,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         if has_head_3d:
             is_w_head = bool(getattr(head_3d, "is_welded", False)) and (head_skin_v_idx is not None) and (len(head_skin_v_idx) > 0)
             if is_w_head:
-                from .facial import apply_facial_skin_colors, resolve_facial_state_3d
-
-                _f_st_ren = resolve_facial_state_3d(rig)
-                _h_cols_ren = (
-                    apply_facial_skin_colors(
-                        m_data.render_colors,
-                        m_data.sim_verts,
-                        m_data.render_sim_idx,
-                        head_3d.specs,
-                        _f_st_ren,
-                        head_mask=(hyb.body_region_id == 5),
-                    )
-                    if not _f_st_ren.is_neutral()
-                    else None
-                )
-                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, _h_cols_ren)
+                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, None)
                 _, _, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
                     head_3d, rig, dq_r, dq_d, posed_quats, skip_skin=True,
                 )

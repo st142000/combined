@@ -35,16 +35,16 @@ if "skia" not in sys.modules:
                 return type(name, (), {})
         sys.modules["skia"] = _DummySkia("skia")
 
-from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
-from engine.characters._cloth_solver_3d import (
+from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+from engine.characters.three_d.cloth_solver import (
     compute_cloth_cast_shadow_on_skin_numba,
     deform_layered_garment_3d,
     smooth_garment_normals_numba,
 )
-from engine.characters._garment_3d import UV_GARMENT_COLLAR, UV_HYB_ARM_R, _closest_point_on_tri_vec, build_garment_shell
-from engine.characters._legs_3d import build_connected_legs, deform_connected_legs, draw_legs_3d_atlas
-from engine.characters._manifold_3d import BONE_INDEX, UV_HYB_ARM_L, UV_HYB_TORSO_F
-from engine.characters._skinning_3d import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
+from engine.characters.three_d.garment import UV_GARMENT_COLLAR, UV_HYB_ARM_R, _closest_point_on_tri_vec, build_garment_shell
+from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs, draw_legs_3d_atlas
+from engine.characters.three_d.manifold import BONE_INDEX, UV_HYB_ARM_L, UV_HYB_TORSO_F
+from engine.characters.three_d.skinning import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
 from engine.characters.config import CharacterConfig
 from engine.characters.presets import CharacterPresets
 from engine.characters.types import BodyType, FaceShape, HandPose, ShirtStyle
@@ -771,7 +771,7 @@ def test_pants_atlas_clean_no_painted_lines() -> None:
         def __init__(self) -> None:
             self.canvas = _SpyCanvas()
 
-    import engine.characters._legs_3d as l3d
+    import engine.characters.three_d.legs as l3d
     orig_rect = getattr(l3d.skia, "Rect", None)
     orig_pt = getattr(l3d.skia, "Point", None)
     orig_paint = getattr(l3d.skia, "Paint", None)

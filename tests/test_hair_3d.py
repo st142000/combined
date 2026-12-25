@@ -28,8 +28,8 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
-from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
-from engine.characters._hair_3d import (
+from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+from engine.characters.three_d.hair import (
     _HAIR_ATLAS_SIZE,
     _compute_ear_hairline_anchors,
     _hairline_vlat,
@@ -39,8 +39,8 @@ from engine.characters._hair_3d import (
     deform_hair_3d,
     draw_hair_3d_atlas,
 )
-from engine.characters._head_3d import _eval_craniofacial_surface, build_anatomical_head_3d
-from engine.characters._manifold_3d import BONE_INDEX
+from engine.characters.three_d.head import _eval_craniofacial_surface, build_anatomical_head_3d
+from engine.characters.three_d.manifold import BONE_INDEX
 from engine.characters.presets import CharacterPresets
 from engine.characters.types import FaceShape, HairStyle, HandPose
 from engine.core.surface import Surface
@@ -122,7 +122,7 @@ def test_hair_3d_all_styles_clearance_and_ear_safety() -> None:
         assert min_cov >= 0.12, f"{st.value}: scalp exposed / poking through hair (min radial margin={min_cov:+.3f}u)"
 
         # Verify ZERO hair vertices penetrate either real backward-pitched welded 3D ear core!
-        from engine.characters._head_3d import _get_ear_archetype_profile
+        from engine.characters.three_d.head import _get_ear_archetype_profile
         _ep_t = _get_ear_archetype_profile(cfg)
         _pr_t = np.radians(_ep_t["pitch_deg"])
         _cp_t, _sp_t = float(np.cos(_pr_t)), float(np.sin(_pr_t))
@@ -400,7 +400,7 @@ def test_hair_3d_dqs_head_bone_sync_and_pbr_assets() -> None:
     assert np.all(np.isfinite(cap_v)) and np.all(np.isfinite(cap_n))
     d_rest = np.linalg.norm(hr.cap_verts - hr.head_rest_anchor[None, :], axis=1)
     b_h = BONE_INDEX["head"]
-    from engine.characters._skinning_3d import skin_dqs_numba
+    from engine.characters.three_d.skinning import skin_dqs_numba
     p_h = skin_dqs_numba(
         hr.head_rest_anchor[None, :],
         np.array([[b_h, 0, 0, 0]], dtype=np.int32),

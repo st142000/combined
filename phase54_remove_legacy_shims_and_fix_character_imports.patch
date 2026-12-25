@@ -1,0 +1,1316 @@
+diff --git a/engine/characters/_acc_glasses.py b/engine/characters/_acc_glasses.py
+deleted file mode 100644
+--- a/engine/characters/_acc_glasses.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._acc_glasses``."""
+-
+-import sys as _sys
+-from .two_d import _acc_glasses as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_acc_hats.py b/engine/characters/_acc_hats.py
+deleted file mode 100644
+--- a/engine/characters/_acc_hats.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._acc_hats``."""
+-
+-import sys as _sys
+-from .two_d import _acc_hats as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_body_3d.py b/engine/characters/_body_3d.py
+deleted file mode 100644
+--- a/engine/characters/_body_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.body``."""
+-
+-import sys as _sys
+-from .three_d import body as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_cloth_solver_3d.py b/engine/characters/_cloth_solver_3d.py
+deleted file mode 100644
+--- a/engine/characters/_cloth_solver_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.cloth_solver``."""
+-
+-import sys as _sys
+-from .three_d import cloth_solver as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_clothing_casual.py b/engine/characters/_clothing_casual.py
+deleted file mode 100644
+--- a/engine/characters/_clothing_casual.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._clothing_casual``."""
+-
+-import sys as _sys
+-from .two_d import _clothing_casual as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_clothing_neckwear.py b/engine/characters/_clothing_neckwear.py
+deleted file mode 100644
+--- a/engine/characters/_clothing_neckwear.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._clothing_neckwear``."""
+-
+-import sys as _sys
+-from .two_d import _clothing_neckwear as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_clothing_shirts.py b/engine/characters/_clothing_shirts.py
+deleted file mode 100644
+--- a/engine/characters/_clothing_shirts.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._clothing_shirts``."""
+-
+-import sys as _sys
+-from .two_d import _clothing_shirts as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_garment_3d.py b/engine/characters/_garment_3d.py
+deleted file mode 100644
+--- a/engine/characters/_garment_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.garment``."""
+-
+-import sys as _sys
+-from .three_d import garment as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+deleted file mode 100644
+--- a/engine/characters/_hair_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.hair``."""
+-
+-import sys as _sys
+-from .three_d import hair as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_hair_back.py b/engine/characters/_hair_back.py
+deleted file mode 100644
+--- a/engine/characters/_hair_back.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._hair_back``."""
+-
+-import sys as _sys
+-from .two_d import _hair_back as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_hair_front.py b/engine/characters/_hair_front.py
+deleted file mode 100644
+--- a/engine/characters/_hair_front.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._hair_front``."""
+-
+-import sys as _sys
+-from .two_d import _hair_front as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_hair_spikes.py b/engine/characters/_hair_spikes.py
+deleted file mode 100644
+--- a/engine/characters/_hair_spikes.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._hair_spikes``."""
+-
+-import sys as _sys
+-from .two_d import _hair_spikes as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_hands_palm.py b/engine/characters/_hands_palm.py
+deleted file mode 100644
+--- a/engine/characters/_hands_palm.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._hands_palm``."""
+-
+-import sys as _sys
+-from .two_d import _hands_palm as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_hands_sleeves.py b/engine/characters/_hands_sleeves.py
+deleted file mode 100644
+--- a/engine/characters/_hands_sleeves.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._hands_sleeves``."""
+-
+-import sys as _sys
+-from .two_d import _hands_sleeves as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+deleted file mode 100644
+--- a/engine/characters/_head_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.head``."""
+-
+-import sys as _sys
+-from .three_d import head as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_head_asset_3d.py b/engine/characters/_head_asset_3d.py
+deleted file mode 100644
+--- a/engine/characters/_head_asset_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.head_asset``."""
+-
+-import sys as _sys
+-from .three_d import head_asset as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_legs_3d.py b/engine/characters/_legs_3d.py
+deleted file mode 100644
+--- a/engine/characters/_legs_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.legs``."""
+-
+-import sys as _sys
+-from .three_d import legs as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_limb_mesh.py b/engine/characters/_limb_mesh.py
+deleted file mode 100644
+--- a/engine/characters/_limb_mesh.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._limb_mesh``."""
+-
+-import sys as _sys
+-from .two_d import _limb_mesh as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_manifold_3d.py b/engine/characters/_manifold_3d.py
+deleted file mode 100644
+--- a/engine/characters/_manifold_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.manifold``."""
+-
+-import sys as _sys
+-from .three_d import manifold as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_prim_base.py b/engine/characters/_prim_base.py
+deleted file mode 100644
+--- a/engine/characters/_prim_base.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._prim_base``."""
+-
+-import sys as _sys
+-from .two_d import _prim_base as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_prim_face.py b/engine/characters/_prim_face.py
+deleted file mode 100644
+--- a/engine/characters/_prim_face.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._prim_face``."""
+-
+-import sys as _sys
+-from .two_d import _prim_face as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_prim_mouths.py b/engine/characters/_prim_mouths.py
+deleted file mode 100644
+--- a/engine/characters/_prim_mouths.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._prim_mouths``."""
+-
+-import sys as _sys
+-from .two_d import _prim_mouths as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_prim_torso.py b/engine/characters/_prim_torso.py
+deleted file mode 100644
+--- a/engine/characters/_prim_torso.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._prim_torso``."""
+-
+-import sys as _sys
+-from .two_d import _prim_torso as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_render_3d.py b/engine/characters/_render_3d.py
+deleted file mode 100644
+--- a/engine/characters/_render_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.renderer``."""
+-
+-import sys as _sys
+-from .three_d import renderer as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_rig_builder.py b/engine/characters/_rig_builder.py
+deleted file mode 100644
+--- a/engine/characters/_rig_builder.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._rig_builder``."""
+-
+-import sys as _sys
+-from .two_d import _rig_builder as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_rig_fk.py b/engine/characters/_rig_fk.py
+deleted file mode 100644
+--- a/engine/characters/_rig_fk.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._rig_fk``."""
+-
+-import sys as _sys
+-from .two_d import _rig_fk as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_rig_idle.py b/engine/characters/_rig_idle.py
+deleted file mode 100644
+--- a/engine/characters/_rig_idle.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._rig_idle``."""
+-
+-import sys as _sys
+-from .two_d import _rig_idle as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_rig_ik.py b/engine/characters/_rig_ik.py
+deleted file mode 100644
+--- a/engine/characters/_rig_ik.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._rig_ik``."""
+-
+-import sys as _sys
+-from .two_d import _rig_ik as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_rig_render.py b/engine/characters/_rig_render.py
+deleted file mode 100644
+--- a/engine/characters/_rig_render.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._rig_render``."""
+-
+-import sys as _sys
+-from .two_d import _rig_render as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_rig_stamps.py b/engine/characters/_rig_stamps.py
+deleted file mode 100644
+--- a/engine/characters/_rig_stamps.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d._rig_stamps``."""
+-
+-import sys as _sys
+-from .two_d import _rig_stamps as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/_skinning_3d.py b/engine/characters/_skinning_3d.py
+deleted file mode 100644
+--- a/engine/characters/_skinning_3d.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.three_d.skinning``."""
+-
+-import sys as _sys
+-from .three_d import skinning as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/accessories.py b/engine/characters/accessories.py
+deleted file mode 100644
+--- a/engine/characters/accessories.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d.accessories``."""
+-
+-import sys as _sys
+-from .two_d import accessories as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/clothing.py b/engine/characters/clothing.py
+deleted file mode 100644
+--- a/engine/characters/clothing.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d.clothing``."""
+-
+-import sys as _sys
+-from .two_d import clothing as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/feet.py b/engine/characters/feet.py
+deleted file mode 100644
+--- a/engine/characters/feet.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d.feet``."""
+-
+-import sys as _sys
+-from .two_d import feet as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/hair.py b/engine/characters/hair.py
+deleted file mode 100644
+--- a/engine/characters/hair.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d.hair``."""
+-
+-import sys as _sys
+-from .two_d import hair as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/hands.py b/engine/characters/hands.py
+deleted file mode 100644
+--- a/engine/characters/hands.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d.hands``."""
+-
+-import sys as _sys
+-from .two_d import hands as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/engine/characters/rig.py b/engine/characters/rig.py
+deleted file mode 100644
+--- a/engine/characters/rig.py
++++ /dev/null
+@@ -1,6 +0,0 @@
+-"""Backward-compatibility alias for ``engine.characters.two_d.rig``."""
+-
+-import sys as _sys
+-from .two_d import rig as _impl
+-
+-_sys.modules[__name__] = _impl
+diff --git a/clients/flavia/_brand/character_parts.py b/clients/flavia/_brand/character_parts.py
+--- a/clients/flavia/_brand/character_parts.py
++++ b/clients/flavia/_brand/character_parts.py
+@@ -14,8 +14,8 @@
+ 
+ from engine.characters import CharacterLayerContext, register_character_layer
+ from engine.characters._geom_math import _bezier_pts
+-from engine.characters._hair_front import _yaw_deform_hair_poly
+-from engine.characters._prim_torso import get_neck_specs
++from engine.characters.two_d._hair_front import _yaw_deform_hair_poly
++from engine.characters.two_d._prim_torso import get_neck_specs
+ from engine.core.surface import _parse_color
+ 
+ 
+diff --git a/engine/characters/__init__.py b/engine/characters/__init__.py
+--- a/engine/characters/__init__.py
++++ b/engine/characters/__init__.py
+@@ -177,6 +177,8 @@
+     load_bvh,
+ )
+ from .three_d.facial import (
++    ARKIT_TO_CANONICAL_BLENDSHAPE,
++    EXPRESSION_PRESETS_3D,
+     FacialState3D,
+     VISEME_BLENDSHAPES,
+ )
+@@ -187,7 +189,6 @@
+     render_character_3d,
+ )
+ from .two_d.rig import PuppetCharacter
+-from .two_d import PuppetCharacter2D
+ from .studio_comp import draw_studio_composited_character
+ from .mocap import (
+     DEFAULT_MEDIAPIPE_MODELS_DIR,
+@@ -318,7 +319,6 @@
+     "two_d",
+     "three_d",
+     "PuppetCharacter",
+-    "PuppetCharacter2D",
+     "Character3D",
+     "DeformedCharacter3D",
+     "SkeletonPose3D",
+@@ -327,6 +327,8 @@
+     "LocomotionController",
+     "MotionClip3D",
+     "load_bvh",
++    "ARKIT_TO_CANONICAL_BLENDSHAPE",
++    "EXPRESSION_PRESETS_3D",
+     "FacialState3D",
+     "VISEME_BLENDSHAPES",
+     "Character3DRenderer",
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -68,7 +68,6 @@
+     SkeletonRestPose,
+     WatertightHumanoidData,
+     build_connected_torso_arms,
+-    build_watertight_humanoid,
+ )
+ from .pose import (
+     SkeletonPose3D,
+@@ -155,7 +154,6 @@
+     "SkeletonRestPose",
+     "WatertightHumanoidData",
+     "build_connected_torso_arms",
+-    "build_watertight_humanoid",
+     # Bare Body & Skinning
+     "BareBodyData",
+     "build_bare_anatomical_body",
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -900,14 +900,15 @@
+ def _eval_nasolabial_fold_coords(
+     pts: np.ndarray,
+     sp: Any,
+-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+-    """
+-    Vectorized closest-point projection of 3D head vertices onto the bilateral anatomical
+-    nasolabial Bézier fold curves `Gamma_nl(t)` (running from each alar base down around the
+-    modiolus). Returns `(d_perp_signed, t_param, side_mask)` where:
+-      - `d_perp_signed > 0` is on the lateral cheek/buccal-fat side (buckles outward)
+-      - `d_perp_signed == 0` is right along the crease valley (tucks softly inward)
+-      - `t_param in [0, 1]` gives smooth longitudinal fade `sin(pi * t)` at both ends.
++) -> Tuple[np.ndarray, np.ndarray]:
++    """
++    Exact continuous closest-point projection of 3D head vertices onto the bilateral
++    anatomical nasolabial quadratic Bézier fold curves `Gamma_nl(t)` (alar base -> modiolus).
++    Projects onto each curve segment continuously (`u_seg in [0, 1]`) for exact C1 smooth
++    signed perpendicular distance `d_signed` and curve parameter `t_best in [0, 1]` with zero
++    discrete sample quantization:
++      - `d_signed > 0`: lateral cheek/buccal-fat side (buckles outward)
++      - `d_signed == 0`: nasolabial crease valley (tucks softly inward)
+     """
+     m_y = float(sp.mouth_y)
+     m_hw = max(1e-4, float(sp.mouth_half_w))
+@@ -915,42 +916,49 @@
+     nose_by = float(sp.nose_base_y)
+     nose_w = float(sp.nose_w)
+ 
+-    # Evaluate on folded `|x|` for exact bilateral symmetry
+     ax = np.abs(pts[:, 0])
+     py = pts[:, 1]
+ 
+-    # Quadratic Bézier control points in (+X, Y) facial plane:
+-    #   P0: lateral alar wing crease, P1: curved mid-cheek arch, P2: just lateral to modiolus
+     p0x, p0y = nose_w * 1.04, nose_by + ry * 0.012
+     p1x, p1y = m_hw * 1.18, 0.56 * m_y + 0.44 * nose_by
+     p2x, p2y = m_hw * 1.28, m_y - ry * 0.055
+ 
+-    # 13-sample polyline lookup + 1 continuous segment projection -> fast, exact C1 distance
++    # 12 continuous quadratic-Bézier segments (`13` endpoints) with exact segment projection
+     ts = np.linspace(0.0, 1.0, 13, dtype=np.float64)
+     omt = 1.0 - ts
+     cx = omt * omt * p0x + 2.0 * omt * ts * p1x + ts * ts * p2x
+     cy = omt * omt * p0y + 2.0 * omt * ts * p1y + ts * ts * p2y
+-    # Outward-cheek normal along curve: tangent `(tx, ty)` points downward-right (`+x, -y`),
+-    # so outward cheek normal `(nx, ny) = (-ty, +tx) / |t|` points upward-right (`+x, +y`)!
+-    tx = 2.0 * omt * (p1x - p0x) + 2.0 * ts * (p2x - p1x)
+-    ty = 2.0 * omt * (p1y - p0y) + 2.0 * ts * (p2y - p1y)
++
++    ax0, ay0 = cx[:-1], cy[:-1]
++    sx = cx[1:] - ax0
++    sy = cy[1:] - ay0
++    s_len2 = np.maximum(1e-10, sx * sx + sy * sy)
++
++    # Project every point onto all 12 segments continuously (`(N, 12)`)
++    px_rel = ax[:, None] - ax0[None, :]
++    py_rel = py[:, None] - ay0[None, :]
++    u_seg = np.clip((px_rel * sx[None, :] + py_rel * sy[None, :]) / s_len2[None, :], 0.0, 1.0)
++    qx = ax0[None, :] + u_seg * sx[None, :]
++    qy = ay0[None, :] + u_seg * sy[None, :]
++    dx_q = ax[:, None] - qx
++    dy_q = py[:, None] - qy
++    d2 = dx_q * dx_q + dy_q * dy_q
++
++    best = np.argmin(d2, axis=1)
++    idx_n = np.arange(len(pts))
++    u_best = u_seg[idx_n, best]
++    t_best = ts[best] + u_best * (ts[best + 1] - ts[best])
++
++    # Evaluate exact analytical Bézier outward cheek normal at `t_best`
++    omt_b = 1.0 - t_best
++    tx = 2.0 * omt_b * (p1x - p0x) + 2.0 * t_best * (p2x - p1x)
++    ty = 2.0 * omt_b * (p1y - p0y) + 2.0 * t_best * (p2y - p1y)
+     tlen = np.maximum(1e-6, np.hypot(tx, ty))
+     nx = -ty / tlen
+     ny = tx / tlen
+ 
+-    # Broadcast distance `(N, 13)` (only ~1200 front-face vertices -> <0.2ms!)
+-    dx = ax[:, None] - cx[None, :]
+-    dy = py[:, None] - cy[None, :]
+-    d2 = dx * dx + dy * dy
+-    best = np.argmin(d2, axis=1)
+-    idx_n = np.arange(len(pts))
+-    bx = dx[idx_n, best]
+-    by = dy[idx_n, best]
+-    d_signed = bx * nx[best] + by * ny[best]
+-    t_best = ts[best]
+-    # Also compute true unsigned Euclidean distance to clamp cleanly past endpoints `t=0, 1`
+-    d_abs = np.sqrt(d2[idx_n, best])
+-    return d_signed, t_best, d_abs
++    d_signed = dx_q[idx_n, best] * nx + dy_q[idx_n, best] * ny
++    return d_signed, t_best
+ 
+ 
+ def apply_facial_skin_morph_rest(
+@@ -1095,7 +1103,6 @@
+         sm = float(state.mouth_smile)
+         au10_eff = max(float(state.lip_upper_up), 0.72 * smile_open)
+         au16_eff = max(float(state.lip_lower_down), 0.30 * smile_open)
+-        au6_avg = 0.5 * (float(state.cheek_squint_L) + float(state.cheek_squint_R))
+         stretch_h = min(1.0, max(sm, float(state.mouth_wide)) * (1.0 - 0.85 * narrow))
+ 
+         has_harm = (facial_harmonic_weights is not None) and (len(facial_harmonic_weights) == len(out))
+@@ -1235,7 +1242,7 @@
+             )
+             nl_idx = np.nonzero(nl_cand)[0]
+             if nl_idx.size > 0:
+-                d_s, t_nl, _ = _eval_nasolabial_fold_coords(hv_rest[nl_idx], sp)
++                d_s, t_nl = _eval_nasolabial_fold_coords(hv_rest[nl_idx], sp)
+                 e_t = np.clip(np.sin(math.pi * t_nl), 0.0, 1.0) ** 0.65
+                 w_nl_orb = w_sub_orb[nl_idx] * w_front_h[nl_idx]
+                 # Lateral cheek fat pad ridge (`d_s > 0`, peaking cleanly ~0.095*rx outside crease)
+@@ -1448,7 +1455,7 @@
+         )
+         nl_idx = np.nonzero(nl_cand)[0]
+         if nl_idx.size > 0:
+-            d_s, t_nl, _ = _eval_nasolabial_fold_coords(sv[nl_idx], sp)
++            d_s, t_nl = _eval_nasolabial_fold_coords(sv[nl_idx], sp)
+             e_t = np.clip(np.sin(math.pi * t_nl), 0.0, 1.0) ** 0.70
+             fold_w[nl_idx] = np.maximum(fold_w[nl_idx], nl_drive * np.exp(-((d_s / (0.042 * rx)) ** 2)) * e_t)
+ 
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -1932,139 +1932,6 @@
+         k1 = (k0 + 1) % 8
+         k2 = (k0 + 2) % 8
+         builder.add_quad(prev_ring[k0], prev_ring[k1], prev_ring[k2], crown_c, zone="head_skin")
+-
+-
+-def build_watertight_humanoid(config: Any, scale_factor: float = 100.0, subdiv_levels: int = 2) -> WatertightHumanoidData:
+-    """Legacy single-manifold cage builder (deprecated in favor of `build_connected_torso_arms`, which uses 3-joint sculpted digits)."""
+-    rest = _compute_rest_skeleton(scale_factor, config, a_pose_deg=16.0)
+-    tw, th = rest.torso_w, rest.torso_h
+-    shirt_style = _resolve_effective_shirt_style(config)
+-
+-    # Tailored torso cross-section stack compensating 12-gon Catmull-Clark inset to match 2D torso breadth/taper
+-    hem_x_mul = 0.435 if shirt_style == ShirtStyle.HOODIE else 0.455
+-    sh_broad = 0.525 if shirt_style == ShirtStyle.SUIT else 0.505
+-    td_base = max(tw * 0.44, th * 0.30)
+-    torso_levels = [
+-        (-th * 0.48, tw * hem_x_mul, td_base * 0.44, td_base * 0.45, 0.0, 0.00, 0.00),   # 0 tailored hem / pelvis
+-        (-th * 0.36, tw * 0.485,     td_base * 0.48, td_base * 0.50, 0.0, 0.00, 0.18),   # 1 hip flare
+-        (-th * 0.12, tw * 0.440,     td_base * 0.43, td_base * 0.43, 0.0, 0.00, 0.44),   # 2 athletic waist taper
+-        (th * 0.06,  tw * 0.490,     td_base * 0.50, td_base * 0.46, 0.6, 0.00, 0.65),   # 3 lower ribs / pec lower
+-        (th * 0.21,  tw * 0.525,     td_base * 0.54, td_base * 0.49, 1.0, 0.06, 0.78),   # 4 chest / axilla breadth
+-        (th * 0.35,  tw * sh_broad,  td_base * 0.48, td_base * 0.47, 0.4, 0.05, 0.90),   # 5 shoulder / glenoid
+-        (th * 0.47,  tw * 0.465,     td_base * 0.30, td_base * 0.36, 0.0, 0.00, 1.00),   # 6 clavicle/trapezius slope
+-    ]
+-
+-    builder = _QuadCageBuilder()
+-    rings: List[List[int]] = []
+-    # Skip vertex indices 5 (at ring 5) and 11 (at ring 5) so shoulder 2x2 holes stay clean without orphan verts
+-    skip_set = {(5, 5), (5, 11)}
+-    torso_front_uvs = UV_TORSO_FRONT_BOX
+-    torso_back_uvs = UV_TORSO_BACK_BOX
+-
+-    for r_i, (y_v, hw_x, tdf, tdb, pec, sh_b, yn) in enumerate(torso_levels):
+-        coords = _torso_ring_coords(y_v, hw_x, tdf, tdb, pec=pec, shoulder_bulge=sh_b)
+-        w_base = _torso_weights_at_y(yn)
+-        ring: List[int] = []
+-        for c_i, pt in enumerate(coords):
+-            if (r_i, c_i) in skip_set:
+-                ring.append(-1)
+-                continue
+-            w_v = dict(w_base)
+-            teth = 0.68 if r_i in (1, 2, 4, 6) else 0.80
+-            b_vec = [0.0, 0.0, 0.0, 0.0]
+-            if r_i >= 4:
+-                if c_i in (3, 4, 5, 6, 7):
+-                    clav_w = 0.46 if c_i in (4, 5, 6) else 0.16
+-                    w_v[BONE_INDEX["clavicle_R"]] = w_v.get(BONE_INDEX["clavicle_R"], 0.0) + clav_w
+-                    if r_i == 5 and c_i in (4, 6):
+-                        w_v[BONE_INDEX["upper_arm_R"]] = w_v.get(BONE_INDEX["upper_arm_R"], 0.0) + 0.18
+-                    if r_i >= 5 and c_i in (4, 5, 6):
+-                        b_vec[1] = 0.45  # Rig R (+X) upper trapezius/shoulder bulge
+-                if c_i in (9, 10, 11, 0, 1):
+-                    clav_w = 0.46 if c_i in (10, 11, 0) else 0.16
+-                    w_v[BONE_INDEX["clavicle_L"]] = w_v.get(BONE_INDEX["clavicle_L"], 0.0) + clav_w
+-                    if r_i == 5 and c_i in (10, 0):
+-                        w_v[BONE_INDEX["upper_arm_L"]] = w_v.get(BONE_INDEX["upper_arm_L"], 0.0) + 0.18
+-                    if r_i >= 5 and c_i in (10, 11, 0):
+-                        b_vec[0] = 0.45  # Rig L (-X) upper trapezius/shoulder bulge
+-                if r_i == 4 and c_i in (4, 5, 6, 10, 11, 0):
+-                    teth = 0.34  # Soft axilla tissue
+-            ring.append(builder.add_vert(pt, w_v, tether=teth, bulge=tuple(b_vec)))
+-        rings.append(ring)
+-
+-    # Connect torso rings, omitting the 2x2 Left (c=4,5) & Right (c=10,11) shoulder portals on r=4..5
+-    uf0, vf0, uf1, vf1 = torso_front_uvs
+-    ub0, vb0, ub1, vb1 = torso_back_uvs
+-    n_t_rings = len(torso_levels) - 1
+-    for r_i in range(n_t_rings):
+-        ra, rb = rings[r_i], rings[r_i + 1]
+-        v_bot_f = vf1 + (vf0 - vf1) * (r_i / n_t_rings)
+-        v_top_f = vf1 + (vf0 - vf1) * ((r_i + 1) / n_t_rings)
+-        v_bot_b = vb1 + (vb0 - vb1) * (r_i / n_t_rings)
+-        v_top_b = vb1 + (vb0 - vb1) * ((r_i + 1) / n_t_rings)
+-        for i in range(12):
+-            j = (i + 1) % 12
+-            if r_i in (4, 5) and i in (4, 5, 10, 11):
+-                continue  # Shoulder portal openings
+-            if i in (0, 1, 2, 3):
+-                u0 = uf0 + (uf1 - uf0) * (i / 4.0)
+-                u1 = uf0 + (uf1 - uf0) * ((i + 1) / 4.0)
+-                builder.add_quad(ra[i], ra[j], rb[j], rb[i], zone="torso_front",
+-                                 uvs=[(u0, v_bot_f), (u1, v_bot_f), (u1, v_top_f), (u0, v_top_f)])
+-            elif i in (6, 7, 8, 9):
+-                u0 = ub0 + (ub1 - ub0) * ((i - 6) / 4.0)
+-                u1 = ub0 + (ub1 - ub0) * ((i - 5) / 4.0)
+-                builder.add_quad(ra[i], ra[j], rb[j], rb[i], zone="torso_back",
+-                                 uvs=[(u0, v_bot_b), (u1, v_bot_b), (u1, v_top_b), (u0, v_top_b)])
+-            else:
+-                builder.add_quad(ra[i], ra[j], rb[j], rb[i], zone="torso_shirt")
+-
+-    # ── Top Collar 4x2 Grid -> 4 Shoulder Caps + Anatomical Sloping Trapezius Collar Portal ──
+-    r_top = rings[-1]
+-    sc_w = {BONE_INDEX["spine_chest"]: 0.72, BONE_INDEX["neck"]: 0.28}
+-    w_sh_l = {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_L"]: 0.40, BONE_INDEX["neck"]: 0.15}
+-    w_sh_r = {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["clavicle_R"]: 0.40, BONE_INDEX["neck"]: 0.15}
+-    nx_inner = tw * 0.162
+-    sh_y_top = th * 0.486
+-    n7_in = builder.add_vert((-nx_inner, sh_y_top, -tw * 0.025), {**w_sh_l, **sc_w}, tether=0.84, bulge=(0.45, 0.0, 0.0, 0.0))
+-    n3_in = builder.add_vert((nx_inner, sh_y_top, -tw * 0.025), {**w_sh_r, **sc_w}, tether=0.84, bulge=(0.0, 0.45, 0.0, 0.0))
+-    sh_zone = "limb_skin" if shirt_style == ShirtStyle.TANK_TOP else "torso_shirt"
+-
+-    builder.add_quad(r_top[11], r_top[0], r_top[1], n7_in, zone=sh_zone)
+-    builder.add_quad(r_top[11], n7_in, r_top[9], r_top[10], zone=sh_zone)
+-    builder.add_quad(n3_in, r_top[3], r_top[4], r_top[5], zone=sh_zone)
+-    builder.add_quad(n3_in, r_top[5], r_top[6], r_top[7], zone=sh_zone)
+-    neck_loop = [n7_in, r_top[1], r_top[2], r_top[3], n3_in, r_top[7], r_top[8], r_top[9]]
+-    _build_neck_and_head(builder, neck_loop, rest, config)
+-
+-    # ── Left (-X) & Right (+X) Arms + Hands (Welded 8-gon Shoulder Portals) ──
+-    portal_r_plus_x = [rings[-3][4], rings[-3][5], rings[-3][6], rings[-2][6], rings[-1][6], rings[-1][5], rings[-1][4], rings[-2][4]]
+-    portal_l_minus_x = [rings[-3][10], rings[-3][11], rings[-3][0], rings[-2][0], rings[-1][0], rings[-1][11], rings[-1][10], rings[-2][10]]
+-    _build_arm_and_hand(builder, portal_l_minus_x, is_left=True, rest=rest, shirt_style=shirt_style)
+-    _build_arm_and_hand(builder, portal_r_plus_x, is_left=False, rest=rest, shirt_style=shirt_style)
+-
+-    # ── Bottom Pelvis 4x2 Grid -> 4 Crotch Saddle Quads + Left (-X) & Right (+X) 6-gon Hip Portals ──
+-    r_bot = rings[0]
+-    w_pel = {BONE_INDEX["pelvis"]: 1.0}
+-    w_hip_l = {BONE_INDEX["pelvis"]: 0.60, BONE_INDEX["thigh_L"]: 0.40}
+-    w_hip_r = {BONE_INDEX["pelvis"]: 0.60, BONE_INDEX["thigh_R"]: 0.40}
+-    hip_y_s = -th * 0.50
+-    p_in_l = builder.add_vert((-tw * 0.08, hip_y_s, 0.0), w_hip_l, tether=0.42, ao=0.88)
+-    p_crotch = builder.add_vert((0.0, hip_y_s - th * 0.015, 0.0), w_pel, tether=0.50, ao=0.86)
+-    p_in_r = builder.add_vert((tw * 0.08, hip_y_s, 0.0), w_hip_r, tether=0.42, ao=0.88)
+-
+-    builder.add_quad(r_bot[2], r_bot[1], p_in_l, p_crotch, zone="pants")
+-    builder.add_quad(r_bot[3], r_bot[2], p_crotch, p_in_r, zone="pants")
+-    builder.add_quad(p_crotch, p_in_l, r_bot[9], r_bot[8], zone="pants")
+-    builder.add_quad(p_in_r, p_crotch, r_bot[8], r_bot[7], zone="pants")
+-
+-    hip_loop_r = [r_bot[3], p_in_r, r_bot[7], r_bot[6], r_bot[5], r_bot[4]]
+-    hip_loop_l = [r_bot[11], r_bot[10], r_bot[9], p_in_l, r_bot[1], r_bot[0]]
+-    _build_leg_and_foot(builder, hip_loop_l, is_left=True, rest=rest)
+-    _build_leg_and_foot(builder, hip_loop_r, is_left=False, rest=rest)
+-
+-    # Catmull-Clark Subdivision Refinement + Compile Shared Manifold Buffers
+-    return _compile_quad_manifold_data(builder, rest, subdiv_levels=subdiv_levels)
+ 
+ 
+ def _compile_quad_manifold_data(
+@@ -4320,5 +4187,4 @@
+     "UV_TORSO_FRONT_BOX",
+     "WatertightHumanoidData",
+     "build_connected_torso_arms",
+-    "build_watertight_humanoid",
+ ]
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -2053,6 +2053,7 @@
+             # onto sleeveless & casual/short-sleeve layered 3D atlases too!
+             from .._anatomy_specs import get_neck_specs
+             from ..two_d.clothing import (
++                _draw_chest_logo,
+                 _draw_compositional_inner_top,
+                 _draw_necklace,
+                 _draw_standalone_neckwear,
+@@ -2083,11 +2084,7 @@
+                 )
+                 draw_registered_layers(tuple(custom_torso_g), ctx_g)
+             if getattr(cfg, "chest_logo_path", None):
+-                try:
+-                    from ..two_d._clothing_casual import _draw_chest_logo
+-                    _draw_chest_logo(canvas, ox, oy, tw_px, th_px, cfg)
+-                except Exception:
+-                    pass
++                _draw_chest_logo(canvas, p_comp_g)
+         canvas.restore()
+ 
+     # ── 3 & 4. Open Short Sleeves (`T_SHIRT`) or Flush Ribbed Armhole Binding (`TANK_TOP`) ──
+diff --git a/engine/characters/two_d/__init__.py b/engine/characters/two_d/__init__.py
+--- a/engine/characters/two_d/__init__.py
++++ b/engine/characters/two_d/__init__.py
+@@ -1,7 +1,7 @@
+ """
+ 2D Rigged Puppet Character Subpackage (`engine.characters.two_d`).
+ 
+-Contains the Skia vector puppet rig (`PuppetCharacter` / `PuppetCharacter2D`),
++Contains the Skia vector puppet rig (`PuppetCharacter`),
+ 2.5D facial and torso primitives, procedural vector hair, clothing, hands, feet,
+ and accessories.
+ """
+@@ -44,7 +44,6 @@
+ from .hands import render_character_arm_and_hand
+ from .rig import PuppetCharacter
+ 
+-PuppetCharacter2D = PuppetCharacter
+ 
+ __all__ = [
+     "WHITE",
+@@ -81,5 +80,4 @@
+     "render_character_arm_and_hand",
+     "render_character_leg_and_foot",
+     "PuppetCharacter",
+-    "PuppetCharacter2D",
+ ]
+diff --git a/tests/test_bare_body_3d.py b/tests/test_bare_body_3d.py
+--- a/tests/test_bare_body_3d.py
++++ b/tests/test_bare_body_3d.py
+@@ -14,13 +14,13 @@
+ if ROOT not in sys.path:
+     sys.path.insert(0, ROOT)
+ 
+-from engine.characters._body_3d import (
++from engine.characters.three_d.body import (
+     build_bare_anatomical_body,
+     deform_bare_body_3d,
+     eval_body_sdf_and_normal_numba,
+ )
+-from engine.characters._manifold_3d import BONE_INDEX
+-from engine.characters._skinning_3d import _quat_rotate_vec
++from engine.characters.three_d.manifold import BONE_INDEX
++from engine.characters.three_d.skinning import _quat_rotate_vec
+ from engine.characters.config import CharacterConfig
+ from engine.characters.presets import CharacterPresets
+ from engine.characters.types import BodyType, FaceShape, HandPose
+diff --git a/tests/test_character_3d_invariants.py b/tests/test_character_3d_invariants.py
+--- a/tests/test_character_3d_invariants.py
++++ b/tests/test_character_3d_invariants.py
+@@ -21,12 +21,12 @@
+ if _REPO_ROOT not in sys.path:
+     sys.path.insert(0, _REPO_ROOT)
+ 
+-from engine.characters._manifold_3d import (
++from engine.characters.three_d.manifold import (
+     BONE_INDEX,
+     _compute_hybrid_sleeve_and_wrist_dist,
+     build_connected_torso_arms,
+ )
+-import engine.characters._skinning_3d as sk
++import engine.characters.three_d.skinning as sk
+ from engine.characters.config import CharacterConfig
+ from engine.characters.presets import CharacterPresets
+ from engine.characters.types import BodyType, FaceShape, HandPose, ShirtStyle
+@@ -504,10 +504,10 @@
+ 
+ def test_unified_yaw_and_collar_tracking() -> None:
+     """Verifies head_follow_body_yaw toggle and 1:1 3D shirt-collar yaw tracking on SUIT & DRESS_SHIRT."""
+-    from engine.characters._manifold_3d import UV_HYB_TORSO_F
+-    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen
+-    from engine.characters._rig_fk import _RigFKMixin
+-    from engine.characters._rig_builder import _RigBuilderMixin
++    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
++    from engine.characters.two_d._clothing_neckwear import _project_atlas_uvs_to_screen
++    from engine.characters.two_d._rig_fk import _RigFKMixin
++    from engine.characters.two_d._rig_builder import _RigBuilderMixin
+ 
+     class _YawRig(_RigFKMixin, _RigBuilderMixin):
+         def __init__(self, cfg: CharacterConfig) -> None:
+@@ -595,10 +595,10 @@
+ def test_head_eye_hair_neck_collar_yaw_math() -> None:
+     """Verifies spherical eye/glasses foreshortening, 3D hair yaw envelope, neck-collar alignment, and convex collar perspective."""
+     from engine.characters._geom_math import get_face_points
+-    from engine.characters._hair_front import _front_poly_short_side_medium, _yaw_deform_hair_poly
+-    from engine.characters._manifold_3d import UV_HYB_TORSO_F
+-    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+-    from engine.characters._prim_torso import get_neck_specs
++    from engine.characters.two_d._hair_front import _front_poly_short_side_medium, _yaw_deform_hair_poly
++    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
++    from engine.characters.two_d._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
++    from engine.characters.two_d._prim_torso import get_neck_specs
+     from engine.characters.types import HairStyle
+ 
+     # 1. Spherical eye & glasses foreshortening symmetry + far-eye narrowing
+@@ -696,7 +696,7 @@
+ 
+ def test_hair_head_zero_gap_all_shapes_styles_yaws() -> None:
+     """Guarantees zero background gap between head and front hair across all FaceShapes, HairStyles, yaws, and sliders."""
+-    from engine.characters._hair_front import (
++    from engine.characters.two_d._hair_front import (
+         _build_head_x_bounds_lookup,
+         _front_poly_short_side_medium,
+         _front_poly_spiky_bun_long,
+@@ -773,9 +773,9 @@
+ 
+ def test_unified_body_cloth_yaw_angle_all_garments() -> None:
+     """Verifies EVERY 3D bone and EVERY shirt collar/chest/button/hem rotates at exact body_yaw*0.52 with zero collar lag."""
+-    from engine.characters._manifold_3d import UV_HYB_TORSO_F
+-    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+-    from engine.characters._prim_torso import get_neck_specs
++    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
++    from engine.characters.two_d._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
++    from engine.characters.two_d._prim_torso import get_neck_specs
+ 
+     for st_e in ShirtStyle:
+         cfg_g = CharacterConfig(
+@@ -846,9 +846,9 @@
+ 
+ def test_neck_proportions_and_collar_containment() -> None:
+     """Verifies natural head-scaled neck proportions, chin-to-collar clearance, and zero collar overhang across all yaws."""
+-    from engine.characters._manifold_3d import UV_HYB_TORSO_F
+-    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+-    from engine.characters._prim_torso import get_neck_specs
++    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
++    from engine.characters.two_d._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
++    from engine.characters.two_d._prim_torso import get_neck_specs
+ 
+     sf = 100.0
+     roster = [
+@@ -944,8 +944,8 @@
+ 
+ def test_face_shadows_lighting_and_features_yaw_math() -> None:
+     """Verifies coherent 3D key lighting, C-infinity smooth shadow motion, mirror symmetry, and feature containment across all yaws."""
+-    from engine.characters._prim_face import resolve_face_key_light
+-    from engine.characters._hair_front import _build_head_x_bounds_lookup
++    from engine.characters.two_d._prim_face import resolve_face_key_light
++    from engine.characters.two_d._hair_front import _build_head_x_bounds_lookup
+ 
+     # 1. Exact key light vector parity with 3D GL pass (_render_3d.py) across multiple light angles
+     for l_ang in (-42.0, -138.0, -90.0, -25.0):
+@@ -1038,7 +1038,7 @@
+ 
+ def test_rigid_eyes_and_glasses_yaw_math() -> None:
+     """Verifies exact 3D rigid-body glasses rotation, zero lens overlap, elliptical corner radii, temple occlusion, and <=1.0 corneal iris foreshortening."""
+-    from engine.characters._acc_glasses import compute_rigid_glasses_3d
++    from engine.characters.two_d._acc_glasses import compute_rigid_glasses_3d
+ 
+     # 1. Corneal iris foreshortening must NEVER exceed 1.0 and orbital eye scale must be C-infinity smooth (zero clamp kink!)
+     yaws = np.linspace(-1.0, 1.0, 41)
+@@ -1095,7 +1095,7 @@
+                 assert g["ear_l_x"] < g["out_l_x"], "Near temple must remain visible connecting rim to near ear"
+ 
+     # 3. Verify square/rounded_square RRect stroke stays inset strictly inside (lw_s, lh) (matching Surface.draw_rect!)
+-    from engine.characters._acc_glasses import _draw_glasses_rims, _square_lens_geom
++    from engine.characters.two_d._acc_glasses import _draw_glasses_rims, _square_lens_geom
+     import skia as _sk_mod
+ 
+     recorded_rrects = []
+@@ -1151,8 +1151,8 @@
+ 
+ def test_crossed_arms_zero_interpenetration_all_archetypes() -> None:
+     """Guarantees mathematically collision-free 3D crossed arms across all archetypes, thick custom limbs, and yaws."""
+-    from engine.characters._prim_torso import _get_shoulder_specs
+-    from engine.characters._rig_ik import solve_two_bone_soft_ik
++    from engine.characters.two_d._prim_torso import _get_shoulder_specs
++    from engine.characters.two_d._rig_ik import solve_two_bone_soft_ik
+ 
+     def _pt_seg_dists(pts: np.ndarray, a0: np.ndarray, a1: np.ndarray) -> np.ndarray:
+         ab = a1 - a0
+@@ -1487,7 +1487,7 @@
+ 
+ def test_torso_silhouette_and_hem_clearance_all_garments() -> None:
+     """Verifies natural lower-torso taper (zero A-line skirt flare, hem Z <= chest Z) and trouser clearance across garments."""
+-    from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
++    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
+ 
+     cases = [
+         ("athlete_tank",  CharacterPresets.athlete(), 0.01, -0.25),
+@@ -1601,9 +1601,9 @@
+         WardrobeDNA,
+         validate_dna,
+     )
+-    from engine.characters._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
+-    from engine.characters._legs_3d import build_connected_legs
+-    from engine.characters._manifold_3d import _resolve_effective_shirt_style
++    from engine.characters.two_d._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
++    from engine.characters.three_d.legs import build_connected_legs
++    from engine.characters.three_d.manifold import _resolve_effective_shirt_style
+     from engine.characters.types import HairStyle
+ 
+     rng = random.Random(seed)
+@@ -1780,7 +1780,7 @@
+     3. Zero concave Waving shoulder crater on T-shirt & Suit (<= 0.08r valley depth).
+     4. Natural backward elbow -Z & pronated wrists on Hands-on-Hips.
+     """
+-    from engine.characters._skinning_3d import (
++    from engine.characters.three_d.skinning import (
+         _quat_rotate_vec,
+         enforce_arm_volume_numba,
+         enforce_armpit_smooth_numba,
+diff --git a/tests/test_character_dna.py b/tests/test_character_dna.py
+--- a/tests/test_character_dna.py
++++ b/tests/test_character_dna.py
+@@ -265,7 +265,7 @@
+     m_sharp, _ = _eval_face_shape_mod("oval", 0.72, 0.69, jaw_angle=1.0)
+     assert m_sharp > m_soft, f"Expected sharp jaw_angle > soft jaw_angle ({m_sharp} <= {m_soft})"
+ 
+-    from engine.characters._manifold_3d import _compute_torso_profile_envelope
++    from engine.characters.three_d.manifold import _compute_torso_profile_envelope
+     env_base = _compute_torso_profile_envelope(base_cfg, 25.0, 18.0)
+     env_p2 = _compute_torso_profile_envelope(cfg, 25.0 * cfg.shoulder_width, 18.0)
+     # Waist narrows while hips widen independently
+@@ -364,13 +364,13 @@
+     assert cfg.inner_top_neckline == "lace_vneck"
+ 
+     # Verify parametric cascading wavy hair builder produces valid closed polygon
+-    from engine.characters._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
++    from engine.characters.two_d._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
+     assert _uses_parametric_textured_hair(cfg.hair_style, cfg)
+     poly, in_s, in_e = _build_parametric_cascading_hair_poly(0.0, 100.0, 110.0, -55.0, cfg)
+     assert len(poly) > 200 and 0 < in_s < in_e < len(poly)
+ 
+     # Verify compositional sleeve_length resolves cleanly in 3D manifold
+-    from engine.characters._manifold_3d import _resolve_effective_shirt_style
++    from engine.characters.three_d.manifold import _resolve_effective_shirt_style
+     assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="none", sleeve_length="sleeveless")) == ShirtStyle.TANK_TOP
+     assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="none", sleeve_length="short")) == ShirtStyle.T_SHIRT
+     assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="open_blazer", sleeve_length="long")) == ShirtStyle.SUIT
+diff --git a/tests/test_characters_package_split.py b/tests/test_characters_package_split.py
+--- a/tests/test_characters_package_split.py
++++ b/tests/test_characters_package_split.py
+@@ -1,18 +1,19 @@
+ """
+-Architecture & Decoupling Invariant Suite for `engine.characters.{two_d, three_d}` (Phase 39A).
++Architecture, Decoupling & Zero-Shim Invariant Suite for `engine.characters.{two_d, three_d}`.
+ 
+ Verifies:
+-  1. Clean subpackage separation mirroring `engine.geometry.{two_d, three_d}`.
+-  2. Strict architectural boundary: all 9 core 3D modules (`manifold`, `body`, `head`,
+-     `head_asset`, `hair`, `garment`, `cloth_solver`, `legs`, `skinning`) have ZERO
+-     imports from `engine.characters.two_d`.
+-  3. 100% backward-compatibility shims preserve exact `is` module and class identity
+-     (no duplicate caches or split-brain types across old vs new import paths).
++  1. Clean subpackage separation mirroring `engine.geometry.{two_d, three_d}` with ZERO
++     backward-compatibility shim files left in `engine/characters/`.
++  2. Strict architectural boundary: all 16 core 3D modules (`manifold`, `body`, `head`,
++     `head_asset`, `hair`, `garment`, `cloth_solver`, `legs`, `skinning`, `pose`, `character`,
++     `ik`, `locomotion`, `motion_clip`, `facial`, `studio_renderer`) have ZERO imports from
++     `engine.characters.two_d`.
++  3. Complete AST import integrity across the entire repository (`engine/`, `tests/`, `tools/`,
++     `clients/`): every `from engine.characters... import ...` resolves to an existing symbol.
+   4. Shared `_anatomy_specs` single source of truth & correct relative asset paths.
+ """
+ 
+ import ast
+-import importlib
+ from pathlib import Path
+ 
+ 
+@@ -35,20 +36,9 @@
+     "studio_renderer",
+ )
+ 
+-THREE_D_ALIAS_MAP = {
+-    "_manifold_3d": "manifold",
+-    "_body_3d": "body",
+-    "_head_3d": "head",
+-    "_head_asset_3d": "head_asset",
+-    "_hair_3d": "hair",
+-    "_garment_3d": "garment",
+-    "_cloth_solver_3d": "cloth_solver",
+-    "_legs_3d": "legs",
+-    "_skinning_3d": "skinning",
+-    "_render_3d": "renderer",
+-}
+-
+-TWO_D_ALIAS_NAMES = (
++REMOVED_LEGACY_SHIMS = (
++    "_manifold_3d", "_body_3d", "_head_3d", "_head_asset_3d", "_hair_3d",
++    "_garment_3d", "_cloth_solver_3d", "_legs_3d", "_skinning_3d", "_render_3d",
+     "rig", "_rig_builder", "_rig_fk", "_rig_idle", "_rig_ik", "_rig_render", "_rig_stamps",
+     "_limb_mesh", "_prim_base", "_prim_face", "_prim_mouths", "_prim_torso",
+     "clothing", "_clothing_casual", "_clothing_neckwear", "_clothing_shirts",
+@@ -56,6 +46,27 @@
+     "hands", "_hands_palm", "_hands_sleeves",
+     "feet", "accessories", "_acc_glasses", "_acc_hats",
+ )
++
++
++def _collect_top_level_symbols(src_path: Path) -> set:
++    tree = ast.parse(src_path.read_text(encoding="utf-8"), filename=str(src_path))
++    syms = set()
++    for node in tree.body:
++        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
++            syms.add(node.name)
++        elif isinstance(node, ast.Assign):
++            for t in node.targets:
++                if isinstance(t, ast.Name):
++                    syms.add(t.id)
++        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
++            syms.add(node.target.id)
++        elif isinstance(node, ast.ImportFrom):
++            for a in node.names:
++                syms.add(a.asname or a.name)
++        elif isinstance(node, ast.Import):
++            for a in node.names:
++                syms.add(a.asname or a.name.split(".")[0])
++    return syms
+ 
+ 
+ def test_core_3d_modules_have_zero_two_d_imports() -> None:
+@@ -80,26 +91,70 @@
+                     )
+ 
+ 
+-def test_backward_compat_shims_preserve_module_identity() -> None:
+-    """Every legacy `engine.characters.*` path resolves to the exact same module object."""
++def test_zero_backward_compat_shims_and_full_repo_import_integrity() -> None:
++    """Guarantees zero legacy shim files remain and every `engine.characters*` import across the repo resolves cleanly."""
+     import engine.characters as chars
+     import engine.characters.three_d as three_d
+     import engine.characters.two_d as two_d
+ 
++    chars_dir = Path(chars.__file__).resolve().parent
++    repo_root = chars_dir.parent.parent
++
+     assert chars.two_d is two_d
+     assert chars.three_d is three_d
+     assert chars.PuppetCharacter is two_d.PuppetCharacter
+-    assert chars.PuppetCharacter2D is two_d.PuppetCharacter
++    assert chars.Character3D is three_d.Character3D
++    assert chars.EXPRESSION_PRESETS_3D is three_d.EXPRESSION_PRESETS_3D
+ 
+-    for old_name, new_name in THREE_D_ALIAS_MAP.items():
+-        old_mod = importlib.import_module(f"engine.characters.{old_name}")
+-        new_mod = importlib.import_module(f"engine.characters.three_d.{new_name}")
+-        assert old_mod is new_mod, f"Split module identity for {old_name} vs three_d.{new_name}"
++    # 1. Zero legacy backward-compatibility shim files allowed in `engine/characters/`
++    stray_shims = [s for s in REMOVED_LEGACY_SHIMS if (chars_dir / f"{s}.py").exists()]
++    assert not stray_shims, f"Legacy backward-compatibility shim files must not exist: {stray_shims}"
+ 
+-    for mod_name in TWO_D_ALIAS_NAMES:
+-        old_mod = importlib.import_module(f"engine.characters.{mod_name}")
+-        new_mod = importlib.import_module(f"engine.characters.two_d.{mod_name}")
+-        assert old_mod is new_mod, f"Split module identity for {mod_name} vs two_d.{mod_name}"
++    # 2. Build exact symbol table of every canonical module in `engine/characters/`
++    mod_symbols = {}
++    for py_path in chars_dir.rglob("*.py"):
++        if "__pycache__" in py_path.parts:
++            continue
++        rel = py_path.relative_to(repo_root).as_posix()
++        mod_name = rel[:-3].replace("/", ".")
++        if mod_name.endswith(".__init__"):
++            mod_name = mod_name[:-9]
++        mod_symbols[mod_name] = _collect_top_level_symbols(py_path)
++
++    # 3. Validate every `engine.characters*` import across engine/, tests/, tools/, and clients/
++    broken = []
++    for top_dir in ("engine", "tests", "tools", "clients"):
++        base_d = repo_root / top_dir
++        if not base_d.is_dir():
++            continue
++        for py_path in base_d.rglob("*.py"):
++            if "__pycache__" in py_path.parts:
++                continue
++            rel = py_path.relative_to(repo_root).as_posix()
++            pkg_parts = rel[:-3].split("/")[:-1]
++            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
++            for node in ast.walk(tree):
++                if isinstance(node, ast.ImportFrom):
++                    if node.level > 0:
++                        b = pkg_parts[: len(pkg_parts) - node.level + 1]
++                        full_mod = ".".join(b + ([node.module] if node.module else []))
++                    else:
++                        full_mod = node.module or ""
++                    if not full_mod.startswith("engine.characters"):
++                        continue
++                    if full_mod not in mod_symbols:
++                        broken.append((rel, node.lineno, full_mod, "<missing module>"))
++                    else:
++                        for a in node.names:
++                            if a.name == "*":
++                                continue
++                            if a.name not in mod_symbols[full_mod] and f"{full_mod}.{a.name}" not in mod_symbols:
++                                broken.append((rel, node.lineno, full_mod, a.name))
++                elif isinstance(node, ast.Import):
++                    for a in node.names:
++                        if a.name.startswith("engine.characters.") and a.name not in mod_symbols:
++                            broken.append((rel, node.lineno, a.name, "<missing module>"))
++    assert not broken, f"Broken `engine.characters*` imports detected: {broken}"
+ 
+ 
+ def test_shared_anatomy_specs_and_asset_paths() -> None:
+diff --git a/tests/test_hair_3d.py b/tests/test_hair_3d.py
+--- a/tests/test_hair_3d.py
++++ b/tests/test_hair_3d.py
+@@ -28,8 +28,8 @@
+ if _ROOT not in sys.path:
+     sys.path.insert(0, _ROOT)
+ 
+-from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
+-from engine.characters._hair_3d import (
++from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++from engine.characters.three_d.hair import (
+     _HAIR_ATLAS_SIZE,
+     _compute_ear_hairline_anchors,
+     _hairline_vlat,
+@@ -39,8 +39,8 @@
+     deform_hair_3d,
+     draw_hair_3d_atlas,
+ )
+-from engine.characters._head_3d import _eval_craniofacial_surface, build_anatomical_head_3d
+-from engine.characters._manifold_3d import BONE_INDEX
++from engine.characters.three_d.head import _eval_craniofacial_surface, build_anatomical_head_3d
++from engine.characters.three_d.manifold import BONE_INDEX
+ from engine.characters.presets import CharacterPresets
+ from engine.characters.types import FaceShape, HairStyle, HandPose
+ from engine.core.surface import Surface
+@@ -122,7 +122,7 @@
+         assert min_cov >= 0.12, f"{st.value}: scalp exposed / poking through hair (min radial margin={min_cov:+.3f}u)"
+ 
+         # Verify ZERO hair vertices penetrate either real backward-pitched welded 3D ear core!
+-        from engine.characters._head_3d import _get_ear_archetype_profile
++        from engine.characters.three_d.head import _get_ear_archetype_profile
+         _ep_t = _get_ear_archetype_profile(cfg)
+         _pr_t = np.radians(_ep_t["pitch_deg"])
+         _cp_t, _sp_t = float(np.cos(_pr_t)), float(np.sin(_pr_t))
+@@ -400,7 +400,7 @@
+     assert np.all(np.isfinite(cap_v)) and np.all(np.isfinite(cap_n))
+     d_rest = np.linalg.norm(hr.cap_verts - hr.head_rest_anchor[None, :], axis=1)
+     b_h = BONE_INDEX["head"]
+-    from engine.characters._skinning_3d import skin_dqs_numba
++    from engine.characters.three_d.skinning import skin_dqs_numba
+     p_h = skin_dqs_numba(
+         hr.head_rest_anchor[None, :],
+         np.array([[b_h, 0, 0, 0]], dtype=np.int32),
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -21,8 +21,8 @@
+ if ROOT not in sys.path:
+     sys.path.insert(0, ROOT)
+ 
+-from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
+-from engine.characters._head_3d import (
++from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++from engine.characters.three_d.head import (
+     _BROW_ATLAS_H,
+     _BROW_ATLAS_W,
+     _HEAD_NORM_SIZE,
+@@ -39,7 +39,7 @@
+     _eye_optical_params,
+     _eyeball_alpha_to_r_uv,
+ )
+-from engine.characters._head_asset_3d import (
++from engine.characters.three_d.head_asset import (
+     CANONICAL_MORPH_KEYS,
+     resolve_head_morph_weights,
+     save_studio_head_npz,
+@@ -347,7 +347,7 @@
+             f"{nm}: nose tip projection unnatural ({nose_over_lip:+.2f}u over upper lip, rx={sp.rx:.1f})"
+         )
+         # 6a. Unified Connected Nasal Dome Invariant (ZERO detached vertical alar canyon between tip & nostril wings!):
+-        from engine.characters._head_3d import _eval_craniofacial_surface, _eval_craniofacial_macro
++        from engine.characters.three_d.head import _eval_craniofacial_surface, _eval_craniofacial_macro
+         v_ntip_chk = math.asin(max(-0.999, min(0.999, (sp.nose_tip_y - sp.head_cy) / sp.ry))) / (0.5 * math.pi)
+         dz_row = [
+             _eval_craniofacial_surface(math.asin(min(0.95, xf * sp.nose_w / sp.rx)), v_ntip_chk, sp, cfg)[2]
+@@ -391,7 +391,7 @@
+             f"{nm}: unnatural depth/crater at upper nose radix (glab-radix={naso_dip:+.2f}u)"
+         )
+         # 7b. Exact C0/C1 continuity across the head equator (`v_lat == 0`, top of nose & beside both eyes):
+-        from engine.characters._head_3d import _eval_craniofacial_macro
++        from engine.characters.three_d.head import _eval_craniofacial_macro
+         for phi_eq in (0.0, 0.75, 1.20):
+             p_up = _eval_craniofacial_macro(phi_eq, +1e-5, sp, cfg)
+             p_dn = _eval_craniofacial_macro(phi_eq, -1e-5, sp, cfg)
+@@ -804,7 +804,7 @@
+ 
+     # Phase 37 Guards: scale-invariant gaze + _talk_gaze_offset, head-space dynamic socket tuck (0 collapsed
+     # sclera in fissure at max gaze), separated closed eyelashes & wet junctions, and conformal brow expressions!
+-    from engine.characters._head_3d import deform_head_3d_eye_accessories
++    from engine.characters.three_d.head import deform_head_3d_eye_accessories
+     assert h1.eyelash_verts is not None and h1.eyelash_tris is not None and len(h1.eyelash_verts) > 0
+     assert h1.eye_wet_verts is not None and h1.eye_wet_tris is not None and len(h1.eye_wet_verts) > 0
+     _assert_closed_oriented_mesh("eyelash_split", h1.eyelash_verts, h1.eyelash_tris)
+@@ -849,7 +849,7 @@
+ 
+     # 6. Cervical Bone-Pivot Colinearity, Smooth Per-Edge Weight Ramp & Posed 3/4 Silhouette Curvature Guards:
+     #    Prevents bone-pivot Z-dislocation shear (`neck` vs `head`) and hard weight-pinning hinges on the nape!
+-    from engine.characters._manifold_3d import BONE_INDEX
++    from engine.characters.three_d.manifold import BONE_INDEX
+     rp_d = b1.mesh.rest_pose
+     sp_d = h1.specs
+     nk_bh = rp_d.bone_heads[BONE_INDEX["neck"]]
+diff --git a/tests/test_layered_garment_3d.py b/tests/test_layered_garment_3d.py
+--- a/tests/test_layered_garment_3d.py
++++ b/tests/test_layered_garment_3d.py
+@@ -35,16 +35,16 @@
+                 return type(name, (), {})
+         sys.modules["skia"] = _DummySkia("skia")
+ 
+-from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
+-from engine.characters._cloth_solver_3d import (
++from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++from engine.characters.three_d.cloth_solver import (
+     compute_cloth_cast_shadow_on_skin_numba,
+     deform_layered_garment_3d,
+     smooth_garment_normals_numba,
+ )
+-from engine.characters._garment_3d import UV_GARMENT_COLLAR, UV_HYB_ARM_R, _closest_point_on_tri_vec, build_garment_shell
+-from engine.characters._legs_3d import build_connected_legs, deform_connected_legs, draw_legs_3d_atlas
+-from engine.characters._manifold_3d import BONE_INDEX, UV_HYB_ARM_L, UV_HYB_TORSO_F
+-from engine.characters._skinning_3d import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
++from engine.characters.three_d.garment import UV_GARMENT_COLLAR, UV_HYB_ARM_R, _closest_point_on_tri_vec, build_garment_shell
++from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs, draw_legs_3d_atlas
++from engine.characters.three_d.manifold import BONE_INDEX, UV_HYB_ARM_L, UV_HYB_TORSO_F
++from engine.characters.three_d.skinning import _quat_rotate_vec, compute_normals_numba, skin_dqs_numba
+ from engine.characters.config import CharacterConfig
+ from engine.characters.presets import CharacterPresets
+ from engine.characters.types import BodyType, FaceShape, HandPose, ShirtStyle
+@@ -771,7 +771,7 @@
+         def __init__(self) -> None:
+             self.canvas = _SpyCanvas()
+ 
+-    import engine.characters._legs_3d as l3d
++    import engine.characters.three_d.legs as l3d
+     orig_rect = getattr(l3d.skia, "Rect", None)
+     orig_pt = getattr(l3d.skia, "Point", None)
+     orig_paint = getattr(l3d.skia, "Paint", None)
+diff --git a/tools/export_head_base_npz.py b/tools/export_head_base_npz.py
+--- a/tools/export_head_base_npz.py
++++ b/tools/export_head_base_npz.py
+@@ -35,7 +35,7 @@
+ if ROOT not in sys.path:
+     sys.path.insert(0, ROOT)
+ 
+-from engine.characters._head_asset_3d import save_studio_head_npz
++from engine.characters.three_d.head_asset import save_studio_head_npz
+ 
+ 
+ def _load_obj_simple(path: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

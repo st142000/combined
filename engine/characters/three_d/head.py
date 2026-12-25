@@ -6326,6 +6326,7 @@ def build_head_3d_roughness_map(
     return np.ascontiguousarray(np.stack([r_u8, r_u8, r_u8], axis=-1))
 
 
+
 def draw_eyeball_3d_atlas(atlas: Surface, cfg: Any) -> None:
     """
     Bakes a high-budget feature-film studio 1024x1024 optical-pole 3D eyeball texture synced 1:1 with
@@ -6665,8 +6666,8 @@ def deform_head_3d(
     from .facial import (
         apply_facial_skin_morph_rest,
         deform_mouth_interior_rest,
-        eval_brow_blendshape_offsets,
         eval_eyelid_shadow_drop_rad,
+        eval_upper_face_muscle_offsets,
         resolve_facial_state_3d,
     )
     rig_cfg_f = getattr(rig, "config", None)
@@ -6810,60 +6811,37 @@ def deform_head_3d(
     # with conformal forehead Z re-projection so brows glide over the curved skull (0 SURPRISED clip, 0 SAD float!)
     brow_rest_v = head.brow_verts
     brow_rest_n = head.brow_norms
-    expr_cur = getattr(rig, "expression", None)
-    if len(brow_rest_v) > 0:
+    if len(brow_rest_v) > 0 and f_state.has_brow_motion():
         rig_cfg = rig_cfg_f
-        d_lift_l, d_lift_r, d_rot_l, d_rot_r = eval_brow_blendshape_offsets(f_state)
-        if expr_cur is not None:
-            prof = get_eyebrow_profile(rig_cfg)
-            expr_map = prof.get("expressions", {})
-            e_vals = expr_map.get(expr_cur)
-            neu_vals = expr_map.get(next(iter(expr_map.keys()))) if expr_map else None
-            if e_vals is not None and neu_vals is not None:
-                d_lift_l += float(e_vals.get("lift_L", 0.0) - neu_vals.get("lift_L", 0.0))
-                d_lift_r += float(e_vals.get("lift_R", 0.0) - neu_vals.get("lift_R", 0.0))
-                d_rot_l += float(e_vals.get("rot_L", 0.0) - neu_vals.get("rot_L", 0.0))
-                d_rot_r += float(e_vals.get("rot_R", 0.0) - neu_vals.get("rot_R", 0.0))
-        if True:
-            if max(abs(d_lift_l), abs(d_lift_r), abs(d_rot_l), abs(d_rot_r)) > 1e-5:
-                bv_expr = brow_rest_v.copy()
-                sp_b = head.specs
-                hh_b = float(sp_b.head_h)
-                ry_b = max(1e-4, float(sp_b.ry))
-                cy_b = float(sp_b.head_cy)
+        sp_b = head.specs
+        ry_b = max(1e-4, float(sp_b.ry))
+        cy_b = float(sp_b.head_cy)
 
-                def _forehead_z_at(x_arr: np.ndarray, y_arr: np.ndarray) -> np.ndarray:
-                    z_out = np.empty(len(x_arr), dtype=np.float64)
-                    for ii_b in range(len(x_arr)):
-                        sin_p = max(-0.96, min(0.96, (float(y_arr[ii_b]) - cy_b) / ry_b))
-                        vl_p = math.asin(sin_p) / (0.5 * math.pi)
-                        xr_p = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_p, sp_b, rig_cfg)[0]))
-                        ph_p = math.asin(max(-0.96, min(0.96, float(x_arr[ii_b]) / xr_p)))
-                        _, _, z_out[ii_b] = _eval_craniofacial_macro(ph_p, vl_p, sp_b, rig_cfg)
-                    return z_out
+        def _forehead_z_at(x_arr: np.ndarray, y_arr: np.ndarray) -> np.ndarray:
+            z_out = np.empty(len(x_arr), dtype=np.float64)
+            for ii_b in range(len(x_arr)):
+                sin_p = max(-0.96, min(0.96, (float(y_arr[ii_b]) - cy_b) / ry_b))
+                vl_p = math.asin(sin_p) / (0.5 * math.pi)
+                xr_p = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_p, sp_b, rig_cfg)[0]))
+                ph_p = math.asin(max(-0.96, min(0.96, float(x_arr[ii_b]) / xr_p)))
+                _, _, z_out[ii_b] = _eval_craniofacial_macro(ph_p, vl_p, sp_b, rig_cfg)
+            return z_out
 
-                for is_r, d_l, d_r in ((False, d_lift_l, d_rot_l), (True, d_lift_r, d_rot_r)):
-                    mask_s = (bv_expr[:, 0] >= 0.0) if is_r else (bv_expr[:, 0] < 0.0)
-                    if not np.any(mask_s):
-                        continue
-                    pts_s = bv_expr[mask_s].astype(np.float64)
-                    ctr_s = np.mean(pts_s, axis=0)
-                    ang_z = math.radians(-d_r * 0.55)
-                    ca_z, sa_z = math.cos(ang_z), math.sin(ang_z)
-                    rx_s = pts_s[:, 0] - ctr_s[0]
-                    ry_s = pts_s[:, 1] - ctr_s[1]
-                    nx_s = ctr_s[0] + rx_s * ca_z - ry_s * sa_z
-                    # Negative `lift_*` in 2D Y-down profiles = raise eyebrow UP (+Y in 3D Y-up!)
-                    ny_s = ctr_s[1] + rx_s * sa_z + ry_s * ca_z - d_l * hh_b * 1.95
-                    dz_fh = _forehead_z_at(nx_s, ny_s) - _forehead_z_at(pts_s[:, 0], pts_s[:, 1])
-                    bv_expr[mask_s, 0] = nx_s.astype(np.float32)
-                    bv_expr[mask_s, 1] = ny_s.astype(np.float32)
-                    bv_expr[mask_s, 2] = (pts_s[:, 2] + dz_fh).astype(np.float32)
-                brow_rest_v = bv_expr
+        # Non-rigid continuous spline muscle deformation matching the underlying forehead skin 1:1!
+        pts_b = brow_rest_v.astype(np.float64)
+        bx_m, by_m, bz_m = eval_upper_face_muscle_offsets(pts_b, sp_b, f_state, is_brow_card=True)
+        nx_b = pts_b[:, 0] + bx_m
+        ny_b = pts_b[:, 1] + by_m
+        dz_fh = _forehead_z_at(nx_b, ny_b) - _forehead_z_at(pts_b[:, 0], pts_b[:, 1])
+        bv_expr = np.empty_like(brow_rest_v)
+        bv_expr[:, 0] = nx_b.astype(np.float32)
+        bv_expr[:, 1] = ny_b.astype(np.float32)
+        bv_expr[:, 2] = (pts_b[:, 2] + dz_fh + bz_m + 0.04).astype(np.float32)
+        brow_rest_v = bv_expr
 
     mouth_rest_v = head.mouth_verts
     mouth_rest_n = head.mouth_norms
-    if (f_state.jaw_open > 1e-4 or f_state.tongue_lift > 1e-4 or f_state.mouth_smile > 0.42) and len(mouth_rest_v) > 0:
+    if (f_state.jaw_open > 1e-4 or f_state.tongue_lift > 1e-4 or f_state.mouth_smile > 0.42 or f_state.lips_part > 1e-4) and len(mouth_rest_v) > 0:
         mouth_rest_v = deform_mouth_interior_rest(
             mouth_rest_v, head.specs, f_state, part_ranges=head.mouth_part_ranges,
         )

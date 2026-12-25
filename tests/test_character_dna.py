@@ -265,7 +265,7 @@ def test_phase2_sliders_roundtrip_and_effects() -> None:
     m_sharp, _ = _eval_face_shape_mod("oval", 0.72, 0.69, jaw_angle=1.0)
     assert m_sharp > m_soft, f"Expected sharp jaw_angle > soft jaw_angle ({m_sharp} <= {m_soft})"
 
-    from engine.characters._manifold_3d import _compute_torso_profile_envelope
+    from engine.characters.three_d.manifold import _compute_torso_profile_envelope
     env_base = _compute_torso_profile_envelope(base_cfg, 25.0, 18.0)
     env_p2 = _compute_torso_profile_envelope(cfg, 25.0 * cfg.shoulder_width, 18.0)
     # Waist narrows while hips widen independently
@@ -364,13 +364,13 @@ def test_phase3_hair_wardrobe_jewelry_and_flavia_dna() -> None:
     assert cfg.inner_top_neckline == "lace_vneck"
 
     # Verify parametric cascading wavy hair builder produces valid closed polygon
-    from engine.characters._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
+    from engine.characters.two_d._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
     assert _uses_parametric_textured_hair(cfg.hair_style, cfg)
     poly, in_s, in_e = _build_parametric_cascading_hair_poly(0.0, 100.0, 110.0, -55.0, cfg)
     assert len(poly) > 200 and 0 < in_s < in_e < len(poly)
 
     # Verify compositional sleeve_length resolves cleanly in 3D manifold
-    from engine.characters._manifold_3d import _resolve_effective_shirt_style
+    from engine.characters.three_d.manifold import _resolve_effective_shirt_style
     assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="none", sleeve_length="sleeveless")) == ShirtStyle.TANK_TOP
     assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="none", sleeve_length="short")) == ShirtStyle.T_SHIRT
     assert _resolve_effective_shirt_style(CharacterConfig(outer_layer="open_blazer", sleeve_length="long")) == ShirtStyle.SUIT

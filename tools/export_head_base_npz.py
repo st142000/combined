@@ -35,7 +35,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from engine.characters._head_asset_3d import save_studio_head_npz
+from engine.characters.three_d.head_asset import save_studio_head_npz
 
 
 def _load_obj_simple(path: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

@@ -37,7 +37,7 @@ from .cloth_solver import (
     compute_garment_dynamic_ao_numba,
     compute_hem_cast_shadow_on_legs_numba,
 )
-from .facial import apply_facial_skin_colors, compute_mouth_interior_colors, resolve_facial_state_3d
+from .facial import compute_mouth_interior_colors, resolve_facial_state_3d
 from .hair import (
     _HAIR_ATLAS_SIZE,
     _HAIR_NORM_SIZE,
@@ -674,15 +674,6 @@ class Character3DRenderer:
 
         f_state = resolve_facial_state_3d(ch)
         body_ren_cols = body.mesh.render_colors
-        if st["is_welded"] and body.welded_head_specs is not None and not f_state.is_neutral():
-            body_ren_cols = apply_facial_skin_colors(
-                body_ren_cols,
-                body.mesh.sim_verts,
-                body.mesh.render_sim_idx,
-                body.welded_head_specs,
-                f_state,
-                head_mask=(body.body_region_id == 5),
-            )
 
         with shared_gl_context():
             m_body = st["mesh_body_skin"]

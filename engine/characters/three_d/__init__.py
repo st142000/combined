@@ -68,7 +68,6 @@ from .manifold import (
     SkeletonRestPose,
     WatertightHumanoidData,
     build_connected_torso_arms,
-    build_watertight_humanoid,
 )
 from .pose import (
     SkeletonPose3D,
@@ -116,9 +115,9 @@ from .motion_clip import (
 from .facial import (
     ARKIT_TO_CANONICAL_BLENDSHAPE,
     EXPRESSION_PRESETS_3D,
+    FACS_MATRIX_16_SPECS,
     FacialState3D,
     VISEME_BLENDSHAPES,
-    apply_facial_skin_colors,
     apply_facial_skin_morph_rest,
     build_facial_harmonic_weights,
     compute_mouth_interior_colors,
@@ -127,6 +126,7 @@ from .facial import (
     deform_mouth_interior_rest,
     eval_brow_blendshape_offsets,
     eval_eyelid_shadow_drop_rad,
+    eval_upper_face_muscle_offsets,
     resolve_facial_state_3d,
 )
 from .renderer import bake_character_3d_atlases, draw_character_3d
@@ -155,7 +155,6 @@ __all__ = [
     "SkeletonRestPose",
     "WatertightHumanoidData",
     "build_connected_torso_arms",
-    "build_watertight_humanoid",
     # Bare Body & Skinning
     "BareBodyData",
     "build_bare_anatomical_body",
@@ -245,8 +244,8 @@ __all__ = [
     "VISEME_BLENDSHAPES",
     "ARKIT_TO_CANONICAL_BLENDSHAPE",
     "EXPRESSION_PRESETS_3D",
+    "FACS_MATRIX_16_SPECS",
     "resolve_facial_state_3d",
-    "apply_facial_skin_colors",
     "apply_facial_skin_morph_rest",
     "build_facial_harmonic_weights",
     "compute_mouth_interior_colors",
@@ -254,6 +253,7 @@ __all__ = [
     "deform_eye_wet_rest",
     "deform_mouth_interior_rest",
     "eval_eyelid_shadow_drop_rad",
+    "eval_upper_face_muscle_offsets",
     "eval_brow_blendshape_offsets",
     # 3D Renderer & Standalone Character3D Studio Renderer
     "bake_character_3d_atlases",

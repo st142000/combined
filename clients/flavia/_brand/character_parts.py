@@ -14,8 +14,8 @@ import skia
 
 from engine.characters import CharacterLayerContext, register_character_layer
 from engine.characters._geom_math import _bezier_pts
-from engine.characters._hair_front import _yaw_deform_hair_poly
-from engine.characters._prim_torso import get_neck_specs
+from engine.characters.two_d._hair_front import _yaw_deform_hair_poly
+from engine.characters.two_d._prim_torso import get_neck_specs
 from engine.core.surface import _parse_color
 
 

@@ -642,11 +642,10 @@ def test_phase52_realistic_continuous_dental_arches_outward_normals_and_warm_ena
         assert c_m[0] > c_m[1] > c_m[2], f"{k}: lost warm ivory chroma in oral shading (mean RGB={c_m.round(3).tolist()})"
 
 
-def test_phase53_biomechanical_facs_d_shaped_smile_laugh_cylindrical_wrap_and_nasolabial_psd() -> None:
-    """Locks Phase 53 biomechanical 3D expressions: D-shaped upper lip (no 2D banana), cylindrical corner wrap, Duchenne AU6 squint, and nasolabial PSD."""
+def test_phase53_biomechanical_facs_d_shaped_smile_laugh_and_cylindrical_wrap() -> None:
+    """Locks Phase 53 biomechanical 3D expressions: D-shaped upper lip (no 2D banana), cylindrical corner wrap & Duchenne AU6 squint."""
     from engine.characters.three_d.facial import (
         EXPRESSION_PRESETS_3D,
-        apply_facial_skin_colors,
         apply_facial_skin_morph_rest,
         resolve_facial_state_3d,
     )
@@ -659,8 +658,6 @@ def test_phase53_biomechanical_facs_d_shaped_smile_laugh_cylindrical_wrap_and_na
     role = ch.body.mouth_vert_role
     W = ch.body.facial_harmonic_weights
 
-    # 1. Duchenne Grin & Laugh: upper lip MUST be D-shaped (`y_mid_up >= y_corner - 0.15u`, NEVER +0.85u banana!)
-    #    AND corners wrap posteriorly (`dz < -0.55u`) along the curved dental/facial cylinder!
     for pname in ("duchenne_smile", "laugh"):
         ch.reset_pose().set_facial_blendshapes(EXPRESSION_PRESETS_3D[pname])
         st = resolve_facial_state_3d(ch)
@@ -679,16 +676,26 @@ def test_phase53_biomechanical_facs_d_shaped_smile_laugh_cylindrical_wrap_and_na
         assert y_corner <= y_up_mid + 0.15, f"{pname}: banana upper lip detected (y_corner={y_corner:.2f} vs y_up_mid={y_up_mid:.2f})"
         assert dz_corner < -0.55, f"{pname}: corners failed to wrap posteriorly along dental cylinder (dz={dz_corner:+.2f}u)"
         assert (y_up_mid - y_lo_mid) > 1.25, f"{pname}: open teeth aperture too narrow ({y_up_mid - y_lo_mid:.2f}u)"
-        # Authentic Duchenne AU6 squint coupling (> 0.25)
         assert st.squint_L >= 0.28 and st.squint_R >= 0.28, f"{pname}: missing Duchenne eye squint ({st.squint_L:.2f})"
-        # Dynamic warm hemoglobin nasolabial crease shading activates without turning grey
-        cols = apply_facial_skin_colors(bm.render_colors, bm.sim_verts, bm.render_sim_idx, sp, st, head_mask=head_m)
-        diff_c = bm.render_colors[:, :3] - cols[:, :3]
-        assert float(diff_c.max()) > 0.03, f"{pname}: nasolabial dynamic crease shading inactive"
-        peak_i = int(np.argmax(diff_c[:, 2]))
-        assert diff_c[peak_i, 2] > diff_c[peak_i, 0], f"{pname}: crease tint not warm-rosy (dRGB={diff_c[peak_i].tolist()})"
 
-    # 2. All 10 FACS Expression Presets deform cleanly with finite vertices & bounded lower-face edge strain
+
+def test_phase55_57_full_16_facs_matrix_spline_brows_oculomotor_lids_smooth_wrinkle_free_skin() -> None:
+    """Locks Phase 55+57: all 16 FACS matrix expressions, non-rigid spline brow bending, AU5/AU7/AU41 lids, unilateral smirk & clean wrinkle-free skin."""
+    from engine.characters.three_d.facial import (
+        FACS_MATRIX_16_SPECS,
+        apply_facial_skin_morph_rest,
+        resolve_facial_state_3d,
+    )
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv0 = bm.sim_verts.astype(np.float64)
+    head_m = ch.body.body_region_id == 5
+    role = ch.body.mouth_vert_role
+    W = ch.body.facial_harmonic_weights
+
+    assert len(FACS_MATRIX_16_SPECS) == 16
     edges_set = set()
     y_sub_eye = float(sp.eye_y) - float(sp.eye_open_ry) * 1.15
     for a, b, c in bm.sim_tris:
@@ -700,10 +707,13 @@ def test_phase53_biomechanical_facs_d_shaped_smile_laugh_cylindrical_wrap_and_na
     e_ext = np.asarray(sorted(edges_set), dtype=np.int32)
     e_len0 = np.maximum(1e-5, np.linalg.norm(sv0[e_ext[:, 1]] - sv0[e_ext[:, 0]], axis=1))
 
-    for pname, bs in EXPRESSION_PRESETS_3D.items():
-        ch.reset_pose().set_facial_blendshapes(bs)
+    brow_y_rest = ch.head.brow_verts[:, 1].astype(np.float64)
+    brow_x_rest = ch.head.brow_verts[:, 0].astype(np.float64)
+
+    for key, _title, _au, weights in FACS_MATRIX_16_SPECS:
+        ch.reset_pose().set_facial_blendshapes(weights)
         d = ch.deform(include_garment=False, include_hair=False)
-        assert np.all(np.isfinite(d.body_verts)) and np.all(np.isfinite(d.head_mouth_verts))
+        assert np.all(np.isfinite(d.body_verts)) and np.all(np.isfinite(d.head_brow_verts)) and np.all(np.isfinite(d.head_mouth_verts))
         st = resolve_facial_state_3d(ch)
         sv1 = apply_facial_skin_morph_rest(
             bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
@@ -711,4 +721,33 @@ def test_phase53_biomechanical_facs_d_shaped_smile_laugh_cylindrical_wrap_and_na
         ).astype(np.float64)
         disp = sv1 - sv0
         grad = np.linalg.norm(disp[e_ext[:, 1]] - disp[e_ext[:, 0]], axis=1) / e_len0
-        assert float(grad.max()) < 1.65, f"Expression '{pname}' exceeded smooth strain bound (max_grad={grad.max():.3f})"
+        assert float(grad.max()) < 1.85, f"FACS expression '{key}' exceeded smooth strain bound (max_grad={grad.max():.3f})"
+
+    ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[4][3]))  # 05_sad
+    d_sad = ch.deform(include_garment=False, include_hair=False)
+    dy_brow_sad = d_sad.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
+    in_m = np.abs(brow_x_rest) < float(sp.eye_x) * 0.72
+    out_m = np.abs(brow_x_rest) > float(sp.eye_x) * 1.15
+    assert float(dy_brow_sad[in_m].mean()) > float(dy_brow_sad[out_m].mean()) + 0.35, "05_sad failed oblique inverted-V brow bend"
+
+    ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[8][3]))  # 09_angry
+    d_ang = ch.deform(include_garment=False, include_hair=False)
+    dy_brow_ang = d_ang.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
+    assert float(dy_brow_ang[in_m].mean()) < -0.55, f"09_angry medial brow did not lower ({dy_brow_ang[in_m].mean():+.2f}u)"
+
+    ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[14][3]))  # 15_confused
+    d_cnf = ch.deform(include_garment=False, include_hair=False)
+    dy_brow_cnf = d_cnf.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
+    assert float(dy_brow_cnf[brow_x_rest > 0.0].mean()) > float(dy_brow_cnf[brow_x_rest < 0.0].mean()) + 0.55, "15_confused missing L/R brow asymmetry"
+
+    ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[15][3]))  # 16_contempt
+    st_cnt = resolve_facial_state_3d(ch)
+    sv_cnt = apply_facial_skin_morph_rest(
+        bm.sim_verts, sp, st_cnt, config=ch.config, head_mask=head_m,
+        mouth_vert_role=role, facial_harmonic_weights=W,
+    ).astype(np.float64)
+    mc_l = head_m & (role == 3) & (sv0[:, 0] < -4.0)
+    mc_r = head_m & (role == 3) & (sv0[:, 0] > +4.0)
+    dy_cl = float((sv_cnt[mc_l, 1] - sv0[mc_l, 1]).mean())
+    dy_cr = float((sv_cnt[mc_r, 1] - sv0[mc_r, 1]).mean())
+    assert dy_cl > dy_cr + 0.35, f"16_contempt failed unilateral left smirk (dy_L={dy_cl:+.2f} vs dy_R={dy_cr:+.2f})"

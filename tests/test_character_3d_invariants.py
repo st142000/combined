@@ -21,12 +21,12 @@ _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from engine.characters._manifold_3d import (
+from engine.characters.three_d.manifold import (
     BONE_INDEX,
     _compute_hybrid_sleeve_and_wrist_dist,
     build_connected_torso_arms,
 )
-import engine.characters._skinning_3d as sk
+import engine.characters.three_d.skinning as sk
 from engine.characters.config import CharacterConfig
 from engine.characters.presets import CharacterPresets
 from engine.characters.types import BodyType, FaceShape, HandPose, ShirtStyle
@@ -504,10 +504,10 @@ def test_bent_arm_non_inversion_and_finite_vertices() -> None:
 
 def test_unified_yaw_and_collar_tracking() -> None:
     """Verifies head_follow_body_yaw toggle and 1:1 3D shirt-collar yaw tracking on SUIT & DRESS_SHIRT."""
-    from engine.characters._manifold_3d import UV_HYB_TORSO_F
-    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen
-    from engine.characters._rig_fk import _RigFKMixin
-    from engine.characters._rig_builder import _RigBuilderMixin
+    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
+    from engine.characters.two_d._clothing_neckwear import _project_atlas_uvs_to_screen
+    from engine.characters.two_d._rig_fk import _RigFKMixin
+    from engine.characters.two_d._rig_builder import _RigBuilderMixin
 
     class _YawRig(_RigFKMixin, _RigBuilderMixin):
         def __init__(self, cfg: CharacterConfig) -> None:
@@ -595,10 +595,10 @@ def test_unified_yaw_and_collar_tracking() -> None:
 def test_head_eye_hair_neck_collar_yaw_math() -> None:
     """Verifies spherical eye/glasses foreshortening, 3D hair yaw envelope, neck-collar alignment, and convex collar perspective."""
     from engine.characters._geom_math import get_face_points
-    from engine.characters._hair_front import _front_poly_short_side_medium, _yaw_deform_hair_poly
-    from engine.characters._manifold_3d import UV_HYB_TORSO_F
-    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
-    from engine.characters._prim_torso import get_neck_specs
+    from engine.characters.two_d._hair_front import _front_poly_short_side_medium, _yaw_deform_hair_poly
+    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
+    from engine.characters.two_d._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+    from engine.characters.two_d._prim_torso import get_neck_specs
     from engine.characters.types import HairStyle
 
     # 1. Spherical eye & glasses foreshortening symmetry + far-eye narrowing
@@ -696,7 +696,7 @@ def test_head_eye_hair_neck_collar_yaw_math() -> None:
 
 def test_hair_head_zero_gap_all_shapes_styles_yaws() -> None:
     """Guarantees zero background gap between head and front hair across all FaceShapes, HairStyles, yaws, and sliders."""
-    from engine.characters._hair_front import (
+    from engine.characters.two_d._hair_front import (
         _build_head_x_bounds_lookup,
         _front_poly_short_side_medium,
         _front_poly_spiky_bun_long,
@@ -773,9 +773,9 @@ def test_hair_head_zero_gap_all_shapes_styles_yaws() -> None:
 
 def test_unified_body_cloth_yaw_angle_all_garments() -> None:
     """Verifies EVERY 3D bone and EVERY shirt collar/chest/button/hem rotates at exact body_yaw*0.52 with zero collar lag."""
-    from engine.characters._manifold_3d import UV_HYB_TORSO_F
-    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
-    from engine.characters._prim_torso import get_neck_specs
+    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
+    from engine.characters.two_d._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+    from engine.characters.two_d._prim_torso import get_neck_specs
 
     for st_e in ShirtStyle:
         cfg_g = CharacterConfig(
@@ -846,9 +846,9 @@ def test_unified_body_cloth_yaw_angle_all_garments() -> None:
 
 def test_neck_proportions_and_collar_containment() -> None:
     """Verifies natural head-scaled neck proportions, chin-to-collar clearance, and zero collar overhang across all yaws."""
-    from engine.characters._manifold_3d import UV_HYB_TORSO_F
-    from engine.characters._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
-    from engine.characters._prim_torso import get_neck_specs
+    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
+    from engine.characters.two_d._clothing_neckwear import _project_atlas_uvs_to_screen, resolve_dress_collar_metrics
+    from engine.characters.two_d._prim_torso import get_neck_specs
 
     sf = 100.0
     roster = [
@@ -944,8 +944,8 @@ def test_neck_proportions_and_collar_containment() -> None:
 
 def test_face_shadows_lighting_and_features_yaw_math() -> None:
     """Verifies coherent 3D key lighting, C-infinity smooth shadow motion, mirror symmetry, and feature containment across all yaws."""
-    from engine.characters._prim_face import resolve_face_key_light
-    from engine.characters._hair_front import _build_head_x_bounds_lookup
+    from engine.characters.two_d._prim_face import resolve_face_key_light
+    from engine.characters.two_d._hair_front import _build_head_x_bounds_lookup
 
     # 1. Exact key light vector parity with 3D GL pass (_render_3d.py) across multiple light angles
     for l_ang in (-42.0, -138.0, -90.0, -25.0):
@@ -1038,7 +1038,7 @@ def test_face_shadows_lighting_and_features_yaw_math() -> None:
 
 def test_rigid_eyes_and_glasses_yaw_math() -> None:
     """Verifies exact 3D rigid-body glasses rotation, zero lens overlap, elliptical corner radii, temple occlusion, and <=1.0 corneal iris foreshortening."""
-    from engine.characters._acc_glasses import compute_rigid_glasses_3d
+    from engine.characters.two_d._acc_glasses import compute_rigid_glasses_3d
 
     # 1. Corneal iris foreshortening must NEVER exceed 1.0 and orbital eye scale must be C-infinity smooth (zero clamp kink!)
     yaws = np.linspace(-1.0, 1.0, 41)
@@ -1095,7 +1095,7 @@ def test_rigid_eyes_and_glasses_yaw_math() -> None:
                 assert g["ear_l_x"] < g["out_l_x"], "Near temple must remain visible connecting rim to near ear"
 
     # 3. Verify square/rounded_square RRect stroke stays inset strictly inside (lw_s, lh) (matching Surface.draw_rect!)
-    from engine.characters._acc_glasses import _draw_glasses_rims, _square_lens_geom
+    from engine.characters.two_d._acc_glasses import _draw_glasses_rims, _square_lens_geom
     import skia as _sk_mod
 
     recorded_rrects = []
@@ -1151,8 +1151,8 @@ def test_rigid_eyes_and_glasses_yaw_math() -> None:
 
 def test_crossed_arms_zero_interpenetration_all_archetypes() -> None:
     """Guarantees mathematically collision-free 3D crossed arms across all archetypes, thick custom limbs, and yaws."""
-    from engine.characters._prim_torso import _get_shoulder_specs
-    from engine.characters._rig_ik import solve_two_bone_soft_ik
+    from engine.characters.two_d._prim_torso import _get_shoulder_specs
+    from engine.characters.two_d._rig_ik import solve_two_bone_soft_ik
 
     def _pt_seg_dists(pts: np.ndarray, a0: np.ndarray, a1: np.ndarray) -> np.ndarray:
         ab = a1 - a0
@@ -1487,7 +1487,7 @@ def test_plain_wrist_contour_no_pinch() -> None:
 
 def test_torso_silhouette_and_hem_clearance_all_garments() -> None:
     """Verifies natural lower-torso taper (zero A-line skirt flare, hem Z <= chest Z) and trouser clearance across garments."""
-    from engine.characters._legs_3d import build_connected_legs, deform_connected_legs
+    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
 
     cases = [
         ("athlete_tank",  CharacterPresets.athlete(), 0.01, -0.25),
@@ -1601,9 +1601,9 @@ def test_randomized_dna_latin_hypercube_invariants(n_samples: int = 40, seed: in
         WardrobeDNA,
         validate_dna,
     )
-    from engine.characters._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
-    from engine.characters._legs_3d import build_connected_legs
-    from engine.characters._manifold_3d import _resolve_effective_shirt_style
+    from engine.characters.two_d._hair_front import _build_parametric_cascading_hair_poly, _uses_parametric_textured_hair
+    from engine.characters.three_d.legs import build_connected_legs
+    from engine.characters.three_d.manifold import _resolve_effective_shirt_style
     from engine.characters.types import HairStyle
 
     rng = random.Random(seed)
@@ -1780,7 +1780,7 @@ def test_stage1_studio_shoulder_deltoid_elbow_smoothness() -> None:
     3. Zero concave Waving shoulder crater on T-shirt & Suit (<= 0.08r valley depth).
     4. Natural backward elbow -Z & pronated wrists on Hands-on-Hips.
     """
-    from engine.characters._skinning_3d import (
+    from engine.characters.three_d.skinning import (
         _quat_rotate_vec,
         enforce_arm_volume_numba,
         enforce_armpit_smooth_numba,

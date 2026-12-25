@@ -87,7 +87,6 @@ def test_character3d_renderer_sync_meshes_and_lifecycle() -> None:
 
 def test_studio_renderer_eye_atlas_suit_shim_and_oral_cavity_invariants() -> None:
     """Locks down the 5 visual studio invariants: 1024px eye iris, suit lapels/tie, tight blink, upright walk, dark oral cavity."""
-    from engine.characters.three_d.facial import apply_facial_skin_colors, resolve_facial_state_3d
     from engine.characters.three_d.head import _EYE_ATLAS_SIZE, _HEAD_ATLAS_SIZE
     from engine.characters.three_d.renderer import _AtlasRigShim
     from engine.characters.three_d.studio_renderer import _EYE_ATLAS_SIZE as SR_EYE_SZ, _HEAD_ATLAS_SIZE as SR_HEAD_SZ

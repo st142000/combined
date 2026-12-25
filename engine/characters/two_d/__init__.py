@@ -1,7 +1,7 @@
 """
 2D Rigged Puppet Character Subpackage (`engine.characters.two_d`).
 
-Contains the Skia vector puppet rig (`PuppetCharacter` / `PuppetCharacter2D`),
+Contains the Skia vector puppet rig (`PuppetCharacter`),
 2.5D facial and torso primitives, procedural vector hair, clothing, hands, feet,
 and accessories.
 """
@@ -44,7 +44,6 @@ from .hair import _draw_hair, _draw_hair_back_drape, _draw_head_mask
 from .hands import render_character_arm_and_hand
 from .rig import PuppetCharacter
 
-PuppetCharacter2D = PuppetCharacter
 
 __all__ = [
     "WHITE",
@@ -81,5 +80,4 @@ __all__ = [
     "render_character_arm_and_hand",
     "render_character_leg_and_foot",
     "PuppetCharacter",
-    "PuppetCharacter2D",
 ]

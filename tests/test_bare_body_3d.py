@@ -14,13 +14,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from engine.characters._body_3d import (
+from engine.characters.three_d.body import (
     build_bare_anatomical_body,
     deform_bare_body_3d,
     eval_body_sdf_and_normal_numba,
 )
-from engine.characters._manifold_3d import BONE_INDEX
-from engine.characters._skinning_3d import _quat_rotate_vec
+from engine.characters.three_d.manifold import BONE_INDEX
+from engine.characters.three_d.skinning import _quat_rotate_vec
 from engine.characters.config import CharacterConfig
 from engine.characters.presets import CharacterPresets
 from engine.characters.types import BodyType, FaceShape, HandPose

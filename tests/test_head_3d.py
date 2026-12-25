@@ -21,8 +21,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from engine.characters._body_3d import build_bare_anatomical_body, deform_bare_body_3d
-from engine.characters._head_3d import (
+from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+from engine.characters.three_d.head import (
     _BROW_ATLAS_H,
     _BROW_ATLAS_W,
     _HEAD_NORM_SIZE,
@@ -39,7 +39,7 @@ from engine.characters._head_3d import (
     _eye_optical_params,
     _eyeball_alpha_to_r_uv,
 )
-from engine.characters._head_asset_3d import (
+from engine.characters.three_d.head_asset import (
     CANONICAL_MORPH_KEYS,
     resolve_head_morph_weights,
     save_studio_head_npz,
@@ -347,7 +347,7 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             f"{nm}: nose tip projection unnatural ({nose_over_lip:+.2f}u over upper lip, rx={sp.rx:.1f})"
         )
         # 6a. Unified Connected Nasal Dome Invariant (ZERO detached vertical alar canyon between tip & nostril wings!):
-        from engine.characters._head_3d import _eval_craniofacial_surface, _eval_craniofacial_macro
+        from engine.characters.three_d.head import _eval_craniofacial_surface, _eval_craniofacial_macro
         v_ntip_chk = math.asin(max(-0.999, min(0.999, (sp.nose_tip_y - sp.head_cy) / sp.ry))) / (0.5 * math.pi)
         dz_row = [
             _eval_craniofacial_surface(math.asin(min(0.95, xf * sp.nose_w / sp.rx)), v_ntip_chk, sp, cfg)[2]
@@ -391,7 +391,7 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
             f"{nm}: unnatural depth/crater at upper nose radix (glab-radix={naso_dip:+.2f}u)"
         )
         # 7b. Exact C0/C1 continuity across the head equator (`v_lat == 0`, top of nose & beside both eyes):
-        from engine.characters._head_3d import _eval_craniofacial_macro
+        from engine.characters.three_d.head import _eval_craniofacial_macro
         for phi_eq in (0.0, 0.75, 1.20):
             p_up = _eval_craniofacial_macro(phi_eq, +1e-5, sp, cfg)
             p_dn = _eval_craniofacial_macro(phi_eq, -1e-5, sp, cfg)
@@ -804,7 +804,7 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
 
     # Phase 37 Guards: scale-invariant gaze + _talk_gaze_offset, head-space dynamic socket tuck (0 collapsed
     # sclera in fissure at max gaze), separated closed eyelashes & wet junctions, and conformal brow expressions!
-    from engine.characters._head_3d import deform_head_3d_eye_accessories
+    from engine.characters.three_d.head import deform_head_3d_eye_accessories
     assert h1.eyelash_verts is not None and h1.eyelash_tris is not None and len(h1.eyelash_verts) > 0
     assert h1.eye_wet_verts is not None and h1.eye_wet_tris is not None and len(h1.eye_wet_verts) > 0
     _assert_closed_oriented_mesh("eyelash_split", h1.eyelash_verts, h1.eyelash_tris)
@@ -849,7 +849,7 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
 
     # 6. Cervical Bone-Pivot Colinearity, Smooth Per-Edge Weight Ramp & Posed 3/4 Silhouette Curvature Guards:
     #    Prevents bone-pivot Z-dislocation shear (`neck` vs `head`) and hard weight-pinning hinges on the nape!
-    from engine.characters._manifold_3d import BONE_INDEX
+    from engine.characters.three_d.manifold import BONE_INDEX
     rp_d = b1.mesh.rest_pose
     sp_d = h1.specs
     nk_bh = rp_d.bone_heads[BONE_INDEX["neck"]]
