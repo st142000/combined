@@ -1,0 +1,146 @@
+"""
+Standalone 3D Locomotion & Facial Animation Studio Contact Sheet Exporter (`tools/render_character_3d_sheet.py`).
+
+Renders a high-resolution 1920x1080 PNG contact sheet exercising Phases 39B–43 purely on
+`Character3D` (zero 2D `PuppetCharacter` dependency):
+  - Top row (Full-Body Locomotion, 3/4 perspective): Idle, Walk 0.0, Walk 0.25, Run 0.15, Sit, Crouch, Turn 90°
+  - Bottom row (3D Facial Close-Ups): Neutral, Blink, Wink L, Squint+Gaze, Viseme D (AA), Viseme F (OO), Smile+Brow
+
+Usage:
+    python tools/render_character_3d_sheet.py
+    python tools/render_character_3d_sheet.py --preset woman_leader -o woman_3d_sheet.png
+    python tools/render_character_3d_sheet.py --preset athlete --subdiv 2 -o athlete_3d_sheet.png
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+from typing import Callable, List, Tuple
+
+ROOT_DIR = str(Path(__file__).resolve().parents[1])
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+import skia
+
+from engine.characters import Character3D, WalkCycleConfig
+from engine.core.surface import Surface
+
+
+def _build_sheet_poses() -> Tuple[
+    List[Tuple[str, Callable[[Character3D], None], str, float]],
+    List[Tuple[str, Callable[[Character3D], None], str, float]],
+]:
+    """Returns `(locomotion_row, facial_row)` tuples of `(label, apply_fn, cam_mode, azimuth_deg)`."""
+    loco_row: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
+        ("Idle",        lambda c: c.reset_pose().pose_idle_3d(),                                              "three_quarter", 26.0),
+        ("Walk 0.0",    lambda c: c.reset_pose().pose_walk(0.00, WalkCycleConfig(apply_root_motion=False)),   "three_quarter", 42.0),
+        ("Walk 0.25",   lambda c: c.reset_pose().pose_walk(0.25, WalkCycleConfig(apply_root_motion=False)),   "three_quarter", 42.0),
+        ("Run 0.15",    lambda c: c.reset_pose().pose_run(0.15, apply_root_motion=False),                     "three_quarter", 48.0),
+        ("Sit",         lambda c: c.reset_pose().pose_sit(progress=1.0),                                      "three_quarter", 42.0),
+        ("Crouch",      lambda c: c.reset_pose().pose_crouch(depth=0.42),                                     "three_quarter", 36.0),
+        ("Turn 90°",    lambda c: c.reset_pose().pose_turn_in_place(progress=1.0, angle_deg=90.0),            "three_quarter", 26.0),
+    ]
+    face_row: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
+        ("Neutral",     lambda c: c.reset_pose().pose_idle_3d(),                                              "head_closeup",   0.0),
+        ("Blink 1.0",   lambda c: c.reset_pose().pose_idle_3d().set_blink(1.0),                               "head_closeup",   0.0),
+        ("Wink L",      lambda c: c.reset_pose().pose_idle_3d().set_blink(left=1.0, right=0.0),               "head_closeup",   0.0),
+        ("Squint+Gaze", lambda c: c.reset_pose().pose_idle_3d().set_squint(0.85).set_gaze(4.0, 2.0),          "head_closeup",  12.0),
+        ("Viseme D AA", lambda c: c.reset_pose().pose_idle_3d().set_viseme("D", 1.0),                         "head_closeup",  10.0),
+        ("Viseme F OO", lambda c: c.reset_pose().pose_idle_3d().set_viseme("F", 1.0),                         "head_closeup",  14.0),
+        ("Smile+Brow",  lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.9, "brow_up_L": 0.65, "brow_up_R": 0.65}), "head_closeup", 0.0),
+    ]
+    return loco_row, face_row
+
+
+def render_character_3d_sheet(
+    preset_name: str = "businessman",
+    output_path: str = "character_3d_sheet.png",
+    *,
+    width: int = 1920,
+    height: int = 1080,
+    subdiv_levels: int = 2,
+) -> Path:
+    """Renders a 2x7 studio contact sheet PNG for `preset_name` using pure `Character3D`."""
+    ch = Character3D.from_preset(preset_name, scale_factor=100.0, subdiv_levels=int(subdiv_levels))
+    loco_row, face_row = _build_sheet_poses()
+
+    out = Surface(width, height)
+    canvas = out.canvas
+    canvas.clear(skia.ColorSetARGB(255, 240, 243, 248))
+
+    pad_x, pad_top, pad_bot = 24, 56, 20
+    gap_x, gap_y = 14, 18
+    cols = len(loco_row)
+    cell_w = (width - 2 * pad_x - (cols - 1) * gap_x) // cols
+    row_h_top = int((height - pad_top - pad_bot - gap_y) * 0.56)
+    row_h_bot = (height - pad_top - pad_bot - gap_y) - row_h_top
+
+    tf_bold = skia.Typeface("Segoe UI", skia.FontStyle.Bold())
+    font_title = skia.Font(tf_bold, 24.0)
+    font_lbl = skia.Font(tf_bold, 15.0)
+    p_title = skia.Paint(Color=skia.ColorSetARGB(255, 28, 36, 50), AntiAlias=True)
+    p_card = skia.Paint(Color=skia.ColorSetARGB(255, 252, 253, 255), AntiAlias=True)
+    p_border = skia.Paint(Color=skia.ColorSetARGB(255, 212, 220, 232), Style=skia.Paint.kStroke_Style, StrokeWidth=1.5, AntiAlias=True)
+    p_lbl = skia.Paint(Color=skia.ColorSetARGB(255, 42, 52, 68), AntiAlias=True)
+
+    canvas.drawString(
+        f"Character3D Locomotion & Facial Animation Studio Sheet  —  Preset: {preset_name}",
+        float(pad_x), 36.0, font_title, p_title,
+    )
+
+    try:
+        for row_specs, ry, rh in ((loco_row, pad_top, row_h_top), (face_row, pad_top + row_h_top + gap_y, row_h_bot)):
+            label_h = 28
+            ren_h = max(64, rh - label_h)
+            for col_i, (lbl, apply_fn, mode, az) in enumerate(row_specs):
+                cx = pad_x + col_i * (cell_w + gap_x)
+                rect = skia.Rect.MakeXYWH(float(cx), float(ry), float(cell_w), float(rh))
+                rrect = skia.RRect.MakeRectXY(rect, 10.0, 10.0)
+                canvas.drawRRect(rrect, p_card)
+
+                apply_fn(ch)
+                tile = ch.render_to_surface(
+                    cell_w, ren_h,
+                    mode=mode,
+                    azimuth_deg=az,
+                    bg_color=(248, 250, 253, 255),
+                    n_xpbd_iters=4,
+                )
+                if tile is not None and getattr(tile, "image", None) is not None:
+                    canvas.save()
+                    canvas.clipRRect(rrect, doAntiAlias=True)
+                    canvas.drawImageRect(
+                        tile.image,
+                        skia.Rect.MakeXYWH(float(cx), float(ry), float(cell_w), float(ren_h)),
+                        skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kNone),
+                        skia.Paint(AntiAlias=True),
+                    )
+                    canvas.restore()
+
+                canvas.drawRRect(rrect, p_border)
+                tw_lbl = font_lbl.measureText(lbl)
+                canvas.drawString(lbl, float(cx + 0.5 * (cell_w - tw_lbl)), float(ry + rh - 9), font_lbl, p_lbl)
+    finally:
+        ch.release_gpu()
+
+    out_p = Path(output_path)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    out.save(str(out_p))
+    return out_p
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Render Character3D locomotion & facial studio contact sheet.")
+    parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
+    parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
+    parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
+    args = parser.parse_args()
+    out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv)
+    print(f"Saved Character3D studio sheet -> {out_file}")
+
+
+if __name__ == "__main__":
+    main()

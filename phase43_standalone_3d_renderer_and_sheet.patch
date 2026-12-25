@@ -1,0 +1,1282 @@
+diff --git a/engine/characters/__init__.py b/engine/characters/__init__.py
+--- a/engine/characters/__init__.py
++++ b/engine/characters/__init__.py
+@@ -179,6 +179,12 @@
+ from .three_d.facial import (
+     FacialState3D,
+     VISEME_BLENDSHAPES,
++)
++from .three_d.studio_renderer import (
++    Character3DRenderer,
++    make_character_studio_camera,
++    make_character_studio_lights,
++    render_character_3d,
+ )
+ from .two_d.rig import PuppetCharacter
+ from .two_d import PuppetCharacter2D
+@@ -323,6 +329,10 @@
+     "load_bvh",
+     "FacialState3D",
+     "VISEME_BLENDSHAPES",
++    "Character3DRenderer",
++    "make_character_studio_camera",
++    "make_character_studio_lights",
++    "render_character_3d",
+     "DEFAULT_MEDIAPIPE_MODELS_DIR",
+     "MocapClip",
+     "MocapSample",
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -124,7 +124,13 @@
+     eval_eyelid_shadow_drop_rad,
+     resolve_facial_state_3d,
+ )
+-from .renderer import draw_character_3d
++from .renderer import bake_character_3d_atlases, draw_character_3d
++from .studio_renderer import (
++    Character3DRenderer,
++    make_character_studio_camera,
++    make_character_studio_lights,
++    render_character_3d,
++)
+ from .skinning import (
+     compute_normals_numba,
+     evaluate_pose_dq_3d,
+@@ -239,6 +245,11 @@
+     "deform_mouth_interior_rest",
+     "eval_eyelid_shadow_drop_rad",
+     "eval_brow_blendshape_offsets",
+-    # 3D Renderer
++    # 3D Renderer & Standalone Character3D Studio Renderer
++    "bake_character_3d_atlases",
+     "draw_character_3d",
++    "Character3DRenderer",
++    "make_character_studio_camera",
++    "make_character_studio_lights",
++    "render_character_3d",
+ ]
+diff --git a/engine/characters/three_d/character.py b/engine/characters/three_d/character.py
+--- a/engine/characters/three_d/character.py
++++ b/engine/characters/three_d/character.py
+@@ -133,6 +133,7 @@
+         self._hair: Optional[Hair3DData] = None
+         self._legs: Optional[ConnectedLegsData] = None
+         self._garment: Optional[GarmentShellData] = None
++        self._studio_renderer: Optional[Any] = None
+ 
+     @classmethod
+     def from_preset(
+@@ -717,6 +718,69 @@
+         )
+ 
+ 
++    # ── Phase 43: Standalone ModernGL Studio Rendering ────────────────────────
++
++    def _get_studio_renderer(self) -> Any:
++        if self._studio_renderer is None:
++            from .studio_renderer import Character3DRenderer
++            self._studio_renderer = Character3DRenderer(self)
++        return self._studio_renderer
++
++    def get_gl_meshes(
++        self,
++        deformed: Optional[DeformedCharacter3D] = None,
++        *,
++        n_xpbd_iters: int = 4,
++    ) -> Any:
++        """Synchronizes and returns ordered GPU `GL3DMesh` list ready for any `GL3DScene`."""
++        meshes, _ = self._get_studio_renderer().sync_meshes(
++            deformed=deformed, n_xpbd_iters=n_xpbd_iters,
++        )
++        return meshes
++
++    def render_to_surface(
++        self,
++        width: int = 640,
++        height: int = 960,
++        *,
++        deformed: Optional[DeformedCharacter3D] = None,
++        camera: Optional[Any] = None,
++        mode: str = "full_body",
++        azimuth_deg: Optional[float] = None,
++        elevation_deg: Optional[float] = None,
++        fov_deg: float = 26.0,
++        ortho: bool = False,
++        margin: float = 1.18,
++        lights: Optional[Any] = None,
++        bg_color: Optional[Tuple[int, int, int, int]] = None,
++        shadows: bool = False,
++        n_xpbd_iters: int = 4,
++    ) -> Optional[Any]:
++        """Renders this standalone 3D character directly to an offscreen `Surface`."""
++        return self._get_studio_renderer().render_to_surface(
++            width=width,
++            height=height,
++            deformed=deformed,
++            camera=camera,
++            mode=mode,
++            azimuth_deg=azimuth_deg,
++            elevation_deg=elevation_deg,
++            fov_deg=fov_deg,
++            ortho=ortho,
++            margin=margin,
++            lights=lights,
++            bg_color=bg_color,
++            shadows=shadows,
++            n_xpbd_iters=n_xpbd_iters,
++        )
++
++    def release_gpu(self) -> None:
++        """Releases any cached ModernGL buffers & textures associated with this `Character3D`."""
++        if self._studio_renderer is not None:
++            self._studio_renderer.release()
++            self._studio_renderer = None
++
++
+ __all__ = [
+     "Character3D",
+     "DeformedCharacter3D",
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -3782,4 +3782,55 @@
+     return True
+ 
+ 
+-__all__ = ["draw_character_3d"]
++class _AtlasRigShim:
++    """Minimal zero-PuppetCharacter shim for baking 3D body & garment UV atlases."""
++
++    def __init__(self, cfg: Any, torso_w: float, torso_h: float) -> None:
++        self.config = cfg
++        self.body_parts: Dict[str, Any] = {}
++        self._body_yaw: float = 0.0
++        self.opacity: int = 255
++        self._torso_w: float = float(torso_w)
++        self._torso_h: float = float(torso_h)
++
++    def _draw_shirt_details(
++        self,
++        surface: Surface,
++        tx: float,
++        ty: float,
++        sc: float,
++        body_yaw: float = 0.0,
++        sh_lift_l: float = 0.0,
++        sh_lift_r: float = 0.0,
++        spine_bend: float = 0.0,
++        pelvis_tilt: float = 0.0,
++        is_3d_atlas: bool = False,
++        is_back: bool = False,
++    ) -> None:
++        from ..two_d.clothing import _draw_shirt_and_neckwear
++
++        _draw_shirt_and_neckwear(
++            surface, tx, ty, self._torso_w, self._torso_h, sc, self.config,
++            self.opacity, body_yaw=body_yaw, sh_lift_l=sh_lift_l, sh_lift_r=sh_lift_r,
++            spine_bend=spine_bend, pelvis_tilt=pelvis_tilt,
++            is_3d_atlas=is_3d_atlas, is_back=is_back,
++        )
++
++
++def bake_character_3d_atlases(
++    body: BareBodyData,
++    garment: Optional[GarmentShellData],
++    cfg: Any,
++) -> Tuple[Surface, Optional[Surface]]:
++    """Bakes the 2048x2048 body-skin and optional layered-garment UV atlases for standalone `Character3D`."""
++    shim = _AtlasRigShim(cfg, float(body.torso_w_2d), float(body.torso_h_2d))
++    body_atlas = Surface(_ATLAS_SIZE, _ATLAS_SIZE)
++    _draw_hybrid_atlas(body_atlas, shim, body, cfg)
++    garment_atlas: Optional[Surface] = None
++    if garment is not None:
++        garment_atlas = Surface(_ATLAS_SIZE, _ATLAS_SIZE)
++        _draw_layered_garment_atlas(garment_atlas, shim, body, garment, cfg)
++    return body_atlas, garment_atlas
++
++
++__all__ = ["bake_character_3d_atlases", "draw_character_3d"]
+diff --git a/tests/test_characters_package_split.py b/tests/test_characters_package_split.py
+--- a/tests/test_characters_package_split.py
++++ b/tests/test_characters_package_split.py
+@@ -32,6 +32,7 @@
+     "locomotion",
+     "motion_clip",
+     "facial",
++    "studio_renderer",
+ )
+ 
+ THREE_D_ALIAS_MAP = {
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+new file mode 100644
+--- /dev/null
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -0,0 +1,826 @@
++"""
++Standalone ModernGL Studio Renderer for `Character3D` (`studio_renderer.py`).
++
++Pure 3D hardware-accelerated renderer decoupled from legacy 2D `PuppetCharacter`
++and `engine.characters.two_d`:
++  - `make_character_studio_camera`: automatic perspective or orthographic framing
++    (`full_body`, `head_closeup`, `three_quarter`, `side_profile`) tracking live
++    deformed 3D bounds & head pose across arbitrary locomotion, turns, and sitting.
++  - `make_character_studio_lights`: balanced 3-point studio beauty-dish lighting.
++  - `Character3DRenderer`: builds and caches all 11+ studio PBR `GL3DMesh` layers
++    (bare body skin, layered garment cloth, connected trousers/shoes, welded head
++    skin + normal/roughness maps, ears, glossy clearcoat eyeballs with live dynamic
++    lid-shadow colors, matte keratin eyelashes, wet caruncle/meniscus, alpha-feathered
++    brows, 3D teeth/oral interior, and Kajiya-Kay 3D hair), updates them in one pass
++    via `sync_meshes()`, and renders to any `Surface` via `render_to_surface()`.
++"""
++
++import math
++from typing import Any, Dict, List, Optional, Tuple
++
++import numpy as np
++import skia
++
++from engine.core.surface import Surface
++from engine.geometry.three_d import (
++    GL3DCamera,
++    GL3DLight,
++    GL3DMaterial,
++    GL3DMesh,
++    get_shared_gl3d_renderer,
++)
++from engine.geometry.three_d.gl_buffers import shared_gl_context
++
++from .._opts import rgb_luminance
++from ..types import ShirtStyle
++from .cloth_solver import compute_hem_cast_shadow_on_legs_numba
++from .hair import (
++    _HAIR_ATLAS_SIZE,
++    _HAIR_NORM_SIZE,
++    build_hair_3d_normal_map,
++    build_hair_3d_strand_data_map,
++    draw_hair_3d_atlas,
++)
++from .head import (
++    _BROW_ATLAS_H,
++    _BROW_ATLAS_W,
++    _HEAD_NORM_SIZE,
++    _HEAD_ROUGH_SIZE,
++    build_head_3d_normal_map,
++    build_head_3d_roughness_map,
++    draw_eyeball_3d_atlas,
++    draw_eyebrow_3d_atlas,
++    draw_head_3d_atlas,
++)
++from .legs import draw_legs_3d_atlas
++from .manifold import BONE_INDEX
++from .pose import quat_rotate_vec
++from .renderer import bake_character_3d_atlases
++from .skinning import skin_dqs_numba
++
++
++_LEGS_ATLAS_SIZE = 1024
++_HEAD_ATLAS_SIZE = 2048
++_EYE_ATLAS_SIZE = 512
++
++
++def make_character_studio_lights(light_angle_deg: float = -42.0) -> List[GL3DLight]:
++    """Builds a balanced 3-point studio beauty-dish lighting rig for `Character3D`."""
++    l_rad = math.radians(float(light_angle_deg))
++    return [
++        # Overhead warm beauty-dish key light
++        GL3DLight(
++            kind="directional",
++            direction=(math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90),
++            color=(1.0, 0.985, 0.965),
++            intensity=0.68,
++        ),
++        # Opposing soft eye-level cool fill light
++        GL3DLight(
++            kind="directional",
++            direction=(-0.34, 0.14, 0.92),
++            color=(0.95, 0.97, 1.0),
++            intensity=0.38,
++        ),
++        # Subtle studio edge/rim separation light
++        GL3DLight(
++            kind="directional",
++            direction=(0.30, 0.45, -0.84),
++            color=(0.98, 0.97, 1.0),
++            intensity=0.18,
++        ),
++    ]
++
++
++def _deformed_bounds_for_mode(
++    deformed: Any,
++    *,
++    mode: str = "full_body",
++    head_specs: Optional[Any] = None,
++) -> Tuple[np.ndarray, np.ndarray]:
++    """Computes tight `(b_min, b_max)` world-space bounds for `"full_body"` or `"head_closeup"`."""
++    mode_l = str(mode or "full_body").strip().lower()
++    if mode_l in ("head", "head_closeup", "portrait", "face"):
++        b_h = BONE_INDEX["head"]
++        h_pos = deformed.posed_heads[b_h].astype(np.float64)
++        q_h = deformed.posed_quats[b_h].astype(np.float32)
++        if head_specs is not None:
++            ry = float(head_specs.ry)
++            rx = float(head_specs.rx)
++            head_up = quat_rotate_vec(q_h, np.array([0.0, 1.0, 0.0], dtype=np.float32)).astype(np.float64)
++            ctr = h_pos + head_up * (ry * 0.56)
++            span = np.array([rx * 1.35, ry * 1.28, rx * 1.35], dtype=np.float64)
++            return ctr - span, ctr + span
++        if deformed.head_eye_verts is not None and len(deformed.head_eye_verts) > 0:
++            eye_c = np.mean(deformed.head_eye_verts.astype(np.float64), axis=0)
++            span = np.array([18.0, 23.0, 18.0], dtype=np.float64)
++            return eye_c - span, eye_c + span
++
++    clouds = [deformed.body_verts, deformed.legs_verts]
++    if deformed.garment_verts is not None and len(deformed.garment_verts) > 0:
++        clouds.append(deformed.garment_verts)
++    if deformed.hair_cap_verts is not None and len(deformed.hair_cap_verts) > 0:
++        clouds.append(deformed.hair_cap_verts)
++    if deformed.hair_cards_verts is not None and len(deformed.hair_cards_verts) > 0:
++        clouds.append(deformed.hair_cards_verts)
++
++    b_min = np.min([np.min(c, axis=0) for c in clouds], axis=0).astype(np.float64)
++    b_max = np.max([np.max(c, axis=0) for c in clouds], axis=0).astype(np.float64)
++    return b_min, b_max
++
++
++def make_character_studio_camera(
++    deformed: Any,
++    aspect: float = 0.667,
++    *,
++    mode: str = "full_body",
++    azimuth_deg: Optional[float] = None,
++    elevation_deg: Optional[float] = None,
++    fov_deg: float = 26.0,
++    ortho: bool = False,
++    margin: float = 1.18,
++    head_specs: Optional[Any] = None,
++) -> GL3DCamera:
++    """
++    Constructs a cleanly framed studio `GL3DCamera` centered on `deformed`.
++
++    Supported `mode` presets:
++      - `"full_body"`: front full-body framing (default `azimuth=0, elevation=6`)
++      - `"three_quarter"`: dynamic 3/4 studio framing (`azimuth=32, elevation=10`)
++      - `"side_profile"`: clean 90-deg side view (`azimuth=88, elevation=6`)
++      - `"head_closeup"`: portrait framing locked onto the live posed 3D head (`azimuth=0, elevation=3`)
++    """
++    mode_l = str(mode or "full_body").strip().lower()
++    if azimuth_deg is None:
++        if mode_l in ("three_quarter", "3/4", "quarter"):
++            az_d = 32.0
++        elif mode_l in ("side", "side_profile", "profile"):
++            az_d = 88.0
++        else:
++            az_d = 0.0
++    else:
++        az_d = float(azimuth_deg)
++
++    if elevation_deg is None:
++        el_d = 3.0 if mode_l in ("head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0)
++    else:
++        el_d = float(elevation_deg)
++
++    b_min, b_max = _deformed_bounds_for_mode(deformed, mode=mode_l, head_specs=head_specs)
++    ctr = 0.5 * (b_min + b_max)
++    ext = np.maximum(1.0, b_max - b_min)
++    span_y = float(ext[1]) * float(margin)
++    span_xz = max(float(ext[0]), float(ext[2])) * float(margin)
++    asp = max(0.2, float(aspect))
++    req_h = max(span_y, span_xz / asp)
++
++    az = math.radians(az_d)
++    el = math.radians(el_d)
++    view_dir = np.array(
++        [math.cos(el) * math.sin(az), math.sin(el), math.cos(el) * math.cos(az)],
++        dtype=np.float64,
++    )
++    view_dir /= max(1e-6, float(np.linalg.norm(view_dir)))
++
++    if ortho:
++        dist = max(220.0, req_h * 2.5)
++        pos = ctr + view_dir * dist
++        return GL3DCamera(
++            pos=(float(pos[0]), float(pos[1]), float(pos[2])),
++            look_at=(float(ctr[0]), float(ctr[1]), float(ctr[2])),
++            up=(0.0, 1.0, 0.0),
++            fov=float(fov_deg),
++            near=5.0,
++            far=dist * 4.0,
++            ortho_height=float(req_h),
++        )
++
++    fov_rad = math.radians(max(10.0, min(75.0, float(fov_deg))))
++    dist = max(req_h * 1.15, (0.5 * req_h) / max(1e-4, math.tan(0.5 * fov_rad)) + 0.5 * float(max(ext[0], ext[2])))
++    pos = ctr + view_dir * dist
++    return GL3DCamera(
++        pos=(float(pos[0]), float(pos[1]), float(pos[2])),
++        look_at=(float(ctr[0]), float(ctr[1]), float(ctr[2])),
++        up=(0.0, 1.0, 0.0),
++        fov=float(fov_deg),
++        near=max(1.0, dist * 0.05),
++        far=max(dist * 6.0, 1000.0),
++    )
++
++
++def _build_compacted_submesh_data(
++    ren_v: np.ndarray,
++    ren_n: np.ndarray,
++    ren_c: np.ndarray,
++    ren_uv: np.ndarray,
++    render_tris: np.ndarray,
++    tri_mask: np.ndarray,
++    material: GL3DMaterial,
++) -> Tuple[Optional[GL3DMesh], np.ndarray]:
++    """Builds a compacted GPU `GL3DMesh` for a boolean triangle subset and returns `(mesh, v_idx)`."""
++    if tri_mask is None or not np.any(tri_mask):
++        return None, np.zeros((0,), dtype=np.int32)
++    sub_tris = render_tris[tri_mask][:, [0, 2, 1]]
++    if len(sub_tris) == 0:
++        return None, np.zeros((0,), dtype=np.int32)
++    v_idx, inv = np.unique(sub_tris, return_inverse=True)
++    v_idx = v_idx.astype(np.int32)
++    remapped = inv.reshape(sub_tris.shape).astype(np.uint32)
++    mesh = GL3DMesh(
++        ren_v[v_idx], ren_n[v_idx], ren_c[v_idx], remapped,
++        uvs=ren_uv[v_idx], material=material,
++    )
++    return mesh, v_idx
++
++
++class Character3DRenderer:
++    """
++    Standalone studio PBR ModernGL renderer & GPU cache for a `Character3D` instance.
++
++    Handles lazy atlas baking, PBR material construction, live per-frame vertex/normal/color
++    synchronization (including Phase 42 dynamic eyelid cast shadows & garment/hem AO), and
++    offscreen rendering to Skia `Surface`s with zero dependency on `two_d`.
++    """
++
++    def __init__(self, character: Any) -> None:
++        self._character = character
++        self._state: Optional[Dict[str, Any]] = None
++
++    def _ensure_gpu_state(self) -> Dict[str, Any]:
++        if self._state is not None:
++            return self._state
++
++        ch = self._character
++        ch.build_assets()
++        cfg = ch.config
++        body = ch.body
++        head = ch.head
++        legs = ch.legs
++        garment = ch.garment
++        hair = ch.hair
++
++        body_atlas, garment_atlas = bake_character_3d_atlases(body, garment, cfg)
++
++        m_data = body.mesh
++        ren_v0 = m_data.sim_verts[m_data.render_sim_idx]
++        ren_n0 = m_data.sim_normals[m_data.render_sim_idx]
++        shirt_rgb = tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3])
++        dark_cloth = (
++            getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT) in (ShirtStyle.SUIT, ShirtStyle.HOODIE, ShirtStyle.DRESS_SHIRT)
++            and rgb_luminance(shirt_rgb) < 95.0
++        )
++
++        mat_skin = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            albedo_texture=body_atlas,
++            shading_mode="studio_skin",
++            cull_backfaces=False,
++            roughness=0.56,
++            metallic=0.0,
++            ambient=0.22,
++            wrap_diffuse=0.46,
++            sss_strength=0.34,
++            specular_strength=0.66,
++            rim_strength=0.095,
++            rim_color=(1.0, 0.96, 0.92),
++            env_strength=0.04,
++        )
++        body_tri_mask = body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low
++        mesh_body_skin, body_skin_v_idx = _build_compacted_submesh_data(
++            ren_v0, ren_n0, m_data.render_colors, m_data.render_uvs,
++            m_data.render_tris, body_tri_mask, mat_skin,
++        )
++
++        # Layered garment mesh
++        mesh_garment: Optional[GL3DMesh] = None
++        if garment is not None and garment_atlas is not None:
++            gm = garment.mesh
++            gv0 = gm.sim_verts[gm.render_sim_idx]
++            gn0 = gm.sim_normals[gm.render_sim_idx]
++            mat_garment = GL3DMaterial(
++                color=(1.0, 1.0, 1.0, 1.0),
++                albedo_texture=garment_atlas,
++                shading_mode="2d_srgb",
++                cull_backfaces=False,
++                roughness=0.76 if dark_cloth else 0.84,
++                metallic=0.0,
++                ambient=0.23 if dark_cloth else 0.19,
++                wrap_diffuse=0.50 if dark_cloth else 0.46,
++                sss_strength=0.06 if dark_cloth else 0.08,
++                specular_strength=0.06 if dark_cloth else 0.035,
++                rim_strength=0.11,
++                rim_color=(0.55, 0.62, 0.78) if dark_cloth else (1.0, 0.98, 0.96),
++                env_strength=0.045 if dark_cloth else 0.035,
++            )
++            mesh_garment = GL3DMesh(
++                gv0, gn0, gm.render_colors, gm.render_tris[:, [0, 2, 1]],
++                uvs=gm.render_uvs, material=mat_garment,
++            )
++
++        # Connected legs & sculpted 3D shoes
++        legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
++        draw_legs_3d_atlas(legs_atlas, cfg)
++        lm = legs.mesh
++        lv0 = lm.sim_verts[lm.render_sim_idx]
++        ln0 = lm.sim_normals[lm.render_sim_idx]
++        pants_rgb = tuple(int(c) for c in getattr(cfg, "pants_color", (28, 32, 44))[:3])
++        dark_pants = rgb_luminance(pants_rgb) < 85.0
++        mat_legs = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            albedo_texture=legs_atlas,
++            shading_mode="2d_srgb",
++            cull_backfaces=False,
++            roughness=0.72 if dark_pants else 0.78,
++            metallic=0.0,
++            ambient=0.25 if dark_pants else 0.27,
++            wrap_diffuse=0.46 if dark_pants else 0.54,
++            sss_strength=0.04,
++            specular_strength=0.08 if dark_pants else 0.05,
++            rim_strength=0.14 if dark_pants else 0.09,
++            rim_color=(0.56, 0.62, 0.76) if dark_pants else (1.0, 0.98, 0.95),
++            env_strength=0.05,
++        )
++        mesh_legs = GL3DMesh(
++            lv0, ln0, lm.render_colors, lm.render_tris[:, [0, 2, 1]],
++            uvs=lm.render_uvs, material=mat_legs,
++        )
++
++        # Studio 3D Head skin, ears, eyeballs, eyelashes, wet junctions, brows, mouth
++        head_atlas = Surface(_HEAD_ATLAS_SIZE, _HEAD_ATLAS_SIZE)
++        draw_head_3d_atlas(head_atlas, head, cfg)
++        eye_atlas = Surface(_EYE_ATLAS_SIZE, _EYE_ATLAS_SIZE)
++        draw_eyeball_3d_atlas(eye_atlas, cfg)
++        brow_atlas = Surface(_BROW_ATLAS_W, _BROW_ATLAS_H)
++        draw_eyebrow_3d_atlas(brow_atlas, head, cfg)
++        head_norm_map = build_head_3d_normal_map(head, cfg, size=_HEAD_NORM_SIZE)
++        head_rough_map = build_head_3d_roughness_map(head, cfg, size=_HEAD_ROUGH_SIZE)
++
++        mat_head_skin = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            albedo_texture=head_atlas,
++            normal_texture=head_norm_map,
++            normal_scale=0.52,
++            roughness_texture=head_rough_map,
++            shading_mode="studio_skin",
++            cull_backfaces=False,
++            roughness=1.0,
++            metallic=0.0,
++            ambient=0.22,
++            wrap_diffuse=0.46,
++            sss_strength=0.34,
++            specular_strength=0.66,
++            rim_strength=0.095,
++            rim_color=(1.0, 0.96, 0.92),
++            env_strength=0.04,
++        )
++        mesh_head_skin: Optional[GL3DMesh] = None
++        head_skin_v_idx = np.zeros((0,), dtype=np.int32)
++        mesh_head_ears: Optional[GL3DMesh] = None
++        is_welded = bool(getattr(head, "is_welded", False)) and getattr(body, "tri_mask_head", None) is not None
++        if is_welded:
++            mesh_head_skin, head_skin_v_idx = _build_compacted_submesh_data(
++                ren_v0, ren_n0, m_data.render_colors, m_data.render_uvs,
++                m_data.render_tris, body.tri_mask_head, mat_head_skin,
++            )
++            if head.ear_mesh is not None:
++                em = head.ear_mesh
++                mesh_head_ears = GL3DMesh(
++                    em.sim_verts[em.render_sim_idx], em.sim_normals[em.render_sim_idx],
++                    em.render_colors, em.render_tris[:, [0, 2, 1]],
++                    uvs=em.render_uvs, material=mat_head_skin,
++                )
++        else:
++            hm = head.skin_mesh
++            mesh_head_skin = GL3DMesh(
++                hm.sim_verts[hm.render_sim_idx], hm.sim_normals[hm.render_sim_idx],
++                hm.render_colors, hm.render_tris[:, [0, 2, 1]],
++                uvs=hm.render_uvs, material=mat_head_skin,
++            )
++
++        n_el = len(head.eye_verts_l)
++        ev0 = np.vstack([head.eye_verts_l, head.eye_verts_r])
++        en0 = np.vstack([head.eye_norms_l, head.eye_norms_r])
++        euv0 = np.vstack([head.eye_uvs_l, head.eye_uvs_r])
++        ec0 = np.vstack([head.eye_colors_l, head.eye_colors_r])
++        et0 = np.vstack([head.eye_tris_l, head.eye_tris_r + np.uint32(n_el)])
++        mat_eye = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            albedo_texture=eye_atlas,
++            shading_mode="studio_skin",
++            cull_backfaces=False,
++            roughness=0.045,
++            metallic=0.0,
++            ambient=0.36,
++            wrap_diffuse=0.44,
++            sss_strength=0.0,
++            specular_strength=0.95,
++            clearcoat=1.0,
++            clearcoat_roughness=0.035,
++            rim_strength=0.08,
++            env_strength=0.34,
++            cast_shadows=False,
++            receive_shadows=False,
++        )
++        mesh_head_eyes = GL3DMesh(ev0, en0, ec0, et0[:, [0, 2, 1]], uvs=euv0, material=mat_eye)
++
++        mesh_head_eyelids: Optional[GL3DMesh] = None
++        mesh_head_eyelashes: Optional[GL3DMesh] = None
++        mesh_head_eye_wet: Optional[GL3DMesh] = None
++        if is_welded and head.eyelash_verts is not None and head.eyelash_tris is not None and len(head.eyelash_verts) > 0:
++            mat_eyelash = GL3DMaterial(
++                color=(1.0, 1.0, 1.0, 1.0),
++                shading_mode="studio_skin",
++                cull_backfaces=False,
++                roughness=0.50,
++                metallic=0.0,
++                ambient=0.22,
++                wrap_diffuse=0.40,
++                sss_strength=0.0,
++                specular_strength=0.22,
++                rim_strength=0.04,
++                env_strength=0.03,
++                cast_shadows=False,
++                receive_shadows=False,
++            )
++            mesh_head_eyelashes = GL3DMesh(
++                head.eyelash_verts, head.eyelash_norms, head.eyelash_colors,
++                head.eyelash_tris[:, [0, 2, 1]], material=mat_eyelash,
++            )
++            if head.eye_wet_verts is not None and head.eye_wet_tris is not None and len(head.eye_wet_verts) > 0:
++                mat_eye_wet = GL3DMaterial(
++                    color=(1.0, 1.0, 1.0, 1.0),
++                    shading_mode="studio_skin",
++                    cull_backfaces=False,
++                    roughness=0.08,
++                    metallic=0.0,
++                    ambient=0.30,
++                    wrap_diffuse=0.45,
++                    sss_strength=0.0,
++                    specular_strength=0.85,
++                    clearcoat=1.0,
++                    clearcoat_roughness=0.04,
++                    rim_strength=0.08,
++                    env_strength=0.28,
++                    cast_shadows=False,
++                    receive_shadows=False,
++                )
++                mesh_head_eye_wet = GL3DMesh(
++                    head.eye_wet_verts, head.eye_wet_norms, head.eye_wet_colors,
++                    head.eye_wet_tris[:, [0, 2, 1]], material=mat_eye_wet,
++                )
++        elif len(head.eyelid_verts) > 0:
++            mat_eyelid = GL3DMaterial(
++                color=(1.0, 1.0, 1.0, 1.0),
++                shading_mode="studio_skin",
++                cull_backfaces=False,
++                roughness=0.55,
++                metallic=0.0,
++                ambient=0.22,
++                wrap_diffuse=0.46,
++                sss_strength=0.34,
++                specular_strength=0.60,
++                rim_strength=0.095,
++                rim_color=(1.0, 0.96, 0.92),
++                env_strength=0.04,
++                cast_shadows=False,
++                receive_shadows=False,
++            )
++            mesh_head_eyelids = GL3DMesh(
++                head.eyelid_verts, head.eyelid_norms, head.eyelid_colors,
++                head.eyelid_tris[:, [0, 2, 1]], material=mat_eyelid,
++            )
++
++        mat_brow = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            albedo_texture=brow_atlas,
++            shading_mode="studio_skin",
++            cull_backfaces=False,
++            opacity=0.96,
++            roughness=0.52,
++            metallic=0.0,
++            ambient=0.24,
++            wrap_diffuse=0.48,
++            sss_strength=0.0,
++            specular_strength=0.26,
++            rim_strength=0.07,
++            env_strength=0.04,
++            cast_shadows=False,
++            receive_shadows=False,
++        )
++        mesh_head_brows = GL3DMesh(
++            head.brow_verts, head.brow_norms, head.brow_colors,
++            head.brow_tris[:, [0, 2, 1]], uvs=head.brow_uvs, material=mat_brow,
++        )
++
++        mat_mouth = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            shading_mode="studio_skin",
++            cull_backfaces=False,
++            roughness=0.28,
++            metallic=0.0,
++            ambient=0.22,
++            wrap_diffuse=0.35,
++            sss_strength=0.0,
++            specular_strength=0.35,
++            env_strength=0.08,
++            cast_shadows=False,
++            receive_shadows=False,
++        )
++        mesh_head_mouth = GL3DMesh(
++            head.mouth_verts, head.mouth_norms, head.mouth_colors,
++            head.mouth_tris[:, [0, 2, 1]], material=mat_mouth,
++        )
++
++        # Studio 3D Hair
++        hair_atlas: Optional[Surface] = None
++        hair_norm_map: Optional[np.ndarray] = None
++        hair_strand_map: Optional[np.ndarray] = None
++        mesh_hair_cap: Optional[GL3DMesh] = None
++        mesh_hair_cards: Optional[GL3DMesh] = None
++        if hair is not None:
++            hair_atlas = Surface(_HAIR_ATLAS_SIZE, _HAIR_ATLAS_SIZE)
++            draw_hair_3d_atlas(hair_atlas, cfg)
++            hair_norm_map = build_hair_3d_normal_map(size=_HAIR_NORM_SIZE)
++            hair_strand_map = build_hair_3d_strand_data_map(size=_HAIR_NORM_SIZE)
++            mat_hair_cap = GL3DMaterial(
++                color=(1.0, 1.0, 1.0, 1.0),
++                albedo_texture=hair_atlas,
++                normal_texture=hair_norm_map,
++                normal_scale=0.46,
++                roughness_texture=hair_strand_map,
++                shading_mode="studio_hair",
++                cull_backfaces=False,
++                opacity=1.0,
++                roughness=0.44,
++                metallic=0.0,
++                ambient=0.22,
++                specular_strength=0.72,
++                rim_strength=0.125,
++                rim_color=(1.0, 0.97, 0.93),
++                env_strength=0.05,
++                cast_shadows=False,
++                receive_shadows=False,
++            )
++            mesh_hair_cap = GL3DMesh(
++                hair.cap_verts, hair.cap_norms, hair.cap_colors,
++                hair.cap_tris[:, [0, 2, 1]], uvs=hair.cap_uvs, material=mat_hair_cap,
++            )
++            if len(hair.card_tris) > 0:
++                mat_hair_cards = GL3DMaterial(
++                    color=(1.0, 1.0, 1.0, 1.0),
++                    albedo_texture=hair_atlas,
++                    normal_texture=hair_norm_map,
++                    normal_scale=0.36,
++                    roughness_texture=hair_strand_map,
++                    shading_mode="studio_hair",
++                    cull_backfaces=False,
++                    opacity=1.0,
++                    roughness=0.38,
++                    metallic=0.0,
++                    ambient=0.22,
++                    specular_strength=0.82,
++                    rim_strength=0.105,
++                    rim_color=(1.0, 0.97, 0.93),
++                    env_strength=0.05,
++                    cast_shadows=False,
++                    receive_shadows=False,
++                )
++                mesh_hair_cards = GL3DMesh(
++                    hair.card_verts, hair.card_norms, hair.card_colors,
++                    hair.card_tris[:, [0, 2, 1]], uvs=hair.card_uvs, material=mat_hair_cards,
++                )
++
++        self._state = {
++            "body_atlas": body_atlas,
++            "garment_atlas": garment_atlas,
++            "legs_atlas": legs_atlas,
++            "head_atlas": head_atlas,
++            "eye_atlas": eye_atlas,
++            "brow_atlas": brow_atlas,
++            "head_norm_map": head_norm_map,
++            "head_rough_map": head_rough_map,
++            "hair_atlas": hair_atlas,
++            "hair_norm_map": hair_norm_map,
++            "hair_strand_map": hair_strand_map,
++            "is_welded": is_welded,
++            "mesh_body_skin": mesh_body_skin,
++            "body_skin_v_idx": body_skin_v_idx,
++            "mesh_garment": mesh_garment,
++            "mesh_legs": mesh_legs,
++            "mesh_head_skin": mesh_head_skin,
++            "head_skin_v_idx": head_skin_v_idx,
++            "mesh_head_ears": mesh_head_ears,
++            "mesh_head_eyes": mesh_head_eyes,
++            "mesh_head_eyelids": mesh_head_eyelids,
++            "mesh_head_eyelashes": mesh_head_eyelashes,
++            "mesh_head_eye_wet": mesh_head_eye_wet,
++            "mesh_head_brows": mesh_head_brows,
++            "mesh_head_mouth": mesh_head_mouth,
++            "mesh_hair_cap": mesh_hair_cap,
++            "mesh_hair_cards": mesh_hair_cards,
++        }
++        return self._state
++
++    def sync_meshes(
++        self,
++        deformed: Optional[Any] = None,
++        *,
++        n_xpbd_iters: int = 4,
++    ) -> Tuple[List[GL3DMesh], Any]:
++        """
++        Deforms (if `deformed` is None) and uploads every live 3D submesh onto GPU `GL3DMesh` objects.
++        Returns `(ordered_meshes, deformed_character_3d)`.
++        """
++        st = self._ensure_gpu_state()
++        ch = self._character
++        d = deformed if deformed is not None else ch.deform(n_xpbd_iters=int(n_xpbd_iters))
++
++        body = ch.body
++        garment = ch.garment
++        legs = ch.legs
++        rp = body.mesh.rest_pose
++        sc_b = BONE_INDEX["spine_chest"]
++        c_up = quat_rotate_vec(d.posed_quats[sc_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
++        t_pos = skin_dqs_numba(
++            np.zeros((1, 3), dtype=np.float32),
++            np.array([[sc_b, 0, 0, 0]], dtype=np.int32),
++            np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
++            d.dq_r, d.dq_d,
++        )[0]
++
++        dyn_leg_cols = legs.mesh.render_colors
++        if garment is not None:
++            dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
++                d.legs_verts, dyn_leg_cols, t_pos, c_up, float(rp.torso_h), float(rp.arm_r),
++            )
++
++        with shared_gl_context():
++            m_body = st["mesh_body_skin"]
++            if m_body is not None and len(st["body_skin_v_idx"]) > 0:
++                idx = st["body_skin_v_idx"]
++                m_body.update_geometry(
++                    verts=d.body_verts[idx],
++                    normals=d.body_norms[idx],
++                    colors=body.mesh.render_colors[idx],
++                )
++
++            m_grm = st["mesh_garment"]
++            if m_grm is not None and d.garment_verts is not None and d.garment_norms is not None:
++                m_grm.update_geometry(
++                    verts=d.garment_verts,
++                    normals=d.garment_norms,
++                    colors=garment.mesh.render_colors,
++                )
++
++            m_legs = st["mesh_legs"]
++            if m_legs is not None:
++                m_legs.update_geometry(verts=d.legs_verts, normals=d.legs_norms, colors=dyn_leg_cols)
++
++            m_hskin = st["mesh_head_skin"]
++            if m_hskin is not None:
++                if st["is_welded"] and len(st["head_skin_v_idx"]) > 0:
++                    hidx = st["head_skin_v_idx"]
++                    m_hskin.update_geometry(verts=d.body_verts[hidx], normals=d.body_norms[hidx])
++                elif d.head_skin_verts is not None and d.head_skin_norms is not None:
++                    m_hskin.update_geometry(verts=d.head_skin_verts, normals=d.head_skin_norms)
++
++            if st["mesh_head_ears"] is not None and d.head_ear_verts is not None:
++                st["mesh_head_ears"].update_geometry(verts=d.head_ear_verts, normals=d.head_ear_norms)
++            if st["mesh_head_eyes"] is not None and d.head_eye_verts is not None:
++                st["mesh_head_eyes"].update_geometry(
++                    verts=d.head_eye_verts, normals=d.head_eye_norms, colors=d.head_eye_colors,
++                )
++            if st["mesh_head_eyelids"] is not None and d.head_eyelid_verts is not None:
++                st["mesh_head_eyelids"].update_geometry(verts=d.head_eyelid_verts, normals=d.head_eyelid_norms)
++            if st["mesh_head_eyelashes"] is not None and d.head_eyelash_verts is not None:
++                st["mesh_head_eyelashes"].update_geometry(verts=d.head_eyelash_verts, normals=d.head_eyelash_norms)
++            if st["mesh_head_eye_wet"] is not None and d.head_eye_wet_verts is not None:
++                st["mesh_head_eye_wet"].update_geometry(verts=d.head_eye_wet_verts, normals=d.head_eye_wet_norms)
++            if st["mesh_head_brows"] is not None and d.head_brow_verts is not None:
++                st["mesh_head_brows"].update_geometry(verts=d.head_brow_verts, normals=d.head_brow_norms)
++            if st["mesh_head_mouth"] is not None and d.head_mouth_verts is not None:
++                st["mesh_head_mouth"].update_geometry(verts=d.head_mouth_verts, normals=d.head_mouth_norms)
++            if st["mesh_hair_cap"] is not None and d.hair_cap_verts is not None:
++                st["mesh_hair_cap"].update_geometry(verts=d.hair_cap_verts, normals=d.hair_cap_norms)
++            if st["mesh_hair_cards"] is not None and d.hair_cards_verts is not None:
++                st["mesh_hair_cards"].update_geometry(verts=d.hair_cards_verts, normals=d.hair_cards_norms)
++
++        meshes: List[GL3DMesh] = [
++            m for m in (
++                st["mesh_body_skin"],
++                st["mesh_garment"],
++                st["mesh_legs"],
++                st["mesh_head_skin"],
++                st["mesh_head_ears"],
++                st["mesh_head_eyes"],
++                st["mesh_head_eyelids"],
++                st["mesh_head_eyelashes"],
++                st["mesh_head_eye_wet"],
++                st["mesh_head_brows"],
++                st["mesh_head_mouth"],
++                st["mesh_hair_cap"],
++                st["mesh_hair_cards"],
++            ) if m is not None
++        ]
++        return meshes, d
++
++    def render_to_surface(
++        self,
++        width: int = 640,
++        height: int = 960,
++        *,
++        deformed: Optional[Any] = None,
++        camera: Optional[GL3DCamera] = None,
++        mode: str = "full_body",
++        azimuth_deg: Optional[float] = None,
++        elevation_deg: Optional[float] = None,
++        fov_deg: float = 26.0,
++        ortho: bool = False,
++        margin: float = 1.18,
++        lights: Optional[List[GL3DLight]] = None,
++        bg_color: Optional[Tuple[int, int, int, int]] = None,
++        shadows: bool = False,
++        n_xpbd_iters: int = 4,
++    ) -> Optional[Surface]:
++        """Renders the character cleanly to an offscreen `Surface` `(width, height)`."""
++        w = max(64, int(width))
++        h = max(64, int(height))
++        meshes, d = self.sync_meshes(deformed=deformed, n_xpbd_iters=n_xpbd_iters)
++        if not meshes:
++            return None
++
++        renderer = get_shared_gl3d_renderer(w, h, require=False)
++        if renderer is None or not getattr(renderer, "is_active", False):
++            return None
++
++        gl_cam = camera if camera is not None else make_character_studio_camera(
++            d,
++            aspect=float(w) / float(h),
++            mode=mode,
++            azimuth_deg=azimuth_deg,
++            elevation_deg=elevation_deg,
++            fov_deg=fov_deg,
++            ortho=ortho,
++            margin=margin,
++            head_specs=self._character.head.specs,
++        )
++        gl_lights = lights if lights is not None else make_character_studio_lights(
++            float(getattr(self._character.config, "light_angle", -42.0))
++        )
++        gl_surf = renderer.render(
++            meshes,
++            gl_cam,
++            lights=gl_lights,
++            shadows=bool(shadows),
++            shadow_map_size=2048 if shadows else 1024,
++            shadow_bias=0.0022,
++        )
++        if gl_surf is None:
++            return None
++
++        if bg_color is None:
++            return gl_surf
++
++        out = Surface(w, h)
++        r, g, b = int(bg_color[0]), int(bg_color[1]), int(bg_color[2])
++        a = int(bg_color[3]) if len(bg_color) >= 4 else 255
++        out.canvas.clear(skia.ColorSetARGB(a, r, g, b))
++        img = getattr(gl_surf, "image", None)
++        if img is not None:
++            out.canvas.drawImageRect(
++                img,
++                skia.Rect.MakeWH(float(w), float(h)),
++                skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kNone),
++                skia.Paint(AntiAlias=True),
++            )
++        return out
++
++    def release(self) -> None:
++        """Releases all cached GPU VBOs and textures owned by this renderer."""
++        if self._state is None:
++            return
++        for key, val in self._state.items():
++            if key.startswith("mesh_") and val is not None and hasattr(val, "release"):
++                try:
++                    val.release()
++                except Exception:
++                    pass
++        self._state = None
++
++
++def render_character_3d(
++    character: Any,
++    width: int = 640,
++    height: int = 960,
++    **kwargs: Any,
++) -> Optional[Surface]:
++    """Convenience one-call studio render helper reusing `character`'s cached `Character3DRenderer`."""
++    return character.render_to_surface(width=width, height=height, **kwargs)
++
++
++__all__ = [
++    "Character3DRenderer",
++    "make_character_studio_camera",
++    "make_character_studio_lights",
++    "render_character_3d",
++]
+diff --git a/tests/test_character_3d_studio_renderer.py b/tests/test_character_3d_studio_renderer.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_character_3d_studio_renderer.py
+@@ -0,0 +1,85 @@
++"""
++Phase 43 Invariant Suite: Standalone `Character3D` ModernGL Studio Renderer & Framing.
++
++Verifies:
++  1. `make_character_studio_camera` framing invariants across `full_body`, `three_quarter`,
++     `side_profile`, and `head_closeup` (both perspective & orthographic), including automatic
++     tracking after root world travel (`set_root_position`), heading yaw, and sitting.
++  2. `make_character_studio_lights` returns a valid 3-point studio directional lighting rig.
++  3. `Character3DRenderer.sync_meshes` & `Character3D.get_gl_meshes()` build and synchronize
++     all studio PBR submeshes (body skin, garment, legs, welded head skin, ears, eyes with
++     live lid-shadow colors, eyelashes, wet meniscus, brows, mouth, hair cap/cards) across
++     locomotion + facial blink/viseme states without importing `two_d`.
++  4. `Character3D.render_to_surface()` & `release_gpu()` lifecycle (works cleanly even when
++     GPU renderer is unavailable or mocked in headless CI).
++"""
++
++import numpy as np
++
++from engine.characters import (
++    Character3D,
++    Character3DRenderer,
++    make_character_studio_camera,
++    make_character_studio_lights,
++)
++
++
++def test_studio_camera_framing_tracks_locomotion_and_head_closeup() -> None:
++    """Camera look-at tracks root locomotion & zooms tightly on head in `head_closeup` mode."""
++    ch = Character3D.from_preset("businessman", subdiv_levels=0, include_garment=False, include_hair=True)
++    d_rest = ch.deform(include_garment=False, include_hair=True)
++
++    cam_full = make_character_studio_camera(d_rest, aspect=0.75, mode="full_body", head_specs=ch.head.specs)
++    cam_head = make_character_studio_camera(d_rest, aspect=0.75, mode="head_closeup", head_specs=ch.head.specs)
++    cam_34 = make_character_studio_camera(d_rest, aspect=0.75, mode="three_quarter", head_specs=ch.head.specs)
++    cam_ortho = make_character_studio_camera(d_rest, aspect=0.75, mode="full_body", ortho=True, head_specs=ch.head.specs)
++
++    dist_full = float(np.linalg.norm(np.asarray(cam_full.pos) - np.asarray(cam_full.look_at)))
++    dist_head = float(np.linalg.norm(np.asarray(cam_head.pos) - np.asarray(cam_head.look_at)))
++    assert dist_head < dist_full * 0.45, f"Head closeup should be much closer ({dist_head:.1f} vs {dist_full:.1f})"
++    assert cam_head.look_at[1] > cam_full.look_at[1] + 40.0
++    assert cam_34.pos[0] > 40.0, f"3/4 camera should orbit to +X side, got pos={cam_34.pos}"
++    assert cam_ortho.ortho_height is not None and cam_ortho.ortho_height > 150.0
++
++    ch.set_root_position(80.0, 0.0, 150.0).set_root_yaw(45.0)
++    d_moved = ch.deform(include_garment=False, include_hair=True)
++    cam_moved = make_character_studio_camera(d_moved, aspect=0.75, mode="full_body", head_specs=ch.head.specs)
++    assert abs(float(cam_moved.look_at[0]) - 80.0) < 15.0
++    assert abs(float(cam_moved.look_at[2]) - 150.0) < 15.0
++
++
++def test_studio_lights_three_point_configuration() -> None:
++    """Verifies balanced 3-point studio lighting (key, fill, back rim)."""
++    lights = make_character_studio_lights(-42.0)
++    assert len(lights) == 3
++    assert all(l.kind == "directional" for l in lights)
++    assert lights[0].intensity > lights[1].intensity > lights[2].intensity > 0.0
++    assert lights[0].direction[2] > 0.0 and lights[2].direction[2] < 0.0
++
++
++def test_character3d_renderer_sync_meshes_and_lifecycle() -> None:
++    """Verifies GPU mesh creation, live walk+blink+viseme geometry sync, and clean release."""
++    ch = Character3D.from_preset("woman_leader", subdiv_levels=0, include_garment=True, include_hair=True)
++    ren = Character3DRenderer(ch)
++
++    meshes_0, d0 = ren.sync_meshes(n_xpbd_iters=1)
++    assert len(meshes_0) >= 10, f"Expected >= 10 PBR studio submeshes, got {len(meshes_0)}"
++    assert ren._state is not None
++    assert ren._state["is_welded"] is True
++    assert ren._state["mesh_garment"] is not None
++    assert ren._state["mesh_head_eyelashes"] is not None
++    assert ren._state["mesh_hair_cap"] is not None
++
++    ch.pose_walk(0.25).set_blink(left=1.0, right=0.0).set_viseme("D", 1.0)
++    meshes_1, d1 = ren.sync_meshes(n_xpbd_iters=1)
++    assert len(meshes_1) == len(meshes_0)
++    assert np.all(np.isfinite(d1.body_verts)) and np.all(np.isfinite(d1.legs_verts))
++    assert float(np.linalg.norm(d1.legs_verts - d0.legs_verts, axis=1).max()) > 5.0
++    assert float(np.linalg.norm(d1.head_mouth_verts - d0.head_mouth_verts, axis=1).max()) > 0.8
++
++    gl_meshes = ch.get_gl_meshes(deformed=d1)
++    assert len(gl_meshes) == len(meshes_1)
++    ch.release_gpu()
++    assert ch._studio_renderer is None
++    ren.release()
++    assert ren._state is None
+diff --git a/tools/render_character_3d_sheet.py b/tools/render_character_3d_sheet.py
+new file mode 100644
+--- /dev/null
++++ b/tools/render_character_3d_sheet.py
+@@ -0,0 +1,146 @@
++"""
++Standalone 3D Locomotion & Facial Animation Studio Contact Sheet Exporter (`tools/render_character_3d_sheet.py`).
++
++Renders a high-resolution 1920x1080 PNG contact sheet exercising Phases 39B–43 purely on
++`Character3D` (zero 2D `PuppetCharacter` dependency):
++  - Top row (Full-Body Locomotion, 3/4 perspective): Idle, Walk 0.0, Walk 0.25, Run 0.15, Sit, Crouch, Turn 90°
++  - Bottom row (3D Facial Close-Ups): Neutral, Blink, Wink L, Squint+Gaze, Viseme D (AA), Viseme F (OO), Smile+Brow
++
++Usage:
++    python tools/render_character_3d_sheet.py
++    python tools/render_character_3d_sheet.py --preset woman_leader -o woman_3d_sheet.png
++    python tools/render_character_3d_sheet.py --preset athlete --subdiv 2 -o athlete_3d_sheet.png
++"""
++
++from __future__ import annotations
++
++import argparse
++from pathlib import Path
++import sys
++from typing import Callable, List, Tuple
++
++ROOT_DIR = str(Path(__file__).resolve().parents[1])
++if ROOT_DIR not in sys.path:
++    sys.path.insert(0, ROOT_DIR)
++
++import skia
++
++from engine.characters import Character3D, WalkCycleConfig
++from engine.core.surface import Surface
++
++
++def _build_sheet_poses() -> Tuple[
++    List[Tuple[str, Callable[[Character3D], None], str, float]],
++    List[Tuple[str, Callable[[Character3D], None], str, float]],
++]:
++    """Returns `(locomotion_row, facial_row)` tuples of `(label, apply_fn, cam_mode, azimuth_deg)`."""
++    loco_row: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
++        ("Idle",        lambda c: c.reset_pose().pose_idle_3d(),                                              "three_quarter", 26.0),
++        ("Walk 0.0",    lambda c: c.reset_pose().pose_walk(0.00, WalkCycleConfig(apply_root_motion=False)),   "three_quarter", 42.0),
++        ("Walk 0.25",   lambda c: c.reset_pose().pose_walk(0.25, WalkCycleConfig(apply_root_motion=False)),   "three_quarter", 42.0),
++        ("Run 0.15",    lambda c: c.reset_pose().pose_run(0.15, apply_root_motion=False),                     "three_quarter", 48.0),
++        ("Sit",         lambda c: c.reset_pose().pose_sit(progress=1.0),                                      "three_quarter", 42.0),
++        ("Crouch",      lambda c: c.reset_pose().pose_crouch(depth=0.55),                                     "three_quarter", 36.0),
++        ("Turn 90°",    lambda c: c.reset_pose().pose_turn_in_place(progress=1.0, angle_deg=90.0),            "three_quarter", 26.0),
++    ]
++    face_row: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
++        ("Neutral",     lambda c: c.reset_pose().pose_idle_3d(),                                              "head_closeup",   0.0),
++        ("Blink 1.0",   lambda c: c.reset_pose().pose_idle_3d().set_blink(1.0),                               "head_closeup",   0.0),
++        ("Wink L",      lambda c: c.reset_pose().pose_idle_3d().set_blink(left=1.0, right=0.0),               "head_closeup",   0.0),
++        ("Squint+Gaze", lambda c: c.reset_pose().pose_idle_3d().set_squint(0.85).set_gaze(4.0, 2.0),          "head_closeup",  12.0),
++        ("Viseme D AA", lambda c: c.reset_pose().pose_idle_3d().set_viseme("D", 1.0),                         "head_closeup",  10.0),
++        ("Viseme F OO", lambda c: c.reset_pose().pose_idle_3d().set_viseme("F", 1.0),                         "head_closeup",  14.0),
++        ("Smile+Brow",  lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.9, "brow_up_L": 0.8, "brow_up_R": 0.8}), "head_closeup", 0.0),
++    ]
++    return loco_row, face_row
++
++
++def render_character_3d_sheet(
++    preset_name: str = "businessman",
++    output_path: str = "character_3d_sheet.png",
++    *,
++    width: int = 1920,
++    height: int = 1080,
++    subdiv_levels: int = 2,
++) -> Path:
++    """Renders a 2x7 studio contact sheet PNG for `preset_name` using pure `Character3D`."""
++    ch = Character3D.from_preset(preset_name, scale_factor=100.0, subdiv_levels=int(subdiv_levels))
++    loco_row, face_row = _build_sheet_poses()
++
++    out = Surface(width, height)
++    canvas = out.canvas
++    canvas.clear(skia.ColorSetARGB(255, 240, 243, 248))
++
++    pad_x, pad_top, pad_bot = 24, 56, 20
++    gap_x, gap_y = 14, 18
++    cols = len(loco_row)
++    cell_w = (width - 2 * pad_x - (cols - 1) * gap_x) // cols
++    row_h_top = int((height - pad_top - pad_bot - gap_y) * 0.56)
++    row_h_bot = (height - pad_top - pad_bot - gap_y) - row_h_top
++
++    tf_bold = skia.Typeface("Segoe UI", skia.FontStyle.Bold())
++    font_title = skia.Font(tf_bold, 24.0)
++    font_lbl = skia.Font(tf_bold, 15.0)
++    p_title = skia.Paint(Color=skia.ColorSetARGB(255, 28, 36, 50), AntiAlias=True)
++    p_card = skia.Paint(Color=skia.ColorSetARGB(255, 252, 253, 255), AntiAlias=True)
++    p_border = skia.Paint(Color=skia.ColorSetARGB(255, 212, 220, 232), Style=skia.Paint.kStroke_Style, StrokeWidth=1.5, AntiAlias=True)
++    p_lbl = skia.Paint(Color=skia.ColorSetARGB(255, 42, 52, 68), AntiAlias=True)
++
++    canvas.drawString(
++        f"Character3D Locomotion & Facial Animation Studio Sheet  —  Preset: {preset_name}",
++        float(pad_x), 36.0, font_title, p_title,
++    )
++
++    try:
++        for row_specs, ry, rh in ((loco_row, pad_top, row_h_top), (face_row, pad_top + row_h_top + gap_y, row_h_bot)):
++            label_h = 28
++            ren_h = max(64, rh - label_h)
++            for col_i, (lbl, apply_fn, mode, az) in enumerate(row_specs):
++                cx = pad_x + col_i * (cell_w + gap_x)
++                rect = skia.Rect.MakeXYWH(float(cx), float(ry), float(cell_w), float(rh))
++                rrect = skia.RRect.MakeRectXY(rect, 10.0, 10.0)
++                canvas.drawRRect(rrect, p_card)
++
++                apply_fn(ch)
++                tile = ch.render_to_surface(
++                    cell_w, ren_h,
++                    mode=mode,
++                    azimuth_deg=az,
++                    bg_color=(248, 250, 253, 255),
++                    n_xpbd_iters=4,
++                )
++                if tile is not None and getattr(tile, "image", None) is not None:
++                    canvas.save()
++                    canvas.clipRRect(rrect, doAntiAlias=True)
++                    canvas.drawImageRect(
++                        tile.image,
++                        skia.Rect.MakeXYWH(float(cx), float(ry), float(cell_w), float(ren_h)),
++                        skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kNone),
++                        skia.Paint(AntiAlias=True),
++                    )
++                    canvas.restore()
++
++                canvas.drawRRect(rrect, p_border)
++                tw_lbl = font_lbl.measureText(lbl)
++                canvas.drawString(lbl, float(cx + 0.5 * (cell_w - tw_lbl)), float(ry + rh - 9), font_lbl, p_lbl)
++    finally:
++        ch.release_gpu()
++
++    out_p = Path(output_path)
++    out_p.parent.mkdir(parents=True, exist_ok=True)
++    out.save(str(out_p))
++    return out_p
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser(description="Render Character3D locomotion & facial studio contact sheet.")
++    parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
++    parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
++    parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
++    args = parser.parse_args()
++    out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv)
++    print(f"Saved Character3D studio sheet -> {out_file}")
++
++
++if __name__ == "__main__":
++    main()

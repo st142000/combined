@@ -1774,8 +1774,22 @@ def deform_bare_body_3d(
         [1.0, 0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0, 0.0],
     ], dtype=np.float32)
+    sim_v_in = m_data.sim_verts
+    if body.has_welded_head and body.welded_head_specs is not None:
+        from .facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
+
+        f_state = resolve_facial_state_3d(rig)
+        if not f_state.is_neutral():
+            sim_v_in = apply_facial_skin_morph_rest(
+                sim_v_in,
+                body.welded_head_specs,
+                f_state,
+                config=getattr(rig, "config", None),
+                head_mask=(body.body_region_id == 5),
+            )
+
     dqs_verts = skin_dqs_numba(
-        m_data.sim_verts, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d,
+        sim_v_in, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d,
     )
     posed_arm_pts = skin_dqs_numba(arm_anchors, arm_bids, arm_bw, dq_r, dq_d)
     t_pos = posed_arm_pts[8]

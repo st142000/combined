@@ -176,6 +176,16 @@ from .three_d.motion_clip import (
     MotionClip3D,
     load_bvh,
 )
+from .three_d.facial import (
+    FacialState3D,
+    VISEME_BLENDSHAPES,
+)
+from .three_d.studio_renderer import (
+    Character3DRenderer,
+    make_character_studio_camera,
+    make_character_studio_lights,
+    render_character_3d,
+)
 from .two_d.rig import PuppetCharacter
 from .two_d import PuppetCharacter2D
 from .studio_comp import draw_studio_composited_character
@@ -317,6 +327,12 @@ __all__ = [
     "LocomotionController",
     "MotionClip3D",
     "load_bvh",
+    "FacialState3D",
+    "VISEME_BLENDSHAPES",
+    "Character3DRenderer",
+    "make_character_studio_camera",
+    "make_character_studio_lights",
+    "render_character_3d",
     "DEFAULT_MEDIAPIPE_MODELS_DIR",
     "MocapClip",
     "MocapSample",

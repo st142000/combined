@@ -7,7 +7,7 @@ motion clip playback, layered garments, studio 3D heads, and 3D hair.
 """
 
 from dataclasses import dataclass, replace
-from typing import Any, Optional, Sequence, Tuple
+from typing import Any, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -133,6 +133,7 @@ class Character3D:
         self._hair: Optional[Hair3DData] = None
         self._legs: Optional[ConnectedLegsData] = None
         self._garment: Optional[GarmentShellData] = None
+        self._studio_renderer: Optional[Any] = None
 
     @classmethod
     def from_preset(
@@ -266,6 +267,104 @@ class Character3D:
 
     def set_blendshape(self, name: str, value: float) -> "Character3D":
         self.pose.blendshapes[str(name)] = float(value)
+        return self
+
+    def set_facial_blendshapes(self, weights: Mapping[str, float]) -> "Character3D":
+        """Updates multiple facial blendshape weights in `self.pose.blendshapes`."""
+        for k, v in weights.items():
+            self.pose.blendshapes[str(k)] = float(v)
+        return self
+
+    def clear_facial_blendshapes(self) -> "Character3D":
+        """Clears all facial blendshapes & talk-state overrides back to neutral."""
+        self.pose.blendshapes.clear()
+        return self
+
+    def set_blink(
+        self,
+        amount: float = 1.0,
+        *,
+        left: Optional[float] = None,
+        right: Optional[float] = None,
+    ) -> "Character3D":
+        """Sets symmetric blink (`amount`) or independent left/right winking."""
+        bl = float(amount if left is None else left)
+        br = float(amount if right is None else right)
+        self.pose.blendshapes.pop("blink", None)
+        self.pose.blendshapes["blink_L"] = max(0.0, min(1.0, bl))
+        self.pose.blendshapes["blink_R"] = max(0.0, min(1.0, br))
+        return self
+
+    def set_squint(
+        self,
+        amount: float = 0.5,
+        *,
+        left: Optional[float] = None,
+        right: Optional[float] = None,
+    ) -> "Character3D":
+        """Sets symmetric or independent left/right eye squint."""
+        sl = float(amount if left is None else left)
+        sr = float(amount if right is None else right)
+        self.pose.blendshapes.pop("squint", None)
+        self.pose.blendshapes["squint_L"] = max(0.0, min(1.0, sl))
+        self.pose.blendshapes["squint_R"] = max(0.0, min(1.0, sr))
+        return self
+
+    def set_viseme(
+        self,
+        viseme: str = "X",
+        weight: float = 1.0,
+        *,
+        blend_to: Optional[str] = None,
+        blend: float = 0.0,
+    ) -> "Character3D":
+        """Sets active Rhubarb/SpeechSync viseme (`A`..`H`, `X`) with optional crossfade to `blend_to`."""
+        for k in list(self.pose.blendshapes.keys()):
+            if k.lower().startswith("viseme_"):
+                del self.pose.blendshapes[k]
+        w = max(0.0, min(1.0, float(weight)))
+        va = str(viseme or "X").upper()
+        if blend_to is not None:
+            b = max(0.0, min(1.0, float(blend)))
+            vb = str(blend_to).upper()
+            self.pose.blendshapes[f"viseme_{va}"] = w * (1.0 - b)
+            self.pose.blendshapes[f"viseme_{vb}"] = max(self.pose.blendshapes.get(f"viseme_{vb}", 0.0), w * b)
+        else:
+            self.pose.blendshapes[f"viseme_{va}"] = w
+        return self
+
+    def set_talk_state(
+        self,
+        openness: Optional[float] = 0.0,
+        width: float = 1.0,
+        blink: float = 0.0,
+        lip_tuck: float = 0.0,
+        smile: Optional[float] = None,
+        viseme_from: Optional[str] = None,
+        viseme_to: Optional[str] = None,
+        viseme_blend: float = 0.0,
+    ) -> "Character3D":
+        """SpeechSync-compatible talk-state setter writing directly into `SkeletonPose3D.blendshapes`."""
+        self.set_blink(blink)
+        if openness is None:
+            self.pose.blendshapes.pop("jaw_open", None)
+        else:
+            self.pose.blendshapes["jaw_open"] = max(0.0, min(1.0, float(openness)))
+        self.pose.blendshapes["lip_tuck"] = max(0.0, min(1.0, float(lip_tuck)))
+        mw = float(width)
+        self.pose.blendshapes["mouth_wide"] = max(0.0, min(1.0, (mw - 1.0) / 0.30)) if mw > 1.0 else 0.0
+        self.pose.blendshapes["mouth_pucker"] = max(0.0, min(1.0, (1.0 - mw) / 0.30)) if mw < 1.0 else 0.0
+        if smile is not None:
+            sf = float(smile)
+            self.pose.blendshapes["mouth_smile"] = max(0.0, min(1.0, sf))
+            self.pose.blendshapes["mouth_frown"] = max(0.0, min(1.0, -sf))
+        if viseme_from is not None or viseme_to is not None:
+            self.set_viseme(
+                viseme_from or "X",
+                weight=1.0,
+                blend_to=viseme_to,
+                blend=viseme_blend,
+            )
         return self
 
     def apply_pose(self, pose: SkeletonPose3D) -> "Character3D":
@@ -617,6 +716,69 @@ class Character3D:
             hair_cards_verts=hcrd_v,
             hair_cards_norms=hcrd_n,
         )
+
+
+    # ── Phase 43: Standalone ModernGL Studio Rendering ────────────────────────
+
+    def _get_studio_renderer(self) -> Any:
+        if self._studio_renderer is None:
+            from .studio_renderer import Character3DRenderer
+            self._studio_renderer = Character3DRenderer(self)
+        return self._studio_renderer
+
+    def get_gl_meshes(
+        self,
+        deformed: Optional[DeformedCharacter3D] = None,
+        *,
+        n_xpbd_iters: int = 4,
+    ) -> Any:
+        """Synchronizes and returns ordered GPU `GL3DMesh` list ready for any `GL3DScene`."""
+        meshes, _ = self._get_studio_renderer().sync_meshes(
+            deformed=deformed, n_xpbd_iters=n_xpbd_iters,
+        )
+        return meshes
+
+    def render_to_surface(
+        self,
+        width: int = 640,
+        height: int = 960,
+        *,
+        deformed: Optional[DeformedCharacter3D] = None,
+        camera: Optional[Any] = None,
+        mode: str = "full_body",
+        azimuth_deg: Optional[float] = None,
+        elevation_deg: Optional[float] = None,
+        fov_deg: float = 26.0,
+        ortho: bool = False,
+        margin: float = 1.18,
+        lights: Optional[Any] = None,
+        bg_color: Optional[Tuple[int, int, int, int]] = None,
+        shadows: bool = False,
+        n_xpbd_iters: int = 4,
+    ) -> Optional[Any]:
+        """Renders this standalone 3D character directly to an offscreen `Surface`."""
+        return self._get_studio_renderer().render_to_surface(
+            width=width,
+            height=height,
+            deformed=deformed,
+            camera=camera,
+            mode=mode,
+            azimuth_deg=azimuth_deg,
+            elevation_deg=elevation_deg,
+            fov_deg=fov_deg,
+            ortho=ortho,
+            margin=margin,
+            lights=lights,
+            bg_color=bg_color,
+            shadows=shadows,
+            n_xpbd_iters=n_xpbd_iters,
+        )
+
+    def release_gpu(self) -> None:
+        """Releases any cached ModernGL buffers & textures associated with this `Character3D`."""
+        if self._studio_renderer is not None:
+            self._studio_renderer.release()
+            self._studio_renderer = None
 
 
 __all__ = [

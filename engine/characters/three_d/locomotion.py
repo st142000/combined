@@ -53,13 +53,13 @@ def _place_relaxed_arms_ik(
     *,
     swing_l_z: float = 0.0,
     swing_r_z: float = 0.0,
-    bend_l: float = 0.08,
-    bend_r: float = 0.08,
-    lat_out_frac: float = 0.14,
+    bend_l: float = 0.03,
+    bend_r: float = 0.03,
+    lat_out_frac: float = 0.08,
     lift_l_y: float = 0.0,
     lift_r_y: float = 0.0,
 ) -> None:
-    """Places both arms naturally at the sides with optional opposing gait swing via 3D arm IK."""
+    """Places both arms naturally at the sides with anatomically bounded opposing gait swing."""
     posed_heads, posed_quats, _, _ = evaluate_skeleton_pose_3d_world(pose, rest, auto_twist=False)
     q_chest = posed_quats[BONE_INDEX["spine_chest"]]
     arm_len = float(rest.uarm_len + rest.larm_len)
@@ -71,20 +71,18 @@ def _place_relaxed_arms_ik(
     ):
         sx = -1.0 if is_l else 1.0
         sh_w = posed_heads[BONE_INDEX[f"upper_arm_{sfx}"]]
-        # Reach slightly shorter than full extension so elbow stays softly flexed & organic
-        drop_y = arm_len * max(0.55, 0.94 - 0.35 * bend) - lift_y
-        lat_x = sx * (ar * 0.70 + arm_len * lat_out_frac * (0.65 + 0.35 * abs(sw_z) / max(1e-3, arm_len)))
-        fwd_z = sw_z + arm_len * (0.04 + 0.16 * bend)
+        sw_clamped = max(-arm_len * 0.22, min(arm_len * 0.34, float(sw_z)))
+        drop_y = arm_len * max(0.58, 0.975 - 0.34 * bend) - float(lift_y)
+        lat_x = sx * (ar * 0.55 + arm_len * lat_out_frac * (0.75 + 0.25 * abs(sw_clamped) / max(1e-3, arm_len)))
+        fwd_z = sw_clamped + arm_len * (0.015 + 0.24 * bend)
         off_local = np.array([lat_x, -drop_y, fwd_z], dtype=np.float32)
         wrist_w = sh_w + quat_rotate_vec(q_chest, off_local)
 
-        # Elbow pole naturally behind & slightly outward from torso
-        pole_local = np.array([sx * arm_len * 0.35, -arm_len * 0.45, -arm_len * 0.95], dtype=np.float32)
+        pole_local = np.array([sx * arm_len * 0.48, -arm_len * 0.50, -arm_len * 0.72], dtype=np.float32)
         pole_w = sh_w + quat_rotate_vec(q_chest, pole_local)
-        solve_arm_ik_3d(pose, rest, sfx, wrist_w, pole_world=pole_w, soft_ratio=0.990)
+        solve_arm_ik_3d(pose, rest, sfx, wrist_w, pole_world=pole_w, soft_ratio=0.996)
 
-        # Slight relaxed hand pronation facing inward toward thighs
-        pose.set_bone_euler(f"hand_{sfx}", rx_deg=0.0, ry_deg=sx * 8.0, rz_deg=0.0)
+        pose.set_bone_euler(f"hand_{sfx}", rx_deg=0.0, ry_deg=sx * 6.0, rz_deg=0.0)
 
 
 @dataclass
@@ -109,13 +107,13 @@ class WalkCycleConfig:
         """Returns `(stride_len, step_h, duty, bob_amp, sway_amp, arm_amp, lean_deg)` in world units."""
         leg_len = float(rest.uleg_len + rest.lleg_len)
         is_run = str(self.gait).strip().lower() == "run"
-        stride_r = (1.12 if is_run else 0.72) if self.stride_length_ratio is None else float(self.stride_length_ratio)
+        stride_r = (1.18 if is_run else 0.86) if self.stride_length_ratio is None else float(self.stride_length_ratio)
         step_h_r = (0.20 if is_run else 0.11) if self.step_height_ratio is None else float(self.step_height_ratio)
         duty = (0.40 if is_run else 0.56) if self.stance_duty is None else max(0.25, min(0.75, float(self.stance_duty)))
-        bob_r = (0.055 if is_run else 0.026) if self.pelvis_bob_ratio is None else float(self.pelvis_bob_ratio)
-        sway_r = (0.018 if is_run else 0.032) if self.pelvis_sway_ratio is None else float(self.pelvis_sway_ratio)
-        arm_r = (0.44 if is_run else 0.28) if self.arm_swing_ratio is None else float(self.arm_swing_ratio)
-        lean = (11.0 if is_run else 3.5) if self.forward_lean_deg is None else float(self.forward_lean_deg)
+        bob_r = (0.034 if is_run else 0.014) if self.pelvis_bob_ratio is None else float(self.pelvis_bob_ratio)
+        sway_r = (0.016 if is_run else 0.026) if self.pelvis_sway_ratio is None else float(self.pelvis_sway_ratio)
+        arm_r = (0.28 if is_run else 0.20) if self.arm_swing_ratio is None else float(self.arm_swing_ratio)
+        lean = (9.5 if is_run else 2.5) if self.forward_lean_deg is None else float(self.forward_lean_deg)
         return (
             leg_len * stride_r,
             leg_len * step_h_r,
@@ -147,7 +145,7 @@ def evaluate_idle_pose_3d(
     breath = math.sin(2.0 * math.pi * float(phase))
     # Subtle soft-knee standing drop so legs never lock stiffly
     leg_len = float(rest.uleg_len + rest.lleg_len)
-    pose.pelvis_offset = np.array([0.0, -leg_len * 0.012 + breath * leg_len * 0.002, 0.0], dtype=np.float32)
+    pose.pelvis_offset = np.array([0.0, -leg_len * 0.002 + breath * leg_len * 0.001, 0.0], dtype=np.float32)
     pose.set_bone_euler("spine_lower", rx_deg=0.8 - 0.4 * breath)
     pose.set_bone_euler("spine_chest", rx_deg=-1.2 - 0.6 * breath)
     pose.set_bone_euler("neck", rx_deg=0.4)
@@ -164,7 +162,7 @@ def evaluate_idle_pose_3d(
             is_dress=is_dress,
         )
 
-    _place_relaxed_arms_ik(pose, rest, bend_l=0.10, bend_r=0.10)
+    _place_relaxed_arms_ik(pose, rest, bend_l=0.025, bend_r=0.025, lat_out_frac=0.07)
     return pose
 
 
@@ -258,10 +256,10 @@ def evaluate_walk_cycle(
     ang1 = 2.0 * math.pi * p_mod
     ang2 = 4.0 * math.pi * p_mod
 
-    # Base vertical crouch so legs always reach heel-strike/toe-off without knee hyperextension pop
+    # Exact geometric reach drop so front heel-strike leg stays naturally extended (~8-12 deg knee flexion, zero crouch-walk!)
     half_str = 0.5 * duty * stride_len
     reach_drop = leg_len - math.sqrt(max(1e-4, leg_len * leg_len - half_str * half_str))
-    base_drop = max(leg_len * (0.075 if is_run else 0.042), reach_drop + leg_len * 0.015)
+    base_drop = max(leg_len * (0.042 if is_run else 0.020), reach_drop * 0.92 + leg_len * 0.006)
 
     # Double-frequency vertical bob (lowest at double-support phase=0/0.5, highest at mid-stance phase=0.25/0.75)
     pel_y = -base_drop - bob_amp * math.cos(ang2)
@@ -309,20 +307,20 @@ def evaluate_walk_cycle(
         _place_relaxed_arms_ik(
             pose, rest,
             swing_l_z=sw_l, swing_r_z=sw_r,
-            bend_l=0.68, bend_r=0.68,
-            lat_out_frac=0.16,
-            lift_l_y=max(0.0, sw_l) * 0.28,
-            lift_r_y=max(0.0, sw_r) * 0.28,
+            bend_l=0.46, bend_r=0.46,
+            lat_out_frac=0.11,
+            lift_l_y=max(0.0, sw_l) * 0.22,
+            lift_r_y=max(0.0, sw_r) * 0.22,
         )
     else:
         _place_relaxed_arms_ik(
             pose, rest,
             swing_l_z=sw_l, swing_r_z=sw_r,
-            bend_l=0.16 + 0.12 * max(0.0, sw_l / max(1e-4, arm_amp)),
-            bend_r=0.16 + 0.12 * max(0.0, sw_r / max(1e-4, arm_amp)),
-            lat_out_frac=0.15,
-            lift_l_y=max(0.0, sw_l) * 0.12,
-            lift_r_y=max(0.0, sw_r) * 0.12,
+            bend_l=0.06 + 0.08 * max(0.0, sw_l / max(1e-4, arm_amp)),
+            bend_r=0.06 + 0.08 * max(0.0, sw_r / max(1e-4, arm_amp)),
+            lat_out_frac=0.09,
+            lift_l_y=max(0.0, sw_l) * 0.08,
+            lift_r_y=max(0.0, sw_r) * 0.08,
         )
     return pose
 

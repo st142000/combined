@@ -1,0 +1,513 @@
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -116,6 +116,7 @@
+     ARKIT_TO_CANONICAL_BLENDSHAPE,
+     FacialState3D,
+     VISEME_BLENDSHAPES,
++    apply_facial_skin_colors,
+     apply_facial_skin_morph_rest,
+     deform_eye_wet_rest,
+     deform_eyelashes_rest,
+@@ -239,6 +240,7 @@
+     "VISEME_BLENDSHAPES",
+     "ARKIT_TO_CANONICAL_BLENDSHAPE",
+     "resolve_facial_state_3d",
++    "apply_facial_skin_colors",
+     "apply_facial_skin_morph_rest",
+     "deform_eyelashes_rest",
+     "deform_eye_wet_rest",
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -373,7 +373,8 @@
+     from .head import _eye_optical_params
+ 
+     up_deg, lo_deg, _ = _eye_optical_params(sp, config)
+-    open_span = math.radians(up_deg + lo_deg)
++    # Welded eyelids open to `1.075 * up_deg + 1.045 * lo_deg`; adding 2.5 deg seal ensures zero sclera sliver at blink=1.0!
++    open_span = math.radians(up_deg * 1.075 + lo_deg * 1.045 + 2.5)
+     blink = state.blink_R if is_right else state.blink_L
+     squint = state.squint_R if is_right else state.squint_L
+     wide = state.eye_wide_R if is_right else state.eye_wide_L
+@@ -420,8 +421,8 @@
+     Converts `brow_up_L/R`, `brow_down_L/R`, `brow_inner_up` into `(d_lift_L, d_lift_R, d_rot_L, d_rot_R)`
+     matching `head.py`'s existing 2D-compatible eyebrow expression convention (negative lift = UP in 3D).
+     """
+-    lift_l = -0.022 * state.brow_up_L + 0.018 * state.brow_down_L - 0.014 * state.brow_inner_up
+-    lift_r = -0.022 * state.brow_up_R + 0.018 * state.brow_down_R - 0.014 * state.brow_inner_up
++    lift_l = -0.012 * state.brow_up_L + 0.011 * state.brow_down_L - 0.008 * state.brow_inner_up
++    lift_r = -0.012 * state.brow_up_R + 0.011 * state.brow_down_R - 0.008 * state.brow_inner_up
+     rot_l = -8.0 * state.brow_inner_up + 9.0 * state.brow_down_L - 5.0 * state.brow_up_L
+     rot_r = +8.0 * state.brow_inner_up - 9.0 * state.brow_down_R + 5.0 * state.brow_up_R
+     return float(lift_l), float(lift_r), float(rot_l), float(rot_r)
+@@ -604,10 +605,11 @@
+ 
+             protrude = min(1.0, 0.48 * state.mouth_funnel + 0.85 * state.mouth_pucker)
+             if jaw > 1e-4:
+-                dy += jaw * (0.045 * ry * w_upper * w_mid - 0.032 * ry * w_lower * w_mid)
+-                dx += -jaw * (0.08 * m_hw) * np.sign(x_n) * w_corner
+-                w_seam = np.exp(-((y_rel / 0.42) ** 2)) * np.exp(-((abs_xn / 0.78) ** 2))
+-                dz += -jaw * (1.0 - 0.80 * protrude) * (0.14 * rx) * w_seam
++                dy += jaw * (0.060 * ry * w_upper * w_mid - 0.042 * ry * w_lower * w_mid)
++                dx += -jaw * (0.10 * m_hw) * np.sign(x_n) * w_corner
++                w_ap_x = np.exp(-((abs_xn / max(0.38, 0.74 - 0.30 * protrude)) ** 2.4))
++                w_seam = np.exp(-((y_rel / 0.48) ** 2)) * w_ap_x
++                dz += -jaw * (1.0 - 0.55 * protrude) * (0.28 * rx) * w_seam
+ 
+             if state.mouth_smile > 1e-4:
+                 sm = state.mouth_smile
+@@ -628,8 +630,9 @@
+             if narrow > 1e-4:
+                 dx += -narrow * (0.28 * m_hw) * np.sign(x_n) * (0.55 * w_corner + 0.45 * w_lip_band * np.minimum(1.0, abs_xn))
+             if protrude > 1e-4:
+-                dz += protrude * (0.11 * rx) * w_lip_band * w_mid
+-                dy += state.mouth_funnel * (0.028 * ry * w_upper * w_mid - 0.028 * ry * w_lower * w_mid)
++                w_rim_p = np.clip(w_upper + w_lower, 0.0, 1.0)
++                dz += protrude * (0.13 * rx) * (0.72 * w_rim_p + 0.28 * w_lip_band) * w_mid
++                dy += state.mouth_funnel * (0.030 * ry * w_upper * w_mid - 0.030 * ry * w_lower * w_mid)
+ 
+             if state.mouth_press > 1e-4:
+                 pr = state.mouth_press
+@@ -736,6 +739,72 @@
+     return out.astype(np.float32)
+ 
+ 
++def apply_facial_skin_colors(
++    base_colors: np.ndarray,
++    sim_verts_rest: np.ndarray,
++    render_sim_idx: np.ndarray,
++    sp: Any,
++    state: FacialState3D,
++    *,
++    head_mask: Optional[np.ndarray] = None,
++) -> np.ndarray:
++    """
++    Modulates per-vertex skin colors on open visemes (`jaw_open > 0.04`) so the recessed
++    inner lip-seam aperture shades smoothly into a dark burgundy-black 3D oral cavity instead
++    of a flat stretched-skin dimple, while keeping crisp vermilion upper & lower lip rims.
++    """
++    if state.jaw_open < 0.04:
++        return base_colors
++
++    sv = sim_verts_rest.astype(np.float64)
++    if head_mask is not None:
++        h_idx = np.nonzero(head_mask)[0]
++    else:
++        h_idx = np.arange(len(sv), dtype=np.int32)
++    if h_idx.size == 0:
++        return base_colors
++
++    m_y = float(sp.mouth_y)
++    m_hw = max(1e-4, float(sp.mouth_half_w))
++    ry = float(sp.ry)
++    rx = float(sp.rx)
++    cz = float(sp.head_cz)
++    protrude = min(1.0, 0.48 * state.mouth_funnel + 0.85 * state.mouth_pucker)
++
++    hv = sv[h_idx]
++    in_m = (
++        (hv[:, 2] > cz + 0.45 * rx)
++        & (np.abs(hv[:, 0]) < m_hw * 1.15)
++        & (np.abs(hv[:, 1] - m_y) < 0.14 * ry)
++    )
++    loc = np.nonzero(in_m)[0]
++    if loc.size == 0:
++        return base_colors
++
++    pm = hv[loc]
++    x_n = np.abs(pm[:, 0]) / m_hw
++    y_rel = np.abs(pm[:, 1] - m_y) / max(1e-4, 0.11 * ry)
++    half_x = max(0.34, 0.72 - 0.30 * protrude)
++    half_y = 0.38 + 0.22 * state.jaw_open
++    rad_oval = np.hypot(x_n / half_x, y_rel / half_y)
++    w_cav = (1.0 - _smootherstep_arr(0.52, 1.04, rad_oval)) * min(1.0, (state.jaw_open - 0.03) / 0.22)
++    if float(w_cav.max()) < 1e-4:
++        return base_colors
++
++    sim_dark = np.zeros(len(sv), dtype=np.float32)
++    sim_dark[h_idx[loc]] = w_cav.astype(np.float32)
++    ren_dark = sim_dark[render_sim_idx]
++    if float(ren_dark.max()) < 1e-4:
++        return base_colors
++
++    out_c = base_colors.astype(np.float32, copy=True)
++    w = ren_dark
++    out_c[:, 0] = out_c[:, 0] * (1.0 - w * 0.86)
++    out_c[:, 1] = out_c[:, 1] * (1.0 - w * 0.94)
++    out_c[:, 2] = out_c[:, 2] * (1.0 - w * 0.93)
++    return out_c
++
++
+ def deform_mouth_interior_rest(
+     mouth_verts: np.ndarray,
+     sp: Any,
+@@ -776,6 +845,7 @@
+     "ARKIT_TO_CANONICAL_BLENDSHAPE",
+     "FacialState3D",
+     "VISEME_BLENDSHAPES",
++    "apply_facial_skin_colors",
+     "apply_facial_skin_morph_rest",
+     "deform_eye_wet_rest",
+     "deform_eyelashes_rest",
+diff --git a/engine/characters/three_d/locomotion.py b/engine/characters/three_d/locomotion.py
+--- a/engine/characters/three_d/locomotion.py
++++ b/engine/characters/three_d/locomotion.py
+@@ -53,13 +53,13 @@
+     *,
+     swing_l_z: float = 0.0,
+     swing_r_z: float = 0.0,
+-    bend_l: float = 0.08,
+-    bend_r: float = 0.08,
+-    lat_out_frac: float = 0.14,
++    bend_l: float = 0.03,
++    bend_r: float = 0.03,
++    lat_out_frac: float = 0.08,
+     lift_l_y: float = 0.0,
+     lift_r_y: float = 0.0,
+ ) -> None:
+-    """Places both arms naturally at the sides with optional opposing gait swing via 3D arm IK."""
++    """Places both arms naturally at the sides with anatomically bounded opposing gait swing."""
+     posed_heads, posed_quats, _, _ = evaluate_skeleton_pose_3d_world(pose, rest, auto_twist=False)
+     q_chest = posed_quats[BONE_INDEX["spine_chest"]]
+     arm_len = float(rest.uarm_len + rest.larm_len)
+@@ -71,20 +71,18 @@
+     ):
+         sx = -1.0 if is_l else 1.0
+         sh_w = posed_heads[BONE_INDEX[f"upper_arm_{sfx}"]]
+-        # Reach slightly shorter than full extension so elbow stays softly flexed & organic
+-        drop_y = arm_len * max(0.55, 0.94 - 0.35 * bend) - lift_y
+-        lat_x = sx * (ar * 0.70 + arm_len * lat_out_frac * (0.65 + 0.35 * abs(sw_z) / max(1e-3, arm_len)))
+-        fwd_z = sw_z + arm_len * (0.04 + 0.16 * bend)
++        sw_clamped = max(-arm_len * 0.22, min(arm_len * 0.34, float(sw_z)))
++        drop_y = arm_len * max(0.58, 0.975 - 0.34 * bend) - float(lift_y)
++        lat_x = sx * (ar * 0.55 + arm_len * lat_out_frac * (0.75 + 0.25 * abs(sw_clamped) / max(1e-3, arm_len)))
++        fwd_z = sw_clamped + arm_len * (0.015 + 0.24 * bend)
+         off_local = np.array([lat_x, -drop_y, fwd_z], dtype=np.float32)
+         wrist_w = sh_w + quat_rotate_vec(q_chest, off_local)
+ 
+-        # Elbow pole naturally behind & slightly outward from torso
+-        pole_local = np.array([sx * arm_len * 0.35, -arm_len * 0.45, -arm_len * 0.95], dtype=np.float32)
++        pole_local = np.array([sx * arm_len * 0.48, -arm_len * 0.50, -arm_len * 0.72], dtype=np.float32)
+         pole_w = sh_w + quat_rotate_vec(q_chest, pole_local)
+-        solve_arm_ik_3d(pose, rest, sfx, wrist_w, pole_world=pole_w, soft_ratio=0.990)
+-
+-        # Slight relaxed hand pronation facing inward toward thighs
+-        pose.set_bone_euler(f"hand_{sfx}", rx_deg=0.0, ry_deg=sx * 8.0, rz_deg=0.0)
++        solve_arm_ik_3d(pose, rest, sfx, wrist_w, pole_world=pole_w, soft_ratio=0.996)
++
++        pose.set_bone_euler(f"hand_{sfx}", rx_deg=0.0, ry_deg=sx * 6.0, rz_deg=0.0)
+ 
+ 
+ @dataclass
+@@ -109,13 +107,13 @@
+         """Returns `(stride_len, step_h, duty, bob_amp, sway_amp, arm_amp, lean_deg)` in world units."""
+         leg_len = float(rest.uleg_len + rest.lleg_len)
+         is_run = str(self.gait).strip().lower() == "run"
+-        stride_r = (1.12 if is_run else 0.72) if self.stride_length_ratio is None else float(self.stride_length_ratio)
++        stride_r = (1.18 if is_run else 0.86) if self.stride_length_ratio is None else float(self.stride_length_ratio)
+         step_h_r = (0.20 if is_run else 0.11) if self.step_height_ratio is None else float(self.step_height_ratio)
+         duty = (0.40 if is_run else 0.56) if self.stance_duty is None else max(0.25, min(0.75, float(self.stance_duty)))
+-        bob_r = (0.055 if is_run else 0.026) if self.pelvis_bob_ratio is None else float(self.pelvis_bob_ratio)
+-        sway_r = (0.018 if is_run else 0.032) if self.pelvis_sway_ratio is None else float(self.pelvis_sway_ratio)
+-        arm_r = (0.44 if is_run else 0.28) if self.arm_swing_ratio is None else float(self.arm_swing_ratio)
+-        lean = (11.0 if is_run else 3.5) if self.forward_lean_deg is None else float(self.forward_lean_deg)
++        bob_r = (0.034 if is_run else 0.014) if self.pelvis_bob_ratio is None else float(self.pelvis_bob_ratio)
++        sway_r = (0.016 if is_run else 0.026) if self.pelvis_sway_ratio is None else float(self.pelvis_sway_ratio)
++        arm_r = (0.28 if is_run else 0.20) if self.arm_swing_ratio is None else float(self.arm_swing_ratio)
++        lean = (9.5 if is_run else 2.5) if self.forward_lean_deg is None else float(self.forward_lean_deg)
+         return (
+             leg_len * stride_r,
+             leg_len * step_h_r,
+@@ -147,7 +145,7 @@
+     breath = math.sin(2.0 * math.pi * float(phase))
+     # Subtle soft-knee standing drop so legs never lock stiffly
+     leg_len = float(rest.uleg_len + rest.lleg_len)
+-    pose.pelvis_offset = np.array([0.0, -leg_len * 0.012 + breath * leg_len * 0.002, 0.0], dtype=np.float32)
++    pose.pelvis_offset = np.array([0.0, -leg_len * 0.002 + breath * leg_len * 0.001, 0.0], dtype=np.float32)
+     pose.set_bone_euler("spine_lower", rx_deg=0.8 - 0.4 * breath)
+     pose.set_bone_euler("spine_chest", rx_deg=-1.2 - 0.6 * breath)
+     pose.set_bone_euler("neck", rx_deg=0.4)
+@@ -164,7 +162,7 @@
+             is_dress=is_dress,
+         )
+ 
+-    _place_relaxed_arms_ik(pose, rest, bend_l=0.10, bend_r=0.10)
++    _place_relaxed_arms_ik(pose, rest, bend_l=0.025, bend_r=0.025, lat_out_frac=0.07)
+     return pose
+ 
+ 
+@@ -258,10 +256,10 @@
+     ang1 = 2.0 * math.pi * p_mod
+     ang2 = 4.0 * math.pi * p_mod
+ 
+-    # Base vertical crouch so legs always reach heel-strike/toe-off without knee hyperextension pop
++    # Exact geometric reach drop so front heel-strike leg stays naturally extended (~8-12 deg knee flexion, zero crouch-walk!)
+     half_str = 0.5 * duty * stride_len
+     reach_drop = leg_len - math.sqrt(max(1e-4, leg_len * leg_len - half_str * half_str))
+-    base_drop = max(leg_len * (0.075 if is_run else 0.042), reach_drop + leg_len * 0.015)
++    base_drop = max(leg_len * (0.042 if is_run else 0.020), reach_drop * 0.92 + leg_len * 0.006)
+ 
+     # Double-frequency vertical bob (lowest at double-support phase=0/0.5, highest at mid-stance phase=0.25/0.75)
+     pel_y = -base_drop - bob_amp * math.cos(ang2)
+@@ -309,20 +307,20 @@
+         _place_relaxed_arms_ik(
+             pose, rest,
+             swing_l_z=sw_l, swing_r_z=sw_r,
+-            bend_l=0.68, bend_r=0.68,
+-            lat_out_frac=0.16,
+-            lift_l_y=max(0.0, sw_l) * 0.28,
+-            lift_r_y=max(0.0, sw_r) * 0.28,
++            bend_l=0.46, bend_r=0.46,
++            lat_out_frac=0.11,
++            lift_l_y=max(0.0, sw_l) * 0.22,
++            lift_r_y=max(0.0, sw_r) * 0.22,
+         )
+     else:
+         _place_relaxed_arms_ik(
+             pose, rest,
+             swing_l_z=sw_l, swing_r_z=sw_r,
+-            bend_l=0.16 + 0.12 * max(0.0, sw_l / max(1e-4, arm_amp)),
+-            bend_r=0.16 + 0.12 * max(0.0, sw_r / max(1e-4, arm_amp)),
+-            lat_out_frac=0.15,
+-            lift_l_y=max(0.0, sw_l) * 0.12,
+-            lift_r_y=max(0.0, sw_r) * 0.12,
++            bend_l=0.06 + 0.08 * max(0.0, sw_l / max(1e-4, arm_amp)),
++            bend_r=0.06 + 0.08 * max(0.0, sw_r / max(1e-4, arm_amp)),
++            lat_out_frac=0.09,
++            lift_l_y=max(0.0, sw_l) * 0.08,
++            lift_r_y=max(0.0, sw_r) * 0.08,
+         )
+     return pose
+ 
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -3585,7 +3585,22 @@
+         if has_head_3d:
+             is_w_head = bool(getattr(head_3d, "is_welded", False)) and (head_skin_v_idx is not None) and (len(head_skin_v_idx) > 0)
+             if is_w_head:
+-                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n)
++                from .facial import apply_facial_skin_colors, resolve_facial_state_3d
++
++                _f_st_ren = resolve_facial_state_3d(rig)
++                _h_cols_ren = (
++                    apply_facial_skin_colors(
++                        m_data.render_colors,
++                        m_data.sim_verts,
++                        m_data.render_sim_idx,
++                        head_3d.specs,
++                        _f_st_ren,
++                        head_mask=(hyb.body_region_id == 5),
++                    )
++                    if _f_st_ren.jaw_open >= 0.04
++                    else None
++                )
++                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, _h_cols_ren)
+                 _, _, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+                     head_3d, rig, dq_r, dq_d, posed_quats, skip_skin=True,
+                 )
+@@ -3782,12 +3797,31 @@
+     return True
+ 
+ 
++class _TorsoPartShim:
++    """Lightweight torso-part stand-in so `_draw_layered_garment_atlas` bakes suit lapels, shirts & ties."""
++
++    def __init__(self, color: Tuple[int, int, int]) -> None:
++        self.color = color
++        self.visible: bool = True
++        self.rotation: float = 0.0
++        self.body_yaw: float = 0.0
++        self.sh_lift_l: float = 0.0
++        self.sh_lift_r: float = 0.0
++        self.spine_bend: float = 0.0
++        self.pelvis_tilt: float = 0.0
++
++
+ class _AtlasRigShim:
+     """Minimal zero-PuppetCharacter shim for baking 3D body & garment UV atlases."""
+ 
+     def __init__(self, cfg: Any, torso_w: float, torso_h: float) -> None:
+         self.config = cfg
+-        self.body_parts: Dict[str, Any] = {}
++        shirt_col = (
++            cfg.effective_outer_color()
++            if (cfg is not None and hasattr(cfg, "effective_outer_color"))
++            else tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3])
++        )
++        self.body_parts: Dict[str, Any] = {"torso": _TorsoPartShim(shirt_col)}
+         self._body_yaw: float = 0.0
+         self.opacity: int = 255
+         self._torso_w: float = float(torso_w)
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -33,7 +33,11 @@
+ 
+ from .._opts import rgb_luminance
+ from ..types import ShirtStyle
+-from .cloth_solver import compute_hem_cast_shadow_on_legs_numba
++from .cloth_solver import (
++    compute_garment_dynamic_ao_numba,
++    compute_hem_cast_shadow_on_legs_numba,
++)
++from .facial import apply_facial_skin_colors, resolve_facial_state_3d
+ from .hair import (
+     _HAIR_ATLAS_SIZE,
+     _HAIR_NORM_SIZE,
+@@ -44,6 +48,8 @@
+ from .head import (
+     _BROW_ATLAS_H,
+     _BROW_ATLAS_W,
++    _EYE_ATLAS_SIZE,
++    _HEAD_ATLAS_SIZE,
+     _HEAD_NORM_SIZE,
+     _HEAD_ROUGH_SIZE,
+     build_head_3d_normal_map,
+@@ -52,16 +58,11 @@
+     draw_eyebrow_3d_atlas,
+     draw_head_3d_atlas,
+ )
+-from .legs import draw_legs_3d_atlas
++from .legs import _LEGS_ATLAS_SIZE, draw_legs_3d_atlas
+ from .manifold import BONE_INDEX
+ from .pose import quat_rotate_vec
+ from .renderer import bake_character_3d_atlases
+ from .skinning import skin_dqs_numba
+-
+-
+-_LEGS_ATLAS_SIZE = 1024
+-_HEAD_ATLAS_SIZE = 2048
+-_EYE_ATLAS_SIZE = 512
+ 
+ 
+ def make_character_studio_lights(light_angle_deg: float = -42.0) -> List[GL3DLight]:
+@@ -649,9 +650,35 @@
+         )[0]
+ 
+         dyn_leg_cols = legs.mesh.render_colors
++        dyn_grm_cols = garment.mesh.render_colors if garment is not None else None
+         if garment is not None:
+             dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
+                 d.legs_verts, dyn_leg_cols, t_pos, c_up, float(rp.torso_h), float(rp.arm_r),
++            )
++            if d.garment_verts is not None and d.garment_norms is not None:
++                gm = garment.mesh
++                try:
++                    dyn_grm_cols = compute_garment_dynamic_ao_numba(
++                        gm.sim_verts,
++                        d.body_verts,
++                        d.garment_norms,
++                        gm.render_sim_idx,
++                        gm.render_colors,
++                        float(rp.arm_r),
++                    )
++                except Exception:
++                    dyn_grm_cols = gm.render_colors
++
++        f_state = resolve_facial_state_3d(ch)
++        body_ren_cols = body.mesh.render_colors
++        if st["is_welded"] and body.welded_head_specs is not None and f_state.jaw_open >= 0.04:
++            body_ren_cols = apply_facial_skin_colors(
++                body_ren_cols,
++                body.mesh.sim_verts,
++                body.mesh.render_sim_idx,
++                body.welded_head_specs,
++                f_state,
++                head_mask=(body.body_region_id == 5),
+             )
+ 
+         with shared_gl_context():
+@@ -661,7 +688,7 @@
+                 m_body.update_geometry(
+                     verts=d.body_verts[idx],
+                     normals=d.body_norms[idx],
+-                    colors=body.mesh.render_colors[idx],
++                    colors=body_ren_cols[idx],
+                 )
+ 
+             m_grm = st["mesh_garment"]
+@@ -669,7 +696,7 @@
+                 m_grm.update_geometry(
+                     verts=d.garment_verts,
+                     normals=d.garment_norms,
+-                    colors=garment.mesh.render_colors,
++                    colors=dyn_grm_cols if dyn_grm_cols is not None else garment.mesh.render_colors,
+                 )
+ 
+             m_legs = st["mesh_legs"]
+@@ -680,7 +707,11 @@
+             if m_hskin is not None:
+                 if st["is_welded"] and len(st["head_skin_v_idx"]) > 0:
+                     hidx = st["head_skin_v_idx"]
+-                    m_hskin.update_geometry(verts=d.body_verts[hidx], normals=d.body_norms[hidx])
++                    m_hskin.update_geometry(
++                        verts=d.body_verts[hidx],
++                        normals=d.body_norms[hidx],
++                        colors=body_ren_cols[hidx],
++                    )
+                 elif d.head_skin_verts is not None and d.head_skin_norms is not None:
+                     m_hskin.update_geometry(verts=d.head_skin_verts, normals=d.head_skin_norms)
+ 
+diff --git a/tests/test_character_3d_studio_renderer.py b/tests/test_character_3d_studio_renderer.py
+--- a/tests/test_character_3d_studio_renderer.py
++++ b/tests/test_character_3d_studio_renderer.py
+@@ -83,3 +83,36 @@
+     assert ch._studio_renderer is None
+     ren.release()
+     assert ren._state is None
++
++
++def test_studio_renderer_eye_atlas_suit_shim_and_oral_cavity_invariants() -> None:
++    """Locks down the 5 visual studio invariants: 1024px eye iris, suit lapels/tie, tight blink, upright walk, dark oral cavity."""
++    from engine.characters.three_d.facial import apply_facial_skin_colors, resolve_facial_state_3d
++    from engine.characters.three_d.head import _EYE_ATLAS_SIZE, _HEAD_ATLAS_SIZE
++    from engine.characters.three_d.renderer import _AtlasRigShim
++    from engine.characters.three_d.studio_renderer import _EYE_ATLAS_SIZE as SR_EYE_SZ, _HEAD_ATLAS_SIZE as SR_HEAD_SZ
++    from engine.characters.three_d import BONE_INDEX, evaluate_skeleton_pose_3d_world
++
++    assert SR_EYE_SZ == _EYE_ATLAS_SIZE == 1024
++    assert SR_HEAD_SZ == _HEAD_ATLAS_SIZE == 2048
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    shim = _AtlasRigShim(ch.config, float(ch.body.torso_w_2d), float(ch.body.torso_h_2d))
++    assert "torso" in shim.body_parts and shim.body_parts["torso"] is not None
++
++    ch.reset_pose().pose_walk(0.0)
++    ph, _, _, _ = evaluate_skeleton_pose_3d_world(ch.pose, ch.rest_pose)
++    assert float(ph[BONE_INDEX["foot_L"], 2]) > 20.0, f"Walk heel-strike stride too short: {ph[BONE_INDEX['foot_L'], 2]:.1f}"
++    assert float(ph[BONE_INDEX["lower_arm_L"], 2]) > -16.0, f"Walk backswing ripped elbow behind back: {ph[BONE_INDEX['lower_arm_L'], 2]:.1f}"
++
++    ch.reset_pose().set_viseme("D", 1.0)
++    fs_d = resolve_facial_state_3d(ch)
++    cols_d = apply_facial_skin_colors(
++        ch.body.mesh.render_colors,
++        ch.body.mesh.sim_verts,
++        ch.body.mesh.render_sim_idx,
++        ch.head.specs,
++        fs_d,
++        head_mask=(ch.body.body_region_id == 5),
++    )
++    assert float(cols_d[:, 1].min()) < 0.15, "Open viseme D failed to shade recessed dark oral cavity!"
+diff --git a/tools/render_character_3d_sheet.py b/tools/render_character_3d_sheet.py
+--- a/tools/render_character_3d_sheet.py
++++ b/tools/render_character_3d_sheet.py
+@@ -40,7 +40,7 @@
+         ("Walk 0.25",   lambda c: c.reset_pose().pose_walk(0.25, WalkCycleConfig(apply_root_motion=False)),   "three_quarter", 42.0),
+         ("Run 0.15",    lambda c: c.reset_pose().pose_run(0.15, apply_root_motion=False),                     "three_quarter", 48.0),
+         ("Sit",         lambda c: c.reset_pose().pose_sit(progress=1.0),                                      "three_quarter", 42.0),
+-        ("Crouch",      lambda c: c.reset_pose().pose_crouch(depth=0.55),                                     "three_quarter", 36.0),
++        ("Crouch",      lambda c: c.reset_pose().pose_crouch(depth=0.42),                                     "three_quarter", 36.0),
+         ("Turn 90°",    lambda c: c.reset_pose().pose_turn_in_place(progress=1.0, angle_deg=90.0),            "three_quarter", 26.0),
+     ]
+     face_row: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
+@@ -50,7 +50,7 @@
+         ("Squint+Gaze", lambda c: c.reset_pose().pose_idle_3d().set_squint(0.85).set_gaze(4.0, 2.0),          "head_closeup",  12.0),
+         ("Viseme D AA", lambda c: c.reset_pose().pose_idle_3d().set_viseme("D", 1.0),                         "head_closeup",  10.0),
+         ("Viseme F OO", lambda c: c.reset_pose().pose_idle_3d().set_viseme("F", 1.0),                         "head_closeup",  14.0),
+-        ("Smile+Brow",  lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.9, "brow_up_L": 0.8, "brow_up_R": 0.8}), "head_closeup", 0.0),
++        ("Smile+Brow",  lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.9, "brow_up_L": 0.65, "brow_up_R": 0.65}), "head_closeup", 0.0),
+     ]
+     return loco_row, face_row
+ 

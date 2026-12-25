@@ -112,7 +112,26 @@ from .motion_clip import (
     resolve_canonical_bone_name,
     retarget_world_deltas_to_clip,
 )
-from .renderer import draw_character_3d
+from .facial import (
+    ARKIT_TO_CANONICAL_BLENDSHAPE,
+    FacialState3D,
+    VISEME_BLENDSHAPES,
+    apply_facial_skin_colors,
+    apply_facial_skin_morph_rest,
+    deform_eye_wet_rest,
+    deform_eyelashes_rest,
+    deform_mouth_interior_rest,
+    eval_brow_blendshape_offsets,
+    eval_eyelid_shadow_drop_rad,
+    resolve_facial_state_3d,
+)
+from .renderer import bake_character_3d_atlases, draw_character_3d
+from .studio_renderer import (
+    Character3DRenderer,
+    make_character_studio_camera,
+    make_character_studio_lights,
+    render_character_3d,
+)
 from .skinning import (
     compute_normals_numba,
     evaluate_pose_dq_3d,
@@ -216,6 +235,23 @@ __all__ = [
     "retarget_world_deltas_to_clip",
     "parse_bvh",
     "load_bvh",
-    # 3D Renderer
+    # 3D Facial Animation (Blinks, Squints, Gaze Lid-Follow & Visemes)
+    "FacialState3D",
+    "VISEME_BLENDSHAPES",
+    "ARKIT_TO_CANONICAL_BLENDSHAPE",
+    "resolve_facial_state_3d",
+    "apply_facial_skin_colors",
+    "apply_facial_skin_morph_rest",
+    "deform_eyelashes_rest",
+    "deform_eye_wet_rest",
+    "deform_mouth_interior_rest",
+    "eval_eyelid_shadow_drop_rad",
+    "eval_brow_blendshape_offsets",
+    # 3D Renderer & Standalone Character3D Studio Renderer
+    "bake_character_3d_atlases",
     "draw_character_3d",
+    "Character3DRenderer",
+    "make_character_studio_camera",
+    "make_character_studio_lights",
+    "render_character_3d",
 ]

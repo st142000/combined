@@ -31,6 +31,8 @@ CORE_3D_MODULES = (
     "ik",
     "locomotion",
     "motion_clip",
+    "facial",
+    "studio_renderer",
 )
 
 THREE_D_ALIAS_MAP = {

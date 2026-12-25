@@ -5976,6 +5976,26 @@ def deform_head_3d(
     When `skip_skin=True` (welded Head+Neck+Body mode), skips redundant head-skin DQS since `BareBodyData`
     already deformed the unified manifold.
     """
+    from .facial import (
+        apply_facial_skin_morph_rest,
+        deform_mouth_interior_rest,
+        eval_brow_blendshape_offsets,
+        eval_eyelid_shadow_drop_rad,
+        resolve_facial_state_3d,
+    )
+    rig_cfg_f = getattr(rig, "config", None)
+    gx_raw, gy_raw = getattr(rig, "_gaze_offset", getattr(rig, "gaze_offset", (0.0, 0.0)))
+    tgx, tgy = getattr(rig, "_talk_gaze_offset", (0.0, 0.0))
+    egx, egy = getattr(rig, "_expr_gaze", (0.0, 0.0))
+    sf_gaze = max(20.0, float(getattr(rig, "scale_factor", 100.0))) / 100.0
+    gx_eff = (float(gx_raw) + float(tgx)) / sf_gaze
+    gy_eff = (float(gy_raw) + float(tgy)) / sf_gaze
+    gaze_yaw = max(-0.42, min(0.42, gx_eff * 0.08 + float(egx) * 0.145))
+    gaze_pitch = max(-0.32, min(0.32, -gy_eff * 0.08 - float(egy) * 0.125))
+    f_state = resolve_facial_state_3d(rig, gaze_pitch_rad=gaze_pitch)
+    head._dyn_facial_state = f_state
+    head._dyn_facial_config = rig_cfg_f
+
     sm = head.skin_mesh
     ren_idx = sm.render_sim_idx
     if skip_skin:
@@ -5983,7 +6003,12 @@ def deform_head_3d(
         skin_ren_n = np.zeros((0, 3), dtype=np.float32)
         skin_sim_n = sm.sim_normals
     else:
-        skin_sim_v = skin_dqs_numba(sm.sim_verts, sm.bone_ids, sm.bone_weights, dq_r, dq_d)
+        sm_v_in = (
+            apply_facial_skin_morph_rest(sm.sim_verts, head.specs, f_state, config=rig_cfg_f)
+            if not f_state.is_neutral()
+            else sm.sim_verts
+        )
+        skin_sim_v = skin_dqs_numba(sm_v_in, sm.bone_ids, sm.bone_weights, dq_r, dq_d)
         skin_sim_n = compute_normals_numba(skin_sim_v, sm.sim_tris)
         skin_ren_v = skin_sim_v[ren_idx]
         skin_ren_n = skin_sim_n[ren_idx]
@@ -6050,17 +6075,6 @@ def deform_head_3d(
         out_n /= np.maximum(1e-6, np.linalg.norm(out_n, axis=1, keepdims=True))
         return out_v.astype(np.float32), out_n.astype(np.float32)
 
-    gx_raw, gy_raw = getattr(rig, "_gaze_offset", (0.0, 0.0))
-    tgx, tgy = getattr(rig, "_talk_gaze_offset", (0.0, 0.0))
-    egx, egy = getattr(rig, "_expr_gaze", (0.0, 0.0))
-    # Scale-invariant normalization: `_gaze_offset` & `_talk_gaze_offset` scale linearly with `rig.scale_factor`
-    # (100.0 in unit tests, 560.0 in studio renders); normalizing keeps exact angular gaze range at ALL scales!
-    sf_gaze = max(20.0, float(getattr(rig, "scale_factor", 100.0))) / 100.0
-    gx_eff = (float(gx_raw) + float(tgx)) / sf_gaze
-    gy_eff = (float(gy_raw) + float(tgy)) / sf_gaze
-    # Expressive gaze (`_expr_gaze`, e.g., THINKING look-up-side) uses a livelier angular gain than micro idle drift
-    gaze_yaw = max(-0.42, min(0.42, gx_eff * 0.08 + float(egx) * 0.145))
-    gaze_pitch = max(-0.32, min(0.32, -gy_eff * 0.08 - float(egy) * 0.125))
     q_gaze = _quat_mul(
         _quat_from_axis_angle(np.array([0.0, 1.0, 0.0], dtype=np.float32), gaze_yaw),
         _quat_from_axis_angle(np.array([1.0, 0.0, 0.0], dtype=np.float32), gaze_pitch),
@@ -6090,7 +6104,8 @@ def deform_head_3d(
             loc_g = (ctr[None, :] + loc_rot).astype(np.float32)
             tgn = 2.0 * np.cross(qv_g[None, :], nrms)
             n_g = (nrms + qw_g * tgn + np.cross(qv_g[None, :], tgn)).astype(np.float32)
-        c_lid = _eval_eyeball_lid_shadow_colors(loc_tucked, head.specs, getattr(rig, "config", None), sgn_e)
+        lid_drop_e = eval_eyelid_shadow_drop_rad(head.specs, f_state, rig_cfg_f, is_right=(sgn_e > 0.0))
+        c_lid = _eval_eyeball_lid_shadow_colors(loc_tucked, head.specs, rig_cfg_f, sgn_e, lid_drop_rad=lid_drop_e)
         ov, on = _xform_rigid(loc_g, n_g)
         return ov, on, c_lid
 
@@ -6110,17 +6125,20 @@ def deform_head_3d(
     brow_rest_v = head.brow_verts
     brow_rest_n = head.brow_norms
     expr_cur = getattr(rig, "expression", None)
-    if expr_cur is not None and len(brow_rest_v) > 0:
-        rig_cfg = getattr(rig, "config", None)
-        prof = get_eyebrow_profile(rig_cfg)
-        expr_map = prof.get("expressions", {})
-        e_vals = expr_map.get(expr_cur)
-        neu_vals = expr_map.get(next(iter(expr_map.keys()))) if expr_map else None
-        if e_vals is not None and neu_vals is not None:
-            d_lift_l = float(e_vals.get("lift_L", 0.0) - neu_vals.get("lift_L", 0.0))
-            d_lift_r = float(e_vals.get("lift_R", 0.0) - neu_vals.get("lift_R", 0.0))
-            d_rot_l = float(e_vals.get("rot_L", 0.0) - neu_vals.get("rot_L", 0.0))
-            d_rot_r = float(e_vals.get("rot_R", 0.0) - neu_vals.get("rot_R", 0.0))
+    if len(brow_rest_v) > 0:
+        rig_cfg = rig_cfg_f
+        d_lift_l, d_lift_r, d_rot_l, d_rot_r = eval_brow_blendshape_offsets(f_state)
+        if expr_cur is not None:
+            prof = get_eyebrow_profile(rig_cfg)
+            expr_map = prof.get("expressions", {})
+            e_vals = expr_map.get(expr_cur)
+            neu_vals = expr_map.get(next(iter(expr_map.keys()))) if expr_map else None
+            if e_vals is not None and neu_vals is not None:
+                d_lift_l += float(e_vals.get("lift_L", 0.0) - neu_vals.get("lift_L", 0.0))
+                d_lift_r += float(e_vals.get("lift_R", 0.0) - neu_vals.get("lift_R", 0.0))
+                d_rot_l += float(e_vals.get("rot_L", 0.0) - neu_vals.get("rot_L", 0.0))
+                d_rot_r += float(e_vals.get("rot_R", 0.0) - neu_vals.get("rot_R", 0.0))
+        if True:
             if max(abs(d_lift_l), abs(d_lift_r), abs(d_rot_l), abs(d_rot_r)) > 1e-5:
                 bv_expr = brow_rest_v.copy()
                 sp_b = head.specs
@@ -6157,9 +6175,14 @@ def deform_head_3d(
                     bv_expr[mask_s, 2] = (pts_s[:, 2] + dz_fh).astype(np.float32)
                 brow_rest_v = bv_expr
 
+    mouth_rest_v = head.mouth_verts
+    mouth_rest_n = head.mouth_norms
+    if f_state.jaw_open > 1e-4 and len(mouth_rest_v) > 0:
+        mouth_rest_v = deform_mouth_interior_rest(mouth_rest_v, head.specs, f_state)
+        mouth_rest_n = compute_normals_numba(mouth_rest_v, head.mouth_tris.astype(np.int32))
     eyelid_v, eyelid_n = _xform_rigid(head.eyelid_verts, head.eyelid_norms)
     brow_v, brow_n = _xform_rigid(brow_rest_v, brow_rest_n)
-    mouth_v, mouth_n = _xform_rigid(head.mouth_verts, head.mouth_norms)
+    mouth_v, mouth_n = _xform_rigid(mouth_rest_v, mouth_rest_n)
 
     return skin_ren_v, skin_ren_n, eyes_v, eyes_n, eyelid_v, eyelid_n, brow_v, brow_n, mouth_v, mouth_n
 
@@ -6202,8 +6225,22 @@ def deform_head_3d_eye_accessories(
         out_n /= np.maximum(1e-6, np.linalg.norm(out_n, axis=1, keepdims=True))
         return out_v.astype(np.float32), out_n.astype(np.float32)
 
-    lash_v, lash_n = _xform_acc(head.eyelash_verts, head.eyelash_norms)
-    wet_v, wet_n = _xform_acc(head.eye_wet_verts, head.eye_wet_norms)
+    f_state_acc = getattr(head, "_dyn_facial_state", None)
+    f_cfg_acc = getattr(head, "_dyn_facial_config", None)
+    src_lash_v, src_lash_n = head.eyelash_verts, head.eyelash_norms
+    src_wet_v, src_wet_n = head.eye_wet_verts, head.eye_wet_norms
+    if f_state_acc is not None and f_state_acc.has_eye_motion():
+        from .facial import deform_eye_wet_rest, deform_eyelashes_rest
+
+        if src_lash_v is not None and len(src_lash_v) > 0 and head.eyelash_tris is not None:
+            src_lash_v = deform_eyelashes_rest(src_lash_v, head.specs, f_state_acc, config=f_cfg_acc)
+            src_lash_n = compute_normals_numba(src_lash_v, head.eyelash_tris.astype(np.int32))
+        if src_wet_v is not None and len(src_wet_v) > 0 and head.eye_wet_tris is not None:
+            src_wet_v = deform_eye_wet_rest(src_wet_v, head.specs, f_state_acc, config=f_cfg_acc)
+            src_wet_n = compute_normals_numba(src_wet_v, head.eye_wet_tris.astype(np.int32))
+
+    lash_v, lash_n = _xform_acc(src_lash_v, src_lash_n)
+    wet_v, wet_n = _xform_acc(src_wet_v, src_wet_n)
     eye_c = getattr(head, "_dyn_eye_colors", None)
     return lash_v, lash_n, wet_v, wet_n, eye_c
 

@@ -3585,7 +3585,22 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
         if has_head_3d:
             is_w_head = bool(getattr(head_3d, "is_welded", False)) and (head_skin_v_idx is not None) and (len(head_skin_v_idx) > 0)
             if is_w_head:
-                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n)
+                from .facial import apply_facial_skin_colors, resolve_facial_state_3d
+
+                _f_st_ren = resolve_facial_state_3d(rig)
+                _h_cols_ren = (
+                    apply_facial_skin_colors(
+                        m_data.render_colors,
+                        m_data.sim_verts,
+                        m_data.render_sim_idx,
+                        head_3d.specs,
+                        _f_st_ren,
+                        head_mask=(hyb.body_region_id == 5),
+                    )
+                    if _f_st_ren.jaw_open >= 0.04
+                    else None
+                )
+                _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, _h_cols_ren)
                 _, _, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
                     head_3d, rig, dq_r, dq_d, posed_quats, skip_skin=True,
                 )
@@ -3782,4 +3797,74 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
     return True
 
 
-__all__ = ["draw_character_3d"]
+class _TorsoPartShim:
+    """Lightweight torso-part stand-in so `_draw_layered_garment_atlas` bakes suit lapels, shirts & ties."""
+
+    def __init__(self, color: Tuple[int, int, int]) -> None:
+        self.color = color
+        self.visible: bool = True
+        self.rotation: float = 0.0
+        self.body_yaw: float = 0.0
+        self.sh_lift_l: float = 0.0
+        self.sh_lift_r: float = 0.0
+        self.spine_bend: float = 0.0
+        self.pelvis_tilt: float = 0.0
+
+
+class _AtlasRigShim:
+    """Minimal zero-PuppetCharacter shim for baking 3D body & garment UV atlases."""
+
+    def __init__(self, cfg: Any, torso_w: float, torso_h: float) -> None:
+        self.config = cfg
+        shirt_col = (
+            cfg.effective_outer_color()
+            if (cfg is not None and hasattr(cfg, "effective_outer_color"))
+            else tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3])
+        )
+        self.body_parts: Dict[str, Any] = {"torso": _TorsoPartShim(shirt_col)}
+        self._body_yaw: float = 0.0
+        self.opacity: int = 255
+        self._torso_w: float = float(torso_w)
+        self._torso_h: float = float(torso_h)
+
+    def _draw_shirt_details(
+        self,
+        surface: Surface,
+        tx: float,
+        ty: float,
+        sc: float,
+        body_yaw: float = 0.0,
+        sh_lift_l: float = 0.0,
+        sh_lift_r: float = 0.0,
+        spine_bend: float = 0.0,
+        pelvis_tilt: float = 0.0,
+        is_3d_atlas: bool = False,
+        is_back: bool = False,
+    ) -> None:
+        from ..two_d.clothing import _draw_shirt_and_neckwear
+
+        _draw_shirt_and_neckwear(
+            surface, tx, ty, self._torso_w, self._torso_h, sc, self.config,
+            self.opacity, body_yaw=body_yaw, sh_lift_l=sh_lift_l, sh_lift_r=sh_lift_r,
+            spine_bend=spine_bend, pelvis_tilt=pelvis_tilt,
+            is_3d_atlas=is_3d_atlas, is_back=is_back,
+        )
+
+
+def bake_character_3d_atlases(
+    body: BareBodyData,
+    garment: Optional[GarmentShellData],
+    cfg: Any,
+) -> Tuple[Surface, Optional[Surface]]:
+    """Bakes the 2048x2048 body-skin and optional layered-garment UV atlases for standalone `Character3D`."""
+    shim = _AtlasRigShim(cfg, float(body.torso_w_2d), float(body.torso_h_2d))
+    body_atlas = Surface(_ATLAS_SIZE, _ATLAS_SIZE)
+    _draw_hybrid_atlas(body_atlas, shim, body, cfg)
+    garment_atlas: Optional[Surface] = None
+    if garment is not None:
+        garment_atlas = Surface(_ATLAS_SIZE, _ATLAS_SIZE)
+        _draw_layered_garment_atlas(garment_atlas, shim, body, garment, cfg)
+    return body_atlas, garment_atlas
+
+
+__all__ = ["bake_character_3d_atlases", "draw_character_3d"]
