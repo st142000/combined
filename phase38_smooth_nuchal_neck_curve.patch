@@ -1,0 +1,159 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -1011,6 +1011,43 @@
+                     px, py, pz = _eval_craniofacial_macro(phi, v_lat, sp, config)
+                     v_map[(ix, iy, iz)] = builder.add_vert((px, py, pz), {b_head: 1.0}, tether=1.0, ao=1.0)
+ 
++    # Monotonic Posterior Nuchal Rim Guard on `(ix, 0, 0)` (eliminates the back-of-neck shelf/bump on STOCKY & AVERAGE necks!):
++    # On thick muscular necks (`athlete`, `gridnum`), `portal_zb` sits behind `_eval_craniofacial_macro(pi, -0.50)`.
++    # Without aligning the bottom-back skull rim `(ix, 0, 0)` monotonically between `portal_ring` and lower occiput
++    # `(ix, 1, 0)`, the back of the neck dives sharply forward right under the hairline, leaving `portal_ring` jutting
++    # out below it as an unnatural bump. Smoothly seat `(ix, 0, 0)` onto the concave nuchal curve whenever it sits
++    # forward of the neck-to-occiput spline (leaves SLIM / CHILD 100% untouched!).
++    for ix_b in range(1, n_grid):
++        dx_b = float(ix_b) - float(im)
++        dz_b = -float(iz_c)
++        ang_b = math.atan2(dx_b, dz_b)
++        back_w_b = _smootherstep(0.20, 0.78, -math.cos(ang_b))
++        if back_w_b <= 1e-4:
++            continue
++        p_por_b = _portal_pt_at_angle(ang_b)
++        p_rim_b = np.asarray(builder.verts[v_map[(ix_b, 0, 0)]], dtype=np.float64)
++        p_occ_b = np.asarray(builder.verts[v_map[(ix_b, 1, 0)]], dtype=np.float64)
++        # Concave nuchal ceiling: rim must flow gently backward from `p_por_b` toward `p_occ_b` (never dive forward!)
++        z_nuch_cap = p_por_b[2] + 0.05 * min(0.0, p_occ_b[2] - p_por_b[2])
++        if p_rim_b[2] > z_nuch_cap:
++            dz_ex = p_rim_b[2] - z_nuch_cap
++            # C2 smooth clamp toward `z_nuch_cap` weighted cleanly across the posterior nuchal span
++            z_clamped = p_rim_b[2] - dz_ex * back_w_b
++            # Also blend Y gently along the smooth vertical progression between portal & lower occiput
++            y_ref = p_por_b[1] * 0.42 + p_occ_b[1] * 0.58
++            y_new = p_rim_b[1] * (1.0 - 0.35 * back_w_b) + y_ref * (0.35 * back_w_b)
++            builder.verts[v_map[(ix_b, 0, 0)]] = [float(p_rim_b[0]), float(y_new), float(z_clamped)]
++
++    def _eval_outer_perimeter_adjusted(ox_g: float, oz_g: float) -> np.ndarray:
++        if oz_g <= 1e-4 and 0.0 <= ox_g <= float(n_grid):
++            ix_lo = min(n_grid - 1, max(0, int(math.floor(ox_g))))
++            ix_hi = ix_lo + 1
++            t_x = ox_g - float(ix_lo)
++            pa = np.asarray(builder.verts[v_map[(ix_lo, 0, 0)]], dtype=np.float64)
++            pb = np.asarray(builder.verts[v_map[(ix_hi, 0, 0)]], dtype=np.float64)
++            return pa * (1.0 - t_x) + pb * t_x
++        return _eval_outer_perimeter(ox_g, oz_g)
++
+     # Exact monotonic radial-elevation lofting on the bottom face (`iy == 0`, between portal & outer skull rim):
+     #   - Guarantees strictly non-pinching outward flare from neck portal into mandibular angle & occiput (ZERO hourglass!)
+     #   - Preserves the full sculpted anterior chin menton (`iz >= 8`) & taut submental floor (`iz = 6..8`)!
+@@ -1031,7 +1068,7 @@
+ 
+         ang_ray = math.atan2(dx, dz)
+         p_por = _portal_pt_at_angle(ang_ray)
+-        p_out = _eval_outer_perimeter(float(im) + u_out * dx, iz_c + u_out * dz)
++        p_out = _eval_outer_perimeter_adjusted(float(im) + u_out * dx, iz_c + u_out * dz)
+         p_mac = np.asarray(builder.verts[v_map[(ix, 0, iz)]], dtype=np.float64)
+ 
+         # Tangent-matched concave-to-convex flare (`s**1.32` in XZ, `s**0.86` in Y): enters vertically tangent to the
+diff --git a/engine/characters/_hair_3d.py b/engine/characters/_hair_3d.py
+--- a/engine/characters/_hair_3d.py
++++ b/engine/characters/_hair_3d.py
+@@ -383,20 +383,21 @@
+ 
+     def _solve_landmark_nape_vlat(y_ear_bot_ref: float) -> float:
+         # Target occipital-nuchal hairline anchored directly to anatomical head height (`+18.2% hh` above chin,
+-        # matching the `gridnum` reference cut) and earlobe drop (`-13.8% hh` below ear bottom for low-set child ears),
+-        # clamped strictly above the real vertical neck-cylinder transition (`r_real - r_an <= 0.011 * hh`) so
+-        # thick STOCKY necks (e.g. `athlete`) NEVER produce an outward shelf flare or concave nape kink!
+-        vl_scan = np.linspace(-0.42, -0.54, 25)
++        # matching the `gridnum` reference cut) and earlobe drop (`-12.5% hh` below ear bottom for low-set child ears).
++        # Solves against the REAL docked posterior head+neck skin Y (`pts_dock[:, 1]`) and clamps above the vertical
++        # neck-cylinder inflection (`dz/dy >= -0.05`) so ALL neck thicknesses (STOCKY, AVERAGE, SLIM, TALL, CHILD)
++        # land at the exact same anatomical height with strictly smooth convex nape curvature!
++        vl_scan = np.linspace(-0.36, -0.52, 33)
+         pts_bk = np.array(
+             [_eval_craniofacial_surface(math.pi, float(vl), sp, config, skip_eye_pocket=True)[:3] for vl in vl_scan],
+             dtype=np.float64,
+         )
+-        y_tgt = min(float(sp.chin_y) + 0.186 * hh, y_ear_bot_ref - 0.132 * hh)
++        y_tgt = min(float(sp.chin_y) + 0.185 * hh, y_ear_bot_ref - 0.125 * hh)
+         vl_tgt = float(np.interp(-y_tgt, -pts_bk[:, 1], vl_scan))
+-        vl_safe = -0.500
++        vl_safe = -0.495
+         if head is not None and getattr(head, "skin_mesh", None) is not None:
+             sv_h = head.skin_mesh.sim_verts.astype(np.float64)
+-            # Fast posterior-midline slice excluding protruding ears (`|x| < 0.30*rx`, `z < cz`)
++            # Fast posterior-midline slice excluding protruding ears (`|x| < 0.32*rx`, `z < cz`)
+             m_bk = (
+                 (np.abs(sv_h[:, 0]) < rx * 0.32)
+                 & (sv_h[:, 2] < cz)
+@@ -421,11 +422,16 @@
+                 ang = np.arccos(np.clip(top_d, -1.0, 1.0))
+                 w_nn = 1.0 / np.maximum(1e-4, ang ** 2 + 1e-4)
+                 r_real_bk = np.sum(top_r * w_nn, axis=1) / np.sum(w_nn, axis=1)
+-                dr_bk = r_real_bk - rad_q
+-                safe_idx = np.nonzero(dr_bk <= 0.010 * hh)[0]
+-                if len(safe_idx) > 0:
+-                    vl_safe = float(vl_scan[safe_idx[-1]])
+-        return float(max(vl_tgt, vl_safe, -0.500))
++                pts_dock = ctr_bk[None, :] + dir_q * (r_real_bk + 0.16 * (hh / 38.0))[:, None]
++                y_dock = np.minimum.accumulate(pts_dock[:, 1])
++                vl_tgt = float(np.interp(-y_tgt, -y_dock, vl_scan))
++                # Stop strictly above where the docked posterior curve reverses outward onto the neck (`z` moving back)
++                z_dock = pts_dock[:, 2]
++                dz_step = np.diff(z_dock)  # positive = moving forward (+Z) as we go down into nuchal hollow
++                rev_idx = np.nonzero(dz_step < 0.02)[0]
++                if len(rev_idx) > 0:
++                    vl_safe = float(vl_scan[max(0, int(rev_idx[0]) - 1)])
++        return float(max(vl_tgt, vl_safe, -0.495))
+ 
+     if head is not None and getattr(head, "skin_mesh", None) is not None:
+         r_uvs = head.skin_mesh.render_uvs
+@@ -1496,7 +1502,7 @@
+     nape_cols = [i for i in range(n_cols) if abs(float(phi_grid[i])) > 1.85]
+     if nape_cols:
+         w_nape = np.array([_smoothstep(1.85, 2.25, abs(float(phi_grid[i]))) for i in nape_cols], dtype=np.float64)
+-        for _ in range(6):
++        for _ in range(9):
+             v_next = v_arr.copy()
+             for j_f in range(2, 10):
+                 ids_c = grid_idx[j_f, nape_cols]
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -852,6 +852,36 @@
+     assert abs(float(hd_bh[2]) - float(nk_bh[2])) <= sp_d.rx * 0.22, (
+         f"Cervical bone-pivot Z-dislocation too large (head.z={hd_bh[2]:+.2f} vs neck.z={nk_bh[2]:+.2f})"
+     )
++
++    # Posterior Back-of-Neck Smoothness Guard (ZERO unnatural bump/shelf below occiput across STOCKY/AVERAGE/SLIM/CHILD!):
++    for _bnm, _bcfg in (
++        ("athlete",      replace(CharacterPresets.athlete(), head_3d=True)),
++        ("businessman",  replace(CharacterPresets.businessman(), head_3d=True)),
++        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
++        ("child",        replace(CharacterPresets.child(), head_3d=True)),
++    ):
++        _bb = build_bare_anatomical_body(_bcfg, scale_factor=100.0, subdiv_levels=1)
++        _hh = build_anatomical_head_3d(_bb, _bcfg, subdiv_levels=1)
++        _spn = _hh.specs
++        _svb = _bb.mesh.sim_verts.astype(np.float64)
++        _snb = _bb.mesh.sim_normals.astype(np.float64)
++        _bm = (
++            (np.abs(_svb[:, 0]) < 0.5)
++            & (_svb[:, 2] < _spn.head_cz)
++            & (_svb[:, 1] >= _spn.chin_y + 1.0)
++            & (_svb[:, 1] <= _spn.chin_y + _spn.head_h * 0.22)
++        )
++        _ord = np.argsort(_svb[_bm, 1])
++        _nys = _snb[_bm, 1][_ord]
++        _reb, _mn = 0.0, 99.0
++        for _ny in _nys:
++            if _ny < _mn:
++                _mn = float(_ny)
++            if float(_ny) - _mn > _reb:
++                _reb = float(_ny) - _mn
++        assert _reb <= 0.04, (
++            f"{_bnm}: back-of-neck bump/shelf detected below occiput (N.y rebound={_reb:+.3f} > 0.04)"
++        )
+     # Per-edge cervical weight gradient continuity across welded neck + lower occipital cradle (no binary pin cliff!)
+     sm_d = b1.mesh
+     b_nk_i, b_hd_i = BONE_INDEX["neck"], BONE_INDEX["head"]

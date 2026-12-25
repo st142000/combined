@@ -1011,6 +1011,43 @@ def append_welded_head_and_neck_l0(
                     px, py, pz = _eval_craniofacial_macro(phi, v_lat, sp, config)
                     v_map[(ix, iy, iz)] = builder.add_vert((px, py, pz), {b_head: 1.0}, tether=1.0, ao=1.0)
 
+    # Monotonic Posterior Nuchal Rim Guard on `(ix, 0, 0)` (eliminates the back-of-neck shelf/bump on STOCKY & AVERAGE necks!):
+    # On thick muscular necks (`athlete`, `gridnum`), `portal_zb` sits behind `_eval_craniofacial_macro(pi, -0.50)`.
+    # Without aligning the bottom-back skull rim `(ix, 0, 0)` monotonically between `portal_ring` and lower occiput
+    # `(ix, 1, 0)`, the back of the neck dives sharply forward right under the hairline, leaving `portal_ring` jutting
+    # out below it as an unnatural bump. Smoothly seat `(ix, 0, 0)` onto the concave nuchal curve whenever it sits
+    # forward of the neck-to-occiput spline (leaves SLIM / CHILD 100% untouched!).
+    for ix_b in range(1, n_grid):
+        dx_b = float(ix_b) - float(im)
+        dz_b = -float(iz_c)
+        ang_b = math.atan2(dx_b, dz_b)
+        back_w_b = _smootherstep(0.20, 0.78, -math.cos(ang_b))
+        if back_w_b <= 1e-4:
+            continue
+        p_por_b = _portal_pt_at_angle(ang_b)
+        p_rim_b = np.asarray(builder.verts[v_map[(ix_b, 0, 0)]], dtype=np.float64)
+        p_occ_b = np.asarray(builder.verts[v_map[(ix_b, 1, 0)]], dtype=np.float64)
+        # Concave nuchal ceiling: rim must flow gently backward from `p_por_b` toward `p_occ_b` (never dive forward!)
+        z_nuch_cap = p_por_b[2] + 0.05 * min(0.0, p_occ_b[2] - p_por_b[2])
+        if p_rim_b[2] > z_nuch_cap:
+            dz_ex = p_rim_b[2] - z_nuch_cap
+            # C2 smooth clamp toward `z_nuch_cap` weighted cleanly across the posterior nuchal span
+            z_clamped = p_rim_b[2] - dz_ex * back_w_b
+            # Also blend Y gently along the smooth vertical progression between portal & lower occiput
+            y_ref = p_por_b[1] * 0.42 + p_occ_b[1] * 0.58
+            y_new = p_rim_b[1] * (1.0 - 0.35 * back_w_b) + y_ref * (0.35 * back_w_b)
+            builder.verts[v_map[(ix_b, 0, 0)]] = [float(p_rim_b[0]), float(y_new), float(z_clamped)]
+
+    def _eval_outer_perimeter_adjusted(ox_g: float, oz_g: float) -> np.ndarray:
+        if oz_g <= 1e-4 and 0.0 <= ox_g <= float(n_grid):
+            ix_lo = min(n_grid - 1, max(0, int(math.floor(ox_g))))
+            ix_hi = ix_lo + 1
+            t_x = ox_g - float(ix_lo)
+            pa = np.asarray(builder.verts[v_map[(ix_lo, 0, 0)]], dtype=np.float64)
+            pb = np.asarray(builder.verts[v_map[(ix_hi, 0, 0)]], dtype=np.float64)
+            return pa * (1.0 - t_x) + pb * t_x
+        return _eval_outer_perimeter(ox_g, oz_g)
+
     # Exact monotonic radial-elevation lofting on the bottom face (`iy == 0`, between portal & outer skull rim):
     #   - Guarantees strictly non-pinching outward flare from neck portal into mandibular angle & occiput (ZERO hourglass!)
     #   - Preserves the full sculpted anterior chin menton (`iz >= 8`) & taut submental floor (`iz = 6..8`)!
@@ -1031,7 +1068,7 @@ def append_welded_head_and_neck_l0(
 
         ang_ray = math.atan2(dx, dz)
         p_por = _portal_pt_at_angle(ang_ray)
-        p_out = _eval_outer_perimeter(float(im) + u_out * dx, iz_c + u_out * dz)
+        p_out = _eval_outer_perimeter_adjusted(float(im) + u_out * dx, iz_c + u_out * dz)
         p_mac = np.asarray(builder.verts[v_map[(ix, 0, iz)]], dtype=np.float64)
 
         # Tangent-matched concave-to-convex flare (`s**1.32` in XZ, `s**0.86` in Y): enters vertically tangent to the

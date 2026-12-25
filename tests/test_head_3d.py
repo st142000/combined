@@ -852,6 +852,36 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
     assert abs(float(hd_bh[2]) - float(nk_bh[2])) <= sp_d.rx * 0.22, (
         f"Cervical bone-pivot Z-dislocation too large (head.z={hd_bh[2]:+.2f} vs neck.z={nk_bh[2]:+.2f})"
     )
+
+    # Posterior Back-of-Neck Smoothness Guard (ZERO unnatural bump/shelf below occiput across STOCKY/AVERAGE/SLIM/CHILD!):
+    for _bnm, _bcfg in (
+        ("athlete",      replace(CharacterPresets.athlete(), head_3d=True)),
+        ("businessman",  replace(CharacterPresets.businessman(), head_3d=True)),
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+        ("child",        replace(CharacterPresets.child(), head_3d=True)),
+    ):
+        _bb = build_bare_anatomical_body(_bcfg, scale_factor=100.0, subdiv_levels=1)
+        _hh = build_anatomical_head_3d(_bb, _bcfg, subdiv_levels=1)
+        _spn = _hh.specs
+        _svb = _bb.mesh.sim_verts.astype(np.float64)
+        _snb = _bb.mesh.sim_normals.astype(np.float64)
+        _bm = (
+            (np.abs(_svb[:, 0]) < 0.5)
+            & (_svb[:, 2] < _spn.head_cz)
+            & (_svb[:, 1] >= _spn.chin_y + 1.0)
+            & (_svb[:, 1] <= _spn.chin_y + _spn.head_h * 0.22)
+        )
+        _ord = np.argsort(_svb[_bm, 1])
+        _nys = _snb[_bm, 1][_ord]
+        _reb, _mn = 0.0, 99.0
+        for _ny in _nys:
+            if _ny < _mn:
+                _mn = float(_ny)
+            if float(_ny) - _mn > _reb:
+                _reb = float(_ny) - _mn
+        assert _reb <= 0.04, (
+            f"{_bnm}: back-of-neck bump/shelf detected below occiput (N.y rebound={_reb:+.3f} > 0.04)"
+        )
     # Per-edge cervical weight gradient continuity across welded neck + lower occipital cradle (no binary pin cliff!)
     sm_d = b1.mesh
     b_nk_i, b_hd_i = BONE_INDEX["neck"], BONE_INDEX["head"]

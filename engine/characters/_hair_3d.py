@@ -383,20 +383,21 @@ def _compute_ear_hairline_anchors(
 
     def _solve_landmark_nape_vlat(y_ear_bot_ref: float) -> float:
         # Target occipital-nuchal hairline anchored directly to anatomical head height (`+18.2% hh` above chin,
-        # matching the `gridnum` reference cut) and earlobe drop (`-13.8% hh` below ear bottom for low-set child ears),
-        # clamped strictly above the real vertical neck-cylinder transition (`r_real - r_an <= 0.011 * hh`) so
-        # thick STOCKY necks (e.g. `athlete`) NEVER produce an outward shelf flare or concave nape kink!
-        vl_scan = np.linspace(-0.42, -0.54, 25)
+        # matching the `gridnum` reference cut) and earlobe drop (`-12.5% hh` below ear bottom for low-set child ears).
+        # Solves against the REAL docked posterior head+neck skin Y (`pts_dock[:, 1]`) and clamps above the vertical
+        # neck-cylinder inflection (`dz/dy >= -0.05`) so ALL neck thicknesses (STOCKY, AVERAGE, SLIM, TALL, CHILD)
+        # land at the exact same anatomical height with strictly smooth convex nape curvature!
+        vl_scan = np.linspace(-0.36, -0.52, 33)
         pts_bk = np.array(
             [_eval_craniofacial_surface(math.pi, float(vl), sp, config, skip_eye_pocket=True)[:3] for vl in vl_scan],
             dtype=np.float64,
         )
-        y_tgt = min(float(sp.chin_y) + 0.186 * hh, y_ear_bot_ref - 0.132 * hh)
+        y_tgt = min(float(sp.chin_y) + 0.185 * hh, y_ear_bot_ref - 0.125 * hh)
         vl_tgt = float(np.interp(-y_tgt, -pts_bk[:, 1], vl_scan))
-        vl_safe = -0.500
+        vl_safe = -0.495
         if head is not None and getattr(head, "skin_mesh", None) is not None:
             sv_h = head.skin_mesh.sim_verts.astype(np.float64)
-            # Fast posterior-midline slice excluding protruding ears (`|x| < 0.30*rx`, `z < cz`)
+            # Fast posterior-midline slice excluding protruding ears (`|x| < 0.32*rx`, `z < cz`)
             m_bk = (
                 (np.abs(sv_h[:, 0]) < rx * 0.32)
                 & (sv_h[:, 2] < cz)
@@ -421,11 +422,16 @@ def _compute_ear_hairline_anchors(
                 ang = np.arccos(np.clip(top_d, -1.0, 1.0))
                 w_nn = 1.0 / np.maximum(1e-4, ang ** 2 + 1e-4)
                 r_real_bk = np.sum(top_r * w_nn, axis=1) / np.sum(w_nn, axis=1)
-                dr_bk = r_real_bk - rad_q
-                safe_idx = np.nonzero(dr_bk <= 0.010 * hh)[0]
-                if len(safe_idx) > 0:
-                    vl_safe = float(vl_scan[safe_idx[-1]])
-        return float(max(vl_tgt, vl_safe, -0.500))
+                pts_dock = ctr_bk[None, :] + dir_q * (r_real_bk + 0.16 * (hh / 38.0))[:, None]
+                y_dock = np.minimum.accumulate(pts_dock[:, 1])
+                vl_tgt = float(np.interp(-y_tgt, -y_dock, vl_scan))
+                # Stop strictly above where the docked posterior curve reverses outward onto the neck (`z` moving back)
+                z_dock = pts_dock[:, 2]
+                dz_step = np.diff(z_dock)  # positive = moving forward (+Z) as we go down into nuchal hollow
+                rev_idx = np.nonzero(dz_step < 0.02)[0]
+                if len(rev_idx) > 0:
+                    vl_safe = float(vl_scan[max(0, int(rev_idx[0]) - 1)])
+        return float(max(vl_tgt, vl_safe, -0.495))
 
     if head is not None and getattr(head, "skin_mesh", None) is not None:
         r_uvs = head.skin_mesh.render_uvs
@@ -1496,7 +1502,7 @@ def _build_unified_hair_manifold(
     nape_cols = [i for i in range(n_cols) if abs(float(phi_grid[i])) > 1.85]
     if nape_cols:
         w_nape = np.array([_smoothstep(1.85, 2.25, abs(float(phi_grid[i]))) for i in nape_cols], dtype=np.float64)
-        for _ in range(6):
+        for _ in range(9):
             v_next = v_arr.copy()
             for j_f in range(2, 10):
                 ids_c = grid_idx[j_f, nape_cols]
