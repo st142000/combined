@@ -158,6 +158,13 @@ from .three_d.garment import (
 from .three_d.cloth_solver import (
     deform_layered_garment_3d,
 )
+from .three_d.pose import (
+    SkeletonPose3D,
+)
+from .three_d.character import (
+    Character3D,
+    DeformedCharacter3D,
+)
 from .two_d.rig import PuppetCharacter
 from .two_d import PuppetCharacter2D
 from .studio_comp import draw_studio_composited_character
@@ -291,6 +298,9 @@ __all__ = [
     "three_d",
     "PuppetCharacter",
     "PuppetCharacter2D",
+    "Character3D",
+    "DeformedCharacter3D",
+    "SkeletonPose3D",
     "DEFAULT_MEDIAPIPE_MODELS_DIR",
     "MocapClip",
     "MocapSample",

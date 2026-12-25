@@ -17,47 +17,47 @@ from .._anatomy_specs import _get_shoulder_specs
 from ..palettes import derive_skin_triad
 from ..types import BodyType, FaceShape, ShirtStyle
 
-# Canonical 53-bone skeleton shared with _skinning_3d.py (indices 0..38 preserved for compatibility)
+# Canonical 60-bone locomotion skeleton shared across `three_d` (indices 0..52 preserved for compatibility)
 BONE_NAMES: Tuple[str, ...] = (
-    "pelvis",       # 0
-    "spine_lower",  # 1
-    "spine_chest",  # 2
-    "neck",         # 3
-    "head",         # 4
-    "clavicle_L",   # 5
-    "upper_arm_L",  # 6
-    "lower_arm_L",  # 7
-    "hand_L",       # 8
-    "thumb_L",      # 9 (Thumb MCP)
-    "index_L",      # 10 (Index MCP)
-    "middle_L",     # 11 (Middle MCP)
-    "ring_L",       # 12 (Ring MCP)
-    "pinky_L",      # 13 (Pinky MCP)
-    "clavicle_R",   # 14
-    "upper_arm_R",  # 15
-    "lower_arm_R",  # 16
-    "hand_R",       # 17
-    "thumb_R",      # 18 (Thumb MCP)
-    "index_R",      # 19 (Index MCP)
-    "middle_R",     # 20 (Middle MCP)
-    "ring_R",       # 21 (Ring MCP)
-    "pinky_R",      # 22 (Pinky MCP)
-    "thigh_L",      # 23
-    "shin_L",       # 24
-    "foot_L",       # 25
-    "thigh_R",      # 26
-    "shin_R",       # 27
-    "foot_R",       # 28
-    "thumb_tip_L",  # 29 (Thumb IP)
-    "index_tip_L",  # 30 (Index DIP)
-    "middle_tip_L", # 31 (Middle DIP)
-    "ring_tip_L",   # 32 (Ring DIP)
-    "pinky_tip_L",  # 33 (Pinky DIP)
-    "thumb_tip_R",  # 34 (Thumb IP)
-    "index_tip_R",  # 35 (Index DIP)
-    "middle_tip_R", # 36 (Middle DIP)
-    "ring_tip_R",   # 37 (Ring DIP)
-    "pinky_tip_R",  # 38 (Pinky DIP)
+    "pelvis",              # 0
+    "spine_lower",         # 1
+    "spine_chest",         # 2
+    "neck",                # 3
+    "head",                # 4
+    "clavicle_L",          # 5
+    "upper_arm_L",         # 6
+    "lower_arm_L",         # 7
+    "hand_L",              # 8
+    "thumb_L",             # 9 (Thumb MCP)
+    "index_L",             # 10 (Index MCP)
+    "middle_L",            # 11 (Middle MCP)
+    "ring_L",              # 12 (Ring MCP)
+    "pinky_L",             # 13 (Pinky MCP)
+    "clavicle_R",          # 14
+    "upper_arm_R",         # 15
+    "lower_arm_R",         # 16
+    "hand_R",              # 17
+    "thumb_R",             # 18 (Thumb MCP)
+    "index_R",             # 19 (Index MCP)
+    "middle_R",            # 20 (Middle MCP)
+    "ring_R",              # 21 (Ring MCP)
+    "pinky_R",             # 22 (Pinky MCP)
+    "thigh_L",             # 23
+    "shin_L",              # 24
+    "foot_L",              # 25
+    "thigh_R",             # 26
+    "shin_R",              # 27
+    "foot_R",              # 28
+    "thumb_tip_L",         # 29 (Thumb IP)
+    "index_tip_L",         # 30 (Index DIP)
+    "middle_tip_L",        # 31 (Middle DIP)
+    "ring_tip_L",          # 32 (Ring DIP)
+    "pinky_tip_L",         # 33 (Pinky DIP)
+    "thumb_tip_R",         # 34 (Thumb IP)
+    "index_tip_R",         # 35 (Index DIP)
+    "middle_tip_R",        # 36 (Middle DIP)
+    "ring_tip_R",          # 37 (Ring DIP)
+    "pinky_tip_R",         # 38 (Pinky DIP)
     "forearm_twist_L",     # 39
     "forearm_twist_R",     # 40
     "metacarpal_ulnar_L",  # 41
@@ -72,9 +72,108 @@ BONE_NAMES: Tuple[str, ...] = (
     "middle_pip_R",        # 50
     "ring_pip_R",          # 51
     "pinky_pip_R",         # 52
+    "root",                # 53 (World floor locomotion root)
+    "toe_L",               # 54 (Left ball-of-foot / MTP hinge)
+    "toe_R",               # 55 (Right ball-of-foot / MTP hinge)
+    "thigh_twist_L",       # 56 (Left upper-femur Rigify-style twist bone)
+    "thigh_twist_R",       # 57 (Right upper-femur Rigify-style twist bone)
+    "upper_arm_twist_L",   # 58 (Left upper-humerus Rigify-style twist bone)
+    "upper_arm_twist_R",   # 59 (Right upper-humerus Rigify-style twist bone)
 )
 BONE_INDEX: Dict[str, int] = {name: i for i, name in enumerate(BONE_NAMES)}
 NUM_BONES = len(BONE_NAMES)
+
+# Explicit kinematic parent map for full 3D FK, 3D IK, and Rigify/Mixamo/BVH retargeting
+BONE_PARENTS: Dict[str, Optional[str]] = {
+    "root": None,
+    "pelvis": "root",
+    "spine_lower": "pelvis",
+    "spine_chest": "spine_lower",
+    "neck": "spine_chest",
+    "head": "neck",
+    # Left arm & hand
+    "clavicle_L": "spine_chest",
+    "upper_arm_L": "clavicle_L",
+    "upper_arm_twist_L": "upper_arm_L",
+    "lower_arm_L": "upper_arm_L",
+    "forearm_twist_L": "lower_arm_L",
+    "hand_L": "lower_arm_L",
+    "metacarpal_ulnar_L": "hand_L",
+    "thumb_cmc_L": "hand_L",
+    "thumb_L": "thumb_cmc_L",
+    "thumb_tip_L": "thumb_L",
+    "index_L": "hand_L",
+    "index_pip_L": "index_L",
+    "index_tip_L": "index_pip_L",
+    "middle_L": "hand_L",
+    "middle_pip_L": "middle_L",
+    "middle_tip_L": "middle_pip_L",
+    "ring_L": "metacarpal_ulnar_L",
+    "ring_pip_L": "ring_L",
+    "ring_tip_L": "ring_pip_L",
+    "pinky_L": "metacarpal_ulnar_L",
+    "pinky_pip_L": "pinky_L",
+    "pinky_tip_L": "pinky_pip_L",
+    # Right arm & hand
+    "clavicle_R": "spine_chest",
+    "upper_arm_R": "clavicle_R",
+    "upper_arm_twist_R": "upper_arm_R",
+    "lower_arm_R": "upper_arm_R",
+    "forearm_twist_R": "lower_arm_R",
+    "hand_R": "lower_arm_R",
+    "metacarpal_ulnar_R": "hand_R",
+    "thumb_cmc_R": "hand_R",
+    "thumb_R": "thumb_cmc_R",
+    "thumb_tip_R": "thumb_R",
+    "index_R": "hand_R",
+    "index_pip_R": "index_R",
+    "index_tip_R": "index_pip_R",
+    "middle_R": "hand_R",
+    "middle_pip_R": "middle_R",
+    "middle_tip_R": "middle_pip_R",
+    "ring_R": "metacarpal_ulnar_R",
+    "ring_pip_R": "ring_R",
+    "ring_tip_R": "ring_pip_R",
+    "pinky_R": "metacarpal_ulnar_R",
+    "pinky_pip_R": "pinky_R",
+    "pinky_tip_R": "pinky_pip_R",
+    # Left & Right legs & feet
+    "thigh_L": "pelvis",
+    "thigh_twist_L": "thigh_L",
+    "shin_L": "thigh_L",
+    "foot_L": "shin_L",
+    "toe_L": "foot_L",
+    "thigh_R": "pelvis",
+    "thigh_twist_R": "thigh_R",
+    "shin_R": "thigh_R",
+    "foot_R": "shin_R",
+    "toe_R": "foot_R",
+}
+BONE_PARENT_IDS: Tuple[int, ...] = tuple(
+    -1 if BONE_PARENTS[name] is None else BONE_INDEX[BONE_PARENTS[name]]
+    for name in BONE_NAMES
+)
+
+
+def _compute_bone_topo_order() -> Tuple[int, ...]:
+    order: List[int] = []
+    visited = set()
+
+    def _visit(bi: int) -> None:
+        if bi in visited:
+            return
+        pi = BONE_PARENT_IDS[bi]
+        if pi >= 0:
+            _visit(pi)
+        visited.add(bi)
+        order.append(bi)
+
+    for bi in range(NUM_BONES):
+        _visit(bi)
+    return tuple(order)
+
+
+BONE_TOPO_ORDER: Tuple[int, ...] = _compute_bone_topo_order()
 
 # Clean disjoint UV islands on the 1024x1024 character albedo atlas:
 # [0.00..0.50, 0.00..0.50] = Face front (eyes, brows, nose highlights, lips)
@@ -615,12 +714,15 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
         elb_p = sh_p + arm_dir * uarm_len
         wri_p = elb_p + arm_dir * larm_len
 
+        u_tw_k = "upper_arm_twist_L" if is_l else "upper_arm_twist_R"
         tw_k = "forearm_twist_L" if is_l else "forearm_twist_R"
         ul_cup_k = "metacarpal_ulnar_L" if is_l else "metacarpal_ulnar_R"
         bone_heads[BONE_INDEX[c_k]] = clav_p
         bone_dirs[BONE_INDEX[c_k]] = c_dir
         bone_heads[BONE_INDEX[u_k]] = sh_p
         bone_dirs[BONE_INDEX[u_k]] = arm_dir
+        bone_heads[BONE_INDEX[u_tw_k]] = sh_p + arm_dir * (0.50 * uarm_len)
+        bone_dirs[BONE_INDEX[u_tw_k]] = arm_dir
         bone_heads[BONE_INDEX[l_k]] = elb_p
         bone_dirs[BONE_INDEX[l_k]] = arm_dir
         bone_heads[BONE_INDEX[tw_k]] = elb_p
@@ -687,12 +789,29 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
             bone_heads[BONE_INDEX[d_tip_k]] = mcp_p + arm_dir * (f_len * 0.77) + z_piv * (0.12 * r_z_piv)
             bone_dirs[BONE_INDEX[d_tip_k]] = arm_dir
 
-    # Hip + Leg chains straight down in -Y
-    hip_x = tw * (0.212 if is_child else 0.222)
+    # Hip + Leg + Toe + Floor Root chains straight down in -Y
+    # Exact shoulder-matched hip spacing (identical to `legs.py:build_connected_legs`) so body & legs
+    # share bit-identical rest pelvis/hip/knee/ankle/toe/root bone coordinates for unified 60-bone DQS!
+    tw_2d_r = 0.58 * float(sf) * float(bp.get("torso_w", 1.0))
+    _, _, sh_x_2d_r, _, _, _, _, _ = _get_shoulder_specs(tw_2d_r, th, 0.0, config)
+    td_base_r = max(tw_2d_r * 0.34, th * 0.23)
+    _, _, _, hw_hem_r, hem_turn_r, _, _, _, _, _, _, _ = _compute_torso_profile_envelope(
+        config, sh_x_2d_r, td_base_r, cc_t=1.055,
+    )
+    hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else 0.495)
     hip_y = -th * 0.44
-    for is_l, t_k, s_k, f_k in (
-        (True, "thigh_L", "shin_L", "foot_L"),
-        (False, "thigh_R", "shin_R", "foot_R"),
+    ap_y_est = hip_y - uleg_len - lleg_len
+    sole_y_est = ap_y_est - leg_r * 0.66
+    shirt_s_r = getattr(config, "shirt_style", ShirtStyle.T_SHIRT) if config is not None else ShirtStyle.T_SHIRT
+    is_dress_r = shirt_s_r in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+    toe_z_est = leg_r * (2.42 if is_dress_r else 2.24)
+    ball_z_est = toe_z_est * 0.56
+
+    bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_est, 0.0)
+    bone_dirs[BONE_INDEX["root"]] = (0.0, 1.0, 0.0)
+    for is_l, t_k, tw_k, s_k, f_k, toe_k in (
+        (True, "thigh_L", "thigh_twist_L", "shin_L", "foot_L", "toe_L"),
+        (False, "thigh_R", "thigh_twist_R", "shin_R", "foot_R", "toe_R"),
     ):
         sx = -1.0 if is_l else 1.0
         hp = np.array([sx * hip_x, hip_y, 0.0], dtype=np.float32)
@@ -700,10 +819,14 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
         ap = kp + np.array([0.0, -lleg_len, 0.0], dtype=np.float32)
         bone_heads[BONE_INDEX[t_k]] = hp
         bone_dirs[BONE_INDEX[t_k]] = (0.0, -1.0, 0.0)
+        bone_heads[BONE_INDEX[tw_k]] = 0.5 * (hp + kp)
+        bone_dirs[BONE_INDEX[tw_k]] = (0.0, -1.0, 0.0)
         bone_heads[BONE_INDEX[s_k]] = kp
         bone_dirs[BONE_INDEX[s_k]] = (0.0, -1.0, 0.0)
         bone_heads[BONE_INDEX[f_k]] = ap
         bone_dirs[BONE_INDEX[f_k]] = (0.0, 0.0, 1.0)
+        bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_est + leg_r * 0.14, ball_z_est], dtype=np.float32)
+        bone_dirs[BONE_INDEX[toe_k]] = (0.0, 0.0, 1.0)
 
     return SkeletonRestPose(
         scale_factor=sf, torso_w=tw, torso_h=th, head_w=hw, head_h=hh,
@@ -4180,6 +4303,9 @@ def _compute_vertex_normals_np(verts: np.ndarray, tris: np.ndarray) -> np.ndarra
 __all__ = [
     "BONE_INDEX",
     "BONE_NAMES",
+    "BONE_PARENTS",
+    "BONE_PARENT_IDS",
+    "BONE_TOPO_ORDER",
     "ConnectedTorsoArmsData",
     "NUM_BONES",
     "SkeletonRestPose",

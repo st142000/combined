@@ -7,6 +7,10 @@ connected 3D legs/shoes, Dual-Quaternion Skinning (DQS) kernels, and ModernGL
 studio renderer — cleanly separated from `engine.characters.two_d`.
 """
 
+from .character import (
+    Character3D,
+    DeformedCharacter3D,
+)
 from .body import (
     BareBodyData,
     build_bare_anatomical_body,
@@ -55,12 +59,29 @@ from .legs import (
 from .manifold import (
     BONE_INDEX,
     BONE_NAMES,
+    BONE_PARENT_IDS,
+    BONE_PARENTS,
+    BONE_TOPO_ORDER,
     NUM_BONES,
     ConnectedTorsoArmsData,
     SkeletonRestPose,
     WatertightHumanoidData,
     build_connected_torso_arms,
     build_watertight_humanoid,
+)
+from .pose import (
+    SkeletonPose3D,
+    axis_angle_to_quat,
+    euler_xyz_to_quat,
+    evaluate_skeleton_pose_3d,
+    evaluate_skeleton_pose_3d_world,
+    extract_pose_3d_from_rig,
+    normalize_quat,
+    quat_conj,
+    quat_mul,
+    quat_rotate_vec,
+    slerp_quat,
+    swing_twist_decompose,
 )
 from .renderer import draw_character_3d
 from .skinning import (
@@ -74,6 +95,9 @@ __all__ = [
     # Skeleton & Manifold
     "BONE_INDEX",
     "BONE_NAMES",
+    "BONE_PARENTS",
+    "BONE_PARENT_IDS",
+    "BONE_TOPO_ORDER",
     "NUM_BONES",
     "ConnectedTorsoArmsData",
     "SkeletonRestPose",
@@ -122,6 +146,21 @@ __all__ = [
     "build_connected_legs",
     "deform_connected_legs",
     "draw_legs_3d_atlas",
+    # Standalone 3D Character & 60-Bone Locomotion Pose
+    "Character3D",
+    "DeformedCharacter3D",
+    "SkeletonPose3D",
+    "evaluate_skeleton_pose_3d",
+    "evaluate_skeleton_pose_3d_world",
+    "extract_pose_3d_from_rig",
+    "normalize_quat",
+    "quat_mul",
+    "quat_conj",
+    "quat_rotate_vec",
+    "axis_angle_to_quat",
+    "euler_xyz_to_quat",
+    "slerp_quat",
+    "swing_twist_decompose",
     # 3D Renderer
     "draw_character_3d",
 ]

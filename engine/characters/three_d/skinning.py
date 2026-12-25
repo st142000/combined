@@ -1789,7 +1789,14 @@ def evaluate_pose_dq_3d_ex(
     rest: SkeletonRestPose,
     tilt_wrist_bone: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Computes delta dual quaternions + PSD pose parameters from a `PuppetCharacter`."""
+    """Computes delta dual quaternions + PSD pose parameters from a `PuppetCharacter`, `Character3D`, or `SkeletonPose3D`."""
+    from .pose import SkeletonPose3D, evaluate_skeleton_pose_3d
+
+    if isinstance(rig, SkeletonPose3D):
+        return evaluate_skeleton_pose_3d(rig, rest)
+    if getattr(rig, "_is_character_3d", False) and isinstance(getattr(rig, "pose", None), SkeletonPose3D):
+        return evaluate_skeleton_pose_3d(rig.pose, rest)
+
     posed_heads = np.zeros((NUM_BONES, 3), dtype=np.float32)
     posed_quats = np.zeros((NUM_BONES, 4), dtype=np.float32)
     posed_quats[:, 0] = 1.0
@@ -2582,6 +2589,24 @@ def evaluate_pose_dq_3d_ex(
             _quat_from_axis_angle(_quat_rotate_vec(q_foot_base, np.array([0.0, 1.0, 0.0], dtype=np.float32)), f_yaw),
             q_foot_base,
         )
+
+    # Populate locomotion root + twist + toe bones cleanly for legacy 2D-driven poses (all 60 bones unit-valid!)
+    b_root = BONE_INDEX["root"]
+    posed_quats[b_root] = q_torso_base
+    posed_heads[b_root] = t_pos + _quat_rotate_vec(pel_q, rest.bone_heads[b_root])
+    for u_k, utw_k in (("upper_arm_L", "upper_arm_twist_L"), ("upper_arm_R", "upper_arm_twist_R")):
+        ub, twb = BONE_INDEX[u_k], BONE_INDEX[utw_k]
+        posed_quats[twb] = posed_quats[ub]
+        posed_heads[twb] = posed_heads[ub] + _quat_rotate_vec(posed_quats[ub], rest.bone_heads[twb] - rest.bone_heads[ub])
+    for t_k, ttw_k, f_k, toe_k in (
+        ("thigh_L", "thigh_twist_L", "foot_L", "toe_L"),
+        ("thigh_R", "thigh_twist_R", "foot_R", "toe_R"),
+    ):
+        tb, twb, fb, toeb = BONE_INDEX[t_k], BONE_INDEX[ttw_k], BONE_INDEX[f_k], BONE_INDEX[toe_k]
+        posed_quats[twb] = posed_quats[tb]
+        posed_heads[twb] = posed_heads[tb] + _quat_rotate_vec(posed_quats[tb], rest.bone_heads[twb] - rest.bone_heads[tb])
+        posed_quats[toeb] = posed_quats[fb]
+        posed_heads[toeb] = posed_heads[fb] + _quat_rotate_vec(posed_quats[fb], rest.bone_heads[toeb] - rest.bone_heads[fb])
 
     # Convert (posed_heads, posed_quats) -> delta dual quaternions from rest pose!
     dq_r = np.zeros((NUM_BONES, 4), dtype=np.float32)

@@ -26,6 +26,8 @@ CORE_3D_MODULES = (
     "cloth_solver",
     "legs",
     "skinning",
+    "pose",
+    "character",
 )
 
 THREE_D_ALIAS_MAP = {

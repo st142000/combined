@@ -295,8 +295,10 @@ def _build_single_leg_and_shoe(
 ) -> None:
     """Extends a shared 16-gon pelvis leg portal into trouser thigh/knee/calf, cuff, sculpted shoe, and flat outsole."""
     t_b = BONE_INDEX["thigh_L" if is_left else "thigh_R"]
+    tw_b = BONE_INDEX["thigh_twist_L" if is_left else "thigh_twist_R"]
     s_b = BONE_INDEX["shin_L" if is_left else "shin_R"]
     f_b = BONE_INDEX["foot_L" if is_left else "foot_R"]
+    toe_b = BONE_INDEX["toe_L" if is_left else "toe_R"]
     pel_b = BONE_INDEX["pelvis"]
 
     hp = rest.bone_heads[t_b].astype(np.float64)
@@ -426,8 +428,8 @@ def _build_single_leg_and_shoe(
 
     # Tuple: (y, rx_lat, rx_med, rz_f, rz_b, z_shift, w_mix, tether, ao, is_recess)
     trouser_stations = [
-        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,  rz_f_top,        rz_b_top,        0.0,       {t_b: 0.78, pel_b: 0.22}, 0.74, 0.97, False),
-        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,  rz_f_mid,        rz_b_mid,        lr * 0.02, {t_b: 0.96, s_b: 0.04},   0.84, 0.99, False),
+        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,  rz_f_top,        rz_b_top,        0.0,       {t_b: 0.44, tw_b: 0.34, pel_b: 0.22}, 0.74, 0.97, False),
+        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,  rz_f_mid,        rz_b_mid,        lr * 0.02, {t_b: 0.80, tw_b: 0.16, s_b: 0.04},   0.84, 0.99, False),
         (hp[1] - ul * 0.70,  rx_lat_low,       rx_med_low * cc_c,  rz_f_low,        rz_b_low,        lr * 0.02, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
         (kp_y,               rx_lat_knee,      rx_med_knee * cc_c, rz_f_knee,       rz_b_knee,       lr * 0.01, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
         (kp_y - ll * 0.28,   rx_lat_calf,      rx_med_calf * cc_c, rz_f_calf,       rz_b_calf,      -lr * 0.04, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
@@ -521,7 +523,15 @@ def _build_single_leg_and_shoe(
             yb_t = max(0.0, min(1.0, (-uz - 0.08) / 0.92))
             s_yb = yb_t * yb_t * (3.0 - 2.0 * yb_t)
             py = y_top_col + (y_toe - y_top_col) * s_yf + (y_heel - y_top_col) * s_yb
-            vid = builder.add_vert((px, py, pz), w_mix, tether=0.95, ao=ao_s)
+            w_eff = w_mix
+            if f_b in w_mix and w_mix.get(f_b, 0.0) >= 0.95:
+                ball_z = toe_z * 0.56
+                if pz > ball_z * 0.72:
+                    t_tb = max(0.0, min(1.0, (pz - ball_z * 0.72) / max(1e-4, toe_z * 0.94 - ball_z * 0.72)))
+                    w_toe = t_tb * t_tb * (3.0 - 2.0 * t_tb)
+                    if w_toe > 1e-4:
+                        w_eff = {f_b: 1.0 - w_toe, toe_b: w_toe}
+            vid = builder.add_vert((px, py, pz), w_eff, tether=0.95, ao=ao_s)
             vert_shoe_meta[vid] = (lat_ux, uz, s_prof)
             ring_out.append(vid)
         return ring_out
@@ -912,9 +922,15 @@ def build_connected_legs(
     hip_x = hw_pelvis_ref * (0.502 if is_child else 0.495)
     hip_y = -th * 0.44
 
-    for is_l, t_k, s_k, f_k in (
-        (True, "thigh_L", "shin_L", "foot_L"),
-        (False, "thigh_R", "shin_R", "foot_R"),
+    ap_y_root = hip_y - float(rest.uleg_len) - float(rest.lleg_len)
+    sole_y_root = ap_y_root - float(rest.leg_r) * 0.66
+    toe_z_root = float(rest.leg_r) * (2.42 if is_dress else 2.24)
+    ball_z_root = toe_z_root * 0.56
+    rest.bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_root, 0.0)
+    rest.bone_dirs[BONE_INDEX["root"]] = (0.0, 1.0, 0.0)
+    for is_l, t_k, tw_k, s_k, f_k, toe_k in (
+        (True, "thigh_L", "thigh_twist_L", "shin_L", "foot_L", "toe_L"),
+        (False, "thigh_R", "thigh_twist_R", "shin_R", "foot_R", "toe_R"),
     ):
         sx = -1.0 if is_l else 1.0
         hp = np.array([sx * hip_x, hip_y, 0.0], dtype=np.float32)
@@ -922,10 +938,14 @@ def build_connected_legs(
         ap = kp + np.array([0.0, -rest.lleg_len, 0.0], dtype=np.float32)
         rest.bone_heads[BONE_INDEX[t_k]] = hp
         rest.bone_dirs[BONE_INDEX[t_k]] = (0.0, -1.0, 0.0)
+        rest.bone_heads[BONE_INDEX[tw_k]] = 0.5 * (hp + kp)
+        rest.bone_dirs[BONE_INDEX[tw_k]] = (0.0, -1.0, 0.0)
         rest.bone_heads[BONE_INDEX[s_k]] = kp
         rest.bone_dirs[BONE_INDEX[s_k]] = (0.0, -1.0, 0.0)
         rest.bone_heads[BONE_INDEX[f_k]] = ap
         rest.bone_dirs[BONE_INDEX[f_k]] = (0.0, 0.0, 1.0)
+        rest.bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_root + float(rest.leg_r) * 0.14, ball_z_root], dtype=np.float32)
+        rest.bone_dirs[BONE_INDEX[toe_k]] = (0.0, 0.0, 1.0)
 
     builder = _QuadCageBuilder()
     hem_raise = min(float(rest.lleg_len) * 0.15, float(rest.leg_r) * 0.38)
@@ -1002,9 +1022,17 @@ def build_connected_legs(
 
 
 def deform_connected_legs(
-    legs_data: ConnectedLegsData, rig: Any,
+    legs_data: ConnectedLegsData,
+    rig: Any,
+    *,
+    dq_r: Optional[np.ndarray] = None,
+    dq_d: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Runs DQS + thigh/shin cylindrical volume protection and returns `(ren_verts, ren_normals)`."""
+    """Runs DQS + thigh/shin cylindrical volume protection and returns `(ren_verts, ren_normals)`.
+
+    When pre-evaluated `(dq_r, dq_d)` are provided (from `deform_bare_body_3d` or `Character3D`),
+    reuses the exact single-pass 60-bone skeletal evaluation so pelvis and trousers stay 100% locked!
+    """
     from .skinning import (
         compute_normals_numba,
         enforce_arm_volume_numba,
@@ -1014,7 +1042,8 @@ def deform_connected_legs(
 
     m_data = legs_data.mesh
     rp = m_data.rest_pose
-    dq_r, dq_d, _, _, _ = evaluate_pose_dq_3d(rig, rp, tilt_wrist_bone=False)
+    if dq_r is None or dq_d is None:
+        dq_r, dq_d, _, _, _ = evaluate_pose_dq_3d(rig, rp, tilt_wrist_bone=False)
     s_verts = skin_dqs_numba(m_data.sim_verts, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d)
 
     anchors = np.array([
