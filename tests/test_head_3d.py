@@ -444,6 +444,9 @@ def test_head_3d_anatomical_realism_clearances_and_bodytypes() -> None:
         assert h_hel > h_sca + 0.40, "Ear helix rim not raised above scaphoid fossa"
         assert h_ant > h_con + 0.70, "Ear antihelix not raised above concha bowl"
         assert h_trg > h_mea + 0.80, "Ear tragus not raised above acoustic meatus"
+        h_cru, _, _ = _eval_ear_relief(0.28, 0.16)
+        h_cym, _, _ = _eval_ear_relief(0.06, 0.23)
+        assert h_cru > h_cym + 0.55, f"Crus of helix bridge not raised above cymba conchae ({h_cru:+.2f} vs {h_cym:+.2f})" 
         # 8b. Exact Farkas / Loomis Clinical Welded Ear Position, Silhouette W/H & 3D Relief Invariants:
         r_uvs_e = h1.skin_mesh.render_uvs
         ef_sv_i = np.unique(h1.skin_mesh.render_sim_idx[(r_uvs_e[:, 0] > 0.79) & (r_uvs_e[:, 1] > 0.88)])

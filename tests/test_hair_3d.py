@@ -203,6 +203,24 @@ def test_hair_3d_all_styles_clearance_and_ear_safety() -> None:
                 f"MOHAWK center-back profile has concave dent/bulge (min turning step={_mk_min_step:+.2f} deg)"
             )
 
+        # Exact Left-vs-Right mirror symmetry guard across ALL 7 hairstyles (zero lopsided/buried sideburn!):
+        _row_base = 16 if st == HairStyle.LONG else 0
+        for _jr in (0, 1, 2, 3, 8, 20):
+            _rw = hr.cap_verts[(_row_base + _jr) * 129 : (_row_base + _jr + 1) * 129]
+            _mr = _rw[::-1].copy()
+            _mr[:, 0] = -_mr[:, 0]
+            _diffs = np.linalg.norm(_rw - _mr, axis=1)
+            # Every style MUST be 100% mirror-symmetric on hairline rows `j=0..3` and all sideburn/ear/nape cols (`i<=48`)!
+            _asym_side = float(np.max(_diffs[:49]))
+            assert _asym_side <= 0.01, (
+                f"{st.value} row j={_jr}: Left/Right sideburn/ear/nape asymmetry (max diff={_asym_side:.4f}u)"
+            )
+            if st != HairStyle.SIDE_PART or _jr <= 3:
+                _asym_all = float(np.max(_diffs))
+                assert _asym_all <= 0.01, (
+                    f"{st.value} row j={_jr}: Left/Right mirror asymmetry detected (max diff={_asym_all:.4f}u)"
+                )
+
     # Exact Ear-to-Sideburn & Tight Ear-Arch Mathematical Alignment
     for st_chk in (HairStyle.SHORT, HairStyle.SIDE_PART, HairStyle.MEDIUM):
         cfg_c = replace(base_cfg, hair_style=st_chk)

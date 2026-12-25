@@ -1,0 +1,196 @@
+diff --git a/engine/characters/_head_3d.py b/engine/characters/_head_3d.py
+--- a/engine/characters/_head_3d.py
++++ b/engine/characters/_head_3d.py
+@@ -1645,10 +1645,10 @@
+                 # That guarantees `N = (-dr)*e_x + (dlat)*e_r` rotates smoothly without EVER pinching to zero!
+                 if r_idx == 0:
+                     lat_k = flare_env * (0.22 * free_c * lobe_stick_m + 0.04 * em_concha)
+-                    ao_k = 0.89 + 0.11 * cheek_flat
++                    ao_k = 0.82 + 0.18 * cheek_flat
+                 elif r_idx == 1:
+                     lat_k = flare_env * (0.52 * free_c * lobe_stick_m + 0.14 * em_concha)
+-                    ao_k = 0.94 + 0.06 * cheek_flat
++                    ao_k = 0.90 + 0.10 * cheek_flat
+                 elif r_idx == 2:
+                     lat_k = flare_env * (0.80 * free_c * lobe_stick_m - 0.02 * em_concha)
+                     ao_k = 0.97 + 0.03 * cheek_flat
+@@ -2206,29 +2206,37 @@
+                 )
+                 n_k = min(24, blk.shape[1])
+                 top_blk = np.partition(blk, -n_k, axis=1)[:, -n_k:]
+-                occ_h = np.clip(np.mean(top_blk, axis=1) * 0.56, 0.0, 0.20)
++                # Smooth un-clamped cavity occlusion curve (`1 - exp(-k*raw)`) -> silky continuous AO gradient inside concha!
++                occ_raw = np.mean(top_blk, axis=1)
++                occ_h = 0.27 * (1.0 - np.exp(-occ_raw * 2.6))
+                 for ii, vi in enumerate(recv_idx):
+                     oh = float(occ_h[ii])
+                     if oh <= 0.006:
+                         continue
+                     is_skull_mastoid = (ii >= n_ear_side)
+                     if is_skull_mastoid:
+-                        oh_sk = min(0.16, oh * 0.85)
+-                        ao_sim[vi] = np.float32(max(0.84, float(ao_sim[vi]) * (1.0 - oh_sk)))
+-                        tint_rgb[vi, 0] = np.float32(float(tint_rgb[vi, 0]) * (1.0 + 0.04 * oh_sk))
+-                        tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.08 * oh_sk))
+-                        tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.13 * oh_sk))
++                        # Richer warm retroauricular mastoid sulcus shadow so ears separate cleanly in 180-deg Back View
++                        oh_sk = min(0.24, oh * 1.12)
++                        ao_sim[vi] = np.float32(max(0.75, float(ao_sim[vi]) * (1.0 - oh_sk)))
++                        tint_rgb[vi, 0] = np.float32(float(tint_rgb[vi, 0]) * (1.0 + 0.06 * oh_sk))
++                        tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.10 * oh_sk))
++                        tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.16 * oh_sk))
+                     else:
+-                        # Suppress HBAO along the pitched ear forward axis (`fwd_e_v`) so the upper temple helix root
+-                        # (shifted backward in world Z by -16.5 deg ear pitch!) stays 100% free of dark HBAO pinching!
+-                        fwd_e_v = (float(sv[vi, 2]) - float(sp.ear_z)) * _cp_hb - (float(sv[vi, 1]) - float(sp.ear_y)) * _sp_hb
+-                        ant_fade = 1.0 - _smootherstep(eh_o * 0.08, eh_o * 0.20, fwd_e_v)
++                        # Protect ONLY the upper temple helix root (`up > +0.10*eh` & `fwd > 0`) and flush anterior cheek
++                        # apron (`fwd > +0.19*eh`), restoring full 3D HBAO inside the concha, acoustic meatus & notch!
++                        dy_e_v = float(sv[vi, 1]) - float(sp.ear_y)
++                        dz_e_v = float(sv[vi, 2]) - float(sp.ear_z)
++                        up_e_v = dy_e_v * _cp_hb + dz_e_v * _sp_hb
++                        fwd_e_v = -dy_e_v * _sp_hb + dz_e_v * _cp_hb
++                        top_root_prot = _smootherstep(eh_o * 0.10, eh_o * 0.24, up_e_v) * _smootherstep(eh_o * 0.00, eh_o * 0.12, fwd_e_v)
++                        cheek_prot = _smootherstep(eh_o * 0.19, eh_o * 0.28, fwd_e_v)
++                        ant_fade = (1.0 - top_root_prot) * (1.0 - cheek_prot)
+                         oh_e = oh * ant_fade
+-                        ao_sim[vi] = np.float32(max(0.78, float(ao_sim[vi]) * (1.0 - oh_e)))
+-                        # Warm reddish-amber bounce inside true 3D cavities (zero cold/muddy brown crush!)
+-                        tint_rgb[vi, 0] = np.float32(float(tint_rgb[vi, 0]) * (1.0 + 0.08 * oh_e))
+-                        tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.10 * oh_e))
+-                        tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.16 * oh_e))
++                        ao_sim[vi] = np.float32(max(0.62, float(ao_sim[vi]) * (1.0 - oh_e)))
++                        # Warm reddish-ochre cavity bounce inside true 3D ear folds (zero cold/muddy grey crush!)
++                        tint_rgb[vi, 0] = np.float32(float(tint_rgb[vi, 0]) * (1.0 + 0.10 * oh_e))
++                        tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.12 * oh_e))
++                        tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.19 * oh_e))
+ 
+         # Propagate refined facial AO, eyelid margin tint & exact front-face UVs onto head_skin render vertices
+         if np.any(tri_mask_head_skin):
+@@ -4586,16 +4594,20 @@
+         )
+ 
+     # 4. Studio Anatomical Ear Albedo synced 1:1 with `(du, dv)` pinna UV islands
+-    #    Let real 3D geometry + HBAO + PBR lighting carry macro form; albedo supplies warm bounce & canal core only!
++    #    Luma-adaptive warm terracotta/sienna cavity shading ensures crisp readability on light skin tones
++    #    without over-darkening medium or deep complexions!
++    _ear_skin_luma = (0.299 * skin_rgb[0] + 0.587 * skin_rgb[1] + 0.114 * skin_rgb[2]) / 255.0
++    _lt_raw = max(0.0, min(1.0, (_ear_skin_luma - 0.56) / 0.28))
++    _ear_light_k = _lt_raw * _lt_raw * (3.0 - 2.0 * _lt_raw)
+     ear_cav = (
+-        clamp_u8(int(skin_rgb[0] * 0.88)),
+-        clamp_u8(int(skin_rgb[1] * 0.73)),
+-        clamp_u8(int(skin_rgb[2] * 0.65)),
++        clamp_u8(int(skin_rgb[0] * (0.88 - 0.05 * _ear_light_k))),
++        clamp_u8(int(skin_rgb[1] * (0.73 - 0.08 * _ear_light_k))),
++        clamp_u8(int(skin_rgb[2] * (0.65 - 0.09 * _ear_light_k))),
+     )
+     ear_deep = (
+-        clamp_u8(int(skin_rgb[0] * 0.62)),
+-        clamp_u8(int(skin_rgb[1] * 0.43)),
+-        clamp_u8(int(skin_rgb[2] * 0.36)),
++        clamp_u8(int(skin_rgb[0] * (0.62 - 0.13 * _ear_light_k))),
++        clamp_u8(int(skin_rgb[1] * (0.43 - 0.12 * _ear_light_k))),
++        clamp_u8(int(skin_rgb[2] * (0.36 - 0.12 * _ear_light_k))),
+     )
+     ear_hi = skin_hi_rgb
+     ear_sss = blush_rgb
+@@ -4607,8 +4619,8 @@
+         def _euv(du_e: float, dv_e: float) -> Tuple[float, float]:
+             return (ux_e + dv_e * ru_px, uy_e - du_e * rv_px)
+ 
+-        # 4a. Warm peach-rose capillary subsurface blush along rolled helix tube & plump earlobe
+-        for (du_w, dv_w, rad_w, alp_w) in ((-0.78, 0.30, 0.34, 46), (-0.42, -0.04, 0.28, 28), (-0.16, -0.80, 0.36, 52)):
++        # 4a. Warm peach-rose capillary subsurface blush along rolled helix tube & plump fleshy earlobe
++        for (du_w, dv_w, rad_w, alp_w) in ((-0.78, 0.30, 0.34, 48), (-0.42, -0.04, 0.28, 30), (-0.14, -0.78, 0.38, 66)):
+             wx_e, wy_e = _euv(du_w, dv_w)
+             rw_px = rad_w * rv_px
+             wg = skia.GradientShader.MakeRadial(
+@@ -4823,7 +4835,59 @@
+                 AntiAlias=True,
+             ),
+         )
+-        for (du_h, dv_h, rad_h, alp_h) in ((0.64, -0.17, 0.15, 90), (0.30, 0.16, 0.14, 72), (-0.08, -0.43, 0.15, 80), (-0.10, -0.78, 0.22, 68)):
++        # 4f. Warm sub-lobular underside separation crease & whisper-soft preauricular cheek-to-tragus contour
++        #     so the plump earlobe & tragus read cleanly against light cheek/jaw skin in strict 90-deg Profile!
++        p_sublobe = skia.Path()
++        for k_l in range(15):
++            a_l = math.radians(226.0 + 76.0 * (k_l / 14.0))
++            px_l, py_l = _euv(0.91 * math.cos(a_l), 0.91 * math.sin(a_l))
++            if k_l == 0:
++                p_sublobe.moveTo(px_l, py_l)
++            else:
++                p_sublobe.lineTo(px_l, py_l)
++        canvas.drawPath(
++            p_sublobe,
++            skia.Paint(
++                Color=skia.ColorSetARGB(int(68 + 18 * _ear_light_k), *ear_cav),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=max(1.5, 0.088 * rv_px),
++                StrokeCap=skia.Paint.kRound_Cap,
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0016 * S),
++                AntiAlias=True,
++            ),
++        )
++        canvas.drawPath(
++            p_sublobe,
++            skia.Paint(
++                Color=skia.ColorSetARGB(int(36 + 14 * _ear_light_k), *ear_deep),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=max(1.1, 0.048 * rv_px),
++                StrokeCap=skia.Paint.kRound_Cap,
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0012 * S),
++                AntiAlias=True,
++            ),
++        )
++        p_preaur = skia.Path()
++        for k_p in range(13):
++            dv_p = -0.48 + 0.96 * (k_p / 12.0)
++            du_p = 0.77 - 0.05 * (dv_p * dv_p)
++            px_p, py_p = _euv(du_p, dv_p)
++            if k_p == 0:
++                p_preaur.moveTo(px_p, py_p)
++            else:
++                p_preaur.lineTo(px_p, py_p)
++        canvas.drawPath(
++            p_preaur,
++            skia.Paint(
++                Color=skia.ColorSetARGB(int(44 + 18 * _ear_light_k), *ear_cav),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=max(1.3, 0.068 * rv_px),
++                StrokeCap=skia.Paint.kRound_Cap,
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0015 * S),
++                AntiAlias=True,
++            ),
++        )
++        for (du_h, dv_h, rad_h, alp_h) in ((0.64, -0.17, 0.15, 96), (0.54, 0.56, 0.15, 76), (0.30, 0.16, 0.14, 74), (-0.08, -0.43, 0.15, 82), (-0.10, -0.76, 0.23, 82)):
+             tx_h, ty_h = _euv(du_h, dv_h)
+             rh_px = rad_h * rv_px
+             hg_e = skia.GradientShader.MakeRadial(
+@@ -5138,7 +5202,7 @@
+         dv = (uu - uc_e) / uv_ru
+         du = (0.935 - vv) / uv_rv
+         rr = np.hypot(du, dv)
+-        m_e = (rr < 1.08).astype(np.float32) * (1.0 - _ss_np(0.94, 1.08, rr)) * (1.0 - _ss_np(0.72, 0.90, du))
++        m_e = (rr < 1.08).astype(np.float32) * (1.0 - _ss_np(0.95, 1.08, rr)) * (1.0 - _ss_np(0.80, 0.95, du))
+         if not np.any(m_e > 0.0):
+             continue
+         helix_arc = _ss_np(-0.56, -0.06, dv) * (1.0 - _ss_np(0.52, 0.88, du) * (1.0 - _ss_np(0.28, 0.64, dv)))
+@@ -5162,10 +5226,15 @@
+         w_antitrag = np.exp(-0.5 * (((du + 0.08) / 0.135) ** 2 + ((dv + 0.43) / 0.102) ** 2))
+         u_slit = 0.27 + 0.21 * (dv + 0.44)
+         w_notch = np.exp(-0.5 * (((du - u_slit) / 0.080) ** 2 + ((dv + 0.44) / 0.120) ** 2))
+-        w_lobe = (1.0 - _ss_np(-0.70, -0.38, dv)) * (0.45 + 0.55 * np.exp(-0.5 * (((du + 0.08) / 0.48) ** 2 + ((dv + 0.78) / 0.23) ** 2)))
++        w_lobe = (1.0 - _ss_np(-0.70, -0.38, dv)) * (0.45 + 0.55 * np.exp(-0.5 * (((du + 0.08) / 0.48) ** 2 + ((dv + 0.76) / 0.22) ** 2)))
++        # Subtle sub-lobular underside fold & whisper-soft preauricular groove for crisp side-profile separation!
++        w_sublobe = np.exp(-0.5 * ((rr - 0.91) / 0.062) ** 2) * (1.0 - _ss_np(-0.76, -0.52, dv)) * (1.0 - _ss_np(0.32, 0.62, du))
++        u_pre = 0.77 - 0.05 * (dv * dv)
++        w_preaur = np.exp(-0.5 * ((du - u_pre) / 0.058) ** 2) * _ss_np(-0.54, -0.34, dv) * (1.0 - _ss_np(0.34, 0.54, dv))
+         h_e = ear_norm_gain * (
+-            0.92 * w_helix + 0.78 * w_crus + 1.02 * w_antihelix + 0.80 * w_tragus + 0.66 * w_antitrag + 0.46 * w_lobe
++            0.92 * w_helix + 0.78 * w_crus + 1.02 * w_antihelix + 0.82 * w_tragus + 0.66 * w_antitrag + 0.52 * w_lobe
+             - 0.76 * w_scapha - 0.68 * w_tf - 0.96 * w_concha - 0.64 * w_cymba - 0.72 * w_meatus - 0.68 * w_notch
++            - 0.34 * w_sublobe - 0.24 * w_preaur
+         )
+         height += h_e * m_e
+ 

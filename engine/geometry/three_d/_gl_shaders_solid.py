@@ -478,13 +478,13 @@ void main() {
                 float thin_lobe = (1.0 - smoothstep(-0.78, -0.34, dv_e)) * (1.0 - smoothstep(0.55, 1.05, r_e));
                 float thick_ant_mask = 1.0 - smoothstep(0.32, 0.64, du_e);
                 float ear_thin = clamp((thin_rim * 0.90 + thin_lobe * 0.85) * thick_ant_mask, 0.0, 1.0);
+                // Strictly backlit-gated cartilage transmission (zero orange-red discoloration under front studio key!)
                 vec3 H_tr_k = normalize(L_key + N_st * 0.36);
-                float tr_k = pow(clamp(dot(V_st, -H_tr_k), 0.0, 1.0), 2.4);
+                float tr_k = pow(clamp(dot(V_st, -H_tr_k), 0.0, 1.0), 2.8);
                 vec3 H_tr_r = normalize(L_rim + N_st * 0.34);
-                float tr_r = pow(clamp(dot(V_st, -H_tr_r), 0.0, 1.0), 2.0);
-                float tr_wrap = clamp((ndl_k + 0.68) / 1.68, 0.0, 1.0) * (1.0 - max(ndl_k, 0.0) * 0.55);
-                float ear_trans = ear_thin * (0.40 * tr_k + 0.52 * tr_r + 0.30 * tr_wrap);
-                sss_glow += baseSrgb * vec3(1.24, 0.35, 0.19) * ear_trans * (0.22 * clamp(u_sss_strength * 3.0, 0.0, 1.0));
+                float tr_r = pow(clamp(dot(V_st, -H_tr_r), 0.0, 1.0), 3.2) * (1.0 - max(ndl_k, 0.0) * 0.78);
+                float ear_trans = ear_thin * (0.35 * tr_k + 0.22 * tr_r);
+                sss_glow += baseSrgb * vec3(1.10, 0.52, 0.36) * ear_trans * (0.045 * clamp(u_sss_strength * 3.0, 0.0, 1.0));
             }
 
             // Dual-lobe GGX satin skin specular (crisp T-zone micro-oil + broad velvety peach-fuzz sheen)

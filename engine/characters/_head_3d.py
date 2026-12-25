@@ -1645,10 +1645,10 @@ def append_welded_head_and_neck_l0(
                 # That guarantees `N = (-dr)*e_x + (dlat)*e_r` rotates smoothly without EVER pinching to zero!
                 if r_idx == 0:
                     lat_k = flare_env * (0.22 * free_c * lobe_stick_m + 0.04 * em_concha)
-                    ao_k = 0.89 + 0.11 * cheek_flat
+                    ao_k = 0.82 + 0.18 * cheek_flat
                 elif r_idx == 1:
                     lat_k = flare_env * (0.52 * free_c * lobe_stick_m + 0.14 * em_concha)
-                    ao_k = 0.94 + 0.06 * cheek_flat
+                    ao_k = 0.90 + 0.10 * cheek_flat
                 elif r_idx == 2:
                     lat_k = flare_env * (0.80 * free_c * lobe_stick_m - 0.02 * em_concha)
                     ao_k = 0.97 + 0.03 * cheek_flat
@@ -1678,28 +1678,28 @@ def append_welded_head_and_neck_l0(
                     fwd_roll_k = ew_w * 0.02 * roll_env
                     ao_k = 0.95 if (helix_w > 0.35 and free_c > 0.45) else 1.00
                 elif r_idx == 6:
-                    # ring_7: Deep Scaphoid Fossa channel + smooth rounded Tragus peak + descending spiral Crus!
+                    # ring_7: Crisp recessed Scaphoid Fossa channel + prominent rounded Tragus peak + spiral Crus!
                     lat_k = flare_env * (
-                        (0.68 * helix_w + 0.78 * lobe_w * lobe_stick_m + 0.72 * max(0.0, 1.0 - helix_w - lobe_w)) * free_c
+                        (0.58 * helix_w + 0.78 * lobe_w * lobe_stick_m + 0.68 * max(0.0, 1.0 - helix_w - lobe_w)) * free_c
                         + 0.12 * hroot_w
-                        + (0.36 * tragus_w + 0.26 * crus_ant_w - 0.16 * notch_w) * open_ant
+                        + (0.42 * tragus_w + 0.30 * crus_ant_w - 0.20 * notch_w) * open_ant
                     )
-                    fwd_roll_k = -ew_w * 0.09 * tragus_w * open_ant
-                    ao_k = 0.92 if (helix_w > 0.35 and free_c > 0.45) else 1.00
+                    fwd_roll_k = -ew_w * 0.11 * tragus_w * open_ant
+                    ao_k = 0.90 if (helix_w > 0.35 and free_c > 0.45) else 1.00
                 elif r_idx == 7:
-                    # ring_8: Broad convex Y-Antihelix dome + Antitragus + Intertragic Notch slit + Crus entering Concha!
+                    # ring_8: Defined convex Y-Antihelix ridge + Antitragus + Intertragic Notch cleft + Crus bridge!
                     lat_k = flare_env * (
-                        (0.88 * anti_w + 0.62 * (1.0 - anti_w) + 0.26 * antitrag_w - 0.22 * notch_w) * free_c
-                        + (0.20 * tragus_w + 0.26 * crus_ant_w + 0.10 * hroot_w - 0.20 * notch_w) * open_ant
+                        (0.98 * anti_w + 0.62 * (1.0 - anti_w) + 0.32 * antitrag_w - 0.26 * notch_w) * free_c
+                        + (0.24 * tragus_w + 0.32 * crus_ant_w + 0.10 * hroot_w - 0.24 * notch_w) * open_ant
                     )
-                    ao_k = 0.99 - 0.05 * notch_w
+                    ao_k = 0.99 - 0.06 * notch_w
                 elif r_idx == 8:
-                    # ring_9: Steep curved Concha Bowl wall (cymba & cavum conchae)
-                    lat_k = flare_env * (0.28 * free_c - 0.12 * open_ant - 0.16 * tragus_w + 0.20 * crus_ant_w)
-                    ao_k = 0.91
+                    # ring_9: Steep curved Concha Bowl wall (cymba & cavum conchae) with clear Crus entry
+                    lat_k = flare_env * (0.24 * free_c - 0.15 * open_ant - 0.18 * tragus_w + 0.28 * crus_ant_w)
+                    ao_k = 0.90
                 else:
                     # ring_10: Deep Concha floor & recessed Acoustic Meatus rim tucked behind the Tragus!
-                    lat_k = flare_env * (-0.06 * free_c - 0.30 * open_ant - 0.14 * tragus_w + 0.14 * crus_ant_w)
+                    lat_k = flare_env * (-0.06 * free_c - 0.30 * open_ant - 0.14 * tragus_w + 0.22 * crus_ant_w)
                     ao_k = 0.87
 
                 pt_k = _ear_pt(sgn_e, du_k, dv_k, lat_k, fwd_roll=fwd_roll_k)
@@ -1795,16 +1795,20 @@ def append_welded_head_and_neck_l0(
                     + (1.0 - tu) * tv * c01[1] + tu * tv * c11[1]
                 )
                 if iv_i == 3:
-                    lat_c = ew_w * (0.075 if iu_i == 2 else -0.075)  # Smooth tapering Crus of Helix into concha (0-bowtie all BodyTypes!)
-                    ao_c = 0.98
+                    # Prominent tapering Crus of Helix bridge cleanly dividing Cymba (iv=4) & Cavum (iv=1..2)!
+                    lat_c = ew_w * (0.16 if iu_i == 2 else 0.02)
+                    ao_c = 0.99
                 elif iu_i == 2 and iv_i == 2:
-                    lat_c = -ew_w * 0.24  # Deep recessed External Acoustic Meatus (refined at L2 UV sculpt!)
+                    lat_c = -ew_w * 0.24  # Deep recessed External Acoustic Meatus tucked behind Tragus
                     ao_c = 0.83
+                elif iv_i == 4:
+                    lat_c = -ew_w * 0.21  # Distinct recessed Cymba Conchae pocket above Crus of Helix
+                    ao_c = 0.85
                 elif iu_i == 2 and iv_i == 1:
                     lat_c = -ew_w * 0.19  # Smooth lower cavum conchae ramp into ear canal
                     ao_c = 0.85
                 else:
-                    lat_c = -ew_w * 0.20  # Deep cupped Concha Bowl floor (cymba / cavum)
+                    lat_c = -ew_w * 0.20  # Deep cupped Concha Bowl floor
                     ao_c = 0.85
                 pt_c = _ear_pt(sgn_e, du_i, dv_i, lat_c)
                 cap_grid[iu_i][iv_i] = builder.add_vert(pt_c, {b_head: 1.0}, tether=1.0, ao=ao_c)
@@ -2113,7 +2117,7 @@ def apply_welded_head_detail_and_harmonic_neck(
             splay_p = math.radians(ear_prof["splay_deg"])
             lat_cos_p, lat_sin_p = math.cos(splay_p), math.sin(splay_p)
             eh_p = float(sp.ear_h)
-            micro_sc = max(0.24, eh_p * 0.052 * ear_prof["micro_scale"])
+            micro_sc = max(0.28, eh_p * 0.060 * ear_prof["micro_scale"])
 
             # Map each ear-front sim vertex directly to its exact subdivided front-ear UV `(u, v)`
             ear_front_uv: Dict[int, Tuple[float, float]] = {}
@@ -2138,21 +2142,22 @@ def apply_welded_head_detail_and_harmonic_neck(
                 du_l = max(-1.05, min(1.05, (0.935 - v_r) / 0.048))
                 h_ef, _, _ = _eval_ear_relief(du_l, dv_l)
                 r_ef = math.hypot(du_l, dv_l)
-                # Keep ENTIRE anterior cheek/temple/jaw transition 100% flush (`du_l > 0.54`, top-to-bottom!)
-                cheek_f = _smootherstep(0.54, 0.80, du_l)
-                w_ef = (1.0 - _smootherstep(0.86, 1.04, r_ef)) * (1.0 - 0.96 * cheek_f)
+                # Keep ENTIRE anterior cheek/temple/jaw border 100% flush (`du_l >= 0.78`) while letting
+                # the Tragus (`du_l ~ 0.64`) and Crus of Helix (`du_l ~ 0.34`) sculpt with full crisp definition!
+                cheek_f = _smootherstep(0.62, 0.84, du_l)
+                w_ef = (1.0 - _smootherstep(0.88, 1.04, r_ef)) * (1.0 - 0.97 * cheek_f)
                 d_lat = h_ef * micro_sc * w_ef
                 # Focused posterior tragus flap overhang (`-Z`) so tragus naturally roofs over ear canal in 3/4 views!
-                w_trg_l2 = math.exp(-0.5 * (((du_l - 0.66) / 0.155) ** 2 + ((dv_l + 0.17) / 0.15) ** 2))
-                trg_overhang = -0.026 * eh_p * ear_prof["micro_scale"] * w_trg_l2
+                w_trg_l2 = math.exp(-0.5 * (((du_l - 0.64) / 0.140) ** 2 + ((dv_l + 0.17) / 0.135) ** 2))
+                trg_overhang = -0.032 * eh_p * ear_prof["micro_scale"] * w_trg_l2
                 sv[vi, 0] = np.float32(px + sgn_v * d_lat * lat_cos_p)
                 sv[vi, 2] = np.float32(pz - d_lat * lat_sin_p + trg_overhang)
-                # Warm peach-rose capillary subsurface glow along outer rolled helix, antihelix & plump earlobe
+                # Ultra-subtle complexion-faithful warmth along thin outer helix & lobe (zero orange rim discoloration!)
                 w_sss = _smootherstep(0.52, 0.96, r_ef) * (1.0 - _smootherstep(0.46, 0.86, du_l))
                 if w_sss > 1e-3:
-                    tint_rgb[vi, 0] = np.float32(1.0 + 0.042 * w_sss)
-                    tint_rgb[vi, 1] = np.float32(1.0 - 0.014 * w_sss)
-                    tint_rgb[vi, 2] = np.float32(1.0 - 0.022 * w_sss)
+                    tint_rgb[vi, 0] = np.float32(1.0 + 0.008 * w_sss)
+                    tint_rgb[vi, 1] = np.float32(1.0 - 0.004 * w_sss)
+                    tint_rgb[vi, 2] = np.float32(1.0 - 0.006 * w_sss)
 
         if is_ear_sim is not None and np.any(is_ear_sim):
             ear_n = compute_normals_numba(sv, mesh.sim_tris)
@@ -2201,29 +2206,37 @@ def apply_welded_head_detail_and_harmonic_neck(
                 )
                 n_k = min(24, blk.shape[1])
                 top_blk = np.partition(blk, -n_k, axis=1)[:, -n_k:]
-                occ_h = np.clip(np.mean(top_blk, axis=1) * 0.56, 0.0, 0.20)
+                # Smooth un-clamped cavity occlusion curve (`1 - exp(-k*raw)`) -> silky continuous AO gradient inside concha!
+                occ_raw = np.mean(top_blk, axis=1)
+                occ_h = 0.27 * (1.0 - np.exp(-occ_raw * 2.6))
                 for ii, vi in enumerate(recv_idx):
                     oh = float(occ_h[ii])
                     if oh <= 0.006:
                         continue
                     is_skull_mastoid = (ii >= n_ear_side)
                     if is_skull_mastoid:
-                        oh_sk = min(0.16, oh * 0.85)
-                        ao_sim[vi] = np.float32(max(0.84, float(ao_sim[vi]) * (1.0 - oh_sk)))
-                        tint_rgb[vi, 0] = np.float32(float(tint_rgb[vi, 0]) * (1.0 + 0.04 * oh_sk))
-                        tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.08 * oh_sk))
-                        tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.13 * oh_sk))
+                        # Richer warm retroauricular mastoid sulcus shadow so ears separate cleanly in 180-deg Back View
+                        oh_sk = min(0.24, oh * 1.12)
+                        ao_sim[vi] = np.float32(max(0.75, float(ao_sim[vi]) * (1.0 - oh_sk)))
+                        tint_rgb[vi, 0] = np.float32(float(tint_rgb[vi, 0]) * (1.0 + 0.03 * oh_sk))
+                        tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.05 * oh_sk))
+                        tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.08 * oh_sk))
                     else:
-                        # Suppress HBAO along the pitched ear forward axis (`fwd_e_v`) so the upper temple helix root
-                        # (shifted backward in world Z by -16.5 deg ear pitch!) stays 100% free of dark HBAO pinching!
-                        fwd_e_v = (float(sv[vi, 2]) - float(sp.ear_z)) * _cp_hb - (float(sv[vi, 1]) - float(sp.ear_y)) * _sp_hb
-                        ant_fade = 1.0 - _smootherstep(eh_o * 0.08, eh_o * 0.20, fwd_e_v)
+                        # Protect ONLY the upper temple helix root (`up > +0.10*eh` & `fwd > 0`) and flush anterior cheek
+                        # apron (`fwd > +0.19*eh`), restoring full 3D HBAO inside the concha, acoustic meatus & notch!
+                        dy_e_v = float(sv[vi, 1]) - float(sp.ear_y)
+                        dz_e_v = float(sv[vi, 2]) - float(sp.ear_z)
+                        up_e_v = dy_e_v * _cp_hb + dz_e_v * _sp_hb
+                        fwd_e_v = -dy_e_v * _sp_hb + dz_e_v * _cp_hb
+                        top_root_prot = _smootherstep(eh_o * 0.10, eh_o * 0.24, up_e_v) * _smootherstep(eh_o * 0.00, eh_o * 0.12, fwd_e_v)
+                        cheek_prot = _smootherstep(eh_o * 0.19, eh_o * 0.28, fwd_e_v)
+                        ant_fade = (1.0 - top_root_prot) * (1.0 - cheek_prot)
                         oh_e = oh * ant_fade
-                        ao_sim[vi] = np.float32(max(0.78, float(ao_sim[vi]) * (1.0 - oh_e)))
-                        # Warm reddish-amber bounce inside true 3D cavities (zero cold/muddy brown crush!)
-                        tint_rgb[vi, 0] = np.float32(float(tint_rgb[vi, 0]) * (1.0 + 0.08 * oh_e))
-                        tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.10 * oh_e))
-                        tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.16 * oh_e))
+                        ao_sim[vi] = np.float32(max(0.62, float(ao_sim[vi]) * (1.0 - oh_e)))
+                        # Natural complexion-matched warm shadow inside true 3D ear folds (zero orange or grey shift!)
+                        tint_rgb[vi, 0] = np.float32(float(tint_rgb[vi, 0]) * (1.0 + 0.04 * oh_e))
+                        tint_rgb[vi, 1] = np.float32(float(tint_rgb[vi, 1]) * (1.0 - 0.05 * oh_e))
+                        tint_rgb[vi, 2] = np.float32(float(tint_rgb[vi, 2]) * (1.0 - 0.09 * oh_e))
 
         # Propagate refined facial AO, eyelid margin tint & exact front-face UVs onto head_skin render vertices
         if np.any(tri_mask_head_skin):
@@ -2712,70 +2725,69 @@ def _eval_ear_relief(du: float, dv: float) -> Tuple[float, float, float]:
     """
     r = math.hypot(du, dv)
 
-    # 1. Rolled outer Helix tube + smooth anterior temple helix root
+    # 1. Crisp rolled outer Helix tube + smooth anterior temple helix root
     helix_arc = _smoothstep(-0.56, -0.06, dv) * (1.0 - _smoothstep(0.52, 0.88, du) * (1.0 - _smoothstep(0.28, 0.64, dv)))
-    w_helix = _gauss(r - 0.90, 0.105) * helix_arc
-    d_hroot = math.hypot((du - 0.56) / 0.24, (dv - (0.58 + 0.14 * (0.56 - du))) / 0.11)
-    w_helix = min(1.20, w_helix + 0.48 * math.exp(-0.5 * d_hroot * d_hroot))
+    w_helix = _gauss(r - 0.90, 0.092) * helix_arc
+    d_hroot = math.hypot((du - 0.54) / 0.22, (dv - (0.58 + 0.14 * (0.54 - du))) / 0.095)
+    w_helix = min(1.25, w_helix + 0.54 * math.exp(-0.5 * d_hroot * d_hroot))
 
-    # 2. Curved Crus of Helix emerging out of concha into anterior helix root
-    v_crus = 0.10 + 0.28 * max(0.0, du - 0.02)
-    d_crus = math.hypot((du - 0.34) / 0.32, (dv - v_crus) / 0.088)
+    # 2. Sculpted Crus of Helix bridge emerging cleanly out of concha into anterior helix root
+    v_crus = 0.09 + 0.26 * max(0.0, du - 0.00)
+    d_crus = math.hypot((du - 0.28) / 0.30, (dv - v_crus) / 0.074)
     w_crus = math.exp(-0.5 * d_crus * d_crus)
 
-    # 3. Narrow, crisp Scaphoid Fossa crescent tucked directly underneath the superior & posterior rolled helix lip (`r ~ 0.73`)
-    scapha_arc = _smoothstep(-0.48, 0.04, dv) * (1.0 - _smoothstep(0.02, 0.44, du))
-    w_scapha = _gauss(r - 0.73, 0.082) * scapha_arc
+    # 3. Crisp recessed Scaphoid Fossa crescent tucked directly underneath the superior & posterior rolled helix lip
+    scapha_arc = _smoothstep(-0.48, 0.04, dv) * (1.0 - _smoothstep(0.02, 0.42, du))
+    w_scapha = _gauss(r - 0.73, 0.068) * scapha_arc
 
-    # 4. Broad, smooth convex Antihelix dome + broad Superior Crus + sharp overhanging Inferior Crus ledge!
-    u_stem = -0.40 + 0.32 * ((dv + 0.04) ** 2)
-    w_stem = _gauss(du - u_stem, 0.155) * _smoothstep(-0.54, -0.18, dv) * (1.0 - _smoothstep(0.28, 0.48, dv))
-    w_sup_cr = _gauss(du - (-0.26 - 0.08 * (dv - 0.36)), 0.140) * _smoothstep(0.22, 0.40, dv) * (1.0 - _smoothstep(0.70, 0.86, dv))
-    v_inf_c = 0.32 + 0.24 * (du + 0.24)
-    w_inf_cr = _gauss(dv - v_inf_c, 0.078) * _smoothstep(-0.34, -0.10, du) * (1.0 - _smoothstep(0.24, 0.44, du))
-    w_antihelix = min(1.30, w_stem + 0.92 * w_sup_cr + 0.98 * w_inf_cr)
+    # 4. Sculpted Y-Antihelix: crisp curved stem bifurcating into broad Superior Crus & sharp overhanging Inferior Crus!
+    u_stem = -0.41 + 0.30 * ((dv + 0.04) ** 2)
+    w_stem = _gauss(du - u_stem, 0.125) * _smoothstep(-0.52, -0.18, dv) * (1.0 - _smoothstep(0.26, 0.44, dv))
+    w_sup_cr = _gauss(du - (-0.27 - 0.09 * (dv - 0.36)), 0.115) * _smoothstep(0.22, 0.38, dv) * (1.0 - _smoothstep(0.70, 0.85, dv))
+    v_inf_c = 0.34 + 0.23 * (du + 0.24)
+    w_inf_cr = _gauss(dv - v_inf_c, 0.064) * _smoothstep(-0.34, -0.12, du) * (1.0 - _smoothstep(0.22, 0.40, du))
+    w_antihelix = min(1.38, w_stem + 0.96 * w_sup_cr + 1.08 * w_inf_cr)
 
-    # 5. Deep Triangular Fossa pocket cradled cleanly inside the upper Y-fork
-    d_tf = math.hypot((du - 0.04) / 0.16, (dv - 0.56) / 0.12)
+    # 5. Distinct Triangular Fossa pocket cradled cleanly inside the upper Y-fork
+    d_tf = math.hypot((du - 0.03) / 0.145, (dv - 0.56) / 0.105)
     w_tf = math.exp(-0.5 * d_tf * d_tf)
 
     # 6. Deep Eccentric Concha Bowl (`cymba` tucked under inferior crus + `cavum`) & recessed Acoustic Meatus
-    d_concha = math.hypot((du - 0.14) / 0.30, (dv + 0.06) / 0.28)
+    d_concha = math.hypot((du - 0.15) / 0.27, (dv + 0.11) / 0.23)
     w_concha = math.exp(-0.5 * d_concha * d_concha)
-    d_cymba = math.hypot((du - 0.08) / 0.23, (dv - 0.22) / 0.105)
+    d_cymba = math.hypot((du - 0.06) / 0.21, (dv - 0.23) / 0.088)
     w_cymba = math.exp(-0.5 * d_cymba * d_cymba)
-    d_meatus = math.hypot((du - 0.34) / 0.15, (dv + 0.15) / 0.15)
+    d_meatus = math.hypot((du - 0.34) / 0.135, (dv + 0.16) / 0.135)
     w_meatus = math.exp(-0.5 * d_meatus * d_meatus)
 
     # 7. Crisp Anterior Tragus prominence shielding the ear canal on flush cheek border
-    d_tragus = math.hypot((du - 0.66) / 0.155, (dv + 0.17) / 0.15)
+    d_tragus = math.hypot((du - 0.64) / 0.138, (dv + 0.17) / 0.132)
     w_tragus = math.exp(-0.5 * d_tragus * d_tragus)
 
-    # 8. Rounded Antitragus prominence & narrow diagonal-vertical Intertragic Notch slit above plump earlobe!
-    d_antitrag = math.hypot((du + 0.08) / 0.155, (dv + 0.42) / 0.115)
+    # 8. Sculpted Antitragus prominence & narrow diagonal-vertical Intertragic Notch cleft above plump earlobe!
+    d_antitrag = math.hypot((du + 0.08) / 0.135, (dv + 0.43) / 0.102)
     w_antitrag = math.exp(-0.5 * d_antitrag * d_antitrag)
-    # Narrow angled slit running down-and-slightly-forward from ear canal between tragus & antitragus
-    u_slit = 0.28 + 0.22 * (dv + 0.44)
-    d_notch = math.hypot((du - u_slit) / 0.095, (dv + 0.44) / 0.135)
+    u_slit = 0.27 + 0.21 * (dv + 0.44)
+    d_notch = math.hypot((du - u_slit) / 0.080, (dv + 0.44) / 0.120)
     w_notch = math.exp(-0.5 * d_notch * d_notch)
 
     # 9. Plump, softly rounded, bright fleshy Earlobe (Lobule) cushion (`dv < -0.50`)
-    d_lobe = math.hypot((du + 0.08) / 0.50, (dv + 0.78) / 0.24)
+    d_lobe = math.hypot((du + 0.08) / 0.48, (dv + 0.78) / 0.23)
     w_lobe = (1.0 - _smoothstep(-0.70, -0.38, dv)) * (0.45 + 0.55 * math.exp(-0.5 * d_lobe * d_lobe))
 
     h_front = (
-        0.84 * w_helix
-        + 0.54 * w_crus
-        + 0.80 * w_antihelix
-        + 0.66 * w_tragus
-        + 0.52 * w_antitrag
-        + 0.44 * w_lobe
-        - 0.58 * w_scapha
-        - 0.50 * w_tf
+        0.92 * w_helix
+        + 0.78 * w_crus
+        + 1.02 * w_antihelix
+        + 0.80 * w_tragus
+        + 0.66 * w_antitrag
+        + 0.46 * w_lobe
+        - 0.76 * w_scapha
+        - 0.68 * w_tf
         - 0.88 * w_concha
-        - 0.44 * w_cymba
-        - 0.62 * w_meatus
-        - 0.52 * w_notch
+        - 0.60 * w_cymba
+        - 0.60 * w_meatus
+        - 0.68 * w_notch
     )
     rim_blend = _smoothstep(0.89, 1.00, r)
     h_front = h_front * (1.0 - 0.38 * rim_blend) + 0.20 * rim_blend
@@ -4582,19 +4594,30 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         )
 
     # 4. Studio Anatomical Ear Albedo synced 1:1 with `(du, dv)` pinna UV islands
-    #    Let real 3D geometry + HBAO + PBR lighting carry macro form; albedo supplies warm bounce & canal core only!
+    #    Luma-adaptive warm terracotta/sienna cavity shading ensures crisp readability on light skin tones
+    #    without over-darkening medium or deep complexions!
+    _ear_skin_luma = (0.299 * skin_rgb[0] + 0.587 * skin_rgb[1] + 0.114 * skin_rgb[2]) / 255.0
+    _lt_raw = max(0.0, min(1.0, (_ear_skin_luma - 0.56) / 0.28))
+    _ear_light_k = _lt_raw * _lt_raw * (3.0 - 2.0 * _lt_raw)
+    # Complexion-faithful warm ear shadows (proportional RGB ratios so pale, light, medium, tan, olive,
+    # brown, dark & deep skin tones all keep exact cheek hue with natural shadow depth!)
     ear_cav = (
-        clamp_u8(int(skin_rgb[0] * 0.88)),
-        clamp_u8(int(skin_rgb[1] * 0.73)),
-        clamp_u8(int(skin_rgb[2] * 0.65)),
+        clamp_u8(int(skin_rgb[0] * (0.86 - 0.05 * _ear_light_k))),
+        clamp_u8(int(skin_rgb[1] * (0.77 - 0.07 * _ear_light_k))),
+        clamp_u8(int(skin_rgb[2] * (0.71 - 0.08 * _ear_light_k))),
     )
     ear_deep = (
-        clamp_u8(int(skin_rgb[0] * 0.62)),
-        clamp_u8(int(skin_rgb[1] * 0.43)),
-        clamp_u8(int(skin_rgb[2] * 0.36)),
+        clamp_u8(int(skin_rgb[0] * (0.60 - 0.10 * _ear_light_k))),
+        clamp_u8(int(skin_rgb[1] * (0.49 - 0.10 * _ear_light_k))),
+        clamp_u8(int(skin_rgb[2] * (0.42 - 0.09 * _ear_light_k))),
     )
     ear_hi = skin_hi_rgb
-    ear_sss = blush_rgb
+    # Strictly proportional capillary warmth (never additive +22R blush_rgb which discolors tan/brown/deep ears!)
+    ear_sss = (
+        clamp_u8(int(skin_rgb[0] * 1.02)),
+        clamp_u8(int(skin_rgb[1] * 0.93)),
+        clamp_u8(int(skin_rgb[2] * 0.90)),
+    )
     ru_px = 0.092 * S
     rv_px = 0.048 * S
     for ux_e in (0.110 * S, 0.890 * S):
@@ -4603,8 +4626,8 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         def _euv(du_e: float, dv_e: float) -> Tuple[float, float]:
             return (ux_e + dv_e * ru_px, uy_e - du_e * rv_px)
 
-        # 4a. Warm peach-rose capillary subsurface blush along rolled helix tube & plump earlobe
-        for (du_w, dv_w, rad_w, alp_w) in ((-0.78, 0.30, 0.34, 46), (-0.42, -0.04, 0.28, 28), (-0.16, -0.80, 0.36, 52)):
+        # 4a. Whisper-subtle natural capillary warmth along outer helix tube & fleshy earlobe (zero orange rim!)
+        for (du_w, dv_w, rad_w, alp_w) in ((-0.78, 0.30, 0.32, 16), (-0.42, -0.04, 0.26, 12), (-0.14, -0.78, 0.36, 22)):
             wx_e, wy_e = _euv(du_w, dv_w)
             rw_px = rad_w * rv_px
             wg = skia.GradientShader.MakeRadial(
@@ -4614,11 +4637,11 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
             )
             canvas.drawCircle(wx_e, wy_e, rw_px, skia.Paint(Shader=wg, AntiAlias=True))
 
-        # 4b. Soft warm scaphoid fossa tint tucked under rolled helix (reinforces HBAO without dark blotches!)
+        # 4b. Crisp warm scaphoid fossa & inner rolled-helix undercut occlusion crease (complexion-adaptive, zero grey!)
         p_sc = skia.Path()
         for k_s in range(23):
             a_s = math.radians(66.0 + 154.0 * (k_s / 22.0))
-            px_s, py_s = _euv(0.75 * math.cos(a_s), 0.75 * math.sin(a_s))
+            px_s, py_s = _euv(0.74 * math.cos(a_s), 0.74 * math.sin(a_s))
             if k_s == 0:
                 p_sc.moveTo(px_s, py_s)
             else:
@@ -4626,18 +4649,18 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_sc,
             skia.Paint(
-                Color=skia.ColorSetARGB(56, *ear_cav),
+                Color=skia.ColorSetARGB(82, *ear_cav),
                 Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(2.0, 0.130 * rv_px),
+                StrokeWidth=max(1.8, 0.115 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0022 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0017 * S),
                 AntiAlias=True,
             ),
         )
         p_sc_top = skia.Path()
-        for k_s in range(13):
-            a_s = math.radians(74.0 + 76.0 * (k_s / 12.0))
-            px_s, py_s = _euv(0.78 * math.cos(a_s), 0.78 * math.sin(a_s))
+        for k_s in range(19):
+            a_s = math.radians(68.0 + 132.0 * (k_s / 18.0))
+            px_s, py_s = _euv(0.80 * math.cos(a_s), 0.80 * math.sin(a_s))
             if k_s == 0:
                 p_sc_top.moveTo(px_s, py_s)
             else:
@@ -4645,17 +4668,17 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_sc_top,
             skia.Paint(
-                Color=skia.ColorSetARGB(34, *ear_deep),
+                Color=skia.ColorSetARGB(56, *ear_deep),
                 Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(1.4, 0.075 * rv_px),
+                StrokeWidth=max(1.3, 0.062 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0018 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0013 * S),
                 AntiAlias=True,
             ),
         )
 
-        # 4c. Gentle warm concha bowl (`cavum` + `cymba`) & triangular fossa bounce tint
-        for (du_c, dv_c, rad_c, alp_c) in ((0.14, -0.06, 0.34, 68), (0.08, 0.24, 0.22, 58), (0.04, 0.56, 0.18, 46)):
+        # 4c. Defined warm concha bowl (`cavum` + `cymba`), triangular fossa & posterior conchal-wall shadow!
+        for (du_c, dv_c, rad_c, alp_c) in ((0.15, -0.10, 0.31, 90), (0.06, 0.23, 0.20, 80), (0.03, 0.56, 0.16, 70)):
             cx_c, cy_c = _euv(du_c, dv_c)
             r_c = rad_c * rv_px
             cg = skia.GradientShader.MakeRadial(
@@ -4665,10 +4688,11 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
             )
             canvas.drawCircle(cx_c, cy_c, r_c, skia.Paint(Shader=cg, AntiAlias=True))
 
+        # Crisp warm shadow line tucked directly under the overhanging Inferior Crus (cymba roof) & anterior antihelix wall
         p_cym = skia.Path()
         for k_c in range(11):
-            du_c = -0.18 + 0.50 * (k_c / 10.0)
-            dv_c = 0.20 + 0.16 * (du_c + 0.18)
+            du_c = -0.22 + 0.50 * (k_c / 10.0)
+            dv_c = 0.22 + 0.18 * (du_c + 0.22)
             px_c, py_c = _euv(du_c, dv_c)
             if k_c == 0:
                 p_cym.moveTo(px_c, py_c)
@@ -4677,21 +4701,41 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_cym,
             skia.Paint(
-                Color=skia.ColorSetARGB(50, *ear_deep),
+                Color=skia.ColorSetARGB(72, *ear_deep),
                 Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(1.6, 0.095 * rv_px),
+                StrokeWidth=max(1.5, 0.082 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0020 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0015 * S),
+                AntiAlias=True,
+            ),
+        )
+        p_con_wall = skia.Path()
+        for k_w in range(11):
+            dv_w = -0.34 + 0.58 * (k_w / 10.0)
+            du_w = -0.21 + 0.24 * ((dv_w + 0.04) ** 2)
+            px_w, py_w = _euv(du_w, dv_w)
+            if k_w == 0:
+                p_con_wall.moveTo(px_w, py_w)
+            else:
+                p_con_wall.lineTo(px_w, py_w)
+        canvas.drawPath(
+            p_con_wall,
+            skia.Paint(
+                Color=skia.ColorSetARGB(58, *ear_deep),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(1.4, 0.072 * rv_px),
+                StrokeCap=skia.Paint.kRound_Cap,
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0015 * S),
                 AntiAlias=True,
             ),
         )
 
-        # 4d. Compact recessed External Acoustic Meatus core & delicate Intertragic Notch cleft behind Tragus
-        mx_c, my_c = _euv(0.34, -0.15)
-        r_m = 0.15 * rv_px
+        # 4d. Compact recessed External Acoustic Meatus core & crisp Intertragic Notch cleft behind Tragus
+        mx_c, my_c = _euv(0.34, -0.16)
+        r_m = 0.145 * rv_px
         mg = skia.GradientShader.MakeRadial(
             center=skia.Point(mx_c, my_c), radius=r_m,
-            colors=[skia.ColorSetARGB(148, *ear_deep), skia.ColorSetARGB(48, *ear_cav), skia.ColorSetARGB(0, *ear_cav)],
+            colors=[skia.ColorSetARGB(168, *ear_deep), skia.ColorSetARGB(62, *ear_cav), skia.ColorSetARGB(0, *ear_cav)],
             positions=[0.0, 0.52, 1.0],
         )
         canvas.drawCircle(mx_c, my_c, r_m, skia.Paint(Shader=mg, AntiAlias=True))
@@ -4699,7 +4743,7 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         p_slit = skia.Path()
         for k_n in range(9):
             dv_n = -0.22 - 0.34 * (k_n / 8.0)
-            du_n = 0.28 + 0.22 * (dv_n + 0.44)
+            du_n = 0.27 + 0.21 * (dv_n + 0.44)
             px_n, py_n = _euv(du_n, dv_n)
             if k_n == 0:
                 p_slit.moveTo(px_n, py_n)
@@ -4708,20 +4752,20 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_slit,
             skia.Paint(
-                Color=skia.ColorSetARGB(62, *ear_deep),
+                Color=skia.ColorSetARGB(84, *ear_deep),
                 Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(1.5, 0.080 * rv_px),
+                StrokeWidth=max(1.4, 0.072 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0018 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0014 * S),
                 AntiAlias=True,
             ),
         )
 
-        # 4e. Delicate satin highlights on Antihelix, Inferior Crus, Helix tube, Tragus, Antitragus & Earlobe
+        # 4e. Crisp satin cartilage highlights on Y-Antihelix, Inferior Crus, Crus of Helix, Helix tube, Tragus & Lobe
         p_ah = skia.Path()
         for k_a in range(17):
             dv_a = -0.44 + 1.14 * (k_a / 16.0)
-            du_a = (-0.40 + 0.32 * ((dv_a + 0.04) ** 2)) if dv_a <= 0.34 else (-0.26 - 0.08 * (dv_a - 0.36))
+            du_a = (-0.41 + 0.30 * ((dv_a + 0.04) ** 2)) if dv_a <= 0.34 else (-0.27 - 0.09 * (dv_a - 0.36))
             px_a, py_a = _euv(du_a, dv_a)
             if k_a == 0:
                 p_ah.moveTo(px_a, py_a)
@@ -4730,18 +4774,18 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_ah,
             skia.Paint(
-                Color=skia.ColorSetARGB(62, *ear_hi),
+                Color=skia.ColorSetARGB(86, *ear_hi),
                 Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(1.8, 0.115 * rv_px),
+                StrokeWidth=max(1.7, 0.105 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0020 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0016 * S),
                 AntiAlias=True,
             ),
         )
         p_ic = skia.Path()
         for k_i in range(9):
-            du_i = -0.32 + 0.64 * (k_i / 8.0)
-            dv_i = 0.32 + 0.24 * (du_i + 0.24)
+            du_i = -0.32 + 0.62 * (k_i / 8.0)
+            dv_i = 0.34 + 0.23 * (du_i + 0.24)
             px_i, py_i = _euv(du_i, dv_i)
             if k_i == 0:
                 p_ic.moveTo(px_i, py_i)
@@ -4750,11 +4794,32 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_ic,
             skia.Paint(
-                Color=skia.ColorSetARGB(60, *ear_hi),
+                Color=skia.ColorSetARGB(82, *ear_hi),
                 Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(1.5, 0.084 * rv_px),
+                StrokeWidth=max(1.4, 0.076 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0016 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0013 * S),
+                AntiAlias=True,
+            ),
+        )
+        # Sculpted Crus of Helix satin ridge dividing Cymba & Cavum Conchae!
+        p_cr = skia.Path()
+        for k_r in range(9):
+            du_r = 0.02 + 0.50 * (k_r / 8.0)
+            dv_r = 0.09 + 0.26 * du_r
+            px_r, py_r = _euv(du_r, dv_r)
+            if k_r == 0:
+                p_cr.moveTo(px_r, py_r)
+            else:
+                p_cr.lineTo(px_r, py_r)
+        canvas.drawPath(
+            p_cr,
+            skia.Paint(
+                Color=skia.ColorSetARGB(78, *ear_hi),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(1.3, 0.072 * rv_px),
+                StrokeCap=skia.Paint.kRound_Cap,
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0013 * S),
                 AntiAlias=True,
             ),
         )
@@ -4769,15 +4834,67 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_hr,
             skia.Paint(
-                Color=skia.ColorSetARGB(72, *ear_hi),
+                Color=skia.ColorSetARGB(92, *ear_hi),
                 Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(1.8, 0.105 * rv_px),
+                StrokeWidth=max(1.7, 0.096 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0018 * S),
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0015 * S),
                 AntiAlias=True,
             ),
         )
-        for (du_h, dv_h, rad_h, alp_h) in ((0.66, -0.17, 0.16, 72), (0.34, 0.14, 0.15, 58), (-0.08, -0.42, 0.16, 62), (-0.10, -0.78, 0.22, 56)):
+        # 4f. Warm sub-lobular underside separation crease & whisper-soft preauricular cheek-to-tragus contour
+        #     so the plump earlobe & tragus read cleanly against light cheek/jaw skin in strict 90-deg Profile!
+        p_sublobe = skia.Path()
+        for k_l in range(15):
+            a_l = math.radians(226.0 + 76.0 * (k_l / 14.0))
+            px_l, py_l = _euv(0.91 * math.cos(a_l), 0.91 * math.sin(a_l))
+            if k_l == 0:
+                p_sublobe.moveTo(px_l, py_l)
+            else:
+                p_sublobe.lineTo(px_l, py_l)
+        canvas.drawPath(
+            p_sublobe,
+            skia.Paint(
+                Color=skia.ColorSetARGB(int(68 + 18 * _ear_light_k), *ear_cav),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(1.5, 0.088 * rv_px),
+                StrokeCap=skia.Paint.kRound_Cap,
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0016 * S),
+                AntiAlias=True,
+            ),
+        )
+        canvas.drawPath(
+            p_sublobe,
+            skia.Paint(
+                Color=skia.ColorSetARGB(int(36 + 14 * _ear_light_k), *ear_deep),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(1.1, 0.048 * rv_px),
+                StrokeCap=skia.Paint.kRound_Cap,
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0012 * S),
+                AntiAlias=True,
+            ),
+        )
+        p_preaur = skia.Path()
+        for k_p in range(13):
+            dv_p = -0.48 + 0.96 * (k_p / 12.0)
+            du_p = 0.77 - 0.05 * (dv_p * dv_p)
+            px_p, py_p = _euv(du_p, dv_p)
+            if k_p == 0:
+                p_preaur.moveTo(px_p, py_p)
+            else:
+                p_preaur.lineTo(px_p, py_p)
+        canvas.drawPath(
+            p_preaur,
+            skia.Paint(
+                Color=skia.ColorSetARGB(int(44 + 18 * _ear_light_k), *ear_cav),
+                Style=skia.Paint.kStroke_Style,
+                StrokeWidth=max(1.3, 0.068 * rv_px),
+                StrokeCap=skia.Paint.kRound_Cap,
+                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.0015 * S),
+                AntiAlias=True,
+            ),
+        )
+        for (du_h, dv_h, rad_h, alp_h) in ((0.64, -0.17, 0.15, 96), (0.54, 0.56, 0.15, 76), (0.30, 0.16, 0.14, 74), (-0.08, -0.43, 0.15, 82), (-0.10, -0.76, 0.23, 82)):
             tx_h, ty_h = _euv(du_h, dv_h)
             rh_px = rad_h * rv_px
             hg_e = skia.GradientShader.MakeRadial(
@@ -5081,7 +5198,7 @@ def build_head_3d_normal_map(
     uu, vv = np.meshgrid(idx, idx)
     uv_ru, uv_rv = 0.092, 0.048
     ear_prof = _get_ear_archetype_profile(cfg)
-    ear_norm_gain = 0.38 * float(ear_prof["micro_scale"])
+    ear_norm_gain = 0.82 * float(ear_prof["micro_scale"])
 
     def _ss_np(e0: float, e1: float, arr: np.ndarray) -> np.ndarray:
         t = np.clip((arr - e0) / max(1e-6, e1 - e0), 0.0, 1.0)
@@ -5092,34 +5209,39 @@ def build_head_3d_normal_map(
         dv = (uu - uc_e) / uv_ru
         du = (0.935 - vv) / uv_rv
         rr = np.hypot(du, dv)
-        m_e = (rr < 1.08).astype(np.float32) * (1.0 - _ss_np(0.94, 1.08, rr)) * (1.0 - _ss_np(0.70, 0.88, du))
+        m_e = (rr < 1.08).astype(np.float32) * (1.0 - _ss_np(0.95, 1.08, rr)) * (1.0 - _ss_np(0.80, 0.95, du))
         if not np.any(m_e > 0.0):
             continue
         helix_arc = _ss_np(-0.56, -0.06, dv) * (1.0 - _ss_np(0.52, 0.88, du) * (1.0 - _ss_np(0.28, 0.64, dv)))
-        w_hroot = np.exp(-0.5 * (((du - 0.56) / 0.24) ** 2 + ((dv - (0.58 + 0.14 * (0.56 - du))) / 0.11) ** 2))
-        w_helix = np.minimum(1.20, np.exp(-0.5 * ((rr - 0.90) / 0.105) ** 2) * helix_arc + 0.48 * w_hroot)
-        v_crus = 0.10 + 0.28 * np.maximum(0.0, du - 0.02)
-        w_crus = np.exp(-0.5 * (((du - 0.34) / 0.32) ** 2 + ((dv - v_crus) / 0.088) ** 2))
-        scapha_arc = _ss_np(-0.48, 0.04, dv) * (1.0 - _ss_np(0.02, 0.44, du))
-        w_scapha = np.exp(-0.5 * ((rr - 0.73) / 0.082) ** 2) * scapha_arc
-        u_stem = -0.40 + 0.32 * ((dv + 0.04) ** 2)
-        w_stem = np.exp(-0.5 * ((du - u_stem) / 0.155) ** 2) * _ss_np(-0.54, -0.18, dv) * (1.0 - _ss_np(0.28, 0.48, dv))
-        w_sup_cr = np.exp(-0.5 * ((du - (-0.26 - 0.08 * (dv - 0.36))) / 0.140) ** 2) * _ss_np(0.22, 0.40, dv) * (1.0 - _ss_np(0.70, 0.86, dv))
-        v_inf_c = 0.32 + 0.24 * (du + 0.24)
-        w_inf_cr = np.exp(-0.5 * ((dv - v_inf_c) / 0.078) ** 2) * _ss_np(-0.34, -0.10, du) * (1.0 - _ss_np(0.24, 0.44, du))
-        w_antihelix = np.minimum(1.30, w_stem + 0.92 * w_sup_cr + 0.98 * w_inf_cr)
-        w_tf = np.exp(-0.5 * (((du - 0.04) / 0.16) ** 2 + ((dv - 0.56) / 0.12) ** 2))
-        w_concha = np.exp(-0.5 * (((du - 0.14) / 0.30) ** 2 + ((dv + 0.06) / 0.28) ** 2))
-        w_cymba = np.exp(-0.5 * (((du - 0.08) / 0.23) ** 2 + ((dv - 0.22) / 0.105) ** 2))
-        w_meatus = np.exp(-0.5 * (((du - 0.34) / 0.15) ** 2 + ((dv + 0.15) / 0.15) ** 2))
-        w_tragus = np.exp(-0.5 * (((du - 0.66) / 0.155) ** 2 + ((dv + 0.17) / 0.15) ** 2))
-        w_antitrag = np.exp(-0.5 * (((du + 0.08) / 0.155) ** 2 + ((dv + 0.42) / 0.115) ** 2))
-        u_slit = 0.28 + 0.22 * (dv + 0.44)
-        w_notch = np.exp(-0.5 * (((du - u_slit) / 0.095) ** 2 + ((dv + 0.44) / 0.135) ** 2))
-        w_lobe = (1.0 - _ss_np(-0.70, -0.38, dv)) * (0.45 + 0.55 * np.exp(-0.5 * (((du + 0.08) / 0.50) ** 2 + ((dv + 0.78) / 0.24) ** 2)))
+        w_hroot = np.exp(-0.5 * (((du - 0.54) / 0.22) ** 2 + ((dv - (0.58 + 0.14 * (0.54 - du))) / 0.095) ** 2))
+        w_helix = np.minimum(1.25, np.exp(-0.5 * ((rr - 0.90) / 0.092) ** 2) * helix_arc + 0.54 * w_hroot)
+        v_crus = 0.09 + 0.26 * np.maximum(0.0, du - 0.00)
+        w_crus = np.exp(-0.5 * (((du - 0.28) / 0.30) ** 2 + ((dv - v_crus) / 0.074) ** 2))
+        scapha_arc = _ss_np(-0.48, 0.04, dv) * (1.0 - _ss_np(0.02, 0.42, du))
+        w_scapha = np.exp(-0.5 * ((rr - 0.73) / 0.068) ** 2) * scapha_arc
+        u_stem = -0.41 + 0.30 * ((dv + 0.04) ** 2)
+        w_stem = np.exp(-0.5 * ((du - u_stem) / 0.125) ** 2) * _ss_np(-0.52, -0.18, dv) * (1.0 - _ss_np(0.26, 0.44, dv))
+        w_sup_cr = np.exp(-0.5 * ((du - (-0.27 - 0.09 * (dv - 0.36))) / 0.115) ** 2) * _ss_np(0.22, 0.38, dv) * (1.0 - _ss_np(0.70, 0.85, dv))
+        v_inf_c = 0.34 + 0.23 * (du + 0.24)
+        w_inf_cr = np.exp(-0.5 * ((dv - v_inf_c) / 0.064) ** 2) * _ss_np(-0.34, -0.12, du) * (1.0 - _ss_np(0.22, 0.40, du))
+        w_antihelix = np.minimum(1.38, w_stem + 0.96 * w_sup_cr + 1.08 * w_inf_cr)
+        w_tf = np.exp(-0.5 * (((du - 0.03) / 0.145) ** 2 + ((dv - 0.56) / 0.105) ** 2))
+        w_concha = np.exp(-0.5 * (((du - 0.15) / 0.27) ** 2 + ((dv + 0.11) / 0.23) ** 2))
+        w_cymba = np.exp(-0.5 * (((du - 0.06) / 0.21) ** 2 + ((dv - 0.23) / 0.088) ** 2))
+        w_meatus = np.exp(-0.5 * (((du - 0.34) / 0.135) ** 2 + ((dv + 0.16) / 0.135) ** 2))
+        w_tragus = np.exp(-0.5 * (((du - 0.64) / 0.138) ** 2 + ((dv + 0.17) / 0.132) ** 2))
+        w_antitrag = np.exp(-0.5 * (((du + 0.08) / 0.135) ** 2 + ((dv + 0.43) / 0.102) ** 2))
+        u_slit = 0.27 + 0.21 * (dv + 0.44)
+        w_notch = np.exp(-0.5 * (((du - u_slit) / 0.080) ** 2 + ((dv + 0.44) / 0.120) ** 2))
+        w_lobe = (1.0 - _ss_np(-0.70, -0.38, dv)) * (0.45 + 0.55 * np.exp(-0.5 * (((du + 0.08) / 0.48) ** 2 + ((dv + 0.76) / 0.22) ** 2)))
+        # Subtle sub-lobular underside fold & whisper-soft preauricular groove for crisp side-profile separation!
+        w_sublobe = np.exp(-0.5 * ((rr - 0.91) / 0.062) ** 2) * (1.0 - _ss_np(-0.76, -0.52, dv)) * (1.0 - _ss_np(0.32, 0.62, du))
+        u_pre = 0.77 - 0.05 * (dv * dv)
+        w_preaur = np.exp(-0.5 * ((du - u_pre) / 0.058) ** 2) * _ss_np(-0.54, -0.34, dv) * (1.0 - _ss_np(0.34, 0.54, dv))
         h_e = ear_norm_gain * (
-            0.84 * w_helix + 0.54 * w_crus + 0.80 * w_antihelix + 0.66 * w_tragus + 0.52 * w_antitrag + 0.44 * w_lobe
-            - 0.58 * w_scapha - 0.50 * w_tf - 0.88 * w_concha - 0.44 * w_cymba - 0.62 * w_meatus - 0.52 * w_notch
+            0.92 * w_helix + 0.78 * w_crus + 1.02 * w_antihelix + 0.82 * w_tragus + 0.66 * w_antitrag + 0.52 * w_lobe
+            - 0.76 * w_scapha - 0.68 * w_tf - 0.96 * w_concha - 0.64 * w_cymba - 0.72 * w_meatus - 0.68 * w_notch
+            - 0.34 * w_sublobe - 0.24 * w_preaur
         )
         height += h_e * m_e
 
@@ -5232,14 +5354,26 @@ def build_head_3d_roughness_map(
         dv = (uu - uc_e) / 0.092
         du = (0.935 - vv) / 0.048
         rr_e = np.hypot(du, dv)
-        # Matte recessed ear cavities (`0.76`) vs crisp satin sheen on antihelix, rolled helix, tragus & plump lobe!
-        ear_cav_r = np.exp(-0.5 * (((du - 0.16) / 0.34) ** 2 + ((dv + 0.06) / 0.34) ** 2))
-        ear_rim_r = np.exp(-0.5 * ((rr_e - 0.90) / 0.12) ** 2)
-        ear_anti_r = np.exp(-0.5 * (((du + 0.38) / 0.19) ** 2 + ((dv - 0.04) / 0.48) ** 2))
-        ear_tragus_r = np.exp(-0.5 * (((du - 0.66) / 0.16) ** 2 + ((dv + 0.17) / 0.16) ** 2))
+        # Matte recessed ear cavities (`0.84`) vs crisp satin sheen (`0.42..0.46`) on antihelix, helix, crus, tragus & lobe!
+        ear_cav_r = np.minimum(1.0, (
+            np.exp(-0.5 * (((du - 0.15) / 0.30) ** 2 + ((dv + 0.08) / 0.30) ** 2))
+            + 0.70 * np.exp(-0.5 * ((rr_e - 0.73) / 0.075) ** 2) * np.clip((0.40 - du) / 0.40, 0.0, 1.0)
+            + 0.65 * np.exp(-0.5 * (((du - 0.03) / 0.15) ** 2 + ((dv - 0.56) / 0.11) ** 2))
+        ))
+        ear_rim_r = np.exp(-0.5 * ((rr_e - 0.90) / 0.10) ** 2)
+        ear_anti_r = np.exp(-0.5 * (((du + 0.38) / 0.16) ** 2 + ((dv - 0.04) / 0.46) ** 2))
+        ear_crus_r = np.exp(-0.5 * (((du - 0.28) / 0.26) ** 2 + ((dv - (0.09 + 0.26 * np.maximum(0.0, du))) / 0.08) ** 2))
+        ear_tragus_r = np.exp(-0.5 * (((du - 0.64) / 0.14) ** 2 + ((dv + 0.17) / 0.14) ** 2))
         ear_lobe_r = np.exp(-0.5 * (((du + 0.08) / 0.38) ** 2 + ((dv + 0.78) / 0.24) ** 2))
-        ear_ant_fade = 1.0 - np.clip((du - 0.42) / 0.28, 0.0, 1.0)
-        rough += (0.20 * ear_cav_r - 0.15 * ear_rim_r - 0.17 * ear_anti_r - 0.06 * ear_tragus_r - 0.10 * ear_lobe_r) * ear_ant_fade
+        ear_ant_fade = 1.0 - np.clip((du - 0.56) / 0.26, 0.0, 1.0)
+        rough += (
+            0.22 * ear_cav_r
+            - 0.19 * ear_rim_r
+            - 0.22 * ear_anti_r
+            - 0.14 * ear_crus_r
+            - 0.12 * ear_tragus_r
+            - 0.14 * ear_lobe_r
+        ) * ear_ant_fade
     # Azimuth-matched seamless neck roughness:
     #   - At `v = 0.886` (`portal_ring`), matches `head_skin` 1:1 (`0.56` anterior throat -> `0.75` lateral/posterior nape!)
     #     eliminating the 0.15 roughness cliff that caused a visible horizontal seam line across side & back of neck!

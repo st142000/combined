@@ -196,7 +196,11 @@ class _CranialSurfaceCache:
         self.scalp_subdiv_rads: Optional[np.ndarray] = None
         if head is not None and getattr(head, "skin_mesh", None) is not None:
             r_uvs = head.skin_mesh.render_uvs
-            ear_sv = set(np.unique(head.skin_mesh.render_sim_idx[(r_uvs[:, 0] > 0.79) & (r_uvs[:, 1] > 0.88)]).tolist())
+            # Exclude BOTH Left (`u < 0.21`) AND Right (`u > 0.79`) welded 3D ears symmetrically so neither
+            # sideburn can ever be pulled inward toward recessed concha/meatus vertices!
+            ear_sv = set(np.unique(head.skin_mesh.render_sim_idx[
+                ((r_uvs[:, 0] > 0.79) | (r_uvs[:, 0] < 0.21)) & (r_uvs[:, 1] > 0.88)
+            ]).tolist())
             sv = head.skin_mesh.sim_verts
             keep = np.array([
                 (idx not in ear_sv)
@@ -476,10 +480,10 @@ def _hairline_vlat(
     phi_corner = max(0.76, phi_sb - 0.62)
     temple_rec = 0.036 * math.exp(-0.5 * ((ap - phi_corner) / 0.28) ** 2)
     widow_dip = -0.015 * math.exp(-0.5 * (ap / 0.36) ** 2)
-    # Soft organic forehead curve with subtle natural asymmetry along part_pos (never ruler-flat!)
+    # Strictly L/R mirror-symmetric organic forehead curve (even in `phi`, never jagged or lopsided!)
     fore_soft = (
-        -0.010 * math.cos(2.0 * phi - 0.35 * part_pos)
-        - 0.006 * math.sin(5.0 * phi + 0.6)
+        -0.010 * math.cos(2.0 * ap)
+        - 0.004 * math.cos(4.0 * ap)
     ) * math.exp(-0.5 * (ap / 0.80) ** 2)
 
     if style == HairStyle.SHORT:
@@ -663,37 +667,41 @@ def _eval_unified_hair_height_and_ao(
         top_t = hh * (0.068 + 0.018 * crown_round + 0.008 * t_front + 0.008 * t_side_band) * vol
         base_lift = low_t * (1.0 - t_par) + (mid_t * (1.0 - t_cr) + top_t * t_cr) * t_par
 
-        # Decay tousled texture cleanly before the top silhouette (`vl_g` 0.46..0.72) so top curve is 100% smooth!
+        # Decay tousled texture cleanly before the top silhouette (`vl_g` 0.46..0.72) — strictly even in `phi`!
         lobe_env = _smoothstep(0.16, 0.40, tv) * (1.0 - _smootherstep(0.46, 0.72, vl_g))
         tuft_w = (
-            0.50 * math.cos(7.0 * (phi - 0.12 * tv) + 0.8)
-            + 0.30 * math.sin(11.0 * (phi + 0.10 * tv) - 0.4)
-            + 0.20 * math.cos(5.0 * phi + 1.1)
+            0.50 * math.cos(7.0 * ap) * math.cos(0.9 * tv)
+            + 0.30 * math.cos(11.0 * ap) * math.sin(1.2 * tv + 0.4)
+            + 0.20 * math.cos(5.0 * ap)
         )
         extra_sculpt = hh * 0.0065 * vol * tuft_w * lobe_env
         extra_ao = 0.96 + 0.045 * tuft_w * lobe_env
 
-    if style in (HairStyle.MEDIUM, HairStyle.SIDE_PART):
+    if style in (HairStyle.MEDIUM, HairStyle.SIDE_PART) and abs(part_pos) > 1e-4:
         part_phi = max(-0.85, min(0.85, part_pos * 0.85))
         sweep_side = _smoothstep(-0.35, 0.65, (phi - part_phi) * (-1.0 if part_phi >= 0.0 else 1.0))
         sweep_v = _smoothstep(0.32, 0.62, vl_g) * (1.0 - _smootherstep(0.64, 0.88, vl_g))
-        extra_sculpt += hh * 0.0075 * vol * sweep_side * t_front * sweep_v
+        # Confine front part-sweep strictly to the anterior forehead (`ap < 1.12`) so both sideburns,
+        # ear arches, and nape remain 100% mirror-symmetric even on SIDE_PART!
+        sweep_front_gate = 1.0 - _smootherstep(0.75, 1.12, ap)
+        extra_sculpt += hh * 0.0075 * vol * sweep_side * t_front * sweep_v * sweep_front_gate
 
     tex_mul = 1.45 if texture in ("wavy", "curly") else (1.75 if texture == "coily" else 1.0)
     flute_env = _smoothstep(0.08, 0.28, dv) * pole_fade
     vl_norm = max(0.0, min(1.0, (vl_g + 0.35) / 1.35))
-    phi_flow = phi + 0.18 * math.sin(phi) * ((1.0 - vl_norm) ** 1.2)
+    # Even `ap_flow` + pure cosine harmonics -> 100% L/R mirror symmetry & zero front/back derivative kink!
+    ap_flow = ap + 0.18 * math.sin(ap) * ((1.0 - vl_norm) ** 1.2)
     macro_locks = (
-        0.52 * math.cos(6.0 * phi_flow + 0.4)
-        + 0.34 * math.sin(10.0 * phi_flow - 0.9)
-        + 0.22 * math.cos(15.0 * phi_flow + 1.5)
+        0.52 * math.cos(6.0 * ap_flow)
+        + 0.34 * math.cos(10.0 * ap_flow)
+        + 0.22 * math.cos(15.0 * ap_flow)
     )
     micro_locks = (
-        0.55 * math.cos(24.0 * phi_flow - 0.5)
-        + 0.45 * math.sin(36.0 * phi_flow + 1.2)
+        0.55 * math.cos(24.0 * ap_flow)
+        + 0.45 * math.cos(36.0 * ap_flow)
     )
     if texture in ("curly", "coily"):
-        macro_locks += 0.28 * math.sin(vl_norm * (10.0 if texture == "curly" else 16.0) * math.pi + 10.0 * phi)
+        macro_locks += 0.28 * math.cos(vl_norm * (10.0 if texture == "curly" else 16.0) * math.pi) * math.cos(10.0 * ap)
     macro_amp = hh * (0.0038 if is_tight_fade else 0.0056) * tex_mul * flute_env
     micro_amp = hh * (0.0014 if is_tight_fade else 0.0024) * tex_mul * flute_env
     lock_disp = macro_locks * macro_amp + micro_locks * micro_amp
@@ -894,8 +902,8 @@ def _build_unified_long_hair_manifold(
 
             flute_fore_scale = 0.16 + 0.84 * _smoothstep(0.08, 0.58, w_d)
             flute_env = _smoothstep(0.24, 0.56, tv_e) * (1.0 - _smoothstep(0.70, 0.90, tv_e)) * flute_fore_scale
-            phi_fl = phi + 0.14 * math.sin(phi) * (1.0 - tv_e)
-            flute_w = 0.54 * math.cos(14.0 * phi_fl) + 0.30 * math.cos(24.0 * phi_fl + 1.1) + 0.16 * math.sin(34.0 * phi_fl - 0.6)
+            ap_fl = ap + 0.14 * math.sin(ap) * (1.0 - tv_e)
+            flute_w = 0.54 * math.cos(14.0 * ap_fl) + 0.30 * math.cos(24.0 * ap_fl) + 0.16 * math.cos(34.0 * ap_fl)
             flute_r = hh * 0.0032 * flute_w * flute_env
             rad_dir = p - np.array([0.0, min(cy, p[1]), cz], dtype=np.float64)
             rl = float(np.linalg.norm(rad_dir))
@@ -1096,11 +1104,17 @@ def _build_unified_long_hair_manifold(
     uvs.append([0.5, 0.02])
     is_interior.append(True)
 
+    # Mirror quad triangulation diagonals across sagittal midline (`i < n_phi // 2` vs `>= n_phi // 2`)
+    # so Left & Right side silhouettes & hairline intersections are topologically 100% identical!
+    half_phi_l = n_phi // 2
     for j in range(n_tot_rows - 1):
         for i in range(n_cols - 1):
             a, b = int(grid_idx[j, i]), int(grid_idx[j, i + 1])
             c, d = int(grid_idx[j + 1, i + 1]), int(grid_idx[j + 1, i])
-            tris.append([a, b, c]); tris.append([a, c, d])
+            if i < half_phi_l:
+                tris.append([a, b, c]); tris.append([a, c, d])
+            else:
+                tris.append([a, b, d]); tris.append([b, c, d])
     for i in range(n_cols - 1):
         tris.append([int(grid_idx[n_tot_rows - 1, i]), int(grid_idx[n_tot_rows - 1, i + 1]), v_pole])
 
@@ -1329,11 +1343,17 @@ def _build_unified_hair_manifold(
     uvs.append([0.5, 0.02])
     is_interior.append(True)
 
+    # Mirror quad triangulation diagonals across sagittal midline (`i < n_phi // 2` vs `>= n_phi // 2`)
+    # so Left & Right sideburns and ear arches share 100% identical mirrored triangle edges!
+    half_phi_u = n_phi // 2
     for j in range(n_lat - 1):
         for i in range(n_cols - 1):
             a, b = int(grid_idx[j, i]), int(grid_idx[j, i + 1])
             c, d = int(grid_idx[j + 1, i + 1]), int(grid_idx[j + 1, i])
-            tris.append([a, b, c]); tris.append([a, c, d])
+            if i < half_phi_u:
+                tris.append([a, b, c]); tris.append([a, c, d])
+            else:
+                tris.append([a, b, d]); tris.append([b, c, d])
 
     j_top = n_lat - 1
     for i in range(n_cols - 1):
@@ -1588,11 +1608,8 @@ def build_anatomical_hair_3d(
     texture = str(getattr(config, "hair_texture", "straight") if config is not None else "straight").lower()
     volume = float(getattr(config, "hair_volume", 1.0) if config is not None else 1.0)
     part_pos = float(getattr(config, "hair_part_position", 0.0) if config is not None else 0.0)
-    if abs(part_pos) < 1e-4:
-        if style == HairStyle.SIDE_PART:
-            part_pos = -0.55
-        elif style == HairStyle.MEDIUM:
-            part_pos = -0.35
+    if abs(part_pos) < 1e-4 and style == HairStyle.SIDE_PART:
+        part_pos = -0.55
 
     cache = _CranialSurfaceCache(sp, config, head=head)
     cap_v, cap_n, cap_c, cap_uv, cap_t = _build_unified_hair_manifold(
