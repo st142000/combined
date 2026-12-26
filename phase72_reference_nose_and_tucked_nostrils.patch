@@ -1,0 +1,289 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -786,47 +786,49 @@
+             dors_line = max(0.0, (0.04 + 0.96 * t_lin) - scoop_k * (math.sin(math.pi * t_lin) ** 1.35))
+             w_br_fade = 1.0 - _smootherstep(0.76, 1.24, t_br)
+ 
+-            # Slender hourglass keystone dorsal ridge + broadly sloped anatomical lateral nasal sidewalls
+-            # (`wall_w = 0.72` at upper radix smoothly blending into medial canthus -> zero vertical cliff beside nose!)
+-            keystone = 1.0 - 0.18 * math.sin(math.pi * (t_lin ** 0.90))
+-            dors_w = sp.nose_w * (0.28 + 0.09 * (t_lin ** 1.10)) * keystone
+-            wall_w = sp.nose_w * (0.72 + 0.24 * (t_lin ** 0.95))
+-
+-            w_dors_x = _supergauss(dx_f, dors_w, p=2.4)
++            # Phase 72 Defined Dorsal Ridge + Cleanly Shaded Lateral Nasal Sidewalls:
++            # Narrower dorsal crest (`0.23..0.30*nw`) & crisper dorsal-to-sidewall turn give authentic 3-plane studio
++            # nose lighting (bright center highlight + softly shaded sidewalls) instead of a broad flat mound!
++            keystone = 1.0 - 0.19 * math.sin(math.pi * (t_lin ** 0.90))
++            dors_w = sp.nose_w * (0.23 + 0.07 * (t_lin ** 1.10)) * keystone
++            wall_w = sp.nose_w * (0.65 + 0.23 * (t_lin ** 0.95))
++
++            w_dors_x = _supergauss(dx_f, dors_w, p=2.2)
+             # C2 quintic lateral nasal sidewall taper (zero curvature-kink vertical crease where nose meets cheek!)
+-            w_side_x = 1.0 - _smootherstep(0.0, max(1e-4, wall_w * 1.14), abs_x)
+-            z += f_mask * w_n_env * protrude_base * dors_line * w_br_fade * (0.46 * w_dors_x + 0.54 * w_side_x)
+-
+-            # 3b. Restored Pre-Phase3m Softly Rounded Spherical Nasal Tip Lobule + Smooth Infratip Roll
+-            tip_sig_x = sp.nose_w * (0.49 if (is_fem_s or sp.is_child) else 0.47)
+-            tip_sig_y = nose_h * (0.270 if sp.is_child else 0.255)
+-            w_tip = _gauss(dx_f, tip_sig_x) * _gauss(y - (y_ntip - nose_h * 0.018), tip_sig_y)
+-            w_infra = _gauss(dx_f, sp.nose_w * 0.38) * _gauss(y - (y_ntip - nose_h * 0.105), nose_h * 0.135)
+-            z += f_mask * w_n_env * protrude_base * (0.48 * w_tip + 0.15 * w_infra)
+-
+-            # 3c. Phase 71 Sculpted Central Columella Pillar (gently hanging gull-wing center below nostril arch!)
+-            col_y = y_nbase + nose_h * 0.032
+-            w_col = _gauss(dx_f, nw_eff * 0.21) * _gauss(y - col_y, nose_h * 0.092)
++            w_side_x = 1.0 - _smootherstep(0.0, max(1e-4, wall_w * 1.12), abs_x)
++            z += f_mask * w_n_env * protrude_base * dors_line * w_br_fade * (0.56 * w_dors_x + 0.44 * w_side_x)
++
++            # 3b. Phase 72 Cohesive Sculpted Nasal Tip Lobule + Tapered Infratip Roll
++            # Tighter `tip_sig_x` (`0.36..0.38*nw`) eliminates the wide flat pillow tip and focuses a clean rounded tip dome!
++            tip_sig_x = sp.nose_w * (0.38 if (is_fem_s or sp.is_child) else 0.36)
++            tip_sig_y = nose_h * (0.235 if sp.is_child else 0.215)
++            w_tip = _gauss(dx_f, tip_sig_x) * _gauss(y - (y_ntip - nose_h * 0.024), tip_sig_y)
++            w_infra = _gauss(dx_f, sp.nose_w * 0.30) * _gauss(y - (y_ntip - nose_h * 0.112), nose_h * 0.125)
++            z += f_mask * w_n_env * protrude_base * (0.54 * w_tip + 0.17 * w_infra)
++
++            # 3c. Phase 72 Sculpted Hanging Central Columella Pillar (clean gull-wing center below tucked nostril rims!)
++            col_y = y_nbase + nose_h * 0.018
++            w_col = _gauss(dx_f, nw_eff * 0.18) * _gauss(y - col_y, nose_h * 0.088)
+             z += f_mask * w_n_env * protrude_base * 0.34 * w_col
+ 
+-            # 3d. Phase 71 C-Curved Overhanging Alar Wings + Soft-Triangle Bridge (frames tucked underside nostrils!)
+-            ala_y = y_nbase + nose_h * 0.088
+-            y_ala_arc = ala_y + nose_h * 0.042 * _gauss(abs_x - nw_eff * 0.56, nw_eff * 0.24)
+-            w_ala_wing = _gauss(abs_x - nw_eff * 0.74, nw_eff * 0.26) * _gauss(y - y_ala_arc, nose_h * 0.132)
+-            w_ala_bridge = _gauss(abs_x - nw_eff * 0.46, nw_eff * 0.24) * _gauss(y - (y_ntip - nose_h * 0.038), nose_h * 0.128)
+-            z += f_mask * w_n_env * protrude_base * (0.44 * w_ala_wing + 0.24 * w_ala_bridge)
+-
+-            # 3e. Whisper-Subtle Upper Supra-Alar Scroll
+-            sa_x = nw_eff * 0.62
+-            sa_y = y_ntip + nose_h * 0.095
+-            w_sa = _gauss(abs_x - sa_x, nw_eff * 0.18) * _gauss(y - sa_y, nose_h * 0.105)
+-            z -= f_mask * w_n_env * sp.rx * 0.006 * w_sa
++            # 3d. Phase 72 Low-Tucked C-Curved Overhanging Alar Wings + Soft-Triangle Bridge
++            ala_y = y_nbase + nose_h * 0.068
++            y_ala_arc = ala_y + nose_h * 0.036 * _gauss(abs_x - nw_eff * 0.56, nw_eff * 0.24)
++            w_ala_wing = _gauss(abs_x - nw_eff * 0.72, nw_eff * 0.25) * _gauss(y - y_ala_arc, nose_h * 0.118)
++            w_ala_bridge = _gauss(abs_x - nw_eff * 0.44, nw_eff * 0.23) * _gauss(y - (y_ntip - nose_h * 0.044), nose_h * 0.122)
++            z += f_mask * w_n_env * protrude_base * (0.40 * w_ala_wing + 0.24 * w_ala_bridge)
++
++            # 3e. Delicate Upper Supra-Alar Scroll separating tip lobule cleanly from alar wings
++            sa_x = nw_eff * 0.58
++            sa_y = y_ntip + nose_h * 0.082
++            w_sa = _gauss(abs_x - sa_x, nw_eff * 0.17) * _gauss(y - sa_y, nose_h * 0.095)
++            z -= f_mask * w_n_env * sp.rx * 0.010 * w_sa
+ 
+             # 3f. Crisp Outer Alar-Facial Cheek Junction (clean separation of C-curved alar wing from cheek)
+-            grv_x = nw_eff * 1.01
+-            w_grv = _gauss(abs_x - grv_x, nw_eff * 0.15) * _gauss(y - (ala_y + nose_h * 0.015), nose_h * 0.145)
+-            z -= f_mask * w_n_env * sp.rx * 0.018 * w_grv
+-            ao -= 0.026 * w_grv
++            grv_x = nw_eff * 0.99
++            w_grv = _gauss(abs_x - grv_x, nw_eff * 0.145) * _gauss(y - (ala_y + nose_h * 0.018), nose_h * 0.140)
++            z -= f_mask * w_n_env * sp.rx * 0.022 * w_grv
++            ao -= 0.032 * w_grv
+ 
+             # 3g. Soft underside nostrils (disabled when Phase 70 welded 3D nostril vestibules are active!)
+             if not skip_nostril_dent:
+@@ -1591,12 +1593,12 @@
+ 
+     # Align the 10 L0 nasal-base frame vertices (`ix in 4..8, iy in 2..3`) on the base MACRO skull (`_eye_macro_z`)
+     # so `apply_welded_head_detail_and_harmonic_neck` projects nasal relief EXACTLY ONCE!
+-    y_n_bot = max(float(sp.mouth_y) + 0.54 * (y_nbase_n - float(sp.mouth_y)), y_nbase_n - 0.14 * nose_h_n)
++    y_n_bot = max(float(sp.mouth_y) + (0.74 if sp.is_child else 0.54) * (y_nbase_n - float(sp.mouth_y)), y_nbase_n - 0.13 * nose_h_n)
+     y_n_top = y_ntip_n + (0.04 if sp.is_child else 0.05) * nose_h_n
+     y_row4_min = min(float(builder.verts[v_map[(ix_c, 4, n_grid)]][1]) for ix_c in (4, 5, 6, 7, 8))
+     y_n_top = min(y_n_top, y_row4_min - 0.85)
+     x_chk_r = min(float(builder.verts[v_map[(9, 2, n_grid)]][0]), float(builder.verts[v_map[(9, 3, n_grid)]][0]))
+-    x_ala_out = min(nw_n * 0.90, x_chk_r - 0.55)
++    x_ala_out = min(nw_n * (0.86 if sp.is_child else 0.90), x_chk_r - 0.55)
+     x_col_edg = nw_n * 0.20
+     for ix_n, x_tgt_n in ((4, -x_ala_out), (5, -x_col_edg), (6, 0.0), (7, +x_col_edg), (8, +x_ala_out)):
+         for iy_n, y_tgt_n in ((2, y_n_bot), (3, y_n_top)):
+@@ -1612,14 +1614,16 @@
+         n_ring_0 = [v_map[kn_i] for kn_i in n_r0_keys]
+         p0_pts = [np.asarray(builder.verts[vid], dtype=np.float64) for vid in n_ring_0]
+ 
+-        # Ring 1: LOW underside nostril margin right at `nose_base_y`!
+-        #   - Top stations (`k=2,3`): `vv ~ 0.36..0.40` (sits LOW at the bottom arch of the alar wing, NOT on the nose front!)
+-        #   - Bottom stations (`k=0,1`): `vv ~ 0.14` (sits flush on the upper philtrum sill!)
++        # Phase 72 Ring 1: Ultra-Tucked Underside Nostril Slit right at the bottom rim of the nose!
++        #   - Top overhanging alar rim (`k=2,3`) drops down to `vv = 0.24..0.27` (~0.24-0.30u above the sill),
++        #     hiding ~85% of the vestibule from 0-deg front view (matching the reference NEUTRAL portrait!)
++        #     while projecting forward in +Z as a rounded, overhanging alar cartilage arch!
++        #   - Bottom sill (`k=0,1`, `vv = 0.14`) sits completely flush with the philtrum!
+         uv_r1 = (
+-            (0.18, 0.14),  # k=0: medial-bottom (columella-philtrum sill)
+-            (0.76, 0.14),  # k=1: lateral-bottom (alar base sill)
+-            (0.72, 0.36),  # k=2: lateral-top (overhanging alar rim arch)
+-            (0.20, 0.40),  # k=3: medial-top (soft-triangle / infratip rim)
++            (0.20, 0.14),  # k=0: medial-bottom (columella-philtrum sill)
++            (0.74, 0.14),  # k=1: lateral-bottom (alar base sill)
++            (0.70, 0.24),  # k=2: lateral-top (low overhanging alar rim arch)
++            (0.22, 0.27),  # k=3: medial-top (soft-triangle / infratip rim)
+         )
+         p1_pts = []
+         n_ring_1: List[int] = []
+@@ -1631,19 +1635,17 @@
+                 + (1.0 - uu_n) * vv_n * p0_pts[3]
+             )
+             xk, yk = float(p_bilin[0]), float(p_bilin[1])
+-            # Upper alar rim (`k=2,3`) projects slightly forward ahead of the flush sill (`k=0,1`)
+-            dz_rim = float(sp.rx) * (0.016 if k_n in (2, 3) else 0.000)
++            dz_rim = float(sp.rx) * (0.022 if k_n in (2, 3) else 0.000)
+             zk = float(p_bilin[2]) + dz_rim
+             p1_pts.append(np.array([xk, yk, zk], dtype=np.float64))
+             n_ring_1.append(builder.add_vert((float(xk), float(yk), float(zk)), {b_head: 1.0}, tether=1.0, ao=1.0))
+ 
+-        # Ring 2: Inner rounded cartilage lip rolling BACKWARD (-Z) and UPWARD (+Y) BEHIND the overhanging alar rim!
+-        # Notice `y2_top > y1_top` while `z2_top < z1_top` -> creates a real 3D overhanging alar hood!
++        # Ring 2: Inner rounded cartilage lip rolling BACKWARD (-Z) and UPWARD (+Y) BEHIND the overhanging alar hood!
+         r2_specs = (
+-            (0.28 * nw_n, float(p1_pts[0][1]) + 0.024 * nose_h_n, -0.10 * nw_n),
+-            (0.66 * nw_n, float(p1_pts[1][1]) + 0.024 * nose_h_n, -0.11 * nw_n),
+-            (0.60 * nw_n, float(p1_pts[2][1]) + 0.032 * nose_h_n, -0.24 * nw_n),
+-            (0.28 * nw_n, float(p1_pts[3][1]) + 0.038 * nose_h_n, -0.22 * nw_n),
++            (0.28 * nw_n, float(p1_pts[0][1]) + 0.018 * nose_h_n, -0.10 * nw_n),
++            (0.64 * nw_n, float(p1_pts[1][1]) + 0.018 * nose_h_n, -0.11 * nw_n),
++            (0.58 * nw_n, float(p1_pts[2][1]) + 0.052 * nose_h_n, -0.26 * nw_n),
++            (0.28 * nw_n, float(p1_pts[3][1]) + 0.058 * nose_h_n, -0.24 * nw_n),
+         )
+         p2_pts = []
+         n_ring_2: List[int] = []
+@@ -2556,11 +2558,15 @@
+                 # Direct analytical `fz` projection cancels Catmull-Clark backward pullback from `m_ring_5`!
+                 sv[vi, 2] = np.float32(z * (1.0 - w_snap) + fz * w_snap)
+             elif is_nos_rim_v:
+-                # Phase 71 Overhanging Alar Hood vs Flush Sill:
+-                # Outer alar rim (`~is_nostril_cav_sim`) lifts cleanly with full nasal projection so it overhangs
+-                # the nostril cavity; inner bevel (`is_nostril_cav_sim`) stays tucked back by 0.65x so the rounded
+-                # alar edge physically hoods over the opening from 0-deg front view!
+-                rim_scale = 0.65 if (is_nostril_cav_sim is not None and bool(is_nostril_cav_sim[vi])) else 1.00
++                # Phase 72 Overhanging Alar Hood vs Philtrum-Flush Sill:
++                # Upper overhanging alar rim (`y >= nose_base_y`) projects 100% forward so it hoods over the
++                # nostril opening from 0-deg front view, while the lower nostril sill (`y < nose_base_y - 0.05*h`)
++                # tapers smoothly flush with the philtrum (ZERO protruding lower lip under the nostrils!),
++                # and the inner cartilage bevel (`is_nostril_cav_sim`) rolls back at 0.58x behind the hood!
++                _nh_r = max(1e-4, float(sp.eye_y) + float(sp.ry) * 0.045 - float(sp.nose_tip_y))
++                _sill_t = _smootherstep(float(sp.nose_base_y) - 0.075 * _nh_r, float(sp.nose_base_y) - 0.005 * _nh_r, y)
++                _hood_sc = 0.28 + 0.72 * _sill_t
++                rim_scale = (0.58 if (is_nostril_cav_sim is not None and bool(is_nostril_cav_sim[vi])) else 1.00) * _hood_sc
+                 sv[vi, 2] = np.float32(z + (fz - mz) * w_snap * rim_scale)
+             else:
+                 sv[vi, 2] = np.float32(z + (fz - mz) * w_snap)
+@@ -2884,14 +2890,16 @@
+                     is_on_rim = (is_nostril_rim_sim is not None) and bool(is_nostril_rim_sim[vi])
+                     dz_in = max(0.0, z_rim_ref - float(sv[vi, 2]))
+                     dy_in = max(0.0, float(sv[vi, 1]) - (y_nb_ao + 0.01 * nose_h_ao))
+-                    d_raw = math.hypot(dz_in / (0.52 * nw_ao), dy_in / (0.20 * nose_h_ao))
+-                    d_nos = _smootherstep(0.02, 0.80, d_raw)
++                    d_raw = math.hypot(dz_in / (0.62 * nw_ao), dy_in / (0.24 * nose_h_ao))
++                    d_nos = _smootherstep(0.04, 0.92, d_raw)
+                     if is_on_rim:
+-                        d_nos = min(d_nos, 0.38)
+-                    ao_sim[vi] = np.float32(0.82 * (1.0 - d_nos) + 0.10 * d_nos)
+-                    tint_rgb[vi, 0] = np.float32(0.88 * (1.0 - d_nos) + 0.24 * d_nos)
+-                    tint_rgb[vi, 1] = np.float32(0.74 * (1.0 - d_nos) + 0.13 * d_nos)
+-                    tint_rgb[vi, 2] = np.float32(0.70 * (1.0 - d_nos) + 0.11 * d_nos)
++                        d_nos = min(d_nos, 0.28)
++                    # Phase 72 Warm Sienna Complexion-Matched Cavity Shadow (matches reference RGB ~[46, 18, 12],
++                    # ZERO harsh pitch-black holes on the front view while staying rich & deep from below!)
++                    ao_sim[vi] = np.float32(0.88 * (1.0 - d_nos) + 0.36 * d_nos)
++                    tint_rgb[vi, 0] = np.float32(0.94 * (1.0 - d_nos) + 0.56 * d_nos)
++                    tint_rgb[vi, 1] = np.float32(0.83 * (1.0 - d_nos) + 0.35 * d_nos)
++                    tint_rgb[vi, 2] = np.float32(0.79 * (1.0 - d_nos) + 0.30 * d_nos)
+ 
+         # Propagate refined facial AO, eyelid margin tint & exact front-face UVs onto head_skin render vertices
+         if np.any(tri_mask_head_skin):
+@@ -5460,15 +5468,15 @@
+ 
+     # Real 3D nasal dorsum & tip curvature drive shading cleanly (zero painted white highlight blobs!)
+ 
+-    # Soft warm underside & subnasale shadow grounding the connected nasal base cleanly onto the philtrum
+-    snx, sny = _face_xy_to_uv_px(0.0, sp.nose_base_y - sp.ry * 0.014)
++    # Phase 72 Tight Underside Subnasale Grounding Shadow (tucked right beneath columella, zero blurry smudge on philtrum!)
++    snx, sny = _face_xy_to_uv_px(0.0, sp.nose_base_y - sp.ry * 0.004)
+     canvas.save()
+     canvas.translate(snx, sny)
+-    canvas.scale(1.0, 0.45)
+-    sn_r = S * 0.028
++    canvas.scale(1.0, 0.38)
++    sn_r = S * 0.018
+     sng = skia.GradientShader.MakeRadial(
+         center=skia.Point(0.0, 0.0), radius=sn_r,
+-        colors=[skia.ColorSetARGB(52, *skin_deep_sh), skia.ColorSetARGB(0, *skin_deep_sh)],
++        colors=[skia.ColorSetARGB(30, *skin_warm_sh), skia.ColorSetARGB(0, *skin_warm_sh)],
+         positions=[0.0, 1.0],
+     )
+     canvas.drawCircle(0.0, 0.0, sn_r, skia.Paint(Shader=sng, AntiAlias=True))
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -1328,3 +1328,65 @@
+     assert dz_over >= 1.10, f"Alar rim fails to overhang nostril sill (dz={dz_over:+.2f}u)"
+     assert down_angle_deg >= 55.0, f"Nostril opening aims too far forward instead of downward ({down_angle_deg:.1f} deg)"
+     assert abs(z_sill - z_phil) < 0.45, f"Protruding shelf remains below nostril sill (z_sill={z_sill:.2f} vs z_phil={z_phil:.2f})"
++
++
++def test_phase72_reference_nose_definition_and_tucked_non_black_nostrils() -> None:
++    """
++    Locks Phase 72 reference-matched nose & tucked underside nostrils:
++      1. Warm sienna cavity AO floor (`min R >= 0.16`, `R > G >= B`, ZERO pitch-black nostril pills!).
++      2. Overhanging alar hood hides cavity roof cleanly in 0-deg front view (`z_hood - z_sill >= 1.25u`,
++         opening tilted >= 62 deg downward `-Y`, and lower sill flush with philtrum within `0.35u`).
++      3. Compact sculpted nasal tip & slender dorsal bridge maintain strong center-to-sidewall curvature.
++    """
++    from engine.characters import Character3D
++    from engine.characters.three_d.head import _eval_craniofacial_macro, _eval_craniofacial_surface
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    bm = ch.body.mesh
++    sv = bm.sim_verts.astype(np.float64)
++    rc = bm.render_colors
++    rsi = bm.render_sim_idx
++    sim_col = np.zeros((len(sv), 3), dtype=np.float64)
++    sim_cnt = np.zeros(len(sv), dtype=np.float64)
++    np.add.at(sim_col, rsi, rc[:, :3])
++    np.add.at(sim_cnt, rsi, 1.0)
++    sim_col /= np.maximum(1.0, sim_cnt[:, None])
++    is_head = ch.body.body_region_id == 5
++
++    # 1. Warm non-black cavity AO (`R >= 0.16`, never pitch-black `0.02`!)
++    m_cav = (
++        is_head
++        & (sim_col[:, 0] < 0.65)
++        & (sv[:, 0] > 0.0)
++        & (sv[:, 0] < float(sp.nose_w) * 0.95)
++        & (sv[:, 1] > float(sp.nose_base_y) - 1.0)
++        & (sv[:, 1] < float(sp.eye_y) - 1.5)
++        & (sv[:, 2] > float(sp.head_cz) + 5.0)
++    )
++    assert np.any(m_cav)
++    deep_rgb = sim_col[m_cav].min(axis=0)
++    assert float(deep_rgb[0]) >= 0.16, f"Nostril cavity AO too pitch-black (min RGB={deep_rgb.round(3).tolist()})"
++    assert float(deep_rgb[0]) > float(deep_rgb[1]) > float(deep_rgb[2]) * 0.96, f"Nostril cavity lost warm sienna hue ({deep_rgb.round(3).tolist()})"
++
++    # 2. Tucked underside orientation (`>= 62 deg` downward) & philtrum-flush sill
++    col_n = is_head & (np.abs(sv[:, 0] - float(sp.nose_w) * 0.43) < 0.25) & (sv[:, 2] > float(sp.head_cz) + 10.0)
++    m_hood = col_n & (sim_col[:, 0] >= 0.85) & (sv[:, 1] >= float(sp.nose_base_y) - 0.15) & (sv[:, 1] <= float(sp.nose_base_y) + 0.45)
++    m_sill = col_n & (sim_col[:, 0] >= 0.85) & (sv[:, 1] >= float(sp.nose_base_y) - 0.85) & (sv[:, 1] < float(sp.nose_base_y) - 0.35)
++    m_phil = col_n & (sv[:, 1] >= float(sp.nose_base_y) - 1.50) & (sv[:, 1] < float(sp.nose_base_y) - 0.90)
++    z_hood = float(sv[m_hood, 2].max())
++    y_hood = float(sv[m_hood, 1][int(np.argmax(sv[m_hood, 2]))])
++    z_sill = float(np.median(sv[m_sill, 2]))
++    y_sill = float(np.median(sv[m_sill, 1]))
++    z_phil = float(np.median(sv[m_phil, 2]))
++    dz_over = z_hood - z_sill
++    down_deg = math.degrees(math.atan2(dz_over, max(0.05, y_hood - y_sill)))
++    assert dz_over >= 1.25 and down_deg >= 62.0, f"Alar hood overhang too shallow (dz={dz_over:+.2f}u, angle={down_deg:.1f} deg)"
++    assert abs(z_sill - z_phil) < 0.35, f"Lower nostril sill not flush with philtrum (z_sill={z_sill:.2f} vs z_phil={z_phil:.2f})"
++
++    # 3. Sculpted compact tip & slender dorsal bridge (clean center-to-sidewall drop >= 25% by x=0.45*nose_w)
++    v_tip = math.asin(max(-0.999, min(0.999, (float(sp.nose_tip_y) - float(sp.head_cy)) / float(sp.ry)))) / (0.5 * math.pi)
++    dz_0 = _eval_craniofacial_surface(0.0, v_tip, sp, ch.config)[2] - _eval_craniofacial_macro(0.0, v_tip, sp, ch.config)[2]
++    phi_s = math.asin(min(0.95, 0.45 * float(sp.nose_w) / float(sp.rx)))
++    dz_s = _eval_craniofacial_surface(phi_s, v_tip, sp, ch.config)[2] - _eval_craniofacial_macro(phi_s, v_tip, sp, ch.config)[2]
++    assert (dz_0 - dz_s) / max(1e-4, dz_0) >= 0.24, f"Nose tip still too broad/pillowy (drop={(dz_0-dz_s)/dz_0:.2%})"

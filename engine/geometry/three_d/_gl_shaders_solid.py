@@ -176,6 +176,24 @@ float G_SchlickGGX(float NdotV, float NdotL, float rough) {
     return gv * gl;
 }
 
+// ── Phase 74b Mip-Collapse-Proof Albedo Sampling (Preserves Full Trilinear Mipmapping on Small Brows/Lashes!) ──
+// Blocks ONLY catastrophic UV seam spikes (`> 0.24`, e.g. 0.5-1.0 wrap jumps) while preserving full hardware
+// trilinear + anisotropic mipmapping for legitimate small-feature minification (e.g. 6px tall eyebrows: dFdy ~ 0.16)!
+vec4 sampleAlbedoSafe(sampler2D tex, vec2 uv) {
+    vec2 dx = dFdx(uv);
+    vec2 dy = dFdy(uv);
+    float max_g = 0.24;
+    float lx = length(dx);
+    float ly = length(dy);
+    if (lx > max_g) {
+        dx *= (max_g / lx);
+    }
+    if (ly > max_g) {
+        dy *= (max_g / ly);
+    }
+    return textureGrad(tex, uv, dx, dy);
+}
+
 // ── Tangent-Free Screen-Space Normal Perturbation ──
 vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN, float scale) {
     vec3 dp1 = dFdx(worldPos);
@@ -303,7 +321,10 @@ void main() {
     }
 
     if (u_shading_mode == 1) {
-        vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
+        if (u_opacity * v_color.a <= 0.004) {
+            discard;
+        }
+        vec4 albedoSample = (u_use_albedo_tex != 0) ? sampleAlbedoSafe(u_albedo_tex, v_uv) : vec4(1.0);
         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
         float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
         if (u_alpha_pass == 1 && alpha < 0.98) {
@@ -394,7 +415,10 @@ void main() {
         // Combines exact brand sRGB skin fidelity with tangent-space normal maps, glTF-standard roughness
         // maps, RGB channel-shifted subsurface scattering, dual-lobe GGX satin skin sheen, wet corneal
         // clearcoat, and soft studio 3-point + bounce contrast (~74-84 luminance span matching studio references).
-        vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
+        if (u_opacity * v_color.a <= 0.004) {
+            discard;
+        }
+        vec4 albedoSample = (u_use_albedo_tex != 0) ? sampleAlbedoSafe(u_albedo_tex, v_uv) : vec4(1.0);
         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
         float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
         if (u_alpha_pass == 1 && alpha < 0.98) {
@@ -671,11 +695,22 @@ void main() {
         //   - G: per-strand melanin ID    -> natural +-10% warm-cool multi-tonal strand separation
         //   - B: cylindrical fiber micro-AO -> crisp grazing fiber depth without Moire aliasing
         // Seamless 3x horizontal fiber tiling via `textureGrad` (zero seam even under CLAMP_TO_EDGE!)
+        if (u_opacity * v_color.a <= 0.015) {
+            discard;
+        }
         vec2 duv1_h = dFdx(v_uv);
         vec2 duv2_h = dFdy(v_uv);
         vec2 uv_tile = vec2(fract(v_uv.x * 3.0), clamp(v_uv.y, 0.002, 0.998));
         vec2 dtx_h = duv1_h * vec2(3.0, 1.0);
         vec2 dty_h = duv2_h * vec2(3.0, 1.0);
+        float lhx = length(dtx_h);
+        float lhy = length(dty_h);
+        if (lhx > 0.28) {
+            dtx_h *= (0.28 / lhx);
+        }
+        if (lhy > 0.28) {
+            dty_h *= (0.28 / lhy);
+        }
         vec4 albedoSample = (u_use_albedo_tex != 0) ? textureGrad(u_albedo_tex, uv_tile, dtx_h, dty_h) : vec4(1.0);
         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
         vec3 sData = (u_use_roughness_tex != 0) ? textureGrad(u_roughness_tex, uv_tile, dtx_h, dty_h).rgb : vec3(0.5, 0.5, 1.0);
@@ -795,6 +830,9 @@ void main() {
         return;
     }
 
+    if (u_opacity * v_color.a <= 0.004) {
+        discard;
+    }
     vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
     float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
     if (u_alpha_pass == 1 && alpha < 0.98) {

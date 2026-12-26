@@ -35,6 +35,47 @@ from .gl_shaders import (
 )
 
 
+def _dilate_transparent_rgb(arr: np.ndarray, n_iters: int = 8) -> np.ndarray:
+    """
+    Phase 74 Engine-Wide Alpha-Edge RGB Bleed Dilation:
+    Replaces transparent `(0, 0, 0, 0)` RGB texels with their nearest opaque neighbor's RGB
+    while keeping the alpha channel 100% bit-identical. Prevents dark fringes and black
+    mipmap-collapse dots during bilinear filtering and `build_mipmaps()` on ALL alpha atlases!
+    """
+    if arr.ndim != 3 or arr.shape[2] != 4:
+        return arr
+    alpha = arr[:, :, 3]
+    valid = alpha > 0
+    if bool(np.all(valid)) or (not bool(np.any(valid))):
+        return arr
+    out = arr.copy()
+    rgb = out[:, :, :3].astype(np.float32)
+    mask = valid.copy()
+    for _ in range(max(1, int(n_iters))):
+        if bool(np.all(mask)):
+            break
+        acc = np.zeros_like(rgb)
+        cnt = np.zeros(mask.shape, dtype=np.float32)
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)):
+            sy0, sy1 = max(0, -dy), rgb.shape[0] - max(0, dy)
+            sx0, sx1 = max(0, -dx), rgb.shape[1] - max(0, dx)
+            ty0, ty1 = max(0, dy), rgb.shape[0] - max(0, -dy)
+            tx0, tx1 = max(0, dx), rgb.shape[1] - max(0, -dx)
+            m_src = mask[sy0:sy1, sx0:sx1]
+            acc[ty0:ty1, tx0:tx1] += rgb[sy0:sy1, sx0:sx1] * m_src[:, :, None]
+            cnt[ty0:ty1, tx0:tx1] += m_src
+        fill = (~mask) & (cnt > 0.5)
+        if not bool(np.any(fill)):
+            break
+        rgb[fill] = acc[fill] / cnt[fill, None]
+        mask[fill] = True
+    if not bool(np.all(mask)):
+        mean_rgb = rgb[valid].mean(axis=0)
+        rgb[~mask] = mean_rgb
+    out[:, :, :3] = np.clip(np.rint(rgb), 0.0, 255.0).astype(np.uint8)
+    return out
+
+
 def _safe_release_gl(res: Any) -> None:
     """Internal helper to safe release gl."""
     if res is not None:
@@ -259,10 +300,15 @@ class _GL3DBufferMixin:
             arr = np.stack([arr, arr, arr, np.full_like(arr, 255)], axis=-1)
         elif arr.shape[2] == 3:
             arr = np.concatenate([arr, np.full((arr.shape[0], arr.shape[1], 1), 255, dtype=np.uint8)], axis=-1)
+        if tex_attr == "_gl_albedo_tex":
+            arr = _dilate_transparent_rgb(arr)
         arr = np.ascontiguousarray(arr)
         tex = self._ctx.texture((arr.shape[1], arr.shape[0]), 4, arr.tobytes())
         tex.build_mipmaps()
         tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
+        if getattr(mat, "shading_mode", "pbr") in ("studio_skin", "studio_hair", "2d_srgb") or bool(getattr(mat, "clamp_to_edge", False)):
+            tex.repeat_x = False
+            tex.repeat_y = False
         try:
             tex.anisotropy = min(8.0, float(getattr(self._ctx, "max_anisotropy", 8.0)))
         except _GL_OP_ERRS:

@@ -994,7 +994,10 @@ def test_head_3d_studio_pbr_maps_and_feathered_brows() -> None:
     back_b = h1.brow_colors[:, 3] <= 0.01
     assert np.any(front_b) and np.any(back_b), "Eyebrow shell must tag both front hair dome & backface discard verts"
     assert float(h1.brow_uvs[front_b, 0].max() - h1.brow_uvs[front_b, 0].min()) > 0.90
-    assert np.allclose(h1.brow_uvs[back_b], 0.0), "Backface brow vertices must sample transparent (0,0) corner"
+    # Phase 74: Backface brow vertices sit strictly inside the 100% transparent outer safety margin (`u` continuous -> 0 UV jump!)
+    uv_bk = h1.brow_uvs[back_b]
+    in_trans_border = (uv_bk[:, 0] <= 0.02) | (uv_bk[:, 0] >= 0.98) | (uv_bk[:, 1] <= 0.01) | (uv_bk[:, 1] >= 0.99)
+    assert bool(np.all(in_trans_border)), "Backface brow vertices must stay strictly inside transparent safety margins"
     # Zero UV-diagonal jump invariant: NO brow triangle may connect a bottom-edge vertex (`u > 0.05, v > 0.80`)
     # directly to `(0.0, 0.0)` (which would slice across the dark brow center and draw a horizontal line below brows!)
     bt_uv = h1.brow_uvs[h1.brow_tris]
@@ -1270,3 +1273,223 @@ def test_phase70_welded_3d_recessed_nostril_vestibules_and_alar_rims() -> None:
         v_n = 0.06 + 0.82 * (0.5 * (1.0 - math.asin(sin_ps) / (0.5 * math.pi)))
         r_nos = float(rmap[int(np.clip(v_n * 255, 0, 255)), int(np.clip(u_n * 255, 0, 255)), 0]) / 255.0
         assert r_nos >= 0.80, f"{preset}: nostril vestibule not matte enough ({r_nos:.2f})"
+
+
+def test_phase71_underside_facing_nostrils_and_gullwing_nasal_base() -> None:
+    """
+    Locks Phase 71 anatomical nose & nostril orientation:
+      1. Zero L0 nasal-base bowties across adult male, adult female & child presets.
+      2. Overhanging alar hood sits forward in +Z above a philtrum-flush nostril sill (opening faces >= 55 deg downward `-Y`,
+         NOT forward on the front of the nose!) with zero protruding flesh shelf below the nostrils.
+      3. Central columella hangs cleanly below the nostril slits (soft gull-wing silhouette matching reference sheet).
+    """
+    from engine.characters import Character3D
+
+    for preset in ("businessman", "woman_leader", "child"):
+        ch0 = Character3D.from_preset(preset, subdiv_levels=0, include_garment=False, include_hair=False)
+        sp = ch0.head.specs
+        sv0 = ch0.body.mesh.sim_verts.astype(np.float64)
+        sq0 = ch0.body.mesh.sim_quads
+        n_bt = 0
+        for (a, b, c, d) in sq0:
+            ctr = sv0[[a, b, c, d]].mean(axis=0)
+            if abs(ctr[0]) < float(sp.nose_w) * 1.2 and float(sp.mouth_y) + 1.0 < ctr[1] < float(sp.eye_y) - 2.0 and ctr[2] > float(sp.head_cz) + 10.0:
+                n1 = np.cross(sv0[b] - sv0[a], sv0[c] - sv0[a])
+                n2 = np.cross(sv0[c] - sv0[a], sv0[d] - sv0[a])
+                if float(np.dot(n1, n2)) < -1e-4:
+                    n_bt += 1
+        assert n_bt == 0, f"{preset}: {n_bt} L0 nasal-base bowtie quads detected!"
+
+    # Verify underside-facing orientation (`dz_overhang > 1.0u`, plane tilt >= 55 deg downward) on businessman L2
+    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv = bm.sim_verts.astype(np.float64)
+    rc = bm.render_colors
+    rsi = bm.render_sim_idx
+    sim_col = np.zeros((len(sv), 3), dtype=np.float64)
+    sim_cnt = np.zeros(len(sv), dtype=np.float64)
+    np.add.at(sim_col, rsi, rc[:, :3])
+    np.add.at(sim_cnt, rsi, 1.0)
+    sim_col /= np.maximum(1.0, sim_cnt[:, None])
+    is_head = ch.body.body_region_id == 5
+
+    # Right nostril column (`x ~ 0.43 * nose_w`): compare overhanging alar rim vs lower philtrum-flush sill
+    col_n = is_head & (np.abs(sv[:, 0] - float(sp.nose_w) * 0.43) < 0.25) & (sv[:, 2] > float(sp.head_cz) + 10.0)
+    m_hood = col_n & (sim_col[:, 0] >= 0.85) & (sv[:, 1] >= float(sp.nose_base_y) - 0.15) & (sv[:, 1] <= float(sp.nose_base_y) + 0.45)
+    m_sill = col_n & (sim_col[:, 0] >= 0.85) & (sv[:, 1] >= float(sp.nose_base_y) - 0.85) & (sv[:, 1] < float(sp.nose_base_y) - 0.35)
+    m_phil = col_n & (sv[:, 1] >= float(sp.nose_base_y) - 1.50) & (sv[:, 1] < float(sp.nose_base_y) - 0.90)
+    assert np.any(m_hood) and np.any(m_sill) and np.any(m_phil)
+    z_hood = float(sv[m_hood, 2].max())
+    y_hood = float(sv[m_hood, 1][int(np.argmax(sv[m_hood, 2]))])
+    z_sill = float(np.median(sv[m_sill, 2]))
+    y_sill = float(np.median(sv[m_sill, 1]))
+    z_phil = float(np.median(sv[m_phil, 2]))
+    dz_over = z_hood - z_sill
+    dy_open = max(0.05, y_hood - y_sill)
+    down_angle_deg = math.degrees(math.atan2(dz_over, dy_open))
+    assert dz_over >= 1.10, f"Alar rim fails to overhang nostril sill (dz={dz_over:+.2f}u)"
+    assert down_angle_deg >= 55.0, f"Nostril opening aims too far forward instead of downward ({down_angle_deg:.1f} deg)"
+    assert abs(z_sill - z_phil) < 0.45, f"Protruding shelf remains below nostril sill (z_sill={z_sill:.2f} vs z_phil={z_phil:.2f})"
+
+
+def test_phase72_reference_nose_definition_and_tucked_non_black_nostrils() -> None:
+    """
+    Locks Phase 72 reference-matched nose & tucked underside nostrils:
+      1. Warm sienna cavity AO floor (`min R >= 0.16`, `R > G >= B`, ZERO pitch-black nostril pills!).
+      2. Overhanging alar hood hides cavity roof cleanly in 0-deg front view (`z_hood - z_sill >= 1.25u`,
+         opening tilted >= 62 deg downward `-Y`, and lower sill flush with philtrum within `0.35u`).
+      3. Compact sculpted nasal tip & slender dorsal bridge maintain strong center-to-sidewall curvature.
+    """
+    from engine.characters import Character3D
+    from engine.characters.three_d.head import _eval_craniofacial_macro, _eval_craniofacial_surface
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv = bm.sim_verts.astype(np.float64)
+    rc = bm.render_colors
+    rsi = bm.render_sim_idx
+    sim_col = np.zeros((len(sv), 3), dtype=np.float64)
+    sim_cnt = np.zeros(len(sv), dtype=np.float64)
+    np.add.at(sim_col, rsi, rc[:, :3])
+    np.add.at(sim_cnt, rsi, 1.0)
+    sim_col /= np.maximum(1.0, sim_cnt[:, None])
+    is_head = ch.body.body_region_id == 5
+
+    # 1. Warm non-black cavity AO (`R >= 0.16`, never pitch-black `0.02`!)
+    m_cav = (
+        is_head
+        & (sim_col[:, 0] < 0.65)
+        & (sv[:, 0] > 0.0)
+        & (sv[:, 0] < float(sp.nose_w) * 0.95)
+        & (sv[:, 1] > float(sp.nose_base_y) - 1.0)
+        & (sv[:, 1] < float(sp.eye_y) - 1.5)
+        & (sv[:, 2] > float(sp.head_cz) + 5.0)
+    )
+    assert np.any(m_cav)
+    deep_rgb = sim_col[m_cav].min(axis=0)
+    assert float(deep_rgb[0]) >= 0.16, f"Nostril cavity AO too pitch-black (min RGB={deep_rgb.round(3).tolist()})"
+    assert float(deep_rgb[0]) > float(deep_rgb[1]) > float(deep_rgb[2]) * 0.96, f"Nostril cavity lost warm sienna hue ({deep_rgb.round(3).tolist()})"
+
+    # 2. Tucked underside orientation (`>= 62 deg` downward) & philtrum-flush sill
+    col_n = is_head & (np.abs(sv[:, 0] - float(sp.nose_w) * 0.43) < 0.25) & (sv[:, 2] > float(sp.head_cz) + 10.0)
+    m_hood = col_n & (sim_col[:, 0] >= 0.85) & (sv[:, 1] >= float(sp.nose_base_y) - 0.15) & (sv[:, 1] <= float(sp.nose_base_y) + 0.45)
+    m_sill = col_n & (sim_col[:, 0] >= 0.85) & (sv[:, 1] >= float(sp.nose_base_y) - 0.85) & (sv[:, 1] < float(sp.nose_base_y) - 0.35)
+    m_phil = col_n & (sv[:, 1] >= float(sp.nose_base_y) - 1.50) & (sv[:, 1] < float(sp.nose_base_y) - 0.90)
+    z_hood = float(sv[m_hood, 2].max())
+    y_hood = float(sv[m_hood, 1][int(np.argmax(sv[m_hood, 2]))])
+    z_sill = float(np.median(sv[m_sill, 2]))
+    y_sill = float(np.median(sv[m_sill, 1]))
+    z_phil = float(np.median(sv[m_phil, 2]))
+    dz_over = z_hood - z_sill
+    down_deg = math.degrees(math.atan2(dz_over, max(0.05, y_hood - y_sill)))
+    assert dz_over >= 1.25 and down_deg >= 62.0, f"Alar hood overhang too shallow (dz={dz_over:+.2f}u, angle={down_deg:.1f} deg)"
+    assert abs(z_sill - z_phil) < 0.35, f"Lower nostril sill not flush with philtrum (z_sill={z_sill:.2f} vs z_phil={z_phil:.2f})"
+
+    # 3. Sculpted compact tip & slender dorsal bridge (clean center-to-sidewall drop >= 25% by x=0.45*nose_w)
+    v_tip = math.asin(max(-0.999, min(0.999, (float(sp.nose_tip_y) - float(sp.head_cy)) / float(sp.ry)))) / (0.5 * math.pi)
+    dz_0 = _eval_craniofacial_surface(0.0, v_tip, sp, ch.config)[2] - _eval_craniofacial_macro(0.0, v_tip, sp, ch.config)[2]
+    phi_s = math.asin(min(0.95, 0.45 * float(sp.nose_w) / float(sp.rx)))
+    dz_s = _eval_craniofacial_surface(phi_s, v_tip, sp, ch.config)[2] - _eval_craniofacial_macro(phi_s, v_tip, sp, ch.config)[2]
+    assert (dz_0 - dz_s) / max(1e-4, dz_0) >= 0.24, f"Nose tip still too broad/pillowy (drop={(dz_0-dz_s)/dz_0:.2%})"
+
+
+def test_phase73_smooth_nostril_edges_zero_sill_trench_or_corner_pinch() -> None:
+    """
+    Locks Phase 73 C2 nostril-edge continuity:
+      - Zero upward-facing trench ledges (`N.y > +0.22`) below the nostril sill (`y < nose_base_y - 0.32u`)
+      - Zero inward-facing exterior corner pinches (`N.x < -0.22`) on the outer alar wing (`|x| > 0.65 * nose_w`)
+      - Preserves flush sill and steep downward nostril orientation (`>= 65 deg`).
+    """
+    from engine.characters import Character3D
+    from engine.characters.three_d.body import compute_body_skin_normals
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv = bm.sim_verts.astype(np.float64)
+    sn = compute_body_skin_normals(bm.sim_verts, ch.body)
+    rc = bm.render_colors
+    rsi = bm.render_sim_idx
+    sim_col = np.zeros((len(sv), 3), dtype=np.float64)
+    sim_cnt = np.zeros(len(sv), dtype=np.float64)
+    np.add.at(sim_col, rsi, rc[:, :3])
+    np.add.at(sim_cnt, rsi, 1.0)
+    sim_col /= np.maximum(1.0, sim_cnt[:, None])
+    is_head = ch.body.body_region_id == 5
+
+    m_sill_edge = (
+        is_head
+        & (sim_col[:, 0] >= 0.70)
+        & (sv[:, 0] >= float(sp.nose_w) * 0.50)
+        & (sv[:, 0] <= float(sp.nose_w) * 0.90)
+        & (sv[:, 1] >= float(sp.nose_base_y) - 0.85)
+        & (sv[:, 1] <= float(sp.nose_base_y) - 0.32)
+        & (sv[:, 2] > float(sp.head_cz) + 10.0)
+    )
+    assert np.any(m_sill_edge)
+    max_sill_ny = float(sn[m_sill_edge, 1].max())
+    assert max_sill_ny <= 0.22, f"Upward-facing sill trench ledge detected at nostril edge (max N.y={max_sill_ny:+.2f})"
+
+    m_out_ala = (
+        is_head
+        & (sim_col[:, 0] >= 0.85)
+        & (sv[:, 0] >= float(sp.nose_w) * 0.65)
+        & (sv[:, 0] <= float(sp.nose_w) * 0.92)
+        & (sv[:, 1] >= float(sp.nose_base_y) - 0.65)
+        & (sv[:, 1] <= float(sp.nose_base_y) + 0.15)
+        & (sv[:, 2] > float(sp.head_cz) + 10.0)
+    )
+    assert np.any(m_out_ala)
+    min_ala_nx = float(sn[m_out_ala, 0].min())
+    assert min_ala_nx >= -0.22, f"Inward-facing pinch detected on outer lateral alar edge (min N.x={min_ala_nx:+.2f})"
+
+
+def test_phase74_zero_uv_jump_mipmap_collapse_and_alpha_rgb_dilation() -> None:
+    """
+    Locks Phase 74 Global Zero-Dot UV, Mipmap & Alpha-Edge Hardening across the entire character:
+      1. ZERO UV-jump mipmap-collapse triangles (`max |dU| <= 0.06` and `dUV <= 0.28` on every triangle with `alpha > 0.01`)
+         across 3D eyebrows and 3D eyelashes (previously 828 jumping triangles caused black brow/lid specks!).
+      2. Vectorized `_dilate_transparent_rgb()` fills `(0,0,0,0)` RGB with nearest opaque neighbor RGB while keeping
+         the alpha channel 100% bit-identical (zero black fringes during `build_mipmaps()` or bilinear filtering!).
+      3. Shader source uses `sampleAlbedoSafe` (`textureGrad`) + early vertex-alpha discard, and `gl_buffers.py`
+         enforces `GL_CLAMP_TO_EDGE` on non-tiled character atlases (`studio_skin`, `studio_hair`, `2d_srgb`).
+    """
+    from engine.characters import Character3D
+    from engine.geometry.three_d._gl_shaders_solid import _GL3D_SOLID_FRAG_SRC
+    from engine.geometry.three_d.gl_buffers import _dilate_transparent_rgb
+    import inspect
+    import engine.geometry.three_d.gl_buffers as glb_mod
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=True, include_hair=True)
+    for name, verts, tris, uvs, cols, max_du_lim, max_duv_lim in (
+        ("brow", ch.head.brow_verts, ch.head.brow_tris, ch.head.brow_uvs, ch.head.brow_colors, 0.06, 0.28),
+        ("eyelash", ch.head.eyelash_verts, ch.head.eyelash_tris, ch.head.eyelash_uvs, ch.head.eyelash_colors, 0.06, 0.28),
+    ):
+        t = tris.astype(np.int32)
+        a_max = np.maximum.reduce([cols[t[:, 0], 3], cols[t[:, 1], 3], cols[t[:, 2], 3]])
+        vis = a_max > 0.01
+        assert np.any(vis), f"{name}: no visible triangles"
+        uv0, uv1, uv2 = uvs[t[vis, 0]], uvs[t[vis, 1]], uvs[t[vis, 2]]
+        du = np.maximum.reduce([np.abs(uv1[:, 0] - uv0[:, 0]), np.abs(uv2[:, 0] - uv1[:, 0]), np.abs(uv0[:, 0] - uv2[:, 0])])
+        dv = np.maximum.reduce([np.abs(uv1[:, 1] - uv0[:, 1]), np.abs(uv2[:, 1] - uv1[:, 1]), np.abs(uv0[:, 1] - uv2[:, 1])])
+        d_uv = np.hypot(du, dv)
+        assert float(du.max()) <= max_du_lim, f"{name}: horizontal UV jump causes mipmap-collapse dots (max dU={du.max():.3f})"
+        assert float(d_uv.max()) <= max_duv_lim, f"{name}: diagonal UV jump causes mipmap-collapse dots (max dUV={d_uv.max():.3f})"
+
+    # Verify `_dilate_transparent_rgb` eliminates black `(0,0,0,0)` texels while keeping alpha 100% bit-identical
+    img = np.zeros((32, 32, 4), dtype=np.uint8)
+    img[12:20, 12:20, :3] = (92, 64, 42)
+    img[12:20, 12:20, 3] = 255
+    dil = _dilate_transparent_rgb(img)
+    assert np.array_equal(dil[:, :, 3], img[:, :, 3]), "Alpha channel must remain 100% bit-identical"
+    assert np.array_equal(dil[12:20, 12:20, :3], img[12:20, 12:20, :3]), "Opaque RGB pixels must remain untouched"
+    assert np.all(dil[:, :, :3] == np.array([92, 64, 42], dtype=np.uint8)), "Transparent RGB must bleed from opaque color (zero black!)"
+
+    # Verify shader & buffer guards
+    assert "vec4 sampleAlbedoSafe(" in _GL3D_SOLID_FRAG_SRC
+    assert "float max_g = 0.24;" in _GL3D_SOLID_FRAG_SRC, "sampleAlbedoSafe max_g too low causes Moire aliasing on small eyebrows!"
+    assert "if (u_opacity * v_color.a <= 0.004)" in _GL3D_SOLID_FRAG_SRC
+    glb_src = inspect.getsource(glb_mod._GL3DBufferMixin)
+    assert "_dilate_transparent_rgb" in glb_src and "tex.repeat_x = False" in glb_src

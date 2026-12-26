@@ -1,0 +1,314 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -4031,13 +4031,18 @@
+                 p_tip = p_root + curl_dir * l_len - up_n * (l_len * 0.14)
+ 
+             u_tex = max(0.02, min(0.98, t_l))
++            # Phase 74 Zero-UV-Jump Continuous Eyelash Backface UVs:
++            # Keeps `u_tex` strictly continuous onto transparent top/mid/bottom borders so hardware mipmapping
++            # NEVER spikes LOD on lash edges or stamps dark mip-collapse specks onto the upper eyelid!
++            v_tip_edge = 0.004 if is_upper else 0.996
++            v_root_edge = 0.496 if is_upper else 0.504
+             ring_6 = (
+                 (p_root + up_n * (l_th_base * 0.55), card_col,      (u_tex, v_root)),
+                 (p_mid  + up_n * (l_th_base * 0.35), card_col,      (u_tex, v_mid)),
+                 (p_tip  + up_n * (l_th_base * 0.15), card_col,      (u_tex, v_tip)),
+-                (p_tip  - up_n * (l_th_base * 0.15), card_back_col, (0.002, 0.002)),
+-                (p_mid  - up_n * (l_th_base * 0.35), card_back_col, (0.0,   0.0)),
+-                (p_root - up_n * (l_th_base * 0.55), card_back_col, (0.002, 0.002)),
++                (p_tip  - up_n * (l_th_base * 0.15), card_back_col, (u_tex, v_tip_edge)),
++                (p_mid  - up_n * (l_th_base * 0.35), card_back_col, (u_tex, v_mid)),
++                (p_root - up_n * (l_th_base * 0.55), card_back_col, (u_tex, v_root_edge)),
+             )
+             l_starts.append(len(all_v))
+             for pt_v, col_v, uv_v in ring_6:
+@@ -4063,7 +4068,7 @@
+             c_id = len(all_v)
+             all_v.append((float(ctr_p[0]), float(ctr_p[1]), float(ctr_p[2])))
+             all_c.append(card_back_col)
+-            all_uv.append((0.0, 0.0))
++            all_uv.append((0.004 if is_start else 0.996, v_mid))
+             c_fl = flip_l ^ is_start
+             for k in range(n_lr):
+                 kn = (k + 1) % n_lr
+@@ -4500,27 +4505,28 @@
+                 if cur_cl < min_cl:
+                     pt = pt + fh_n[j_nr] * (min_cl - cur_cl)
+                 all_v.append((float(pt[0]), float(pt[1]), float(pt[2])))
++                u_b = max(0.018, min(0.982, t))
+                 if ca >= -0.05:
+-                    # Front hair dome (`k in {0,1,2,3,11,12,13}`): full-resolution UV mapping into `brow_atlas`
+-                    u_b = max(0.018, min(0.982, t))
++                    # Front hair dome (`k in {0,1,2,3,11,12,13}`): full-resolution UV mapping into `brow_atlas`;
++                    # outer cap rings `i in (0, n_seg)` fade smoothly to `alpha = 0.0` inside transparent margins!
+                     v_b = max(0.018, min(0.982, 0.5 * (1.0 - sa)))
+                     all_uv.append((u_b, v_b))
+                     shade = 0.94 + 0.06 * max(0.0, ca)
+-                    all_c.append((shade, shade, shade, 1.0))
+-                elif k == 4:
+-                    # Top transparent UV-perimeter bridge: routes `(u_b, 0.018) -> (0.001, 0.004) -> (0.0, 0.0)`
+-                    # strictly inside the 100% transparent top/left margins (ZERO edge line!)
+-                    all_uv.append((0.001, 0.004))
+-                    all_c.append((0.92, 0.92, 0.92, 0.015))
+-                elif k == 10:
+-                    # Bottom transparent UV-perimeter bridge: routes `(u_b, 0.982) -> (0.001, 0.996) -> (0.0, 0.0)`
+-                    # strictly along the 100% transparent bottom (`v>=0.982`) & left (`u<=0.001`) borders so NO
+-                    # bottom triangle ever interpolates across the dark eyebrow core (eliminates lower brow line 100%!)
+-                    all_uv.append((0.001, 0.996))
+-                    all_c.append((0.92, 0.92, 0.92, 0.015))
++                    a_front = 0.0 if (i == 0 or i == n_seg) else 1.0
++                    all_c.append((shade, shade, shade, a_front))
++                elif k in (4, 5, 6):
++                    # Phase 74 Zero-UV-Jump Top Transparent Margin: keeps `u_b` strictly continuous (ZERO dFdx spike
++                    # -> ZERO mipmap-collapse black dots above eyebrows!) with `alpha = 0.0`!
++                    all_uv.append((u_b, 0.004))
++                    all_c.append((0.92, 0.92, 0.92, 0.0))
++                elif k in (8, 9, 10):
++                    # Phase 74 Zero-UV-Jump Bottom Transparent Margin: keeps `u_b` strictly continuous (ZERO dFdx spike
++                    # -> ZERO mipmap-collapse black dots below eyebrows!) with `alpha = 0.0`!
++                    all_uv.append((u_b, 0.996))
++                    all_c.append((0.92, 0.92, 0.92, 0.0))
+                 else:
+-                    # Inner forehead-facing backface (`k in {5,6,7,8,9}`) samples transparent `(0, 0)` corner
+-                    all_uv.append((0.0, 0.0))
++                    # Rear center seam (`k == 7`): strictly zero alpha on all incident backface triangles
++                    all_uv.append((u_b, 0.004))
+                     all_c.append((0.92, 0.92, 0.92, 0.0))
+ 
+         for i in range(n_seg):
+@@ -4540,12 +4546,13 @@
+             c_id = len(all_v)
+             all_v.append((float(ctr_p[0]), float(ctr_p[1]), float(ctr_p[2])))
+             if end_i == 0:
+-                all_uv.append((0.0, 0.0))
++                # Medial head cap stays strictly in the 100% transparent left margin (`u=0.004`, `a=0.0`, zero UV jump!)
++                all_uv.append((0.004, 0.50))
+                 all_c.append((0.94, 0.94, 0.94, 0.0))
+             else:
+-                # Lateral tail cap stays strictly in the 100% transparent right/top margin (`u>=0.982` / `v<=0.004`)
+-                all_uv.append((0.996, 0.004))
+-                all_c.append((0.94, 0.94, 0.94, 0.012))
++                # Lateral tail cap stays strictly in the 100% transparent right margin (`u=0.996`, `a=0.0`, zero UV jump!)
++                all_uv.append((0.996, 0.50))
++                all_c.append((0.94, 0.94, 0.94, 0.0))
+             for k in range(n_ring):
+                 kn = (k + 1) % n_ring
+                 if flip_c:
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -176,6 +176,22 @@
+     return gv * gl;
+ }
+ 
++// ── Phase 74 Mip-Collapse-Proof Albedo Sampling (Zero Grazing/Seam Dots Everywhere!) ──
++vec4 sampleAlbedoSafe(sampler2D tex, vec2 uv) {
++    vec2 dx = dFdx(uv);
++    vec2 dy = dFdy(uv);
++    float max_g = 0.018;
++    float lx = length(dx);
++    float ly = length(dy);
++    if (lx > max_g) {
++        dx *= (max_g / lx);
++    }
++    if (ly > max_g) {
++        dy *= (max_g / ly);
++    }
++    return textureGrad(tex, uv, dx, dy);
++}
++
+ // ── Tangent-Free Screen-Space Normal Perturbation ──
+ vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN, float scale) {
+     vec3 dp1 = dFdx(worldPos);
+@@ -303,7 +319,10 @@
+     }
+ 
+     if (u_shading_mode == 1) {
+-        vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
++        if (u_opacity * v_color.a <= 0.004) {
++            discard;
++        }
++        vec4 albedoSample = (u_use_albedo_tex != 0) ? sampleAlbedoSafe(u_albedo_tex, v_uv) : vec4(1.0);
+         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
+         float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
+         if (u_alpha_pass == 1 && alpha < 0.98) {
+@@ -394,7 +413,10 @@
+         // Combines exact brand sRGB skin fidelity with tangent-space normal maps, glTF-standard roughness
+         // maps, RGB channel-shifted subsurface scattering, dual-lobe GGX satin skin sheen, wet corneal
+         // clearcoat, and soft studio 3-point + bounce contrast (~74-84 luminance span matching studio references).
+-        vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
++        if (u_opacity * v_color.a <= 0.004) {
++            discard;
++        }
++        vec4 albedoSample = (u_use_albedo_tex != 0) ? sampleAlbedoSafe(u_albedo_tex, v_uv) : vec4(1.0);
+         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
+         float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
+         if (u_alpha_pass == 1 && alpha < 0.98) {
+@@ -671,11 +693,22 @@
+         //   - G: per-strand melanin ID    -> natural +-10% warm-cool multi-tonal strand separation
+         //   - B: cylindrical fiber micro-AO -> crisp grazing fiber depth without Moire aliasing
+         // Seamless 3x horizontal fiber tiling via `textureGrad` (zero seam even under CLAMP_TO_EDGE!)
++        if (u_opacity * v_color.a <= 0.015) {
++            discard;
++        }
+         vec2 duv1_h = dFdx(v_uv);
+         vec2 duv2_h = dFdy(v_uv);
+         vec2 uv_tile = vec2(fract(v_uv.x * 3.0), clamp(v_uv.y, 0.002, 0.998));
+         vec2 dtx_h = duv1_h * vec2(3.0, 1.0);
+         vec2 dty_h = duv2_h * vec2(3.0, 1.0);
++        float lhx = length(dtx_h);
++        float lhy = length(dty_h);
++        if (lhx > 0.045) {
++            dtx_h *= (0.045 / lhx);
++        }
++        if (lhy > 0.045) {
++            dty_h *= (0.045 / lhy);
++        }
+         vec4 albedoSample = (u_use_albedo_tex != 0) ? textureGrad(u_albedo_tex, uv_tile, dtx_h, dty_h) : vec4(1.0);
+         vec3 baseSrgb = clamp(v_color.rgb * albedoSample.rgb, 0.0, 1.0);
+         vec3 sData = (u_use_roughness_tex != 0) ? textureGrad(u_roughness_tex, uv_tile, dtx_h, dty_h).rgb : vec3(0.5, 0.5, 1.0);
+@@ -795,6 +828,9 @@
+         return;
+     }
+ 
++    if (u_opacity * v_color.a <= 0.004) {
++        discard;
++    }
+     vec4 albedoSample = (u_use_albedo_tex != 0) ? texture(u_albedo_tex, v_uv) : vec4(1.0);
+     float alpha = clamp(u_opacity * v_color.a * albedoSample.a, 0.0, 1.0);
+     if (u_alpha_pass == 1 && alpha < 0.98) {
+diff --git a/engine/geometry/three_d/gl_buffers.py b/engine/geometry/three_d/gl_buffers.py
+--- a/engine/geometry/three_d/gl_buffers.py
++++ b/engine/geometry/three_d/gl_buffers.py
+@@ -33,6 +33,47 @@
+     _GL3D_WIRE_FRAG_SRC,
+     _GL3D_WIRE_VERT_SRC,
+ )
++
++
++def _dilate_transparent_rgb(arr: np.ndarray, n_iters: int = 8) -> np.ndarray:
++    """
++    Phase 74 Engine-Wide Alpha-Edge RGB Bleed Dilation:
++    Replaces transparent `(0, 0, 0, 0)` RGB texels with their nearest opaque neighbor's RGB
++    while keeping the alpha channel 100% bit-identical. Prevents dark fringes and black
++    mipmap-collapse dots during bilinear filtering and `build_mipmaps()` on ALL alpha atlases!
++    """
++    if arr.ndim != 3 or arr.shape[2] != 4:
++        return arr
++    alpha = arr[:, :, 3]
++    valid = alpha > 0
++    if bool(np.all(valid)) or (not bool(np.any(valid))):
++        return arr
++    out = arr.copy()
++    rgb = out[:, :, :3].astype(np.float32)
++    mask = valid.copy()
++    for _ in range(max(1, int(n_iters))):
++        if bool(np.all(mask)):
++            break
++        acc = np.zeros_like(rgb)
++        cnt = np.zeros(mask.shape, dtype=np.float32)
++        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)):
++            sy0, sy1 = max(0, -dy), rgb.shape[0] - max(0, dy)
++            sx0, sx1 = max(0, -dx), rgb.shape[1] - max(0, dx)
++            ty0, ty1 = max(0, dy), rgb.shape[0] - max(0, -dy)
++            tx0, tx1 = max(0, dx), rgb.shape[1] - max(0, -dx)
++            m_src = mask[sy0:sy1, sx0:sx1]
++            acc[ty0:ty1, tx0:tx1] += rgb[sy0:sy1, sx0:sx1] * m_src[:, :, None]
++            cnt[ty0:ty1, tx0:tx1] += m_src
++        fill = (~mask) & (cnt > 0.5)
++        if not bool(np.any(fill)):
++            break
++        rgb[fill] = acc[fill] / cnt[fill, None]
++        mask[fill] = True
++    if not bool(np.all(mask)):
++        mean_rgb = rgb[valid].mean(axis=0)
++        rgb[~mask] = mean_rgb
++    out[:, :, :3] = np.clip(np.rint(rgb), 0.0, 255.0).astype(np.uint8)
++    return out
+ 
+ 
+ def _safe_release_gl(res: Any) -> None:
+@@ -259,10 +300,15 @@
+             arr = np.stack([arr, arr, arr, np.full_like(arr, 255)], axis=-1)
+         elif arr.shape[2] == 3:
+             arr = np.concatenate([arr, np.full((arr.shape[0], arr.shape[1], 1), 255, dtype=np.uint8)], axis=-1)
++        if tex_attr == "_gl_albedo_tex":
++            arr = _dilate_transparent_rgb(arr)
+         arr = np.ascontiguousarray(arr)
+         tex = self._ctx.texture((arr.shape[1], arr.shape[0]), 4, arr.tobytes())
+         tex.build_mipmaps()
+         tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
++        if getattr(mat, "shading_mode", "pbr") in ("studio_skin", "studio_hair", "2d_srgb") or bool(getattr(mat, "clamp_to_edge", False)):
++            tex.repeat_x = False
++            tex.repeat_y = False
+         try:
+             tex.anisotropy = min(8.0, float(getattr(self._ctx, "max_anisotropy", 8.0)))
+         except _GL_OP_ERRS:
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -994,7 +994,10 @@
+     back_b = h1.brow_colors[:, 3] <= 0.01
+     assert np.any(front_b) and np.any(back_b), "Eyebrow shell must tag both front hair dome & backface discard verts"
+     assert float(h1.brow_uvs[front_b, 0].max() - h1.brow_uvs[front_b, 0].min()) > 0.90
+-    assert np.allclose(h1.brow_uvs[back_b], 0.0), "Backface brow vertices must sample transparent (0,0) corner"
++    # Phase 74: Backface brow vertices sit strictly inside the 100% transparent outer safety margin (`u` continuous -> 0 UV jump!)
++    uv_bk = h1.brow_uvs[back_b]
++    in_trans_border = (uv_bk[:, 0] <= 0.02) | (uv_bk[:, 0] >= 0.98) | (uv_bk[:, 1] <= 0.01) | (uv_bk[:, 1] >= 0.99)
++    assert bool(np.all(in_trans_border)), "Backface brow vertices must stay strictly inside transparent safety margins"
+     # Zero UV-diagonal jump invariant: NO brow triangle may connect a bottom-edge vertex (`u > 0.05, v > 0.80`)
+     # directly to `(0.0, 0.0)` (which would slice across the dark brow center and draw a horizontal line below brows!)
+     bt_uv = h1.brow_uvs[h1.brow_tris]
+@@ -1441,3 +1444,51 @@
+     assert np.any(m_out_ala)
+     min_ala_nx = float(sn[m_out_ala, 0].min())
+     assert min_ala_nx >= -0.22, f"Inward-facing pinch detected on outer lateral alar edge (min N.x={min_ala_nx:+.2f})"
++
++
++def test_phase74_zero_uv_jump_mipmap_collapse_and_alpha_rgb_dilation() -> None:
++    """
++    Locks Phase 74 Global Zero-Dot UV, Mipmap & Alpha-Edge Hardening across the entire character:
++      1. ZERO UV-jump mipmap-collapse triangles (`max |dU| <= 0.06` and `dUV <= 0.28` on every triangle with `alpha > 0.01`)
++         across 3D eyebrows and 3D eyelashes (previously 828 jumping triangles caused black brow/lid specks!).
++      2. Vectorized `_dilate_transparent_rgb()` fills `(0,0,0,0)` RGB with nearest opaque neighbor RGB while keeping
++         the alpha channel 100% bit-identical (zero black fringes during `build_mipmaps()` or bilinear filtering!).
++      3. Shader source uses `sampleAlbedoSafe` (`textureGrad`) + early vertex-alpha discard, and `gl_buffers.py`
++         enforces `GL_CLAMP_TO_EDGE` on non-tiled character atlases (`studio_skin`, `studio_hair`, `2d_srgb`).
++    """
++    from engine.characters import Character3D
++    from engine.geometry.three_d._gl_shaders_solid import _GL3D_SOLID_FRAG_SRC
++    from engine.geometry.three_d.gl_buffers import _dilate_transparent_rgb
++    import inspect
++    import engine.geometry.three_d.gl_buffers as glb_mod
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=True, include_hair=True)
++    for name, verts, tris, uvs, cols, max_du_lim, max_duv_lim in (
++        ("brow", ch.head.brow_verts, ch.head.brow_tris, ch.head.brow_uvs, ch.head.brow_colors, 0.06, 0.28),
++        ("eyelash", ch.head.eyelash_verts, ch.head.eyelash_tris, ch.head.eyelash_uvs, ch.head.eyelash_colors, 0.06, 0.28),
++    ):
++        t = tris.astype(np.int32)
++        a_max = np.maximum.reduce([cols[t[:, 0], 3], cols[t[:, 1], 3], cols[t[:, 2], 3]])
++        vis = a_max > 0.01
++        assert np.any(vis), f"{name}: no visible triangles"
++        uv0, uv1, uv2 = uvs[t[vis, 0]], uvs[t[vis, 1]], uvs[t[vis, 2]]
++        du = np.maximum.reduce([np.abs(uv1[:, 0] - uv0[:, 0]), np.abs(uv2[:, 0] - uv1[:, 0]), np.abs(uv0[:, 0] - uv2[:, 0])])
++        dv = np.maximum.reduce([np.abs(uv1[:, 1] - uv0[:, 1]), np.abs(uv2[:, 1] - uv1[:, 1]), np.abs(uv0[:, 1] - uv2[:, 1])])
++        d_uv = np.hypot(du, dv)
++        assert float(du.max()) <= max_du_lim, f"{name}: horizontal UV jump causes mipmap-collapse dots (max dU={du.max():.3f})"
++        assert float(d_uv.max()) <= max_duv_lim, f"{name}: diagonal UV jump causes mipmap-collapse dots (max dUV={d_uv.max():.3f})"
++
++    # Verify `_dilate_transparent_rgb` eliminates black `(0,0,0,0)` texels while keeping alpha 100% bit-identical
++    img = np.zeros((32, 32, 4), dtype=np.uint8)
++    img[12:20, 12:20, :3] = (92, 64, 42)
++    img[12:20, 12:20, 3] = 255
++    dil = _dilate_transparent_rgb(img)
++    assert np.array_equal(dil[:, :, 3], img[:, :, 3]), "Alpha channel must remain 100% bit-identical"
++    assert np.array_equal(dil[12:20, 12:20, :3], img[12:20, 12:20, :3]), "Opaque RGB pixels must remain untouched"
++    assert np.all(dil[:, :, :3] == np.array([92, 64, 42], dtype=np.uint8)), "Transparent RGB must bleed from opaque color (zero black!)"
++
++    # Verify shader & buffer guards
++    assert "vec4 sampleAlbedoSafe(" in _GL3D_SOLID_FRAG_SRC
++    assert "if (u_opacity * v_color.a <= 0.004)" in _GL3D_SOLID_FRAG_SRC
++    glb_src = inspect.getsource(glb_mod._GL3DBufferMixin)
++    assert "_dilate_transparent_rgb" in glb_src and "tex.repeat_x = False" in glb_src
