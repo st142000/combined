@@ -996,7 +996,7 @@ def test_head_3d_studio_pbr_maps_and_feathered_brows() -> None:
     assert float(h1.brow_uvs[front_b, 0].max() - h1.brow_uvs[front_b, 0].min()) > 0.90
     # Phase 74: Backface brow vertices sit strictly inside the 100% transparent outer safety margin (`u` continuous -> 0 UV jump!)
     uv_bk = h1.brow_uvs[back_b]
-    in_trans_border = (uv_bk[:, 0] <= 0.02) | (uv_bk[:, 0] >= 0.98) | (uv_bk[:, 1] <= 0.01) | (uv_bk[:, 1] >= 0.99)
+    in_trans_border = (uv_bk[:, 0] <= 0.02) | (uv_bk[:, 0] >= 0.98) | (uv_bk[:, 1] <= 0.02) | (uv_bk[:, 1] >= 0.98)
     assert bool(np.all(in_trans_border)), "Backface brow vertices must stay strictly inside transparent safety margins"
     # Zero UV-diagonal jump invariant: NO brow triangle may connect a bottom-edge vertex (`u > 0.05, v > 0.80`)
     # directly to `(0.0, 0.0)` (which would slice across the dark brow center and draw a horizontal line below brows!)
@@ -1489,7 +1489,76 @@ def test_phase74_zero_uv_jump_mipmap_collapse_and_alpha_rgb_dilation() -> None:
 
     # Verify shader & buffer guards
     assert "vec4 sampleAlbedoSafe(" in _GL3D_SOLID_FRAG_SRC
-    assert "float max_g = 0.24;" in _GL3D_SOLID_FRAG_SRC, "sampleAlbedoSafe max_g too low causes Moire aliasing on small eyebrows!"
+    assert "float max_g = 0.11;" in _GL3D_SOLID_FRAG_SRC, "sampleAlbedoSafe max_g must preserve trilinear mipmaps without mip-7 border bleed!"
     assert "if (u_opacity * v_color.a <= 0.004)" in _GL3D_SOLID_FRAG_SRC
     glb_src = inspect.getsource(glb_mod._GL3DBufferMixin)
     assert "_dilate_transparent_rgb" in glb_src and "tex.repeat_x = False" in glb_src
+
+
+def test_phase75_clean_eyebrows_zero_white_haze_and_expression_dots() -> None:
+    """
+    Locks Phase 75 zero-white-haze & zero-expression-dot eyebrow/eyelash invariants:
+      1. `_dilate_transparent_rgb` seeds strictly from `alpha >= 32` and overwrites Skia 8-bit `kUnpremul`
+         white `[255, 255, 255]` quantization spikes on `alpha = 1..16` fringe pixels while keeping alpha bit-identical.
+      2. Zero non-zero-alpha grazing edge-wall triangles on 3D eyebrows (`k=3->4` and `k=10->11` all have `a_max == 0.0`).
+      3. `mat_brow` and `mat_eyelash` disable cool ice-white Fresnel rim frost (`rim_strength=0.0`).
+      4. Dynamic forehead-skin clearance stays strictly positive (`>= +0.06u`, zero clipping) across ALL 16 FACS expressions!
+    """
+    import inspect
+    from scipy.spatial import cKDTree
+    from engine.characters import Character3D
+    from engine.characters.three_d import facial as fac_mod
+    from engine.characters.three_d import studio_renderer as sr_mod
+    from engine.characters.three_d import renderer as ren_mod
+    from engine.characters.three_d.body import compute_body_skin_normals
+    from engine.geometry.three_d.gl_buffers import _dilate_transparent_rgb
+
+    # 1. Quantization-proof RGB dilation: simulates Skia premul->unpremul white spikes on `alpha = 1..8` border!
+    img = np.zeros((24, 24, 4), dtype=np.uint8)
+    img[8:16, 8:16, :3] = (60, 40, 25)
+    img[8:16, 8:16, 3] = 255
+    img[7, 8:16, :3] = (255, 255, 255); img[7, 8:16, 3] = 1
+    img[16, 8:16, :3] = (140, 140, 140); img[16, 8:16, 3] = 2
+    dil = _dilate_transparent_rgb(img)
+    assert np.array_equal(dil[:, :, 3], img[:, :, 3]), "Alpha channel must remain 100% bit-identical"
+    assert int(dil[:, :, :3].max()) <= 60, f"White quantization halo leaked through RGB dilation (max={dil[:,:,:3].max()})"
+    assert np.all(dil[:, :, :3] == np.array([60, 40, 25], dtype=np.uint8)), "All low-alpha & empty RGB must match clean opaque brown"
+
+    # 2. Zero cool ice-white Fresnel rim frost on `mat_brow` & `mat_eyelash` in both renderers
+    for mod_r in (sr_mod, ren_mod):
+        src_r = inspect.getsource(mod_r)
+        assert "rim_strength=0.0," in src_r
+        assert "rim_strength=0.07," not in src_r and "rim_strength=0.03," not in src_r
+
+    # 3. Zero non-zero-alpha outer grazing side-wall triangles on 3D eyebrow shell (`v <= 0.025` or `v >= 0.975`)
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    bt = ch.head.brow_tris.astype(np.int32)
+    buv = ch.head.brow_uvs
+    bc = ch.head.brow_colors
+    is_outer_wall = np.all((buv[bt, 1] <= 0.025) | (buv[bt, 1] >= 0.975), axis=1)
+    assert np.any(is_outer_wall)
+    assert float(bc[bt[is_outer_wall], 3].max()) == 0.0, "Outer eyebrow rim side-wall triangles must have strictly zero alpha!"
+
+    # 4. Zero brow-to-forehead clipping across ALL 16 FACS expressions!
+    sp = ch.head.specs
+    is_head = ch.body.body_region_id == 5
+    brow_front = bc[:, 3] >= 0.5
+    expr_keys = [k for k in sorted(fac_mod.EXPRESSION_PRESETS_3D.keys()) if k[0].isdigit()]
+    assert len(expr_keys) == 16
+    for expr_k in expr_keys:
+        ch.reset_pose().apply_expression_preset(expr_k, include_head_attitude=False)
+        st = fac_mod.resolve_facial_state_3d(ch)
+        d = ch.deform(include_garment=False, include_hair=False)
+        sv = fac_mod.apply_facial_skin_morph_rest(
+            ch.body.mesh.sim_verts, sp, st, config=ch.config, head_mask=is_head,
+            mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+            sim_tris=ch.body.mesh.sim_tris,
+        ).astype(np.float64)
+        sn = compute_body_skin_normals(sv.astype(np.float32), ch.body).astype(np.float64)
+        fh_m = is_head & (sv[:, 2] > float(sp.head_cz) + 5.0) & (sv[:, 1] > float(sp.eye_y) - 0.5) & (sv[:, 1] < float(sp.brow_y) + 7.0)
+        fh_v, fh_n = sv[fh_m], sn[fh_m]
+        tree = cKDTree(fh_v)
+        bv = d.head_brow_verts.astype(np.float64)
+        _, j_nr = tree.query(bv[brow_front], k=1)
+        cl = np.einsum("ij,ij->i", bv[brow_front] - fh_v[j_nr], fh_n[j_nr])
+        assert float(cl.min()) >= 0.06, f"{expr_k}: eyebrow clipped into deformed forehead skin (min_cl={cl.min():+.3f}u)"

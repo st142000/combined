@@ -182,7 +182,7 @@ float G_SchlickGGX(float NdotV, float NdotL, float rough) {
 vec4 sampleAlbedoSafe(sampler2D tex, vec2 uv) {
     vec2 dx = dFdx(uv);
     vec2 dy = dFdy(uv);
-    float max_g = 0.24;
+    float max_g = 0.11;
     float lx = length(dx);
     float ly = length(dy);
     if (lx > max_g) {

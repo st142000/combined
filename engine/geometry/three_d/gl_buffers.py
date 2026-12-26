@@ -35,17 +35,21 @@ from .gl_shaders import (
 )
 
 
-def _dilate_transparent_rgb(arr: np.ndarray, n_iters: int = 8) -> np.ndarray:
+def _dilate_transparent_rgb(arr: np.ndarray, n_iters: int = 10) -> np.ndarray:
     """
-    Phase 74 Engine-Wide Alpha-Edge RGB Bleed Dilation:
-    Replaces transparent `(0, 0, 0, 0)` RGB texels with their nearest opaque neighbor's RGB
-    while keeping the alpha channel 100% bit-identical. Prevents dark fringes and black
-    mipmap-collapse dots during bilinear filtering and `build_mipmaps()` on ALL alpha atlases!
+    Phase 75 Quantization-Proof Engine-Wide Alpha-Edge RGB Bleed Dilation:
+    Seeds strictly from high-confidence texels (`alpha >= 32`, falling back to `alpha > 0` only
+    for ultra-faint overlays) and replaces RGB on ALL low-alpha (`1..31`) and empty (`0`) texels
+    with clean nearest-opaque RGB while keeping the alpha channel 100% bit-identical.
+    Eliminates BOTH black `(0,0,0,0)` fringes AND Skia 8-bit premul->unpremul white `[255,255,255]`
+    quantization halos on every transparent texture across the engine!
     """
     if arr.ndim != 3 or arr.shape[2] != 4:
         return arr
     alpha = arr[:, :, 3]
-    valid = alpha > 0
+    valid = alpha >= 32
+    if not bool(np.any(valid)):
+        valid = alpha > 0
     if bool(np.all(valid)) or (not bool(np.any(valid))):
         return arr
     out = arr.copy()

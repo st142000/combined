@@ -770,8 +770,11 @@ class Character3D:
         leg_v, leg_n = deform_connected_legs(self._legs, self, dq_r=dq_r, dq_d=dq_d)
 
         is_w_head = bool(getattr(self._head, "is_welded", False))
+        _h_skin_m = (self._body.body_region_id == 5) if is_w_head else None
         hs_v, hs_n, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
             self._head, self, dq_r, dq_d, posed_quats, skip_skin=is_w_head,
+            deformed_head_verts=s_verts[_h_skin_m] if (_h_skin_m is not None and np.any(_h_skin_m)) else None,
+            deformed_head_norms=s_norms[_h_skin_m] if (_h_skin_m is not None and np.any(_h_skin_m)) else None,
         )
         ear_v, ear_n = deform_head_3d_ears(self._head, dq_r, dq_d, posed_quats)
         lash_v, lash_n, wet_v, wet_n, he_c = deform_head_3d_eye_accessories(

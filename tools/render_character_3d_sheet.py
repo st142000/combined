@@ -50,7 +50,7 @@ def _build_sheet_poses() -> Tuple[
         ("Squint+Gaze", lambda c: c.reset_pose().pose_idle_3d().set_squint(0.75).set_gaze(3.5, 0.5),          "head_closeup",  12.0),
         ("Viseme D AA", lambda c: c.reset_pose().pose_idle_3d().set_viseme("D", 1.0),                         "head_closeup",  10.0),
         ("Viseme F OO", lambda c: c.reset_pose().pose_idle_3d().set_viseme("F", 1.0),                         "head_closeup",  14.0),
-        ("Smile+Brow",  lambda c: c.reset_pose().pose_idle_3d().set_facial_blendshapes({"mouth_smile": 0.9, "brow_up_L": 0.65, "brow_up_R": 0.65}), "head_closeup", 0.0),
+        ("Warm Smile",  lambda c: c.reset_pose().pose_idle_3d().apply_expression_preset("03_smiling", include_head_attitude=False), "head_closeup", 0.0),
     ]
     return loco_row, face_row
 

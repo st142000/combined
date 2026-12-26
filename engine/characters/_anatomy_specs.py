@@ -180,11 +180,46 @@ def _lip_palette(
     return muted, seam, lower_warm
 
 
+def _gum_palette(config: Optional[Any] = None) -> Tuple[float, float, float]:
+    """
+    Phase 79 Complexion- & Lip-Harmonized Gingival RGB `(r, g, b)` in `[0, 1]`:
+    Derives natural healthy gingiva directly from the character's skin melanin luminance and
+    `_lip_palette()` vermilion undertone:
+      - Pale/light complexions -> soft coral-pink gums
+      - Warm/medium/olive complexions -> warm terracotta-rose gums matched to skin & lips
+      - Brown/deep complexions -> natural melanin-warm dusky rose-coral (never neon pink, never black!)
+    """
+    up_lip, _, _ = _lip_palette((180, 95, 92), config)
+    lr, lg, lb = up_lip[0] / 255.0, up_lip[1] / 255.0, up_lip[2] / 255.0
+
+    skin = None
+    if config is not None and hasattr(config, "get_skin"):
+        try:
+            skin = config.get_skin()
+        except Exception:
+            skin = None
+    if skin is not None and len(skin) >= 3:
+        sr, sg, sb = float(skin[0]) / 255.0, float(skin[1]) / 255.0, float(skin[2]) / 255.0
+    else:
+        sr, sg, sb = 0.92, 0.78, 0.64
+
+    lum = 0.299 * sr + 0.587 * sg + 0.114 * sb
+    mel = 0.62 + 0.38 * lum  # smooth melanin coupling: ~0.72 (deep) .. ~0.97 (pale)
+    # Blend character's own lip vermilion & skin warmth with living vascular coral mucosa
+    g_r = min(0.94, max(0.50, 0.48 * lr + 0.14 * sr + 0.38 * (0.91 * mel)))
+    g_g = min(0.66, max(0.25, 0.46 * lg + 0.12 * sg + 0.42 * (0.49 * mel)))
+    g_b = min(0.64, max(0.24, 0.46 * lb + 0.12 * sb + 0.42 * (0.47 * mel)))
+    # Keep healthy warm rose-coral hue on every complexion (never purple-grey!)
+    g_b = min(g_b, g_g + 0.015)
+    return float(g_r), float(g_g), float(g_b)
+
+
 __all__ = [
     "_FACE_JAW_FLARE",
     "_NECK_HEAD_RATIOS",
     "_SHOULDER_CID_SPECS",
     "_get_shoulder_specs",
+    "_gum_palette",
     "_lip_palette",
     "_resolve_neck_head_ratios",
     "_resolve_shoulder_ratios",

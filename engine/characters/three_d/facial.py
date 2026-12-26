@@ -95,26 +95,26 @@ ARKIT_TO_CANONICAL_BLENDSHAPE: Dict[str, str] = {
 # Phase 66 Reference-Calibrated 16-Expression FACS Matrix (1:1 matched to 4x4 realistic expression sheet)
 # Coordinate convention: L = character left (`-X`, viewer left), R = character right (`+X`, viewer right).
 FACS_MATRIX_16_SPECS: Tuple[Tuple[str, str, str, Dict[str, float]], ...] = (
-    # ── Row 1: Neutral & Joy Spectrum ──
+    # ── Row 1: Neutral & Joy Spectrum (Phase 76: Natural Relaxed Brows, Dual-Arch Teeth & Duchenne Eyes!) ──
     ("01_neutral", "01. NEUTRAL", "AU: None", {}),
-    ("02_happy", "02. HAPPY", "AU 6 + 12 + 25", {
-        "mouth_smile_L": 0.84, "mouth_smile_R": 0.84,
-        "lip_upper_up": 0.56, "lip_lower_down": 0.22, "lips_part": 0.54, "jaw_open": 0.14,
-        "cheek_squint_L": 0.50, "cheek_squint_R": 0.50, "squint_L": 0.28, "squint_R": 0.28,
-        "brow_up_L": 0.08, "brow_up_R": 0.08, "nose_sneer": 0.10,
+    ("02_happy", "02. HAPPY", "AU 6 + 12 + 25 + 16", {
+        "mouth_smile_L": 0.83, "mouth_smile_R": 0.87,
+        "lip_upper_up": 0.46, "lip_lower_down": 0.54, "lips_part": 0.56, "jaw_open": 0.05,
+        "cheek_squint_L": 0.62, "cheek_squint_R": 0.65, "squint_L": 0.36, "squint_R": 0.38,
+        "nose_sneer": 0.10,
     }),
-    ("03_smiling", "03. SMILING", "AU 6 + 12 + 25", {
-        "mouth_smile_L": 0.90, "mouth_smile_R": 0.90,
-        "lip_upper_up": 0.62, "lip_lower_down": 0.28, "lips_part": 0.66, "jaw_open": 0.22,
-        "cheek_squint_L": 0.42, "cheek_squint_R": 0.42, "squint_L": 0.18, "squint_R": 0.18,
-        "brow_up_L": 0.10, "brow_up_R": 0.10, "nose_sneer": 0.10,
+    ("03_smiling", "03. SMILING", "AU 6 + 12 + 25 + 16", {
+        "mouth_smile_L": 0.88, "mouth_smile_R": 0.92,
+        "lip_upper_up": 0.50, "lip_lower_down": 0.64, "lips_part": 0.68, "jaw_open": 0.06,
+        "cheek_squint_L": 0.56, "cheek_squint_R": 0.60, "squint_L": 0.28, "squint_R": 0.30,
+        "brow_up_L": 0.02, "brow_up_R": 0.03, "nose_sneer": 0.10,
     }),
     ("04_laughing", "04. LAUGHING", "AU 6 + 12 + 25 + 26", {
-        "jaw_open": 0.54, "lips_part": 0.90,
-        "mouth_smile_L": 0.98, "mouth_smile_R": 0.98, "mouth_wide": 0.28,
-        "lip_upper_up": 0.78, "lip_lower_down": 0.56,
-        "cheek_squint_L": 0.94, "cheek_squint_R": 0.94, "squint_L": 0.92, "squint_R": 0.92,
-        "nose_sneer": 0.24, "brow_up_L": 0.16, "brow_up_R": 0.16,
+        "jaw_open": 0.50, "lips_part": 0.90,
+        "mouth_smile_L": 0.97, "mouth_smile_R": 0.99, "mouth_wide": 0.28,
+        "lip_upper_up": 0.66, "lip_lower_down": 0.72,
+        "cheek_squint_L": 0.95, "cheek_squint_R": 0.96, "squint_L": 0.92, "squint_R": 0.92,
+        "nose_sneer": 0.24, "brow_up_L": 0.04, "brow_up_R": 0.05,
     }),
     # ── Row 2: Core Negative & High-Arousal States ──
     ("05_sad", "05. SAD", "AU 1 + 4 + 15 + 17", {
@@ -125,8 +125,8 @@ FACS_MATRIX_16_SPECS: Tuple[Tuple[str, str, str, Dict[str, float]], ...] = (
     ("06_angry", "06. ANGRY", "AU 4 + 7 + 9 + 10 + 16 + 23", {
         "brow_down_L": 0.98, "brow_down_R": 0.98,
         "lid_tight_L": 0.72, "lid_tight_R": 0.72, "squint_L": 0.26, "squint_R": 0.26,
-        "nose_sneer": 0.62, "mouth_tight": 0.76, "lips_part": 0.44, "jaw_open": 0.18,
-        "lip_upper_up": 0.72, "lip_lower_down": 0.62,
+        "nose_sneer": 0.64, "mouth_tight": 0.76, "lips_part": 0.46, "jaw_open": 0.15,
+        "lip_upper_up": 0.66, "lip_lower_down": 0.74,
         "mouth_frown_L": 0.36, "mouth_frown_R": 0.36,
     }),
     ("07_surprised", "07. SURPRISED", "AU 1 + 2 + 5 + 26", {
@@ -170,10 +170,10 @@ FACS_MATRIX_16_SPECS: Tuple[Tuple[str, str, str, Dict[str, float]], ...] = (
         "eye_wide_L": 0.62, "eye_wide_R": 0.62,
         "cheek_squint_L": 0.52, "cheek_squint_R": 0.52,
         "mouth_smile_L": 0.96, "mouth_smile_R": 0.96, "mouth_wide": 0.22,
-        "jaw_open": 0.60, "lips_part": 0.94, "lip_upper_up": 0.78, "lip_lower_down": 0.64,
+        "jaw_open": 0.56, "lips_part": 0.94, "lip_upper_up": 0.66, "lip_lower_down": 0.74,
     }),
     ("14_disgusted", "14. DISGUSTED", "AU 4 + 6 + 9 + 10L/R + 15", {
-        "nose_sneer": 1.00, "brow_down_L": 0.76, "brow_down_R": 0.76,
+        "nose_sneer": 1.00, "brow_down_L": 0.80, "brow_down_R": 0.72,
         "cheek_squint_L": 0.72, "cheek_squint_R": 0.62,
         "squint_L": 0.66, "squint_R": 0.58, "lid_tight_L": 0.54, "lid_tight_R": 0.50,
         "lip_upper_up_L": 0.96, "lip_upper_up_R": 0.68,
@@ -697,11 +697,11 @@ def resolve_facial_state_3d(
     if expr is None and pose_obj is not None:
         expr = getattr(pose_obj, "expression", None)
     if expr == Expression.HAPPY:
-        smile_l = max(smile_l, 0.84); smile_r = max(smile_r, 0.84)
-        lip_up_l = max(lip_up_l, 0.56); lip_up_r = max(lip_up_r, 0.56); lip_up_u = max(lip_up_u, 0.56)
-        lip_lo_d = max(lip_lo_d, 0.22); lips_part = max(lips_part, 0.54); jaw = max(jaw, 0.14)
-        chk_sq_l = max(chk_sq_l, 0.50); chk_sq_r = max(chk_sq_r, 0.50)
-        squint_l = max(squint_l, 0.28); squint_r = max(squint_r, 0.28)
+        smile_l = max(smile_l, 0.83); smile_r = max(smile_r, 0.87)
+        lip_up_l = max(lip_up_l, 0.46); lip_up_r = max(lip_up_r, 0.46); lip_up_u = max(lip_up_u, 0.46)
+        lip_lo_d = max(lip_lo_d, 0.54); lips_part = max(lips_part, 0.56); jaw = max(jaw, 0.05)
+        chk_sq_l = max(chk_sq_l, 0.62); chk_sq_r = max(chk_sq_r, 0.65)
+        squint_l = max(squint_l, 0.36); squint_r = max(squint_r, 0.38)
     elif expr == Expression.SURPRISED:
         wide_l = max(wide_l, 0.78); wide_r = max(wide_r, 0.78)
         brow_up_l = max(brow_up_l, 0.92); brow_up_r = max(brow_up_r, 0.92)
@@ -729,22 +729,22 @@ def resolve_facial_state_3d(
         if abs(m_shift) < 1e-4:
             m_shift = 0.64
 
-    # Automatic side-matched Duchenne AU6 cheek raiser on smiles (`> 0.25`) — suppressed when `eye_wide` dominates
+    # Automatic side-matched Duchenne AU6 cheek raiser on smiles (`> 0.25`) — brings eyes & cheeks alive!
     if smile_l > 0.25:
-        _t_l = max(0.0, min(1.0, (smile_l - 0.25) / 0.70))
-        chk_sq_l = max(chk_sq_l, 0.46 * (_t_l * _t_l * (3.0 - 2.0 * _t_l)))
+        _t_l = max(0.0, min(1.0, (smile_l - 0.25) / 0.68))
+        chk_sq_l = max(chk_sq_l, 0.58 * (_t_l * _t_l * (3.0 - 2.0 * _t_l)))
     if smile_r > 0.25:
-        _t_r = max(0.0, min(1.0, (smile_r - 0.25) / 0.70))
-        chk_sq_r = max(chk_sq_r, 0.46 * (_t_r * _t_r * (3.0 - 2.0 * _t_r)))
+        _t_r = max(0.0, min(1.0, (smile_r - 0.25) / 0.68))
+        chk_sq_r = max(chk_sq_r, 0.58 * (_t_r * _t_r * (3.0 - 2.0 * _t_r)))
     sm_max = max(smile_l, smile_r)
     if sm_max > 0.52:
         n_sneer = max(n_sneer, 0.16 * max(0.0, min(1.0, (sm_max - 0.52) / 0.45)))
 
     # Couple AU6 cheek raiser into lower-lid Duchenne squint (moderated when `eye_wide` is intentionally high like Excited!)
     if chk_sq_l > 0.05:
-        squint_l = max(squint_l, 0.56 * chk_sq_l * (1.0 - 0.78 * wide_l))
+        squint_l = max(squint_l, 0.62 * chk_sq_l * (1.0 - 0.78 * wide_l))
     if chk_sq_r > 0.05:
-        squint_r = max(squint_r, 0.56 * chk_sq_r * (1.0 - 0.78 * wide_r))
+        squint_r = max(squint_r, 0.62 * chk_sq_r * (1.0 - 0.78 * wide_r))
 
     return FacialState3D(
         blink_L=_clamp01(blink_l),
@@ -1561,14 +1561,17 @@ def apply_facial_skin_morph_rest(
         m_str = float(state.mouth_stretch)
         m_tgh = float(state.mouth_tight)
         n_snr = float(state.nose_sneer)
-        jaw_eff = max(jaw, 0.15 * smile_open, 0.10 * l_part)
+        # Phase 76 Dual-Arch Smile Balance: gentle smile jaw drop (`0.11`) keeps lower incisors high near the
+        # biting line, restrained upper-lip hoist (`0.44`) prevents flashing gums/tall tooth wall, and fuller
+        # lower-lip depression (`0.56`) naturally reveals ~30-40% of the lower teeth alongside ~65-70% of upper teeth!
+        jaw_eff = max(jaw, 0.06 * smile_open, 0.05 * l_part)
         protrude = min(1.0, 0.46 * state.mouth_funnel + 0.94 * state.mouth_pucker)
         narrow = min(1.0, 0.52 * state.mouth_funnel + 0.98 * state.mouth_pucker)
         lu_l = max(float(state.lip_upper_up_L), float(state.lip_upper_up) if state.lip_upper_up_L < 1e-4 and state.lip_upper_up_R < 1e-4 else 0.0)
         lu_r = max(float(state.lip_upper_up_R), float(state.lip_upper_up) if state.lip_upper_up_L < 1e-4 and state.lip_upper_up_R < 1e-4 else 0.0)
-        au10_v = np.maximum(w_side_l * lu_l + w_side_r * lu_r, 0.72 * smile_open)
-        au10_eff = float(max(lu_l, lu_r, 0.72 * smile_open))
-        au16_eff = max(float(state.lip_lower_down), 0.30 * smile_open)
+        au10_v = np.maximum(w_side_l * lu_l + w_side_r * lu_r, 0.48 * smile_open)
+        au10_eff = float(max(lu_l, lu_r, 0.48 * smile_open))
+        au16_eff = max(float(state.lip_lower_down), 0.56 * smile_open)
         stretch_h_v = np.minimum(1.0, np.maximum(sm_v, max(float(state.mouth_wide), m_str)) * (1.0 - 0.85 * narrow))
 
         has_harm = (facial_harmonic_weights is not None) and (len(facial_harmonic_weights) == len(out))
@@ -1664,7 +1667,7 @@ def apply_facial_skin_morph_rest(
         if sm_max > 1e-4:
             # Jaw-compensated Zygomaticus corner lift: keeps LAUGHING & EXCITED corners high & joyful
             # even at deep jaw opening (`jaw_eff -> 0.78`), while staying gentle on closed/half smiles!
-            dy += sm_v * (0.030 + 0.022 * jaw_eff) * ry * w_co
+            dy += sm_v * (0.032 + 0.052 * jaw_eff) * ry * w_co
 
         # Phase 66 Surface-Conformal Cylindrical Lateral Mouth Shift (`THINKING`, `SKEPTICAL`, `CONFUSED`):
         # Slides the perioral mouth assembly smoothly along the cranial cylinder `(0, z_arch_c)` with ZERO cheek crease!
@@ -1691,14 +1694,19 @@ def apply_facial_skin_morph_rest(
         if m_str > 1e-4:
             dy += -m_str * (0.022 * ry) * w_co
 
-        # Bilateral AU 10 (Levator Labii Superioris): supports asymmetric sneer (`DISGUSTED`) & crisp symmetric upper-lip lift!
+        # Phase 81 Bilateral AU 10 (Levator Labii Superioris) with Anatomical Central-Incisor Bell Drape:
+        # Lifts cleanly over the central/lateral incisors (`|x| < 0.65 * m_hw`) while tapering softly toward the
+        # outer commissures so the upper lip forms a graceful bow rather than an upturned flat bar with gummy sides!
         if au10_eff > 1e-4:
-            dy += au10_v * (0.072 * ry) * (w_up ** 1.05)
+            w_au10_bow = 0.38 + 0.62 * np.exp(-((hv_rest[:, 0] / (0.64 * m_hw)) ** 2))
+            dy += au10_v * (0.075 * ry) * (w_up ** 1.05) * w_au10_bow
             dz += au10_v * (0.014 * rx) * w_up
 
-        # AU 16 (Depressor Labii Inferioris): smooth curved lower-lip bowl
+        # Phase 81 Consonant Smile-Arc AU 16 (Depressor Labii Inferioris):
+        # Smoothly bows downward in the center to mirror the upper incisal smile arc and frame lower teeth cleanly!
         if au16_eff > 1e-4:
-            dy += -au16_eff * (0.032 * ry) * (w_lo ** 1.05)
+            w_au16_arc = 0.64 + 0.36 * np.exp(-((hv_rest[:, 0] / (0.76 * m_hw)) ** 2))
+            dy += -au16_eff * (0.048 * ry) * (w_lo ** 1.05) * w_au16_arc
             dz += -au16_eff * (0.010 * rx) * w_lo
 
         # Volume-preserving incompressible lip thinning (`lambda_n = lambda_t^-nu`) during stretch/smile + AU 23 tightening!
@@ -1716,21 +1724,23 @@ def apply_facial_skin_morph_rest(
             w_malar = (
                 np.exp(-(((np.abs(hv_rest[:, 0]) - 1.20 * m_hw) / (0.86 * m_hw)) ** 2))
                 * np.exp(-(((hv_rest[:, 1] - (m_y + 0.86 * m_hw)) / (0.95 * m_hw)) ** 2))
+                * _smootherstep_arr(m_y + 0.04 * m_hw, m_y + 0.42 * m_hw, hv_rest[:, 1])
                 * w_front_h
                 * w_sub_orb
             )
-            dy += au6_v * (0.054 * ry) * w_malar
-            dz += au6_v * (0.044 * rx) * w_malar
+            dy += au6_v * (0.062 * ry) * w_malar
+            dz += au6_v * (0.052 * rx) * w_malar
             # Smooth 3D nasolabial cheek-cushion fullness when smiling/laughing (pure C2 geometry, zero wrinkle maps!)
             if sm_max > 0.25:
                 w_naso = (
                     np.exp(-(((np.abs(hv_rest[:, 0]) - 1.05 * m_hw) / (0.58 * m_hw)) ** 2))
                     * np.exp(-(((hv_rest[:, 1] - (m_y + 0.56 * m_hw)) / (0.64 * m_hw)) ** 2))
+                    * _smootherstep_arr(m_y + 0.14 * m_hw, m_y + 0.44 * m_hw, hv_rest[:, 1])
                     * w_front_h
                     * w_sub_orb
                 )
-                dz += (au6_v * sm_v) * (0.030 * rx) * w_naso
-                dy += (au6_v * sm_v) * (0.020 * ry) * w_naso
+                dz += (au6_v * sm_v) * (0.038 * rx) * w_naso
+                dy += (au6_v * sm_v) * (0.024 * ry) * w_naso
 
         # AU 9 (Levator Labii Alaeque Nasi — Nose Wrinkler / Alar Flare for `12. DISGUST`, `11. PAIN`, `09. ANGRY`)
         flare_drive = min(1.0, 0.32 * sm_max + 0.32 * au10_eff + 0.92 * n_snr)
@@ -1901,16 +1911,21 @@ def compute_mouth_interior_colors(
     state: FacialState3D,
     *,
     part_ranges: Optional[Mapping[str, Tuple[int, int]]] = None,
+    mouth_verts: Optional[np.ndarray] = None,
+    sp: Optional[Any] = None,
 ) -> np.ndarray:
     """
-    Modulates 3D mouth interior vertex colors by real intra-oral light admission:
+    Modulates 3D mouth interior vertex colors by real intra-oral light admission AND
+    Phase 78 per-vertex overhanging-lip contact shadows:
       - Closed lips (`jaw_open ~ 0`): deep oral occlusion (`x 0.16`) so zero white enamel pixel can ever
-        bleed through a grazing sub-pixel edge!
-      - Pursed `"OO"` (`mouth_pucker -> 1`): shadowed interior (`x 0.30`) so pursed lips show a realistic
-        dark hollow rather than glowing teeth.
-      - Open speech (`Viseme D AA`, `C`, `E`): natural key light on upper front incisors (`x 0.96`),
-        soft upper-lip cast shadow on lower teeth (`x 0.78`), warm moist bounce on tongue (`x 0.84`),
-        and rich dark oropharynx backdrop (`x 0.55`).
+        bleed through a grazing sub-pixel edge.
+      - Pursed `"OO"` (`mouth_pucker -> 1`): shadowed interior (`x 0.30`).
+      - Open smiles, laughs & speech: when `mouth_verts` (head-local deformed oral mesh) and `sp`
+        (`HeadLandmarkSpecs`) are provided, evaluates the active upper/lower lip aperture curves
+        `y_up_lip(x)` & `y_lo_lip(x)` and casts a smooth, warm burgundy contact shadow immediately
+        beneath the overhanging upper lip (`0.34 -> 1.00` over `0.62u`) and above the lower lip
+        (`0.64 -> 1.00` over `0.36u`), permanently preventing gums from ever glowing brighter than
+        or dissolving into the foreground lips!
     """
     if len(base_colors) == 0:
         return base_colors
@@ -1937,11 +1952,14 @@ def compute_mouth_interior_colors(
 
     # Warm chroma-preserving oral bounce attenuation: light inside a human mouth picks up warm
     # coral/red bounce from lips, cheeks & tongue (never cool grey linear scaling!).
+    # Phase 84 Matched Upper/Lower Enamel Shading: both arches share the same intrinsic ivory
+    # light scale (`0.81` vs `0.79`) with gentle warm-neutral shadow exponents (`0.93/0.98/1.03`)
+    # so lower teeth match upper teeth hue instead of shifting yellow-brown!
     part_scales = {
         "upper_teeth": 0.16 + 0.81 * light_in,
-        "upper_gums":  0.14 + 0.68 * light_in,
-        "lower_teeth": 0.14 + 0.64 * light_in,
-        "lower_gums":  0.12 + 0.58 * light_in,
+        "upper_gums":  0.16 + 0.78 * light_in,
+        "lower_teeth": 0.16 + 0.79 * light_in,
+        "lower_gums":  0.15 + 0.74 * light_in,
         "tongue":      0.14 + 0.72 * light_in,
         "backdrop":    0.20 + 0.30 * light_in,
     }
@@ -1949,15 +1967,130 @@ def compute_mouth_interior_colors(
         if pname in part_ranges:
             s0, s1 = part_ranges[pname]
             if pname in ("upper_teeth", "lower_teeth"):
-                # Preserve warm ivory/dentin chroma in shadow (R attenuates slower than G, G slower than B!)
-                s_r = np.float32(sc ** 0.82)
-                s_g = np.float32(sc ** 0.96)
-                s_b = np.float32(sc ** 1.12)
+                s_r = np.float32(sc ** 0.93)
+                s_g = np.float32(sc ** 0.98)
+                s_b = np.float32(sc ** 1.03)
                 out_c[s0:s1, 0] *= s_r
                 out_c[s0:s1, 1] *= s_g
                 out_c[s0:s1, 2] *= s_b
             else:
                 out_c[s0:s1, :3] *= np.float32(sc)
+
+    # Phase 78 Analytical Overhanging-Lip Contact Shadow (head-local & rotation-invariant!):
+    # Darkens gums & cervical tooth necks right behind/under the overhanging upper lip edge and
+    # right above the lower lip edge, guaranteeing crisp physical lip-to-gum separation in every expression!
+    if mouth_verts is not None and sp is not None and len(mouth_verts) == len(out_c):
+        ry = max(1e-4, float(sp.ry))
+        rx = max(1e-4, float(sp.rx))
+        m_y = float(sp.mouth_y)
+        m_hw = max(1e-4, float(sp.mouth_half_w))
+        mv = mouth_verts.astype(np.float64)
+
+        # Compute exact analytical deformed upper/lower lip aperture edges `y_up_lip(x)` & `y_lo_lip(x)`
+        # synchronized 1:1 with `apply_facial_skin_morph_rest`!
+        jaw = float(state.jaw_open)
+        l_part = float(state.lips_part)
+        jaw_eff = max(jaw, 0.06 * smile_l, 0.05 * l_part)
+        lu_l = max(float(state.lip_upper_up_L), float(state.lip_upper_up) if state.lip_upper_up_L < 1e-4 and state.lip_upper_up_R < 1e-4 else 0.0)
+        lu_r = max(float(state.lip_upper_up_R), float(state.lip_upper_up) if state.lip_upper_up_L < 1e-4 and state.lip_upper_up_R < 1e-4 else 0.0)
+        au10_l = max(lu_l, 0.48 * smile_l)
+        au10_r = max(lu_r, 0.48 * smile_l)
+        au16_e = max(float(state.lip_lower_down), 0.56 * smile_l)
+        sm_sym = 0.5 * (sm_l_c + sm_r_c)
+
+        # Effective smiling mouth half-width (`m_hw` expands with AU 12 / wide)
+        m_hw_eff = m_hw * (1.0 + 0.18 * sm_sym + 0.12 * float(state.mouth_wide))
+
+        # Approximate vertical TMJ jaw drop at the mouth midline (`~16u * sin(15.5 deg * jaw_eff)`)
+        p_tmj_z = float(sp.ear_z) + 0.04 * rx
+        lever_z = max(10.0, (float(sp.head_cz) + float(sp.rz_front)) - p_tmj_z)
+        jaw_drop_y = lever_z * math.sin(math.radians(15.5 * jaw_eff))
+
+        # Base upper-lip bottom edge lift & lower-lip top edge drop at midline
+        dy_up_base = (
+            l_part * (0.032 * ry)
+            + jaw * (0.014 * ry)
+            - float(state.mouth_press) * (0.006 * ry)
+        )
+        dy_lo_base = (
+            -jaw_drop_y
+            - l_part * (0.026 * ry)
+            - jaw * (0.022 * ry)
+            - au16_e * (0.044 * ry)
+            + float(state.chin_raise) * (0.018 * ry)
+        )
+
+        # Apply smooth contact shadow to gums & teeth (preserving warm coral/ivory chroma!)
+        for pname in ("upper_gums", "upper_teeth", "lower_teeth", "lower_gums"):
+            if pname not in part_ranges:
+                continue
+            s0, s1 = part_ranges[pname]
+            px = mv[s0:s1, 0]
+            py = mv[s0:s1, 1]
+            u_x = np.clip(px / m_hw_eff, -1.0, 1.0)
+            w_r_x = _smootherstep_arr(-0.18, +0.18, u_x)
+            au10_x = (1.0 - w_r_x) * au10_l + w_r_x * au10_r
+            # Rest Cupid's-bow seam contour + smile corner elevation
+            part_y_x = m_y - ry * 0.008 * np.exp(-((u_x / 0.18) ** 2)) + ry * 0.015 * (u_x * u_x)
+            arch_env = np.maximum(0.0, 1.0 - (u_x * u_x)) ** 0.55
+            corner_lift = sm_sym * (0.032 + 0.052 * jaw_eff) * ry * (np.abs(u_x) ** 1.4)
+
+            y_up_lip_x = part_y_x + (dy_up_base + au10_x * (0.075 * ry) * (0.38 + 0.62 * np.exp(-((px / (0.64 * m_hw)) ** 2)))) * (0.35 + 0.65 * arch_env) + corner_lift
+            y_lo_lip_x = part_y_x + dy_lo_base * (0.28 + 0.72 * arch_env) + corner_lift * 0.75
+
+            # 1. Phase 79 Soft Natural Upper-Lip Overhang Contact Shadow:
+            # Creates a gentle physical depth step below the overhanging upper lip WITHOUT crushing gums black!
+            d_below_up = y_up_lip_x - py
+            t_up_sh = _smootherstep_arr(-0.04, 0.52, d_below_up)
+            if pname == "upper_gums":
+                # Subtle warm crease right under lip rim (`0.60`), warming cleanly to healthy coral (`0.94`) on papillae!
+                sh_up = 0.60 + 0.34 * t_up_sh
+            elif pname == "upper_teeth":
+                # Gentle cervical shadow (`0.68 -> 1.00`) so tooth crowns gleam naturally below the gumline!
+                sh_up = 0.68 + 0.32 * t_up_sh
+            elif pname == "lower_teeth":
+                # Avoid double-darkening lower mid-crown (let `sh_overbite` cast the subtle upper-incisal shadow!)
+                sh_up = 0.94 + 0.06 * _smootherstep_arr(0.10, 1.15, d_below_up)
+            else:
+                sh_up = 0.82 + 0.18 * _smootherstep_arr(0.10, 1.15, d_below_up)
+
+            # 2. Gentle lower-lip contact shadow (keeps lower teeth closely matched to upper teeth!)
+            d_above_lo = py - y_lo_lip_x
+            t_lo_sh = _smootherstep_arr(-0.04, 0.40, d_above_lo)
+            if pname == "lower_gums":
+                sh_lo = 0.64 + 0.32 * t_lo_sh
+            elif pname == "lower_teeth":
+                sh_lo = 0.88 + 0.12 * t_lo_sh
+            else:
+                sh_lo = np.ones_like(py)
+
+            # 3. Phase 84 Subtle Upper-Arch-on-Lower-Teeth Overhang Cast Shadow:
+            # Keeps natural ~8-12% depth dimness & narrow incisal shadow right under the upper biting edge
+            # without darkening or browning the entire lower tooth crown!
+            if pname == "lower_teeth" and "upper_teeth" in part_ranges:
+                u_a_l = np.clip(np.abs(px) / max(1e-4, m_hw * 0.96), 0.0, 1.0)
+                y_up_bite_x = (m_y - ry * 0.029) + ry * 0.028 * (u_a_l ** 1.55)
+                d_below_ut = y_up_bite_x - py
+                close_w = 1.0 - _smootherstep_arr(0.18, 0.45, np.full_like(py, jaw_eff))
+                sh_overbite = 1.0 - close_w * 0.22 * (1.0 - _smootherstep_arr(-0.08, 0.26, d_below_ut))
+            else:
+                sh_overbite = np.ones_like(py)
+
+            # 4. Gentle lateral mouth-corner pocket occlusion (`|u_x| -> 1.0`)
+            sh_corner = 1.0 - 0.22 * _smootherstep_arr(0.72, 1.04, np.abs(u_x))
+
+            sh_tot = np.clip(sh_up * sh_lo * sh_overbite * sh_corner, 0.38, 1.0)
+            if pname in ("upper_teeth", "lower_teeth"):
+                # Warm-neutral enamel shadow exponents (preserves identical clean ivory hue across both arches!)
+                out_c[s0:s1, 0] *= (sh_tot ** 0.94).astype(np.float32)
+                out_c[s0:s1, 1] *= (sh_tot ** 0.98).astype(np.float32)
+                out_c[s0:s1, 2] *= (sh_tot ** 1.03).astype(np.float32)
+            else:
+                # Chroma-preserving warm coral-rose shadow on gums
+                out_c[s0:s1, 0] *= (sh_tot ** 0.82).astype(np.float32)
+                out_c[s0:s1, 1] *= (sh_tot ** 0.96).astype(np.float32)
+                out_c[s0:s1, 2] *= (sh_tot ** 1.06).astype(np.float32)
+
     return out_c
 
 
@@ -2001,16 +2134,60 @@ def deform_mouth_interior_rest(
         * (1.0 - min(1.0, float(state.mouth_press) * 1.4))
         * (1.0 - min(1.0, float(state.mouth_pucker) * 1.2 + float(state.lip_tuck)))
     )
-    jaw_rad = math.radians(15.5 * max(float(state.jaw_open), 0.15 * _sm_open_i, 0.10 * float(state.lips_part)))
+    jaw_rad = math.radians(15.5 * max(float(state.jaw_open), 0.06 * _sm_open_i, 0.05 * float(state.lips_part)))
     if part_ranges:
+        # Phase 80 Rigify-Style Posterior-Gum Dental Hinge + Anatomical Condylar Glide:
+        # Pivots `lower_gums` & `lower_teeth` around an intra-oral hinge seated right behind the rear ends
+        # of the lower gum arch (`z_pivot = z_molar_back - 0.16 * rx`, `y_pivot = mouth_y + 0.04 * ry`).
+        # For normal smiles/speech, pure hinge rotation drops front incisors 1:1 with the chin while molars
+        # drop only ~48% as much (`gap_front > gap_molar`); for extreme wide openings (`Viseme D AA`, `SHOCKED`),
+        # caps hinge tilt at `21 deg` (keeping labial normals forward) and adds smooth condylar vertical glide
+        # (`dy_glide`) so front lower teeth stay 100% locked to the lower lip!
+        p_dental = p_tmj
+        dental_rad = jaw_rad
+        dy_glide = 0.0
+        if jaw_rad > 1e-6 and "lower_teeth" in part_ranges:
+            lt0_h, lt1_h = part_ranges["lower_teeth"]
+            lt_pts = out[lt0_h:lt1_h]
+            z_front_lt = float(lt_pts[:, 2].max())
+            z_back_lt = float(lt_pts[:, 2].min())
+            y_front_lt = float(lt_pts[int(np.argmax(lt_pts[:, 2])), 1])
+            p_dental = np.array([0.0, float(sp.mouth_y) + 0.04 * ry, z_back_lt - 0.16 * rx], dtype=np.float64)
+            ca_t, sa_t = math.cos(jaw_rad), math.sin(jaw_rad)
+            y_tmj_new = p_tmj[1] + (y_front_lt - p_tmj[1]) * ca_t - (z_front_lt - p_tmj[2]) * sa_t
+            dy_target = max(0.0, y_front_lt - y_tmj_new)
+            dy0_d = y_front_lt - p_dental[1]
+            dz0_d = max(1.0, z_front_lt - p_dental[2])
+            max_dental_rad = math.radians(21.0)
+            dental_rad = min(max_dental_rad, math.asin(max(0.0, min(0.85, dy_target / dz0_d))))
+            for _ in range(2):
+                cd_i, sd_i = math.cos(dental_rad), math.sin(dental_rad)
+                y_cur = p_dental[1] + dy0_d * cd_i - dz0_d * sd_i
+                err = y_cur - (y_front_lt - dy_target)
+                deriv = -dy0_d * sd_i - dz0_d * cd_i
+                if abs(deriv) > 1e-6:
+                    dental_rad = max(0.0, min(max_dental_rad, dental_rad - err / deriv))
+            cd_f, sd_f = math.cos(dental_rad), math.sin(dental_rad)
+            dy_achieved = y_front_lt - (p_dental[1] + dy0_d * cd_f - dz0_d * sd_f)
+            dy_glide = max(0.0, dy_target - dy_achieved)
+
+        def _rot_dental(idx_slice: slice, rad: float, glide_scale: float = 1.0) -> None:
+            if rad <= 1e-6 and dy_glide <= 1e-6:
+                return
+            ca, sa = math.cos(rad), math.sin(rad)
+            dy_l = out[idx_slice, 1] - p_dental[1]
+            dz_l = out[idx_slice, 2] - p_dental[2]
+            out[idx_slice, 1] = p_dental[1] + dy_l * ca - dz_l * sa - dy_glide * glide_scale
+            out[idx_slice, 2] = p_dental[2] + dy_l * sa + dz_l * ca
+
         for key in ("lower_gums", "lower_teeth"):
             if key in part_ranges:
                 s0, s1 = part_ranges[key]
-                _rot_tmj(slice(s0, s1), jaw_rad)
+                _rot_dental(slice(s0, s1), dental_rad, 1.0)
 
         if "tongue" in part_ranges:
             t0, t1 = part_ranges["tongue"]
-            _rot_tmj(slice(t0, t1), jaw_rad * 0.82)
+            _rot_dental(slice(t0, t1), dental_rad * 0.82, 0.82)
             pts_t = out[t0:t1]
             z_max_t = float(pts_t[:, 2].max())
             z_min_t = float(pts_t[:, 2].min())

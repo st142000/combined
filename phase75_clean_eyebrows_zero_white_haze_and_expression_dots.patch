@@ -1,0 +1,316 @@
+diff --git a/engine/characters/three_d/character.py b/engine/characters/three_d/character.py
+--- a/engine/characters/three_d/character.py
++++ b/engine/characters/three_d/character.py
+@@ -770,8 +770,11 @@
+         leg_v, leg_n = deform_connected_legs(self._legs, self, dq_r=dq_r, dq_d=dq_d)
+ 
+         is_w_head = bool(getattr(self._head, "is_welded", False))
++        _h_skin_m = (self._body.body_region_id == 5) if is_w_head else None
+         hs_v, hs_n, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+             self._head, self, dq_r, dq_d, posed_quats, skip_skin=is_w_head,
++            deformed_head_verts=s_verts[_h_skin_m] if (_h_skin_m is not None and np.any(_h_skin_m)) else None,
++            deformed_head_norms=s_norms[_h_skin_m] if (_h_skin_m is not None and np.any(_h_skin_m)) else None,
+         )
+         ear_v, ear_n = deform_head_3d_ears(self._head, dq_r, dq_d, posed_quats)
+         lash_v, lash_n, wet_v, wet_n, he_c = deform_head_3d_eye_accessories(
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -4507,12 +4507,14 @@
+                 all_v.append((float(pt[0]), float(pt[1]), float(pt[2])))
+                 u_b = max(0.018, min(0.982, t))
+                 if ca >= -0.05:
+-                    # Front hair dome (`k in {0,1,2,3,11,12,13}`): full-resolution UV mapping into `brow_atlas`;
+-                    # outer cap rings `i in (0, n_seg)` fade smoothly to `alpha = 0.0` inside transparent margins!
++                    # Front hair dome (`k in {0,1,2,12,13}`): full-resolution UV mapping into `brow_atlas`.
++                    # Phase 75: Empty outer rim rings (`k in {3, 11}`, v=0.018/0.982, well outside hair v=[0.24..0.70])
++                    # and end-cap rings (`i in {0, n_seg}`) carry `alpha = 0.0` so ZERO grazing side-wall triangles
++                    # can ever survive into texture sampling and stamp mip-collapse dots during expressions!
+                     v_b = max(0.018, min(0.982, 0.5 * (1.0 - sa)))
+                     all_uv.append((u_b, v_b))
+                     shade = 0.94 + 0.06 * max(0.0, ca)
+-                    a_front = 0.0 if (i == 0 or i == n_seg) else 1.0
++                    a_front = 0.0 if (i == 0 or i == n_seg or k in (3, 11)) else 1.0
+                     all_c.append((shade, shade, shade, a_front))
+                 elif k in (4, 5, 6):
+                     # Phase 74 Zero-UV-Jump Top Transparent Margin: keeps `u_b` strictly continuous (ZERO dFdx spike
+@@ -6035,10 +6037,11 @@
+         clamp_u8(int(hair_rgb[2] * 0.56)),
+     )
+     hr_mid = (clamp_u8(hair_rgb[0]), clamp_u8(hair_rgb[1]), clamp_u8(hair_rgb[2]))
++    # Phase 75 Warm Hair-Matched Specular Strand Tone (removes flat +20/+16/+12 white frosting!)
+     hr_hi = (
+-        clamp_u8(int(hair_rgb[0] * 1.30 + 20)),
+-        clamp_u8(int(hair_rgb[1] * 1.24 + 16)),
+-        clamp_u8(int(hair_rgb[2] * 1.16 + 12)),
++        clamp_u8(int(hair_rgb[0] * 1.15 + 4)),
++        clamp_u8(int(hair_rgb[1] * 1.11 + 2)),
++        clamp_u8(int(hair_rgb[2] * 1.05)),
+     )
+ 
+     # 1. Breathable translucent follicle under-shadow strictly inside the core spine (NO thick solid felt strip!
+@@ -6138,7 +6141,7 @@
+         # ZERO stray wispy outlier dots: all 1,040 crisp hair ribbons stay strictly inside the groomed brow silhouette!
+         ("deep_root", 340, 0.025, 0.955, 0.72, 2.4, 3.8, 0.94, 0.98),
+         ("primary",   520, 0.020, 0.972, 0.88, 1.9, 3.2, 1.08, 1.00),
+-        ("spec_hi",   180, 0.030, 0.960, 0.70, 1.3, 2.2, 1.10, 0.86),
++        ("spec_hi",   180, 0.030, 0.960, 0.70, 1.3, 2.2, 1.10, 0.48),
+     )
+ 
+     for layer_name, n_strands, u_lo, u_hi, v_mul, w_lo, w_hi, len_mul, a_mul in layer_specs:
+@@ -6866,6 +6869,8 @@
+     body_rim_verts: Optional[np.ndarray] = None,
+     body_rim_norms: Optional[np.ndarray] = None,
+     skip_skin: bool = False,
++    deformed_head_verts: Optional[np.ndarray] = None,
++    deformed_head_norms: Optional[np.ndarray] = None,
+ ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     """
+     Deforms the complete 3D head assembly using exact 53-bone DQS (`spine_chest` + `neck` + `head`),
+@@ -7050,6 +7055,7 @@
+         bv_expr[:, 1] = ny_b.astype(np.float32)
+         bv_expr[:, 2] = (pts_b[:, 2] + dz_fh + bz_m + 0.04).astype(np.float32)
+         brow_rest_v = bv_expr
++        brow_rest_n = compute_normals_numba(brow_rest_v, head.brow_tris.astype(np.int32))
+ 
+     mouth_rest_v = head.mouth_verts
+     mouth_rest_n = head.mouth_norms
+@@ -7060,6 +7066,38 @@
+         mouth_rest_n = compute_normals_numba(mouth_rest_v, head.mouth_tris.astype(np.int32))
+     eyelid_v, eyelid_n = _xform_rigid(head.eyelid_verts, head.eyelid_norms)
+     brow_v, brow_n = _xform_rigid(brow_rest_v, brow_rest_n)
++    # Phase 75 Expression-Safe Dynamic Forehead Clearance Guard:
++    # Prevents AU 4 (angry/disgusted), AU 6 (winking/laughing), and AU 9 (nose sneer) forehead/lid skin
++    # from ever poking through or clipping the deformed eyebrow shells in any of the 16 expressions!
++    if len(brow_v) > 0 and (not f_state.is_neutral()):
++        _fh_v_src = deformed_head_verts if (deformed_head_verts is not None and len(deformed_head_verts) > 0) else (
++            skin_sim_v if not skip_skin else None
++        )
++        _fh_n_src = deformed_head_norms if (deformed_head_norms is not None and len(deformed_head_norms) > 0) else (
++            skin_sim_n if not skip_skin else None
++        )
++        if _fh_v_src is not None and _fh_n_src is not None and len(_fh_v_src) == len(_fh_n_src):
++            _bmin = np.min(brow_v, axis=0) - 1.4
++            _bmax = np.max(brow_v, axis=0) + 1.4
++            _in_bb = (
++                (_fh_v_src[:, 0] >= _bmin[0]) & (_fh_v_src[:, 0] <= _bmax[0])
++                & (_fh_v_src[:, 1] >= _bmin[1]) & (_fh_v_src[:, 1] <= _bmax[1])
++                & (_fh_v_src[:, 2] >= _bmin[2]) & (_fh_v_src[:, 2] <= _bmax[2])
++            )
++            if np.any(_in_bb):
++                _lv = _fh_v_src[_in_bb].astype(np.float32)
++                _ln = _fh_n_src[_in_bb].astype(np.float32)
++                _d2 = np.sum((brow_v[:, None, :] - _lv[None, :, :]) ** 2, axis=2)
++                _j_nr = np.argmin(_d2, axis=1)
++                _nr_v = _lv[_j_nr]
++                _nr_n = _ln[_j_nr]
++                _cl = np.einsum("ij,ij->i", brow_v - _nr_v, _nr_n)
++                _min_cl = float(max(0.095, float(head.specs.rx) * 0.0068))
++                _need = _cl < _min_cl
++                if np.any(_need):
++                    brow_v = brow_v.copy()
++                    brow_v[_need] += _nr_n[_need] * (_min_cl - _cl[_need])[:, None]
++                    brow_n = compute_normals_numba(brow_v, head.brow_tris.astype(np.int32))
+     mouth_v, mouth_n = _xform_rigid(mouth_rest_v, mouth_rest_n)
+ 
+     return skin_ren_v, skin_ren_n, eyes_v, eyes_n, eyelid_v, eyelid_n, brow_v, brow_n, mouth_v, mouth_n
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -2536,9 +2536,9 @@
+                 ambient=0.24,
+                 wrap_diffuse=0.42,
+                 sss_strength=0.0,
+-                specular_strength=0.18,
+-                rim_strength=0.03,
+-                env_strength=0.02,
++                specular_strength=0.04,
++                rim_strength=0.0,
++                env_strength=0.0,
+                 cast_shadows=False,
+                 receive_shadows=False,
+             )
+@@ -2593,9 +2593,9 @@
+             ambient=0.24,
+             wrap_diffuse=0.48,
+             sss_strength=0.0,
+-            specular_strength=0.26,
+-            rim_strength=0.07,
+-            env_strength=0.04,
++            specular_strength=0.04,
++            rim_strength=0.0,
++            env_strength=0.0,
+             cast_shadows=False,
+             receive_shadows=False,
+         )
+@@ -3598,6 +3598,8 @@
+                 _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, None)
+                 _, _, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
+                     head_3d, rig, dq_r, dq_d, posed_quats, skip_skin=True,
++                    deformed_head_verts=ren_v[head_skin_v_idx],
++                    deformed_head_norms=ren_n[head_skin_v_idx],
+                 )
+                 if mesh_head_ears is not None:
+                     ear_v, ear_n = deform_head_3d_ears(head_3d, dq_r, dq_d, posed_quats)
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -455,9 +455,9 @@
+                 ambient=0.24,
+                 wrap_diffuse=0.42,
+                 sss_strength=0.0,
+-                specular_strength=0.18,
+-                rim_strength=0.03,
+-                env_strength=0.02,
++                specular_strength=0.04,
++                rim_strength=0.0,
++                env_strength=0.0,
+                 cast_shadows=False,
+                 receive_shadows=False,
+             )
+@@ -521,9 +521,9 @@
+             ambient=0.24,
+             wrap_diffuse=0.48,
+             sss_strength=0.0,
+-            specular_strength=0.26,
+-            rim_strength=0.07,
+-            env_strength=0.04,
++            specular_strength=0.04,
++            rim_strength=0.0,
++            env_strength=0.0,
+             cast_shadows=False,
+             receive_shadows=False,
+         )
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -182,7 +182,7 @@
+ vec4 sampleAlbedoSafe(sampler2D tex, vec2 uv) {
+     vec2 dx = dFdx(uv);
+     vec2 dy = dFdy(uv);
+-    float max_g = 0.24;
++    float max_g = 0.11;
+     float lx = length(dx);
+     float ly = length(dy);
+     if (lx > max_g) {
+diff --git a/engine/geometry/three_d/gl_buffers.py b/engine/geometry/three_d/gl_buffers.py
+--- a/engine/geometry/three_d/gl_buffers.py
++++ b/engine/geometry/three_d/gl_buffers.py
+@@ -35,17 +35,21 @@
+ )
+ 
+ 
+-def _dilate_transparent_rgb(arr: np.ndarray, n_iters: int = 8) -> np.ndarray:
++def _dilate_transparent_rgb(arr: np.ndarray, n_iters: int = 10) -> np.ndarray:
+     """
+-    Phase 74 Engine-Wide Alpha-Edge RGB Bleed Dilation:
+-    Replaces transparent `(0, 0, 0, 0)` RGB texels with their nearest opaque neighbor's RGB
+-    while keeping the alpha channel 100% bit-identical. Prevents dark fringes and black
+-    mipmap-collapse dots during bilinear filtering and `build_mipmaps()` on ALL alpha atlases!
++    Phase 75 Quantization-Proof Engine-Wide Alpha-Edge RGB Bleed Dilation:
++    Seeds strictly from high-confidence texels (`alpha >= 32`, falling back to `alpha > 0` only
++    for ultra-faint overlays) and replaces RGB on ALL low-alpha (`1..31`) and empty (`0`) texels
++    with clean nearest-opaque RGB while keeping the alpha channel 100% bit-identical.
++    Eliminates BOTH black `(0,0,0,0)` fringes AND Skia 8-bit premul->unpremul white `[255,255,255]`
++    quantization halos on every transparent texture across the engine!
+     """
+     if arr.ndim != 3 or arr.shape[2] != 4:
+         return arr
+     alpha = arr[:, :, 3]
+-    valid = alpha > 0
++    valid = alpha >= 32
++    if not bool(np.any(valid)):
++        valid = alpha > 0
+     if bool(np.all(valid)) or (not bool(np.any(valid))):
+         return arr
+     out = arr.copy()
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -996,7 +996,7 @@
+     assert float(h1.brow_uvs[front_b, 0].max() - h1.brow_uvs[front_b, 0].min()) > 0.90
+     # Phase 74: Backface brow vertices sit strictly inside the 100% transparent outer safety margin (`u` continuous -> 0 UV jump!)
+     uv_bk = h1.brow_uvs[back_b]
+-    in_trans_border = (uv_bk[:, 0] <= 0.02) | (uv_bk[:, 0] >= 0.98) | (uv_bk[:, 1] <= 0.01) | (uv_bk[:, 1] >= 0.99)
++    in_trans_border = (uv_bk[:, 0] <= 0.02) | (uv_bk[:, 0] >= 0.98) | (uv_bk[:, 1] <= 0.02) | (uv_bk[:, 1] >= 0.98)
+     assert bool(np.all(in_trans_border)), "Backface brow vertices must stay strictly inside transparent safety margins"
+     # Zero UV-diagonal jump invariant: NO brow triangle may connect a bottom-edge vertex (`u > 0.05, v > 0.80`)
+     # directly to `(0.0, 0.0)` (which would slice across the dark brow center and draw a horizontal line below brows!)
+@@ -1489,7 +1489,76 @@
+ 
+     # Verify shader & buffer guards
+     assert "vec4 sampleAlbedoSafe(" in _GL3D_SOLID_FRAG_SRC
+-    assert "float max_g = 0.24;" in _GL3D_SOLID_FRAG_SRC, "sampleAlbedoSafe max_g too low causes Moire aliasing on small eyebrows!"
++    assert "float max_g = 0.11;" in _GL3D_SOLID_FRAG_SRC, "sampleAlbedoSafe max_g must preserve trilinear mipmaps without mip-7 border bleed!"
+     assert "if (u_opacity * v_color.a <= 0.004)" in _GL3D_SOLID_FRAG_SRC
+     glb_src = inspect.getsource(glb_mod._GL3DBufferMixin)
+     assert "_dilate_transparent_rgb" in glb_src and "tex.repeat_x = False" in glb_src
++
++
++def test_phase75_clean_eyebrows_zero_white_haze_and_expression_dots() -> None:
++    """
++    Locks Phase 75 zero-white-haze & zero-expression-dot eyebrow/eyelash invariants:
++      1. `_dilate_transparent_rgb` seeds strictly from `alpha >= 32` and overwrites Skia 8-bit `kUnpremul`
++         white `[255, 255, 255]` quantization spikes on `alpha = 1..16` fringe pixels while keeping alpha bit-identical.
++      2. Zero non-zero-alpha grazing edge-wall triangles on 3D eyebrows (`k=3->4` and `k=10->11` all have `a_max == 0.0`).
++      3. `mat_brow` and `mat_eyelash` disable cool ice-white Fresnel rim frost (`rim_strength=0.0`).
++      4. Dynamic forehead-skin clearance stays strictly positive (`>= +0.06u`, zero clipping) across ALL 16 FACS expressions!
++    """
++    import inspect
++    from scipy.spatial import cKDTree
++    from engine.characters import Character3D
++    from engine.characters.three_d import facial as fac_mod
++    from engine.characters.three_d import studio_renderer as sr_mod
++    from engine.characters.three_d import renderer as ren_mod
++    from engine.characters.three_d.body import compute_body_skin_normals
++    from engine.geometry.three_d.gl_buffers import _dilate_transparent_rgb
++
++    # 1. Quantization-proof RGB dilation: simulates Skia premul->unpremul white spikes on `alpha = 1..8` border!
++    img = np.zeros((24, 24, 4), dtype=np.uint8)
++    img[8:16, 8:16, :3] = (60, 40, 25)
++    img[8:16, 8:16, 3] = 255
++    img[7, 8:16, :3] = (255, 255, 255); img[7, 8:16, 3] = 1
++    img[16, 8:16, :3] = (140, 140, 140); img[16, 8:16, 3] = 2
++    dil = _dilate_transparent_rgb(img)
++    assert np.array_equal(dil[:, :, 3], img[:, :, 3]), "Alpha channel must remain 100% bit-identical"
++    assert int(dil[:, :, :3].max()) <= 60, f"White quantization halo leaked through RGB dilation (max={dil[:,:,:3].max()})"
++    assert np.all(dil[:, :, :3] == np.array([60, 40, 25], dtype=np.uint8)), "All low-alpha & empty RGB must match clean opaque brown"
++
++    # 2. Zero cool ice-white Fresnel rim frost on `mat_brow` & `mat_eyelash` in both renderers
++    for mod_r in (sr_mod, ren_mod):
++        src_r = inspect.getsource(mod_r)
++        assert "rim_strength=0.0," in src_r
++        assert "rim_strength=0.07," not in src_r and "rim_strength=0.03," not in src_r
++
++    # 3. Zero non-zero-alpha outer grazing side-wall triangles on 3D eyebrow shell (`v <= 0.025` or `v >= 0.975`)
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    bt = ch.head.brow_tris.astype(np.int32)
++    buv = ch.head.brow_uvs
++    bc = ch.head.brow_colors
++    is_outer_wall = np.all((buv[bt, 1] <= 0.025) | (buv[bt, 1] >= 0.975), axis=1)
++    assert np.any(is_outer_wall)
++    assert float(bc[bt[is_outer_wall], 3].max()) == 0.0, "Outer eyebrow rim side-wall triangles must have strictly zero alpha!"
++
++    # 4. Zero brow-to-forehead clipping across ALL 16 FACS expressions!
++    sp = ch.head.specs
++    is_head = ch.body.body_region_id == 5
++    brow_front = bc[:, 3] >= 0.5
++    expr_keys = [k for k in sorted(fac_mod.EXPRESSION_PRESETS_3D.keys()) if k[0].isdigit()]
++    assert len(expr_keys) == 16
++    for expr_k in expr_keys:
++        ch.reset_pose().apply_expression_preset(expr_k, include_head_attitude=False)
++        st = fac_mod.resolve_facial_state_3d(ch)
++        d = ch.deform(include_garment=False, include_hair=False)
++        sv = fac_mod.apply_facial_skin_morph_rest(
++            ch.body.mesh.sim_verts, sp, st, config=ch.config, head_mask=is_head,
++            mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
++            sim_tris=ch.body.mesh.sim_tris,
++        ).astype(np.float64)
++        sn = compute_body_skin_normals(sv.astype(np.float32), ch.body).astype(np.float64)
++        fh_m = is_head & (sv[:, 2] > float(sp.head_cz) + 5.0) & (sv[:, 1] > float(sp.eye_y) - 0.5) & (sv[:, 1] < float(sp.brow_y) + 7.0)
++        fh_v, fh_n = sv[fh_m], sn[fh_m]
++        tree = cKDTree(fh_v)
++        bv = d.head_brow_verts.astype(np.float64)
++        _, j_nr = tree.query(bv[brow_front], k=1)
++        cl = np.einsum("ij,ij->i", bv[brow_front] - fh_v[j_nr], fh_n[j_nr])
++        assert float(cl.min()) >= 0.06, f"{expr_k}: eyebrow clipped into deformed forehead skin (min_cl={cl.min():+.3f}u)"

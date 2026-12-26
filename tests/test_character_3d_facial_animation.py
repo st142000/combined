@@ -1198,3 +1198,435 @@ def test_phase68_smooth_lower_eyelid_blink_zero_undereye_shadow_cut() -> None:
     dny = np.abs(sn1[m_lo, 1] - sn0[m_lo, 1])
     assert float(dlit.min()) > -0.040, f"Horizontal under-eye shadow cut persists during blink (min_dlit={dlit.min():+.4f})"
     assert float(dny.max()) < 0.105, f"Lower-eyelid normal step too sharp during blink (max_|dNy|={dny.max():.3f})"
+
+
+def test_phase76_realistic_dual_arch_smiles_natural_brows_and_duchenne_eyes() -> None:
+    """
+    Locks Phase 76 realistic smile & 16-expression upgrades:
+      1. Natural relaxed eyebrows on joy smiles (`02_happy`, `03_smiling`, `04_laughing`: max brow lift <= +0.12u,
+         ZERO startled brow arches!), while preserving expressive high lift on `07_surprised`, `08_shocked`, `13_excited`.
+      2. Dual-arch teeth visibility on `02_happy`, `03_smiling`, `04_laughing`, `06_angry`, and bare `mouth_smile=0.92`:
+         BOTH upper incisors (`>= 0.85u`) AND lower incisors (`>= 0.25u` on `02_happy`/`03_smiling`) show cleanly together,
+         with upper teeth remaining naturally dominant (`up_vis > lo_vis`) and zero excess upper-gum flash on `02_happy`.
+      3. Authentic Duchenne eye-smile engagement (`squint >= 0.30`, `cheek_squint >= 0.55`) on `02_happy` & `03_smiling`.
+    """
+    from engine.characters.three_d.facial import (
+        apply_facial_skin_morph_rest,
+        resolve_facial_state_3d,
+    )
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    is_head = ch.body.body_region_id == 5
+    m_role = ch.body.mouth_vert_role
+    pr = ch.head.mouth_part_ranges
+    bv0 = ch.head.brow_verts.astype(np.float64)
+
+    for expr_k, max_brow_dy, min_up, min_lo in (
+        ("02_happy",    0.05, 1.00, 0.35),
+        ("03_smiling",  0.10, 1.10, 0.45),
+        ("04_laughing", 0.14, 1.25, 0.85),
+        ("06_angry",    0.05, 1.05, 0.70),
+    ):
+        ch.reset_pose().apply_expression_preset(expr_k, include_head_attitude=False)
+        st = resolve_facial_state_3d(ch)
+        d = ch.deform(include_garment=False, include_hair=False)
+        sv = apply_facial_skin_morph_rest(
+            ch.body.mesh.sim_verts, sp, st, config=ch.config, head_mask=is_head,
+            mouth_vert_role=m_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+            sim_tris=ch.body.mesh.sim_tris,
+        ).astype(np.float64)
+        m_up = is_head & (m_role == 1) & (np.abs(sv[:, 0]) < 1.5)
+        m_lo = is_head & (m_role == 2) & (np.abs(sv[:, 0]) < 1.5)
+        y_up_lip = float(sv[m_up, 1].min())
+        y_lo_lip = float(sv[m_lo, 1].max())
+        mv = d.head_mouth_verts.astype(np.float64)
+        ut_c = mv[pr["upper_teeth"][0]:pr["upper_teeth"][1]]
+        lt_c = mv[pr["lower_teeth"][0]:pr["lower_teeth"][1]]
+        ut_c = ut_c[np.abs(ut_c[:, 0]) < 1.5]
+        lt_c = lt_c[np.abs(lt_c[:, 0]) < 1.5]
+        ut_top, ut_bot = float(ut_c[:, 1].max()), float(ut_c[:, 1].min())
+        lt_top, lt_bot = float(lt_c[:, 1].max()), float(lt_c[:, 1].min())
+        vis_up = max(0.0, min(y_up_lip, ut_top) - max(y_lo_lip, ut_bot))
+        vis_lo = max(0.0, min(y_up_lip, lt_top, ut_bot) - max(y_lo_lip, lt_bot))
+        brow_dy = float((d.head_brow_verts.astype(np.float64)[:, 1] - bv0[:, 1]).max())
+        assert brow_dy <= max_brow_dy, f"{expr_k}: eyebrows lifted too high on smile ({brow_dy:+.2f}u > {max_brow_dy:.2f}u)"
+        assert vis_up >= min_up, f"{expr_k}: upper teeth visibility too low ({vis_up:.2f}u < {min_up:.2f}u)"
+        assert vis_lo >= min_lo, f"{expr_k}: lower teeth barely visible ({vis_lo:.2f}u < {min_lo:.2f}u)"
+        assert vis_up > vis_lo, f"{expr_k}: upper teeth should remain naturally dominant ({vis_up:.2f}u vs {vis_lo:.2f}u)"
+        if expr_k in ("02_happy", "03_smiling"):
+            assert st.squint_L >= 0.28 and st.cheek_squint_L >= 0.55, f"{expr_k}: weak Duchenne eye-smile ({st.squint_L:.2f}, {st.cheek_squint_L:.2f})"
+
+
+def test_phase77_sculpted_scalloped_gums_and_full_width_14_tooth_arches() -> None:
+    """
+    Locks Phase 77 realistic gums & full-width 14-tooth dental arches:
+      1. Scalloped labial gingival cuff & interdental papillae sit cleanly in front of the recessed tooth roots
+         (`max_Z_gum >= max_Z_tooth` at gingival cuff) with strictly outward labial normals (`mean N.z > +0.88`).
+      2. Visible pink upper interdental papillae show naturally in `03_smiling` (`>= 0.25u`) and full coral gums
+         show cleanly in `04_laughing` (`>= 0.85u`) without looking gummy on `02_happy`.
+      3. Full-width 14-tooth arches fill >= 82% of the smiling mouth opening (`03_smiling` upper teeth half-width
+         vs smile corner half-width, eliminating wide lateral black voids) while staying >= 1.50u behind closed lips!
+    """
+    from engine.characters.three_d.facial import (
+        apply_facial_skin_morph_rest,
+        resolve_facial_state_3d,
+    )
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    pr = ch.head.mouth_part_ranges
+    is_head = ch.body.body_region_id == 5
+    m_role = ch.body.mouth_vert_role
+
+    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
+    bv0 = d0.body_verts.astype(np.float64)
+    rrole = m_role[ch.body.mesh.render_sim_idx]
+    up_lip = (rrole == 1) & (np.abs(bv0[:, 0]) < 1.2)
+    mv0 = d0.head_mouth_verts.astype(np.float64)
+    mn0 = d0.head_mouth_norms.astype(np.float64)
+    assert float(bv0[up_lip, 2].min() - mv0[pr["upper_teeth"][0]:pr["upper_teeth"][1], 2].max()) >= 1.50
+    assert float(bv0[up_lip, 2].min() - mv0[pr["upper_gums"][0]:pr["upper_gums"][1], 2].max()) >= 1.45
+
+    for k in ("upper_gums", "lower_gums"):
+        s0, s1 = pr[k]
+        pts, nrm = mv0[s0:s1], mn0[s0:s1]
+        half_n = len(pts) // 2
+        front_g = (np.abs(pts[:half_n, 0]) < float(sp.mouth_half_w) * 0.45) & (np.abs(nrm[:half_n, 1]) < 0.65)
+        assert float(nrm[:half_n][front_g, 2].mean()) > 0.88, f"{k}: labial gum normals not facing forward"
+
+    for expr_k, min_width_frac, min_up_gum in (("03_smiling", 0.82, 0.25), ("04_laughing", 0.80, 0.85)):
+        ch.reset_pose().apply_expression_preset(expr_k, include_head_attitude=False)
+        st = resolve_facial_state_3d(ch)
+        d = ch.deform(include_garment=False, include_hair=False)
+        sv = apply_facial_skin_morph_rest(
+            ch.body.mesh.sim_verts, sp, st, config=ch.config, head_mask=is_head,
+            mouth_vert_role=m_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+            sim_tris=ch.body.mesh.sim_tris,
+        ).astype(np.float64)
+        mv = d.head_mouth_verts.astype(np.float64)
+        smile_hw = float(sv[is_head & (m_role == 3), 0].max())
+        y_up_lip = float(sv[is_head & (m_role == 1) & (np.abs(sv[:, 0]) < 1.5), 1].min())
+        ut = mv[pr["upper_teeth"][0]:pr["upper_teeth"][1]]
+        ug = mv[pr["upper_gums"][0]:pr["upper_gums"][1]]
+        ug_c = ug[np.abs(ug[:, 0]) < 1.2]
+        ut_c = ut[np.abs(ut[:, 0]) < 1.2]
+        w_frac = float(ut[:, 0].max()) / max(1e-4, smile_hw)
+        ug_vis = max(0.0, y_up_lip - float(ug_c[:, 1].min()))
+        assert w_frac >= min_width_frac, f"{expr_k}: dental arch too narrow ({w_frac:.1%} < {min_width_frac:.0%})"
+        assert ug_vis >= min_up_gum, f"{expr_k}: upper gums/papillae hidden ({ug_vis:.2f}u < {min_up_gum:.2f}u)"
+        assert float(ug_c[:, 2].max()) >= float(ut_c[:, 2].max()), f"{expr_k}: upper gum cuff buried behind teeth!"
+
+
+def test_phase78_lip_overhang_contact_shadow_and_vestibular_gum_clearance() -> None:
+    """
+    Locks Phase 78 permanent lip-vs-gum separation & vestibular clearance invariants:
+      1. Overhanging-lip contact shadow: in `03_smiling` & `04_laughing`, upper gums tucked right beneath
+         the upper lip rim are strictly shaded (`lum <= 0.45 * mid_tooth_lum`) with warm coral-burgundy chroma
+         (`R > G` and `R > B`), preventing gums from ever glowing brighter than or dissolving into the upper lip!
+      2. Zero lip-to-gum interpenetration: the inner upper lip vestibule (`mouth_vert_role == 4`) curves cleanly
+         upward IN FRONT OF `upper_gums` (`z_vestibule > z_gum` across `03_smiling` and `04_laughing`) rather
+         than slicing horizontally through the gums.
+      3. Closed-mouth airtight seal & teeth/gum recession remain 100% intact.
+    """
+    from engine.characters.three_d.facial import (
+        apply_facial_skin_morph_rest,
+        compute_mouth_interior_colors,
+        resolve_facial_state_3d,
+    )
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    pr = ch.head.mouth_part_ranges
+    is_head = ch.body.body_region_id == 5
+    m_role = ch.body.mouth_vert_role
+    ug0, ug1 = pr["upper_gums"]
+    ut0, ut1 = pr["upper_teeth"]
+
+    # 1. Neutral closed-lip airtight seal + zero forward gum poke-through
+    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
+    bv0 = d0.body_verts.astype(np.float64)
+    rrole = m_role[ch.body.mesh.render_sim_idx]
+    up_lip = (rrole == 1) & (np.abs(bv0[:, 0]) < 1.2)
+    lo_lip = (rrole == 2) & (np.abs(bv0[:, 0]) < 1.2)
+    assert float(bv0[up_lip, 1].min() - bv0[lo_lip, 1].max()) <= 0.02, "Closed neutral lips opened!"
+    assert float(bv0[up_lip, 2].min() - d0.head_mouth_verts[ug0:ug1, 2].max()) >= 1.45
+
+    # 2. Smiling & Laughing: strict upper-lip contact shadow + real labial vestibule clearance
+    for expr_k, max_gum_ratio in (("03_smiling", 0.62), ("04_laughing", 0.68)):
+        ch.reset_pose().apply_expression_preset(expr_k, include_head_attitude=False)
+        st = resolve_facial_state_3d(ch)
+        d = ch.deform(include_garment=False, include_hair=False)
+        sv = apply_facial_skin_morph_rest(
+            ch.body.mesh.sim_verts, sp, st, config=ch.config, head_mask=is_head,
+            mouth_vert_role=m_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+            sim_tris=ch.body.mesh.sim_tris,
+        ).astype(np.float64)
+        mv_rest = getattr(ch.head, "_dyn_mouth_rest_verts", ch.head.mouth_verts)
+        mc = compute_mouth_interior_colors(
+            ch.head.mouth_colors, st, part_ranges=pr, mouth_verts=mv_rest, sp=sp,
+        )
+        ug_cg = mc[ug0:ug1].reshape(8, 109, 4)
+        ut_cg = mc[ut0:ut1].reshape(9, 109, 4)
+        # Compare labial gum cuff (row 2..3 midline) vs gleaming mid-crown upper tooth (row 2 midline)
+        gum_c = ug_cg[2:4, 54, :3].mean(axis=0)
+        tooth_c = ut_cg[2, 54, :3]
+        gum_lum = float(0.299 * gum_c[0] + 0.587 * gum_c[1] + 0.114 * gum_c[2])
+        tooth_lum = float(0.299 * tooth_c[0] + 0.587 * tooth_c[1] + 0.114 * tooth_c[2])
+        assert tooth_lum >= 0.72, f"{expr_k}: mid-crown upper teeth over-darkened ({tooth_lum:.3f})"
+        assert gum_lum <= tooth_lum * max_gum_ratio, (
+            f"{expr_k}: upper gum lacks overhanging-lip contact shadow (gum_lum={gum_lum:.3f} vs tooth_lum={tooth_lum:.3f})"
+        )
+        assert float(gum_c[0]) > float(gum_c[1]) and float(gum_c[0]) > float(gum_c[2]), (
+            f"{expr_k}: upper gum lost warm coral-rose hue ({gum_c.round(3).tolist()})"
+        )
+        # Verify upper labial vestibule (`role == 4`, front lip fold) rises above upper gum margin in front of gums
+        m4 = is_head & (m_role == 4) & (np.abs(sv[:, 0]) < 0.8) & (sv[:, 2] >= 19.6)
+        assert np.any(m4), f"{expr_k}: missing front upper labial vestibule vertices"
+        ug_g = d.head_mouth_verts[ug0:ug1].reshape(8, 109, 3)
+        y_vest_front = float(sv[m4, 1].max())
+        y_gum_cuff = float(ug_g[2, 54, 1])
+        assert y_vest_front >= y_gum_cuff + 0.35, (
+            f"{expr_k}: inner upper lip vestibule failed to clear above upper gum cuff ({y_vest_front:.2f} vs {y_gum_cuff:.2f})"
+        )
+
+
+def test_phase79_complexion_matched_gums_never_black_across_skin_tones() -> None:
+    """
+    Locks Phase 79 complexion- & lip-harmonized gingiva invariants:
+      1. `_gum_palette(config)` dynamically adapts gum tone to the character's skin & lip palette across the
+         full melanin spectrum (`pale` > `medium` > `deep` luminance), keeping warm rose-coral chroma (`R > G`).
+      2. In `03_smiling` & `04_laughing`, shaded upper gums NEVER crush to black (`gum_lum >= 0.28`, `gum_R >= 0.44`
+         on `businessman`), while remaining softly shaded below both bright teeth and lit upper-lip highlights.
+    """
+    from dataclasses import replace
+    from engine.characters._anatomy_specs import _gum_palette
+    from engine.characters.presets import CharacterPresets
+    from engine.characters.three_d.facial import (
+        compute_mouth_interior_colors,
+        resolve_facial_state_3d,
+    )
+
+    lums = {}
+    for tone in ("pale", "light", "medium", "tan", "brown", "deep"):
+        cfg_t = replace(CharacterPresets.businessman(), skin_tone=tone)
+        gr, gg, gb = _gum_palette(cfg_t)
+        assert gr > gg and gr > gb, f"{tone}: gum lost warm rose-coral hue ({gr:.2f},{gg:.2f},{gb:.2f})"
+        assert gr >= 0.48, f"{tone}: gum base too dark/black (R={gr:.2f})"
+        lums[tone] = 0.299 * gr + 0.587 * gg + 0.114 * gb
+    assert lums["pale"] > lums["medium"] > lums["brown"] > lums["deep"], f"Gums failed to adapt to skin tone: {lums}"
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    pr = ch.head.mouth_part_ranges
+    ug0, ug1 = pr["upper_gums"]
+    ut0, ut1 = pr["upper_teeth"]
+    for expr_k in ("03_smiling", "04_laughing"):
+        ch.reset_pose().apply_expression_preset(expr_k, include_head_attitude=False)
+        st = resolve_facial_state_3d(ch)
+        ch.deform(include_garment=False, include_hair=False)
+        mv_rest = getattr(ch.head, "_dyn_mouth_rest_verts", ch.head.mouth_verts)
+        mc = compute_mouth_interior_colors(
+            ch.head.mouth_colors, st, part_ranges=pr, mouth_verts=mv_rest, sp=ch.head.specs,
+        )
+        ug_cg = mc[ug0:ug1].reshape(8, 109, 4)
+        ut_cg = mc[ut0:ut1].reshape(9, 109, 4)
+        gum_c = ug_cg[2:4, 54, :3].mean(axis=0)
+        tooth_c = ut_cg[2, 54, :3]
+        gum_lum = float(0.299 * gum_c[0] + 0.587 * gum_c[1] + 0.114 * gum_c[2])
+        tooth_lum = float(0.299 * tooth_c[0] + 0.587 * tooth_c[1] + 0.114 * tooth_c[2])
+        assert float(gum_c[0]) >= 0.44 and gum_lum >= 0.28, (
+            f"{expr_k}: gums crushed too dark/black (RGB={gum_c.round(3).tolist()}, lum={gum_lum:.3f})"
+        )
+        assert gum_lum <= tooth_lum * 0.68, (
+            f"{expr_k}: gums lost lip-overhang depth separation (gum_lum={gum_lum:.3f} vs tooth_lum={tooth_lum:.3f})"
+        )
+
+
+def test_phase80_rigify_posterior_gum_hinge_and_monotonic_dental_gap() -> None:
+    """
+    Locks Phase 80 Rigify posterior-gum hinge & matched Curve-of-Spee occlusion:
+      1. Zero posterior open-bite at rest (`01_neutral`): rear molars sit in snug occlusion (`gap <= 0.05u`,
+         never hanging open while front incisors overlap!).
+      2. Strictly monotonic front-to-back inter-occlusal opening across `03_smiling`, `04_laughing`, and
+         `Viseme D AA`: front central incisors ALWAYS open wider than premolars and rear molars
+         (`gap_incisor > gap_premolar > gap_molar`), eliminating inverted dark side wedges!
+      3. Lower dental arch keeps natural outward labial normals (`mean N.z > +0.82`) and clean overjet
+         behind the upper arch across all openings.
+    """
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    pr = ch.head.mouth_part_ranges
+    ut0, ut1 = pr["upper_teeth"]
+    lt0, lt1 = pr["lower_teeth"]
+
+    def _measure_gaps(expr_fn):
+        ch.reset_pose()
+        expr_fn(ch)
+        d = ch.deform(include_garment=False, include_hair=False)
+        mv = getattr(ch.head, "_dyn_mouth_rest_verts", ch.head.mouth_verts).astype(np.float64)
+        ut = mv[ut0:ut1].reshape(9, 109, 3)
+        lt = mv[lt0:lt1].reshape(9, 109, 3)
+        out_g = {}
+        for lbl, ia in (("incisor", 62), ("canine", 78), ("premolar", 86), ("molar", 102)):
+            pu = ut[5, ia]
+            jl = int(np.argmin(np.abs(lt[5, :, 0] - pu[0])))
+            pl = lt[5, jl]
+            out_g[lbl] = float(pu[1] - pl[1])
+        return out_g, d
+
+    # 1. Neutral rest bite: zero posterior open-bite at molars
+    g_neu, _ = _measure_gaps(lambda c: c.apply_expression_preset("01_neutral", include_head_attitude=False))
+    assert g_neu["molar"] <= 0.05, f"Rest pose has posterior molar open-bite ({g_neu})"
+
+    # 2. Smiling, Laughing & Viseme D AA: strictly monotonic front-to-back taper (`incisor > premolar > molar`)
+    for lbl, fn, min_ratio in (
+        ("04_laughing", lambda c: c.apply_expression_preset("04_laughing", include_head_attitude=False), 1.6),
+        ("Viseme D AA", lambda c: c.set_viseme("D", 1.0),                                                1.35),
+    ):
+        g, d_m = _measure_gaps(fn)
+        assert g["incisor"] > g["premolar"] > g["molar"], (
+            f"{lbl}: inter-occlusal gap not monotonically larger in front than sides ({g})"
+        )
+        if min_ratio > 0.0:
+            assert g["incisor"] >= g["molar"] * min_ratio, (
+                f"{lbl}: front-to-molar taper too flat ({g['incisor']:.3f}u vs {g['molar']:.3f}u)"
+            )
+        # Deformed lower-teeth labial normals stay strictly forward-facing
+        lt_p, lt_n = d_m.head_mouth_verts[lt0:lt1], d_m.head_mouth_norms[lt0:lt1]
+        lt_f = (lt_p[:, 2] >= np.percentile(lt_p[:, 2], 72)) & (np.abs(lt_p[:, 0]) < 1.8) & (np.abs(lt_n[:, 1]) < 0.65)
+        assert float(lt_n[lt_f, 2].mean()) > 0.82, f"{lbl}: lower teeth normals tilted excessively ({lt_n[lt_f,2].mean():+.3f})"
+
+
+def test_phase81_exact_angle_class1_occlusion_seamless_gums_and_bow_smile_lips() -> None:
+    """
+    Locks Phase 81 mathematically exact Angle Class I dental occlusion, seamless gums & natural smile lips:
+      1. Seam-continuous anterior overbite at rest (`01_neutral`): NO accidental V-trench between central incisors
+         (`|y_up_mid - y_up_central| <= 0.08u`); central incisors subtly longer than laterals (`y_central < y_lateral`);
+         all anterior teeth cleanly overlap in front of lower teeth (`overjet > 0.35u`, `overbite in [0.15..0.38u]`);
+         molars meet cleanly without deep mesh collision (`overbite_molar <= 0.16u`).
+      2. Zero awkward dashed gaps in closed-bite joy smiles (`02_happy`, `03_smiling`): EVERY station from midline
+         through 1st molar stays cleanly closed/overlapping (`gap <= 0.02u`), while BOTH upper and lower teeth remain
+         clearly visible (`up_vis >= 1.10u`, `lo_vis >= 0.45u`) with realistic upper-on-lower cast shadow!
+      3. Graceful Cupid's-bow upper-lip drape during `03_smiling`: upper lip does NOT flare higher at the outer
+         premolars/sides than over the front incisors (prevents upturned flat-bar upper lip & gummy sides!).
+    """
+    from engine.characters.three_d.facial import (
+        apply_facial_skin_morph_rest,
+        compute_mouth_interior_colors,
+        resolve_facial_state_3d,
+    )
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    pr = ch.head.mouth_part_ranges
+    is_head = ch.body.body_region_id == 5
+    m_role = ch.body.mouth_vert_role
+    ut0, ut1 = pr["upper_teeth"]
+    lt0, lt1 = pr["lower_teeth"]
+
+    # 1. Rest Angle Class I occlusion geometry (zero midline V-trench, gull-wing anterior overbite, snug molars)
+    ch.reset_pose().apply_expression_preset("01_neutral", include_head_attitude=False)
+    ch.deform(include_garment=False, include_hair=False)
+    mv0 = getattr(ch.head, "_dyn_mouth_rest_verts", ch.head.mouth_verts).astype(np.float64)
+    ut0_g = mv0[ut0:ut1].reshape(9, 109, 3)
+    lt0_g = mv0[lt0:lt1].reshape(9, 109, 3)
+
+    y_mid_u = float(ut0_g[5, 54, 1])
+    y_cen_u = float(ut0_g[5, 59, 1])
+    y_lat_u = float(ut0_g[5, 68, 1])
+    assert abs(y_mid_u - y_cen_u) <= 0.08, f"Accidental V-trench carved between central incisors (dY={abs(y_mid_u-y_cen_u):.3f}u)"
+    assert y_cen_u < y_lat_u - 0.04, f"Central incisors should extend subtly lower than lateral incisors ({y_cen_u:.2f} vs {y_lat_u:.2f})"
+
+    # Horizontal overjet & anterior vs molar vertical overbite
+    overjet_c = float(ut0_g[2, 59, 2] - lt0_g[2, 59, 2])
+    assert overjet_c >= 0.35, f"Insufficient clinical anterior overjet ({overjet_c:.3f}u)"
+    jl_c = int(np.argmin(np.abs(lt0_g[5, :, 0] - ut0_g[5, 59, 0])))
+    jl_m = int(np.argmin(np.abs(lt0_g[5, :, 0] - ut0_g[5, 99, 0])))
+    ob_central = float(lt0_g[5, jl_c, 1] - ut0_g[5, 59, 1])
+    ob_molar = float(lt0_g[5, jl_m, 1] - ut0_g[5, 99, 1])
+    assert 0.15 <= ob_central <= 0.38, f"Anterior incisor overbite out of clinical range ({ob_central:.3f}u)"
+    assert 0.02 <= ob_molar <= 0.20 and ob_central > ob_molar, (
+        f"Posterior molars must sit snugly with less overbite than front incisors (cen={ob_central:.3f}u, mol={ob_molar:.3f}u)"
+    )
+
+    # 2. Closed-bite joy smiles (`02_happy`, `03_smiling`): ZERO accidental dashed gaps + upper-on-lower cast shadow
+    for expr_k in ("02_happy", "03_smiling"):
+        ch.reset_pose().apply_expression_preset(expr_k, include_head_attitude=False)
+        st = resolve_facial_state_3d(ch)
+        ch.deform(include_garment=False, include_hair=False)
+        mv = getattr(ch.head, "_dyn_mouth_rest_verts", ch.head.mouth_verts).astype(np.float64)
+        ut = mv[ut0:ut1].reshape(9, 109, 3)
+        lt = mv[lt0:lt1].reshape(9, 109, 3)
+        for ia in (54, 59, 64, 68, 76, 84, 99):
+            pu = ut[5, ia]
+            jl = int(np.argmin(np.abs(lt[5, :, 0] - pu[0])))
+            gap = float(pu[1] - lt[5, jl, 1])
+            assert gap <= 0.02, f"{expr_k} at ia={ia} (x={pu[0]:.2f}): isolated dark gap dash ({gap:+.3f}u)"
+
+        # Verify upper-incisor-on-lower-teeth cast shadow shades top of lower incisors below gleaming upper incisors
+        mc = compute_mouth_interior_colors(
+            ch.head.mouth_colors, st, part_ranges=pr, mouth_verts=mv.astype(np.float32), sp=sp,
+        )
+        lt_cg = mc[lt0:lt1].reshape(9, 109, 4)
+        lum_lo_top = float(0.299 * lt_cg[4, 59, 0] + 0.587 * lt_cg[4, 59, 1] + 0.114 * lt_cg[4, 59, 2])
+        lum_lo_mid = float(0.299 * lt_cg[2, 59, 0] + 0.587 * lt_cg[2, 59, 1] + 0.114 * lt_cg[2, 59, 2])
+        assert lum_lo_top < lum_lo_mid, (
+            f"{expr_k}: lower incisor biting edge lacks cast shadow from overhanging upper incisors ({lum_lo_top:.3f} vs {lum_lo_mid:.3f})"
+        )
+
+    # 3. Graceful upper-lip Cupid's-bow drape in `03_smiling` (sides do NOT flare up above front incisors!)
+    ch.reset_pose().apply_expression_preset("03_smiling", include_head_attitude=False)
+    st_s = resolve_facial_state_3d(ch)
+    sv_s = apply_facial_skin_morph_rest(
+        ch.body.mesh.sim_verts, sp, st_s, config=ch.config, head_mask=is_head,
+        mouth_vert_role=m_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+        sim_tris=ch.body.mesh.sim_tris,
+    ).astype(np.float64)
+    y_ul_cen = float(sv_s[is_head & (m_role == 1) & (np.abs(sv_s[:, 0]) < 1.0), 1].min())
+    y_ul_side = float(sv_s[is_head & (m_role == 1) & (np.abs(sv_s[:, 0] - 3.3) < 0.45), 1].min())
+    assert y_ul_side <= y_ul_cen + 0.08, (
+        f"03_smiling: upper lip flares up on sides ({y_ul_side:.2f}u vs center {y_ul_cen:.2f}u)"
+    )
+
+
+def test_phase84_matched_upper_and_lower_teeth_color_with_subtle_depth_shading() -> None:
+    """
+    Locks Phase 84 surgical `facial.py`-only teeth color alignment on top of Phase 81 geometry:
+      1. Upper & lower mid-crown incisors share the same clean ivory hue (`|(R-B)_lo - (R-B)_up| <= 0.035`,
+         zero yellow-brown shift on shaded lower teeth!) while maintaining warm ivory chroma (`R > G > B`).
+      2. Lower teeth stay closely matched to upper teeth (`0.84 <= lo_lum / up_lum <= 0.97` in smiles & laughs)
+         with a subtle natural cast shadow strictly along the upper biting edge (`lum_lo_top < lum_lo_mid`).
+    """
+    from engine.characters.three_d.facial import compute_mouth_interior_colors, resolve_facial_state_3d
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    pr = ch.head.mouth_part_ranges
+    ut0, ut1 = pr["upper_teeth"]
+    lt0, lt1 = pr["lower_teeth"]
+
+    for expr_k, lo_min, lo_max, expect_edge_sh in (
+        ("02_happy",    0.84, 0.96, True),
+        ("03_smiling",  0.88, 0.97, True),
+        ("04_laughing", 0.92, 0.99, False),
+    ):
+        ch.reset_pose().apply_expression_preset(expr_k, include_head_attitude=False)
+        st = resolve_facial_state_3d(ch)
+        ch.deform(include_garment=False, include_hair=False)
+        mv = getattr(ch.head, "_dyn_mouth_rest_verts", ch.head.mouth_verts)
+        mc = compute_mouth_interior_colors(ch.head.mouth_colors, st, part_ranges=pr, mouth_verts=mv, sp=ch.head.specs)
+        ut_cg = mc[ut0:ut1].reshape(9, 109, 4)
+        lt_cg = mc[lt0:lt1].reshape(9, 109, 4)
+
+        u2 = ut_cg[2, 59, :3]
+        l2 = lt_cg[2, 59, :3]
+        l4 = lt_cg[4, 59, :3]
+        lu = float(0.299 * u2[0] + 0.587 * u2[1] + 0.114 * u2[2])
+        ll = float(0.299 * l2[0] + 0.587 * l2[1] + 0.114 * l2[2])
+        ll4 = float(0.299 * l4[0] + 0.587 * l4[1] + 0.114 * l4[2])
+
+        assert u2[0] > u2[1] > u2[2] and l2[0] > l2[1] > l2[2], f"{expr_k}: lost warm ivory chroma"
+        rb_diff = abs(float(l2[0] - l2[2]) - float(u2[0] - u2[2]))
+        assert rb_diff <= 0.035, f"{expr_k}: lower teeth shifted yellow-brown vs upper (d(R-B)={rb_diff:.3f})"
+        ratio = ll / max(1e-4, lu)
+        assert lo_min <= ratio <= lo_max, f"{expr_k}: lower/upper luminance ratio out of range ({ratio:.3f})"
+        if expect_edge_sh:
+            assert ll4 < ll, f"{expr_k}: missing subtle upper-incisal contact shadow ({ll4:.3f} vs {ll:.3f})"

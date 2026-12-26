@@ -455,9 +455,9 @@ class Character3DRenderer:
                 ambient=0.24,
                 wrap_diffuse=0.42,
                 sss_strength=0.0,
-                specular_strength=0.18,
-                rim_strength=0.03,
-                env_strength=0.02,
+                specular_strength=0.04,
+                rim_strength=0.0,
+                env_strength=0.0,
                 cast_shadows=False,
                 receive_shadows=False,
             )
@@ -521,9 +521,9 @@ class Character3DRenderer:
             ambient=0.24,
             wrap_diffuse=0.48,
             sss_strength=0.0,
-            specular_strength=0.26,
-            rim_strength=0.07,
-            env_strength=0.04,
+            specular_strength=0.04,
+            rim_strength=0.0,
+            env_strength=0.0,
             cast_shadows=False,
             receive_shadows=False,
         )
@@ -541,11 +541,11 @@ class Character3DRenderer:
             ambient=0.26,
             wrap_diffuse=0.46,
             sss_strength=0.08,
-            specular_strength=0.52,
-            clearcoat=0.36,
-            clearcoat_roughness=0.14,
+            specular_strength=0.34,
+            clearcoat=0.16,
+            clearcoat_roughness=0.18,
             rim_strength=0.0,
-            env_strength=0.12,
+            env_strength=0.06,
             cast_shadows=False,
             receive_shadows=False,
         )
@@ -747,6 +747,8 @@ class Character3DRenderer:
                 m_cols = (
                     compute_mouth_interior_colors(
                         ch.head.mouth_colors, f_state, part_ranges=ch.head.mouth_part_ranges,
+                        mouth_verts=getattr(ch.head, "_dyn_mouth_rest_verts", ch.head.mouth_verts),
+                        sp=ch.head.specs,
                     )
                     if ch.head is not None
                     else None

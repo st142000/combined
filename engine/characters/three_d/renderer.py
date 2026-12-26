@@ -2536,9 +2536,9 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
                 ambient=0.24,
                 wrap_diffuse=0.42,
                 sss_strength=0.0,
-                specular_strength=0.18,
-                rim_strength=0.03,
-                env_strength=0.02,
+                specular_strength=0.04,
+                rim_strength=0.0,
+                env_strength=0.0,
                 cast_shadows=False,
                 receive_shadows=False,
             )
@@ -2593,9 +2593,9 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             ambient=0.24,
             wrap_diffuse=0.48,
             sss_strength=0.0,
-            specular_strength=0.26,
-            rim_strength=0.07,
-            env_strength=0.04,
+            specular_strength=0.04,
+            rim_strength=0.0,
+            env_strength=0.0,
             cast_shadows=False,
             receive_shadows=False,
         )
@@ -2613,11 +2613,11 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             ambient=0.26,
             wrap_diffuse=0.46,
             sss_strength=0.08,
-            specular_strength=0.52,
-            clearcoat=0.36,
-            clearcoat_roughness=0.14,
+            specular_strength=0.34,
+            clearcoat=0.16,
+            clearcoat_roughness=0.18,
             rim_strength=0.0,
-            env_strength=0.12,
+            env_strength=0.06,
             cast_shadows=False,
             receive_shadows=False,
         )
@@ -3598,6 +3598,8 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
                 _update_gl_mesh_geom(mesh_head_skin, head_skin_v_idx, ren_v, ren_n, None)
                 _, _, he_v, he_n, hl_v, hl_n, hb_v, hb_n, hm_v, hm_n = deform_head_3d(
                     head_3d, rig, dq_r, dq_d, posed_quats, skip_skin=True,
+                    deformed_head_verts=ren_v[head_skin_v_idx],
+                    deformed_head_norms=ren_n[head_skin_v_idx],
                 )
                 if mesh_head_ears is not None:
                     ear_v, ear_n = deform_head_3d_ears(head_3d, dq_r, dq_d, posed_quats)
@@ -3630,6 +3632,8 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
 
                 _m_cols_r = compute_mouth_interior_colors(
                     head_3d.mouth_colors, resolve_facial_state_3d(rig), part_ranges=head_3d.mouth_part_ranges,
+                    mouth_verts=getattr(head_3d, "_dyn_mouth_rest_verts", head_3d.mouth_verts),
+                    sp=head_3d.specs,
                 )
                 mesh_head_mouth.update_geometry(verts=hm_v, normals=hm_n, colors=_m_cols_r)
             if hair_3d is not None and (mesh_head_hair_cap is not None or mesh_head_hair_cards is not None):
