@@ -1886,6 +1886,7 @@ def deform_bare_body_3d(
                 head_mask=(body.body_region_id == 5),
                 mouth_vert_role=body.mouth_vert_role,
                 facial_harmonic_weights=body.facial_harmonic_weights,
+                sim_tris=m_data.sim_tris,
             )
 
     dqs_verts = skin_dqs_numba(

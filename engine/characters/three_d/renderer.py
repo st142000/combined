@@ -31,6 +31,8 @@ from .head import (
     Head3DData,
     _BROW_ATLAS_H,
     _BROW_ATLAS_W,
+    _LASH_ATLAS_H,
+    _LASH_ATLAS_W,
     _EYE_ATLAS_SIZE,
     _HEAD_ATLAS_SIZE,
     _HEAD_NORM_SIZE,
@@ -42,6 +44,7 @@ from .head import (
     deform_head_3d_ears,
     deform_head_3d_eye_accessories,
     draw_eyeball_3d_atlas,
+    draw_eyelash_3d_atlas,
     draw_eyebrow_3d_atlas,
     draw_head_3d_atlas,
 )
@@ -2267,12 +2270,12 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         albedo_texture=atlas,
         shading_mode="studio_skin" if use_head_3d else "2d_srgb",
         cull_backfaces=False,
-        roughness=0.56 if use_head_3d else 0.72,
+        roughness=0.64 if use_head_3d else 0.72,
         metallic=0.0,
         ambient=0.22 if use_head_3d else 0.23,
         wrap_diffuse=0.46 if use_head_3d else 0.52,
         sss_strength=0.34 if use_head_3d else 0.20,
-        specular_strength=0.66 if use_head_3d else 0.035,
+        specular_strength=0.24 if use_head_3d else 0.035,
         rim_strength=0.095 if use_head_3d else 0.045,
         rim_color=(1.0, 0.96, 0.92) if use_head_3d else (1.0, 0.95, 0.90),
         env_strength=0.04 if use_head_3d else 0.02,
@@ -2425,6 +2428,8 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         draw_eyeball_3d_atlas(eye_atlas, cfg)
         brow_atlas = Surface(_BROW_ATLAS_W, _BROW_ATLAS_H)
         draw_eyebrow_3d_atlas(brow_atlas, head_3d, cfg)
+        lash_atlas = Surface(_LASH_ATLAS_W, _LASH_ATLAS_H)
+        draw_eyelash_3d_atlas(lash_atlas, cfg)
         head_norm_map = build_head_3d_normal_map(head_3d, cfg, size=_HEAD_NORM_SIZE)
         head_rough_map = build_head_3d_roughness_map(head_3d, cfg, size=_HEAD_ROUGH_SIZE)
 
@@ -2441,7 +2446,7 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             ambient=0.22,
             wrap_diffuse=0.46,
             sss_strength=0.34,
-            specular_strength=0.66,
+            specular_strength=0.24,
             rim_strength=0.095,
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
@@ -2478,14 +2483,14 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             albedo_texture=eye_atlas,
             shading_mode="studio_skin",
             cull_backfaces=False,
-            roughness=0.045,
+            roughness=0.030,
             metallic=0.0,
             ambient=0.42,
             wrap_diffuse=0.48,
             sss_strength=0.0,
             specular_strength=0.95,
             clearcoat=1.0,
-            clearcoat_roughness=0.060,
+            clearcoat_roughness=0.052,
             rim_strength=0.08,
             env_strength=0.34,
             cast_shadows=False,
@@ -2500,12 +2505,12 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             color=(1.0, 1.0, 1.0, 1.0),
             shading_mode="studio_skin",
             cull_backfaces=False,
-            roughness=0.55,
+            roughness=0.66,
             metallic=0.0,
             ambient=0.22,
             wrap_diffuse=0.46,
             sss_strength=0.34,
-            specular_strength=0.60,
+            specular_strength=0.22,
             rim_strength=0.095,
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
@@ -2522,22 +2527,24 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         ):
             mat_eyelash = GL3DMaterial(
                 color=(1.0, 1.0, 1.0, 1.0),
+                opacity=0.96,
+                albedo_texture=lash_atlas,
                 shading_mode="studio_skin",
                 cull_backfaces=False,
-                roughness=0.50,
+                roughness=0.52,
                 metallic=0.0,
-                ambient=0.22,
-                wrap_diffuse=0.40,
+                ambient=0.24,
+                wrap_diffuse=0.42,
                 sss_strength=0.0,
-                specular_strength=0.22,
-                rim_strength=0.04,
-                env_strength=0.03,
+                specular_strength=0.18,
+                rim_strength=0.03,
+                env_strength=0.02,
                 cast_shadows=False,
                 receive_shadows=False,
             )
             mesh_head_eyelashes = GL3DMesh(
                 head_3d.eyelash_verts, head_3d.eyelash_norms, head_3d.eyelash_colors,
-                head_3d.eyelash_tris[:, [0, 2, 1]], material=mat_eyelash,
+                head_3d.eyelash_tris[:, [0, 2, 1]], uvs=head_3d.eyelash_uvs, material=mat_eyelash,
             )
             if (
                 head_3d.eye_wet_verts is not None
@@ -2546,18 +2553,19 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
             ):
                 mat_eye_wet = GL3DMaterial(
                     color=(1.0, 1.0, 1.0, 1.0),
+                    opacity=0.88,
                     shading_mode="studio_skin",
                     cull_backfaces=False,
-                    roughness=0.08,
+                    roughness=0.05,
                     metallic=0.0,
-                    ambient=0.30,
+                    ambient=0.32,
                     wrap_diffuse=0.45,
                     sss_strength=0.0,
-                    specular_strength=0.85,
+                    specular_strength=0.90,
                     clearcoat=1.0,
-                    clearcoat_roughness=0.04,
+                    clearcoat_roughness=0.025,
                     rim_strength=0.08,
-                    env_strength=0.28,
+                    env_strength=0.30,
                     cast_shadows=False,
                     receive_shadows=False,
                 )
@@ -2706,6 +2714,7 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         "head_atlas": head_atlas,
         "eye_atlas": eye_atlas,
         "brow_atlas": brow_atlas,
+        "lash_atlas": lash_atlas,
         "head_norm_map": head_norm_map,
         "head_rough_map": head_rough_map,
         "mesh_head_skin": mesh_head_skin,

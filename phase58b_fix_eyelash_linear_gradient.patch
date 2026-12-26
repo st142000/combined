@@ -1,0 +1,12 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -6305,7 +6305,7 @@
+         p.moveTo(x0, y0)
+         p.quadTo(mx, my, x1, y1)
+         sh = skia.GradientShader.MakeLinear(
+-            points=[skia.Point(x0, y0), skia.Point(mx, my), skia.Point(x1, y1)],
++            points=[skia.Point(x0, y0), skia.Point(x1, y1)],
+             colors=[
+                 skia.ColorSetARGB(a_root, *root_rgb),
+                 skia.ColorSetARGB(int(a_root * 0.72), *root_rgb),

@@ -751,3 +751,308 @@ def test_phase55_57_full_16_facs_matrix_spline_brows_oculomotor_lids_smooth_wrin
     dy_cl = float((sv_cnt[mc_l, 1] - sv0[mc_l, 1]).mean())
     dy_cr = float((sv_cnt[mc_r, 1] - sv0[mc_r, 1]).mean())
     assert dy_cl > dy_cr + 0.35, f"16_contempt failed unilateral left smirk (dy_L={dy_cl:+.2f} vs dy_R={dy_cr:+.2f})"
+
+
+def test_phase58_realistic_eyes_alpha_lashes_rigid_spherical_gaze_and_binocular_vergence() -> None:
+    """Locks Phase 58: 100% rigid zero-squish spherical eye rotation, fixed pitch sign, binocular look_at vergence & alpha-feathered lash cards."""
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    h = ch.head
+    sp = h.specs
+    assert h.eyelash_uvs is not None and len(h.eyelash_uvs) == len(h.eyelash_verts)
+    assert float(h.eyelash_uvs[:, 1].max()) > 0.90 and float(h.eyelash_uvs[:, 1].min()) < 0.05
+
+    n_el = len(h.eye_verts_l)
+    d0 = ch.reset_pose().deform(include_garment=False, include_hair=False)
+    r0_l = np.linalg.norm(d0.head_eye_verts[:n_el] - h.eye_center_l[None, :], axis=1)
+    r0_r = np.linalg.norm(d0.head_eye_verts[n_el:] - h.eye_center_r[None, :], axis=1)
+
+    ch.reset_pose().set_gaze_angles(0.0, +18.0)
+    du = ch.deform(include_garment=False, include_hair=False)
+    ch.reset_pose().set_gaze_angles(0.0, -18.0)
+    dd = ch.deform(include_garment=False, include_hair=False)
+    pole_y_0 = float(d0.head_eye_verts[n_el, 1])
+    pole_y_u = float(du.head_eye_verts[n_el, 1])
+    pole_y_d = float(dd.head_eye_verts[n_el, 1])
+    assert pole_y_u > pole_y_0 + 0.70, f"Look Up (+18 deg) did not rotate cornea UP (y={pole_y_u:.2f} vs {pole_y_0:.2f})"
+    assert pole_y_d < pole_y_0 - 0.70, f"Look Down (-18 deg) did not rotate cornea DOWN (y={pole_y_d:.2f} vs {pole_y_0:.2f})"
+
+    for lbl, fn in (
+        ("look_left",  lambda c: c.reset_pose().set_gaze_angles(-26.0, 0.0)),
+        ("look_right", lambda c: c.reset_pose().set_gaze_angles(+26.0, 0.0)),
+        ("look_up",    lambda c: c.reset_pose().set_gaze_angles(0.0, +20.0)),
+        ("look_down",  lambda c: c.reset_pose().set_gaze_angles(0.0, -20.0)),
+    ):
+        fn(ch)
+        dg = ch.deform(include_garment=False, include_hair=False)
+        rl = np.linalg.norm(dg.head_eye_verts[:n_el] - h.eye_center_l[None, :], axis=1)
+        rr = np.linalg.norm(dg.head_eye_verts[n_el:] - h.eye_center_r[None, :], axis=1)
+        assert float(np.abs(rl - r0_l).max()) < 1e-3, f"{lbl}: left eyeball warped during gaze!"
+        assert float(np.abs(rr - r0_r).max()) < 1e-3, f"{lbl}: right eyeball warped during gaze!"
+
+    ch.reset_pose().look_at((0.0, float(sp.eye_y), float(sp.eye_cz) + 22.0))
+    assert ch.pose.eye_yaw_L > 0.15 and ch.pose.eye_yaw_R < -0.15, (
+        f"Binocular vergence failed: yaw_L={ch.pose.eye_yaw_L:+.3f}, yaw_R={ch.pose.eye_yaw_R:+.3f}"
+    )
+    dv = ch.deform(include_garment=False, include_hair=False)
+    assert float(dv.head_eye_verts[0, 0]) > float(d0.head_eye_verts[0, 0]) + 0.35
+    assert float(dv.head_eye_verts[n_el, 0]) < float(d0.head_eye_verts[n_el, 0]) - 0.35
+
+
+def test_phase60_smooth_closed_eyelids_zero_medial_suction_zero_sclera_leak() -> None:
+    """Locks Phase 60: Z-invariant radius-compensated smooth eyelid closure with zero nasal/brow suction and airtight full blink."""
+    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv0 = bm.sim_verts.astype(np.float64)
+    head_m = ch.body.body_region_id == 5
+    ctr_r = ch.head.eye_center_r.astype(np.float64)
+    eye_r = float(sp.eye_r)
+
+    ch.reset_pose().set_blink(1.0)
+    st = resolve_facial_state_3d(ch)
+    sv1 = apply_facial_skin_morph_rest(
+        bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+    ).astype(np.float64)
+
+    r0 = np.linalg.norm(sv0 - ctr_r[None, :], axis=1)
+    r1 = np.linalg.norm(sv1 - ctr_r[None, :], axis=1)
+    brow_bone = head_m & (sv0[:, 0] > 0.0) & (r0 >= eye_r * 1.54) & (sv0[:, 1] > float(sp.eye_y))
+    max_brow_suction = float(np.maximum(0.0, r0[brow_bone] - r1[brow_bone]).max())
+    assert max_brow_suction < 0.02, f"Bony sub-brow sucked inward during blink ({max_brow_suction:.3f}u)"
+
+    H_z, W_z = 80, 130
+    xs_z = np.linspace(float(sp.eye_x) - float(sp.eye_open_rx) * 1.15, float(sp.eye_x) + float(sp.eye_open_rx) * 1.15, W_z)
+    ys_z = np.linspace(float(sp.eye_y) - float(sp.eye_open_ry) * 1.8, float(sp.eye_y) + float(sp.eye_open_ry) * 1.8, H_z)
+    GX_z, GY_z = np.meshgrid(xs_z, ys_z)
+    m_z = head_m & (sv1[:, 0] > float(sp.eye_x) - float(sp.eye_open_rx) * 1.5) & (sv1[:, 0] < float(sp.eye_x) + float(sp.eye_open_rx) * 1.5) & (sv1[:, 1] > float(sp.eye_y) - float(sp.eye_open_ry) * 3.0) & (sv1[:, 1] < float(sp.eye_y) + float(sp.eye_open_ry) * 3.0)
+    t_s = bm.sim_tris[m_z[bm.sim_tris[:, 0]] & m_z[bm.sim_tris[:, 1]] & m_z[bm.sim_tris[:, 2]]]
+
+    def _rz(verts: np.ndarray, tris: np.ndarray) -> np.ndarray:
+        zb = np.full((H_z, W_z), -1e9, dtype=np.float64)
+        for a, b, c in tris:
+            va, vb, vc = verts[a], verts[b], verts[c]
+            if max(va[2], vb[2], vc[2]) < float(sp.eye_cz):
+                continue
+            ix0 = max(0, int(np.searchsorted(xs_z, min(va[0], vb[0], vc[0]))) - 1)
+            ix1 = min(W_z, int(np.searchsorted(xs_z, max(va[0], vb[0], vc[0]))) + 1)
+            iy0 = max(0, int(np.searchsorted(ys_z, min(va[1], vb[1], vc[1]))) - 1)
+            iy1 = min(H_z, int(np.searchsorted(ys_z, max(va[1], vb[1], vc[1]))) + 1)
+            if ix1 <= ix0 or iy1 <= iy0:
+                continue
+            px, py = GX_z[iy0:iy1, ix0:ix1], GY_z[iy0:iy1, ix0:ix1]
+            det = (vb[1] - vc[1]) * (va[0] - vc[0]) + (vc[0] - vb[0]) * (va[1] - vc[1])
+            if abs(det) < 1e-10:
+                continue
+            w0 = ((vb[1] - vc[1]) * (px - vc[0]) + (vc[0] - vb[0]) * (py - vc[1])) / det
+            w1 = ((vc[1] - va[1]) * (px - vc[0]) + (va[0] - vc[0]) * (py - vc[1])) / det
+            w2 = 1.0 - w0 - w1
+            ins = (w0 >= -1e-4) & (w1 >= -1e-4) & (w2 >= -1e-4)
+            if np.any(ins):
+                zz = w0 * va[2] + w1 * vb[2] + w2 * vc[2]
+                sub = zb[iy0:iy1, ix0:ix1]
+                sub[ins] = np.maximum(sub[ins], zz[ins])
+        return zb
+
+    zs = _rz(sv1, t_s)
+    ze = _rz(ch.head.eye_verts_r.astype(np.float64), ch.head.eye_tris_r.astype(np.int32))
+    leak_px = int(((ze > zs + 1e-3) & (ze > float(sp.eye_cz))).sum())
+    assert leak_px == 0, f"Full blink leaked {leak_px} eyeball sclera pixels!"
+
+
+def test_phase61_monotone_closed_eyelid_dome_zero_specular_ripple_and_clean_normal_map() -> None:
+    """Locks Phase 61: radial-only closed upper-eyelid dome smoothing (zero crease ripple/specular pill), no baked lid normal groove, and soft matte eyelid roughness."""
+    import math
+    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
+    from engine.characters.three_d.head import build_head_3d_normal_map, build_head_3d_roughness_map
+    from engine.characters.three_d.skinning import compute_normals_numba
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    head_m = ch.body.body_region_id == 5
+
+    ch.reset_pose().set_blink(1.0)
+    st = resolve_facial_state_3d(ch)
+    sv1 = apply_facial_skin_morph_rest(
+        bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+        sim_tris=bm.sim_tris,
+    ).astype(np.float64)
+    sn1 = compute_normals_numba(sv1.astype(np.float32), bm.sim_tris)
+
+    l_rad = math.radians(-42.0)
+    L_key = np.array([math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90], dtype=np.float64)
+    L_key /= np.linalg.norm(L_key)
+    H_key = L_key + np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    H_key /= np.linalg.norm(H_key)
+
+    m_up = head_m & (sv1[:, 0] > float(sp.eye_x) - 1.5) & (sv1[:, 0] < float(sp.eye_x) + 1.5) & (sv1[:, 1] > float(sp.eye_y) - 0.1) & (sv1[:, 1] < float(sp.eye_y) + 1.4) & (sv1[:, 2] > float(sp.eye_cz) + float(sp.eye_r) * 0.90)
+    assert np.any(m_up)
+    ndh = np.sum(sn1[m_up] * H_key[None, :], axis=1)
+    assert float(ndh.max()) < 0.985, f"Residual specular pill highlight on closed upper eyelid (max dot(N,H)={ndh.max():.4f})"
+
+    rmap = build_head_3d_roughness_map(ch.head, ch.config, size=512)
+    nmap = build_head_3d_normal_map(ch.head, ch.config, size=512)
+    phi = math.asin(max(-0.96, min(0.96, float(sp.eye_x) / float(sp.rx))))
+    v_lat = math.asin(max(-0.98, min(0.98, (float(sp.eye_y) + float(sp.eye_open_ry) * 1.45 - float(sp.head_cy)) / float(sp.ry)))) / (0.5 * math.pi)
+    u_i = int(np.clip((0.04 + 0.92 * (0.5 + phi / (2.0 * math.pi))) * 512, 0, 511))
+    v_i = int(np.clip((0.06 + 0.82 * (0.5 * (1.0 - v_lat))) * 512, 0, 511))
+    lid_rough = float(rmap[v_i, u_i, 0]) / 255.0
+    assert lid_rough >= 0.62, f"Upper eyelid roughness too glossy ({lid_rough:.3f} < 0.62)"
+    ny_patch = (nmap[max(0, v_i - 8):min(512, v_i + 9), max(0, u_i - 8):min(512, u_i + 9), 1].astype(np.float64) - 128.0) / 127.0
+    assert float(np.abs(ny_patch).max()) < 0.08, f"Baked normal-map crease groove still present on upper eyelid (max |ny|={np.abs(ny_patch).max():.3f})"
+
+
+def test_phase62_clean_periorbital_roughness_and_smooth_lower_eyelid_blink() -> None:
+    """Locks Phase 62: uniform periorbital matte-satin roughness (upper + lower lids + medial tear troughs), clean forehead floor, satin lips, and zero lower-medial specular glare."""
+    import math
+    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
+    from engine.characters.three_d.head import build_head_3d_roughness_map
+    from engine.characters.three_d.skinning import compute_normals_numba
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    head_m = ch.body.body_region_id == 5
+    rmap = build_head_3d_roughness_map(ch.head, ch.config, size=512)
+
+    def _rough_at(xw: float, yw: float) -> float:
+        phi = math.asin(max(-0.96, min(0.96, xw / float(sp.rx))))
+        v_lat = math.asin(max(-0.98, min(0.98, (yw - float(sp.head_cy)) / float(sp.ry)))) / (0.5 * math.pi)
+        u_i = int(np.clip((0.04 + 0.92 * (0.5 + phi / (2.0 * math.pi))) * 512, 0, 511))
+        v_i = int(np.clip((0.06 + 0.82 * (0.5 * (1.0 - v_lat))) * 512, 0, 511))
+        return float(rmap[v_i, u_i, 0]) / 255.0
+
+    # 1. Upper eyelid, lower eyelid, and medial tear-trough all have soft velvety-matte roughness >= 0.62
+    r_up = _rough_at(float(sp.eye_x), float(sp.eye_y) + float(sp.eye_open_ry) * 1.1)
+    r_lo = _rough_at(float(sp.eye_x), float(sp.eye_y) - float(sp.eye_open_ry) * 1.1)
+    r_tt = _rough_at(float(sp.eye_x) - float(sp.eye_open_rx) * 0.45, float(sp.eye_y) - float(sp.eye_open_ry) * 1.25)
+    r_fh = _rough_at(0.0, float(sp.brow_y) + float(sp.ry) * 0.25)
+    r_lp = _rough_at(0.0, float(sp.mouth_y) - float(sp.ry) * 0.036 * float(sp.lip_full))
+    assert r_up >= 0.62, f"Upper lid too glossy ({r_up:.3f})"
+    assert r_lo >= 0.62, f"Lower lid too glossy ({r_lo:.3f})"
+    assert r_tt >= 0.62, f"Medial tear trough too glossy ({r_tt:.3f})"
+    assert r_fh >= 0.53, f"Forehead/glabella too glossy ({r_fh:.3f})"
+    assert 0.50 <= r_lp <= 0.60, f"Lower lip roughness outside velvety-satin range ({r_lp:.3f})"
+
+    # 2. GGX specular energy in the closed lower-medial tear-trough stays smoothly suppressed (< 1.35!)
+    ch.reset_pose().set_blink(1.0)
+    st = resolve_facial_state_3d(ch)
+    sv1 = apply_facial_skin_morph_rest(
+        bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+        sim_tris=bm.sim_tris,
+    ).astype(np.float64)
+    sn1 = compute_normals_numba(sv1.astype(np.float32), bm.sim_tris)
+
+    l_rad = math.radians(-42.0)
+    L_key = np.array([math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90], dtype=np.float64)
+    L_key /= np.linalg.norm(L_key)
+    L_fill = np.array([-0.34, 0.14, 0.92], dtype=np.float64)
+    L_fill /= np.linalg.norm(L_fill)
+    V_cam = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+
+    def _ggx(nrm: np.ndarray, L: np.ndarray, r_arr: np.ndarray) -> np.ndarray:
+        H = L + V_cam
+        H /= np.linalg.norm(H)
+        ndh = np.maximum(0.0, np.sum(nrm * H[None, :], axis=1))
+        ndl = np.maximum(0.0, np.sum(nrm * L[None, :], axis=1))
+        a2 = np.maximum(0.04, r_arr * r_arr) ** 2
+        den = ndh * ndh * (a2 - 1.0) + 1.0
+        return (a2 / (math.pi * den * den)) * ndl
+
+    m_tt = head_m & (np.abs(sv1[:, 0]) > 2.8) & (np.abs(sv1[:, 0]) < 5.6) & (sv1[:, 1] > float(sp.eye_y) - 1.8) & (sv1[:, 1] <= float(sp.eye_y) - 0.5) & (sv1[:, 2] > float(sp.head_cz) + 5.0)
+    assert np.any(m_tt)
+    r_arr = np.array([_rough_at(float(p[0]), float(p[1])) for p in sv1[m_tt]], dtype=np.float64)
+    spec_tt = _ggx(sn1[m_tt], L_key, r_arr) * 0.68 + _ggx(sn1[m_tt], L_fill, r_arr) * 0.38
+    assert float(np.percentile(spec_tt, 95)) < 1.35, f"Lower-medial tear trough specular glare too hot ({np.percentile(spec_tt, 95):.3f})"
+
+
+def test_phase63_global_velvety_satin_skin_zero_plastic_glare() -> None:
+    """Locks Phase 63: global velvety-satin skin roughness & specular across head, neck, and body (zero waxy/plastic glare on nose, lips, forehead, or eyelids)."""
+    import math
+    from engine.characters.three_d.head import build_head_3d_roughness_map
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    rmap = build_head_3d_roughness_map(ch.head, ch.config, size=512)
+
+    def _rough_at(xw: float, yw: float) -> float:
+        phi = math.asin(max(-0.96, min(0.96, xw / float(sp.rx))))
+        v_lat = math.asin(max(-0.98, min(0.98, (yw - float(sp.head_cy)) / float(sp.ry)))) / (0.5 * math.pi)
+        u_i = int(np.clip((0.04 + 0.92 * (0.5 + phi / (2.0 * math.pi))) * 512, 0, 511))
+        v_i = int(np.clip((0.06 + 0.82 * (0.5 * (1.0 - v_lat))) * 512, 0, 511))
+        return float(rmap[v_i, u_i, 0]) / 255.0
+
+    r_bridge = _rough_at(0.0, 0.5 * (float(sp.eye_y) + float(sp.nose_tip_y)))
+    r_ntip = _rough_at(0.0, float(sp.nose_tip_y))
+    r_llip = _rough_at(0.0, float(sp.mouth_y) - float(sp.ry) * 0.036 * float(sp.lip_full))
+    r_fore = _rough_at(0.0, float(sp.brow_y) + float(sp.ry) * 0.30)
+    r_eyelid = _rough_at(float(sp.eye_x), float(sp.eye_y))
+    r_nk_bot = float(rmap[int(0.976 * 512), int(0.65 * 512), 0]) / 255.0
+
+    assert r_bridge >= 0.60, f"Nose bridge too glossy ({r_bridge:.3f})"
+    assert r_ntip >= 0.57, f"Nose tip too glossy ({r_ntip:.3f})"
+    assert r_llip >= 0.52, f"Lower lip too glossy ({r_llip:.3f})"
+    assert r_fore >= 0.60, f"Forehead too glossy ({r_fore:.3f})"
+    assert r_eyelid >= 0.70, f"Periorbital skin too glossy ({r_eyelid:.3f})"
+    assert abs(r_nk_bot - 0.64) <= 0.02, f"Neck base roughness mismatched from body mat_skin 0.64 ({r_nk_bot:.3f})"
+
+
+def test_phase64_smooth_harmonic_cheek_wrap_zero_outer_cheek_crease() -> None:
+    """Locks Phase 64: C2 harmonic cheek wrap with zero outer-cheek Z-guillotine ridge across wide mouth extensions & all 16 FACS expressions."""
+    from engine.characters.three_d.facial import (
+        FACS_MATRIX_16_SPECS,
+        apply_facial_skin_morph_rest,
+        resolve_facial_state_3d,
+    )
+    from engine.characters.three_d.skinning import compute_normals_numba
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv0 = bm.sim_verts.astype(np.float64)
+    sn0 = compute_normals_numba(sv0.astype(np.float32), bm.sim_tris)
+    head_m = ch.body.body_region_id == 5
+
+    # Outer cheek & lateral jawline band (`|x| > 8.5`, `y in [chin_y .. eye_y - 3.5]`)
+    m_oc = head_m & (np.abs(sv0[:, 0]) > 8.5) & (sv0[:, 2] > float(sp.head_cz) + 3.0) & (sv0[:, 1] > float(sp.chin_y) + 2.5) & (sv0[:, 1] < float(sp.eye_y) - 3.5)
+    oc_idx = np.nonzero(m_oc)[0]
+    comm_r = head_m & (ch.body.mouth_vert_role == 3) & (sv0[:, 0] > 0.0)
+    assert oc_idx.size > 0 and np.any(comm_r)
+
+    # 1. Extreme wide mouth stretch preserves strong expressive width (`dx >= 1.0u`) with ZERO outer-cheek normal cliff (`dN < 0.09`)!
+    ch.reset_pose()
+    ch.pose.blendshapes.update({"mouth_stretch": 1.0, "mouth_wide": 0.9, "lips_part": 0.85})
+    st_ext = resolve_facial_state_3d(ch)
+    sv_ext = apply_facial_skin_morph_rest(
+        bm.sim_verts, sp, st_ext, config=ch.config, head_mask=head_m,
+        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+        sim_tris=bm.sim_tris,
+    ).astype(np.float64)
+    sn_ext = compute_normals_numba(sv_ext.astype(np.float32), bm.sim_tris)
+    dN_ext = float(np.linalg.norm(sn_ext[oc_idx] - sn0[oc_idx], axis=1).max())
+    dx_comm = float((sv_ext[comm_r, 0] - sv0[comm_r, 0]).mean())
+    assert dx_comm >= 1.05, f"Wide mouth stretch lost commissure width (dx={dx_comm:+.2f}u)"
+    assert dN_ext < 0.09, f"Outer cheek normal cliff persists on extreme mouth stretch (max_dN={dN_ext:.3f})"
+
+    # 2. All 16 FACS matrix expressions stay silky-smooth along the outer cheeks (`max_dN < 0.11`)!
+    for item in FACS_MATRIX_16_SPECS:
+        key_id = item[0]
+        bs_dict = next(x for x in item if isinstance(x, dict))
+        ch.reset_pose()
+        ch.pose.blendshapes.update(bs_dict)
+        st = resolve_facial_state_3d(ch)
+        sv1 = apply_facial_skin_morph_rest(
+            bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+            mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+            sim_tris=bm.sim_tris,
+        ).astype(np.float64)
+        sn1 = compute_normals_numba(sv1.astype(np.float32), bm.sim_tris)
+        dN_facs = float(np.linalg.norm(sn1[oc_idx] - sn0[oc_idx], axis=1).max())
+        dNz_pos = float((sn1[oc_idx, 2] - sn0[oc_idx, 2]).max())
+        assert dNz_pos < 0.06, f"{key_id}: forward-facing outer-cheek ridge popped toward camera (max_dNz={dNz_pos:+.3f})"
+        assert dN_facs < 0.125, f"{key_id}: outer cheek normal distortion too high (max_dN={dN_facs:.3f})"

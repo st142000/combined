@@ -1,0 +1,188 @@
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -1304,15 +1304,20 @@
+                         pts_rot[need_p] = ctr[None, :] + rv_c[need_p] * (r_min[need_p, None] / rn_c[need_p, None])
+                 hv[act_idx] = pts_rot
+ 
+-            # Phase 61 Radial-Only Upper-Eyelid Dome Smoothing during blink (`blink_s > 0`):
++            # Phase 61/62 Radial-Only Periorbital Dome Smoothing during blink (`blink_s > 0`):
+             # Smooths ONLY radial distance `r(ax, ay)` (never shifts `(ax, ay)` -> 0 px sclera leak guaranteed!)
+-            # erasing the open-eye supratarsal crease trough & preseptal hood step into ONE smooth convex dome!
++            # across BOTH the closed upper eyelid dome AND the elevated lower-medial tear-trough shelf!
+             if blink_s > 1e-4:
+                 t_pos = 0.5 * (u_ap + 1.0)
+                 w_canth_s = np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.45
+-                w_band_s = _smootherstep_arr(0.01, 0.08, s_up) * (1.0 - _smootherstep_arr(0.55, 0.95, s_up))
++                w_band_up = _smootherstep_arr(0.01, 0.08, s_up) * (1.0 - _smootherstep_arr(0.55, 0.95, s_up))
++                w_band_lo = _smootherstep_arr(0.01, 0.10, s_lo) * (1.0 - _smootherstep_arr(0.55, 0.96, s_lo))
+                 w_r_s = _smootherstep_arr(eye_r * 1.03, eye_r * 1.07, r_e) * (1.0 - _smootherstep_arr(eye_r * 1.28, eye_r * 1.46, r_e))
+-                w_smooth = np.where(is_upper, blink_s * w_canth_s * w_band_s * w_r_s, 0.0)
++                w_smooth = np.where(
++                    is_upper,
++                    blink_s * w_canth_s * w_band_up * w_r_s,
++                    blink_s * 0.85 * w_canth_s * w_band_lo * w_r_s,
++                )
+                 if float(w_smooth.max()) > 1e-4:
+                     rel_cur = hv[loc_sel] - ctr[None, :]
+                     r_cur = np.maximum(1e-6, np.linalg.norm(rel_cur, axis=1))
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -5097,17 +5097,8 @@
+     )
+     blush_a = int(round((18 + 44 * max(0.0, min(1.0, blush_int)))))
+     for sgn in (-1.0, 1.0):
+-        # Rested tear-trough / under-eye brightness
+-        ux_e, uy_e = _face_xy_to_uv_px(sgn * sp.eye_x, sp.eye_y - sp.eye_open_ry * 2.15)
+-        ur_px = S * 0.036
+-        ug = skia.GradientShader.MakeRadial(
+-            center=skia.Point(ux_e, uy_e), radius=ur_px,
+-            colors=[skia.ColorSetARGB(20, *skin_hi_rgb), skia.ColorSetARGB(0, *skin_hi_rgb)],
+-            positions=[0.0, 1.0],
+-        )
+-        canvas.drawCircle(ux_e, uy_e, ur_px, skia.Paint(Shader=ug, AntiAlias=True))
+-
+-        # Sculpted upper supratarsal crease fold shadow arc + delicate lower pretarsal roll contour!
++        # Sculpted upper supratarsal crease fold shadow arc + whisper-subtle lower pretarsal contour
++        # (Zero painted bright under-eye disc so real 3D periorbital shading stays smooth & bump-free!)
+         up_cr_p = skia.Path()
+         lo_cr_p = skia.Path()
+         for k_c in range(21):
+@@ -5139,7 +5130,7 @@
+         canvas.drawPath(
+             lo_cr_p,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(22, *skin_warm_sh),
++                Color=skia.ColorSetARGB(6, *skin_warm_sh),
+                 Style=skia.Paint.kStroke_Style,
+                 StrokeWidth=max(1.6, S * 0.0034),
+                 StrokeCap=skia.Paint.kRound_Cap,
+@@ -6215,8 +6206,9 @@
+     # Slender studio dorsal specular ribbon + compact tip-diamond sheen (makes nose planes read crisp & sculpted!)
+     nose_tz = np.exp(-0.5 * ((x_w / max(0.32, sp.nose_w * 0.32)) ** 2 + ((y_w - (0.48 * sp.eye_y + 0.52 * sp.nose_tip_y)) / max(0.5, ry * 0.24)) ** 2))
+     ntip_tz = np.exp(-0.5 * ((x_w / max(0.4, sp.nose_w * 0.60)) ** 2 + ((y_w - sp.nose_tip_y) / max(0.4, ry * 0.145)) ** 2))
++    # Shift malar cheekbone highlight cleanly below the infraorbital rim so cheek sheen never bleeds under the eyes
+     cheek_hi = (
+-        np.exp(-0.5 * (((np.abs(x_w) - rx * 0.50) / (rx * 0.22)) ** 2 + ((y_w - (sp.eye_y - ry * 0.20)) / (ry * 0.14)) ** 2))
++        np.exp(-0.5 * (((np.abs(x_w) - rx * 0.54) / (rx * 0.22)) ** 2 + ((y_w - (sp.eye_y - ry * 0.28)) / (ry * 0.13)) ** 2))
+     )
+     chin_hi = np.exp(-0.5 * ((x_w / (rx * 0.22)) ** 2 + ((y_w - (sp.chin_y + ry * 0.18)) / (ry * 0.10)) ** 2))
+ 
+@@ -6224,23 +6216,30 @@
+     u_m = x_w / max(1e-4, float(sp.mouth_half_w))
+     lip_lo = np.exp(-0.5 * ((u_m / 0.68) ** 2 + ((y_w - (sp.mouth_y - ry * 0.036 * sp.lip_full)) / max(0.25, ry * 0.034 * sp.lip_full)) ** 2))
+ 
+-    # Smooth satin T-zone sheen floored strictly at 0.34 on skin (prevents wet-plastic specular line on nose tip!)
+-    rough -= 0.07 * fore_tz
+-    rough -= 0.06 * nose_tz
+-    rough -= 0.08 * ntip_tz
+-    rough -= 0.08 * cheek_hi
+-    rough -= 0.06 * chin_hi
+-    rough = np.maximum(0.48, rough)
+-    rough = np.maximum(0.36, rough - 0.14 * lip_lo)
+-
+-    # Soft velvety-matte eyelid skin (`~0.66..0.68`) so thin closed/open upper eyelids never catch a harsh specular patch
+-    lid_matte = np.exp(
++    # Velvety-satin studio facial skin (`>= 0.54` on forehead/cheeks, subtly satin nose tip `>= 0.49` & lips `>= 0.36`)
++    rough -= 0.025 * fore_tz
++    rough -= 0.030 * nose_tz
++    rough -= 0.045 * cheek_hi
++    rough -= 0.040 * chin_hi
++    rough = np.maximum(0.54, rough)
++    rough = np.maximum(0.49, rough - 0.055 * ntip_tz)
++    rough = np.maximum(0.36, rough - 0.16 * lip_lo)
++
++    # Full periorbital matte-satin mask covering BOTH upper & lower eyelids + medial tear troughs (`rough ~ 0.65..0.69`)
++    # Eliminates specular hotspots on closed upper lids AND lower-medial under-eye shelves from all lighting angles!
++    periorb_matte = np.exp(
+         -0.5 * (
+-            ((np.abs(x_w) - float(sp.eye_x)) / max(0.6, float(sp.eye_open_rx) * 1.15)) ** 2
+-            + ((y_w - (float(sp.eye_y) + float(sp.eye_open_ry) * 0.95)) / max(0.45, float(sp.eye_open_ry) * 1.35)) ** 2
++            ((np.abs(x_w) - float(sp.eye_x) * 0.96) / max(0.75, float(sp.eye_open_rx) * 1.28)) ** 2
++            + ((y_w - (float(sp.eye_y) - float(sp.eye_open_ry) * 0.15)) / max(0.65, float(sp.eye_open_ry) * 2.55)) ** 2
+         )
+     )
+-    rough += 0.12 * lid_matte
++    tear_trough_matte = np.exp(
++        -0.5 * (
++            ((np.abs(x_w) - (float(sp.eye_x) - float(sp.eye_open_rx) * 0.48)) / max(0.55, float(sp.eye_open_rx) * 0.72)) ** 2
++            + ((y_w - (float(sp.eye_y) - float(sp.eye_open_ry) * 1.35)) / max(0.45, float(sp.eye_open_ry) * 1.25)) ** 2
++        )
++    )
++    rough += 0.13 * np.maximum(periorb_matte, tear_trough_matte)
+ 
+     # Matte outer lateral face, temples, under-chin & neck transition
+     lat_m = np.clip((np.abs(x_w) / rx - 0.64) / 0.36, 0.0, 1.0)
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -904,3 +904,68 @@
+     assert lid_rough >= 0.62, f"Upper eyelid roughness too glossy ({lid_rough:.3f} < 0.62)"
+     ny_patch = (nmap[max(0, v_i - 8):min(512, v_i + 9), max(0, u_i - 8):min(512, u_i + 9), 1].astype(np.float64) - 128.0) / 127.0
+     assert float(np.abs(ny_patch).max()) < 0.08, f"Baked normal-map crease groove still present on upper eyelid (max |ny|={np.abs(ny_patch).max():.3f})"
++
++
++def test_phase62_clean_periorbital_roughness_and_smooth_lower_eyelid_blink() -> None:
++    """Locks Phase 62: uniform periorbital matte-satin roughness (upper + lower lids + medial tear troughs), clean forehead floor, satin lips, and zero lower-medial specular glare."""
++    import math
++    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
++    from engine.characters.three_d.head import build_head_3d_roughness_map
++    from engine.characters.three_d.skinning import compute_normals_numba
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    bm = ch.body.mesh
++    head_m = ch.body.body_region_id == 5
++    rmap = build_head_3d_roughness_map(ch.head, ch.config, size=512)
++
++    def _rough_at(xw: float, yw: float) -> float:
++        phi = math.asin(max(-0.96, min(0.96, xw / float(sp.rx))))
++        v_lat = math.asin(max(-0.98, min(0.98, (yw - float(sp.head_cy)) / float(sp.ry)))) / (0.5 * math.pi)
++        u_i = int(np.clip((0.04 + 0.92 * (0.5 + phi / (2.0 * math.pi))) * 512, 0, 511))
++        v_i = int(np.clip((0.06 + 0.82 * (0.5 * (1.0 - v_lat))) * 512, 0, 511))
++        return float(rmap[v_i, u_i, 0]) / 255.0
++
++    # 1. Upper eyelid, lower eyelid, and medial tear-trough all have soft velvety-matte roughness >= 0.62
++    r_up = _rough_at(float(sp.eye_x), float(sp.eye_y) + float(sp.eye_open_ry) * 1.1)
++    r_lo = _rough_at(float(sp.eye_x), float(sp.eye_y) - float(sp.eye_open_ry) * 1.1)
++    r_tt = _rough_at(float(sp.eye_x) - float(sp.eye_open_rx) * 0.45, float(sp.eye_y) - float(sp.eye_open_ry) * 1.25)
++    r_fh = _rough_at(0.0, float(sp.brow_y) + float(sp.ry) * 0.25)
++    r_lp = _rough_at(0.0, float(sp.mouth_y) - float(sp.ry) * 0.036 * float(sp.lip_full))
++    assert r_up >= 0.62, f"Upper lid too glossy ({r_up:.3f})"
++    assert r_lo >= 0.62, f"Lower lid too glossy ({r_lo:.3f})"
++    assert r_tt >= 0.62, f"Medial tear trough too glossy ({r_tt:.3f})"
++    assert r_fh >= 0.53, f"Forehead/glabella too glossy ({r_fh:.3f})"
++    assert r_lp <= 0.44, f"Lower lip lost natural satin sheen ({r_lp:.3f})"
++
++    # 2. GGX specular energy in the closed lower-medial tear-trough stays smoothly suppressed (< 1.35!)
++    ch.reset_pose().set_blink(1.0)
++    st = resolve_facial_state_3d(ch)
++    sv1 = apply_facial_skin_morph_rest(
++        bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
++        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
++        sim_tris=bm.sim_tris,
++    ).astype(np.float64)
++    sn1 = compute_normals_numba(sv1.astype(np.float32), bm.sim_tris)
++
++    l_rad = math.radians(-42.0)
++    L_key = np.array([math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90], dtype=np.float64)
++    L_key /= np.linalg.norm(L_key)
++    L_fill = np.array([-0.34, 0.14, 0.92], dtype=np.float64)
++    L_fill /= np.linalg.norm(L_fill)
++    V_cam = np.array([0.0, 0.0, 1.0], dtype=np.float64)
++
++    def _ggx(nrm: np.ndarray, L: np.ndarray, r_arr: np.ndarray) -> np.ndarray:
++        H = L + V_cam
++        H /= np.linalg.norm(H)
++        ndh = np.maximum(0.0, np.sum(nrm * H[None, :], axis=1))
++        ndl = np.maximum(0.0, np.sum(nrm * L[None, :], axis=1))
++        a2 = np.maximum(0.04, r_arr * r_arr) ** 2
++        den = ndh * ndh * (a2 - 1.0) + 1.0
++        return (a2 / (math.pi * den * den)) * ndl
++
++    m_tt = head_m & (np.abs(sv1[:, 0]) > 2.8) & (np.abs(sv1[:, 0]) < 5.6) & (sv1[:, 1] > float(sp.eye_y) - 1.8) & (sv1[:, 1] <= float(sp.eye_y) - 0.5) & (sv1[:, 2] > float(sp.head_cz) + 5.0)
++    assert np.any(m_tt)
++    r_arr = np.array([_rough_at(float(p[0]), float(p[1])) for p in sv1[m_tt]], dtype=np.float64)
++    spec_tt = _ggx(sn1[m_tt], L_key, r_arr) * 0.68 + _ggx(sn1[m_tt], L_fill, r_arr) * 0.38
++    assert float(np.percentile(spec_tt, 95)) < 1.35, f"Lower-medial tear trough specular glare too hot ({np.percentile(spec_tt, 95):.3f})"

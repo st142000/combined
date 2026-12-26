@@ -1,0 +1,266 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1886,6 +1886,7 @@
+                 head_mask=(body.body_region_id == 5),
+                 mouth_vert_role=body.mouth_vert_role,
+                 facial_harmonic_weights=body.facial_harmonic_weights,
++                sim_tris=m_data.sim_tris,
+             )
+ 
+     dqs_verts = skin_dqs_numba(
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -1189,6 +1189,7 @@
+     head_mask: Optional[np.ndarray] = None,
+     mouth_vert_role: Optional[np.ndarray] = None,
+     facial_harmonic_weights: Optional[np.ndarray] = None,
++    sim_tris: Optional[np.ndarray] = None,
+ ) -> np.ndarray:
+     """
+     Applies mathematically monotonic 3D eyelid blink/squint/widen/gaze-follow (with supratarsal
+@@ -1273,15 +1274,6 @@
+             w_corner = _smootherstep_arr(0.84, 0.98, np.abs(u_ap))
+             d_ay = d_ay_split * (1.0 - w_corner) + d_ay_mono * w_corner
+ 
+-            # Outward-only supratarsal crease unfolding strictly inside the true upper-lid crease band (`r < 1.24 * eye_r`)
+-            unfold_w = None
+-            if blink_s > 1e-4:
+-                t_pos = 0.5 * (u_ap + 1.0)
+-                w_canth_u = np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.75
+-                w_cr_band = (1.0 - _smootherstep_arr(0.16, 0.74, s_up)) * _smootherstep_arr(0.02, 0.14, s_up)
+-                w_cr_r = 1.0 - _smootherstep_arr(eye_r * 1.14, eye_r * 1.24, r_e)
+-                unfold_w = np.where(is_upper, blink_s * 0.85 * w_cr_band * w_canth_u * w_cr_r, 0.0)
+-
+             active = (np.abs(d_ay) > 1e-5) | ((max(abs(gy_s), abs(gp_s)) > 1e-4) & (r_e < eye_r * 1.15))
+             if np.any(active):
+                 act_idx = loc_sel[active]
+@@ -1292,8 +1284,6 @@
+                     d_ay[active],
+                     min_r_ratio=1.022,
+                     cornea_bulge=0.060,
+-                    unfold_w=(unfold_w[active] if unfold_w is not None else None),
+-                    target_dome_ratio=1.088,
+                     gaze_yaw=gy_s,
+                     gaze_pitch=gp_s,
+                 )
+@@ -1313,6 +1303,68 @@
+                     if np.any(need_p):
+                         pts_rot[need_p] = ctr[None, :] + rv_c[need_p] * (r_min[need_p, None] / rn_c[need_p, None])
+                 hv[act_idx] = pts_rot
++
++            # Phase 61 Radial-Only Upper-Eyelid Dome Smoothing during blink (`blink_s > 0`):
++            # Smooths ONLY radial distance `r(ax, ay)` (never shifts `(ax, ay)` -> 0 px sclera leak guaranteed!)
++            # erasing the open-eye supratarsal crease trough & preseptal hood step into ONE smooth convex dome!
++            if blink_s > 1e-4:
++                t_pos = 0.5 * (u_ap + 1.0)
++                w_canth_s = np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.45
++                w_band_s = _smootherstep_arr(0.01, 0.08, s_up) * (1.0 - _smootherstep_arr(0.55, 0.95, s_up))
++                w_r_s = _smootherstep_arr(eye_r * 1.03, eye_r * 1.07, r_e) * (1.0 - _smootherstep_arr(eye_r * 1.28, eye_r * 1.46, r_e))
++                w_smooth = np.where(is_upper, blink_s * w_canth_s * w_band_s * w_r_s, 0.0)
++                if float(w_smooth.max()) > 1e-4:
++                    rel_cur = hv[loc_sel] - ctr[None, :]
++                    r_cur = np.maximum(1e-6, np.linalg.norm(rel_cur, axis=1))
++                    dirs_cur = rel_cur / r_cur[:, None]
++                    ax_c = np.arctan2(np.abs(dirs_cur[:, 0]), np.maximum(1e-5, dirs_cur[:, 2]))
++                    ay_c = np.arcsin(np.clip(np.abs(dirs_cur[:, 1]), 0.0, 1.0))
++                    u_cc = np.hypot(ax_c / math.radians(44.0), ay_c / math.radians(33.0))
++                    c_dc = 0.060 * (1.0 - _smoothstep_arr(0.55, 1.08, u_cc))
++                    r_min = eye_r * (1.024 + c_dc)
++                    r_sm = r_cur.copy()
++
++                    used_tris = False
++                    if sim_tris is not None and len(sim_tris) > 0:
++                        g_sel = h_idx[loc_sel]
++                        ant_m = np.zeros(len(out), dtype=bool)
++                        ant_m[g_sel] = r_e >= eye_r * 1.00
++                        t_eye = sim_tris[ant_m[sim_tris[:, 0]] & ant_m[sim_tris[:, 1]] & ant_m[sim_tris[:, 2]]]
++                        if len(t_eye) > 0:
++                            loc_map = np.full(len(out), -1, dtype=np.int32)
++                            loc_map[g_sel] = np.arange(len(loc_sel), dtype=np.int32)
++                            tl = loc_map[t_eye]
++                            valid_t = (tl[:, 0] >= 0) & (tl[:, 1] >= 0) & (tl[:, 2] >= 0)
++                            tl = tl[valid_t]
++                            if len(tl) > 0:
++                                e_src = np.concatenate([tl[:, 0], tl[:, 1], tl[:, 1], tl[:, 2], tl[:, 2], tl[:, 0]])
++                                e_dst = np.concatenate([tl[:, 1], tl[:, 0], tl[:, 2], tl[:, 1], tl[:, 0], tl[:, 2]])
++                                n_loc = len(loc_sel)
++                                deg = np.bincount(e_src, minlength=n_loc).astype(np.float64)
++                                has_nb = deg > 0.5
++                                ws_eff = np.where(has_nb, 0.60 * w_smooth, 0.0)
++                                for _ in range(10):
++                                    r_sum = np.bincount(e_src, weights=r_sm[e_dst], minlength=n_loc)
++                                    r_avg = np.where(has_nb, r_sum / np.maximum(1.0, deg), r_sm)
++                                    r_sm = np.maximum(r_min, r_sm + ws_eff * (r_avg - r_sm))
++                                used_tris = True
++
++                    if not used_tris:
++                        ant_i = np.nonzero(r_e >= eye_r * 1.00)[0]
++                        if ant_i.size > 4:
++                            d_ant = dirs_cur[ant_i]
++                            cos_m = np.clip(d_ant @ d_ant.T, -1.0, 1.0)
++                            sig_ang = math.radians(10.5)
++                            W_k = np.exp(-np.maximum(0.0, 1.0 - cos_m) / (sig_ang * sig_ang))
++                            W_k /= np.maximum(1e-8, np.sum(W_k, axis=1, keepdims=True))
++                            r_a = r_sm[ant_i]
++                            ws_a = 0.72 * w_smooth[ant_i]
++                            r_min_a = r_min[ant_i]
++                            for _ in range(4):
++                                r_a = np.maximum(r_min_a, r_a + ws_a * (W_k @ r_a - r_a))
++                            r_sm[ant_i] = r_a
++
++                    hv[loc_sel] = ctr[None, :] + dirs_cur * r_sm[:, None]
+ 
+             # Subtle natural Duchenne infraorbital cheek cushion lift when squinting (`squint_s > 0`)
+             if squint_s > 1e-4:
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -5128,7 +5128,7 @@
+         canvas.drawPath(
+             up_cr_p,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(46, *skin_deep_sh),
++                Color=skia.ColorSetARGB(16, *skin_deep_sh),
+                 Style=skia.Paint.kStroke_Style,
+                 StrokeWidth=max(2.0, S * 0.0046),
+                 StrokeCap=skia.Paint.kRound_Cap,
+@@ -5943,22 +5943,30 @@
+             head_e = 0.76 + 0.24 * _smoothstep(0.02, 0.14, u0)
+             tail_e = 1.0 - 0.68 * (max(0.0, (u0 - 0.58) / 0.42) ** 1.48)
+             spine_v = 0.50 - 0.03 * math.sin(math.pi * u0)
+-            spread_v = 0.30 * head_e * max(0.22, tail_e) * v_mul
++            env_cap = 0.26 * head_e * max(0.22, tail_e)
++            spread_v = env_cap * min(0.92, v_mul)
+ 
+             v0 = spine_v + float(rng.triangular(-spread_v, 0.0, spread_v))
+-            v0 = max(0.14, min(0.86, v0))
+-
+-            ang = _follicular_angle(u0, v0, rng, jitter_sc=0.85)
++            v0 = max(spine_v - env_cap * 0.88, min(spine_v + env_cap * 0.88, v0))
++
++            ang = _follicular_angle(u0, v0, rng, jitter_sc=0.72)
+             # Longer flowing hairs across body & tail; shorter crisp upright hairs at medial head
+-            len_u = (0.058 + 0.042 * float(rng.random())) * len_mul * (0.68 + 0.38 * _smoothstep(0.0, 0.28, u0)) * (1.0 - 0.28 * (u0 ** 2.4))
++            len_u = (0.056 + 0.038 * float(rng.random())) * len_mul * (0.68 + 0.38 * _smoothstep(0.0, 0.28, u0)) * (1.0 - 0.28 * (u0 ** 2.4))
+             length = len_u * W
+             du = math.cos(ang) * length
+-            dv = -math.sin(ang) * length * 0.72
++            dv = -math.sin(ang) * length * 0.62
+ 
+             x0, y0 = u0 * W, v0 * H
+-            # Clamp every strand strictly inside `[0.018*W..0.982*W] x [0.045*H..0.955*H]` -> 100% pure alpha=0 border!
+-            x1 = max(W * 0.018, min(W * 0.982, x0 + du))
+-            y1 = max(H * 0.045, min(H * 0.955, y0 + dv))
++            # Clamp every strand strictly inside the local groomed brow envelope -> ZERO floating outlier dots!
++            x1 = max(W * 0.020, min(W * 0.980, x0 + du))
++            u1 = x1 / W
++            head_e1 = 0.76 + 0.24 * _smoothstep(0.02, 0.14, u1)
++            tail_e1 = 1.0 - 0.68 * (max(0.0, (u1 - 0.58) / 0.42) ** 1.48)
++            spine_v1 = 0.50 - 0.03 * math.sin(math.pi * u1)
++            env_cap1 = 0.26 * head_e1 * max(0.22, tail_e1)
++            y_lo_loc = max(H * 0.12, (spine_v1 - env_cap1) * H)
++            y_hi_loc = min(H * 0.88, (spine_v1 + env_cap1) * H)
++            y1 = max(y_lo_loc, min(y_hi_loc, y0 + dv))
+             # Natural organic upward/outward hair-shaft arch bow
+             bow = float(rng.uniform(1.6, 5.2)) * w_scale
+             mx = 0.5 * (x0 + x1) - math.sin(ang) * float(rng.uniform(-2.2, 2.2)) * w_scale
+@@ -6062,11 +6070,7 @@
+         -0.5 * ((y_w - 0.5 * (sp.nose_base_y + sp.mouth_y)) / max(0.45, ry * 0.080)) ** 2
+     ) * 0.04
+ 
+-    # 3b. Soft upper-eyelid supratarsal & mentolabial micro-relief
+-    lid_cr_y = float(sp.eye_y) + float(sp.eye_open_ry) * 1.48
+-    lid_cr = -np.exp(-0.5 * ((np.abs(x_w) - sp.eye_x) / max(0.45, sp.eye_open_rx * 0.78)) ** 2) * np.exp(
+-        -0.5 * ((y_w - lid_cr_y) / max(0.28, sp.eye_open_ry * 0.38)) ** 2
+-    ) * 0.045
++    # 3b. Mentolabial micro-relief (upper-eyelid fold comes 100% from real 3D geometry so closed lids stay silky smooth!)
+     mento_y = float(sp.mouth_y) - ry * (0.115 * sp.lip_full + 0.026)
+     mento_dip = -np.exp(-0.5 * (u_m / 0.68) ** 2) * np.exp(
+         -0.5 * ((y_w - mento_y) / max(0.38, ry * 0.045)) ** 2
+@@ -6075,7 +6079,7 @@
+     subm_fade = np.clip((y_w - (float(sp.chin_y) + ry * 0.02)) / max(0.4, ry * 0.10), 0.0, 1.0)
+     subm_fade = subm_fade * subm_fade * (3.0 - 2.0 * subm_fade)
+     height = (
+-        pores * subm_fade + lip_ridges + lip_seam + ala_grv + phil_dip + lid_cr + mento_dip
++        pores * subm_fade + lip_ridges + lip_seam + ala_grv + phil_dip + mento_dip
+     ) * front_m
+ 
+     # 4. Full High-Resolution Anatomical Ear Cartilage Normal Map (1:1 synced with `_eval_ear_relief(du, dv)`!)
+@@ -6228,6 +6232,15 @@
+     rough -= 0.06 * chin_hi
+     rough = np.maximum(0.48, rough)
+     rough = np.maximum(0.36, rough - 0.14 * lip_lo)
++
++    # Soft velvety-matte eyelid skin (`~0.66..0.68`) so thin closed/open upper eyelids never catch a harsh specular patch
++    lid_matte = np.exp(
++        -0.5 * (
++            ((np.abs(x_w) - float(sp.eye_x)) / max(0.6, float(sp.eye_open_rx) * 1.15)) ** 2
++            + ((y_w - (float(sp.eye_y) + float(sp.eye_open_ry) * 0.95)) / max(0.45, float(sp.eye_open_ry) * 1.35)) ** 2
++        )
++    )
++    rough += 0.12 * lid_matte
+ 
+     # Matte outer lateral face, temples, under-chin & neck transition
+     lat_m = np.clip((np.abs(x_w) / rx - 0.64) / 0.36, 0.0, 1.0)
+@@ -6664,7 +6677,7 @@
+         skin_sim_n = sm.sim_normals
+     else:
+         sm_v_in = (
+-            apply_facial_skin_morph_rest(sm.sim_verts, head.specs, f_state, config=rig_cfg_f)
++            apply_facial_skin_morph_rest(sm.sim_verts, head.specs, f_state, config=rig_cfg_f, sim_tris=sm.sim_tris)
+             if not f_state.is_neutral()
+             else sm.sim_verts
+         )
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -860,3 +860,47 @@
+     ze = _rz(ch.head.eye_verts_r.astype(np.float64), ch.head.eye_tris_r.astype(np.int32))
+     leak_px = int(((ze > zs + 1e-3) & (ze > float(sp.eye_cz))).sum())
+     assert leak_px == 0, f"Full blink leaked {leak_px} eyeball sclera pixels!"
++
++
++def test_phase61_monotone_closed_eyelid_dome_zero_specular_ripple_and_clean_normal_map() -> None:
++    """Locks Phase 61: radial-only closed upper-eyelid dome smoothing (zero crease ripple/specular pill), no baked lid normal groove, and soft matte eyelid roughness."""
++    import math
++    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
++    from engine.characters.three_d.head import build_head_3d_normal_map, build_head_3d_roughness_map
++    from engine.characters.three_d.skinning import compute_normals_numba
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    bm = ch.body.mesh
++    head_m = ch.body.body_region_id == 5
++
++    ch.reset_pose().set_blink(1.0)
++    st = resolve_facial_state_3d(ch)
++    sv1 = apply_facial_skin_morph_rest(
++        bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
++        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
++        sim_tris=bm.sim_tris,
++    ).astype(np.float64)
++    sn1 = compute_normals_numba(sv1.astype(np.float32), bm.sim_tris)
++
++    l_rad = math.radians(-42.0)
++    L_key = np.array([math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90], dtype=np.float64)
++    L_key /= np.linalg.norm(L_key)
++    H_key = L_key + np.array([0.0, 0.0, 1.0], dtype=np.float64)
++    H_key /= np.linalg.norm(H_key)
++
++    m_up = head_m & (sv1[:, 0] > float(sp.eye_x) - 1.5) & (sv1[:, 0] < float(sp.eye_x) + 1.5) & (sv1[:, 1] > float(sp.eye_y) - 0.1) & (sv1[:, 1] < float(sp.eye_y) + 1.4) & (sv1[:, 2] > float(sp.eye_cz) + float(sp.eye_r) * 0.90)
++    assert np.any(m_up)
++    ndh = np.sum(sn1[m_up] * H_key[None, :], axis=1)
++    assert float(ndh.max()) < 0.985, f"Residual specular pill highlight on closed upper eyelid (max dot(N,H)={ndh.max():.4f})"
++
++    rmap = build_head_3d_roughness_map(ch.head, ch.config, size=512)
++    nmap = build_head_3d_normal_map(ch.head, ch.config, size=512)
++    phi = math.asin(max(-0.96, min(0.96, float(sp.eye_x) / float(sp.rx))))
++    v_lat = math.asin(max(-0.98, min(0.98, (float(sp.eye_y) + float(sp.eye_open_ry) * 1.45 - float(sp.head_cy)) / float(sp.ry)))) / (0.5 * math.pi)
++    u_i = int(np.clip((0.04 + 0.92 * (0.5 + phi / (2.0 * math.pi))) * 512, 0, 511))
++    v_i = int(np.clip((0.06 + 0.82 * (0.5 * (1.0 - v_lat))) * 512, 0, 511))
++    lid_rough = float(rmap[v_i, u_i, 0]) / 255.0
++    assert lid_rough >= 0.62, f"Upper eyelid roughness too glossy ({lid_rough:.3f} < 0.62)"
++    ny_patch = (nmap[max(0, v_i - 8):min(512, v_i + 9), max(0, u_i - 8):min(512, u_i + 9), 1].astype(np.float64) - 128.0) / 127.0
++    assert float(np.abs(ny_patch).max()) < 0.08, f"Baked normal-map crease groove still present on upper eyelid (max |ny|={np.abs(ny_patch).max():.3f})"

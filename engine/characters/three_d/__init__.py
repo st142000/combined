@@ -41,6 +41,7 @@ from .head import (
     deform_head_3d_ears,
     deform_head_3d_eye_accessories,
     draw_eyeball_3d_atlas,
+    draw_eyelash_3d_atlas,
     draw_eyebrow_3d_atlas,
     draw_head_3d_atlas,
 )
@@ -127,6 +128,7 @@ from .facial import (
     eval_brow_blendshape_offsets,
     eval_eyelid_shadow_drop_rad,
     eval_upper_face_muscle_offsets,
+    resolve_eye_gaze_angles_3d,
     resolve_facial_state_3d,
 )
 from .renderer import bake_character_3d_atlases, draw_character_3d
@@ -174,6 +176,7 @@ __all__ = [
     "deform_head_3d_eye_accessories",
     "draw_head_3d_atlas",
     "draw_eyeball_3d_atlas",
+    "draw_eyelash_3d_atlas",
     "draw_eyebrow_3d_atlas",
     "build_head_3d_normal_map",
     "build_head_3d_roughness_map",
@@ -245,6 +248,7 @@ __all__ = [
     "ARKIT_TO_CANONICAL_BLENDSHAPE",
     "EXPRESSION_PRESETS_3D",
     "FACS_MATRIX_16_SPECS",
+    "resolve_eye_gaze_angles_3d",
     "resolve_facial_state_3d",
     "apply_facial_skin_morph_rest",
     "build_facial_harmonic_weights",

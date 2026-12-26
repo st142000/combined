@@ -228,20 +228,42 @@ def _smootherstep_arr(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
     return t * t * t * (10.0 + t * (-15.0 + 6.0 * t))
 
 
+def _eval_eye_u_ap_vec(
+    dx_eye_local: np.ndarray,
+    sgn: float,
+    sp: Any,
+) -> np.ndarray:
+    """
+    Phase 60 C-infinity Z-invariant asymmetric horizontal palpebral coordinate `u_ap in [-1, +1]`:
+      - `-1`: medial canthus (`dx * sgn = -1.025 * eye_open_rx`)
+      - `+1`: lateral canthus (`dx * sgn = +1.155 * eye_open_rx`)
+    Because `u_ap` depends strictly on horizontal `dx` (independent of `+Z` depth), forward-bridged
+    medial `ring_3` tarsal skin and inner `ring_4` waterline rotate in exact 1:1 lockstep with ZERO
+    medial corner scissoring or X-fold artifacts!
+    """
+    dx_loc = dx_eye_local * sgn
+    open_rx = max(1e-4, float(sp.eye_open_rx))
+    rx_med, rx_lat = 1.025, 1.155
+    rx_mid = 0.5 * (rx_med + rx_lat)
+    rx_half = 0.5 * (rx_lat - rx_med)
+    denom_x = open_rx * (rx_mid + rx_half * np.tanh(dx_loc / (0.36 * open_rx)))
+    return np.clip(dx_loc / denom_x, -1.0, 1.0)
+
+
 def _eval_palpebral_opening_vec(
     u_ap: np.ndarray,
     up_deg: float,
     lo_deg: float,
     eye_tilt_rad: float,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Vectorized mirror of `head._eval_palpebral_opening` for fast NumPy eyelid articulation."""
+    """Vectorized L2-calibrated palpebral opening curve for smooth airtight eyelid articulation."""
     u = np.clip(u_ap, -1.0, 1.0)
     t_pos = 0.5 * (u + 1.0)
     s_u = 4.0 * (np.maximum(0.0, t_pos) ** 0.84) * (np.maximum(0.0, 1.0 - t_pos) ** 1.18)
     s_l = 4.0 * (np.maximum(0.0, t_pos) ** 1.18) * (np.maximum(0.0, 1.0 - t_pos) ** 0.84)
     env_u = np.clip(s_u / 0.965, 0.0, 1.0) ** 0.78
     env_l = np.clip(s_l / 0.965, 0.0, 1.0) ** 0.74
-    med_dip = -math.radians(1.8) * (np.maximum(0.0, 1.0 - t_pos) ** 2.5)
+    med_dip = -math.radians(2.2) * (np.maximum(0.0, 1.0 - t_pos) ** 2.6)
     canthal_y = float(eye_tilt_rad) * 0.42 * u + med_dip
     ay_u = math.radians(up_deg) * env_u + canthal_y
     ay_l = -math.radians(lo_deg) * env_l + canthal_y
@@ -288,6 +310,10 @@ class FacialState3D:
     lip_tuck: float = 0.0
     tongue_lift: float = 0.0
     gaze_pitch_rad: float = 0.0
+    gaze_yaw_L: float = 0.0
+    gaze_pitch_L: float = 0.0
+    gaze_yaw_R: float = 0.0
+    gaze_pitch_R: float = 0.0
     cheek_squint_L: float = 0.0
     cheek_squint_R: float = 0.0
     lip_upper_up: float = 0.0
@@ -308,6 +334,8 @@ class FacialState3D:
                 abs(self.lid_tight_L), abs(self.lid_tight_R),
                 abs(self.lid_droop_L), abs(self.lid_droop_R),
                 abs(self.gaze_pitch_rad),
+                abs(self.gaze_yaw_L), abs(self.gaze_pitch_L),
+                abs(self.gaze_yaw_R), abs(self.gaze_pitch_R),
             )
             >= tol
         )
@@ -384,6 +412,47 @@ def _normalize_blendshape_dict(raw_bs: Optional[Mapping[str, float]]) -> Dict[st
     return out
 
 
+def resolve_eye_gaze_angles_3d(rig: Any) -> Tuple[float, float, float, float]:
+    """
+    Single-source-of-truth bilateral eye rotation resolver returning
+    `(yaw_L, pitch_L, yaw_R, pitch_R)` in radians:
+      - `+yaw` = look toward `+X` (right), `-yaw` = look toward `-X` (left)
+      - `+pitch` = look UP (`+Y`), `-pitch` = look DOWN (`-Y`)
+    """
+    if rig is None:
+        return 0.0, 0.0, 0.0, 0.0
+    pose_obj = getattr(rig, "pose", None)
+    max_y = math.radians(32.0)
+    min_p, max_p = math.radians(-22.0), math.radians(25.0)
+
+    def _get_f(attr: str) -> float:
+        if hasattr(rig, attr):
+            return float(getattr(rig, attr) or 0.0)
+        if pose_obj is not None and hasattr(pose_obj, attr):
+            return float(getattr(pose_obj, attr) or 0.0)
+        return 0.0
+
+    ey_l, ep_l = _get_f("eye_yaw_L"), _get_f("eye_pitch_L")
+    ey_r, ep_r = _get_f("eye_yaw_R"), _get_f("eye_pitch_R")
+    if max(abs(ey_l), abs(ep_l), abs(ey_r), abs(ep_r)) > 1e-5:
+        return (
+            max(-max_y, min(max_y, ey_l)),
+            max(min_p, min(max_p, ep_l)),
+            max(-max_y, min(max_y, ey_r)),
+            max(min_p, min(max_p, ep_r)),
+        )
+
+    gx_raw, gy_raw = getattr(rig, "_gaze_offset", getattr(rig, "gaze_offset", (0.0, 0.0)))
+    tgx, tgy = getattr(rig, "_talk_gaze_offset", (0.0, 0.0))
+    egx, egy = getattr(rig, "_expr_gaze", (0.0, 0.0))
+    sf_g = max(20.0, float(getattr(rig, "scale_factor", 100.0))) / 100.0
+    gx_eff = (float(gx_raw) + float(tgx)) / sf_g
+    gy_eff = (float(gy_raw) + float(tgy)) / sf_g
+    yaw = max(-max_y, min(max_y, gx_eff * 0.08 + float(egx) * 0.145))
+    pitch = max(min_p, min(max_p, -gy_eff * 0.08 - float(egy) * 0.125))
+    return yaw, pitch, yaw, pitch
+
+
 def resolve_facial_state_3d(
     rig: Any,
     *,
@@ -403,16 +472,13 @@ def resolve_facial_state_3d(
         raw_bs = pose_obj.blendshapes
     bs = _normalize_blendshape_dict(raw_bs)
 
-    # 1. Gaze pitch for automatic anatomical gaze lid-follow
-    if gaze_pitch_rad is None:
-        gx_raw, gy_raw = getattr(rig, "_gaze_offset", getattr(rig, "gaze_offset", (0.0, 0.0)))
-        tgx, tgy = getattr(rig, "_talk_gaze_offset", (0.0, 0.0))
-        egx, egy = getattr(rig, "_expr_gaze", (0.0, 0.0))
-        sf_g = max(20.0, float(getattr(rig, "scale_factor", 100.0))) / 100.0
-        gy_eff = (float(gy_raw) + float(tgy)) / sf_g
-        g_pitch = max(-0.32, min(0.32, -gy_eff * 0.08 - float(egy) * 0.125))
-    else:
-        g_pitch = max(-0.32, min(0.32, float(gaze_pitch_rad)))
+    # 1. Bilateral 3D eye gaze angles (`+yaw` = right, `+pitch` = UP, `-pitch` = DOWN)
+    gy_l, gp_l, gy_r, gp_r = resolve_eye_gaze_angles_3d(rig)
+    if gaze_pitch_rad is not None:
+        gp_ov = max(math.radians(-22.0), min(math.radians(25.0), float(gaze_pitch_rad)))
+        gp_l = gp_ov
+        gp_r = gp_ov
+    g_pitch = 0.5 * (gp_l + gp_r)
 
     # 2. Eyes & brows (bilateral L/R with symmetric shorthand fallback)
     blink_sym = max(bs.get("blink", 0.0), float(getattr(rig, "blink_amount", 0.0) or 0.0))
@@ -558,10 +624,10 @@ def resolve_facial_state_3d(
         frown_l = max(frown_l, 0.80); frown_r = max(frown_r, 0.80)
         ch_raise = max(ch_raise, 0.42)
     elif expr == Expression.THINKING:
-        brow_in_l = max(brow_in_l, 0.34); brow_in_r = max(brow_in_r, 0.34)
-        brow_dn_l = max(brow_dn_l, 0.44); brow_dn_r = max(brow_dn_r, 0.44)
-        lid_tight_l = max(lid_tight_l, 0.16); lid_tight_r = max(lid_tight_r, 0.16)
-        press = max(press, 0.45); ch_raise = max(ch_raise, 0.52); pucker = max(pucker, 0.16)
+        brow_dn_l = max(brow_dn_l, 0.46); brow_up_r = max(brow_up_r, 0.52)
+        brow_in_r = max(brow_in_r, 0.28)
+        lid_tight_l = max(lid_tight_l, 0.18)
+        press = max(press, 0.45); ch_raise = max(ch_raise, 0.50); pucker = max(pucker, 0.16)
 
     # Automatic side-matched Duchenne AU6 cheek raiser on smiles (`> 0.25`) — suppressed when `eye_wide` dominates
     if smile_l > 0.25:
@@ -617,6 +683,10 @@ def resolve_facial_state_3d(
         lip_tuck=_clamp01(tuck),
         tongue_lift=_clamp01(tongue_l),
         gaze_pitch_rad=float(g_pitch),
+        gaze_yaw_L=float(gy_l),
+        gaze_pitch_L=float(gp_l),
+        gaze_yaw_R=float(gy_r),
+        gaze_pitch_R=float(gp_r),
         cheek_squint_L=_clamp01(chk_sq_l),
         cheek_squint_R=_clamp01(chk_sq_r),
         lip_upper_up=_clamp01(lip_up_u),
@@ -649,17 +719,18 @@ def _compute_lid_angular_deltas(
     l_tight = state.lid_tight_R if is_right else state.lid_tight_L
     l_droop = state.lid_droop_R if is_right else state.lid_droop_L
 
-    gaze_follow = (
-        (0.48 * state.gaze_pitch_rad if state.gaze_pitch_rad > 0.0 else 0.28 * state.gaze_pitch_rad)
-        * (1.0 - blink)
-    )
+    gp_e = (state.gaze_pitch_R if is_right else state.gaze_pitch_L)
+    if abs(gp_e) < 1e-6 and abs(state.gaze_pitch_rad) > 1e-6:
+        gp_e = state.gaze_pitch_rad
+    gaze_up_follow = (0.30 * gp_e if gp_e >= 0.0 else 0.50 * gp_e) * (1.0 - blink)
+    gaze_lo_follow = (0.08 * gp_e if gp_e >= 0.0 else 0.18 * gp_e) * (1.0 - blink)
     d_up_raw = (
         -blink * (0.86 * open_span)
         - squint * (0.14 * open_span) * (1.0 - blink)
         - l_droop * (0.44 * open_span) * (1.0 - blink)
         - l_tight * (0.12 * open_span) * (1.0 - blink) * (1.0 - 0.85 * wide)
         + wide * (0.44 * open_span) * (1.0 - blink)
-        - gaze_follow
+        + gaze_up_follow
     )
     d_lo_raw = (
         +blink * (0.14 * open_span)
@@ -667,6 +738,7 @@ def _compute_lid_angular_deltas(
         + l_tight * (0.26 * open_span) * (1.0 - blink)
         - l_droop * (0.04 * open_span) * (1.0 - blink)
         - wide * (0.08 * open_span) * (1.0 - blink) * (1.0 - 0.70 * l_tight)
+        + gaze_lo_follow
     )
     max_close = 1.01 * open_span
     if (-d_up_raw + d_lo_raw) > max_close:
@@ -693,7 +765,7 @@ def _eval_exact_lid_deltas_at_u(
     from .head import _eye_optical_params
 
     up_deg, lo_deg, _ = _eye_optical_params(sp, config)
-    ay_u, ay_l = _eval_palpebral_opening_vec(u_ap, up_deg * 1.155, lo_deg * 1.115, float(sp.eye_tilt_rad))
+    ay_u, ay_l = _eval_palpebral_opening_vec(u_ap, up_deg * 1.160, lo_deg * 1.130, float(sp.eye_tilt_rad))
     span_u = np.maximum(0.0, ay_u - ay_l)
 
     blink = state.blink_R if is_right else state.blink_L
@@ -704,18 +776,17 @@ def _eval_exact_lid_deltas_at_u(
 
     t_pos = 0.5 * (np.clip(u_ap, -1.0, 1.0) + 1.0)
     ay_close = ay_l + 0.14 * span_u
-    seal_rad = math.radians(1.4) * (np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.65)
+    seal_rad = math.radians(1.75) * (np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.65)
 
     open_norm = span_u / max(1e-5, math.radians(up_deg * 1.155 + lo_deg * 1.115))
-    gaze_follow = (
-        (0.48 * state.gaze_pitch_rad if state.gaze_pitch_rad > 0.0 else 0.28 * state.gaze_pitch_rad)
-        * (1.0 - blink)
-    )
+    gp_e = (state.gaze_pitch_R if is_right else state.gaze_pitch_L)
+    if abs(gp_e) < 1e-6 and abs(state.gaze_pitch_rad) > 1e-6:
+        gp_e = state.gaze_pitch_rad
+    gaze_up_follow = (0.30 * gp_e if gp_e >= 0.0 else 0.50 * gp_e) * (1.0 - blink)
+    gaze_lo_follow = (0.08 * gp_e if gp_e >= 0.0 else 0.18 * gp_e) * (1.0 - blink)
     sin_env = np.clip(np.sin(math.pi * t_pos), 0.0, 1.0)
     sq_arc = (sin_env ** 0.72) * (0.88 + 0.24 * t_pos)
-    # AU 7 tightened lower lid flattens smoothly across the iris (`sin^0.48`) for a fierce horizontal glare!
     tight_flat = sin_env ** 0.48
-    # AU 41 fatigue droop hangs slightly heavier laterally (`0.85 + 0.30 * t_pos`)
     droop_prof = (0.86 + 0.26 * t_pos)
 
     d_up_u = (
@@ -724,7 +795,7 @@ def _eval_exact_lid_deltas_at_u(
         - l_droop * (0.44 * span_u) * droop_prof * (1.0 - blink)
         - l_tight * (0.12 * span_u) * (1.0 - blink) * (1.0 - 0.85 * wide)
         + wide * (0.44 * span_u) * (1.0 - blink)
-        - gaze_follow * open_norm
+        + gaze_up_follow * open_norm
     )
     d_lo_u = (
         +blink * (ay_close - ay_l)
@@ -732,6 +803,7 @@ def _eval_exact_lid_deltas_at_u(
         + l_tight * (0.26 * span_u) * tight_flat * (1.0 - blink)
         - l_droop * (0.04 * span_u) * (1.0 - blink)
         - wide * (0.08 * span_u) * (1.0 - blink) * (1.0 - 0.70 * l_tight)
+        + gaze_lo_follow * open_norm
     )
     max_close_u = span_u + seal_rad
     close_sum = -d_up_u + d_lo_u
@@ -870,6 +942,8 @@ def _rotate_eye_vertices_spherical(
     cornea_bulge: float = 0.060,
     unfold_w: Optional[np.ndarray] = None,
     target_dome_ratio: float = 1.088,
+    gaze_yaw: float = 0.0,
+    gaze_pitch: float = 0.0,
 ) -> np.ndarray:
     """
     Rotates points `pts` around eye globe center `ctr` along local meridians by `d_ay` (radians)
@@ -889,15 +963,23 @@ def _rotate_eye_vertices_spherical(
     ny = sa
     nz = ca * np.cos(ax)
 
+    cp_g, sp_g = math.cos(gaze_pitch), math.sin(gaze_pitch)
+    gx_d, gy_d, gz_d = cp_g * math.sin(gaze_yaw), sp_g, cp_g * math.cos(gaze_yaw)
+    cos_ang_cor = np.clip(nx * gx_d + ny * gy_d + nz * gz_d, -1.0, 1.0)
+    ang_cor = np.arccos(cos_ang_cor)
+    c_live = cornea_bulge * ((1.0 - _smoothstep_arr(0.0, math.radians(28.0), ang_cor)) ** 1.15)
     u_cor = np.hypot(np.abs(ax) / math.radians(44.0), np.abs(ay_new) / math.radians(33.0))
-    c_dome = cornea_bulge * (1.0 - _smoothstep_arr(0.55, 1.08, u_cor))
+    c_base = (cornea_bulge * 0.72) * (1.0 - _smoothstep_arr(0.55, 1.08, u_cor))
+    c_dome = np.maximum(c_live, c_base)
     r_safe = eye_r * (min_r_ratio + c_dome)
     r_eff = np.maximum(r_orig, r_safe)
 
     if unfold_w is not None:
-        # Smoothly unfold supratarsal crease onto convex spherical lid dome during blink closure
+        # Strictly OUTWARD-only supratarsal crease unfolding onto the smooth convex lid dome
+        # (NEVER sucks forward medial-canthal, sub-brow, or nasal-sidewall skin inward!)
         r_dome = eye_r * (target_dome_ratio + 0.85 * c_dome)
-        r_eff = r_eff * (1.0 - unfold_w) + np.maximum(r_safe, r_dome) * unfold_w
+        r_out = np.maximum(r_eff, np.maximum(r_safe, r_dome))
+        r_eff = r_eff * (1.0 - unfold_w) + r_out * unfold_w
 
     out = np.empty_like(pts)
     out[:, 0] = ctr[0] + r_eff * nx
@@ -1069,8 +1151,10 @@ def build_facial_harmonic_weights(
     pv[pin1] = 1.0
     W_h[:, 2] = _solve_harmonic_field_on_subgraph(n_h, L_full, src_e, dst_e, e_wts, w_sum, pin0 | pin1, pv, ~pin0, n_relax=12)
 
-    # 3. w_corner: commissures = 1, lip midline = 0.08, outer cranium/nose/eyes/chin base = 0!
-    pin0 = is_outer_zero | is_nose_cone | is_bk_cav | (vy <= chin_y + ry * 0.04)
+    # 3. w_corner: commissures = 1, lip midline = 0.08, outer cranium/masseter/jawline/nose/eyes/chin base = 0!
+    # Pinning `vz <= cz + rzf * 0.28` ensures the C2 discrete harmonic field decays smoothly to 0 ahead of the
+    # outer cheek silhouette (eliminating any vertical cheek ridge or normal cliff during wide mouth extensions!).
+    pin0 = is_outer_zero | is_nose_cone | is_bk_cav | (vy <= chin_y + ry * 0.04) | (vz <= cz + rzf * 0.28)
     pin_mid = (~pin0) & (is_up_lip | is_lo_lip) & (abs_x <= m_hw * 0.16)
     pin1 = (~pin0) & (is_comm | (((rh == 1) | (rh == 2)) & (abs_x >= m_hw * 0.84)))
     pv = np.zeros(n_h, dtype=np.float64)
@@ -1107,6 +1191,7 @@ def apply_facial_skin_morph_rest(
     head_mask: Optional[np.ndarray] = None,
     mouth_vert_role: Optional[np.ndarray] = None,
     facial_harmonic_weights: Optional[np.ndarray] = None,
+    sim_tris: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """
     Applies mathematically monotonic 3D eyelid blink/squint/widen/gaze-follow (with supratarsal
@@ -1129,12 +1214,13 @@ def apply_facial_skin_morph_rest(
     hv = out[h_idx]
     eye_r = float(sp.eye_r)
 
-    # ── 1. Phase 45 Exact Monotonic Spherical Eyelid Articulation & Supratarsal Unfolding ──
+    # ── 1. Phase 60 Z-Invariant Radius-Compensated Smooth Spherical Eyelid Articulation ──
     if state.has_eye_motion():
-        ax_span = 0.86 * math.radians(74.0)  # Exact match to head.py L3446 & L3472 (63.64 deg)
         for is_r, sgn in ((False, -1.0), (True, 1.0)):
             d_up_c, d_lo_c, _, _ = _compute_lid_angular_deltas(sp, state, config, is_right=is_r)
-            if max(abs(d_up_c), abs(d_lo_c)) < 1e-5:
+            gy_s = state.gaze_yaw_R if is_r else state.gaze_yaw_L
+            gp_s = state.gaze_pitch_R if is_r else state.gaze_pitch_L
+            if max(abs(d_up_c), abs(d_lo_c), abs(gy_s), abs(gp_s)) < 1e-5:
                 continue
             blink_s = state.blink_R if is_r else state.blink_L
             squint_s = state.squint_R if is_r else state.squint_L
@@ -1147,9 +1233,9 @@ def apply_facial_skin_morph_rest(
             in_box = (
                 side_m
                 & (r_all >= eye_r * 0.96)
-                & (rel[:, 2] > eye_r * 0.22)
-                & (np.abs(rel[:, 0]) < float(sp.eye_open_rx) * 1.55)
-                & (np.abs(rel[:, 1]) < float(sp.eye_open_ry) * 3.15)
+                & (rel[:, 2] > eye_r * 0.10)
+                & (np.abs(rel[:, 0]) < float(sp.eye_open_rx) * 1.65)
+                & (np.abs(rel[:, 1]) < float(sp.eye_open_ry) * 3.05)
             )
             loc_sel = np.nonzero(in_box)[0]
             if loc_sel.size == 0:
@@ -1158,49 +1244,134 @@ def apply_facial_skin_morph_rest(
             pts_e = hv[loc_sel]
             rel_e = pts_e - ctr[None, :]
             r_e = np.maximum(1e-6, r_all[loc_sel])
-            ax_e = np.arctan2(rel_e[:, 0] * sgn, np.maximum(1e-5, rel_e[:, 2]))
             ay_e = np.arcsin(np.clip(rel_e[:, 1] / r_e, -1.0, 1.0))
 
-            u_ap = np.clip(ax_e / ax_span, -1.0, 1.0)
+            # Z-invariant horizontal aperture coordinate (`ring_3` medial bridge & `ring_4` waterline lock 1:1!)
+            u_ap = _eval_eye_u_ap_vec(rel_e[:, 0], sgn, sp)
             d_up_u, d_lo_u, ay_u, ay_l = _eval_exact_lid_deltas_at_u(u_ap, sp, state, config, is_right=is_r)
             ay_mid = 0.5 * (ay_u + ay_l)
             is_upper = ay_e >= ay_mid
 
-            # Pin `w_rad_up = 1.0` across the ENTIRE tarsal margin (`ring_4` waterline + `ring_3` lash-root rim,
-            # up to `ay_u + 4.8 deg`) and `w_rad_lo = 1.0` down to `ay_l - 3.6 deg`, then stretch monotonically
-            # up toward the brow/cheek so skin & dark ciliary rim seal 100% together with ZERO double-line split!
-            s_up = np.clip((ay_e - (ay_u + math.radians(4.8))) / math.radians(33.0), 0.0, 1.0)
-            s_lo = np.clip(((ay_l - math.radians(3.6)) - ay_e) / math.radians(23.0), 0.0, 1.0)
-            w_rad_up = (1.0 - s_up) ** 1.45
-            w_rad_lo = (1.0 - s_lo) ** 1.45
-            w_r_fade = 1.0 - _smootherstep_arr(eye_r * 1.52, eye_r * 2.15, r_e)
+            # Radius-compensated vertical lockstep (`min(1.0, 1.06*R/r_e)`) + tight radial fade (`1.26..1.52*R`)
+            # prevents forward-bridged medial `ring_3` from overshooting below the lower lid OR dragging nasal-bridge bone!
+            r_comp = np.minimum(1.0, (eye_r * 1.06) / r_e)
+            w_r_fade = (1.0 - _smootherstep_arr(eye_r * 1.26, eye_r * 1.52, r_e)) * r_comp
 
-            d_ay = np.where(
-                is_upper,
-                d_up_u * w_rad_up * w_r_fade,
-                d_lo_u * w_rad_lo * w_r_fade,
-            )
-            # Unfold indented supratarsal crease onto the smooth convex tarsal dome as blink closes!
-            unfold_w = None
-            if blink_s > 1e-4:
-                t_pos = 0.5 * (u_ap + 1.0)
-                w_canth_u = np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.65
-                w_cr_band = (1.0 - _smootherstep_arr(0.18, 0.78, s_up)) * _smootherstep_arr(0.02, 0.14, s_up)
-                unfold_w = np.where(is_upper, blink_s * 0.88 * w_cr_band * w_canth_u * w_r_fade, 0.0)
+            s_up = np.clip((ay_e - (ay_u + math.radians(4.2))) / math.radians(30.0), 0.0, 1.0)
+            s_lo = np.clip(((ay_l - math.radians(3.0)) - ay_e) / math.radians(20.0), 0.0, 1.0)
+            w_rad_up = (1.0 - s_up) ** 1.48
+            w_rad_lo = (1.0 - s_lo) ** 1.48
 
-            active = np.abs(d_ay) > 1e-5
+            d_ay_up = d_up_u * w_rad_up * w_r_fade
+            d_ay_lo = d_lo_u * w_rad_lo * w_r_fade
+            d_ay_split = np.where(is_upper, d_ay_up, d_ay_lo)
+
+            # Smooth monotone non-crossing blend strictly inside the joined canthal tips (`|u_ap| > 0.84`)
+            ay_u_tgt = ay_u + d_up_u * w_r_fade
+            ay_l_tgt = ay_l + d_lo_u * w_r_fade
+            ay_u_gap = np.maximum(ay_u_tgt, ay_l_tgt)
+            tau_gap = np.clip((ay_e - ay_l) / np.maximum(1e-5, ay_u - ay_l), 0.0, 1.0)
+            d_ay_gap = ((1.0 - tau_gap) * ay_l_tgt + tau_gap * ay_u_gap) - ay_e
+            d_ay_mono = np.where(ay_e >= ay_u, d_ay_up, np.where(ay_e <= ay_l, d_ay_lo, d_ay_gap))
+            w_corner = _smootherstep_arr(0.84, 0.98, np.abs(u_ap))
+            d_ay = d_ay_split * (1.0 - w_corner) + d_ay_mono * w_corner
+
+            active = (np.abs(d_ay) > 1e-5) | ((max(abs(gy_s), abs(gp_s)) > 1e-4) & (r_e < eye_r * 1.15))
             if np.any(active):
                 act_idx = loc_sel[active]
-                hv[act_idx] = _rotate_eye_vertices_spherical(
+                pts_rot = _rotate_eye_vertices_spherical(
                     hv[act_idx],
                     ctr,
                     eye_r,
                     d_ay[active],
                     min_r_ratio=1.022,
                     cornea_bulge=0.060,
-                    unfold_w=(unfold_w[active] if unfold_w is not None else None),
-                    target_dome_ratio=1.088,
+                    gaze_yaw=gy_s,
+                    gaze_pitch=gp_s,
                 )
+                # Damp artificial `+Z` bulge when rotating large-radius medial/sub-brow skin (`r > 1.18R`) downward
+                if blink_s > 1e-4:
+                    dz_gain = pts_rot[:, 2] - hv[act_idx, 2]
+                    w_zcap = _smootherstep_arr(eye_r * 1.18, eye_r * 1.32, r_e[active]) * blink_s
+                    pts_rot[:, 2] -= np.maximum(0.0, dz_gain) * (0.75 * w_zcap)
+                    rv_c = pts_rot - ctr[None, :]
+                    rn_c = np.maximum(1e-6, np.linalg.norm(rv_c, axis=1))
+                    ax_c = np.arctan2(np.abs(rv_c[:, 0]), np.maximum(1e-5, rv_c[:, 2]))
+                    ay_c = np.arcsin(np.clip(np.abs(rv_c[:, 1]) / rn_c, 0.0, 1.0))
+                    u_cc = np.hypot(ax_c / math.radians(44.0), ay_c / math.radians(33.0))
+                    c_dc = 0.060 * (1.0 - _smoothstep_arr(0.55, 1.08, u_cc))
+                    r_min = eye_r * (1.024 + c_dc)
+                    need_p = rn_c < r_min
+                    if np.any(need_p):
+                        pts_rot[need_p] = ctr[None, :] + rv_c[need_p] * (r_min[need_p, None] / rn_c[need_p, None])
+                hv[act_idx] = pts_rot
+
+            # Phase 61/62 Radial-Only Periorbital Dome Smoothing during blink (`blink_s > 0`):
+            # Smooths ONLY radial distance `r(ax, ay)` (never shifts `(ax, ay)` -> 0 px sclera leak guaranteed!)
+            # across BOTH the closed upper eyelid dome AND the elevated lower-medial tear-trough shelf!
+            if blink_s > 1e-4:
+                t_pos = 0.5 * (u_ap + 1.0)
+                w_canth_s = np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.45
+                w_band_up = _smootherstep_arr(0.01, 0.08, s_up) * (1.0 - _smootherstep_arr(0.55, 0.95, s_up))
+                w_band_lo = _smootherstep_arr(0.01, 0.10, s_lo) * (1.0 - _smootherstep_arr(0.55, 0.96, s_lo))
+                w_r_s = _smootherstep_arr(eye_r * 1.03, eye_r * 1.07, r_e) * (1.0 - _smootherstep_arr(eye_r * 1.28, eye_r * 1.46, r_e))
+                w_smooth = np.where(
+                    is_upper,
+                    blink_s * w_canth_s * w_band_up * w_r_s,
+                    blink_s * 0.85 * w_canth_s * w_band_lo * w_r_s,
+                )
+                if float(w_smooth.max()) > 1e-4:
+                    rel_cur = hv[loc_sel] - ctr[None, :]
+                    r_cur = np.maximum(1e-6, np.linalg.norm(rel_cur, axis=1))
+                    dirs_cur = rel_cur / r_cur[:, None]
+                    ax_c = np.arctan2(np.abs(dirs_cur[:, 0]), np.maximum(1e-5, dirs_cur[:, 2]))
+                    ay_c = np.arcsin(np.clip(np.abs(dirs_cur[:, 1]), 0.0, 1.0))
+                    u_cc = np.hypot(ax_c / math.radians(44.0), ay_c / math.radians(33.0))
+                    c_dc = 0.060 * (1.0 - _smoothstep_arr(0.55, 1.08, u_cc))
+                    r_min = eye_r * (1.024 + c_dc)
+                    r_sm = r_cur.copy()
+
+                    used_tris = False
+                    if sim_tris is not None and len(sim_tris) > 0:
+                        g_sel = h_idx[loc_sel]
+                        ant_m = np.zeros(len(out), dtype=bool)
+                        ant_m[g_sel] = r_e >= eye_r * 1.00
+                        t_eye = sim_tris[ant_m[sim_tris[:, 0]] & ant_m[sim_tris[:, 1]] & ant_m[sim_tris[:, 2]]]
+                        if len(t_eye) > 0:
+                            loc_map = np.full(len(out), -1, dtype=np.int32)
+                            loc_map[g_sel] = np.arange(len(loc_sel), dtype=np.int32)
+                            tl = loc_map[t_eye]
+                            valid_t = (tl[:, 0] >= 0) & (tl[:, 1] >= 0) & (tl[:, 2] >= 0)
+                            tl = tl[valid_t]
+                            if len(tl) > 0:
+                                e_src = np.concatenate([tl[:, 0], tl[:, 1], tl[:, 1], tl[:, 2], tl[:, 2], tl[:, 0]])
+                                e_dst = np.concatenate([tl[:, 1], tl[:, 0], tl[:, 2], tl[:, 1], tl[:, 0], tl[:, 2]])
+                                n_loc = len(loc_sel)
+                                deg = np.bincount(e_src, minlength=n_loc).astype(np.float64)
+                                has_nb = deg > 0.5
+                                ws_eff = np.where(has_nb, 0.60 * w_smooth, 0.0)
+                                for _ in range(10):
+                                    r_sum = np.bincount(e_src, weights=r_sm[e_dst], minlength=n_loc)
+                                    r_avg = np.where(has_nb, r_sum / np.maximum(1.0, deg), r_sm)
+                                    r_sm = np.maximum(r_min, r_sm + ws_eff * (r_avg - r_sm))
+                                used_tris = True
+
+                    if not used_tris:
+                        ant_i = np.nonzero(r_e >= eye_r * 1.00)[0]
+                        if ant_i.size > 4:
+                            d_ant = dirs_cur[ant_i]
+                            cos_m = np.clip(d_ant @ d_ant.T, -1.0, 1.0)
+                            sig_ang = math.radians(10.5)
+                            W_k = np.exp(-np.maximum(0.0, 1.0 - cos_m) / (sig_ang * sig_ang))
+                            W_k /= np.maximum(1e-8, np.sum(W_k, axis=1, keepdims=True))
+                            r_a = r_sm[ant_i]
+                            ws_a = 0.72 * w_smooth[ant_i]
+                            r_min_a = r_min[ant_i]
+                            for _ in range(4):
+                                r_a = np.maximum(r_min_a, r_a + ws_a * (W_k @ r_a - r_a))
+                            r_sm[ant_i] = r_a
+
+                    hv[loc_sel] = ctr[None, :] + dirs_cur * r_sm[:, None]
 
             # Subtle natural Duchenne infraorbital cheek cushion lift when squinting (`squint_s > 0`)
             if squint_s > 1e-4:
@@ -1330,11 +1501,13 @@ def apply_facial_skin_morph_rest(
         lip_h_u_r = max(0.55, ry * 0.060 * lf)
         lip_h_l_r = max(0.55, ry * 0.072 * lf)
 
-        # Singularity-free 2D cylindrical rotation around `(0, z_arch_c)`
-        z_arch_c = cz + float(sp.rz_front) * 0.40
+        # Phase 64 C2-Smooth Surface-Conformal Cylindrical Arch Rotation around true cranial center `(0, cz)`:
+        # Pivot sits cleanly behind the `w_corner` zero-boundary (`cz + 0.28 * rz_front`) so NO Z-cutoff ever
+        # shears across the outer cheek silhouette during wide smiles, laughs, fear, pain, or speech visemes!
+        z_arch_c = cz
         arch_dx = hv_rest[:, 0]
         arch_dz = hv_rest[:, 2] - z_arch_c
-        w_cyl_front = _smootherstep_arr(0.5, 2.5, arch_dz)
+        w_cyl_front = _smootherstep_arr(0.04 * float(sp.rz_front), 0.26 * float(sp.rz_front), arch_dz)
 
         if jaw > 1e-4:
             up_lift_f = 0.036 * (1.0 - 0.72 * narrow)
@@ -1346,15 +1519,16 @@ def apply_facial_skin_morph_rest(
         if l_part > 1e-4:
             dy += l_part * (0.032 * ry * w_up - 0.026 * ry * w_lo)
 
-        # Bilateral AU 12 (Zygomaticus Major) + AU 20 (Risorius / Lip Stretcher) + Wide: Cylindrical arch-sliding wrap!
-        sweep_v = np.minimum(1.18, sm_v * 0.142 + float(state.mouth_wide) * 0.130 + m_str * 0.148)
+        # Bilateral AU 12 (Zygomaticus Major) + AU 20 (Risorius / Lip Stretcher) + Wide: C2 Harmonic Cylindrical Wrap!
+        # Lever-arm scaled (`0.090 / 0.082 / 0.094`) to preserve exact expressive commissure width with silky cheek falloff.
+        sweep_v = np.minimum(0.74, sm_v * 0.090 + float(state.mouth_wide) * 0.082 + m_str * 0.094)
         if float(sweep_v.max()) > 1e-4:
             d_theta = sweep_v * np.tanh(arch_dx / (0.42 * m_hw)) * w_co * w_cyl_front
             cd = np.cos(d_theta)
             sd = np.sin(d_theta)
             dx += (arch_dx * cd + arch_dz * sd - arch_dx)
             dz += (-arch_dx * sd + arch_dz * cd - arch_dz)
-            dz += -np.maximum(sm_v, m_str) * (0.020 * rx) * (w_co ** 1.2) * np.abs(sgn_x) * w_cyl_front
+            dz += -np.maximum(sm_v, m_str) * (0.016 * rx) * (w_co ** 1.35) * np.abs(sgn_x) * w_cyl_front
 
         if sm_max > 1e-4:
             # Restrained anatomical Zygomaticus corner lift (side-selective for unilateral Contempt smirk!)
@@ -1481,17 +1655,15 @@ def deform_eyelashes_rest(
     config: Any = None,
 ) -> np.ndarray:
     """
-    Rotates upper & lower 3D eyelash fringes spherically in 1:1 mathematical lockstep with
-    the exact eyelid margin curves (`_eval_exact_lid_deltas_at_u`), gently relaxing the
-    upward lash-tip curl downward as `blink -> 1.0` so closed eyelashes sweep gracefully off
-    the single closed lid line with strict `>= 1.048 * eye_r` clearance!
+    Rotates upper & lower 3D eyelash cards spherically in 1:1 Z-invariant lockstep with the exact
+    eyelid margin curves (`_eval_eye_u_ap_vec` + `_eval_exact_lid_deltas_at_u`) so closed eyelashes
+    converge seamlessly onto the single closed lid seam with ZERO double-line split or medial crossing!
     """
     if not state.has_eye_motion() or len(lash_verts) == 0:
         return lash_verts
 
     out = lash_verts.astype(np.float64, copy=True)
     eye_r = float(sp.eye_r)
-    ax_span = 0.86 * math.radians(74.0)
 
     for is_r, sgn in ((False, -1.0), (True, 1.0)):
         d_up_c, d_lo_c, _, _ = _compute_lid_angular_deltas(sp, state, config, is_right=is_r)
@@ -1505,22 +1677,18 @@ def deform_eyelashes_rest(
         ctr = np.array([sgn * float(sp.eye_x), float(sp.eye_y), float(sp.eye_cz)], dtype=np.float64)
         rel = out[side_idx] - ctr[None, :]
         r = np.maximum(1e-6, np.linalg.norm(rel, axis=1))
-        ax = np.arctan2(rel[:, 0] * sgn, np.maximum(1e-5, rel[:, 2]))
         ay = np.arcsin(np.clip(rel[:, 1] / r, -1.0, 1.0))
 
-        u_ap = np.clip(ax / ax_span, -1.0, 1.0)
+        u_ap = _eval_eye_u_ap_vec(rel[:, 0], sgn, sp)
         d_up_u, d_lo_u, ay_u, ay_l = _eval_exact_lid_deltas_at_u(u_ap, sp, state, config, is_right=is_r)
         ay_mid = 0.5 * (ay_u + ay_l)
         is_up_l = ay >= ay_mid
 
-        # Lock upper & lower lash roots 1:1 to the exact closed tarsal margin (`ay_close`) so lashes NEVER detach
-        # from the upper lid skin or split into two separate curved brackets!
-        tip_w = _smoothstep_arr(eye_r * 1.12, eye_r * 1.24, r)
-        up_relax = -blink_s * math.radians(2.6) * tip_w
-        lo_tuck = +blink_s * math.radians(2.2) * tip_w
-        up_seat_bias = +blink_s * math.radians(1.6)
-        lo_seat_bias = -blink_s * math.radians(0.8)
-        d_ay = np.where(is_up_l, d_up_u + up_seat_bias + up_relax, d_lo_u + lo_seat_bias + lo_tuck)
+        r_comp = np.minimum(1.0, (eye_r * 1.06) / r)
+        tip_w = _smoothstep_arr(eye_r * 1.14, eye_r * 1.26, r)
+        up_relax = -blink_s * math.radians(2.2) * tip_w
+        lo_tuck = +blink_s * math.radians(1.6) * tip_w
+        d_ay = np.where(is_up_l, d_up_u * r_comp + up_relax, d_lo_u * r_comp + lo_tuck)
 
         out[side_idx] = _rotate_eye_vertices_spherical(
             out[side_idx], ctr, eye_r, d_ay, min_r_ratio=1.048, cornea_bulge=0.056,
@@ -1536,15 +1704,15 @@ def deform_eye_wet_rest(
     config: Any = None,
 ) -> np.ndarray:
     """
-    Smoothly elevates the lower tear meniscus in exact lockstep with `_eval_exact_lid_deltas_at_u`
-    while keeping the medial lacrimal caruncle anchored and maintaining `>= 1.022 * eye_r` clearance.
+    Smoothly elevates the lower tear meniscus in exact Z-invariant lockstep with `_eval_exact_lid_deltas_at_u`
+    and tucks BOTH the lower meniscus and medial lacrimal caruncle cleanly behind closed eyelid skin during blink
+    while strictly honoring `>= 1.022 * eye_r` globe clearance!
     """
     if not state.has_eye_motion() or len(wet_verts) == 0:
         return wet_verts
 
     out = wet_verts.astype(np.float64, copy=True)
     eye_r = float(sp.eye_r)
-    ax_span = 0.86 * math.radians(74.0)
 
     for is_r, sgn in ((False, -1.0), (True, 1.0)):
         _, d_lo_c, _, _ = _compute_lid_angular_deltas(sp, state, config, is_right=is_r)
@@ -1556,8 +1724,7 @@ def deform_eye_wet_rest(
 
         ctr = np.array([sgn * float(sp.eye_x), float(sp.eye_y), float(sp.eye_cz)], dtype=np.float64)
         rel = out[side_idx] - ctr[None, :]
-        ax = np.arctan2(rel[:, 0] * sgn, np.maximum(1e-5, rel[:, 2]))
-        u_ap = np.clip(ax / ax_span, -1.0, 1.0)
+        u_ap = _eval_eye_u_ap_vec(rel[:, 0], sgn, sp)
         _, d_lo_u, _, _ = _eval_exact_lid_deltas_at_u(u_ap, sp, state, config, is_right=is_r)
         w_men = _smootherstep_arr(-0.82, -0.45, u_ap)
         d_ay = d_lo_u * w_men
@@ -1571,7 +1738,7 @@ def deform_eye_wet_rest(
             if blink_s > 1e-4:
                 rel_w = rot_w - ctr[None, :]
                 r_w = np.maximum(1e-6, np.linalg.norm(rel_w, axis=1, keepdims=True))
-                tuck_r = (0.024 * eye_r) * blink_s * w_men[active, None]
+                tuck_r = (0.045 * eye_r) * blink_s
                 r_tucked = np.maximum(eye_r * 1.022, r_w - tuck_r)
                 rot_w = ctr[None, :] + rel_w * (r_tucked / r_w)
             out[act_i] = rot_w
@@ -1735,5 +1902,6 @@ __all__ = [
     "eval_brow_blendshape_offsets",
     "eval_eyelid_shadow_drop_rad",
     "eval_upper_face_muscle_offsets",
+    "resolve_eye_gaze_angles_3d",
     "resolve_facial_state_3d",
 ]

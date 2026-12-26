@@ -159,6 +159,10 @@ class SkeletonPose3D:
     local_quats: np.ndarray = field(default_factory=_default_local_quats)
     blendshapes: Dict[str, float] = field(default_factory=dict)
     gaze_offset: Tuple[float, float] = (0.0, 0.0)
+    eye_yaw_L: float = 0.0
+    eye_pitch_L: float = 0.0
+    eye_yaw_R: float = 0.0
+    eye_pitch_R: float = 0.0
     expression: Optional[Any] = None
 
     def __post_init__(self) -> None:
@@ -189,6 +193,10 @@ class SkeletonPose3D:
             local_quats=self.local_quats.copy(),
             blendshapes=dict(self.blendshapes),
             gaze_offset=(float(self.gaze_offset[0]), float(self.gaze_offset[1])),
+            eye_yaw_L=float(self.eye_yaw_L),
+            eye_pitch_L=float(self.eye_pitch_L),
+            eye_yaw_R=float(self.eye_yaw_R),
+            eye_pitch_R=float(self.eye_pitch_R),
             expression=self.expression,
         )
 
@@ -200,6 +208,10 @@ class SkeletonPose3D:
         self.local_quats[:, 0] = 1.0
         self.blendshapes.clear()
         self.gaze_offset = (0.0, 0.0)
+        self.eye_yaw_L = 0.0
+        self.eye_pitch_L = 0.0
+        self.eye_yaw_R = 0.0
+        self.eye_pitch_R = 0.0
         self.expression = None
         return self
 
@@ -253,6 +265,10 @@ class SkeletonPose3D:
             local_quats=lq,
             blendshapes=bs,
             gaze_offset=(gx, gy),
+            eye_yaw_L=(1.0 - t) * float(self.eye_yaw_L) + t * float(other.eye_yaw_L),
+            eye_pitch_L=(1.0 - t) * float(self.eye_pitch_L) + t * float(other.eye_pitch_L),
+            eye_yaw_R=(1.0 - t) * float(self.eye_yaw_R) + t * float(other.eye_yaw_R),
+            eye_pitch_R=(1.0 - t) * float(self.eye_pitch_R) + t * float(other.eye_pitch_R),
             expression=other.expression if t >= 0.5 else self.expression,
         )
 
@@ -269,6 +285,7 @@ class SkeletonPose3D:
             "bones": bones_dict,
             "blendshapes": dict(self.blendshapes),
             "gaze_offset": [float(self.gaze_offset[0]), float(self.gaze_offset[1])],
+            "eye_angles": [float(self.eye_yaw_L), float(self.eye_pitch_L), float(self.eye_yaw_R), float(self.eye_pitch_R)],
         }
 
     @classmethod
@@ -279,6 +296,10 @@ class SkeletonPose3D:
             pelvis_offset=np.asarray(data.get("pelvis_offset", (0.0, 0.0, 0.0)), dtype=np.float32),
             blendshapes=dict(data.get("blendshapes", {})),
             gaze_offset=tuple(data.get("gaze_offset", (0.0, 0.0)))[:2],
+            eye_yaw_L=float((data.get("eye_angles") or (0.0, 0.0, 0.0, 0.0))[0]),
+            eye_pitch_L=float((data.get("eye_angles") or (0.0, 0.0, 0.0, 0.0))[1]),
+            eye_yaw_R=float((data.get("eye_angles") or (0.0, 0.0, 0.0, 0.0))[2]),
+            eye_pitch_R=float((data.get("eye_angles") or (0.0, 0.0, 0.0, 0.0))[3]),
         )
         for bname, qv in (data.get("bones") or {}).items():
             if bname in BONE_INDEX:

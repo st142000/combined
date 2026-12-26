@@ -48,6 +48,8 @@ from .hair import (
 from .head import (
     _BROW_ATLAS_H,
     _BROW_ATLAS_W,
+    _LASH_ATLAS_H,
+    _LASH_ATLAS_W,
     _EYE_ATLAS_SIZE,
     _HEAD_ATLAS_SIZE,
     _HEAD_NORM_SIZE,
@@ -55,6 +57,7 @@ from .head import (
     build_head_3d_normal_map,
     build_head_3d_roughness_map,
     draw_eyeball_3d_atlas,
+    draw_eyelash_3d_atlas,
     draw_eyebrow_3d_atlas,
     draw_head_3d_atlas,
 )
@@ -101,6 +104,17 @@ def _deformed_bounds_for_mode(
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Computes tight `(b_min, b_max)` world-space bounds for `"full_body"` or `"head_closeup"`."""
     mode_l = str(mode or "full_body").strip().lower()
+    if mode_l in ("eyes", "eye_closeup", "eye"):
+        if deformed.head_eye_verts is not None and len(deformed.head_eye_verts) > 0:
+            eye_c = np.mean(deformed.head_eye_verts.astype(np.float64), axis=0)
+            b_h = BONE_INDEX["head"]
+            q_h = deformed.posed_quats[b_h].astype(np.float32)
+            h_up = quat_rotate_vec(q_h, np.array([0.0, 1.0, 0.0], dtype=np.float32)).astype(np.float64)
+            rx = float(head_specs.rx) if head_specs is not None else 13.8
+            ry = float(head_specs.ry) if head_specs is not None else 18.6
+            ctr = eye_c + h_up * (ry * 0.05)
+            span = np.array([rx * 0.78, ry * 0.34, rx * 0.48], dtype=np.float64)
+            return ctr - span, ctr + span
     if mode_l in ("head", "head_closeup", "portrait", "face"):
         b_h = BONE_INDEX["head"]
         h_pos = deformed.posed_heads[b_h].astype(np.float64)
@@ -163,7 +177,7 @@ def make_character_studio_camera(
         az_d = float(azimuth_deg)
 
     if elevation_deg is None:
-        el_d = 3.0 if mode_l in ("head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0)
+        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye") else (3.0 if mode_l in ("head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0))
     else:
         el_d = float(elevation_deg)
 
@@ -276,12 +290,12 @@ class Character3DRenderer:
             albedo_texture=body_atlas,
             shading_mode="studio_skin",
             cull_backfaces=False,
-            roughness=0.56,
+            roughness=0.64,
             metallic=0.0,
             ambient=0.22,
             wrap_diffuse=0.46,
             sss_strength=0.34,
-            specular_strength=0.66,
+            specular_strength=0.24,
             rim_strength=0.095,
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
@@ -353,6 +367,8 @@ class Character3DRenderer:
         draw_eyeball_3d_atlas(eye_atlas, cfg)
         brow_atlas = Surface(_BROW_ATLAS_W, _BROW_ATLAS_H)
         draw_eyebrow_3d_atlas(brow_atlas, head, cfg)
+        lash_atlas = Surface(_LASH_ATLAS_W, _LASH_ATLAS_H)
+        draw_eyelash_3d_atlas(lash_atlas, cfg)
         head_norm_map = build_head_3d_normal_map(head, cfg, size=_HEAD_NORM_SIZE)
         head_rough_map = build_head_3d_roughness_map(head, cfg, size=_HEAD_ROUGH_SIZE)
 
@@ -369,7 +385,7 @@ class Character3DRenderer:
             ambient=0.22,
             wrap_diffuse=0.46,
             sss_strength=0.34,
-            specular_strength=0.66,
+            specular_strength=0.24,
             rim_strength=0.095,
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
@@ -409,14 +425,14 @@ class Character3DRenderer:
             albedo_texture=eye_atlas,
             shading_mode="studio_skin",
             cull_backfaces=False,
-            roughness=0.045,
+            roughness=0.030,
             metallic=0.0,
             ambient=0.42,
             wrap_diffuse=0.48,
             sss_strength=0.0,
             specular_strength=0.95,
             clearcoat=1.0,
-            clearcoat_roughness=0.060,
+            clearcoat_roughness=0.052,
             rim_strength=0.08,
             env_strength=0.34,
             cast_shadows=False,
@@ -430,38 +446,41 @@ class Character3DRenderer:
         if is_welded and head.eyelash_verts is not None and head.eyelash_tris is not None and len(head.eyelash_verts) > 0:
             mat_eyelash = GL3DMaterial(
                 color=(1.0, 1.0, 1.0, 1.0),
+                opacity=0.96,
+                albedo_texture=lash_atlas,
                 shading_mode="studio_skin",
                 cull_backfaces=False,
-                roughness=0.50,
+                roughness=0.52,
                 metallic=0.0,
-                ambient=0.22,
-                wrap_diffuse=0.40,
+                ambient=0.24,
+                wrap_diffuse=0.42,
                 sss_strength=0.0,
-                specular_strength=0.22,
-                rim_strength=0.04,
-                env_strength=0.03,
+                specular_strength=0.18,
+                rim_strength=0.03,
+                env_strength=0.02,
                 cast_shadows=False,
                 receive_shadows=False,
             )
             mesh_head_eyelashes = GL3DMesh(
                 head.eyelash_verts, head.eyelash_norms, head.eyelash_colors,
-                head.eyelash_tris[:, [0, 2, 1]], material=mat_eyelash,
+                head.eyelash_tris[:, [0, 2, 1]], uvs=head.eyelash_uvs, material=mat_eyelash,
             )
             if head.eye_wet_verts is not None and head.eye_wet_tris is not None and len(head.eye_wet_verts) > 0:
                 mat_eye_wet = GL3DMaterial(
                     color=(1.0, 1.0, 1.0, 1.0),
+                    opacity=0.88,
                     shading_mode="studio_skin",
                     cull_backfaces=False,
-                    roughness=0.08,
+                    roughness=0.05,
                     metallic=0.0,
-                    ambient=0.30,
+                    ambient=0.32,
                     wrap_diffuse=0.45,
                     sss_strength=0.0,
-                    specular_strength=0.85,
+                    specular_strength=0.90,
                     clearcoat=1.0,
-                    clearcoat_roughness=0.04,
+                    clearcoat_roughness=0.025,
                     rim_strength=0.08,
-                    env_strength=0.28,
+                    env_strength=0.30,
                     cast_shadows=False,
                     receive_shadows=False,
                 )
@@ -474,12 +493,12 @@ class Character3DRenderer:
                 color=(1.0, 1.0, 1.0, 1.0),
                 shading_mode="studio_skin",
                 cull_backfaces=False,
-                roughness=0.55,
+                roughness=0.66,
                 metallic=0.0,
                 ambient=0.22,
                 wrap_diffuse=0.46,
                 sss_strength=0.34,
-                specular_strength=0.60,
+                specular_strength=0.22,
                 rim_strength=0.095,
                 rim_color=(1.0, 0.96, 0.92),
                 env_strength=0.04,
@@ -601,6 +620,7 @@ class Character3DRenderer:
             "head_atlas": head_atlas,
             "eye_atlas": eye_atlas,
             "brow_atlas": brow_atlas,
+            "lash_atlas": lash_atlas,
             "head_norm_map": head_norm_map,
             "head_rough_map": head_rough_map,
             "hair_atlas": hair_atlas,

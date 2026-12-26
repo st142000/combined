@@ -1,0 +1,317 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -5073,19 +5073,7 @@
+         clamp_u8(int(skin_rgb[1] * 0.49)),
+         clamp_u8(int(skin_rgb[2] * 0.42)),
+     )
+-    # 1a. Luminous forehead center & chin studio highlight
+-    for (hx_w, hy_w, hr_f, ha_v) in (
+-        (0.0, sp.brow_y + sp.ry * 0.34, 0.088, 22),
+-        (0.0, sp.chin_y + sp.ry * 0.18, 0.038, 18),
+-    ):
+-        hx, hy = _face_xy_to_uv_px(hx_w, hy_w)
+-        hr_px = S * hr_f
+-        hg = skia.GradientShader.MakeRadial(
+-            center=skia.Point(hx, hy), radius=hr_px,
+-            colors=[skia.ColorSetARGB(ha_v, *skin_hi_rgb), skia.ColorSetARGB(0, *skin_hi_rgb)],
+-            positions=[0.0, 1.0],
+-        )
+-        canvas.drawCircle(hx, hy, hr_px, skia.Paint(Shader=hg, AntiAlias=True))
++    # 1a. Pure 3D lighting leads forehead & chin planes (zero painted white highlight blobs!)
+ 
+     # 1b. Clean rested under-eye brightening + living rosy cheek warmth
+     blush_int = float(getattr(cfg, "blush_intensity", 0.0) if cfg else 0.0)
+@@ -5194,28 +5182,7 @@
+         )
+         canvas.drawCircle(alx, aly, al_r, skia.Paint(Shader=al_g, AntiAlias=True))
+ 
+-    # Slender studio dorsal keystone & compact tip-diamond light catch (strictly zero-feathered elliptical radial glow!)
+-    bx_m, by_m = _face_xy_to_uv_px(0.0, 0.48 * y_nas_u + 0.52 * sp.nose_tip_y)
+-    canvas.save()
+-    canvas.translate(bx_m, by_m)
+-    canvas.scale(0.32, 1.0)
+-    br_l = S * 0.036
+-    bg_l = skia.GradientShader.MakeRadial(
+-        center=skia.Point(0.0, 0.0), radius=br_l,
+-        colors=[skia.ColorSetARGB(28, *skin_hi_rgb), skia.ColorSetARGB(0, *skin_hi_rgb)],
+-        positions=[0.0, 1.0],
+-    )
+-    canvas.drawCircle(0.0, 0.0, br_l, skia.Paint(Shader=bg_l, AntiAlias=True))
+-    canvas.restore()
+-
+-    tx_n, ty_n = _face_xy_to_uv_px(0.0, sp.nose_tip_y + nose_h_u * 0.015)
+-    tr_n = S * 0.014
+-    tg_n = skia.GradientShader.MakeRadial(
+-        center=skia.Point(tx_n, ty_n), radius=tr_n,
+-        colors=[skia.ColorSetARGB(30, *skin_hi_rgb), skia.ColorSetARGB(0, *skin_hi_rgb)],
+-        positions=[0.0, 1.0],
+-    )
+-    canvas.drawCircle(tx_n, ty_n, tr_n, skia.Paint(Shader=tg_n, AntiAlias=True))
++    # Real 3D nasal dorsum & tip curvature drive shading cleanly (zero painted white highlight blobs!)
+ 
+     # Soft warm underside & subnasale shadow grounding the connected nasal base cleanly onto the philtrum
+     snx, sny = _face_xy_to_uv_px(0.0, sp.nose_base_y - sp.ry * 0.014)
+@@ -5324,13 +5291,7 @@
+         ),
+     )
+ 
+-    # Whisper-soft hydrated central lower-lip bloom (lets real 3D lip curvature + PBR roughness lead!)
+-    sh_x, sh_y = _face_xy_to_uv_px(0.0, sp.mouth_y - sp.ry * 0.036 * sp.lip_full)
+-    lip_hi = (min(255, int(lo_lip_rgb[0] * 1.14 + 18)), min(255, int(lo_lip_rgb[1] * 1.12 + 16)), min(255, int(lo_lip_rgb[2] * 1.10 + 14)))
+-    canvas.drawOval(
+-        skia.Rect.MakeXYWH(sh_x - S * 0.022, sh_y - S * 0.0044, S * 0.044, S * 0.0088),
+-        skia.Paint(Color=skia.ColorSetARGB(34, *lip_hi), MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 3.2), AntiAlias=True),
+-    )
++    # Pure natural vermilion lip albedo (zero painted lip-gloss streak; real 3D lip contour leads shading!)
+ 
+     # Soft zero-feathered mentolabial shadow beneath lower lip pillow (smooth studio chin separation, zero oval edge!)
+     ml_x, ml_y = _face_xy_to_uv_px(0.0, sp.mouth_y - sp.ry * (0.115 * sp.lip_full + 0.026))
+@@ -6198,35 +6159,30 @@
+     rx = max(1e-4, float(sp.rx))
+     ry = max(1e-4, float(sp.ry))
+ 
+-    # Base natural skin roughness
+-    rough = np.full((size, size), 0.56, dtype=np.float32)
+-
+-    # Smooth satin T-zone (forehead center + nose dorsum & tip lobule)
++    # Phase 63 Global Velvety-Satin Skin Roughness (`0.64` base matching body `mat_skin.roughness = 0.64` 1:1!)
++    rough = np.full((size, size), 0.64, dtype=np.float32)
++
+     fore_tz = np.exp(-0.5 * ((x_w / (rx * 0.42)) ** 2 + ((y_w - (sp.brow_y + ry * 0.36)) / (ry * 0.24)) ** 2))
+-    # Slender studio dorsal specular ribbon + compact tip-diamond sheen (makes nose planes read crisp & sculpted!)
+     nose_tz = np.exp(-0.5 * ((x_w / max(0.32, sp.nose_w * 0.32)) ** 2 + ((y_w - (0.48 * sp.eye_y + 0.52 * sp.nose_tip_y)) / max(0.5, ry * 0.24)) ** 2))
+     ntip_tz = np.exp(-0.5 * ((x_w / max(0.4, sp.nose_w * 0.60)) ** 2 + ((y_w - sp.nose_tip_y) / max(0.4, ry * 0.145)) ** 2))
+-    # Shift malar cheekbone highlight cleanly below the infraorbital rim so cheek sheen never bleeds under the eyes
+     cheek_hi = (
+         np.exp(-0.5 * (((np.abs(x_w) - rx * 0.54) / (rx * 0.22)) ** 2 + ((y_w - (sp.eye_y - ry * 0.28)) / (ry * 0.13)) ** 2))
+     )
+     chin_hi = np.exp(-0.5 * ((x_w / (rx * 0.22)) ** 2 + ((y_w - (sp.chin_y + ry * 0.18)) / (ry * 0.10)) ** 2))
+ 
+-    # Moist satin lower lip & Cupid's bow sheen
++    # Soft natural lip velvet (`>= 0.54` — zero glossy lip-balm glare!)
+     u_m = x_w / max(1e-4, float(sp.mouth_half_w))
+     lip_lo = np.exp(-0.5 * ((u_m / 0.68) ** 2 + ((y_w - (sp.mouth_y - ry * 0.036 * sp.lip_full)) / max(0.25, ry * 0.034 * sp.lip_full)) ** 2))
+ 
+-    # Velvety-satin studio facial skin (`>= 0.54` on forehead/cheeks, subtly satin nose tip `>= 0.49` & lips `>= 0.36`)
+-    rough -= 0.025 * fore_tz
+-    rough -= 0.030 * nose_tz
+-    rough -= 0.045 * cheek_hi
+-    rough -= 0.040 * chin_hi
+-    rough = np.maximum(0.54, rough)
+-    rough = np.maximum(0.49, rough - 0.055 * ntip_tz)
+-    rough = np.maximum(0.36, rough - 0.16 * lip_lo)
+-
+-    # Full periorbital matte-satin mask covering BOTH upper & lower eyelids + medial tear troughs (`rough ~ 0.65..0.69`)
+-    # Eliminates specular hotspots on closed upper lids AND lower-medial under-eye shelves from all lighting angles!
++    rough -= 0.015 * fore_tz
++    rough -= 0.015 * nose_tz
++    rough -= 0.025 * cheek_hi
++    rough -= 0.020 * chin_hi
++    rough = np.maximum(0.62, rough)
++    rough = np.maximum(0.59, rough - 0.050 * ntip_tz)
++    rough = np.maximum(0.54, rough - 0.100 * lip_lo)
++
++    # Full periorbital matte-satin mask covering upper & lower eyelids + medial tear troughs (`rough ~ 0.72..0.74`)
+     periorb_matte = np.exp(
+         -0.5 * (
+             ((np.abs(x_w) - float(sp.eye_x) * 0.96) / max(0.75, float(sp.eye_open_rx) * 1.28)) ** 2
+@@ -6239,12 +6195,12 @@
+             + ((y_w - (float(sp.eye_y) - float(sp.eye_open_ry) * 1.35)) / max(0.45, float(sp.eye_open_ry) * 1.25)) ** 2
+         )
+     )
+-    rough += 0.13 * np.maximum(periorb_matte, tear_trough_matte)
+-
+-    # Matte outer lateral face, temples, under-chin & neck transition
++    rough += 0.10 * np.maximum(periorb_matte, tear_trough_matte)
++
++    # Matte outer lateral face, temples, under-chin & neck transition (`~0.81`)
+     lat_m = np.clip((np.abs(x_w) / rx - 0.64) / 0.36, 0.0, 1.0)
+     nk_m = np.clip((float(sp.chin_y) - y_w) / max(0.5, ry * 0.25), 0.0, 1.0)
+-    rough += 0.19 * lat_m + 0.18 * nk_m
++    rough += 0.17 * lat_m + 0.17 * nk_m
+ 
+     # Subtle matte ear interior islands & cervical neck strip
+     idx = (np.arange(size, dtype=np.float32) + 0.5) / float(size)
+@@ -6285,10 +6241,10 @@
+     # staying `0.56` only at exact anterior menton center `du_nk_r <= 0.008`: match 1:1 across all 360 deg!
+     t_lat_r = np.clip((du_nk_r - 0.008) / 0.024, 0.0, 1.0).astype(np.float32)
+     lat_nk_u = t_lat_r * t_lat_r * (3.0 - 2.0 * t_lat_r)
+-    r_top_nk = 0.56 + 0.19 * lat_nk_u  # 0.56 front center -> 0.75 anterolateral/side/back (1:1 match to head_skin!)
++    r_top_nk = 0.64 + 0.17 * lat_nk_u  # 0.64 front center -> 0.81 anterolateral/side/back (1:1 match to head_skin!)
+     t_nk_r = np.clip((vv - 0.886) / 0.082, 0.0, 1.0).astype(np.float32)
+     s_nk_r = t_nk_r * t_nk_r * (3.0 - 2.0 * t_nk_r)
+-    nk_r_tgt = r_top_nk * (1.0 - s_nk_r) + 0.56 * s_nk_r
++    nk_r_tgt = r_top_nk * (1.0 - s_nk_r) + 0.64 * s_nk_r
+     rough = rough * (1.0 - nk_strip) + nk_r_tgt * nk_strip
+ 
+     r_u8 = np.clip(rough * 255.0, 44.0, 230.0).astype(np.uint8)
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -2270,12 +2270,12 @@
+         albedo_texture=atlas,
+         shading_mode="studio_skin" if use_head_3d else "2d_srgb",
+         cull_backfaces=False,
+-        roughness=0.56 if use_head_3d else 0.72,
++        roughness=0.64 if use_head_3d else 0.72,
+         metallic=0.0,
+         ambient=0.22 if use_head_3d else 0.23,
+         wrap_diffuse=0.46 if use_head_3d else 0.52,
+         sss_strength=0.34 if use_head_3d else 0.20,
+-        specular_strength=0.66 if use_head_3d else 0.035,
++        specular_strength=0.24 if use_head_3d else 0.035,
+         rim_strength=0.095 if use_head_3d else 0.045,
+         rim_color=(1.0, 0.96, 0.92) if use_head_3d else (1.0, 0.95, 0.90),
+         env_strength=0.04 if use_head_3d else 0.02,
+@@ -2446,7 +2446,7 @@
+             ambient=0.22,
+             wrap_diffuse=0.46,
+             sss_strength=0.34,
+-            specular_strength=0.66,
++            specular_strength=0.24,
+             rim_strength=0.095,
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+@@ -2505,12 +2505,12 @@
+             color=(1.0, 1.0, 1.0, 1.0),
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.55,
++            roughness=0.66,
+             metallic=0.0,
+             ambient=0.22,
+             wrap_diffuse=0.46,
+             sss_strength=0.34,
+-            specular_strength=0.60,
++            specular_strength=0.22,
+             rim_strength=0.095,
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -290,12 +290,12 @@
+             albedo_texture=body_atlas,
+             shading_mode="studio_skin",
+             cull_backfaces=False,
+-            roughness=0.56,
++            roughness=0.64,
+             metallic=0.0,
+             ambient=0.22,
+             wrap_diffuse=0.46,
+             sss_strength=0.34,
+-            specular_strength=0.66,
++            specular_strength=0.24,
+             rim_strength=0.095,
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+@@ -385,7 +385,7 @@
+             ambient=0.22,
+             wrap_diffuse=0.46,
+             sss_strength=0.34,
+-            specular_strength=0.66,
++            specular_strength=0.24,
+             rim_strength=0.095,
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+@@ -493,12 +493,12 @@
+                 color=(1.0, 1.0, 1.0, 1.0),
+                 shading_mode="studio_skin",
+                 cull_backfaces=False,
+-                roughness=0.55,
++                roughness=0.66,
+                 metallic=0.0,
+                 ambient=0.22,
+                 wrap_diffuse=0.46,
+                 sss_strength=0.34,
+-                specular_strength=0.60,
++                specular_strength=0.22,
+                 rim_strength=0.095,
+                 rim_color=(1.0, 0.96, 0.92),
+                 env_strength=0.04,
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -487,16 +487,16 @@
+                 sss_glow += baseSrgb * vec3(1.10, 0.52, 0.36) * ear_trans * (0.045 * clamp(u_sss_strength * 3.0, 0.0, 1.0));
+             }
+ 
+-            // Dual-lobe GGX satin skin specular (crisp T-zone micro-oil + broad velvety peach-fuzz sheen)
++            // Phase 63 Global Velvety-Satin Skin Specular (broad organic peach-fuzz sheen, ZERO plastic/oily glare!)
+             vec3 H_k = normalize(L_key + V_st);
+             float ndh_k = max(dot(N_st, H_k), 0.0);
+             float vdh_k = max(dot(V_st, H_k), 0.0);
+             float ndl_pos = max(ndl_k, 0.0);
+-            float F_sk = 0.032 + 0.968 * pow(1.0 - vdh_k, 5.0);
+-            float D_lobe1 = D_GGX(ndh_k, max(0.18, rough_st * 0.88));
+-            float D_lobe2 = D_GGX(ndh_k, min(0.92, rough_st + 0.28));
+-            float spec_val = (0.68 * D_lobe1 + 0.32 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.56);
+-            vec3 spec_st = vec3(1.0, 0.982, 0.965) * clamp(spec_val, 0.0, 0.28);
++            float F_sk = 0.028 + 0.972 * pow(1.0 - vdh_k, 5.0);
++            float D_lobe1 = D_GGX(ndh_k, max(0.42, rough_st * 1.04));
++            float D_lobe2 = D_GGX(ndh_k, min(0.96, rough_st + 0.30));
++            float spec_val = (0.45 * D_lobe1 + 0.55 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.32);
++            vec3 spec_st = vec3(1.0, 0.984, 0.968) * clamp(spec_val, 0.0, 0.09);
+ 
+             // Subtle studio rim separation + delicate peach-fuzz edge scatter
+             float rim_vis = smoothstep(0.03, 0.28, raw_ndv) * (0.52 + 0.48 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0));
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -936,7 +936,7 @@
+     assert r_lo >= 0.62, f"Lower lid too glossy ({r_lo:.3f})"
+     assert r_tt >= 0.62, f"Medial tear trough too glossy ({r_tt:.3f})"
+     assert r_fh >= 0.53, f"Forehead/glabella too glossy ({r_fh:.3f})"
+-    assert r_lp <= 0.44, f"Lower lip lost natural satin sheen ({r_lp:.3f})"
++    assert 0.50 <= r_lp <= 0.60, f"Lower lip roughness outside velvety-satin range ({r_lp:.3f})"
+ 
+     # 2. GGX specular energy in the closed lower-medial tear-trough stays smoothly suppressed (< 1.35!)
+     ch.reset_pose().set_blink(1.0)
+@@ -969,3 +969,34 @@
+     r_arr = np.array([_rough_at(float(p[0]), float(p[1])) for p in sv1[m_tt]], dtype=np.float64)
+     spec_tt = _ggx(sn1[m_tt], L_key, r_arr) * 0.68 + _ggx(sn1[m_tt], L_fill, r_arr) * 0.38
+     assert float(np.percentile(spec_tt, 95)) < 1.35, f"Lower-medial tear trough specular glare too hot ({np.percentile(spec_tt, 95):.3f})"
++
++
++def test_phase63_global_velvety_satin_skin_zero_plastic_glare() -> None:
++    """Locks Phase 63: global velvety-satin skin roughness & specular across head, neck, and body (zero waxy/plastic glare on nose, lips, forehead, or eyelids)."""
++    import math
++    from engine.characters.three_d.head import build_head_3d_roughness_map
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    rmap = build_head_3d_roughness_map(ch.head, ch.config, size=512)
++
++    def _rough_at(xw: float, yw: float) -> float:
++        phi = math.asin(max(-0.96, min(0.96, xw / float(sp.rx))))
++        v_lat = math.asin(max(-0.98, min(0.98, (yw - float(sp.head_cy)) / float(sp.ry)))) / (0.5 * math.pi)
++        u_i = int(np.clip((0.04 + 0.92 * (0.5 + phi / (2.0 * math.pi))) * 512, 0, 511))
++        v_i = int(np.clip((0.06 + 0.82 * (0.5 * (1.0 - v_lat))) * 512, 0, 511))
++        return float(rmap[v_i, u_i, 0]) / 255.0
++
++    r_bridge = _rough_at(0.0, 0.5 * (float(sp.eye_y) + float(sp.nose_tip_y)))
++    r_ntip = _rough_at(0.0, float(sp.nose_tip_y))
++    r_llip = _rough_at(0.0, float(sp.mouth_y) - float(sp.ry) * 0.036 * float(sp.lip_full))
++    r_fore = _rough_at(0.0, float(sp.brow_y) + float(sp.ry) * 0.30)
++    r_eyelid = _rough_at(float(sp.eye_x), float(sp.eye_y))
++    r_nk_bot = float(rmap[int(0.976 * 512), int(0.65 * 512), 0]) / 255.0
++
++    assert r_bridge >= 0.60, f"Nose bridge too glossy ({r_bridge:.3f})"
++    assert r_ntip >= 0.57, f"Nose tip too glossy ({r_ntip:.3f})"
++    assert r_llip >= 0.52, f"Lower lip too glossy ({r_llip:.3f})"
++    assert r_fore >= 0.60, f"Forehead too glossy ({r_fore:.3f})"
++    assert r_eyelid >= 0.70, f"Periorbital skin too glossy ({r_eyelid:.3f})"
++    assert abs(r_nk_bot - 0.64) <= 0.02, f"Neck base roughness mismatched from body mat_skin 0.64 ({r_nk_bot:.3f})"
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -980,7 +980,7 @@
+     assert abs(r_nk_lat_top - r_hsk_lat_por) <= 0.025, (
+         f"Roughness cliff across head-neck portal ({r_nk_lat_top:.3f} vs {r_hsk_lat_por:.3f})"
+     )
+-    assert abs(r_nk_bot - 0.56) <= 0.020, f"Roughness step at lower neck collar ({r_nk_bot:.3f} vs 0.560)"
++    assert abs(r_nk_bot - 0.64) <= 0.020, f"Roughness step at lower neck collar ({r_nk_bot:.3f} vs 0.640)"
+     nm_por = nmap[int(0.886 * _HEAD_NORM_SIZE), int(0.30 * _HEAD_NORM_SIZE):int(0.70 * _HEAD_NORM_SIZE), :2].astype(float) - 128.0
+     nm_col = nmap[int(0.976 * _HEAD_NORM_SIZE), int(0.30 * _HEAD_NORM_SIZE):int(0.70 * _HEAD_NORM_SIZE), :2].astype(float) - 128.0
+     assert np.abs(nm_por).max() <= 2.0 and np.abs(nm_col).max() <= 2.0, (

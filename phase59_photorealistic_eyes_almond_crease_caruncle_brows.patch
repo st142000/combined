@@ -1,0 +1,419 @@
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -239,9 +239,9 @@
+     t_pos = 0.5 * (u + 1.0)
+     s_u = 4.0 * (np.maximum(0.0, t_pos) ** 0.84) * (np.maximum(0.0, 1.0 - t_pos) ** 1.18)
+     s_l = 4.0 * (np.maximum(0.0, t_pos) ** 1.18) * (np.maximum(0.0, 1.0 - t_pos) ** 0.84)
+-    env_u = np.clip(s_u / 0.965, 0.0, 1.0) ** 0.78
+-    env_l = np.clip(s_l / 0.965, 0.0, 1.0) ** 0.74
+-    med_dip = -math.radians(1.8) * (np.maximum(0.0, 1.0 - t_pos) ** 2.5)
++    env_u = np.clip(s_u / 0.965, 0.0, 1.0) ** 0.94
++    env_l = np.clip(s_l / 0.965, 0.0, 1.0) ** 0.88
++    med_dip = -math.radians(2.4) * (np.maximum(0.0, 1.0 - t_pos) ** 2.6)
+     canthal_y = float(eye_tilt_rad) * 0.42 * u + med_dip
+     ay_u = math.radians(up_deg) * env_u + canthal_y
+     ay_l = -math.radians(lo_deg) * env_l + canthal_y
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -1430,17 +1430,15 @@
+             #      onto the anterior cheek -> ZERO protruding bump AND ZERO bright diagonal lower-medial specular bowl!
+             #    - Lateral Temple (`k=5,6,7`): Strictly monotonic Z flow (`p3 -> p2 -> p1 -> p0`, ZERO concave moat!).
+             if is_up:
+-                t_up_cr = 0.72 if k in (8, 9, 10) else 0.68
++                t_up_cr = 0.68 if k in (8, 9, 10) else 0.64
+                 p2_k = p3_k * t_up_cr + p0_k * (1.0 - t_up_cr)
+-                cr_env = (0.42 + 0.58 * open_e) * (0.55 if k == 7 else (0.88 if k == 11 else 1.00))
+-                # Guarantee true convex pretarsal arch (`p2_k.z <= p3_k.z - tuck`) across the ENTIRE upper eyelid
+-                # including inner third (`k=10, 11`) -> real visible arched eyelid fold all the way to medial corner!
+-                z_cr_cap = p3_k[2] - r_ball * (0.086 * cr_env)
++                cr_env = (0.48 + 0.52 * open_e) * (0.64 if k == 7 else (0.90 if k == 11 else 1.00))
++                # Distinct studio supratarsal crease valley (`0.142 * r_ball` tuck) + convex overhanging preseptal hood!
++                z_cr_cap = p3_k[2] - r_ball * (0.142 * cr_env)
+                 dz_cr = p2_k[2] - z_cr_cap
+-                p2_k[2] = 0.5 * (p2_k[2] + z_cr_cap - math.sqrt(dz_cr * dz_cr + 0.010))
+-                # Broad, softly convex preseptal sub-brow cushion bridging smoothly from supratarsal crease to brow arch
+-                p1_k = p0_k * 0.54 + p2_k * 0.46
+-                p1_k[2] += r_ball * (0.024 * cr_env + 0.018 * med_br)
++                p2_k[2] = 0.5 * (p2_k[2] + z_cr_cap - math.sqrt(dz_cr * dz_cr + 0.008))
++                p1_k = p0_k * 0.52 + p2_k * 0.48
++                p1_k[2] += r_ball * (0.044 * cr_env + 0.020 * med_br)
+             elif is_lo:
+                 # Sleek, bump-free human lower eyelid with gentle forward medial-palpebral support so `p3 -> p2 -> p1 -> p0`
+                 # stays nearly flush with the anterior cheek (ZERO bright upward-facing concave mirror below inner eye!)
+@@ -2416,16 +2414,16 @@
+                         sv[vi, 1] = np.float32(float(sp.eye_y) + dy_e * sc_c)
+                         sv[vi, 2] = np.float32(float(sp.eye_cz) + dz_e * sc_c)
+                 if is_rim:
+-                    if dy_e >= -float(sp.eye_open_ry) * 0.10 and (not is_sock):
+-                        # Whisper-subtle natural lash-root ambient shadow on upper margin (ZERO harsh cartoon eyeliner!)
++                    if dy_e >= -float(sp.eye_open_ry) * 0.08 and (not is_sock):
++                        # Clean, tight natural upper lash-root line defining the upper almond edge sharply!
+                         u_loc = (dx_e * sgn_v) / max(1e-4, float(sp.eye_open_rx))
+-                        w_lr = 0.18 * _smoothstep(-0.80, 0.30, u_loc) * (1.0 - _smoothstep(0.88, 1.05, abs(u_loc)))
+-                        tint_rgb[vi, 0] = 1.0 - 0.16 * w_lr
+-                        tint_rgb[vi, 1] = 1.0 - 0.22 * w_lr
+-                        tint_rgb[vi, 2] = 1.0 - 0.24 * w_lr
++                        w_lr = 0.42 * _smoothstep(-0.84, 0.22, u_loc) * (1.0 - _smoothstep(0.90, 1.06, abs(u_loc)))
++                        tint_rgb[vi, 0] = 1.0 - 0.34 * w_lr
++                        tint_rgb[vi, 1] = 1.0 - 0.42 * w_lr
++                        tint_rgb[vi, 2] = 1.0 - 0.44 * w_lr
+                     else:
+-                        # Clean luminous warm-peach hydrated lower tarsal rim (ZERO dark lower-lid outline!)
+-                        tint_rgb[vi] = (1.03, 0.91, 0.89)
++                        # Clean luminous neutral peach-ivory lower tarsal rim (ZERO neon-orange outline!)
++                        tint_rgb[vi] = (1.01, 0.96, 0.95)
+ 
+         # Phase-7 UV-Exact L2 Cartilage Sculpting + Ear & Mastoid 3D Hemisphere HBAO:
+         if is_ear_front_sim is not None and np.any(is_ear_front_sim):
+@@ -3415,10 +3413,10 @@
+         or cid in ("woman_leader", "flavia", "female")
+     ) if config is not None else False
+     if sp.is_child:
+-        return (18.8, 22.6, 24.4)
++        return (18.6, 22.4, 24.6)
+     if is_fem:
+-        return (16.4, 20.4, 21.8)
+-    return (15.4, 20.4, 21.8)
++        return (15.8, 19.8, 22.8)
++    return (15.0, 19.6, 22.8)
+ 
+ 
+ def _eval_palpebral_opening(
+@@ -3445,12 +3443,12 @@
+     #   - Exact `env_u(0) == 1.0` & `env_l(0) == 1.0` preserves all clinical fissure H/W & iris-coverage ratios!
+     t_pos = 0.5 * (u_ap + 1.0)  # 0 = medial canthus, 1 = lateral canthus
+     s_u = 4.0 * (t_pos ** 0.84) * ((1.0 - t_pos) ** 1.18)
+-    env_u = max(0.0, min(1.0, s_u / 0.965)) ** 0.78
++    env_u = max(0.0, min(1.0, s_u / 0.965)) ** 0.94
+     s_l = 4.0 * (t_pos ** 1.18) * ((1.0 - t_pos) ** 0.84)
+-    env_l = max(0.0, min(1.0, s_l / 0.965)) ** 0.74
+-
+-    # Refined medial lacrimal tear-duct dip at inner corner (`u_ap -> -1`) + natural positive canthal tilt
+-    med_dip = -math.radians(1.8) * ((1.0 - t_pos) ** 2.5)
++    env_l = max(0.0, min(1.0, s_l / 0.965)) ** 0.88
++
++    # Refined medial lacrimal tear-duct V-dip at inner corner (`u_ap -> -1`) + natural positive canthal tilt
++    med_dip = -math.radians(2.4) * ((1.0 - t_pos) ** 2.6)
+     canthal_y = tilt_rad * 0.42 * u_ap + med_dip
+ 
+     ay_u = math.radians(up_deg) * env_u + canthal_y
+@@ -3796,10 +3794,10 @@
+           1. Warm coral-rose medial lacrimal caruncle (`plica semilunaris`) tucked inside medial bay.
+           2. Ultra-fine translucent glossy lower tear-meniscus filament bridging lower waterline & sclera.
+         """
+-        ax_car = sgn * (-math.radians(60.5))
+-        ay_u_c, ay_l_c = _eval_palpebral_opening(-0.96, up_deg, lo_deg, sp.eye_tilt_rad)
+-        ay_car = 0.5 * (ay_u_c + ay_l_c) - math.radians(1.0)
+-        p_car = np.asarray(_sphere_pt(cx, cy, cz, r_ball * 1.042, ax_car, ay_car), dtype=np.float64)
++        ax_car = sgn * (-math.radians(53.5))
++        ay_u_c, ay_l_c = _eval_palpebral_opening(-0.88, up_deg, lo_deg, sp.eye_tilt_rad)
++        ay_car = 0.5 * (ay_u_c + ay_l_c) - math.radians(1.2)
++        p_car = np.asarray(_sphere_pt(cx, cy, cz, r_ball * 1.048, ax_car, ay_car), dtype=np.float64)
+         rad_c = p_car - np.array([cx, cy, cz], dtype=np.float64)
+         rad_c /= max(1e-6, float(np.linalg.norm(rad_c)))
+         up_c = np.array([0.0, 1.0, 0.0], dtype=np.float64)
+@@ -3807,7 +3805,7 @@
+         up_c /= max(1e-6, float(np.linalg.norm(up_c)))
+         tan_c = np.cross(up_c, rad_c)
+         tan_c /= max(1e-6, float(np.linalg.norm(tan_c)))
+-        rt_c, ru_c, rr_c = r_ball * 0.052, r_ball * 0.044, r_ball * 0.022
++        rt_c, ru_c, rr_c = r_ball * 0.072, r_ball * 0.046, r_ball * 0.024
+         nm_c, nl_c = 10, 6
+         t_begin_car = len(all_t)
+         c_top = len(all_v)
+@@ -3978,21 +3976,21 @@
+     t_pos = 0.5 * (u_ap + 1.0)
+     s_u = 4.0 * (np.maximum(0.0, t_pos) ** 0.84) * (np.maximum(0.0, 1.0 - t_pos) ** 1.18)
+     s_l = 4.0 * (np.maximum(0.0, t_pos) ** 1.18) * (np.maximum(0.0, 1.0 - t_pos) ** 0.84)
+-    env_u = np.clip(s_u / 0.965, 0.0, 1.0) ** 0.78
+-    env_l = np.clip(s_l / 0.965, 0.0, 1.0) ** 0.74
+-    med_dip = -math.radians(1.8) * (np.maximum(0.0, 1.0 - t_pos) ** 2.5)
++    env_u = np.clip(s_u / 0.965, 0.0, 1.0) ** 0.94
++    env_l = np.clip(s_l / 0.965, 0.0, 1.0) ** 0.88
++    med_dip = -math.radians(2.4) * (np.maximum(0.0, 1.0 - t_pos) ** 2.6)
+     canthal_y = float(sp.eye_tilt_rad) * 0.42 * u_ap + med_dip
+     ay_up_lid = math.radians(up_deg) * env_u + canthal_y - lid_drop_rad * env_u
+     ay_lo_lid = -math.radians(lo_deg) * env_l + canthal_y
+ 
+     dist_below_lid = ay_up_lid - ay_h
+-    sh_t = np.clip((math.radians(11.0) - dist_below_lid) / math.radians(14.0), 0.0, 1.0)
++    sh_t = np.clip((math.radians(9.5) - dist_below_lid) / math.radians(11.5), 0.0, 1.0)
+     sh_w = sh_t * sh_t * (3.0 - 2.0 * sh_t)
+     dist_above_lo = ay_h - ay_lo_lid
+-    lo_t = np.clip((math.radians(4.5) - dist_above_lo) / math.radians(6.5), 0.0, 1.0)
+-    lo_w = lo_t * lo_t * (3.0 - 2.0 * lo_t) * 0.14
+-    cn_t = np.clip((np.abs(u_ap) - 0.72) / 0.28, 0.0, 1.0)
+-    cn_w = cn_t * cn_t * (3.0 - 2.0 * cn_t) * 0.16
++    lo_t = np.clip((math.radians(3.5) - dist_above_lo) / math.radians(5.5), 0.0, 1.0)
++    lo_w = lo_t * lo_t * (3.0 - 2.0 * lo_t) * 0.10
++    cn_t = np.clip((np.abs(u_ap) - 0.78) / 0.22, 0.0, 1.0)
++    cn_w = cn_t * cn_t * (3.0 - 2.0 * cn_t) * 0.08
+     vis_front = (dirs[:, 2] > 0.0).astype(np.float64)
+     c_r = 1.0 - vis_front * (0.34 * sh_w + lo_w * 0.75 + cn_w * 0.72)
+     c_g = 1.0 - vis_front * (0.37 * sh_w + lo_w * 0.90 + cn_w * 0.92)
+@@ -4007,8 +4005,8 @@
+ def _build_3d_eyeball_mesh(
+     center: Tuple[float, float, float],
+     radius: float,
+-    n_mer: int = 36,
+-    n_lat: int = 26,
++    n_mer: int = 48,
++    n_lat: int = 32,
+     sp: Optional[HeadLandmarkSpecs] = None,
+     config: Any = None,
+     sgn: float = 1.0,
+@@ -4123,11 +4121,11 @@
+ 
+     x_abs = sp.brow_x + (t - 0.50) * sp.brow_w
+ 
+-    # Sculpted studio brow taper: fuller feathered medial head -> cohesive body -> graceful elongated lateral tail!
+-    head_soft = 0.68 + 0.32 * _smoothstep(0.0, 0.12, t)
+-    body_hold = 1.0 - 0.06 * _smoothstep(0.24, 0.66, t)
+-    tail_taper = 1.0 - 0.78 * (max(0.0, (t - 0.56) / 0.44) ** 1.55)
+-    half_h = sp.brow_h * 0.72 * head_soft * body_hold * max(0.15, tail_taper)
++    # Sculpted studio brow taper: bold groomed medial head -> full natural body -> crisp curved lateral tail!
++    head_soft = 0.84 + 0.16 * _smoothstep(0.0, 0.10, t)
++    body_hold = 1.0 - 0.06 * _smoothstep(0.24, 0.68, t)
++    tail_taper = 1.0 - 0.76 * (max(0.0, (t - 0.58) / 0.42) ** 1.55)
++    half_h = sp.brow_h * 0.90 * head_soft * body_hold * max(0.16, tail_taper)
+ 
+     # Subtle orbital under-arch lift under the outer peak (bottom edge arches slightly higher than top edge!)
+     under_lift = arch_rise * 0.10 * (math.sin(math.pi * t) ** 1.4)
+@@ -5109,19 +5107,46 @@
+         )
+         canvas.drawCircle(ux_e, uy_e, ur_px, skia.Paint(Shader=ug, AntiAlias=True))
+ 
+-        # Whisper-soft zero-feathered upper-orbital socket depth (zero hard oval halo beside or above eyes!)
+-        ox_e, oy_e = _face_xy_to_uv_px(sgn * (sp.eye_x * 0.96), sp.eye_y + sp.eye_open_ry * 1.55)
+-        canvas.save()
+-        canvas.translate(ox_e, oy_e)
+-        canvas.scale(1.0, 0.56)
+-        or_r = S * 0.046
+-        og_e = skia.GradientShader.MakeRadial(
+-            center=skia.Point(0.0, 0.0), radius=or_r,
+-            colors=[skia.ColorSetARGB(16, *skin_warm_sh), skia.ColorSetARGB(0, *skin_warm_sh)],
+-            positions=[0.0, 1.0],
++        # Sculpted upper supratarsal crease fold shadow arc + delicate lower pretarsal roll contour!
++        up_cr_p = skia.Path()
++        lo_cr_p = skia.Path()
++        for k_c in range(21):
++            t_c = k_c / 20.0
++            u_c = -0.92 + 1.88 * t_c
++            x_c_w = sgn * (sp.eye_x + u_c * sp.eye_open_rx * 1.04)
++            arch_c = math.sin(math.pi * max(0.0, min(1.0, t_c))) ** 0.72
++            y_uc = sp.eye_y + sp.eye_open_ry * (0.28 + 1.48 * arch_c) + sp.eye_open_rx * math.sin(sp.eye_tilt_rad) * 0.42 * u_c
++            y_lc = sp.eye_y - sp.eye_open_ry * (0.45 + 1.18 * (math.sin(math.pi * max(0.0, min(1.0, t_c))) ** 0.80)) + sp.eye_open_rx * math.sin(sp.eye_tilt_rad) * 0.42 * u_c
++            px_u, py_u = _face_xy_to_uv_px(x_c_w, y_uc)
++            px_l, py_l = _face_xy_to_uv_px(x_c_w, y_lc)
++            if k_c == 0:
++                up_cr_p.moveTo(px_u, py_u)
++                lo_cr_p.moveTo(px_l, py_l)
++            else:
++                up_cr_p.lineTo(px_u, py_u)
++                lo_cr_p.lineTo(px_l, py_l)
++        canvas.drawPath(
++            up_cr_p,
++            skia.Paint(
++                Color=skia.ColorSetARGB(46, *skin_deep_sh),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=max(2.0, S * 0.0046),
++                StrokeCap=skia.Paint.kRound_Cap,
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, S * 0.0038),
++                AntiAlias=True,
++            ),
+         )
+-        canvas.drawCircle(0.0, 0.0, or_r, skia.Paint(Shader=og_e, AntiAlias=True))
+-        canvas.restore()
++        canvas.drawPath(
++            lo_cr_p,
++            skia.Paint(
++                Color=skia.ColorSetARGB(22, *skin_warm_sh),
++                Style=skia.Paint.kStroke_Style,
++                StrokeWidth=max(1.6, S * 0.0034),
++                StrokeCap=skia.Paint.kRound_Cap,
++                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, S * 0.0036),
++                AntiAlias=True,
++            ),
++        )
+ 
+         # Sculpted lateral temple & sub-malar cheek plane turn (matches studio portrait side-plane falloff)
+         tx_p, ty_p = _face_xy_to_uv_px(sgn * sp.rx * 0.78, sp.brow_y + sp.ry * 0.16)
+@@ -5457,7 +5482,7 @@
+         canvas.drawPath(
+             p_bed,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(22, *brow_bed_rgb),
++                Color=skia.ColorSetARGB(6, *brow_bed_rgb),
+                 MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 4.2),
+                 AntiAlias=True,
+             ),
+@@ -5832,7 +5857,7 @@
+     canvas.drawPath(
+         p_bed,
+         skia.Paint(
+-            Color=skia.ColorSetARGB(116, *hr_deep),
++            Color=skia.ColorSetARGB(22, *hr_deep),
+             MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, W * 0.011),
+             AntiAlias=True,
+         ),
+@@ -5904,33 +5929,26 @@
+ 
+     layer_specs = (
+         # (name, count, u_min, u_max, v_spread_mul, w_lo, w_hi, len_mul, alpha_mul)
+-        ("deep_root", 260, 0.02, 0.94, 0.66, 2.2, 3.6, 0.88, 0.98),
+-        ("primary",   420, 0.01, 0.97, 0.92, 1.7, 3.0, 1.04, 1.00),
+-        ("spec_hi",   140, 0.03, 0.96, 0.72, 1.1, 1.9, 1.08, 0.84),
+-        ("wispy",      80, 0.008, 0.98, 1.10, 0.90, 1.55, 0.92, 0.62),
++        # ZERO stray wispy outlier dots: all 1,040 crisp hair ribbons stay strictly inside the groomed brow silhouette!
++        ("deep_root", 340, 0.025, 0.955, 0.72, 2.4, 3.8, 0.94, 0.98),
++        ("primary",   520, 0.020, 0.972, 0.88, 1.9, 3.2, 1.08, 1.00),
++        ("spec_hi",   180, 0.030, 0.960, 0.70, 1.3, 2.2, 1.10, 0.86),
+     )
+ 
+     for layer_name, n_strands, u_lo, u_hi, v_mul, w_lo, w_hi, len_mul, a_mul in layer_specs:
+         for i in range(n_strands):
+-            u0 = u_lo + (u_hi - u_lo) * (i / float(max(1, n_strands - 1))) + float(rng.uniform(-0.010, 0.010))
+-            u0 = max(0.022, min(0.972, u0))
+-
+-            # Full-span brow envelope: fills 96% of card length cleanly with airy medial head & fine pointed tail!
+-            head_e = 0.58 + 0.42 * _smoothstep(0.01, 0.14, u0)
+-            tail_e = 1.0 - 0.66 * (max(0.0, (u0 - 0.56) / 0.44) ** 1.45)
+-            spine_v = 0.48 - 0.04 * math.sin(math.pi * u0)
+-            spread_v = 0.31 * head_e * max(0.24, tail_e) * v_mul
+-
+-            # Concentrate density slightly toward the central interlocking ridge (`triangular` distribution)
+-            if layer_name == "wispy":
+-                # Place wispy stray hairs mostly near borders & ends
+-                sgn_w = -1.0 if (i % 2 == 0) else 1.0
+-                v0 = spine_v + sgn_w * spread_v * float(rng.uniform(0.62, 1.08))
+-            else:
+-                v0 = spine_v + float(rng.triangular(-spread_v, 0.0, spread_v))
+-            v0 = max(0.09, min(0.91, v0))
+-
+-            ang = _follicular_angle(u0, v0, rng, jitter_sc=(1.35 if layer_name == "wispy" else 1.0))
++            u0 = u_lo + (u_hi - u_lo) * (i / float(max(1, n_strands - 1))) + float(rng.uniform(-0.008, 0.008))
++            u0 = max(0.024, min(0.972, u0))
++
++            head_e = 0.76 + 0.24 * _smoothstep(0.02, 0.14, u0)
++            tail_e = 1.0 - 0.68 * (max(0.0, (u0 - 0.58) / 0.42) ** 1.48)
++            spine_v = 0.50 - 0.03 * math.sin(math.pi * u0)
++            spread_v = 0.30 * head_e * max(0.22, tail_e) * v_mul
++
++            v0 = spine_v + float(rng.triangular(-spread_v, 0.0, spread_v))
++            v0 = max(0.14, min(0.86, v0))
++
++            ang = _follicular_angle(u0, v0, rng, jitter_sc=0.85)
+             # Longer flowing hairs across body & tail; shorter crisp upright hairs at medial head
+             len_u = (0.058 + 0.042 * float(rng.random())) * len_mul * (0.68 + 0.38 * _smoothstep(0.0, 0.28, u0)) * (1.0 - 0.28 * (u0 ** 2.4))
+             length = len_u * W
+@@ -6203,13 +6221,13 @@
+     lip_lo = np.exp(-0.5 * ((u_m / 0.68) ** 2 + ((y_w - (sp.mouth_y - ry * 0.036 * sp.lip_full)) / max(0.25, ry * 0.034 * sp.lip_full)) ** 2))
+ 
+     # Smooth satin T-zone sheen floored strictly at 0.34 on skin (prevents wet-plastic specular line on nose tip!)
+-    rough -= 0.16 * fore_tz
+-    rough -= 0.15 * nose_tz
+-    rough -= 0.16 * ntip_tz
+-    rough -= 0.13 * cheek_hi
+-    rough -= 0.10 * chin_hi
+-    rough = np.maximum(0.34, rough)
+-    rough = np.maximum(0.34, rough - 0.14 * lip_lo)
++    rough -= 0.07 * fore_tz
++    rough -= 0.06 * nose_tz
++    rough -= 0.08 * ntip_tz
++    rough -= 0.08 * cheek_hi
++    rough -= 0.06 * chin_hi
++    rough = np.maximum(0.48, rough)
++    rough = np.maximum(0.36, rough - 0.14 * lip_lo)
+ 
+     # Matte outer lateral face, temples, under-chin & neck transition
+     lat_m = np.clip((np.abs(x_w) / rx - 0.64) / 0.36, 0.0, 1.0)
+@@ -6403,8 +6421,8 @@
+         center=skia.Point(cx, cy), radius=0.45 * S,
+         colors=[
+             skia.ColorSetARGB(0, 68, 48, 52),
+-            skia.ColorSetARGB(14, 68, 48, 52),
+-            skia.ColorSetARGB(48, 58, 38, 42),
++            skia.ColorSetARGB(8, 68, 48, 52),
++            skia.ColorSetARGB(22, 58, 38, 42),
+         ],
+         positions=[0.0, 0.62, 1.0],
+     )
+@@ -6458,7 +6476,7 @@
+     )
+     p_mul = max(0.70, min(1.35, float(getattr(cfg, "pupil_size", 1.0) if cfg else 1.0)))
+ 
+-    alpha_iris_rad = math.radians(24.4 if is_child else 21.8)
++    alpha_iris_rad = math.radians(24.6 if is_child else 22.8)
+     r_iris = _eyeball_alpha_to_r_uv(alpha_iris_rad) * S
+     r_pupil = _eyeball_alpha_to_r_uv(alpha_iris_rad * 0.340 * p_mul) * S
+ 
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -2490,7 +2490,7 @@
+             sss_strength=0.0,
+             specular_strength=0.95,
+             clearcoat=1.0,
+-            clearcoat_roughness=0.028,
++            clearcoat_roughness=0.052,
+             rim_strength=0.08,
+             env_strength=0.34,
+             cast_shadows=False,
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -432,7 +432,7 @@
+             sss_strength=0.0,
+             specular_strength=0.95,
+             clearcoat=1.0,
+-            clearcoat_roughness=0.028,
++            clearcoat_roughness=0.052,
+             rim_strength=0.08,
+             env_strength=0.34,
+             cast_shadows=False,
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -591,26 +591,28 @@
+             float lum_ir = mix(0.74, 1.06, clamp(0.65 * clamp((ndl_ir + 0.40) / 1.40, 0.0, 1.0) + 0.35 * f_sc, 0.0, 1.0));
+             vec3 lit_rgb = eyeBase * mix(lum_sc, lum_ir, iris_m) + eyeBase * vec3(0.38, 0.28, 0.18) * (caustic_ir * iris_m * 0.42);
+ 
+-            float r_cc = clamp(u_clearcoat_roughness, 0.018, 0.22);
++            // Smooth anti-aliased studio softbox & canopy reflections (zero blocky/pixelated white specks!)
++            float r_cc = clamp(max(u_clearcoat_roughness, 0.052), 0.052, 0.22);
+             vec3 H_cc = normalize(L_key + V_st);
+             float ndh_cc = max(dot(N_st, H_cc), 0.0);
+             float D_cc = D_GGX(ndh_cc, r_cc);
+-            float F_cc = 0.032 + 0.968 * pow(1.0 - max(dot(V_st, H_cc), 0.0), 5.0);
+-            float cc_key = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.32);
++            float F_cc = 0.030 + 0.970 * pow(1.0 - max(dot(V_st, H_cc), 0.0), 5.0);
++            float cc_key = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.28);
+ 
+             vec3 H_cf = normalize(L_fill + V_st);
+             float ndh_cf = max(dot(N_st, H_cf), 0.0);
+-            float D_cf = D_GGX(ndh_cf, max(0.024, r_cc * 1.30));
+-            float cc_fill = D_cf * 0.032 * max(ndl_f, 0.0) * (u_clearcoat * 0.14);
++            float D_cf = D_GGX(ndh_cf, max(0.065, r_cc * 1.35));
++            float cc_fill = D_cf * 0.028 * max(ndl_f, 0.0) * (u_clearcoat * 0.14);
+ 
+             vec3 R_ref = reflect(-V_st, N_st);
+-            float win_ref = smoothstep(0.968, 0.992, dot(R_ref, normalize(vec3(-0.32, 0.46, 0.83)))) * (0.55 + 0.45 * iris_m);
+-            float win_fill = smoothstep(0.986, 0.997, dot(R_ref, normalize(vec3(0.38, 0.26, 0.89)))) * 0.36;
+-            float fres_env = pow(1.0 - NdotV_st, 4.2) * (0.06 + 0.08 * iris_m) * smoothstep(0.08, 0.72, R_ref.y);
+-
+-            vec3 spec_eye = vec3(1.0, 0.996, 0.992) * clamp(cc_key + win_ref * 0.84, 0.0, 0.96)
+-                          + vec3(0.97, 0.985, 1.0) * clamp(cc_fill + win_fill * 0.44, 0.0, 0.40)
+-                          + vec3(0.92, 0.96, 1.0) * fres_env;
++            float win_ref = smoothstep(0.925, 0.988, dot(R_ref, normalize(vec3(-0.26, 0.48, 0.84)))) * (0.42 + 0.48 * iris_m);
++            float win_fill = smoothstep(0.945, 0.992, dot(R_ref, normalize(vec3(0.36, 0.30, 0.88)))) * 0.30;
++            float canopy_ref = smoothstep(0.42, 0.94, R_ref.y) * smoothstep(0.15, 0.78, R_ref.z) * (0.10 + 0.14 * iris_m);
++            float fres_env = pow(1.0 - NdotV_st, 4.0) * (0.05 + 0.08 * iris_m) * smoothstep(0.05, 0.65, R_ref.y);
++
++            vec3 spec_eye = vec3(1.0, 0.996, 0.992) * clamp(cc_key + win_ref * 0.52, 0.0, 0.78)
++                          + vec3(0.96, 0.98, 1.0) * clamp(cc_fill + win_fill * 0.30, 0.0, 0.32)
++                          + vec3(0.90, 0.94, 0.98) * (canopy_ref + fres_env);
+             outSrgb = clamp(lit_rgb + spec_eye, 0.0, 1.0);
+         } else {
+             // Non-skin studio head parts (wet tear meniscus clearcoat + alpha-feathered eyelashes & brows)

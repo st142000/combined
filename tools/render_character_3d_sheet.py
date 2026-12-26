@@ -138,6 +138,20 @@ def render_character_3d_sheet(
                     0.0,
                 ))
             rows_data.append(r_cells)
+    elif _mode_k == "eyes":
+        eye_r1 = [
+            ("Neutral Straight",    lambda c: c.reset_pose().pose_idle_3d(),                                               "eye_closeup",  0.0),
+            ("Look Left (-24°)",    lambda c: c.reset_pose().pose_idle_3d().set_gaze_angles(-24.0, 0.0),                   "eye_closeup",  0.0),
+            ("Look Right (+24°)",   lambda c: c.reset_pose().pose_idle_3d().set_gaze_angles(+24.0, 0.0),                   "eye_closeup",  0.0),
+            ("Look Up (+18°)",      lambda c: c.reset_pose().pose_idle_3d().set_gaze_angles(0.0, +18.0),                   "eye_closeup",  0.0),
+        ]
+        eye_r2 = [
+            ("Look Down (-18°)",    lambda c: c.reset_pose().pose_idle_3d().set_gaze_angles(0.0, -18.0),                   "eye_closeup",  0.0),
+            ("Converge Near",       lambda c: c.reset_pose().pose_idle_3d().look_at((0.0, 58.8, 42.0)),                    "eye_closeup",  0.0),
+            ("Half Blink (0.5)",    lambda c: c.reset_pose().pose_idle_3d().set_blink(0.5),                                "eye_closeup",  0.0),
+            ("Full Blink (1.0)",    lambda c: c.reset_pose().pose_idle_3d().set_blink(1.0),                                "eye_closeup",  0.0),
+        ]
+        rows_data = [eye_r1, eye_r2]
     elif _mode_k == "mouth":
         r1, r2 = _build_mouth_sheet_poses()
         rows_data = [r1, r2]
@@ -158,7 +172,7 @@ def render_character_3d_sheet(
     n_rows = len(rows_data)
     cell_w = (width - 2 * pad_x - (cols - 1) * gap_x) // cols
     avail_h = height - pad_top - pad_bot - (n_rows - 1) * gap_y
-    if is_matrix:
+    if is_matrix or _mode_k == "eyes":
         row_heights = [avail_h // n_rows] * n_rows
     else:
         rh_top = int(avail_h * 0.56)
@@ -231,7 +245,7 @@ def main() -> None:
     parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
     parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
     parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
-    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression", "facs_matrix"), help="Sheet layout: studio (default), mouth (14 mouth shapes), expression (14 expressions), or facs_matrix (4x4 16-expression FACS matrix).")
+    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression", "facs_matrix", "eyes"), help="Sheet layout: studio (default), mouth (14 mouth shapes), expression (14 expressions), or facs_matrix (4x4 16-expression FACS matrix).")
     args = parser.parse_args()
     out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv, mode=args.mode)
     print(f"Saved Character3D studio sheet -> {out_file}")

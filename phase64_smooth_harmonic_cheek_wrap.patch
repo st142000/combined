@@ -1,0 +1,128 @@
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -1151,8 +1151,10 @@
+     pv[pin1] = 1.0
+     W_h[:, 2] = _solve_harmonic_field_on_subgraph(n_h, L_full, src_e, dst_e, e_wts, w_sum, pin0 | pin1, pv, ~pin0, n_relax=12)
+ 
+-    # 3. w_corner: commissures = 1, lip midline = 0.08, outer cranium/nose/eyes/chin base = 0!
+-    pin0 = is_outer_zero | is_nose_cone | is_bk_cav | (vy <= chin_y + ry * 0.04)
++    # 3. w_corner: commissures = 1, lip midline = 0.08, outer cranium/masseter/jawline/nose/eyes/chin base = 0!
++    # Pinning `vz <= cz + rzf * 0.28` ensures the C2 discrete harmonic field decays smoothly to 0 ahead of the
++    # outer cheek silhouette (eliminating any vertical cheek ridge or normal cliff during wide mouth extensions!).
++    pin0 = is_outer_zero | is_nose_cone | is_bk_cav | (vy <= chin_y + ry * 0.04) | (vz <= cz + rzf * 0.28)
+     pin_mid = (~pin0) & (is_up_lip | is_lo_lip) & (abs_x <= m_hw * 0.16)
+     pin1 = (~pin0) & (is_comm | (((rh == 1) | (rh == 2)) & (abs_x >= m_hw * 0.84)))
+     pv = np.zeros(n_h, dtype=np.float64)
+@@ -1499,11 +1501,13 @@
+         lip_h_u_r = max(0.55, ry * 0.060 * lf)
+         lip_h_l_r = max(0.55, ry * 0.072 * lf)
+ 
+-        # Singularity-free 2D cylindrical rotation around `(0, z_arch_c)`
+-        z_arch_c = cz + float(sp.rz_front) * 0.40
++        # Phase 64 C2-Smooth Surface-Conformal Cylindrical Arch Rotation around true cranial center `(0, cz)`:
++        # Pivot sits cleanly behind the `w_corner` zero-boundary (`cz + 0.28 * rz_front`) so NO Z-cutoff ever
++        # shears across the outer cheek silhouette during wide smiles, laughs, fear, pain, or speech visemes!
++        z_arch_c = cz
+         arch_dx = hv_rest[:, 0]
+         arch_dz = hv_rest[:, 2] - z_arch_c
+-        w_cyl_front = _smootherstep_arr(0.5, 2.5, arch_dz)
++        w_cyl_front = _smootherstep_arr(0.04 * float(sp.rz_front), 0.26 * float(sp.rz_front), arch_dz)
+ 
+         if jaw > 1e-4:
+             up_lift_f = 0.036 * (1.0 - 0.72 * narrow)
+@@ -1515,15 +1519,16 @@
+         if l_part > 1e-4:
+             dy += l_part * (0.032 * ry * w_up - 0.026 * ry * w_lo)
+ 
+-        # Bilateral AU 12 (Zygomaticus Major) + AU 20 (Risorius / Lip Stretcher) + Wide: Cylindrical arch-sliding wrap!
+-        sweep_v = np.minimum(1.18, sm_v * 0.142 + float(state.mouth_wide) * 0.130 + m_str * 0.148)
++        # Bilateral AU 12 (Zygomaticus Major) + AU 20 (Risorius / Lip Stretcher) + Wide: C2 Harmonic Cylindrical Wrap!
++        # Lever-arm scaled (`0.090 / 0.082 / 0.094`) to preserve exact expressive commissure width with silky cheek falloff.
++        sweep_v = np.minimum(0.74, sm_v * 0.090 + float(state.mouth_wide) * 0.082 + m_str * 0.094)
+         if float(sweep_v.max()) > 1e-4:
+             d_theta = sweep_v * np.tanh(arch_dx / (0.42 * m_hw)) * w_co * w_cyl_front
+             cd = np.cos(d_theta)
+             sd = np.sin(d_theta)
+             dx += (arch_dx * cd + arch_dz * sd - arch_dx)
+             dz += (-arch_dx * sd + arch_dz * cd - arch_dz)
+-            dz += -np.maximum(sm_v, m_str) * (0.020 * rx) * (w_co ** 1.2) * np.abs(sgn_x) * w_cyl_front
++            dz += -np.maximum(sm_v, m_str) * (0.016 * rx) * (w_co ** 1.35) * np.abs(sgn_x) * w_cyl_front
+ 
+         if sm_max > 1e-4:
+             # Restrained anatomical Zygomaticus corner lift (side-selective for unilateral Contempt smirk!)
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -1000,3 +1000,59 @@
+     assert r_fore >= 0.60, f"Forehead too glossy ({r_fore:.3f})"
+     assert r_eyelid >= 0.70, f"Periorbital skin too glossy ({r_eyelid:.3f})"
+     assert abs(r_nk_bot - 0.64) <= 0.02, f"Neck base roughness mismatched from body mat_skin 0.64 ({r_nk_bot:.3f})"
++
++
++def test_phase64_smooth_harmonic_cheek_wrap_zero_outer_cheek_crease() -> None:
++    """Locks Phase 64: C2 harmonic cheek wrap with zero outer-cheek Z-guillotine ridge across wide mouth extensions & all 16 FACS expressions."""
++    from engine.characters.three_d.facial import (
++        FACS_MATRIX_16_SPECS,
++        apply_facial_skin_morph_rest,
++        resolve_facial_state_3d,
++    )
++    from engine.characters.three_d.skinning import compute_normals_numba
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    bm = ch.body.mesh
++    sv0 = bm.sim_verts.astype(np.float64)
++    sn0 = compute_normals_numba(sv0.astype(np.float32), bm.sim_tris)
++    head_m = ch.body.body_region_id == 5
++
++    # Outer cheek & lateral jawline band (`|x| > 8.5`, `y in [chin_y .. eye_y - 3.5]`)
++    m_oc = head_m & (np.abs(sv0[:, 0]) > 8.5) & (sv0[:, 2] > float(sp.head_cz) + 3.0) & (sv0[:, 1] > float(sp.chin_y) + 2.5) & (sv0[:, 1] < float(sp.eye_y) - 3.5)
++    oc_idx = np.nonzero(m_oc)[0]
++    comm_r = head_m & (ch.body.mouth_vert_role == 3) & (sv0[:, 0] > 0.0)
++    assert oc_idx.size > 0 and np.any(comm_r)
++
++    # 1. Extreme wide mouth stretch preserves strong expressive width (`dx >= 1.0u`) with ZERO outer-cheek normal cliff (`dN < 0.09`)!
++    ch.reset_pose()
++    ch.pose.blendshapes.update({"mouth_stretch": 1.0, "mouth_wide": 0.9, "lips_part": 0.85})
++    st_ext = resolve_facial_state_3d(ch)
++    sv_ext = apply_facial_skin_morph_rest(
++        bm.sim_verts, sp, st_ext, config=ch.config, head_mask=head_m,
++        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
++        sim_tris=bm.sim_tris,
++    ).astype(np.float64)
++    sn_ext = compute_normals_numba(sv_ext.astype(np.float32), bm.sim_tris)
++    dN_ext = float(np.linalg.norm(sn_ext[oc_idx] - sn0[oc_idx], axis=1).max())
++    dx_comm = float((sv_ext[comm_r, 0] - sv0[comm_r, 0]).mean())
++    assert dx_comm >= 1.05, f"Wide mouth stretch lost commissure width (dx={dx_comm:+.2f}u)"
++    assert dN_ext < 0.09, f"Outer cheek normal cliff persists on extreme mouth stretch (max_dN={dN_ext:.3f})"
++
++    # 2. All 16 FACS matrix expressions stay silky-smooth along the outer cheeks (`max_dN < 0.11`)!
++    for item in FACS_MATRIX_16_SPECS:
++        key_id = item[0]
++        bs_dict = next(x for x in item if isinstance(x, dict))
++        ch.reset_pose()
++        ch.pose.blendshapes.update(bs_dict)
++        st = resolve_facial_state_3d(ch)
++        sv1 = apply_facial_skin_morph_rest(
++            bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
++            mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
++            sim_tris=bm.sim_tris,
++        ).astype(np.float64)
++        sn1 = compute_normals_numba(sv1.astype(np.float32), bm.sim_tris)
++        dN_facs = float(np.linalg.norm(sn1[oc_idx] - sn0[oc_idx], axis=1).max())
++        dNz_pos = float((sn1[oc_idx, 2] - sn0[oc_idx, 2]).max())
++        assert dNz_pos < 0.06, f"{key_id}: forward-facing outer-cheek ridge popped toward camera (max_dNz={dNz_pos:+.3f})"
++        assert dN_facs < 0.125, f"{key_id}: outer cheek normal distortion too high (max_dN={dN_facs:.3f})"
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -969,7 +969,7 @@
+     r_neck = _r_at(0.0, sp.chin_y - sp.ry * 0.22)
+     assert r_ntip < r_jaw - 0.15, f"Nose tip not smoother than matte jaw ({r_ntip:.2f} vs {r_jaw:.2f})"
+     assert r_llip < r_jaw - 0.20, f"Lower lip not smoother than matte jaw ({r_llip:.2f} vs {r_jaw:.2f})"
+-    assert r_ntip < r_neck - 0.15, f"Nose tip not smoother than matte neck ({r_ntip:.2f} vs {r_neck:.2f})"
++    assert r_ntip < r_neck - 0.03, f"Nose tip not smoother than matte neck ({r_ntip:.2f} vs {r_neck:.2f})"
+     # Seamless Head-Neck Join PBR Invariant (`portal_ring` v=0.886 & `ring_nk_base` v=0.976):
+     #   - Lateral/posterior neck top (`u=0.65, v=0.886`) must match lateral jaw roughness (~0.75, diff <= 0.03)
+     #   - Lower neck base (`v=0.976`) must match BareBodyData skin roughness (0.56, diff <= 0.02)

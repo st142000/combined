@@ -9,6 +9,8 @@ motion clip playback, layered garments, studio 3D heads, and 3D hair.
 from dataclasses import dataclass, replace
 from typing import Any, Mapping, Optional, Sequence, Tuple
 
+import math
+
 import numpy as np
 
 from ..config import CharacterConfig
@@ -261,8 +263,83 @@ class Character3D:
         return self
 
     def set_gaze(self, gx: float = 0.0, gy: float = 0.0) -> "Character3D":
+        """Sets screen-space gaze offset (`+gx` = right, `+gy` = down) and clears explicit angular override."""
         self._gaze_offset = (float(gx), float(gy))
         self.pose.gaze_offset = self._gaze_offset
+        self.pose.eye_yaw_L = 0.0
+        self.pose.eye_pitch_L = 0.0
+        self.pose.eye_yaw_R = 0.0
+        self.pose.eye_pitch_R = 0.0
+        return self
+
+    def set_gaze_angles(
+        self,
+        yaw_deg: float = 0.0,
+        pitch_deg: float = 0.0,
+        *,
+        vergence_deg: float = 0.0,
+    ) -> "Character3D":
+        """
+        Directly aims both 3D eyeballs via right-handed anatomical angles (degrees):
+          - `+yaw_deg` = look toward `+X` (right), `-yaw_deg` = look toward `-X` (left)
+          - `+pitch_deg` = look UP (`+Y`), `-pitch_deg` = look DOWN (`-Y`)
+          - `vergence_deg > 0` converges left & right eyes symmetrically inward toward a near point.
+        """
+        max_y = math.radians(32.0)
+        min_p, max_p = math.radians(-22.0), math.radians(25.0)
+        y_rad = math.radians(float(yaw_deg))
+        p_rad = max(min_p, min(max_p, math.radians(float(pitch_deg))))
+        v_half = math.radians(0.5 * max(0.0, min(20.0, float(vergence_deg))))
+        self.pose.eye_yaw_L = max(-max_y, min(max_y, y_rad + v_half))
+        self.pose.eye_yaw_R = max(-max_y, min(max_y, y_rad - v_half))
+        self.pose.eye_pitch_L = p_rad
+        self.pose.eye_pitch_R = p_rad
+        self._gaze_offset = (0.0, 0.0)
+        self.pose.gaze_offset = (0.0, 0.0)
+        return self
+
+    def look_at(
+        self,
+        target_world: Sequence[float],
+        *,
+        weight: float = 1.0,
+    ) -> "Character3D":
+        """
+        Aims left and right eyeballs independently at a 3D world-space point `(x, y, z)`,
+        computing exact physical binocular convergence (vergence) in the live posed head frame!
+        """
+        if self.head is None:
+            return self
+        w = max(0.0, min(1.0, float(weight)))
+        tgt = np.asarray(target_world, dtype=np.float64).reshape(3)
+        posed_h, _, _, posed_q = evaluate_skeleton_pose_3d_world(self.pose, self.rest_pose)
+        b_h = BONE_INDEX["head"]
+        p_h = posed_h[b_h].astype(np.float64)
+        q_h = posed_q[b_h].astype(np.float32)
+        h0 = self.head.head_rest_anchor.astype(np.float64)
+
+        q_inv = np.array([q_h[0], -q_h[1], -q_h[2], -q_h[3]], dtype=np.float32)
+        rel_w = (tgt - p_h).astype(np.float32)
+        t_v = 2.0 * np.cross(q_inv[1:4], rel_w)
+        p_head = h0 + (rel_w + q_inv[0] * t_v + np.cross(q_inv[1:4], t_v)).astype(np.float64)
+
+        max_y = math.radians(32.0)
+        min_p, max_p = math.radians(-22.0), math.radians(25.0)
+        ang_out = []
+        for ctr_e in (self.head.eye_center_l, self.head.eye_center_r):
+            d_vec = p_head - ctr_e.astype(np.float64)
+            dn = float(np.linalg.norm(d_vec))
+            if dn < 1e-4:
+                ang_out.append((0.0, 0.0))
+                continue
+            d_vec /= dn
+            yaw_i = math.atan2(float(d_vec[0]), max(1e-4, float(d_vec[2])))
+            pitch_i = math.asin(max(-0.98, min(0.98, float(d_vec[1]))))
+            ang_out.append((max(-max_y, min(max_y, yaw_i)) * w, max(min_p, min(max_p, pitch_i)) * w))
+
+        (self.pose.eye_yaw_L, self.pose.eye_pitch_L), (self.pose.eye_yaw_R, self.pose.eye_pitch_R) = ang_out
+        self._gaze_offset = (0.0, 0.0)
+        self.pose.gaze_offset = (0.0, 0.0)
         return self
 
     def set_blendshape(self, name: str, value: float) -> "Character3D":
