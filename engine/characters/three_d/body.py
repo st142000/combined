@@ -44,6 +44,9 @@ from .manifold import (
 from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
 from .skinning import (
     compute_normals_numba,
+    compute_rest_edge_avg_numba,
+    regularize_stressed_normals_numba,
+    smooth_compressed_skin_numba,
     _get_cached_arm_vert_lists,
     _q_rot_s,
     _q_slerp_s,
@@ -149,6 +152,8 @@ class BareBodyData:
     facial_harmonic_weights: Optional[np.ndarray] = None
     mouth_seam_vert_idx: Optional[np.ndarray] = None
     mouth_seam_ext_tris: Optional[np.ndarray] = None
+    rest_edge_avg: Optional[np.ndarray] = None
+    normal_protect_mask: Optional[np.ndarray] = None
 
 
 def _torso_ring_16_coords(
@@ -746,23 +751,39 @@ def project_bare_arms_outside_ribcage_numba(
         lx = dx * chest_right[0] + dy * chest_right[1] + dz * chest_right[2]
         ly = dx * chest_up[0] + dy * chest_up[1] + dz * chest_up[2]
         lz = dx * chest_fwd[0] + dy * chest_fwd[1] + dz * chest_fwd[2]
-        if ly > ry * 0.54:
+        # Phase 65 C2-smooth vertical fade (`0.42*ry .. 0.62*ry`) + smooth penetration barrier (ZERO C0 ridge!)
+        if ly >= ry * 0.62:
             continue
+        w_ly = 1.0
+        if ly > ry * 0.42:
+            ty = (ry * 0.62 - ly) / max(1e-5, ry * 0.20)
+            w_ly = ty * ty * ty * (10.0 + ty * (-15.0 + 6.0 * ty))
         qx, qy, qz = lx / rx, ly / ry, lz / rz
         k0 = math.sqrt(qx * qx + qy * qy + qz * qz)
-        if k0 >= 1.05 or k0 < 1e-5:
+        if k0 >= 1.12 or k0 < 1e-5:
             continue
         gx, gy, gz = lx / (rx * rx), ly / (ry * ry), lz / (rz * rz)
         k1 = max(1e-6, math.sqrt(gx * gx + gy * gy + gz * gz))
         phi = k0 * (k0 - 1.0) / k1
-        if phi < margin:
-            push = (margin - phi) * 0.85
-            nx = (gx * chest_right[0] + gy * chest_up[0] + gz * chest_fwd[0]) / k1
-            ny = (gx * chest_right[1] + gy * chest_up[1] + gz * chest_fwd[1]) / k1
-            nz = (gx * chest_right[2] + gy * chest_up[2] + gz * chest_fwd[2]) / k1
-            out[i, 0] += nx * push
-            out[i, 1] += ny * push
-            out[i, 2] += nz * push
+        band = max(margin * 2.4, arm_r * 0.14)
+        if phi < band:
+            d_pen = margin - phi
+            if d_pen > 0.0:
+                s_c = (band - phi) / max(1e-5, band - margin)
+                if s_c > 1.0:
+                    s_c = 1.0
+                w_c = s_c * s_c * s_c * (10.0 + s_c * (-15.0 + 6.0 * s_c))
+                push = d_pen * 0.85 * w_ly * (0.35 + 0.65 * w_c)
+            else:
+                t_b = (band - phi) / max(1e-5, band - margin)
+                push = (t_b * t_b * t_b) * (margin * 0.22) * w_ly
+            if push > 1e-6:
+                nx = (gx * chest_right[0] + gy * chest_up[0] + gz * chest_fwd[0]) / k1
+                ny = (gx * chest_right[1] + gy * chest_up[1] + gz * chest_fwd[1]) / k1
+                nz = (gx * chest_right[2] + gy * chest_up[2] + gz * chest_fwd[2]) / k1
+                out[i, 0] += nx * push
+                out[i, 1] += ny * push
+                out[i, 2] += nz * push
     return out
 
 
@@ -1357,6 +1378,8 @@ def build_bare_anatomical_body(
     is_mouth_cav_up_tri = np.zeros(n_q * 2, dtype=bool)
     is_mouth_cav_lo_tri = np.zeros(n_q * 2, dtype=bool)
     is_mouth_cav_bk_tri = np.zeros(n_q * 2, dtype=bool)
+    is_nostril_rim_tri = np.zeros(n_q * 2, dtype=bool)
+    is_nostril_cav_tri = np.zeros(n_q * 2, dtype=bool)
     for fi, zn in enumerate(sub.quad_zones):
         if zn == "arm_L_lower":
             is_l_low[fi * 2] = True
@@ -1370,6 +1393,7 @@ def build_bare_anatomical_body(
             "head_ear_back", "head_ear_rim", "head_ear_front",
             "head_mouth_outer", "head_mouth_lip_up", "head_mouth_lip_lo",
             "head_mouth_cavity_up", "head_mouth_cavity_lo", "head_mouth_cavity_back",
+            "head_nostril_outer", "head_nostril_rim", "head_nostril_cavity",
         ):
             is_head_skin_tri[fi * 2] = True
             is_head_skin_tri[fi * 2 + 1] = True
@@ -1409,6 +1433,12 @@ def build_bare_anatomical_body(
             elif zn == "head_mouth_cavity_back":
                 is_mouth_cav_bk_tri[fi * 2] = True
                 is_mouth_cav_bk_tri[fi * 2 + 1] = True
+            elif zn == "head_nostril_rim":
+                is_nostril_rim_tri[fi * 2] = True
+                is_nostril_rim_tri[fi * 2 + 1] = True
+            elif zn == "head_nostril_cavity":
+                is_nostril_cav_tri[fi * 2] = True
+                is_nostril_cav_tri[fi * 2 + 1] = True
         elif zn == "head_neck":
             is_head_neck_tri[fi * 2] = True
             is_head_neck_tri[fi * 2 + 1] = True
@@ -1459,6 +1489,8 @@ def build_bare_anatomical_body(
         is_eyelid_socket_sim = np.zeros(n_sv, dtype=bool)
         is_ear_sim = np.zeros(n_sv, dtype=bool)
         is_ear_front_sim = np.zeros(n_sv, dtype=bool)
+        is_nostril_rim_sim = np.zeros(n_sv, dtype=bool)
+        is_nostril_cav_sim = np.zeros(n_sv, dtype=bool)
         if np.any(is_eyelid_outer_tri):
             is_eyelid_outer_sim[np.unique(mesh.sim_tris[is_eyelid_outer_tri])] = True
         if np.any(is_eyelid_inner_tri):
@@ -1471,6 +1503,10 @@ def build_bare_anatomical_body(
             is_ear_sim[np.unique(mesh.sim_tris[is_ear_tri])] = True
         if np.any(is_ear_front_tri):
             is_ear_front_sim[np.unique(mesh.sim_tris[is_ear_front_tri])] = True
+        if np.any(is_nostril_rim_tri):
+            is_nostril_rim_sim[np.unique(mesh.sim_tris[is_nostril_rim_tri])] = True
+        if np.any(is_nostril_cav_tri):
+            is_nostril_cav_sim[np.unique(mesh.sim_tris[is_nostril_cav_tri])] = True
         m_out_s = np.zeros(n_sv, dtype=bool)
         m_lu_s = np.zeros(n_sv, dtype=bool)
         m_ll_s = np.zeros(n_sv, dtype=bool)
@@ -1530,6 +1566,8 @@ def build_bare_anatomical_body(
             mouth_seam_lo_sim=m_seam_lo_s,
             mouth_seam_ext_tris=mouth_seam_ext_tris,
             mouth_seam_vert_idx=mouth_seam_vert_idx,
+            is_nostril_rim_sim=is_nostril_rim_sim,
+            is_nostril_cav_sim=is_nostril_cav_sim,
         )
 
     b0_arr = mesh.bone_ids[:, 0]
@@ -1566,8 +1604,12 @@ def build_bare_anatomical_body(
         u_sm = np.clip((ar * 1.95 - d_sh) / max(1e-4, ar * 1.25), 0.0, 1.0)
         w_sm = (u_sm * u_sm * (3.0 - 2.0 * u_sm) * 0.36).astype(np.float32)
         smooth_weights = np.maximum(smooth_weights, w_sm)
-    smooth_weights[sv[:, 1] > th * 0.480] = 0.0
-    smooth_weights[sv[:, 1] < -th * 0.36] = 0.0
+    # Phase 65 C2 quintic vertical envelope (replaces hard boolean Y-cutoffs with silky ramp!)
+    t_hi_s = np.clip((th * 0.480 - sv[:, 1]) / max(1e-4, th * 0.090), 0.0, 1.0)
+    t_lo_s = np.clip((sv[:, 1] - (-th * 0.360)) / max(1e-4, th * 0.100), 0.0, 1.0)
+    w_hi_s = t_hi_s * t_hi_s * t_hi_s * (10.0 + t_hi_s * (-15.0 + 6.0 * t_hi_s))
+    w_lo_s = t_lo_s * t_lo_s * t_lo_s * (10.0 + t_lo_s * (-15.0 + 6.0 * t_lo_s))
+    smooth_weights = (smooth_weights * w_hi_s * w_lo_s).astype(np.float32)
 
     # Elbow indices for warm antecubital skin crease AO in `_render_3d.py`
     elb_idx_l, elb_side_l, elb_srel_l, elb_r_l = [], [], [], []
@@ -1687,6 +1729,17 @@ def build_bare_anatomical_body(
     # Calibrated Hand AO (hand_ao_base = 1.00 = full unoccluded skin brightness -> ZERO dark-hand wrist seam!)
     hand_fair_weights = np.zeros(n_sv, dtype=np.float32)
     hand_fair_weights[(body_region_id == 3) | (body_region_id == 4)] = 0.22
+    # Phase 65 C2 graph diffusion across wrist seam (eliminates binary 0.0 -> 0.22 step cliff!)
+    if len(nbr_offsets) == n_sv + 1 and len(nbr_indices) > 0:
+        hf_cur = hand_fair_weights.astype(np.float64)
+        for _ in range(8):
+            hf_nxt = hf_cur.copy()
+            for vi_h in range(n_sv):
+                s_h, e_h = int(nbr_offsets[vi_h]), int(nbr_offsets[vi_h + 1])
+                if e_h > s_h:
+                    hf_nxt[vi_h] = 0.50 * hf_cur[vi_h] + 0.50 * float(np.mean(hf_cur[nbr_indices[s_h:e_h]]))
+            hf_cur = hf_nxt
+        hand_fair_weights = hf_cur.astype(np.float32)
     h_ao_idx_l: List[int] = []
     h_ao_side_l: List[int] = []
     h_ao_dig_l: List[int] = []
@@ -1724,6 +1777,23 @@ def build_bare_anatomical_body(
     empty_i32 = np.zeros(0, dtype=np.int32)
     empty_f32 = np.zeros(0, dtype=np.float32)
     empty_f32_3 = np.zeros((0, 3), dtype=np.float32)
+
+    rest_edge_avg = compute_rest_edge_avg_numba(mesh.sim_verts, nbr_offsets, nbr_indices)
+    normal_protect_mask = np.zeros(n_sv, dtype=np.uint8)
+    if use_welded_head and np.any(is_nostril_rim_tri | is_nostril_cav_tri):
+        normal_protect_mask[np.unique(mesh.sim_tris[is_nostril_rim_tri | is_nostril_cav_tri])] = 1
+    if use_welded_head and mouth_seam_vert_idx is not None and len(mouth_seam_vert_idx) > 0:
+        normal_protect_mask[mouth_seam_vert_idx] = 1
+    if use_welded_head and mouth_vert_role is not None and len(mouth_vert_role) == n_sv:
+        normal_protect_mask[mouth_vert_role > 0] = 1
+    if use_welded_head and welded_head_specs is not None:
+        _sp_p = welded_head_specs
+        _ex, _ey, _ecz, _er = float(_sp_p.eye_x), float(_sp_p.eye_y), float(_sp_p.eye_cz), float(_sp_p.eye_r)
+        _dx_e = np.abs(mesh.sim_verts[:, 0]) - _ex
+        _dy_e = mesh.sim_verts[:, 1] - _ey
+        _dz_e = mesh.sim_verts[:, 2] - _ecz
+        _r_e_p = np.sqrt(_dx_e * _dx_e + _dy_e * _dy_e + _dz_e * _dz_e)
+        normal_protect_mask[(body_region_id == 5) & (_r_e_p < _er * 1.24)] = 1
 
     return BareBodyData(
         mesh=mesh,
@@ -1807,6 +1877,8 @@ def build_bare_anatomical_body(
         facial_harmonic_weights=facial_harmonic_weights if use_welded_head else None,
         mouth_seam_vert_idx=mouth_seam_vert_idx if use_welded_head else None,
         mouth_seam_ext_tris=mouth_seam_ext_tris if use_welded_head else None,
+        rest_edge_avg=rest_edge_avg,
+        normal_protect_mask=normal_protect_mask,
     )
 
 
@@ -2052,6 +2124,10 @@ def deform_bare_body_3d(
         s_verts = taubin_smooth_numba(
             s_verts, body.nbr_offsets, body.nbr_indices, body.hand_fair_weights, 2, 0.20, -0.208,
         )
+    if body.rest_edge_avg is not None and len(body.nbr_offsets) == len(s_verts) + 1:
+        s_verts = smooth_compressed_skin_numba(
+            s_verts, body.rest_edge_avg, body.nbr_offsets, body.nbr_indices, body.body_region_id, 2, 0.22, -0.226,
+        )
 
     return s_verts, posed_arm_pts[:8], dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
 
@@ -2083,6 +2159,21 @@ def compute_body_skin_normals(s_verts: np.ndarray, body: BareBodyData) -> np.nda
         if np.any(valid):
             s_norms = s_norms.copy()
             s_norms[seam_idx[valid]] = (sn_sub[valid] / nlen[valid]).astype(np.float32)
+    if (
+        body.rest_edge_avg is not None
+        and body.normal_protect_mask is not None
+        and len(body.nbr_offsets) == len(s_verts) + 1
+    ):
+        s_norms = regularize_stressed_normals_numba(
+            s_verts,
+            s_norms,
+            body.rest_edge_avg,
+            body.nbr_offsets,
+            body.nbr_indices,
+            body.body_region_id,
+            body.normal_protect_mask,
+            2,
+        )
     return s_norms
 
 

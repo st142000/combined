@@ -178,6 +178,7 @@ from .three_d.motion_clip import (
 )
 from .three_d.facial import (
     ARKIT_TO_CANONICAL_BLENDSHAPE,
+    EXPRESSION_HEAD_ATTITUDE_3D,
     EXPRESSION_PRESETS_3D,
     FACS_MATRIX_16_SPECS,
     FacialState3D,
@@ -329,6 +330,7 @@ __all__ = [
     "MotionClip3D",
     "load_bvh",
     "ARKIT_TO_CANONICAL_BLENDSHAPE",
+    "EXPRESSION_HEAD_ATTITUDE_3D",
     "EXPRESSION_PRESETS_3D",
     "FACS_MATRIX_16_SPECS",
     "FacialState3D",

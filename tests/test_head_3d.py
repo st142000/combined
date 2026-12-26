@@ -1091,3 +1091,182 @@ if __name__ == "__main__":
     test_head_3d_studio_pbr_maps_and_feathered_brows()
     test_head_3d_stage2_npz_blendshape_pipeline()
     print("ALL PHASE-B v2.2 CLEAN STUDIO PROFILE 3D HEAD TESTS PASSED!")
+
+
+def test_phase67_alert_neutral_camera_contact_and_eye_level_portrait() -> None:
+    """Locks Phase 67: eye-level portrait camera (`elevation=0`), balanced alert eyelid optics, `+1.6 deg` neutral gaze lift, and 10:30 off-axis catchlight."""
+    from engine.characters import Character3D
+    from engine.characters.three_d.head import _eval_palpebral_opening, _eye_optical_params
+    from engine.characters.three_d.studio_renderer import make_character_studio_camera
+    from engine.geometry.three_d._gl_shaders_solid import _GL3D_SOLID_FRAG_SRC
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    ch.reset_pose().pose_idle_3d()
+    d0 = ch.deform(include_garment=False, include_hair=False)
+    cam_head = make_character_studio_camera(d0, aspect=0.75, mode="head_closeup", head_specs=ch.head.specs)
+    assert abs(float(cam_head.pos[1]) - float(cam_head.look_at[1])) < 1e-3, (
+        f"head_closeup camera is not eye-level (pos.y={cam_head.pos[1]:.2f} vs look_at.y={cam_head.look_at[1]:.2f})"
+    )
+
+    for preset in ("businessman", "woman_leader", "child"):
+        c_p = Character3D.from_preset(preset, subdiv_levels=1, include_garment=False, include_hair=False)
+        sp_p = c_p.head.specs
+        up_d, lo_d, ir_d = _eye_optical_params(sp_p, c_p.config)
+        ay_u0, ay_l0 = _eval_palpebral_opening(0.0, up_d, lo_d, sp_p.eye_tilt_rad)
+        ap_mid_deg = 0.5 * (math.degrees(ay_u0) + math.degrees(ay_l0))
+        assert ap_mid_deg >= -1.75, f"{preset}: aperture midpoint sags too low ({ap_mid_deg:+.2f} deg)"
+
+    ch.reset_pose()
+    d_neu = ch.deform(include_garment=False, include_hair=False)
+    n_el = len(ch.head.eye_verts_l)
+    pole_r = d_neu.head_eye_verts[n_el]
+    ctr_r_y = float(ch.head.eye_center_r[1])
+    assert float(pole_r[1]) > ctr_r_y + 0.05, (
+        f"Neutral corneal pole missing alert upward lift (pole_y={pole_r[1]:.3f} vs ctr_y={ctr_r_y:.3f})"
+    )
+
+    assert "normalize(vec3(-0.46, 0.36, 0.81))" in _GL3D_SOLID_FRAG_SRC
+
+    # 5. Direct `draw_eyeball_3d_atlas(atlas, cfg)` call smoke-test across adult & child configs (guards NameError!)
+    from engine.characters.three_d.head import draw_eyeball_3d_atlas
+
+    class _NoopCanvas:
+        def __getattr__(self, _name: str):
+            return lambda *a, **kw: None
+
+    class _NoopAtlas:
+        def __init__(self): self.canvas = _NoopCanvas()
+
+    for preset in ("businessman", "woman_leader", "child"):
+        c_p = Character3D.from_preset(preset, subdiv_levels=1, include_garment=False, include_hair=False)
+        draw_eyeball_3d_atlas(_NoopAtlas(), c_p.config)
+
+
+
+def test_phase69_hermite_c2_eyelids_zero_rest_undereye_cut() -> None:
+    """Locks Phase 69: Hermite G1-tangent lower & upper eyelids eliminate the lateral under-eye cut at rest across adult & child presets."""
+    from engine.characters import Character3D
+    from engine.characters.three_d.body import compute_body_skin_normals
+
+    l_rad = math.radians(-42.0)
+    L_key = np.array([math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90], dtype=np.float64)
+    L_key /= np.linalg.norm(L_key)
+    L_fill = np.array([-0.34, 0.14, 0.92], dtype=np.float64)
+    L_fill /= np.linalg.norm(L_fill)
+
+    def _lit(n: np.ndarray) -> np.ndarray:
+        nk = np.clip((n @ L_key + 0.32) / 1.32, 0.0, 1.0)
+        nf = np.clip((n @ L_fill + 0.42) / 1.42, 0.0, 1.0)
+        return 0.66 * nk + 0.26 * nf + 0.08 * 0.5
+
+    # 1. Exact narrow-column L2 studio audit on `businessman` (the red-circled lateral cut was dip=-0.0841 / min_Ny=-0.323!)
+    ch_b = Character3D.from_preset("businessman", subdiv_levels=2, include_garment=False, include_hair=False)
+    sp_b = ch_b.head.specs
+    bm_b = ch_b.body.mesh
+    sv_b = bm_b.sim_verts.astype(np.float64)
+    sn_b = compute_body_skin_normals(bm_b.sim_verts, ch_b.body)
+    hm_b = ch_b.body.body_region_id == 5
+    for x_t in (float(sp_b.eye_x), float(sp_b.eye_x) + float(sp_b.eye_open_rx) * 0.42, float(sp_b.eye_x) + float(sp_b.eye_open_rx) * 0.78):
+        col = hm_b & (np.abs(sv_b[:, 0] - x_t) < 0.25) & (sv_b[:, 2] > float(sp_b.head_cz) + float(sp_b.rx) * 0.55)
+        m_lid = col & (sv_b[:, 1] >= float(sp_b.eye_y) - float(sp_b.eye_open_ry) * 3.40) & (sv_b[:, 1] <= float(sp_b.eye_y) - float(sp_b.eye_open_ry) * 1.60)
+        m_chk = col & (sv_b[:, 1] >= float(sp_b.eye_y) - float(sp_b.eye_open_ry) * 4.50) & (sv_b[:, 1] < float(sp_b.eye_y) - float(sp_b.eye_open_ry) * 3.20)
+        assert np.any(m_lid) and np.any(m_chk)
+        min_ny = float(sn_b[m_lid, 1].min())
+        dip = float(_lit(sn_b[m_lid]).min() - _lit(sn_b[m_chk]).mean())
+        assert min_ny > -0.22, f"businessman x={x_t:.1f}: lower-eyelid cut persists (min_Ny={min_ny:+.3f} <= -0.22)"
+        assert dip > -0.032, f"businessman x={x_t:.1f}: under-eye shadow dip too deep (dip={dip:+.4f})"
+
+    # 2. Zero fold & smooth infraorbital transition on female & child presets too
+    for preset in ("woman_leader", "child"):
+        ch = Character3D.from_preset(preset, subdiv_levels=1, include_garment=False, include_hair=False)
+        sp = ch.head.specs
+        bm = ch.body.mesh
+        sv0 = bm.sim_verts.astype(np.float64)
+        sn0 = compute_body_skin_normals(bm.sim_verts, ch.body)
+        head_m = ch.body.body_region_id == 5
+        m_lo = (
+            head_m
+            & (np.abs(sv0[:, 0] - float(sp.eye_x)) < float(sp.eye_open_rx) * 0.55)
+            & (sv0[:, 1] >= float(sp.eye_y) - float(sp.eye_open_ry) * 3.10)
+            & (sv0[:, 1] <= float(sp.eye_y) - float(sp.eye_open_ry) * 1.75)
+            & (sv0[:, 2] > float(sp.head_cz) + float(sp.rx) * 0.55)
+        )
+        assert np.any(m_lo)
+        assert float(sn0[m_lo, 1].min()) > -0.28, f"{preset}: lower-eyelid normal fold ({sn0[m_lo, 1].min():+.3f})"
+
+
+def test_phase70_welded_3d_recessed_nostril_vestibules_and_alar_rims() -> None:
+    """Locks Phase 70: watertight 3D recessed nostril vestibules across adult & child presets with zero dorsal poke-through, zero L0 nasal bowties, and warm matte cavity AO."""
+    from engine.characters import Character3D
+    from engine.characters.three_d.head import (
+        _eval_craniofacial_macro,
+        _eval_craniofacial_surface,
+        build_head_3d_roughness_map,
+    )
+
+    for preset, lvl, min_cav in (("businessman", 2, 80), ("woman_leader", 1, 20), ("child", 1, 20)):
+        ch = Character3D.from_preset(preset, subdiv_levels=lvl, include_garment=False, include_hair=False)
+        sp = ch.head.specs
+        bm = ch.body.mesh
+        sv = bm.sim_verts.astype(np.float64)
+        rc = bm.render_colors
+        rsi = bm.render_sim_idx
+        sim_col = np.zeros((len(sv), 3), dtype=np.float64)
+        sim_cnt = np.zeros(len(sv), dtype=np.float64)
+        np.add.at(sim_col, rsi, rc[:, :3])
+        np.add.at(sim_cnt, rsi, 1.0)
+        sim_col /= np.maximum(1.0, sim_cnt[:, None])
+
+        is_head = ch.body.body_region_id == 5
+        m_cav = (
+            is_head
+            & (sim_col[:, 0] < 0.65)
+            & (np.abs(sv[:, 0]) < float(sp.nose_w) * 0.95)
+            & (sv[:, 1] > float(sp.nose_base_y) - 1.0)
+            & (sv[:, 1] < float(sp.eye_y) - 1.5)
+            & (sv[:, 2] > float(sp.head_cz) + 5.0)
+        )
+        cav_l = m_cav & (sv[:, 0] < 0.0)
+        cav_r = m_cav & (sv[:, 0] > 0.0)
+        assert int(cav_l.sum()) >= min_cav and int(cav_r.sum()) >= min_cav, (
+            f"{preset} (L{lvl}): expected rich bilateral nostril cavities (L={cav_l.sum()}, R={cav_r.sum()})"
+        )
+
+        m_rim = (
+            is_head
+            & (sim_col[:, 0] >= 0.85)
+            & (sv[:, 0] > float(sp.nose_w) * 0.25)
+            & (sv[:, 0] < float(sp.nose_w) * 0.85)
+            & (sv[:, 1] > float(sp.nose_base_y) - 0.5)
+            & (sv[:, 1] < float(sp.nose_tip_y) + 0.5)
+            & (sv[:, 2] > float(sp.head_cz) + 8.0)
+        )
+        z_rim = float(np.percentile(sv[m_rim, 2], 70))
+        z_deep = float(sv[cav_r, 2].min())
+        depth_z = z_rim - z_deep
+        rise_y = float(sv[cav_r, 1].max()) - float(sp.nose_base_y)
+        assert 1.50 <= depth_z <= 4.20, f"{preset}: nostril cavity depth out of anatomical range ({depth_z:.2f}u)"
+        assert rise_y >= 1.10, f"{preset}: nostril vestibule failed to sweep upward into nose ({rise_y:+.2f}u)"
+
+        for vi in np.nonzero(cav_r)[0]:
+            vx, vy, vz = float(sv[vi, 0]), float(sv[vi, 1]), float(sv[vi, 2])
+            sin_p = max(-0.985, min(0.985, (vy - float(sp.head_cy)) / float(sp.ry)))
+            vl = math.asin(sin_p) / (0.5 * math.pi)
+            xr = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl, sp, ch.config)[0]))
+            phi = math.asin(max(-0.985, min(0.985, vx / xr)))
+            z_out = float(_eval_craniofacial_surface(phi, vl, sp, ch.config, skip_eye_pocket=True, skip_nostril_dent=True)[2])
+            assert vz <= z_out - 0.35, f"{preset}: nostril cavity poked too close to outer nasal wall (margin={z_out - vz:+.2f}u)"
+
+        m_mcav = is_head & (ch.body.mouth_vert_role >= 4) & (ch.body.mouth_vert_role <= 6)
+        assert float(sv[m_cav, 1].min() - sv[m_mcav, 1].max()) > 1.0, f"{preset}: nostril cavity collided with oral cavity"
+
+        deep_col = sim_col[cav_r].min(axis=0)
+        assert deep_col[0] > deep_col[1] >= deep_col[2] * 0.95, f"{preset}: nostril cavity lost warm chroma ({deep_col.tolist()})"
+        rmap = build_head_3d_roughness_map(ch.head, ch.config, size=256)
+        nose_h_u = (float(sp.eye_y) + float(sp.ry) * 0.045) - float(sp.nose_tip_y)
+        sin_ph = max(-0.96, min(0.96, (float(sp.nose_w) * 0.46) / float(sp.rx)))
+        sin_ps = max(-0.98, min(0.98, (float(sp.nose_base_y) + nose_h_u * 0.045 - float(sp.head_cy)) / float(sp.ry)))
+        u_n = 0.04 + 0.92 * (0.5 + math.asin(sin_ph) / (2.0 * math.pi))
+        v_n = 0.06 + 0.82 * (0.5 * (1.0 - math.asin(sin_ps) / (0.5 * math.pi)))
+        r_nos = float(rmap[int(np.clip(v_n * 255, 0, 255)), int(np.clip(u_n * 255, 0, 255)), 0]) / 255.0
+        assert r_nos >= 0.80, f"{preset}: nostril vestibule not matte enough ({r_nos:.2f})"

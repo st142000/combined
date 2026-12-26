@@ -123,7 +123,7 @@ def _deformed_bounds_for_mode(
             ry = float(head_specs.ry)
             rx = float(head_specs.rx)
             head_up = quat_rotate_vec(q_h, np.array([0.0, 1.0, 0.0], dtype=np.float32)).astype(np.float64)
-            ctr = h_pos + head_up * (ry * 0.56)
+            ctr = h_pos + head_up * (ry * 0.66)
             span = np.array([rx * 1.35, ry * 1.28, rx * 1.35], dtype=np.float64)
             return ctr - span, ctr + span
         if deformed.head_eye_verts is not None and len(deformed.head_eye_verts) > 0:
@@ -163,7 +163,7 @@ def make_character_studio_camera(
       - `"full_body"`: front full-body framing (default `azimuth=0, elevation=6`)
       - `"three_quarter"`: dynamic 3/4 studio framing (`azimuth=32, elevation=10`)
       - `"side_profile"`: clean 90-deg side view (`azimuth=88, elevation=6`)
-      - `"head_closeup"`: portrait framing locked onto the live posed 3D head (`azimuth=0, elevation=3`)
+      - `"head_closeup"`: eye-level portrait framing locked onto the live posed 3D head (`azimuth=0, elevation=0`)
     """
     mode_l = str(mode or "full_body").strip().lower()
     if azimuth_deg is None:
@@ -177,7 +177,7 @@ def make_character_studio_camera(
         az_d = float(azimuth_deg)
 
     if elevation_deg is None:
-        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye") else (3.0 if mode_l in ("head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0))
+        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye", "head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0)
     else:
         el_d = float(elevation_deg)
 

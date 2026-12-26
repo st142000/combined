@@ -87,8 +87,7 @@ def _build_expression_sheet_poses() -> Tuple[
 ]:
     """Returns a 2x7 close-up sheet showcasing full-face Phase 53 biomechanical FACS 3D expressions."""
     def _p(name: str) -> Callable[[Character3D], None]:
-        bs = dict(EXPRESSION_PRESETS_3D[name])
-        return lambda c, w=bs: c.reset_pose().pose_idle_3d().set_facial_blendshapes(w)
+        return lambda c, nm=name: c.reset_pose().pose_idle_3d().apply_expression_preset(nm, include_head_attitude=True)
 
     row1: List[Tuple[str, Callable[[Character3D], None], str, float]] = [
         ("Neutral",        _p("neutral"),        "head_closeup",  0.0),
@@ -129,11 +128,10 @@ def render_character_3d_sheet(
         for r_i in range(4):
             r_cells = []
             for c_i in range(4):
-                _k, title_s, au_s, bs_w = FACS_MATRIX_16_SPECS[r_i * 4 + c_i]
-                w_copy = dict(bs_w)
+                key_s, title_s, au_s, _bs_w = FACS_MATRIX_16_SPECS[r_i * 4 + c_i]
                 r_cells.append((
                     f"{title_s}  ({au_s})",
-                    lambda c, w=w_copy: c.reset_pose().pose_idle_3d().set_facial_blendshapes(w),
+                    lambda c, k=key_s: c.reset_pose().pose_idle_3d().apply_expression_preset(k, include_head_attitude=True),
                     "head_closeup",
                     0.0,
                 ))

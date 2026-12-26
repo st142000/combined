@@ -1,0 +1,139 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -3413,10 +3413,10 @@
+         or cid in ("woman_leader", "flavia", "female")
+     ) if config is not None else False
+     if sp.is_child:
+-        return (18.6, 22.4, 24.6)
++        return (19.6, 21.8, 24.4)
+     if is_fem:
+-        return (15.8, 19.8, 22.8)
+-    return (15.0, 19.6, 22.8)
++        return (17.2, 19.2, 22.6)
++    return (16.6, 19.0, 22.4)
+ 
+ 
+ def _eval_palpebral_opening(
+@@ -6431,7 +6431,8 @@
+     )
+     p_mul = max(0.70, min(1.35, float(getattr(cfg, "pupil_size", 1.0) if cfg else 1.0)))
+ 
+-    alpha_iris_rad = math.radians(24.6 if is_child else 22.8)
++    _, _, _iris_deg_a = _eye_optical_params(head.specs, cfg)
++    alpha_iris_rad = math.radians(_iris_deg_a)
+     r_iris = _eyeball_alpha_to_r_uv(alpha_iris_rad) * S
+     r_pupil = _eyeball_alpha_to_r_uv(alpha_iris_rad * 0.340 * p_mul) * S
+ 
+@@ -6607,6 +6608,12 @@
+     )
+     rig_cfg_f = getattr(rig, "config", None)
+     yaw_l, pitch_l, yaw_r, pitch_r = resolve_eye_gaze_angles_3d(rig)
++    # Phase 67 Alert Direct-Contact Neutral Gaze Lift (`+1.6 deg` at straight-ahead neutral,
++    # fading smoothly to `0.0 deg` under explicit look-up/down or `look_at()` pitch overrides)
++    _alert_rad = math.radians(1.6)
++    _fade_rad = math.radians(6.0)
++    pitch_l = pitch_l + _alert_rad * max(0.0, 1.0 - abs(pitch_l) / _fade_rad)
++    pitch_r = pitch_r + _alert_rad * max(0.0, 1.0 - abs(pitch_r) / _fade_rad)
+     f_state = resolve_facial_state_3d(rig)
+     head._dyn_facial_state = f_state
+     head._dyn_facial_config = rig_cfg_f
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -123,7 +123,7 @@
+             ry = float(head_specs.ry)
+             rx = float(head_specs.rx)
+             head_up = quat_rotate_vec(q_h, np.array([0.0, 1.0, 0.0], dtype=np.float32)).astype(np.float64)
+-            ctr = h_pos + head_up * (ry * 0.56)
++            ctr = h_pos + head_up * (ry * 0.66)
+             span = np.array([rx * 1.35, ry * 1.28, rx * 1.35], dtype=np.float64)
+             return ctr - span, ctr + span
+         if deformed.head_eye_verts is not None and len(deformed.head_eye_verts) > 0:
+@@ -163,7 +163,7 @@
+       - `"full_body"`: front full-body framing (default `azimuth=0, elevation=6`)
+       - `"three_quarter"`: dynamic 3/4 studio framing (`azimuth=32, elevation=10`)
+       - `"side_profile"`: clean 90-deg side view (`azimuth=88, elevation=6`)
+-      - `"head_closeup"`: portrait framing locked onto the live posed 3D head (`azimuth=0, elevation=3`)
++      - `"head_closeup"`: eye-level portrait framing locked onto the live posed 3D head (`azimuth=0, elevation=0`)
+     """
+     mode_l = str(mode or "full_body").strip().lower()
+     if azimuth_deg is None:
+@@ -177,7 +177,7 @@
+         az_d = float(azimuth_deg)
+ 
+     if elevation_deg is None:
+-        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye") else (3.0 if mode_l in ("head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0))
++        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye", "head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0)
+     else:
+         el_d = float(elevation_deg)
+ 
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -611,16 +611,18 @@
+             float ndh_cc = max(dot(N_st, H_cc), 0.0);
+             float D_cc = D_GGX(ndh_cc, r_cc);
+             float F_cc = 0.030 + 0.970 * pow(1.0 - max(dot(V_st, H_cc), 0.0), 5.0);
+-            float cc_key = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.28);
++            float cc_key = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.16);
+ 
+             vec3 H_cf = normalize(L_fill + V_st);
+             float ndh_cf = max(dot(N_st, H_cf), 0.0);
+             float D_cf = D_GGX(ndh_cf, max(0.065, r_cc * 1.35));
+-            float cc_fill = D_cf * 0.028 * max(ndl_f, 0.0) * (u_clearcoat * 0.14);
+-
++            float cc_fill = D_cf * 0.026 * max(ndl_f, 0.0) * (u_clearcoat * 0.12);
++
++            // Phase 67 Classic Studio 10:30 Off-Axis Catchlight + 4:30 Subtle Counter-Bounce
++            // (keeps top-center 12:00 iris cohesive so the pupil reads centered & locked on the camera!)
+             vec3 R_ref = reflect(-V_st, N_st);
+-            float win_ref = smoothstep(0.925, 0.988, dot(R_ref, normalize(vec3(-0.26, 0.48, 0.84)))) * (0.42 + 0.48 * iris_m);
+-            float win_fill = smoothstep(0.945, 0.992, dot(R_ref, normalize(vec3(0.36, 0.30, 0.88)))) * 0.30;
++            float win_ref = smoothstep(0.942, 0.990, dot(R_ref, normalize(vec3(-0.46, 0.36, 0.81)))) * (0.44 + 0.50 * iris_m);
++            float win_fill = smoothstep(0.955, 0.993, dot(R_ref, normalize(vec3(0.44, -0.14, 0.89)))) * 0.22;
+             float canopy_ref = smoothstep(0.42, 0.94, R_ref.y) * smoothstep(0.15, 0.78, R_ref.z) * (0.10 + 0.14 * iris_m);
+             float fres_env = pow(1.0 - NdotV_st, 4.0) * (0.05 + 0.08 * iris_m) * smoothstep(0.05, 0.65, R_ref.y);
+ 
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -1091,3 +1091,38 @@
+     test_head_3d_studio_pbr_maps_and_feathered_brows()
+     test_head_3d_stage2_npz_blendshape_pipeline()
+     print("ALL PHASE-B v2.2 CLEAN STUDIO PROFILE 3D HEAD TESTS PASSED!")
++
++
++def test_phase67_alert_neutral_camera_contact_and_eye_level_portrait() -> None:
++    """Locks Phase 67: eye-level portrait camera (`elevation=0`), balanced alert eyelid optics, `+1.6 deg` neutral gaze lift, and 10:30 off-axis catchlight."""
++    from engine.characters import Character3D
++    from engine.characters.three_d.head import _eval_palpebral_opening, _eye_optical_params
++    from engine.characters.three_d.studio_renderer import make_character_studio_camera
++    from engine.geometry.three_d._gl_shaders_solid import _GL3D_SOLID_FRAG_SRC
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    ch.reset_pose().pose_idle_3d()
++    d0 = ch.deform(include_garment=False, include_hair=False)
++    cam_head = make_character_studio_camera(d0, aspect=0.75, mode="head_closeup", head_specs=ch.head.specs)
++    assert abs(float(cam_head.pos[1]) - float(cam_head.look_at[1])) < 1e-3, (
++        f"head_closeup camera is not eye-level (pos.y={cam_head.pos[1]:.2f} vs look_at.y={cam_head.look_at[1]:.2f})"
++    )
++
++    for preset in ("businessman", "woman_leader", "child"):
++        c_p = Character3D.from_preset(preset, subdiv_levels=1, include_garment=False, include_hair=False)
++        sp_p = c_p.head.specs
++        up_d, lo_d, ir_d = _eye_optical_params(sp_p, c_p.config)
++        ay_u0, ay_l0 = _eval_palpebral_opening(0.0, up_d, lo_d, sp_p.eye_tilt_rad)
++        ap_mid_deg = 0.5 * (math.degrees(ay_u0) + math.degrees(ay_l0))
++        assert ap_mid_deg >= -1.75, f"{preset}: aperture midpoint sags too low ({ap_mid_deg:+.2f} deg)"
++
++    ch.reset_pose()
++    d_neu = ch.deform(include_garment=False, include_hair=False)
++    n_el = len(ch.head.eye_verts_l)
++    pole_r = d_neu.head_eye_verts[n_el]
++    ctr_r_y = float(ch.head.eye_center_r[1])
++    assert float(pole_r[1]) > ctr_r_y + 0.05, (
++        f"Neutral corneal pole missing alert upward lift (pole_y={pole_r[1]:.3f} vs ctr_y={ctr_r_y:.3f})"
++    )
++
++    assert "normalize(vec3(-0.46, 0.36, 0.81))" in _GL3D_SOLID_FRAG_SRC

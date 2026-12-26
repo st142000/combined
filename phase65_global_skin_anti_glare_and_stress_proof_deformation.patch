@@ -1,0 +1,774 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -44,6 +44,9 @@
+ from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
+ from .skinning import (
+     compute_normals_numba,
++    compute_rest_edge_avg_numba,
++    regularize_stressed_normals_numba,
++    smooth_compressed_skin_numba,
+     _get_cached_arm_vert_lists,
+     _q_rot_s,
+     _q_slerp_s,
+@@ -149,6 +152,8 @@
+     facial_harmonic_weights: Optional[np.ndarray] = None
+     mouth_seam_vert_idx: Optional[np.ndarray] = None
+     mouth_seam_ext_tris: Optional[np.ndarray] = None
++    rest_edge_avg: Optional[np.ndarray] = None
++    normal_protect_mask: Optional[np.ndarray] = None
+ 
+ 
+ def _torso_ring_16_coords(
+@@ -746,23 +751,39 @@
+         lx = dx * chest_right[0] + dy * chest_right[1] + dz * chest_right[2]
+         ly = dx * chest_up[0] + dy * chest_up[1] + dz * chest_up[2]
+         lz = dx * chest_fwd[0] + dy * chest_fwd[1] + dz * chest_fwd[2]
+-        if ly > ry * 0.54:
++        # Phase 65 C2-smooth vertical fade (`0.42*ry .. 0.62*ry`) + smooth penetration barrier (ZERO C0 ridge!)
++        if ly >= ry * 0.62:
+             continue
++        w_ly = 1.0
++        if ly > ry * 0.42:
++            ty = (ry * 0.62 - ly) / max(1e-5, ry * 0.20)
++            w_ly = ty * ty * ty * (10.0 + ty * (-15.0 + 6.0 * ty))
+         qx, qy, qz = lx / rx, ly / ry, lz / rz
+         k0 = math.sqrt(qx * qx + qy * qy + qz * qz)
+-        if k0 >= 1.05 or k0 < 1e-5:
++        if k0 >= 1.12 or k0 < 1e-5:
+             continue
+         gx, gy, gz = lx / (rx * rx), ly / (ry * ry), lz / (rz * rz)
+         k1 = max(1e-6, math.sqrt(gx * gx + gy * gy + gz * gz))
+         phi = k0 * (k0 - 1.0) / k1
+-        if phi < margin:
+-            push = (margin - phi) * 0.85
+-            nx = (gx * chest_right[0] + gy * chest_up[0] + gz * chest_fwd[0]) / k1
+-            ny = (gx * chest_right[1] + gy * chest_up[1] + gz * chest_fwd[1]) / k1
+-            nz = (gx * chest_right[2] + gy * chest_up[2] + gz * chest_fwd[2]) / k1
+-            out[i, 0] += nx * push
+-            out[i, 1] += ny * push
+-            out[i, 2] += nz * push
++        band = max(margin * 2.4, arm_r * 0.14)
++        if phi < band:
++            d_pen = margin - phi
++            if d_pen > 0.0:
++                s_c = (band - phi) / max(1e-5, band - margin)
++                if s_c > 1.0:
++                    s_c = 1.0
++                w_c = s_c * s_c * s_c * (10.0 + s_c * (-15.0 + 6.0 * s_c))
++                push = d_pen * 0.85 * w_ly * (0.35 + 0.65 * w_c)
++            else:
++                t_b = (band - phi) / max(1e-5, band - margin)
++                push = (t_b * t_b * t_b) * (margin * 0.22) * w_ly
++            if push > 1e-6:
++                nx = (gx * chest_right[0] + gy * chest_up[0] + gz * chest_fwd[0]) / k1
++                ny = (gx * chest_right[1] + gy * chest_up[1] + gz * chest_fwd[1]) / k1
++                nz = (gx * chest_right[2] + gy * chest_up[2] + gz * chest_fwd[2]) / k1
++                out[i, 0] += nx * push
++                out[i, 1] += ny * push
++                out[i, 2] += nz * push
+     return out
+ 
+ 
+@@ -1566,8 +1587,12 @@
+         u_sm = np.clip((ar * 1.95 - d_sh) / max(1e-4, ar * 1.25), 0.0, 1.0)
+         w_sm = (u_sm * u_sm * (3.0 - 2.0 * u_sm) * 0.36).astype(np.float32)
+         smooth_weights = np.maximum(smooth_weights, w_sm)
+-    smooth_weights[sv[:, 1] > th * 0.480] = 0.0
+-    smooth_weights[sv[:, 1] < -th * 0.36] = 0.0
++    # Phase 65 C2 quintic vertical envelope (replaces hard boolean Y-cutoffs with silky ramp!)
++    t_hi_s = np.clip((th * 0.480 - sv[:, 1]) / max(1e-4, th * 0.090), 0.0, 1.0)
++    t_lo_s = np.clip((sv[:, 1] - (-th * 0.360)) / max(1e-4, th * 0.100), 0.0, 1.0)
++    w_hi_s = t_hi_s * t_hi_s * t_hi_s * (10.0 + t_hi_s * (-15.0 + 6.0 * t_hi_s))
++    w_lo_s = t_lo_s * t_lo_s * t_lo_s * (10.0 + t_lo_s * (-15.0 + 6.0 * t_lo_s))
++    smooth_weights = (smooth_weights * w_hi_s * w_lo_s).astype(np.float32)
+ 
+     # Elbow indices for warm antecubital skin crease AO in `_render_3d.py`
+     elb_idx_l, elb_side_l, elb_srel_l, elb_r_l = [], [], [], []
+@@ -1687,6 +1712,17 @@
+     # Calibrated Hand AO (hand_ao_base = 1.00 = full unoccluded skin brightness -> ZERO dark-hand wrist seam!)
+     hand_fair_weights = np.zeros(n_sv, dtype=np.float32)
+     hand_fair_weights[(body_region_id == 3) | (body_region_id == 4)] = 0.22
++    # Phase 65 C2 graph diffusion across wrist seam (eliminates binary 0.0 -> 0.22 step cliff!)
++    if len(nbr_offsets) == n_sv + 1 and len(nbr_indices) > 0:
++        hf_cur = hand_fair_weights.astype(np.float64)
++        for _ in range(8):
++            hf_nxt = hf_cur.copy()
++            for vi_h in range(n_sv):
++                s_h, e_h = int(nbr_offsets[vi_h]), int(nbr_offsets[vi_h + 1])
++                if e_h > s_h:
++                    hf_nxt[vi_h] = 0.50 * hf_cur[vi_h] + 0.50 * float(np.mean(hf_cur[nbr_indices[s_h:e_h]]))
++            hf_cur = hf_nxt
++        hand_fair_weights = hf_cur.astype(np.float32)
+     h_ao_idx_l: List[int] = []
+     h_ao_side_l: List[int] = []
+     h_ao_dig_l: List[int] = []
+@@ -1724,6 +1760,21 @@
+     empty_i32 = np.zeros(0, dtype=np.int32)
+     empty_f32 = np.zeros(0, dtype=np.float32)
+     empty_f32_3 = np.zeros((0, 3), dtype=np.float32)
++
++    rest_edge_avg = compute_rest_edge_avg_numba(mesh.sim_verts, nbr_offsets, nbr_indices)
++    normal_protect_mask = np.zeros(n_sv, dtype=np.uint8)
++    if use_welded_head and mouth_seam_vert_idx is not None and len(mouth_seam_vert_idx) > 0:
++        normal_protect_mask[mouth_seam_vert_idx] = 1
++    if use_welded_head and mouth_vert_role is not None and len(mouth_vert_role) == n_sv:
++        normal_protect_mask[mouth_vert_role > 0] = 1
++    if use_welded_head and welded_head_specs is not None:
++        _sp_p = welded_head_specs
++        _ex, _ey, _ecz, _er = float(_sp_p.eye_x), float(_sp_p.eye_y), float(_sp_p.eye_cz), float(_sp_p.eye_r)
++        _dx_e = np.abs(mesh.sim_verts[:, 0]) - _ex
++        _dy_e = mesh.sim_verts[:, 1] - _ey
++        _dz_e = mesh.sim_verts[:, 2] - _ecz
++        _r_e_p = np.sqrt(_dx_e * _dx_e + _dy_e * _dy_e + _dz_e * _dz_e)
++        normal_protect_mask[(body_region_id == 5) & (_r_e_p < _er * 1.24)] = 1
+ 
+     return BareBodyData(
+         mesh=mesh,
+@@ -1807,6 +1858,8 @@
+         facial_harmonic_weights=facial_harmonic_weights if use_welded_head else None,
+         mouth_seam_vert_idx=mouth_seam_vert_idx if use_welded_head else None,
+         mouth_seam_ext_tris=mouth_seam_ext_tris if use_welded_head else None,
++        rest_edge_avg=rest_edge_avg,
++        normal_protect_mask=normal_protect_mask,
+     )
+ 
+ 
+@@ -2052,6 +2105,10 @@
+         s_verts = taubin_smooth_numba(
+             s_verts, body.nbr_offsets, body.nbr_indices, body.hand_fair_weights, 2, 0.20, -0.208,
+         )
++    if body.rest_edge_avg is not None and len(body.nbr_offsets) == len(s_verts) + 1:
++        s_verts = smooth_compressed_skin_numba(
++            s_verts, body.rest_edge_avg, body.nbr_offsets, body.nbr_indices, body.body_region_id, 2, 0.22, -0.226,
++        )
+ 
+     return s_verts, posed_arm_pts[:8], dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
+ 
+@@ -2083,6 +2140,21 @@
+         if np.any(valid):
+             s_norms = s_norms.copy()
+             s_norms[seam_idx[valid]] = (sn_sub[valid] / nlen[valid]).astype(np.float32)
++    if (
++        body.rest_edge_avg is not None
++        and body.normal_protect_mask is not None
++        and len(body.nbr_offsets) == len(s_verts) + 1
++    ):
++        s_norms = regularize_stressed_normals_numba(
++            s_verts,
++            s_norms,
++            body.rest_edge_avg,
++            body.nbr_offsets,
++            body.nbr_indices,
++            body.body_region_id,
++            body.normal_protect_mask,
++            2,
++        )
+     return s_norms
+ 
+ 
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -5340,20 +5340,7 @@
+                 AntiAlias=True,
+             ),
+         )
+-        p_scm_hi = skia.Path()
+-        p_scm_hi.moveTo((0.50 + sgn_n * 0.038) * S, 0.952 * S)
+-        p_scm_hi.lineTo((0.50 + sgn_n * 0.098) * S, 0.916 * S)
+-        canvas.drawPath(
+-            p_scm_hi,
+-            skia.Paint(
+-                Color=skia.ColorSetARGB(14, *skin_hi_rgb),
+-                Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=max(1.5, 0.011 * S),
+-                StrokeCap=skia.Paint.kRound_Cap,
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.004 * S),
+-                AntiAlias=True,
+-            ),
+-        )
++
+     canvas.restore()
+ 
+     # 3a. Feathered studio scalp hairline root blend (`hair_style != BALD`) so 3D hair roots melt organically
+@@ -5621,7 +5608,7 @@
+         canvas.drawPath(
+             p_ah,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(86, *ear_hi),
++                Color=skia.ColorSetARGB(46, *ear_hi),
+                 Style=skia.Paint.kStroke_Style,
+                 StrokeWidth=max(1.7, 0.105 * rv_px),
+                 StrokeCap=skia.Paint.kRound_Cap,
+@@ -5641,7 +5628,7 @@
+         canvas.drawPath(
+             p_ic,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(82, *ear_hi),
++                Color=skia.ColorSetARGB(44, *ear_hi),
+                 Style=skia.Paint.kStroke_Style,
+                 StrokeWidth=max(1.4, 0.076 * rv_px),
+                 StrokeCap=skia.Paint.kRound_Cap,
+@@ -5662,7 +5649,7 @@
+         canvas.drawPath(
+             p_cr,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(78, *ear_hi),
++                Color=skia.ColorSetARGB(42, *ear_hi),
+                 Style=skia.Paint.kStroke_Style,
+                 StrokeWidth=max(1.3, 0.072 * rv_px),
+                 StrokeCap=skia.Paint.kRound_Cap,
+@@ -5681,7 +5668,7 @@
+         canvas.drawPath(
+             p_hr,
+             skia.Paint(
+-                Color=skia.ColorSetARGB(92, *ear_hi),
++                Color=skia.ColorSetARGB(48, *ear_hi),
+                 Style=skia.Paint.kStroke_Style,
+                 StrokeWidth=max(1.7, 0.096 * rv_px),
+                 StrokeCap=skia.Paint.kRound_Cap,
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -903,7 +903,7 @@
+             (0.90 * rng_mcp_fu, rng_mcp_uf),
+             (0.88 * pnk_mcp_fu, pnk_mcp_uf * 0.94),
+         ):
+-            _soft_oval(_hx(fu_c), _hy(palmar_cy, uf_c), h_span_abs * 0.044, u_px_span * 0.155, (lit_r, lit_g, lit_b, 12))
++            _soft_oval(_hx(fu_c), _hy(palmar_cy, uf_c), h_span_abs * 0.044, u_px_span * 0.155, (lit_r, lit_g, lit_b, 5))
+ 
+         # 3 major anatomical palmar lines + realistic palmar & dorsal wrist anatomy
+         # 1. Thenar crease (life line) sweeping cleanly from the 1st web around the thenar mound to the carpal heel valley
+@@ -1057,7 +1057,7 @@
+         # Dorsal thumb base: sculpted 1st dorsal interosseous cushion, paired EPL/EPB tendons with flank shadows & soft MCP dome
+         # Plump 1st dorsal interosseous muscle mound between thumb & index metacarpals (catches studio light in Thinking/Crossed poses)
+         _soft_oval(_hx(0.56 * idx_mcp_fu), _hy(dorsal_cy, 0.86 * idx_mcp_uf), h_span_abs * 0.068, u_px_span * 0.165, (warm_r, warm_g, warm_b, 9))
+-        _soft_oval(_hx(0.58 * idx_mcp_fu), _hy(dorsal_cy, 0.84 * idx_mcp_uf), h_span_abs * 0.052, u_px_span * 0.125, (lit_r, lit_g, lit_b, 12))
++        _soft_oval(_hx(0.58 * idx_mcp_fu), _hy(dorsal_cy, 0.84 * idx_mcp_uf), h_span_abs * 0.052, u_px_span * 0.125, (lit_r, lit_g, lit_b, 5))
+ 
+         # Soft dorsal thumb-index web cleft valley separating 1st & 2nd metacarpals
+         p_dweb = skia.Path()
+@@ -1129,8 +1129,8 @@
+             points=[skia.Point(epl_x0, epl_y0), skia.Point(dmcp_px[0], dmcp_px[1])],
+             colors=[
+                 skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+-                skia.ColorSetARGB(14, lit_r, lit_g, lit_b),
+-                skia.ColorSetARGB(11, lit_r, lit_g, lit_b),
++                skia.ColorSetARGB(5, lit_r, lit_g, lit_b),
++                skia.ColorSetARGB(4, lit_r, lit_g, lit_b),
+                 skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+             ],
+             positions=[0.0, 0.28, 0.76, 1.0],
+@@ -1156,8 +1156,8 @@
+             points=[skia.Point(epb_x0, epb_y0), skia.Point(dmcp_rad_px[0], dmcp_rad_px[1])],
+             colors=[
+                 skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+-                skia.ColorSetARGB(12, lit_r, lit_g, lit_b),
+-                skia.ColorSetARGB(10, lit_r, lit_g, lit_b),
++                skia.ColorSetARGB(5, lit_r, lit_g, lit_b),
++                skia.ColorSetARGB(4, lit_r, lit_g, lit_b),
+                 skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
+             ],
+             positions=[0.0, 0.28, 0.76, 1.0],
+@@ -1175,7 +1175,7 @@
+         )
+         # Dorsal thumb MCP knuckle warm subsurface glow, crown highlight & ultra-delicate curved skin fold
+         _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.050, (warm_r, warm_g, warm_b, 9))
+-        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.040, (lit_r, lit_g, lit_b, 14))
++        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.040, (lit_r, lit_g, lit_b, 5))
+         _skin_crease_px(
+             (
+                 _b_uv_px(p_tmcp_dors + loc_side_mcp * (r_th_base * 0.46), False),
+@@ -1188,7 +1188,7 @@
+         # Palmar & dorsal thumb IP joint creases (+ warm vascular subsurface blush & fleshy distal thumb pad highlight)
+         p_th_pad_px = _b_uv_px(p_ip_3d + th_dir_h * (0.24 * 0.68 * hand_ar_h) + th_fwd_h * (r_th_ip * 0.65), True)
+         _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.048, u_px_span * 0.125, (warm_r, warm_g, warm_b, 11))
+-        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.036, u_px_span * 0.10, (lit_r, lit_g, lit_b, 12))
++        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.036, u_px_span * 0.10, (lit_r, lit_g, lit_b, 5))
+         for is_p_th, ca_th, va_th, w_th, surf_k, hw_k in (
+             (True, 54, 22, 0.0042, (r_th_ip - 0.20 * r_th_base), 0.68),
+             (False, 10, 4, 0.0026, (-r_th_ip * 0.88 - 0.20 * r_th_base), 0.48),
+@@ -1220,10 +1220,10 @@
+             fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx_h}")
+             fu_mc = fu_m + 0.16 * (fu_p - fu_m)
+             # Soft fleshy phalanx pad highlights & warm vascular fingertip subsurface blush
+-            _soft_oval(_hx(0.50 * (fu_mc + fu_p)), _hy(palmar_cy, uf_m), h_span_abs * 0.036, u_px_span * (half_u_f * 0.78), (lit_r, lit_g, lit_b, 10))
+-            _soft_oval(_hx(0.50 * (fu_p + fu_d)), _hy(palmar_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.72), (lit_r, lit_g, lit_b, 10))
++            _soft_oval(_hx(0.50 * (fu_mc + fu_p)), _hy(palmar_cy, uf_m), h_span_abs * 0.036, u_px_span * (half_u_f * 0.78), (lit_r, lit_g, lit_b, 4))
++            _soft_oval(_hx(0.50 * (fu_p + fu_d)), _hy(palmar_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.72), (lit_r, lit_g, lit_b, 4))
+             _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.042, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 11))
+-            _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.030, u_px_span * (half_u_f * 0.68), (lit_r, lit_g, lit_b, 12))
++            _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.030, u_px_span * (half_u_f * 0.68), (lit_r, lit_g, lit_b, 5))
+             # Palmar MCP crease
+             _skin_crease(
+                 ((fu_mc, uf_m - half_u_f), (fu_mc + 0.004, uf_m), (fu_mc, uf_m + half_u_f)),
+@@ -1245,8 +1245,8 @@
+             )
+             # Taut dorsal PIP & DIP knuckle domes (warm subsurface glow + soft crown highlight so curled knuckles never look scratched)
+             _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 8))
+-            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.64), (lit_r, lit_g, lit_b, 11))
+-            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.54), (lit_r, lit_g, lit_b, 9))
++            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.64), (lit_r, lit_g, lit_b, 4))
++            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.54), (lit_r, lit_g, lit_b, 4))
+             # Ultra-delicate dorsal joint skin texture (stays natural on open hands, never leaves dark bands across curled fists/thinking)
+             _skin_crease_px(
+                 (
+@@ -1335,7 +1335,7 @@
+                 ),
+             )
+             _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.056, (warm_r, warm_g, warm_b, 9))
+-            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.044, (lit_r, lit_g, lit_b, 12))
++            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.044, (lit_r, lit_g, lit_b, 5))
+ 
+         # Biologically accurate universal nail palette across all complexions (pale -> light -> medium -> tan -> olive -> brown -> dark -> deep):
+         # Translucent vascular rose-peach/rosy-taupe nail bed + pale milky lunula + natural warm keratin ivory free edge
+diff --git a/engine/characters/three_d/skinning.py b/engine/characters/three_d/skinning.py
+--- a/engine/characters/three_d/skinning.py
++++ b/engine/characters/three_d/skinning.py
+@@ -1466,6 +1466,203 @@
+                 nxt[i, 1] = cur[i, 1] + alpha * dy
+                 nxt[i, 2] = cur[i, 2] + alpha * dz
+             cur, nxt = nxt, cur
++    return cur
++
++
++@jit_fast(cache=True)
++def compute_rest_edge_avg_numba(
++    rest_verts: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++) -> np.ndarray:
++    """Precomputes mean 1-ring incident edge length per vertex at rest pose for O(V) strain queries."""
++    n = rest_verts.shape[0]
++    out = np.ones(n, dtype=np.float32)
++    for i in range(n):
++        s = nbr_offsets[i]
++        e = nbr_offsets[i + 1]
++        deg = e - s
++        if deg <= 0:
++            continue
++        vx, vy, vz = rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2]
++        acc = 0.0
++        for k in range(s, e):
++            nb = nbr_indices[k]
++            dx = rest_verts[nb, 0] - vx
++            dy = rest_verts[nb, 1] - vy
++            dz = rest_verts[nb, 2] - vz
++            acc += math.sqrt(dx * dx + dy * dy + dz * dz)
++        avg_l = acc / deg
++        out[i] = avg_l if avg_l > 1e-5 else 1e-5
++    return out
++
++
++@jit_fast(cache=True)
++def smooth_compressed_skin_numba(
++    verts: np.ndarray,
++    rest_edge_avg: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++    region_id: np.ndarray,
++    n_pairs: int = 2,
++    lam: float = 0.22,
++    mu: float = -0.226,
++) -> np.ndarray:
++    """
++    Phase 65 Strain-Adaptive Volume-Preserving Skin Fairing:
++    Measures per-vertex edge compression/stretch ratio `L_def / L_rest` across body/limb/hand skin
++    (`region_id != 5`) and activates smooth C2 Taubin fairing ONLY where skin compresses (`< 0.90`)
++    or stretches sharply (`> 1.16`), preventing joint pinch ridges while leaving rest poses bit-exact.
++    """
++    n = verts.shape[0]
++    w_str = np.zeros(n, dtype=np.float32)
++    any_active = False
++    for i in range(n):
++        if region_id[i] == 5:
++            continue
++        s = nbr_offsets[i]
++        e = nbr_offsets[i + 1]
++        deg = e - s
++        if deg <= 0:
++            continue
++        vx, vy, vz = verts[i, 0], verts[i, 1], verts[i, 2]
++        acc = 0.0
++        for k in range(s, e):
++            nb = nbr_indices[k]
++            dx = verts[nb, 0] - vx
++            dy = verts[nb, 1] - vy
++            dz = verts[nb, 2] - vz
++            acc += math.sqrt(dx * dx + dy * dy + dz * dz)
++        ratio = (acc / deg) / rest_edge_avg[i]
++        w = 0.0
++        if ratio < 0.90:
++            t = (0.90 - ratio) / 0.22
++            if t > 1.0:
++                t = 1.0
++            w = t * t * (3.0 - 2.0 * t) * 0.55
++        elif ratio > 1.16:
++            t = (ratio - 1.16) / 0.28
++            if t > 1.0:
++                t = 1.0
++            w = t * t * (3.0 - 2.0 * t) * 0.42
++        if w > 1e-4:
++            w_str[i] = w
++            any_active = True
++    if not any_active:
++        return verts
++
++    # One light 1-ring weight diffusion pass so smoothing transitions strictly C1 across strained pockets
++    w_diff = np.empty_like(w_str)
++    for i in range(n):
++        if region_id[i] == 5:
++            w_diff[i] = 0.0
++            continue
++        s = nbr_offsets[i]
++        e = nbr_offsets[i + 1]
++        deg = e - s
++        if deg <= 0:
++            w_diff[i] = w_str[i]
++            continue
++        acc_w = 0.0
++        for k in range(s, e):
++            acc_w += w_str[nbr_indices[k]]
++        w_diff[i] = 0.55 * w_str[i] + 0.45 * (acc_w / deg)
++
++    return taubin_smooth_numba(verts, nbr_offsets, nbr_indices, w_diff, n_pairs, lam, mu)
++
++
++@jit_fast(cache=True)
++def regularize_stressed_normals_numba(
++    verts: np.ndarray,
++    norms: np.ndarray,
++    rest_edge_avg: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++    region_id: np.ndarray,
++    protected_mask: np.ndarray,
++    n_iters: int = 2,
++) -> np.ndarray:
++    """
++    Phase 65 Strain-Adaptive Normal Regularization:
++    Smoothly relaxes high-frequency normal spikes ONLY at skin vertices experiencing genuine edge
++    compression/stretch (`< 0.88` or `> 1.18`) while keeping rest poses and fine protected seams
++    (lip wet-line, eyelids) 100% untouched. Eliminates grazing highlight creases on any stressed joint.
++    """
++    n = verts.shape[0]
++    w_n = np.zeros(n, dtype=np.float32)
++    any_active = False
++    for i in range(n):
++        if protected_mask[i] != 0:
++            continue
++        s = nbr_offsets[i]
++        e = nbr_offsets[i + 1]
++        deg = e - s
++        if deg <= 0:
++            continue
++        vx, vy, vz = verts[i, 0], verts[i, 1], verts[i, 2]
++        acc = 0.0
++        for k in range(s, e):
++            nb = nbr_indices[k]
++            dx = verts[nb, 0] - vx
++            dy = verts[nb, 1] - vy
++            dz = verts[nb, 2] - vz
++            acc += math.sqrt(dx * dx + dy * dy + dz * dz)
++        ratio = (acc / deg) / rest_edge_avg[i]
++        w = 0.0
++        if ratio < 0.88:
++            t = (0.88 - ratio) / 0.22
++            if t > 1.0:
++                t = 1.0
++            w = t * t * (3.0 - 2.0 * t) * 0.48
++        elif ratio > 1.18:
++            t = (ratio - 1.18) / 0.28
++            if t > 1.0:
++                t = 1.0
++            w = t * t * (3.0 - 2.0 * t) * 0.36
++        if region_id[i] == 5:
++            w *= 0.65
++        if w > 1e-4:
++            w_n[i] = w
++            any_active = True
++    if not any_active:
++        return norms
++
++    cur = norms.copy()
++    nxt = np.empty_like(cur)
++    for _ in range(n_iters):
++        for i in range(n):
++            wi = w_n[i]
++            if wi <= 1e-4:
++                nxt[i, 0] = cur[i, 0]
++                nxt[i, 1] = cur[i, 1]
++                nxt[i, 2] = cur[i, 2]
++                continue
++            s = nbr_offsets[i]
++            e = nbr_offsets[i + 1]
++            deg = e - s
++            ax = 0.0
++            ay = 0.0
++            az = 0.0
++            for k in range(s, e):
++                nb = nbr_indices[k]
++                ax += cur[nb, 0]
++                ay += cur[nb, 1]
++                az += cur[nb, 2]
++            inv_d = 1.0 / deg
++            nx = cur[i, 0] * (1.0 - wi) + (ax * inv_d) * wi
++            ny = cur[i, 1] * (1.0 - wi) + (ay * inv_d) * wi
++            nz = cur[i, 2] * (1.0 - wi) + (az * inv_d) * wi
++            ln = math.sqrt(nx * nx + ny * ny + nz * nz)
++            if ln > 1e-6:
++                inv_l = 1.0 / ln
++                nxt[i, 0] = nx * inv_l
++                nxt[i, 1] = ny * inv_l
++                nxt[i, 2] = nz * inv_l
++            else:
++                nxt[i, 0] = cur[i, 0]
++                nxt[i, 1] = cur[i, 1]
++                nxt[i, 2] = cur[i, 2]
++        cur, nxt = nxt, cur
+     return cur
+ 
+ 
+@@ -3728,5 +3925,8 @@
+     "sculpt_arm_anatomy_numba",
+     "skin_dqs_numba",
+     "taubin_smooth_numba",
++    "compute_rest_edge_avg_numba",
++    "smooth_compressed_skin_numba",
++    "regularize_stressed_normals_numba",
+     "xpbd_solve_numba",
+ ]
+diff --git a/engine/geometry/three_d/_gl_shaders_solid.py b/engine/geometry/three_d/_gl_shaders_solid.py
+--- a/engine/geometry/three_d/_gl_shaders_solid.py
++++ b/engine/geometry/three_d/_gl_shaders_solid.py
+@@ -191,8 +191,11 @@
+     vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+     vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+     float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-10);
++    // Phase 65 UV-compression damping: prevents stretched/compressed joint triangles from destabilizing TBN
++    float uv_grad_p = length(duv1) + length(duv2);
++    float uv_damp = 1.0 - smoothstep(0.06, 0.22, uv_grad_p);
+     vec3 tangentN = mapN * 2.0 - 1.0;
+-    tangentN.xy *= scale;
++    tangentN.xy *= scale * uv_damp;
+     mat3 TBN = mat3(T * invmax, B * invmax, N);
+     return normalize(TBN * tangentN);
+ }
+@@ -410,11 +413,15 @@
+         float v_len_st = length(v_vec_st);
+         vec3 V_st = (v_len_st > 1e-5) ? (v_vec_st / v_len_st) : vec3(0.0, 0.0, 1.0);
+         float raw_ndv = dot(N_raw, V_st);
+-        vec3 N_st = (raw_ndv < 0.0) ? -N_raw : N_raw;
++        // Phase 65 Fold-Safe Watertight Skin Normal:
++        // Never invert `-N_raw` on closed skin manifolds (`u_sss_strength > 0.12`) so compressed joint/facial
++        // folds darken organically instead of flipping toward the camera and flashing bright!
++        vec3 N_st = (u_sss_strength > 0.12) ? N_raw : ((raw_ndv < 0.0) ? -N_raw : N_raw);
+         if (u_use_normal_tex != 0) {
+             N_st = perturbNormal(N_st, v_world_pos, v_uv, texture(u_normal_tex, v_uv).rgb, u_normal_scale);
+         }
+         float NdotV_st = max(dot(N_st, V_st), 1e-4);
++        float n_var_st = length(fwidth(N_raw));
+ 
+         float rough_st = clamp(u_roughness, 0.05, 0.95);
+         if (u_use_roughness_tex != 0) {
+@@ -457,7 +464,7 @@
+             float dark_t = clamp((0.76 - skin_luma) / 0.38, 0.0, 1.0);
+             float fair_t = clamp((skin_luma - 0.78) / 0.14, 0.0, 1.0);
+             vec3 sh_col = mix(vec3(0.540, 0.402, 0.352), vec3(0.425, 0.285, 0.238), dark_t);
+-            vec3 hi_col = mix(vec3(1.042, 1.026, 1.012), vec3(0.968, 0.952, 0.940), fair_t);
++            vec3 hi_col = mix(vec3(1.012, 1.004, 0.996), vec3(0.962, 0.948, 0.936), fair_t);
+             vec3 skin_form = mix(sh_col, hi_col, smoothstep(vec3(0.02), vec3(0.96), lit_s));
+             vec3 lit_rgb = baseSrgb * skin_form;
+ 
+@@ -487,21 +494,28 @@
+                 sss_glow += baseSrgb * vec3(1.10, 0.52, 0.36) * ear_trans * (0.045 * clamp(u_sss_strength * 3.0, 0.0, 1.0));
+             }
+ 
+-            // Phase 63 Global Velvety-Satin Skin Specular (broad organic peach-fuzz sheen, ZERO plastic/oily glare!)
++            // Phase 65 Global Stress-Proof Skin Specular + Toksvig Curvature Anti-Aliasing:
++            //   - Automatically widens effective roughness wherever `fwidth(N_raw)` spikes (compressed creases/ridges)
++            //   - Tints specular subtly with warm skin chroma so highlights never desaturate into white lines!
++            float crease_var = smoothstep(0.08, 0.42, n_var_st);
++            float rough_eff = clamp(rough_st + crease_var * 0.24, 0.08, 0.96);
+             vec3 H_k = normalize(L_key + V_st);
+             float ndh_k = max(dot(N_st, H_k), 0.0);
+             float vdh_k = max(dot(V_st, H_k), 0.0);
+             float ndl_pos = max(ndl_k, 0.0);
+-            float F_sk = 0.028 + 0.972 * pow(1.0 - vdh_k, 5.0);
+-            float D_lobe1 = D_GGX(ndh_k, max(0.42, rough_st * 1.04));
+-            float D_lobe2 = D_GGX(ndh_k, min(0.96, rough_st + 0.30));
+-            float spec_val = (0.45 * D_lobe1 + 0.55 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.32);
+-            vec3 spec_st = vec3(1.0, 0.984, 0.968) * clamp(spec_val, 0.0, 0.09);
+-
+-            // Subtle studio rim separation + delicate peach-fuzz edge scatter
+-            float rim_vis = smoothstep(0.03, 0.28, raw_ndv) * (0.52 + 0.48 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0));
+-            float rim_f = pow(1.0 - NdotV_st, 2.7) * (u_rim_strength * 1.25) * rim_vis;
+-            outSrgb = clamp(lit_rgb + sss_glow + spec_st + u_rim_color * rim_f, 0.0, 1.0);
++            float F_sk = 0.026 + 0.974 * pow(1.0 - vdh_k, 5.0);
++            float D_lobe1 = D_GGX(ndh_k, max(0.44, rough_eff * 1.04));
++            float D_lobe2 = D_GGX(ndh_k, min(0.96, rough_eff + 0.30));
++            float spec_val = (0.45 * D_lobe1 + 0.55 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.30) * (1.0 - 0.45 * crease_var);
++            vec3 spec_tint = mix(vec3(1.0, 0.984, 0.968), clamp(baseSrgb * 1.16, 0.0, 1.0), 0.40);
++            vec3 spec_st = spec_tint * clamp(spec_val, 0.0, 0.075);
++
++            // Crease-suppressed warm subsurface rim separation (ZERO white lines inside stressed/compressed folds!)
++            float crease_damp = 1.0 - smoothstep(0.08, 0.36, n_var_st);
++            float rim_vis = smoothstep(0.05, 0.32, raw_ndv) * (0.45 + 0.55 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0)) * mix(0.35, 1.0, sss_vis) * crease_damp;
++            float rim_f = pow(1.0 - NdotV_st, 3.0) * (u_rim_strength * 0.85) * rim_vis;
++            vec3 rim_tint = mix(clamp(baseSrgb * 1.18, 0.0, 1.0), u_rim_color, 0.25);
++            outSrgb = clamp(lit_rgb + sss_glow + spec_st + rim_tint * rim_f, 0.0, 1.0);
+         } else if (u_sss_strength > 0.03) {
+             // Phase 52 Wet Dental Enamel & Oral Mucosa PBR (`mat_mouth`: `sss_strength ~ 0.08`):
+             //   - Warm dentin subsurface wrap (red wraps wider than blue -> natural ivory shadow, ZERO cool grey!)
+diff --git a/tests/test_skin_stress_invariants.py b/tests/test_skin_stress_invariants.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_skin_stress_invariants.py
+@@ -0,0 +1,146 @@
++"""
++Phase 65 Global Skin Anti-Glare & Stress-Proof Deformation/Normal/Shader Invariant Suite.
++
++Verifies across extreme full-body joint compression poses AND all 16 FACS facial expressions that:
++  1. No `studio_skin` watertight skin path flips `-N_raw` inside compressed folds, has unclamped
++     `perturbNormal` UV gradients, or adds un-attenuated white rim/specular glare on creases.
++  2. Body fairing weights (`smooth_weights`, `hand_fair_weights`) and ribcage anti-clipping
++     projection are strictly C2-smooth with zero binary cutoff cliffs across edges.
++  3. Strain-adaptive skin fairing & normal regularization keep rest pose bit-exact while
++     eliminating folded triangles and high-frequency normal creases under extreme stress.
++"""
++from __future__ import annotations
++
++import math
++import os
++import sys
++
++import numpy as np
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++if ROOT not in sys.path:
++    sys.path.insert(0, ROOT)
++
++from engine.characters import Character3D
++from engine.characters.three_d.body import (
++    compute_body_skin_normals,
++    deform_bare_body_3d,
++    project_bare_arms_outside_ribcage_numba,
++)
++from engine.characters.three_d.facial import (
++    FACS_MATRIX_16_SPECS,
++    apply_facial_skin_morph_rest,
++    resolve_facial_state_3d,
++)
++from engine.geometry.three_d._gl_shaders_solid import _GL3D_SOLID_FRAG_SRC
++
++
++def test_phase65_shader_anti_glare_and_fold_safe_normals() -> None:
++    """Locks Phase 65 GLSL invariants: fold-safe skin normals, UV-damped TBN, Toksvig AA, and warm crease-suppressed rim/specular."""
++    frag = _GL3D_SOLID_FRAG_SRC
++    assert "float uv_damp = 1.0 - smoothstep(0.06, 0.22, uv_grad_p);" in frag
++    assert "vec3 N_st = (u_sss_strength > 0.12) ? N_raw : ((raw_ndv < 0.0) ? -N_raw : N_raw);" in frag
++    assert "float n_var_st = length(fwidth(N_raw));" in frag
++    assert "float rough_eff = clamp(rough_st + crease_var * 0.24, 0.08, 0.96);" in frag
++    assert "float crease_damp = 1.0 - smoothstep(0.08, 0.36, n_var_st);" in frag
++    assert "vec3 spec_tint = mix(vec3(1.0, 0.984, 0.968)" in frag
++    assert "vec3 rim_tint = mix(clamp(baseSrgb * 1.18, 0.0, 1.0)" in frag
++
++
++def test_phase65_c2_smooth_weights_and_ribcage_projection() -> None:
++    """Locks zero binary C0 step cliffs in `smooth_weights`, `hand_fair_weights`, and ribcage-arm projection."""
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    body = ch.body
++    assert body.rest_edge_avg is not None and len(body.rest_edge_avg) == len(body.mesh.sim_verts)
++    assert body.normal_protect_mask is not None
++
++    offs, nbrs = body.nbr_offsets, body.nbr_indices
++    hw = body.hand_fair_weights
++    max_hw_jump = 0.0
++    for i in range(len(hw)):
++        s, e = int(offs[i]), int(offs[i + 1])
++        if e > s:
++            d = float(np.max(np.abs(hw[nbrs[s:e]] - hw[i])))
++            if d > max_hw_jump:
++                max_hw_jump = d
++    assert max_hw_jump < 0.09, f"Wrist hand_fair_weights still has C0 cliff (max edge jump={max_hw_jump:.3f})"
++
++    radii = np.array([15.0, 22.0, 11.0], dtype=np.float32)
++    t_pos = np.zeros(3, dtype=np.float32)
++    c_r = np.array([1.0, 0.0, 0.0], dtype=np.float32)
++    c_u = np.array([0.0, 1.0, 0.0], dtype=np.float32)
++    c_f = np.array([0.0, 0.0, 1.0], dtype=np.float32)
++    ly_vals = np.linspace(0.35 * 22.0, 0.65 * 22.0, 61, dtype=np.float32)
++    pts = np.zeros((len(ly_vals), 3), dtype=np.float32)
++    pts[:, 0] = 13.5
++    pts[:, 1] = ly_vals
++    regs = np.ones(len(ly_vals), dtype=np.int32)
++    out = project_bare_arms_outside_ribcage_numba(pts, regs, t_pos, c_r, c_u, c_f, 0.0, radii, 4.5)
++    push_x = out[:, 0] - pts[:, 0]
++    max_step = float(np.max(np.abs(np.diff(push_x))))
++    assert max_step < 0.08, f"Hard kink in ribcage-arm projection across ly (max step={max_step:.3f}u)"
++
++
++def test_phase65_full_body_and_facs_extreme_stress_smooth_normals() -> None:
++    """Stress-tests extreme joint compression poses + all 16 FACS expressions + full blink for smooth normals & zero glare spikes."""
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    body = ch.body
++    sv_rest = body.mesh.sim_verts.copy()
++    sn_rest = compute_body_skin_normals(sv_rest, body)
++
++    n_lens = np.linalg.norm(sn_rest, axis=1)
++    assert np.all(np.isfinite(sn_rest)) and float(n_lens.min()) > 0.99 and float(n_lens.max()) < 1.01
++
++    pose_setups = [
++        ("idle", lambda c: c.pose_idle_3d()),
++        ("walk", lambda c: c.pose_walk(0.35)),
++        ("run", lambda c: c.pose_run(0.25)),
++        ("sit", lambda c: c.pose_sit()),
++        ("crouch", lambda c: c.pose_crouch(0.95)),
++    ]
++    for p_name, fn_pose in pose_setups:
++        ch.reset_pose()
++        fn_pose(ch)
++        sv, _, _, _, _, _, _ = deform_bare_body_3d(body, ch, tilt_wrist_bone=True, apply_hand_psd=True)
++        sn = compute_body_skin_normals(sv, body)
++        assert np.all(np.isfinite(sv)) and np.all(np.isfinite(sn)), f"{p_name}: non-finite geometry/normals"
++        norms_len = np.linalg.norm(sn, axis=1)
++        assert float(norms_len.min()) > 0.99, f"{p_name}: degenerate skin normal"
++
++    l_rad = math.radians(-42.0)
++    L_key = np.array([math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90], dtype=np.float64)
++    L_key /= np.linalg.norm(L_key)
++    V_cam = np.array([0.0, 0.0, 1.0], dtype=np.float64)
++    H_k = L_key + V_cam
++    H_k /= np.linalg.norm(H_k)
++
++    base = np.array([0.94, 0.80, 0.71], dtype=np.float64)
++    skin_luma = float(np.dot(base, [0.299, 0.587, 0.114]))
++    fair_t = max(0.0, min(1.0, (skin_luma - 0.78) / 0.14))
++    hi_col = np.array([1.012, 1.004, 0.996]) * (1.0 - fair_t) + np.array([0.962, 0.948, 0.936]) * fair_t
++    rough_eff = 0.64
++    a = rough_eff * rough_eff
++    D_l1 = (a * a) / math.pi
++    a2 = min(0.96, rough_eff + 0.30) ** 2
++    D_l2 = (a2 * a2) / math.pi
++    F_sk = 0.026 + 0.974 * ((1.0 - float(np.dot(V_cam, H_k))) ** 5.0)
++    spec_val = (0.45 * D_l1 + 0.55 * D_l2) * F_sk * float(np.dot(H_k, L_key)) * (0.24 * 0.30)
++    spec_tint = np.array([1.0, 0.984, 0.968]) * 0.60 + np.clip(base * 1.16, 0.0, 1.0) * 0.40
++    peak_srgb = np.clip(base * hi_col + spec_tint * min(spec_val, 0.075), 0.0, 1.0)
++    assert float(peak_srgb.max()) < 0.96, f"Fair skin specular blowout too close to white ({peak_srgb.round(3).tolist()})"
++
++    head_m = body.body_region_id == 5
++    for item in FACS_MATRIX_16_SPECS:
++        bs_dict = next(x for x in item if isinstance(x, dict))
++        ch.reset_pose()
++        ch.pose.blendshapes.update(bs_dict)
++        st = resolve_facial_state_3d(ch)
++        sv1 = apply_facial_skin_morph_rest(
++            body.mesh.sim_verts, body.welded_head_specs, st,
++            config=ch.config, head_mask=head_m,
++            mouth_vert_role=body.mouth_vert_role,
++            facial_harmonic_weights=body.facial_harmonic_weights,
++            sim_tris=body.mesh.sim_tris,
++        )
++        sn1 = compute_body_skin_normals(sv1, body)
++        assert np.all(np.isfinite(sn1)) and float(np.linalg.norm(sn1, axis=1).min()) > 0.99

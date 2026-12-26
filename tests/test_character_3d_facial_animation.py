@@ -723,24 +723,26 @@ def test_phase55_57_full_16_facs_matrix_spline_brows_oculomotor_lids_smooth_wrin
         grad = np.linalg.norm(disp[e_ext[:, 1]] - disp[e_ext[:, 0]], axis=1) / e_len0
         assert float(grad.max()) < 1.85, f"FACS expression '{key}' exceeded smooth strain bound (max_grad={grad.max():.3f})"
 
-    ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[4][3]))  # 05_sad
+    from engine.characters.three_d.facial import EXPRESSION_PRESETS_3D
+
+    ch.reset_pose().set_facial_blendshapes(dict(EXPRESSION_PRESETS_3D["sad"]))
     d_sad = ch.deform(include_garment=False, include_hair=False)
     dy_brow_sad = d_sad.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
     in_m = np.abs(brow_x_rest) < float(sp.eye_x) * 0.72
     out_m = np.abs(brow_x_rest) > float(sp.eye_x) * 1.15
-    assert float(dy_brow_sad[in_m].mean()) > float(dy_brow_sad[out_m].mean()) + 0.35, "05_sad failed oblique inverted-V brow bend"
+    assert float(dy_brow_sad[in_m].mean()) > float(dy_brow_sad[out_m].mean()) + 0.35, "sad failed oblique inverted-V brow bend"
 
-    ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[8][3]))  # 09_angry
+    ch.reset_pose().set_facial_blendshapes(dict(EXPRESSION_PRESETS_3D["angry"]))
     d_ang = ch.deform(include_garment=False, include_hair=False)
     dy_brow_ang = d_ang.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
-    assert float(dy_brow_ang[in_m].mean()) < -0.55, f"09_angry medial brow did not lower ({dy_brow_ang[in_m].mean():+.2f}u)"
+    assert float(dy_brow_ang[in_m].mean()) < -0.55, f"angry medial brow did not lower ({dy_brow_ang[in_m].mean():+.2f}u)"
 
-    ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[14][3]))  # 15_confused
-    d_cnf = ch.deform(include_garment=False, include_hair=False)
-    dy_brow_cnf = d_cnf.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
-    assert float(dy_brow_cnf[brow_x_rest > 0.0].mean()) > float(dy_brow_cnf[brow_x_rest < 0.0].mean()) + 0.55, "15_confused missing L/R brow asymmetry"
+    ch.reset_pose().set_facial_blendshapes(dict(EXPRESSION_PRESETS_3D["skeptical"]))
+    d_skp = ch.deform(include_garment=False, include_hair=False)
+    dy_brow_skp = d_skp.head_brow_verts[:, 1].astype(np.float64) - brow_y_rest
+    assert float(dy_brow_skp[brow_x_rest > 0.0].mean()) > float(dy_brow_skp[brow_x_rest < 0.0].mean()) + 0.55, "skeptical missing L/R brow asymmetry"
 
-    ch.reset_pose().set_facial_blendshapes(dict(FACS_MATRIX_16_SPECS[15][3]))  # 16_contempt
+    ch.reset_pose().set_facial_blendshapes(dict(EXPRESSION_PRESETS_3D["contempt"]))
     st_cnt = resolve_facial_state_3d(ch)
     sv_cnt = apply_facial_skin_morph_rest(
         bm.sim_verts, sp, st_cnt, config=ch.config, head_mask=head_m,
@@ -750,7 +752,7 @@ def test_phase55_57_full_16_facs_matrix_spline_brows_oculomotor_lids_smooth_wrin
     mc_r = head_m & (role == 3) & (sv0[:, 0] > +4.0)
     dy_cl = float((sv_cnt[mc_l, 1] - sv0[mc_l, 1]).mean())
     dy_cr = float((sv_cnt[mc_r, 1] - sv0[mc_r, 1]).mean())
-    assert dy_cl > dy_cr + 0.35, f"16_contempt failed unilateral left smirk (dy_L={dy_cl:+.2f} vs dy_R={dy_cr:+.2f})"
+    assert dy_cl > dy_cr + 0.35, f"contempt failed unilateral left smirk (dy_L={dy_cl:+.2f} vs dy_R={dy_cr:+.2f})"
 
 
 def test_phase58_realistic_eyes_alpha_lashes_rigid_spherical_gaze_and_binocular_vergence() -> None:
@@ -1056,3 +1058,143 @@ def test_phase64_smooth_harmonic_cheek_wrap_zero_outer_cheek_crease() -> None:
         dNz_pos = float((sn1[oc_idx, 2] - sn0[oc_idx, 2]).max())
         assert dNz_pos < 0.06, f"{key_id}: forward-facing outer-cheek ridge popped toward camera (max_dNz={dNz_pos:+.3f})"
         assert dN_facs < 0.125, f"{key_id}: outer cheek normal distortion too high (max_dN={dN_facs:.3f})"
+
+
+def test_phase66_reference_calibrated_16_expressions_and_new_rig_dofs() -> None:
+    """
+    Locks Phase 66 reference-calibrated 16-expression matrix & upgraded FACS rig:
+      1. Exact 16 reference expressions (`01_neutral` .. `16_winking`) with coupled head attitude + gaze.
+      2. Lateral `mouth_shift` (`THINKING`, `SKEPTICAL`), bilateral `lip_upper_up_L/R` sneer (`DISGUSTED`),
+         jaw-compensated high corners on `LAUGHING` & `EXCITED`, deep crescent squint (`LAUGHING`),
+         and closed-lip curved-arc `WINKING`.
+    """
+    from engine.characters.three_d.facial import (
+        EXPRESSION_HEAD_ATTITUDE_3D,
+        EXPRESSION_PRESETS_3D,
+        FACS_MATRIX_16_SPECS,
+        _compute_lid_angular_deltas,
+        apply_facial_skin_morph_rest,
+        resolve_facial_state_3d,
+    )
+
+    expected_keys = [
+        "01_neutral", "02_happy", "03_smiling", "04_laughing",
+        "05_sad", "06_angry", "07_surprised", "08_shocked",
+        "09_confused", "10_thinking", "11_skeptical", "12_worried",
+        "13_excited", "14_disgusted", "15_determined", "16_winking",
+    ]
+    assert [k for k, _, _, _ in FACS_MATRIX_16_SPECS] == expected_keys
+    for k in expected_keys:
+        assert k in EXPRESSION_PRESETS_3D and k in EXPRESSION_HEAD_ATTITUDE_3D
+
+    ch = Character3D.from_preset("woman_leader", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv0 = bm.sim_verts.astype(np.float64)
+    head_m = ch.body.body_region_id == 5
+    role = ch.body.mouth_vert_role
+    W = ch.body.facial_harmonic_weights
+
+    m_up_l = head_m & (role == 1) & (sv0[:, 0] < -0.5) & (sv0[:, 0] > -sp.mouth_half_w * 0.75)
+    m_up_r = head_m & (role == 1) & (sv0[:, 0] > +0.5) & (sv0[:, 0] < +sp.mouth_half_w * 0.75)
+    m_up_mid = head_m & (role == 1) & (np.abs(sv0[:, 0]) < sp.mouth_half_w * 0.25)
+    m_lo_mid = head_m & (role == 2) & (np.abs(sv0[:, 0]) < sp.mouth_half_w * 0.25)
+    m_co_l = head_m & (role == 3) & (sv0[:, 0] < 0)
+    m_co_r = head_m & (role == 3) & (sv0[:, 0] > 0)
+
+    # 1. THINKING: lateral mouth shift (+X) + coupled upward-right gaze + head roll!
+    ch.reset_pose().apply_expression_preset("10_thinking", include_head_attitude=True)
+    st_th = resolve_facial_state_3d(ch)
+    assert st_th.mouth_shift > 0.55 and st_th.gaze_yaw_R > 0.20 and st_th.gaze_pitch_R > 0.15
+    sv_th = apply_facial_skin_morph_rest(bm.sim_verts, sp, st_th, config=ch.config, head_mask=head_m, mouth_vert_role=role, facial_harmonic_weights=W, sim_tris=bm.sim_tris).astype(np.float64)
+    dx_mid_th = float((sv_th[m_up_mid, 0] - sv0[m_up_mid, 0]).mean())
+    assert dx_mid_th > 0.45, f"10_thinking mouth did not shift laterally (dx={dx_mid_th:+.2f}u)"
+
+    # 2. LAUGHING & EXCITED: deep open jaw WITH high lifted smile corners + strong crescent squint on LAUGHING!
+    for k_joy in ("04_laughing", "13_excited"):
+        ch.reset_pose().apply_expression_preset(k_joy, include_head_attitude=False)
+        st_j = resolve_facial_state_3d(ch)
+        sv_j = apply_facial_skin_morph_rest(bm.sim_verts, sp, st_j, config=ch.config, head_mask=head_m, mouth_vert_role=role, facial_harmonic_weights=W, sim_tris=bm.sim_tris).astype(np.float64)
+        gap_j = float(sv_j[m_up_mid, 1].min() - sv_j[m_lo_mid, 1].max())
+        dc_j = float(0.5 * ((sv_j[m_co_l, 1].mean() - sv0[m_co_l, 1].mean()) + (sv_j[m_co_r, 1].mean() - sv0[m_co_r, 1].mean())))
+        assert gap_j > 3.6, f"{k_joy} mouth opening too shallow ({gap_j:.2f}u)"
+        assert dc_j > 0.45, f"{k_joy} smile corners dragged down by jaw drop (dc_y={dc_j:+.2f}u)"
+        if k_joy == "04_laughing":
+            du_l, dl_l, _, _ = _compute_lid_angular_deltas(sp, st_j, ch.config, is_right=False)
+            assert (-du_l + dl_l) > 0.36, f"04_laughing crescent squint too weak ({(-du_l + dl_l):.3f} rad)"
+
+    # 3. DISGUSTED: asymmetric upper-lip sneer (`lip_upper_up_L > lip_upper_up_R`)!
+    ch.reset_pose().apply_expression_preset("14_disgusted", include_head_attitude=False)
+    st_dg = resolve_facial_state_3d(ch)
+    sv_dg = apply_facial_skin_morph_rest(bm.sim_verts, sp, st_dg, config=ch.config, head_mask=head_m, mouth_vert_role=role, facial_harmonic_weights=W, sim_tris=bm.sim_tris).astype(np.float64)
+    dy_ul = float((sv_dg[m_up_l, 1] - sv0[m_up_l, 1]).mean())
+    dy_ur = float((sv_dg[m_up_r, 1] - sv0[m_up_r, 1]).mean())
+    assert dy_ul > dy_ur + 0.14, f"14_disgusted failed asymmetric upper-lip sneer (dy_L={dy_ul:+.2f} vs dy_R={dy_ur:+.2f})"
+
+    # 4. WINKING: closed lips + 100% left wink + curved smile-wink arch (higher than neutral blink)!
+    ch.reset_pose().apply_expression_preset("16_winking", include_head_attitude=False)
+    st_wk = resolve_facial_state_3d(ch)
+    sv_wk = apply_facial_skin_morph_rest(bm.sim_verts, sp, st_wk, config=ch.config, head_mask=head_m, mouth_vert_role=role, facial_harmonic_weights=W, sim_tris=bm.sim_tris).astype(np.float64)
+    gap_wk = float(sv_wk[m_up_mid, 1].min() - sv_wk[m_lo_mid, 1].max())
+    assert gap_wk < 0.20, f"16_winking mouth should stay closed (gap={gap_wk:+.2f}u)"
+    assert st_wk.blink_L >= 0.99 and st_wk.blink_R < 0.05
+    _, dl_wk, _, _ = _compute_lid_angular_deltas(sp, st_wk, ch.config, is_right=False)
+    ch.reset_pose().set_blink(left=1.0, right=0.0)
+    _, dl_nb, _, _ = _compute_lid_angular_deltas(sp, resolve_facial_state_3d(ch), ch.config, is_right=False)
+    assert dl_wk > dl_nb + 0.04, f"16_winking closed seam failed happy upward crescent lift ({dl_wk:.3f} vs {dl_nb:.3f})"
+
+    # 5. SHOCKED opens wider than SURPRISED on both eyes and jaw!
+    ch.reset_pose().apply_expression_preset("07_surprised", include_head_attitude=False)
+    du_su, dl_su, _, _ = _compute_lid_angular_deltas(sp, resolve_facial_state_3d(ch), ch.config, is_right=False)
+    ch.reset_pose().apply_expression_preset("08_shocked", include_head_attitude=False)
+    du_sh, dl_sh, _, _ = _compute_lid_angular_deltas(sp, resolve_facial_state_3d(ch), ch.config, is_right=False)
+    assert (du_sh - dl_sh) > (du_su - dl_su) + 0.05, "08_shocked eye aperture not wider than 07_surprised"
+
+
+def test_phase68_smooth_lower_eyelid_blink_zero_undereye_shadow_cut() -> None:
+    """Locks Phase 68: delta-Z-only lower-eyelid blink fairing eliminates the horizontal under-eye shadow cut while preserving 0 px sclera leak."""
+    import math
+    from engine.characters.three_d.body import compute_body_skin_normals
+    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
+    sp = ch.head.specs
+    bm = ch.body.mesh
+    sv0 = bm.sim_verts.astype(np.float64)
+    sn0 = compute_body_skin_normals(bm.sim_verts, ch.body)
+    head_m = ch.body.body_region_id == 5
+
+    ch.reset_pose().set_blink(1.0)
+    st = resolve_facial_state_3d(ch)
+    sv1 = apply_facial_skin_morph_rest(
+        bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
+        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
+        sim_tris=bm.sim_tris,
+    ).astype(np.float64)
+    sn1 = compute_body_skin_normals(sv1.astype(np.float32), ch.body)
+
+    l_rad = math.radians(-42.0)
+    L_key = np.array([math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90], dtype=np.float64)
+    L_key /= np.linalg.norm(L_key)
+    L_fill = np.array([-0.34, 0.14, 0.92], dtype=np.float64)
+    L_fill /= np.linalg.norm(L_fill)
+
+    def _lit(n: np.ndarray) -> np.ndarray:
+        nk = np.clip((n @ L_key + 0.32) / 1.32, 0.0, 1.0)
+        nf = np.clip((n @ L_fill + 0.42) / 1.42, 0.0, 1.0)
+        return 0.66 * nk + 0.26 * nf + 0.08 * 0.5
+
+    # Under-eye cheek transition band below both closed eyelids
+    m_lo = (
+        head_m
+        & (np.abs(sv1[:, 0]) > float(sp.eye_x) - 2.0)
+        & (np.abs(sv1[:, 0]) < float(sp.eye_x) + 2.0)
+        & (sv1[:, 1] >= float(sp.eye_y) - 3.0)
+        & (sv1[:, 1] <= float(sp.eye_y) - 1.3)
+        & (sv1[:, 2] > float(sp.head_cz) + 12.0)
+    )
+    assert np.any(m_lo)
+    dlit = _lit(sn1[m_lo]) - _lit(sn0[m_lo])
+    dny = np.abs(sn1[m_lo, 1] - sn0[m_lo, 1])
+    assert float(dlit.min()) > -0.040, f"Horizontal under-eye shadow cut persists during blink (min_dlit={dlit.min():+.4f})"
+    assert float(dny.max()) < 0.105, f"Lower-eyelid normal step too sharp during blink (max_|dNy|={dny.max():.3f})"

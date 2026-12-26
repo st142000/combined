@@ -903,7 +903,7 @@ def _draw_hybrid_atlas(
             (0.90 * rng_mcp_fu, rng_mcp_uf),
             (0.88 * pnk_mcp_fu, pnk_mcp_uf * 0.94),
         ):
-            _soft_oval(_hx(fu_c), _hy(palmar_cy, uf_c), h_span_abs * 0.044, u_px_span * 0.155, (lit_r, lit_g, lit_b, 12))
+            _soft_oval(_hx(fu_c), _hy(palmar_cy, uf_c), h_span_abs * 0.044, u_px_span * 0.155, (lit_r, lit_g, lit_b, 5))
 
         # 3 major anatomical palmar lines + realistic palmar & dorsal wrist anatomy
         # 1. Thenar crease (life line) sweeping cleanly from the 1st web around the thenar mound to the carpal heel valley
@@ -1057,7 +1057,7 @@ def _draw_hybrid_atlas(
         # Dorsal thumb base: sculpted 1st dorsal interosseous cushion, paired EPL/EPB tendons with flank shadows & soft MCP dome
         # Plump 1st dorsal interosseous muscle mound between thumb & index metacarpals (catches studio light in Thinking/Crossed poses)
         _soft_oval(_hx(0.56 * idx_mcp_fu), _hy(dorsal_cy, 0.86 * idx_mcp_uf), h_span_abs * 0.068, u_px_span * 0.165, (warm_r, warm_g, warm_b, 9))
-        _soft_oval(_hx(0.58 * idx_mcp_fu), _hy(dorsal_cy, 0.84 * idx_mcp_uf), h_span_abs * 0.052, u_px_span * 0.125, (lit_r, lit_g, lit_b, 12))
+        _soft_oval(_hx(0.58 * idx_mcp_fu), _hy(dorsal_cy, 0.84 * idx_mcp_uf), h_span_abs * 0.052, u_px_span * 0.125, (lit_r, lit_g, lit_b, 5))
 
         # Soft dorsal thumb-index web cleft valley separating 1st & 2nd metacarpals
         p_dweb = skia.Path()
@@ -1129,8 +1129,8 @@ def _draw_hybrid_atlas(
             points=[skia.Point(epl_x0, epl_y0), skia.Point(dmcp_px[0], dmcp_px[1])],
             colors=[
                 skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
-                skia.ColorSetARGB(14, lit_r, lit_g, lit_b),
-                skia.ColorSetARGB(11, lit_r, lit_g, lit_b),
+                skia.ColorSetARGB(5, lit_r, lit_g, lit_b),
+                skia.ColorSetARGB(4, lit_r, lit_g, lit_b),
                 skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
             ],
             positions=[0.0, 0.28, 0.76, 1.0],
@@ -1156,8 +1156,8 @@ def _draw_hybrid_atlas(
             points=[skia.Point(epb_x0, epb_y0), skia.Point(dmcp_rad_px[0], dmcp_rad_px[1])],
             colors=[
                 skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
-                skia.ColorSetARGB(12, lit_r, lit_g, lit_b),
-                skia.ColorSetARGB(10, lit_r, lit_g, lit_b),
+                skia.ColorSetARGB(5, lit_r, lit_g, lit_b),
+                skia.ColorSetARGB(4, lit_r, lit_g, lit_b),
                 skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
             ],
             positions=[0.0, 0.28, 0.76, 1.0],
@@ -1175,7 +1175,7 @@ def _draw_hybrid_atlas(
         )
         # Dorsal thumb MCP knuckle warm subsurface glow, crown highlight & ultra-delicate curved skin fold
         _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.050, (warm_r, warm_g, warm_b, 9))
-        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.040, (lit_r, lit_g, lit_b, 14))
+        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.040, (lit_r, lit_g, lit_b, 5))
         _skin_crease_px(
             (
                 _b_uv_px(p_tmcp_dors + loc_side_mcp * (r_th_base * 0.46), False),
@@ -1188,7 +1188,7 @@ def _draw_hybrid_atlas(
         # Palmar & dorsal thumb IP joint creases (+ warm vascular subsurface blush & fleshy distal thumb pad highlight)
         p_th_pad_px = _b_uv_px(p_ip_3d + th_dir_h * (0.24 * 0.68 * hand_ar_h) + th_fwd_h * (r_th_ip * 0.65), True)
         _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.048, u_px_span * 0.125, (warm_r, warm_g, warm_b, 11))
-        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.036, u_px_span * 0.10, (lit_r, lit_g, lit_b, 12))
+        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.036, u_px_span * 0.10, (lit_r, lit_g, lit_b, 5))
         for is_p_th, ca_th, va_th, w_th, surf_k, hw_k in (
             (True, 54, 22, 0.0042, (r_th_ip - 0.20 * r_th_base), 0.68),
             (False, 10, 4, 0.0026, (-r_th_ip * 0.88 - 0.20 * r_th_base), 0.48),
@@ -1220,10 +1220,10 @@ def _draw_hybrid_atlas(
             fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx_h}")
             fu_mc = fu_m + 0.16 * (fu_p - fu_m)
             # Soft fleshy phalanx pad highlights & warm vascular fingertip subsurface blush
-            _soft_oval(_hx(0.50 * (fu_mc + fu_p)), _hy(palmar_cy, uf_m), h_span_abs * 0.036, u_px_span * (half_u_f * 0.78), (lit_r, lit_g, lit_b, 10))
-            _soft_oval(_hx(0.50 * (fu_p + fu_d)), _hy(palmar_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.72), (lit_r, lit_g, lit_b, 10))
+            _soft_oval(_hx(0.50 * (fu_mc + fu_p)), _hy(palmar_cy, uf_m), h_span_abs * 0.036, u_px_span * (half_u_f * 0.78), (lit_r, lit_g, lit_b, 4))
+            _soft_oval(_hx(0.50 * (fu_p + fu_d)), _hy(palmar_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.72), (lit_r, lit_g, lit_b, 4))
             _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.042, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 11))
-            _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.030, u_px_span * (half_u_f * 0.68), (lit_r, lit_g, lit_b, 12))
+            _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.030, u_px_span * (half_u_f * 0.68), (lit_r, lit_g, lit_b, 5))
             # Palmar MCP crease
             _skin_crease(
                 ((fu_mc, uf_m - half_u_f), (fu_mc + 0.004, uf_m), (fu_mc, uf_m + half_u_f)),
@@ -1245,8 +1245,8 @@ def _draw_hybrid_atlas(
             )
             # Taut dorsal PIP & DIP knuckle domes (warm subsurface glow + soft crown highlight so curled knuckles never look scratched)
             _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 8))
-            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.64), (lit_r, lit_g, lit_b, 11))
-            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.54), (lit_r, lit_g, lit_b, 9))
+            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.64), (lit_r, lit_g, lit_b, 4))
+            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.54), (lit_r, lit_g, lit_b, 4))
             # Ultra-delicate dorsal joint skin texture (stays natural on open hands, never leaves dark bands across curled fists/thinking)
             _skin_crease_px(
                 (
@@ -1335,7 +1335,7 @@ def _draw_hybrid_atlas(
                 ),
             )
             _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.056, (warm_r, warm_g, warm_b, 9))
-            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.044, (lit_r, lit_g, lit_b, 12))
+            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.044, (lit_r, lit_g, lit_b, 5))
 
         # Biologically accurate universal nail palette across all complexions (pale -> light -> medium -> tan -> olive -> brown -> dark -> deep):
         # Translucent vascular rose-peach/rosy-taupe nail bed + pale milky lunula + natural warm keratin ivory free edge

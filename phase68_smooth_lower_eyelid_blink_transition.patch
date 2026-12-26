@@ -1,0 +1,201 @@
+diff --git a/engine/characters/three_d/facial.py b/engine/characters/three_d/facial.py
+--- a/engine/characters/three_d/facial.py
++++ b/engine/characters/three_d/facial.py
+@@ -1343,7 +1343,7 @@
+                 & (r_all >= eye_r * 0.96)
+                 & (rel[:, 2] > eye_r * 0.10)
+                 & (np.abs(rel[:, 0]) < float(sp.eye_open_rx) * 1.65)
+-                & (np.abs(rel[:, 1]) < float(sp.eye_open_ry) * 3.05)
++                & (np.abs(rel[:, 1]) < float(sp.eye_open_ry) * 3.45)
+             )
+             loc_sel = np.nonzero(in_box)[0]
+             if loc_sel.size == 0:
+@@ -1363,10 +1363,10 @@
+             # Radius-compensated vertical lockstep (`min(1.0, 1.06*R/r_e)`) + tight radial fade (`1.26..1.52*R`)
+             # prevents forward-bridged medial `ring_3` from overshooting below the lower lid OR dragging nasal-bridge bone!
+             r_comp = np.minimum(1.0, (eye_r * 1.06) / r_e)
+-            w_r_fade = (1.0 - _smootherstep_arr(eye_r * 1.26, eye_r * 1.52, r_e)) * r_comp
++            w_r_fade = (1.0 - _smootherstep_arr(eye_r * 1.26, eye_r * 1.60, r_e)) * r_comp
+ 
+             s_up = np.clip((ay_e - (ay_u + math.radians(4.2))) / math.radians(30.0), 0.0, 1.0)
+-            s_lo = np.clip(((ay_l - math.radians(3.0)) - ay_e) / math.radians(20.0), 0.0, 1.0)
++            s_lo = np.clip(((ay_l - math.radians(3.0)) - ay_e) / math.radians(34.0), 0.0, 1.0)
+             w_rad_up = (1.0 - s_up) ** 1.48
+             w_rad_lo = (1.0 - s_lo) ** 1.48
+ 
+@@ -1397,11 +1397,16 @@
+                     gaze_yaw=gy_s,
+                     gaze_pitch=gp_s,
+                 )
+-                # Damp artificial `+Z` bulge when rotating large-radius medial/sub-brow skin (`r > 1.18R`) downward
++                # Damp artificial `+Z` bulge during blink:
++                #   - Upper lid: damp large-radius medial/sub-brow skin (`r > 1.18R`)
++                #   - Lower lid (Phase 68): smoothly ramp `+Z` damping along `s_lo` (`0.05..0.55`) so the
++                #     lower eyelid glides cleanly into the cheek plane without forming a horizontal shelf!
+                 if blink_s > 1e-4:
+                     dz_gain = pts_rot[:, 2] - hv[act_idx, 2]
+-                    w_zcap = _smootherstep_arr(eye_r * 1.18, eye_r * 1.32, r_e[active]) * blink_s
+-                    pts_rot[:, 2] -= np.maximum(0.0, dz_gain) * (0.75 * w_zcap)
++                    w_zcap_up = _smootherstep_arr(eye_r * 1.18, eye_r * 1.32, r_e[active]) * (0.75 * blink_s)
++                    w_zcap_lo = _smootherstep_arr(0.05, 0.55, s_lo[active]) * (0.95 * blink_s)
++                    w_zcap = np.where(is_upper[active], w_zcap_up, w_zcap_lo)
++                    pts_rot[:, 2] -= np.maximum(0.0, dz_gain) * w_zcap
+                     rv_c = pts_rot - ctr[None, :]
+                     rn_c = np.maximum(1e-6, np.linalg.norm(rv_c, axis=1))
+                     ax_c = np.arctan2(np.abs(rv_c[:, 0]), np.maximum(1e-5, rv_c[:, 2]))
+@@ -1414,21 +1419,22 @@
+                         pts_rot[need_p] = ctr[None, :] + rv_c[need_p] * (r_min[need_p, None] / rn_c[need_p, None])
+                 hv[act_idx] = pts_rot
+ 
+-            # Phase 61/62 Radial-Only Periorbital Dome Smoothing during blink (`blink_s > 0`):
+-            # Smooths ONLY radial distance `r(ax, ay)` (never shifts `(ax, ay)` -> 0 px sclera leak guaranteed!)
+-            # across BOTH the closed upper eyelid dome AND the elevated lower-medial tear-trough shelf!
++            # Phase 61/68 Decoupled Periorbital Blink Smoothing (`blink_s > 0`):
++            #   (A) Upper eyelid: radial-only spherical dome smoothing (`r(ax, ay)` only -> 0 px sclera leak!)
++            #   (B) Lower eyelid: delta-Z-only harmonic fairing (smooths ONLY blink `dz = z - z_rest` along the
++            #       planar cheek instead of radial `r`, eliminating the puffy under-eye shelf & horizontal shadow cut!)
+             if blink_s > 1e-4:
+                 t_pos = 0.5 * (u_ap + 1.0)
+                 w_canth_s = np.clip(np.sin(math.pi * t_pos), 0.0, 1.0) ** 0.45
+                 w_band_up = _smootherstep_arr(0.01, 0.08, s_up) * (1.0 - _smootherstep_arr(0.55, 0.95, s_up))
+-                w_band_lo = _smootherstep_arr(0.01, 0.10, s_lo) * (1.0 - _smootherstep_arr(0.55, 0.96, s_lo))
+-                w_r_s = _smootherstep_arr(eye_r * 1.03, eye_r * 1.07, r_e) * (1.0 - _smootherstep_arr(eye_r * 1.28, eye_r * 1.46, r_e))
+-                w_smooth = np.where(
+-                    is_upper,
+-                    blink_s * w_canth_s * w_band_up * w_r_s,
+-                    blink_s * 0.85 * w_canth_s * w_band_lo * w_r_s,
+-                )
+-                if float(w_smooth.max()) > 1e-4:
++                w_r_up = _smootherstep_arr(eye_r * 1.03, eye_r * 1.07, r_e) * (1.0 - _smootherstep_arr(eye_r * 1.28, eye_r * 1.46, r_e))
++                w_sm_up = np.where(is_upper, blink_s * w_canth_s * w_band_up * w_r_up, 0.0)
++
++                w_band_lo = _smootherstep_arr(0.01, 0.08, s_lo) * (1.0 - _smootherstep_arr(0.65, 0.98, s_lo))
++                w_r_lo = _smootherstep_arr(eye_r * 1.04, eye_r * 1.08, r_e) * (1.0 - _smootherstep_arr(eye_r * 1.38, eye_r * 1.62, r_e))
++                w_sm_lo = np.where(~is_upper, blink_s * w_canth_s * w_band_lo * w_r_lo, 0.0)
++
++                if float(w_sm_up.max()) > 1e-4 or float(w_sm_lo.max()) > 1e-4:
+                     rel_cur = hv[loc_sel] - ctr[None, :]
+                     r_cur = np.maximum(1e-6, np.linalg.norm(rel_cur, axis=1))
+                     dirs_cur = rel_cur / r_cur[:, None]
+@@ -1457,11 +1463,25 @@
+                                 n_loc = len(loc_sel)
+                                 deg = np.bincount(e_src, minlength=n_loc).astype(np.float64)
+                                 has_nb = deg > 0.5
+-                                ws_eff = np.where(has_nb, 0.60 * w_smooth, 0.0)
++                                # (A) Upper eyelid radial dome smoothing
++                                ws_up = np.where(has_nb, 0.60 * w_sm_up, 0.0)
+                                 for _ in range(10):
+                                     r_sum = np.bincount(e_src, weights=r_sm[e_dst], minlength=n_loc)
+                                     r_avg = np.where(has_nb, r_sum / np.maximum(1.0, deg), r_sm)
+-                                    r_sm = np.maximum(r_min, r_sm + ws_eff * (r_avg - r_sm))
++                                    r_sm = np.maximum(r_min, r_sm + ws_up * (r_avg - r_sm))
++                                hv[loc_sel] = ctr[None, :] + dirs_cur * r_sm[:, None]
++                                # (B) Lower eyelid delta-Z harmonic fairing into anterior cheek plane
++                                if float(w_sm_lo.max()) > 1e-4:
++                                    dz_cur = hv[loc_sel, 2] - pts_e[:, 2]
++                                    rel_xy2 = (hv[loc_sel, 0] - ctr[0]) ** 2 + (hv[loc_sel, 1] - ctr[1]) ** 2
++                                    z_floor = ctr[2] + np.sqrt(np.maximum(0.0, r_min * r_min - rel_xy2))
++                                    dz_floor = z_floor - pts_e[:, 2]
++                                    ws_lo = np.where(has_nb, 0.58 * w_sm_lo, 0.0)
++                                    for _ in range(14):
++                                        dz_sum = np.bincount(e_src, weights=dz_cur[e_dst], minlength=n_loc)
++                                        dz_avg = np.where(has_nb, dz_sum / np.maximum(1.0, deg), dz_cur)
++                                        dz_cur = np.maximum(dz_floor, dz_cur + ws_lo * (dz_avg - dz_cur))
++                                    hv[loc_sel, 2] = pts_e[:, 2] + dz_cur
+                                 used_tris = True
+ 
+                     if not used_tris:
+@@ -1473,13 +1493,12 @@
+                             W_k = np.exp(-np.maximum(0.0, 1.0 - cos_m) / (sig_ang * sig_ang))
+                             W_k /= np.maximum(1e-8, np.sum(W_k, axis=1, keepdims=True))
+                             r_a = r_sm[ant_i]
+-                            ws_a = 0.72 * w_smooth[ant_i]
++                            ws_a = 0.72 * w_sm_up[ant_i]
+                             r_min_a = r_min[ant_i]
+                             for _ in range(4):
+                                 r_a = np.maximum(r_min_a, r_a + ws_a * (W_k @ r_a - r_a))
+                             r_sm[ant_i] = r_a
+-
+-                    hv[loc_sel] = ctr[None, :] + dirs_cur * r_sm[:, None]
++                        hv[loc_sel] = ctr[None, :] + dirs_cur * r_sm[:, None]
+ 
+             # Subtle natural Duchenne infraorbital cheek cushion lift when squinting (`squint_s > 0`)
+             if squint_s > 1e-4:
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -5127,17 +5127,7 @@
+                 AntiAlias=True,
+             ),
+         )
+-        canvas.drawPath(
+-            lo_cr_p,
+-            skia.Paint(
+-                Color=skia.ColorSetARGB(6, *skin_warm_sh),
+-                Style=skia.Paint.kStroke_Style,
+-                StrokeWidth=max(1.6, S * 0.0034),
+-                StrokeCap=skia.Paint.kRound_Cap,
+-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, S * 0.0036),
+-                AntiAlias=True,
+-            ),
+-        )
++        # Lower-lid contour comes 100% from smooth 3D periorbital shading (zero painted under-eye line!)
+ 
+         # Sculpted lateral temple & sub-malar cheek plane turn (matches studio portrait side-plane falloff)
+         tx_p, ty_p = _face_xy_to_uv_px(sgn * sp.rx * 0.78, sp.brow_y + sp.ry * 0.16)
+diff --git a/tests/test_character_3d_facial_animation.py b/tests/test_character_3d_facial_animation.py
+--- a/tests/test_character_3d_facial_animation.py
++++ b/tests/test_character_3d_facial_animation.py
+@@ -1149,3 +1149,52 @@
+     ch.reset_pose().apply_expression_preset("08_shocked", include_head_attitude=False)
+     du_sh, dl_sh, _, _ = _compute_lid_angular_deltas(sp, resolve_facial_state_3d(ch), ch.config, is_right=False)
+     assert (du_sh - dl_sh) > (du_su - dl_su) + 0.05, "08_shocked eye aperture not wider than 07_surprised"
++
++
++def test_phase68_smooth_lower_eyelid_blink_zero_undereye_shadow_cut() -> None:
++    """Locks Phase 68: delta-Z-only lower-eyelid blink fairing eliminates the horizontal under-eye shadow cut while preserving 0 px sclera leak."""
++    import math
++    from engine.characters.three_d.body import compute_body_skin_normals
++    from engine.characters.three_d.facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
++
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, include_garment=False, include_hair=False)
++    sp = ch.head.specs
++    bm = ch.body.mesh
++    sv0 = bm.sim_verts.astype(np.float64)
++    sn0 = compute_body_skin_normals(bm.sim_verts, ch.body)
++    head_m = ch.body.body_region_id == 5
++
++    ch.reset_pose().set_blink(1.0)
++    st = resolve_facial_state_3d(ch)
++    sv1 = apply_facial_skin_morph_rest(
++        bm.sim_verts, sp, st, config=ch.config, head_mask=head_m,
++        mouth_vert_role=ch.body.mouth_vert_role, facial_harmonic_weights=ch.body.facial_harmonic_weights,
++        sim_tris=bm.sim_tris,
++    ).astype(np.float64)
++    sn1 = compute_body_skin_normals(sv1.astype(np.float32), ch.body)
++
++    l_rad = math.radians(-42.0)
++    L_key = np.array([math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90], dtype=np.float64)
++    L_key /= np.linalg.norm(L_key)
++    L_fill = np.array([-0.34, 0.14, 0.92], dtype=np.float64)
++    L_fill /= np.linalg.norm(L_fill)
++
++    def _lit(n: np.ndarray) -> np.ndarray:
++        nk = np.clip((n @ L_key + 0.32) / 1.32, 0.0, 1.0)
++        nf = np.clip((n @ L_fill + 0.42) / 1.42, 0.0, 1.0)
++        return 0.66 * nk + 0.26 * nf + 0.08 * 0.5
++
++    # Under-eye cheek transition band below both closed eyelids
++    m_lo = (
++        head_m
++        & (np.abs(sv1[:, 0]) > float(sp.eye_x) - 2.0)
++        & (np.abs(sv1[:, 0]) < float(sp.eye_x) + 2.0)
++        & (sv1[:, 1] >= float(sp.eye_y) - 3.0)
++        & (sv1[:, 1] <= float(sp.eye_y) - 1.3)
++        & (sv1[:, 2] > float(sp.head_cz) + 12.0)
++    )
++    assert np.any(m_lo)
++    dlit = _lit(sn1[m_lo]) - _lit(sn0[m_lo])
++    dny = np.abs(sn1[m_lo, 1] - sn0[m_lo, 1])
++    assert float(dlit.min()) > -0.040, f"Horizontal under-eye shadow cut persists during blink (min_dlit={dlit.min():+.4f})"
++    assert float(dny.max()) < 0.105, f"Lower-eyelid normal step too sharp during blink (max_|dNy|={dny.max():.3f})"

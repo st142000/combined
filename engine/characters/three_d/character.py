@@ -357,6 +357,41 @@ class Character3D:
         self.pose.blendshapes.clear()
         return self
 
+    def apply_expression_preset(
+        self,
+        name: str,
+        *,
+        include_head_attitude: bool = True,
+        strength: float = 1.0,
+    ) -> "Character3D":
+        """
+        Applies a Phase 66 reference-calibrated 3D FACS expression preset by name
+        (e.g., `"happy"`, `"laughing"`, `"thinking"`, `"skeptical"`, `"winking"`, or `"01_neutral"`..`"16_winking"`),
+        optionally coupling natural subtle neck/head attitude and eye gaze!
+        """
+        from .facial import EXPRESSION_HEAD_ATTITUDE_3D, EXPRESSION_PRESETS_3D
+
+        key = str(name or "neutral").strip().lower()
+        weights = EXPRESSION_PRESETS_3D.get(key)
+        if weights is None:
+            raise KeyError(f"Unknown 3D expression preset: {name!r}")
+        s = max(0.0, min(1.2, float(strength)))
+        self.pose.blendshapes.clear()
+        self.expression = Expression.NEUTRAL
+        self.pose.expression = Expression.NEUTRAL
+        for k, v in weights.items():
+            self.pose.blendshapes[str(k)] = float(v) * s
+        if include_head_attitude:
+            hp, hy, hr, gy, gp = EXPRESSION_HEAD_ATTITUDE_3D.get(key, (0.0, 0.0, 0.0, 0.0, 0.0))
+            if max(abs(hp), abs(hy), abs(hr)) > 1e-4:
+                self.set_bone_euler("neck", rx_deg=hp * 0.35 * s, ry_deg=hy * 0.35 * s, rz_deg=hr * 0.35 * s)
+                self.set_bone_euler("head", rx_deg=hp * 0.65 * s, ry_deg=hy * 0.65 * s, rz_deg=hr * 0.65 * s)
+            if max(abs(gy), abs(gp)) > 1e-4:
+                self.set_gaze_angles(gy * s, gp * s)
+            else:
+                self.set_gaze_angles(0.0, 0.0)
+        return self
+
     def set_blink(
         self,
         amount: float = 1.0,

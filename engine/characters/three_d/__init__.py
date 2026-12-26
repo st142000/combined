@@ -115,6 +115,7 @@ from .motion_clip import (
 )
 from .facial import (
     ARKIT_TO_CANONICAL_BLENDSHAPE,
+    EXPRESSION_HEAD_ATTITUDE_3D,
     EXPRESSION_PRESETS_3D,
     FACS_MATRIX_16_SPECS,
     FacialState3D,
@@ -246,6 +247,7 @@ __all__ = [
     "FacialState3D",
     "VISEME_BLENDSHAPES",
     "ARKIT_TO_CANONICAL_BLENDSHAPE",
+    "EXPRESSION_HEAD_ATTITUDE_3D",
     "EXPRESSION_PRESETS_3D",
     "FACS_MATRIX_16_SPECS",
     "resolve_eye_gaze_angles_3d",

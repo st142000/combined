@@ -1470,6 +1470,203 @@ def taubin_smooth_numba(
 
 
 @jit_fast(cache=True)
+def compute_rest_edge_avg_numba(
+    rest_verts: np.ndarray,
+    nbr_offsets: np.ndarray,
+    nbr_indices: np.ndarray,
+) -> np.ndarray:
+    """Precomputes mean 1-ring incident edge length per vertex at rest pose for O(V) strain queries."""
+    n = rest_verts.shape[0]
+    out = np.ones(n, dtype=np.float32)
+    for i in range(n):
+        s = nbr_offsets[i]
+        e = nbr_offsets[i + 1]
+        deg = e - s
+        if deg <= 0:
+            continue
+        vx, vy, vz = rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2]
+        acc = 0.0
+        for k in range(s, e):
+            nb = nbr_indices[k]
+            dx = rest_verts[nb, 0] - vx
+            dy = rest_verts[nb, 1] - vy
+            dz = rest_verts[nb, 2] - vz
+            acc += math.sqrt(dx * dx + dy * dy + dz * dz)
+        avg_l = acc / deg
+        out[i] = avg_l if avg_l > 1e-5 else 1e-5
+    return out
+
+
+@jit_fast(cache=True)
+def smooth_compressed_skin_numba(
+    verts: np.ndarray,
+    rest_edge_avg: np.ndarray,
+    nbr_offsets: np.ndarray,
+    nbr_indices: np.ndarray,
+    region_id: np.ndarray,
+    n_pairs: int = 2,
+    lam: float = 0.22,
+    mu: float = -0.226,
+) -> np.ndarray:
+    """
+    Phase 65 Strain-Adaptive Volume-Preserving Skin Fairing:
+    Measures per-vertex edge compression/stretch ratio `L_def / L_rest` across body/limb/hand skin
+    (`region_id != 5`) and activates smooth C2 Taubin fairing ONLY where skin compresses (`< 0.90`)
+    or stretches sharply (`> 1.16`), preventing joint pinch ridges while leaving rest poses bit-exact.
+    """
+    n = verts.shape[0]
+    w_str = np.zeros(n, dtype=np.float32)
+    any_active = False
+    for i in range(n):
+        if region_id[i] == 5:
+            continue
+        s = nbr_offsets[i]
+        e = nbr_offsets[i + 1]
+        deg = e - s
+        if deg <= 0:
+            continue
+        vx, vy, vz = verts[i, 0], verts[i, 1], verts[i, 2]
+        acc = 0.0
+        for k in range(s, e):
+            nb = nbr_indices[k]
+            dx = verts[nb, 0] - vx
+            dy = verts[nb, 1] - vy
+            dz = verts[nb, 2] - vz
+            acc += math.sqrt(dx * dx + dy * dy + dz * dz)
+        ratio = (acc / deg) / rest_edge_avg[i]
+        w = 0.0
+        if ratio < 0.90:
+            t = (0.90 - ratio) / 0.22
+            if t > 1.0:
+                t = 1.0
+            w = t * t * (3.0 - 2.0 * t) * 0.55
+        elif ratio > 1.16:
+            t = (ratio - 1.16) / 0.28
+            if t > 1.0:
+                t = 1.0
+            w = t * t * (3.0 - 2.0 * t) * 0.42
+        if w > 1e-4:
+            w_str[i] = w
+            any_active = True
+    if not any_active:
+        return verts
+
+    # One light 1-ring weight diffusion pass so smoothing transitions strictly C1 across strained pockets
+    w_diff = np.empty_like(w_str)
+    for i in range(n):
+        if region_id[i] == 5:
+            w_diff[i] = 0.0
+            continue
+        s = nbr_offsets[i]
+        e = nbr_offsets[i + 1]
+        deg = e - s
+        if deg <= 0:
+            w_diff[i] = w_str[i]
+            continue
+        acc_w = 0.0
+        for k in range(s, e):
+            acc_w += w_str[nbr_indices[k]]
+        w_diff[i] = 0.55 * w_str[i] + 0.45 * (acc_w / deg)
+
+    return taubin_smooth_numba(verts, nbr_offsets, nbr_indices, w_diff, n_pairs, lam, mu)
+
+
+@jit_fast(cache=True)
+def regularize_stressed_normals_numba(
+    verts: np.ndarray,
+    norms: np.ndarray,
+    rest_edge_avg: np.ndarray,
+    nbr_offsets: np.ndarray,
+    nbr_indices: np.ndarray,
+    region_id: np.ndarray,
+    protected_mask: np.ndarray,
+    n_iters: int = 2,
+) -> np.ndarray:
+    """
+    Phase 65 Strain-Adaptive Normal Regularization:
+    Smoothly relaxes high-frequency normal spikes ONLY at skin vertices experiencing genuine edge
+    compression/stretch (`< 0.88` or `> 1.18`) while keeping rest poses and fine protected seams
+    (lip wet-line, eyelids) 100% untouched. Eliminates grazing highlight creases on any stressed joint.
+    """
+    n = verts.shape[0]
+    w_n = np.zeros(n, dtype=np.float32)
+    any_active = False
+    for i in range(n):
+        if protected_mask[i] != 0:
+            continue
+        s = nbr_offsets[i]
+        e = nbr_offsets[i + 1]
+        deg = e - s
+        if deg <= 0:
+            continue
+        vx, vy, vz = verts[i, 0], verts[i, 1], verts[i, 2]
+        acc = 0.0
+        for k in range(s, e):
+            nb = nbr_indices[k]
+            dx = verts[nb, 0] - vx
+            dy = verts[nb, 1] - vy
+            dz = verts[nb, 2] - vz
+            acc += math.sqrt(dx * dx + dy * dy + dz * dz)
+        ratio = (acc / deg) / rest_edge_avg[i]
+        w = 0.0
+        if ratio < 0.88:
+            t = (0.88 - ratio) / 0.22
+            if t > 1.0:
+                t = 1.0
+            w = t * t * (3.0 - 2.0 * t) * 0.48
+        elif ratio > 1.18:
+            t = (ratio - 1.18) / 0.28
+            if t > 1.0:
+                t = 1.0
+            w = t * t * (3.0 - 2.0 * t) * 0.36
+        if region_id[i] == 5:
+            w *= 0.65
+        if w > 1e-4:
+            w_n[i] = w
+            any_active = True
+    if not any_active:
+        return norms
+
+    cur = norms.copy()
+    nxt = np.empty_like(cur)
+    for _ in range(n_iters):
+        for i in range(n):
+            wi = w_n[i]
+            if wi <= 1e-4:
+                nxt[i, 0] = cur[i, 0]
+                nxt[i, 1] = cur[i, 1]
+                nxt[i, 2] = cur[i, 2]
+                continue
+            s = nbr_offsets[i]
+            e = nbr_offsets[i + 1]
+            deg = e - s
+            ax = 0.0
+            ay = 0.0
+            az = 0.0
+            for k in range(s, e):
+                nb = nbr_indices[k]
+                ax += cur[nb, 0]
+                ay += cur[nb, 1]
+                az += cur[nb, 2]
+            inv_d = 1.0 / deg
+            nx = cur[i, 0] * (1.0 - wi) + (ax * inv_d) * wi
+            ny = cur[i, 1] * (1.0 - wi) + (ay * inv_d) * wi
+            nz = cur[i, 2] * (1.0 - wi) + (az * inv_d) * wi
+            ln = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if ln > 1e-6:
+                inv_l = 1.0 / ln
+                nxt[i, 0] = nx * inv_l
+                nxt[i, 1] = ny * inv_l
+                nxt[i, 2] = nz * inv_l
+            else:
+                nxt[i, 0] = cur[i, 0]
+                nxt[i, 1] = cur[i, 1]
+                nxt[i, 2] = cur[i, 2]
+        cur, nxt = nxt, cur
+    return cur
+
+
+@jit_fast(cache=True)
 def _rot_dir_q(qw: float, qx: float, qy: float, qz: float, dx: float, dy: float, dz: float) -> Tuple[float, float, float]:
     uvx = qy * dz - qz * dy
     uvy = qz * dx - qx * dz
@@ -3728,5 +3925,8 @@ __all__ = [
     "sculpt_arm_anatomy_numba",
     "skin_dqs_numba",
     "taubin_smooth_numba",
+    "compute_rest_edge_avg_numba",
+    "smooth_compressed_skin_numba",
+    "regularize_stressed_normals_numba",
     "xpbd_solve_numba",
 ]

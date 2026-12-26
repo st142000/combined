@@ -191,8 +191,11 @@ vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN, float scale) {
     vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
     vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
     float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-10);
+    // Phase 65 UV-compression damping: prevents stretched/compressed joint triangles from destabilizing TBN
+    float uv_grad_p = length(duv1) + length(duv2);
+    float uv_damp = 1.0 - smoothstep(0.06, 0.22, uv_grad_p);
     vec3 tangentN = mapN * 2.0 - 1.0;
-    tangentN.xy *= scale;
+    tangentN.xy *= scale * uv_damp;
     mat3 TBN = mat3(T * invmax, B * invmax, N);
     return normalize(TBN * tangentN);
 }
@@ -410,11 +413,15 @@ void main() {
         float v_len_st = length(v_vec_st);
         vec3 V_st = (v_len_st > 1e-5) ? (v_vec_st / v_len_st) : vec3(0.0, 0.0, 1.0);
         float raw_ndv = dot(N_raw, V_st);
-        vec3 N_st = (raw_ndv < 0.0) ? -N_raw : N_raw;
+        // Phase 65 Fold-Safe Watertight Skin Normal:
+        // Never invert `-N_raw` on closed skin manifolds (`u_sss_strength > 0.12`) so compressed joint/facial
+        // folds darken organically instead of flipping toward the camera and flashing bright!
+        vec3 N_st = (u_sss_strength > 0.12) ? N_raw : ((raw_ndv < 0.0) ? -N_raw : N_raw);
         if (u_use_normal_tex != 0) {
             N_st = perturbNormal(N_st, v_world_pos, v_uv, texture(u_normal_tex, v_uv).rgb, u_normal_scale);
         }
         float NdotV_st = max(dot(N_st, V_st), 1e-4);
+        float n_var_st = length(fwidth(N_raw));
 
         float rough_st = clamp(u_roughness, 0.05, 0.95);
         if (u_use_roughness_tex != 0) {
@@ -457,7 +464,7 @@ void main() {
             float dark_t = clamp((0.76 - skin_luma) / 0.38, 0.0, 1.0);
             float fair_t = clamp((skin_luma - 0.78) / 0.14, 0.0, 1.0);
             vec3 sh_col = mix(vec3(0.540, 0.402, 0.352), vec3(0.425, 0.285, 0.238), dark_t);
-            vec3 hi_col = mix(vec3(1.042, 1.026, 1.012), vec3(0.968, 0.952, 0.940), fair_t);
+            vec3 hi_col = mix(vec3(1.012, 1.004, 0.996), vec3(0.962, 0.948, 0.936), fair_t);
             vec3 skin_form = mix(sh_col, hi_col, smoothstep(vec3(0.02), vec3(0.96), lit_s));
             vec3 lit_rgb = baseSrgb * skin_form;
 
@@ -487,21 +494,28 @@ void main() {
                 sss_glow += baseSrgb * vec3(1.10, 0.52, 0.36) * ear_trans * (0.045 * clamp(u_sss_strength * 3.0, 0.0, 1.0));
             }
 
-            // Phase 63 Global Velvety-Satin Skin Specular (broad organic peach-fuzz sheen, ZERO plastic/oily glare!)
+            // Phase 65 Global Stress-Proof Skin Specular + Toksvig Curvature Anti-Aliasing:
+            //   - Automatically widens effective roughness wherever `fwidth(N_raw)` spikes (compressed creases/ridges)
+            //   - Tints specular subtly with warm skin chroma so highlights never desaturate into white lines!
+            float crease_var = smoothstep(0.08, 0.42, n_var_st);
+            float rough_eff = clamp(rough_st + crease_var * 0.24, 0.08, 0.96);
             vec3 H_k = normalize(L_key + V_st);
             float ndh_k = max(dot(N_st, H_k), 0.0);
             float vdh_k = max(dot(V_st, H_k), 0.0);
             float ndl_pos = max(ndl_k, 0.0);
-            float F_sk = 0.028 + 0.972 * pow(1.0 - vdh_k, 5.0);
-            float D_lobe1 = D_GGX(ndh_k, max(0.42, rough_st * 1.04));
-            float D_lobe2 = D_GGX(ndh_k, min(0.96, rough_st + 0.30));
-            float spec_val = (0.45 * D_lobe1 + 0.55 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.32);
-            vec3 spec_st = vec3(1.0, 0.984, 0.968) * clamp(spec_val, 0.0, 0.09);
+            float F_sk = 0.026 + 0.974 * pow(1.0 - vdh_k, 5.0);
+            float D_lobe1 = D_GGX(ndh_k, max(0.44, rough_eff * 1.04));
+            float D_lobe2 = D_GGX(ndh_k, min(0.96, rough_eff + 0.30));
+            float spec_val = (0.45 * D_lobe1 + 0.55 * D_lobe2) * F_sk * ndl_pos * sss_vis * (u_specular_strength * 0.30) * (1.0 - 0.45 * crease_var);
+            vec3 spec_tint = mix(vec3(1.0, 0.984, 0.968), clamp(baseSrgb * 1.16, 0.0, 1.0), 0.40);
+            vec3 spec_st = spec_tint * clamp(spec_val, 0.0, 0.075);
 
-            // Subtle studio rim separation + delicate peach-fuzz edge scatter
-            float rim_vis = smoothstep(0.03, 0.28, raw_ndv) * (0.52 + 0.48 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0));
-            float rim_f = pow(1.0 - NdotV_st, 2.7) * (u_rim_strength * 1.25) * rim_vis;
-            outSrgb = clamp(lit_rgb + sss_glow + spec_st + u_rim_color * rim_f, 0.0, 1.0);
+            // Crease-suppressed warm subsurface rim separation (ZERO white lines inside stressed/compressed folds!)
+            float crease_damp = 1.0 - smoothstep(0.08, 0.36, n_var_st);
+            float rim_vis = smoothstep(0.05, 0.32, raw_ndv) * (0.45 + 0.55 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0)) * mix(0.35, 1.0, sss_vis) * crease_damp;
+            float rim_f = pow(1.0 - NdotV_st, 3.0) * (u_rim_strength * 0.85) * rim_vis;
+            vec3 rim_tint = mix(clamp(baseSrgb * 1.18, 0.0, 1.0), u_rim_color, 0.25);
+            outSrgb = clamp(lit_rgb + sss_glow + spec_st + rim_tint * rim_f, 0.0, 1.0);
         } else if (u_sss_strength > 0.03) {
             // Phase 52 Wet Dental Enamel & Oral Mucosa PBR (`mat_mouth`: `sss_strength ~ 0.08`):
             //   - Warm dentin subsurface wrap (red wraps wider than blue -> natural ivory shadow, ZERO cool grey!)
@@ -597,16 +611,18 @@ void main() {
             float ndh_cc = max(dot(N_st, H_cc), 0.0);
             float D_cc = D_GGX(ndh_cc, r_cc);
             float F_cc = 0.030 + 0.970 * pow(1.0 - max(dot(V_st, H_cc), 0.0), 5.0);
-            float cc_key = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.28);
+            float cc_key = D_cc * F_cc * max(ndl_k, 0.0) * (u_clearcoat * 0.16);
 
             vec3 H_cf = normalize(L_fill + V_st);
             float ndh_cf = max(dot(N_st, H_cf), 0.0);
             float D_cf = D_GGX(ndh_cf, max(0.065, r_cc * 1.35));
-            float cc_fill = D_cf * 0.028 * max(ndl_f, 0.0) * (u_clearcoat * 0.14);
+            float cc_fill = D_cf * 0.026 * max(ndl_f, 0.0) * (u_clearcoat * 0.12);
 
+            // Phase 67 Classic Studio 10:30 Off-Axis Catchlight + 4:30 Subtle Counter-Bounce
+            // (keeps top-center 12:00 iris cohesive so the pupil reads centered & locked on the camera!)
             vec3 R_ref = reflect(-V_st, N_st);
-            float win_ref = smoothstep(0.925, 0.988, dot(R_ref, normalize(vec3(-0.26, 0.48, 0.84)))) * (0.42 + 0.48 * iris_m);
-            float win_fill = smoothstep(0.945, 0.992, dot(R_ref, normalize(vec3(0.36, 0.30, 0.88)))) * 0.30;
+            float win_ref = smoothstep(0.942, 0.990, dot(R_ref, normalize(vec3(-0.46, 0.36, 0.81)))) * (0.44 + 0.50 * iris_m);
+            float win_fill = smoothstep(0.955, 0.993, dot(R_ref, normalize(vec3(0.44, -0.14, 0.89)))) * 0.22;
             float canopy_ref = smoothstep(0.42, 0.94, R_ref.y) * smoothstep(0.15, 0.78, R_ref.z) * (0.10 + 0.14 * iris_m);
             float fres_env = pow(1.0 - NdotV_st, 4.0) * (0.05 + 0.08 * iris_m) * smoothstep(0.05, 0.65, R_ref.y);
 

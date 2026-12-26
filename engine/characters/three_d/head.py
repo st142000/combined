@@ -598,6 +598,20 @@ def _eval_craniofacial_macro(
     x = x_rad * sin_phi
     z = sp.head_cz + z_prof * cos_phi
 
+    # Phase 69 Subtle Anatomical Malar Cheekbone Eminence beneath the lateral lower eyelid:
+    # Gently lifts the zygomatic cheek plane under `x ~ 0.50..0.68 * rx`, `y < eye_y` so the lateral
+    # lower eyelid glides smoothly onto the cheekbone instead of dropping off a steep step!
+    # Strictly 0.0 at `y >= eye_y` (`st_dn <= 0.02`) and minimal at `x = eye_x` (preserves Hertel/infraorbital vectors).
+    if st_dn > 0.02 and cos_phi > 0.30 and abs_sphi > 0.45:
+        malar_em = (
+            _smootherstep(0.02, 0.14, st_dn)
+            * _gauss(st_dn - 0.17, 0.14)
+            * _smootherstep(0.45, 0.55, abs_sphi)
+            * _gauss(abs_sphi - 0.61, 0.14)
+            * _smoothstep(0.30, 0.72, cos_phi)
+        )
+        z += sp.rx * (0.026 if not sp.is_child else 0.018) * malar_em
+
     # Silky studio Asaro/Loomis cheek-to-jaw planes (ultra-smooth continuous transition, zero blotchy cheek dents!)
     if st_dn > 0.22 and abs_sphi > 0.32:
         adult_def = 0.0 if sp.is_child else (0.35 if "round" in shape_name else 1.0)
@@ -616,6 +630,7 @@ def _eval_craniofacial_surface(
     sp: HeadLandmarkSpecs,
     config: Any,
     skip_eye_pocket: bool = False,
+    skip_nostril_dent: bool = False,
 ) -> Tuple[float, float, float, float]:
     """
     Evaluates a point `(x, y, z, ao)` on the studio-grade Loomis/Asaro/Ricketts 3D human head surface.
@@ -805,12 +820,13 @@ def _eval_craniofacial_surface(
             z -= f_mask * w_n_env * sp.rx * 0.012 * w_grv
             ao -= 0.014 * w_grv
 
-            # 3g. Restored Pre-Phase3m Soft Underside Teardrop Nostrils (`nares`)
-            nos_x = nw_eff * 0.43
-            nos_y = y_nbase + nose_h * 0.035 - 0.09 * (abs_x - nos_x)
-            w_nos = _gauss(abs_x - nos_x, nw_eff * 0.130) * _gauss(y - nos_y, nose_h * 0.062)
-            z -= f_mask * w_n_env * sp.rx * 0.030 * w_nos
-            ao -= 0.068 * w_nos
+            # 3g. Soft underside nostrils (disabled when Phase 70 welded 3D nostril vestibules are active!)
+            if not skip_nostril_dent:
+                nos_x = nw_eff * 0.43
+                nos_y = y_nbase + nose_h * 0.035 - 0.09 * (abs_x - nos_x)
+                w_nos = _gauss(abs_x - nos_x, nw_eff * 0.130) * _gauss(y - nos_y, nose_h * 0.062)
+                z -= f_mask * w_n_env * sp.rx * 0.030 * w_nos
+                ao -= 0.068 * w_nos
 
         # ── 4. Restrained Studio Profile (`image_e49e40.png`): Flat Philtrum, Trim Un-Curved Lips & Straight Vertical Chin ──
         dy_m = y - sp.mouth_y
@@ -1237,7 +1253,7 @@ def append_welded_head_and_neck_l0(
     #   - Medial column (`ix=4,8`) shifts slightly outward/softer so the upper nose flows into the medial canthus
     #     with a true ~40 deg human slope (ZERO vertical canyon or triangular inner-brow notch!)
     y_top_arch_fac = (1.92, 2.52, 2.74, 2.66, 2.12) if (not sp.is_child) else (1.82, 2.34, 2.52, 2.44, 2.02)
-    y_bot_arch_fac = (2.15, 2.70, 3.00, 2.90, 2.35) if (not sp.is_child) else (1.98, 2.48, 2.74, 2.64, 2.16)
+    y_bot_arch_fac = (2.25, 2.88, 3.22, 3.16, 2.65) if (not sp.is_child) else (1.98, 2.46, 2.70, 2.62, 2.22)
     for sgn_o in (-1.0, 1.0):
         for loc_i in range(5):
             ix_o = (8 + loc_i) if sgn_o > 0.0 else (4 - loc_i)
@@ -1255,6 +1271,11 @@ def append_welded_head_and_neck_l0(
                     x_new -= sgn_o * sp.eye_open_rx * 0.075
                 w_oy = 0.78 if loc_i in (0, 4) else 1.00
                 y_new = float(p_cur[1]) * (1.0 - w_oy) + float(y_tgt) * w_oy
+                # Phase 69 Anti-Fold Inferior Rim Guard: prevent bottom orbital portal `iy_e0` from ever
+                # folding onto the cheek grid row `iy_e0 - 1` on large-eyed presets (e.g., child)!
+                if iy_tgt == iy_e0 and (iy_e0 - 1) >= 0:
+                    y_bel = float(builder.verts[v_map[(ix_o, iy_e0 - 1, n_grid)]][1])
+                    y_new = max(y_new, y_bel + 0.25 * max(0.25, float(p_cur[1]) - y_bel))
                 sin_ps = max(-0.99, min(0.99, (y_new - sp.head_cy) / max(1e-4, sp.ry)))
                 vl_n = math.asin(sin_ps) / (0.5 * math.pi)
                 xr_n = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_n, sp, config)[0]))
@@ -1292,7 +1313,8 @@ def append_welded_head_and_neck_l0(
             # Front (+Z minus bilateral 4x2 eye portals), Back (-Z), Right/Left (+/-X minus bilateral 3x5 ear portals), Top (+Y), Bottom (-Y minus neck portal)
             in_eye_portal = (iy_e0 <= b < iy_e1) and ((0 <= a < 4) or (8 <= a < 12))
             in_mouth_portal = (iy_m0 <= b < iy_m1) and (ix_m0 <= a < ix_m1)
-            if (not in_eye_portal) and (not in_mouth_portal):
+            in_nostril_portal = (b == 2) and (a in (4, 7))
+            if (not in_eye_portal) and (not in_mouth_portal) and (not in_nostril_portal):
                 _add_fq((a, b, n_grid), (a + 1, b, n_grid), (a + 1, b + 1, n_grid), (a, b + 1, n_grid))
             _add_fq((a + 1, b, 0), (a, b, 0), (a, b + 1, 0), (a + 1, b + 1, 0))
             in_ear_portal = (iy_ear0 <= b < iy_ear1) and (iz_ear0 <= a < iz_ear1)
@@ -1332,6 +1354,13 @@ def append_welded_head_and_neck_l0(
             0.04 + 0.92 * max(0.0, min(1.0, 0.5 + phi_u / (2.0 * math.pi))),
             0.06 + 0.82 * (0.5 * (1.0 - max(-1.0, min(1.0, vl_u)))),
         )
+
+    def _eye_macro_z(x_w: float, y_w: float) -> float:
+        sin_ps = max(-0.99, min(0.99, (y_w - sp.head_cy) / max(1e-4, sp.ry)))
+        vl_m = math.asin(sin_ps) / (0.5 * math.pi)
+        xr_m = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_m, sp, config)[0]))
+        phi_m = math.asin(max(-0.985, min(0.985, x_w / xr_m)))
+        return float(_eval_craniofacial_macro(phi_m, vl_m, sp, config)[2])
 
     # Canonical 12-gon semantic stations around right eye (`sgn = +1`):
     #   k=0: medial canthus; k=1..5: lower lid (med->lat); k=6: lateral canthus; k=7..11: upper lid (lat->med)
@@ -1386,11 +1415,12 @@ def append_welded_head_and_neck_l0(
                 ay_4 = ay_u
                 r_4 = r_ball * (1.016 + cornea_pad * 0.96)
             elif is_lo:
-                # True ~1.8mm anatomical lower tarsal bevel catching overhead light cleanly (zero puffy under-eye bag!)
-                ay_3 = ay_l - math.radians(1.65) * (0.55 + 0.45 * open_e)
-                r_3 = r_ball * (1.020 + cornea_pad * 0.28 + 0.056)
+                # Phase 69 Refined Lower Tarsal Rim: sleek ~1.4mm lower bevel hugging the globe closely so the
+                # lateral lower eyelid never juts into a steep step above the cheekbone!
+                ay_3 = ay_l - math.radians(1.45) * (0.55 + 0.45 * open_e)
+                r_3 = r_ball * (1.018 + cornea_pad * 0.24 + 0.036)
                 ay_4 = ay_l
-                r_4 = r_ball * (1.014 + cornea_pad * 0.28)
+                r_4 = r_ball * (1.013 + cornea_pad * 0.24)
             elif is_med:
                 # Forward anterior lacrimal crest seating -> smooth ~42 deg slope from upper nose!
                 ay_c = 0.5 * (ay_u + ay_l) - math.radians(1.2)
@@ -1430,22 +1460,52 @@ def append_welded_head_and_neck_l0(
             #      onto the anterior cheek -> ZERO protruding bump AND ZERO bright diagonal lower-medial specular bowl!
             #    - Lateral Temple (`k=5,6,7`): Strictly monotonic Z flow (`p3 -> p2 -> p1 -> p0`, ZERO concave moat!).
             if is_up:
-                t_up_cr = 0.68 if k in (8, 9, 10) else 0.64
-                p2_k = p3_k * t_up_cr + p0_k * (1.0 - t_up_cr)
+                # Phase 69 Hermite C2 Upper Eyelid Architecture:
+                #   - `ring_1` seats tangentially on the smooth sub-brow macro plane (`+0.022*R` gentle fullness),
+                #     eliminating the sharp `-0.61` downward overhang cliff while keeping a refined supratarsal fold!
+                #   - `ring_2` forms a soft, anatomical supratarsal crease (`-0.095*R` tuck) that stays convex medially
+                #     and unfolds smoothly into a ripple-free dome during blinks!
                 cr_env = (0.48 + 0.52 * open_e) * (0.64 if k == 7 else (0.90 if k == 11 else 1.00))
-                # Distinct studio supratarsal crease valley (`0.142 * r_ball` tuck) + convex overhanging preseptal hood!
-                z_cr_cap = p3_k[2] - r_ball * (0.142 * cr_env)
+                t2_u = 0.66 if k in (8, 9, 10) else 0.62
+                t1_u = 0.34
+                p2_k = p0_k * (1.0 - t2_u) + p3_k * t2_u
+                p1_k = p0_k * (1.0 - t1_u) + p3_k * t1_u
+                mz0_u = _eye_macro_z(float(p0_k[0]), float(p0_k[1]))
+                mz1_u = _eye_macro_z(float(p1_k[0]), float(p1_k[1]))
+                dz0_u = float(p0_k[2]) - mz0_u
+                z_cr_cap = p3_k[2] - r_ball * (0.095 * cr_env)
                 dz_cr = p2_k[2] - z_cr_cap
-                p2_k[2] = 0.5 * (p2_k[2] + z_cr_cap - math.sqrt(dz_cr * dz_cr + 0.008))
-                p1_k = p0_k * 0.52 + p2_k * 0.48
-                p1_k[2] += r_ball * (0.044 * cr_env + 0.020 * med_br)
+                p2_k[2] = 0.5 * (p2_k[2] + z_cr_cap - math.sqrt(dz_cr * dz_cr + 0.018))
+                z1_herm = mz1_u + dz0_u * (1.0 - t1_u)
+                z1_lin = float(p0_k[2]) * 0.52 + float(p2_k[2]) * 0.48
+                p1_k[2] = 0.45 * z1_herm + 0.55 * z1_lin + r_ball * (0.022 * cr_env + 0.014 * med_br)
             elif is_lo:
-                # Sleek, bump-free human lower eyelid with gentle forward medial-palpebral support so `p3 -> p2 -> p1 -> p0`
-                # stays nearly flush with the anterior cheek (ZERO bright upward-facing concave mirror below inner eye!)
-                p2_k = p3_k * 0.58 + p0_k * 0.42
-                p2_k[2] += r_ball * (0.055 * med_br)
-                p1_k = p0_k * 0.52 + p2_k * 0.48
-                p1_k[2] += r_ball * (0.028 * med_br)
+                # Phase 69 Cubic-Hermite G1-Tangent Lower Eyelid (`ring_0 -> ring_1 -> ring_2 -> ring_3`):
+                # Evaluates Z relative to the exact analytical cheek surface `_eye_macro_z(x, y)` using a
+                # zero-start-slope cubic Hermite curve `h(t) = t^2 * (3 - 2*t)` (`h'(0) == 0`, `h'(1) == 0`) so
+                # `ring_0 -> ring_1` meets the anterior cheek with ZERO slope kink and ZERO under-eye shadow cut!
+                t1_l = 0.34
+                t2_l = 0.68
+                p1_k = p0_k * (1.0 - t1_l) + p3_k * t1_l
+                p2_k = p0_k * (1.0 - t2_l) + p3_k * t2_l
+                mz0_l = _eye_macro_z(float(p0_k[0]), float(p0_k[1]))
+                mz1_l = _eye_macro_z(float(p1_k[0]), float(p1_k[1]))
+                mz2_l = _eye_macro_z(float(p2_k[0]), float(p2_k[1]))
+                mz3_l = _eye_macro_z(float(p3_k[0]), float(p3_k[1]))
+                dz0_l = float(p0_k[2]) - mz0_l
+                dz3_l = float(p3_k[2]) - mz3_l
+                s1_l = t1_l * t1_l * (3.0 - 2.0 * t1_l)
+                s2_l = t2_l * t2_l * (3.0 - 2.0 * t2_l)
+                p1_k[2] = mz1_l + dz0_l + (dz3_l - dz0_l) * s1_l + r_ball * (0.016 * med_br)
+                p2_k[2] = mz2_l + dz0_l + (dz3_l - dz0_l) * s2_l + r_ball * (0.038 * med_br)
+                # Strict +Z-only eyeball clearance (never shifts X or Y downward -> guarantees monotonic Y!)
+                _r_req = r_ball * 1.032
+                for _pk in (p1_k, p2_k):
+                    _dxy2 = (_pk[0] - cx_e) ** 2 + (_pk[1] - cy_e) ** 2
+                    if _dxy2 < _r_req * _r_req:
+                        _z_min = cz_e + math.sqrt(_r_req * _r_req - _dxy2)
+                        if _pk[2] < _z_min:
+                            _pk[2] = _z_min
             elif is_med:
                 # Smooth 40-deg medial canthal saddle bridging upper nose sidewall cleanly into tear duct
                 p2_k = p3_k * 0.64 + p0_k * 0.36
@@ -1505,6 +1565,134 @@ def append_welded_head_and_neck_l0(
                 builder.add_quad(q0, q1, q2, q3, zone="head_eyelid_socket", uvs=[uv_cap] * 4, is_skin=True)
             else:
                 builder.add_quad(q1, q0, q3, q2, zone="head_eyelid_socket", uvs=[uv_cap] * 4, is_skin=True)
+
+    # ── Phase 70 Studio Welded 3D Recessed Nostril Vestibules & Sculpted Alar Rims ──
+    # Replaces bilateral nasal-base quads `(a=4, b=2)` (left) & `(a=7, b=2)` (right) with 4 concentric all-quad loops
+    # built on the macro skull surface (`n_ring_0 -> n_ring_1 [sculpted alar rim & sill] -> n_ring_2 [oblique inner bevel]
+    # -> n_ring_3 [recessed vestibule throat] -> n_ring_4 [watertight roof cap]`), then lifted cleanly once with the
+    # sculpted nasal pyramid in `apply_welded_head_detail_and_harmonic_neck`!
+    y_nas_n = float(sp.eye_y) + float(sp.ry) * 0.045
+    y_ntip_n = float(sp.nose_tip_y)
+    y_nbase_n = float(sp.nose_base_y)
+    nose_h_n = max(1e-4, y_nas_n - y_ntip_n)
+    nw_n = max(1e-4, float(sp.nose_w) * float(getattr(config, "nose_width", 1.0) if config else 1.0))
+
+    # Align the 10 L0 nasal-base frame vertices (`ix in 4..8, iy in 2..3`) on the base MACRO skull (`_eye_macro_z`)
+    # so `apply_welded_head_detail_and_harmonic_neck` projects nasal relief EXACTLY ONCE with zero double-bump!
+    y_n_bot = max(float(sp.mouth_y) + 0.52 * (y_nbase_n - float(sp.mouth_y)), y_nbase_n - 0.12 * nose_h_n)
+    y_n_top = y_ntip_n + (0.05 if sp.is_child else 0.06) * nose_h_n
+    y_row4_min = min(float(builder.verts[v_map[(ix_c, 4, n_grid)]][1]) for ix_c in (4, 5, 6, 7, 8))
+    y_n_top = min(y_n_top, y_row4_min - 0.85)
+    x_chk_r = min(float(builder.verts[v_map[(9, 2, n_grid)]][0]), float(builder.verts[v_map[(9, 3, n_grid)]][0]))
+    x_ala_out = min(nw_n * 0.90, x_chk_r - 0.55)
+    x_col_edg = nw_n * 0.20
+    for ix_n, x_tgt_n in ((4, -x_ala_out), (5, -x_col_edg), (6, 0.0), (7, +x_col_edg), (8, +x_ala_out)):
+        for iy_n, y_tgt_n in ((2, y_n_bot), (3, y_n_top)):
+            vid_n = v_map[(ix_n, iy_n, n_grid)]
+            z_tgt_n = _eye_macro_z(x_tgt_n, y_tgt_n)
+            builder.verts[vid_n] = [float(x_tgt_n), float(y_tgt_n), float(z_tgt_n)]
+
+    for sgn_n in (-1.0, 1.0):
+        # 4 CCW stations on right (`sgn=+1`), exact mirror on left (`sgn=-1`):
+        #   k=0: medial-bottom (columella sill), k=1: lateral-bottom (alar base),
+        #   k=2: lateral-top (alar wing arch),   k=3: medial-top (infratip / soft triangle)
+        if sgn_n > 0.0:
+            n_r0_keys = [(7, 2, n_grid), (8, 2, n_grid), (8, 3, n_grid), (7, 3, n_grid)]
+        else:
+            n_r0_keys = [(5, 2, n_grid), (4, 2, n_grid), (4, 3, n_grid), (5, 3, n_grid)]
+        n_ring_0 = [v_map[kn_i] for kn_i in n_r0_keys]
+        p0_pts = [np.asarray(builder.verts[vid], dtype=np.float64) for vid in n_ring_0]
+
+        # Ring 1: Sculpted convex outer alar rim, rounded cartilage hood & nostril sill on macro patch (0 bowties!)
+        uv_r1 = (
+            (0.20, 0.22),  # k=0: medial-bottom (columella sill)
+            (0.84, 0.22),  # k=1: lateral-bottom (alar base)
+            (0.76, 0.62),  # k=2: lateral-top (oblique alar wing arch)
+            (0.22, 0.66),  # k=3: medial-top (soft triangle)
+        )
+        p1_pts = []
+        n_ring_1: List[int] = []
+        for k_n, (uu_n, vv_n) in enumerate(uv_r1):
+            p_bilin = (
+                (1.0 - uu_n) * (1.0 - vv_n) * p0_pts[0]
+                + uu_n * (1.0 - vv_n) * p0_pts[1]
+                + uu_n * vv_n * p0_pts[2]
+                + (1.0 - uu_n) * vv_n * p0_pts[3]
+            )
+            xk, yk = float(p_bilin[0]), float(p_bilin[1])
+            dz_rim = float(sp.rx) * (0.008 if k_n in (2, 3) else 0.004)
+            zk = float(p_bilin[2]) + dz_rim
+            p1_pts.append(np.array([xk, yk, zk], dtype=np.float64))
+            n_ring_1.append(builder.add_vert((float(xk), float(yk), float(zk)), {b_head: 1.0}, tether=1.0, ao=1.0))
+
+        # Ring 2: Inner rounded alar lip bevel turning INWARD & slightly UPWARD (oblique ~22-deg teardrop opening!)
+        r2_specs = (
+            (0.30 * nw_n, y_nbase_n - 0.010 * nose_h_n, -0.15 * nw_n),
+            (0.66 * nw_n, y_nbase_n - 0.006 * nose_h_n, -0.16 * nw_n),
+            (0.58 * nw_n, y_nbase_n + 0.068 * nose_h_n, -0.22 * nw_n),
+            (0.30 * nw_n, y_nbase_n + 0.092 * nose_h_n, -0.20 * nw_n),
+        )
+        p2_pts = []
+        n_ring_2: List[int] = []
+        for k_n, (x_abs, y_k, dz_rel) in enumerate(r2_specs):
+            xk = sgn_n * x_abs
+            zk = float(p1_pts[k_n][2]) + dz_rel
+            p2_pts.append(np.array([xk, y_k, zk], dtype=np.float64))
+            n_ring_2.append(builder.add_vert((float(xk), float(y_k), float(zk)), {b_head: 1.0}, tether=1.0, ao=0.80))
+
+        # Ring 3: Mid recessed nasal vestibule throat sweeping UPWARD (+Y) and BACKWARD (-Z) inside the nasal pyramid!
+        r3_specs = (
+            (0.28 * nw_n, y_nbase_n + 0.155 * nose_h_n, -0.22 * nw_n),
+            (0.55 * nw_n, y_nbase_n + 0.145 * nose_h_n, -0.24 * nw_n),
+            (0.49 * nw_n, y_nbase_n + 0.215 * nose_h_n, -0.26 * nw_n),
+            (0.28 * nw_n, y_nbase_n + 0.235 * nose_h_n, -0.24 * nw_n),
+        )
+        p3_pts = []
+        n_ring_3: List[int] = []
+        for k_n, (x_abs, y_k, dz_rel) in enumerate(r3_specs):
+            xk = sgn_n * x_abs
+            zk = float(p2_pts[k_n][2]) + dz_rel
+            p3_pts.append(np.array([xk, y_k, zk], dtype=np.float64))
+            n_ring_3.append(builder.add_vert((float(xk), float(y_k), float(zk)), {b_head: 1.0}, tether=1.0, ao=0.34))
+
+        # Ring 4: Deepest closed watertight vestibule roof (`~2.4-3.4u` deep behind the sculpted alar rim!)
+        r4_specs = (
+            (0.27 * nw_n, y_nbase_n + 0.270 * nose_h_n, -0.17 * nw_n),
+            (0.45 * nw_n, y_nbase_n + 0.260 * nose_h_n, -0.17 * nw_n),
+            (0.42 * nw_n, y_nbase_n + 0.320 * nose_h_n, -0.19 * nw_n),
+            (0.27 * nw_n, y_nbase_n + 0.335 * nose_h_n, -0.19 * nw_n),
+        )
+        n_ring_4: List[int] = []
+        for k_n, (x_abs, y_k, dz_rel) in enumerate(r4_specs):
+            xk = sgn_n * x_abs
+            zk = float(p3_pts[k_n][2]) + dz_rel
+            n_ring_4.append(builder.add_vert((float(xk), float(y_k), float(zk)), {b_head: 1.0}, tether=1.0, ao=0.14))
+
+        uv_ncav = _eye_pt_uv(np.array([sgn_n * 0.45 * nw_n, y_nbase_n + 0.03 * nose_h_n, float(p1_pts[0][2])], dtype=np.float64))
+        nos_ring_chain = (
+            (n_ring_0, n_ring_1, "head_nostril_outer"),
+            (n_ring_1, n_ring_2, "head_nostril_rim"),
+            (n_ring_2, n_ring_3, "head_nostril_cavity"),
+            (n_ring_3, n_ring_4, "head_nostril_cavity"),
+        )
+        for ra, rb, zn_n in nos_ring_chain:
+            for k_n in range(4):
+                kn_n = (k_n + 1) % 4
+                if sgn_n > 0.0:
+                    q_ids = (ra[k_n], ra[kn_n], rb[kn_n], rb[k_n])
+                else:
+                    q_ids = (ra[kn_n], ra[k_n], rb[k_n], rb[kn_n])
+                if zn_n == "head_nostril_cavity":
+                    q_uvs = [uv_ncav] * 4
+                else:
+                    q_uvs = [_eye_pt_uv(np.asarray(builder.verts[vid], dtype=np.float64)) for vid in q_ids]
+                builder.add_quad(q_ids[0], q_ids[1], q_ids[2], q_ids[3], zone=zn_n, uvs=q_uvs, is_skin=True)
+
+        # Seal `n_ring_4` with a single watertight quad facing out of the vestibule (+Z)
+        if sgn_n > 0.0:
+            builder.add_quad(n_ring_4[0], n_ring_4[1], n_ring_4[2], n_ring_4[3], zone="head_nostril_cavity", uvs=[uv_ncav] * 4, is_skin=True)
+        else:
+            builder.add_quad(n_ring_4[3], n_ring_4[2], n_ring_4[1], n_ring_4[0], zone="head_nostril_cavity", uvs=[uv_ncav] * 4, is_skin=True)
 
     # ── Phase 44 Studio Welded Concentric Orbicularis Oris Mouth Portal & Watertight 3D Oral Cavity ──
     # Replaces the `10x2` (`24`-gon) mouth portal with 7 concentric all-quad loops (`ring_0 .. ring_6`)
@@ -2258,6 +2446,8 @@ def apply_welded_head_detail_and_harmonic_neck(
     mouth_seam_lo_sim: Optional[np.ndarray] = None,
     mouth_seam_ext_tris: Optional[np.ndarray] = None,
     mouth_seam_vert_idx: Optional[np.ndarray] = None,
+    is_nostril_rim_sim: Optional[np.ndarray] = None,
+    is_nostril_cav_sim: Optional[np.ndarray] = None,
 ) -> None:
     """
     Post-subdivision refinement for the welded Head + Neck + Body manifold:
@@ -2280,6 +2470,7 @@ def apply_welded_head_detail_and_harmonic_neck(
     ao_sim = np.ones(n_sv, dtype=np.float32)
     has_welded_eye_loops = (is_eyelid_inner_sim is not None) and bool(np.any(is_eyelid_inner_sim))
     has_welded_mouth = (mouth_vert_role is not None) and bool(np.any(mouth_vert_role > 0))
+    has_welded_nostrils = (is_nostril_cav_sim is not None) and bool(np.any(is_nostril_cav_sim))
     tint_rgb = np.ones((n_sv, 3), dtype=np.float32)
     if subdiv_levels >= 1 and np.any(is_head_skin_sim):
         pre_n = compute_normals_numba(sv, mesh.sim_tris)
@@ -2306,12 +2497,15 @@ def apply_welded_head_detail_and_harmonic_neck(
                     is_eyelid_rim_sim is not None and bool(is_eyelid_rim_sim[vi])
                 ):
                     continue
+            is_nos_rim_v = has_welded_nostrils and (is_nostril_rim_sim is not None) and bool(is_nostril_rim_sim[vi])
+            if has_welded_nostrils and bool(is_nostril_cav_sim[vi]) and (not is_nos_rim_v):
+                continue
             x = float(sv[vi, 0])
             y = float(sv[vi, 1])
             z = float(sv[vi, 2])
             is_ext_lip_v = has_welded_mouth and (1 <= int(mouth_vert_role[vi]) <= 3)
             nz_pre = float(pre_n[vi, 2])
-            if (not is_ext_lip_v) and nz_pre <= 0.22:
+            if (not is_ext_lip_v) and (not is_nos_rim_v) and nz_pre <= 0.22:
                 continue
             if y < y_lo:
                 continue
@@ -2321,7 +2515,7 @@ def apply_welded_head_detail_and_harmonic_neck(
             cphi = dz_c / max(1e-5, r_xz)
             if cphi <= 0.04:
                 continue
-            w_front_n = 1.0 if is_ext_lip_v else _smootherstep(0.18, 0.58, nz_pre)
+            w_front_n = 1.0 if (is_ext_lip_v or is_nos_rim_v) else _smootherstep(0.18, 0.58, nz_pre)
             w_snap = _smootherstep(0.04, 0.34, cphi) * _smootherstep(y_lo, y_hi, y) * w_front_n
             if has_welded_eye_loops:
                 r_e_env = math.hypot(
@@ -2341,7 +2535,11 @@ def apply_welded_head_detail_and_harmonic_neck(
                 x_rad_est = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, v_lat, sp, config)[0]))
                 phi = math.asin(max(-0.985, min(0.985, x / x_rad_est)))
             _, _, mz = _eval_craniofacial_macro(phi, v_lat, sp, config)
-            _, _, fz, ao_v = _eval_craniofacial_surface(phi, v_lat, sp, config, skip_eye_pocket=has_welded_eye_loops)
+            _, _, fz, ao_v = _eval_craniofacial_surface(
+                phi, v_lat, sp, config,
+                skip_eye_pocket=has_welded_eye_loops,
+                skip_nostril_dent=has_welded_nostrils,
+            )
             if is_ext_lip_v:
                 # Direct analytical `fz` projection cancels Catmull-Clark backward pullback from `m_ring_5`!
                 sv[vi, 2] = np.float32(z * (1.0 - w_snap) + fz * w_snap)
@@ -2570,7 +2768,11 @@ def apply_welded_head_detail_and_harmonic_neck(
                     vl_ps = max(-0.99, min(0.99, vl_ps + (py_s - my_ps) / (ry_s2 * 1.45)))
                     xr_ps = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_ps, sp, config)[0]))
                     phi_ps = math.asin(max(-0.985, min(0.985, px_s / xr_ps)))
-                _, _, fz_ps, _ = _eval_craniofacial_surface(phi_ps, vl_ps, sp, config, skip_eye_pocket=has_welded_eye_loops)
+                _, _, fz_ps, _ = _eval_craniofacial_surface(
+                    phi_ps, vl_ps, sp, config,
+                    skip_eye_pocket=has_welded_eye_loops,
+                    skip_nostril_dent=has_welded_nostrils,
+                )
                 return float(fz_ps)
 
             if mouth_seam_up_sim is not None and mouth_seam_lo_sim is not None:
@@ -2621,6 +2823,57 @@ def apply_welded_head_detail_and_harmonic_neck(
                     tint_rgb[vi, 1] = np.float32(0.54 * (1.0 - d_cav) + 0.070 * d_cav)
                     tint_rgb[vi, 2] = np.float32(0.55 * (1.0 - d_cav) + 0.080 * d_cav)
 
+        # Phase 70 Recessed 3D Nostril Vestibule Positioning & Warm Living Cavity AO:
+        # Lifts the deep vestibule smoothly with the nasal base protrusion while clamping strictly inside
+        # the outer nasal dorsum (`<= fz_outer - 0.65u`), then applies a smooth warm umber depth gradient!
+        if has_welded_nostrils:
+            nos_cav_idx = np.nonzero(is_nostril_cav_sim)[0]
+            if len(nos_cav_idx) > 0:
+                y_nb_ao = float(sp.nose_base_y)
+                nose_h_ao = max(1e-4, float(sp.eye_y) + float(sp.ry) * 0.045 - float(sp.nose_tip_y))
+                nw_ao = max(1e-4, float(sp.nose_w))
+
+                def _nose_delta_and_outer_z(px_n: float, py_n: float) -> Tuple[float, float]:
+                    sin_pn = max(-0.99, min(0.99, (py_n - float(sp.head_cy)) / max(1e-4, float(sp.ry))))
+                    vl_pn = math.asin(sin_pn) / (0.5 * math.pi)
+                    xr_pn = max(1e-4, abs(_eval_craniofacial_macro(0.5 * math.pi, vl_pn, sp, config)[0]))
+                    phi_pn = math.asin(max(-0.985, min(0.985, px_n / xr_pn)))
+                    _, _, mz_pn = _eval_craniofacial_macro(phi_pn, vl_pn, sp, config)
+                    _, _, fz_pn, _ = _eval_craniofacial_surface(
+                        phi_pn, vl_pn, sp, config, skip_eye_pocket=has_welded_eye_loops, skip_nostril_dent=True,
+                    )
+                    return float(fz_pn - mz_pn), float(fz_pn)
+
+                dz_base_ref, _ = _nose_delta_and_outer_z(0.45 * nw_ao, y_nb_ao + 0.04 * nose_h_ao)
+                for vi in nos_cav_idx:
+                    is_on_rim = (is_nostril_rim_sim is not None) and bool(is_nostril_rim_sim[vi])
+                    if not is_on_rim:
+                        px_n, py_n, pz_n = float(sv[vi, 0]), float(sv[vi, 1]), float(sv[vi, 2])
+                        _, fz_out = _nose_delta_and_outer_z(px_n, py_n)
+                        dy_up = max(0.0, py_n - (y_nb_ao + 0.04 * nose_h_ao))
+                        w_lift_c = 0.72 * (1.0 - 0.55 * _smootherstep(0.0, 0.30 * nose_h_ao, dy_up))
+                        z_new_c = min(pz_n + dz_base_ref * w_lift_c, fz_out - 0.65)
+                        sv[vi, 2] = np.float32(z_new_c)
+
+                rim_mask_n = (is_nostril_rim_sim & (~is_nostril_cav_sim)) if is_nostril_rim_sim is not None else None
+                z_rim_ref = (
+                    float(np.percentile(sv[rim_mask_n, 2], 70))
+                    if (rim_mask_n is not None and np.any(rim_mask_n))
+                    else float(sv[nos_cav_idx, 2].max())
+                )
+                for vi in nos_cav_idx:
+                    is_on_rim = (is_nostril_rim_sim is not None) and bool(is_nostril_rim_sim[vi])
+                    dz_in = max(0.0, z_rim_ref - float(sv[vi, 2]))
+                    dy_in = max(0.0, float(sv[vi, 1]) - (y_nb_ao + 0.04 * nose_h_ao))
+                    d_raw = math.hypot(dz_in / (0.62 * nw_ao), dy_in / (0.26 * nose_h_ao))
+                    d_nos = _smootherstep(0.04, 0.90, d_raw)
+                    if is_on_rim:
+                        d_nos = min(d_nos, 0.32)
+                    ao_sim[vi] = np.float32(0.86 * (1.0 - d_nos) + 0.14 * d_nos)
+                    tint_rgb[vi, 0] = np.float32(0.90 * (1.0 - d_nos) + 0.28 * d_nos)
+                    tint_rgb[vi, 1] = np.float32(0.76 * (1.0 - d_nos) + 0.16 * d_nos)
+                    tint_rgb[vi, 2] = np.float32(0.72 * (1.0 - d_nos) + 0.14 * d_nos)
+
         # Propagate refined facial AO, eyelid margin tint & exact front-face UVs onto head_skin render vertices
         if np.any(tri_mask_head_skin):
             hs_ridx = np.unique(mesh.render_tris[tri_mask_head_skin])
@@ -2639,6 +2892,8 @@ def apply_welded_head_detail_and_harmonic_neck(
                 if is_ear_sim is not None and bool(is_ear_sim[si]):
                     continue
                 if has_welded_eye_loops and is_eyelid_socket_sim is not None and bool(is_eyelid_socket_sim[si]) and not (is_eyelid_rim_sim is not None and bool(is_eyelid_rim_sim[si])):
+                    continue
+                if has_welded_nostrils and bool(is_nostril_cav_sim[si]) and not (is_nostril_rim_sim is not None and bool(is_nostril_rim_sim[si])):
                     continue
                 m_role_u = int(mouth_vert_role[si]) if has_welded_mouth else 0
                 if 4 <= m_role_u <= 6:
@@ -3399,7 +3654,7 @@ def _eyeball_alpha_to_r_uv(alpha: float) -> float:
     return min(0.49, 0.49 * (t_a ** 0.58))
 
 
-def _eye_optical_params(sp: HeadLandmarkSpecs, config: Any) -> Tuple[float, float, float]:
+def _eye_optical_params(sp: Optional[HeadLandmarkSpecs], config: Any) -> Tuple[float, float, float]:
     """
     Returns exact ophthalmological angles `(up_lid_deg, lo_lid_deg, iris_alpha_deg)` for relaxed
     human neutral gaze:
@@ -3408,15 +3663,27 @@ def _eye_optical_params(sp: HeadLandmarkSpecs, config: Any) -> Tuple[float, floa
       - Iris diameter spans ~40-42% of visible palpebral fissure width (~29% crisp sclera each side).
     """
     cid = str(getattr(config, "character_id", "") or "") if config is not None else ""
+    is_child = (
+        bool(sp.is_child)
+        if sp is not None
+        else (
+            cid == "child"
+            or (
+                config is not None
+                and getattr(config, "body_type", None) is not None
+                and str(getattr(config.body_type, "value", "")).lower() == "child"
+            )
+        )
+    )
     is_fem = (
         str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
         or cid in ("woman_leader", "flavia", "female")
     ) if config is not None else False
-    if sp.is_child:
-        return (18.6, 22.4, 24.6)
+    if is_child:
+        return (19.6, 21.8, 24.4)
     if is_fem:
-        return (15.8, 19.8, 22.8)
-    return (15.0, 19.6, 22.8)
+        return (17.2, 19.2, 22.6)
+    return (16.6, 19.0, 22.4)
 
 
 def _eval_palpebral_opening(
@@ -5115,17 +5382,7 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
                 AntiAlias=True,
             ),
         )
-        canvas.drawPath(
-            lo_cr_p,
-            skia.Paint(
-                Color=skia.ColorSetARGB(6, *skin_warm_sh),
-                Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(1.6, S * 0.0034),
-                StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, S * 0.0036),
-                AntiAlias=True,
-            ),
-        )
+        # Lower-lid contour comes 100% from smooth 3D periorbital shading (zero painted under-eye line!)
 
         # Sculpted lateral temple & sub-malar cheek plane turn (matches studio portrait side-plane falloff)
         tx_p, ty_p = _face_xy_to_uv_px(sgn * sp.rx * 0.78, sp.brow_y + sp.ry * 0.16)
@@ -5214,27 +5471,7 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         )
         canvas.drawCircle(jx, jy, jr, skia.Paint(Shader=jg, AntiAlias=True))
 
-    # Warm, organically feathered underside nostril shadows tucked strictly INSIDE the inferior nasal base plane
-    # (zero hard grey horizontal dashes floating on the front face!)
-    nos_sh = (
-        clamp_u8(int(skin_rgb[0] * 0.40)),
-        clamp_u8(int(skin_rgb[1] * 0.25)),
-        clamp_u8(int(skin_rgb[2] * 0.21)),
-    )
-    for sgn in (-1.0, 1.0):
-        nsx, nsy = _face_xy_to_uv_px(sgn * sp.nose_w * 0.43, sp.nose_base_y + nose_h_u * 0.030)
-        canvas.save()
-        canvas.translate(nsx, nsy)
-        canvas.rotate(13.0 if sgn > 0.0 else -13.0)
-        canvas.scale(1.0, 0.40)
-        nr_nos = S * 0.0062
-        ng_nos = skia.GradientShader.MakeRadial(
-            center=skia.Point(0.0, 0.0), radius=nr_nos,
-            colors=[skia.ColorSetARGB(148, *nos_sh), skia.ColorSetARGB(72, *skin_deep_sh), skia.ColorSetARGB(0, *skin_deep_sh)],
-            positions=[0.0, 0.56, 1.0],
-        )
-        canvas.drawCircle(0.0, 0.0, nr_nos, skia.Paint(Shader=ng_nos, AntiAlias=True))
-        canvas.restore()
+    # Phase 70: Real 3D recessed nostril vestibules + cavity AO drive depth & parallax cleanly (zero flat painted nostril dots!)
 
     # 3. Studio Sculpted M-Shaped Cupid's-Bow Lips (soft satin vermilion fade, ZERO dark corner smudges!)
     up_lip_rgb, part_rgb, lo_lip_rgb = _lip_palette((180, 95, 92), cfg)
@@ -5340,20 +5577,7 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
                 AntiAlias=True,
             ),
         )
-        p_scm_hi = skia.Path()
-        p_scm_hi.moveTo((0.50 + sgn_n * 0.038) * S, 0.952 * S)
-        p_scm_hi.lineTo((0.50 + sgn_n * 0.098) * S, 0.916 * S)
-        canvas.drawPath(
-            p_scm_hi,
-            skia.Paint(
-                Color=skia.ColorSetARGB(14, *skin_hi_rgb),
-                Style=skia.Paint.kStroke_Style,
-                StrokeWidth=max(1.5, 0.011 * S),
-                StrokeCap=skia.Paint.kRound_Cap,
-                MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, 0.004 * S),
-                AntiAlias=True,
-            ),
-        )
+
     canvas.restore()
 
     # 3a. Feathered studio scalp hairline root blend (`hair_style != BALD`) so 3D hair roots melt organically
@@ -5621,7 +5845,7 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_ah,
             skia.Paint(
-                Color=skia.ColorSetARGB(86, *ear_hi),
+                Color=skia.ColorSetARGB(46, *ear_hi),
                 Style=skia.Paint.kStroke_Style,
                 StrokeWidth=max(1.7, 0.105 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
@@ -5641,7 +5865,7 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_ic,
             skia.Paint(
-                Color=skia.ColorSetARGB(82, *ear_hi),
+                Color=skia.ColorSetARGB(44, *ear_hi),
                 Style=skia.Paint.kStroke_Style,
                 StrokeWidth=max(1.4, 0.076 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
@@ -5662,7 +5886,7 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_cr,
             skia.Paint(
-                Color=skia.ColorSetARGB(78, *ear_hi),
+                Color=skia.ColorSetARGB(42, *ear_hi),
                 Style=skia.Paint.kStroke_Style,
                 StrokeWidth=max(1.3, 0.072 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
@@ -5681,7 +5905,7 @@ def draw_head_3d_atlas(atlas: Surface, head: Head3DData, cfg: Any) -> None:
         canvas.drawPath(
             p_hr,
             skia.Paint(
-                Color=skia.ColorSetARGB(92, *ear_hi),
+                Color=skia.ColorSetARGB(48, *ear_hi),
                 Style=skia.Paint.kStroke_Style,
                 StrokeWidth=max(1.7, 0.096 * rv_px),
                 StrokeCap=skia.Paint.kRound_Cap,
@@ -6181,6 +6405,14 @@ def build_head_3d_roughness_map(
     rough = np.maximum(0.62, rough)
     rough = np.maximum(0.59, rough - 0.050 * ntip_tz)
     rough = np.maximum(0.54, rough - 0.100 * lip_lo)
+    # Matte interior nasal vestibule roughness (`~0.88`, zero specular glare inside recessed nostrils!)
+    nos_cav_r = np.exp(
+        -0.5 * (
+            ((np.abs(x_w) - float(sp.nose_w) * 0.46) / max(0.22, float(sp.nose_w) * 0.14)) ** 2
+            + ((y_w - (float(sp.nose_base_y) + (float(sp.eye_y) + ry * 0.045 - float(sp.nose_tip_y)) * 0.040)) / max(0.20, ry * 0.022)) ** 2
+        )
+    )
+    rough = np.minimum(0.92, rough + 0.26 * nos_cav_r)
 
     # Full periorbital matte-satin mask covering upper & lower eyelids + medial tear troughs (`rough ~ 0.72..0.74`)
     periorb_matte = np.exp(
@@ -6444,7 +6676,8 @@ def draw_eyeball_3d_atlas(atlas: Surface, cfg: Any) -> None:
     )
     p_mul = max(0.70, min(1.35, float(getattr(cfg, "pupil_size", 1.0) if cfg else 1.0)))
 
-    alpha_iris_rad = math.radians(24.6 if is_child else 22.8)
+    _, _, _iris_deg_a = _eye_optical_params(None, cfg)
+    alpha_iris_rad = math.radians(_iris_deg_a)
     r_iris = _eyeball_alpha_to_r_uv(alpha_iris_rad) * S
     r_pupil = _eyeball_alpha_to_r_uv(alpha_iris_rad * 0.340 * p_mul) * S
 
@@ -6620,6 +6853,12 @@ def deform_head_3d(
     )
     rig_cfg_f = getattr(rig, "config", None)
     yaw_l, pitch_l, yaw_r, pitch_r = resolve_eye_gaze_angles_3d(rig)
+    # Phase 67 Alert Direct-Contact Neutral Gaze Lift (`+1.6 deg` at straight-ahead neutral,
+    # fading smoothly to `0.0 deg` under explicit look-up/down or `look_at()` pitch overrides)
+    _alert_rad = math.radians(1.6)
+    _fade_rad = math.radians(6.0)
+    pitch_l = pitch_l + _alert_rad * max(0.0, 1.0 - abs(pitch_l) / _fade_rad)
+    pitch_r = pitch_r + _alert_rad * max(0.0, 1.0 - abs(pitch_r) / _fade_rad)
     f_state = resolve_facial_state_3d(rig)
     head._dyn_facial_state = f_state
     head._dyn_facial_config = rig_cfg_f
