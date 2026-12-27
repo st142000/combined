@@ -3583,11 +3583,19 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
                 _update_gl_mesh_geom(mesh_garment_rarm_low, garment_rarm_v_idx, g_ren_v, g_ren_n, dyn_garment_cols)
         dyn_leg_cols = None
         if garment is not None and is_bare_hyb:
+            _pel_b_sh = BONE_INDEX["pelvis"]
+            _p_up_sh = _quat_rotate_vec(posed_quats[_pel_b_sh], np.array([0.0, 1.0, 0.0], dtype=np.float32))
+            _p_org_sh = skin_dqs_numba(
+                np.zeros((1, 3), dtype=np.float32),
+                np.array([[_pel_b_sh, 0, 0, 0]], dtype=np.int32),
+                np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+                dq_r, dq_d,
+            )[0]
             dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
                 leg_v,
                 legs_data.mesh.render_colors,
-                t_pos_sh,
-                c_up_sh,
+                _p_org_sh,
+                _p_up_sh,
                 float(rp.torso_h),
                 float(rp.arm_r),
                 float(rp.torso_w),

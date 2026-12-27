@@ -418,3 +418,47 @@ def test_phase74_xpbd_thigh_contact_pelvic_rhythm_and_c2_spine() -> None:
     assert float(gv_w[m_gfl, 2].max() - lv_w[m_lfl, 2].max()) <= 3.2, (
         f"Walk 0.0 jacket front protrudes too far ahead of thigh ({gv_w[m_gfl,2].max():.1f} vs {lv_w[m_lfl,2].max():.1f})"
     )
+
+
+def test_phase75_realistic_seated_butt_contour_and_clean_hip_shading() -> None:
+    """Locks Phase 75: flat seated weight-bearing underside, full rounded rear glute cheek, and zero dark hip stripe."""
+    from engine.characters.three_d.cloth_solver import compute_hem_cast_shadow_on_legs_numba
+    from engine.characters.three_d.pose import quat_rotate_vec
+    from engine.characters.three_d.skinning import skin_dqs_numba
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    th = float(rp.torso_h)
+    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
+    l_rest = ch.legs.mesh.sim_verts[ch.legs.mesh.render_sim_idx].astype(np.float64)
+
+    ch.reset_pose().pose_sit(progress=1.0)
+    d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    lv = d.legs_verts.astype(np.float64)
+
+    m_side = (l_rest[:, 0] > 2.0) & (l_rest[:, 1] > -75.0) & (l_rest[:, 1] < -25.0)
+    sz = lv[m_side, 2]
+    sy = lv[m_side, 1]
+    y_thigh_bot = float(sy[(sz >= -26.0) & (sz <= -14.0)].min())
+    y_butt_mid = float(sy[(sz >= -44.0) & (sz <= -36.0)].min())
+    y_butt_rear = float(sy[(sz >= -50.0) & (sz <= -44.0)].min())
+    assert abs(y_butt_mid - y_thigh_bot) <= 1.8, f"Mid-butt step vs thigh bottom too large ({y_butt_mid:.2f} vs {y_thigh_bot:.2f})"
+    assert y_butt_rear <= y_thigh_bot + 1.6, f"Rear butt scooped upward into diagonal wedge ({y_butt_rear:.2f} vs {y_thigh_bot:.2f})"
+
+    m_rear_g = (np.abs(l_rest[:, 0] - hip_x) < 4.0) & (l_rest[:, 2] < -4.0) & (l_rest[:, 1] > -46.0) & (l_rest[:, 1] < -32.0)
+    assert float(lv[m_rear_g, 2].min()) <= -51.5, f"Seated rear buttock lacks rounded fullness (min Z={lv[m_rear_g, 2].min():.2f})"
+
+    pel_b = BONE_INDEX["pelvis"]
+    p_up = quat_rotate_vec(d.posed_quats[pel_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
+    p_org = skin_dqs_numba(
+        np.zeros((1, 3), dtype=np.float32),
+        np.array([[pel_b, 0, 0, 0]], dtype=np.int32),
+        np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+        d.dq_r, d.dq_d,
+    )[0]
+    bc = ch.legs.mesh.render_colors
+    dc = compute_hem_cast_shadow_on_legs_numba(d.legs_verts, bc, p_org, p_up, th, float(rp.arm_r), float(rp.torso_w))
+    m_lat_hip = (l_rest[:, 0] > 18.0) & (np.abs(l_rest[:, 2]) < 2.5) & (l_rest[:, 1] > -52.0) & (l_rest[:, 1] < -38.0)
+    assert float(np.max(bc[m_lat_hip, 0] - dc[m_lat_hip, 0])) <= 0.17, "Dark stripe across seated lateral hip!"
+    m_knee = np.linalg.norm(l_rest - rp.bone_heads[BONE_INDEX["shin_R"]][None, :], axis=1) < 15.0
+    assert float(np.max(np.abs(dc[m_knee, :3] - bc[m_knee, :3]))) < 1e-3

@@ -712,11 +712,11 @@ class Character3DRenderer:
         garment = ch.garment
         legs = ch.legs
         rp = body.mesh.rest_pose
-        sc_b = BONE_INDEX["spine_chest"]
-        c_up = quat_rotate_vec(d.posed_quats[sc_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
-        t_pos = skin_dqs_numba(
+        pel_b = BONE_INDEX["pelvis"]
+        p_up = quat_rotate_vec(d.posed_quats[pel_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
+        p_org = skin_dqs_numba(
             np.zeros((1, 3), dtype=np.float32),
-            np.array([[sc_b, 0, 0, 0]], dtype=np.int32),
+            np.array([[pel_b, 0, 0, 0]], dtype=np.int32),
             np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
             d.dq_r, d.dq_d,
         )[0]
@@ -725,7 +725,7 @@ class Character3DRenderer:
         dyn_grm_cols = garment.mesh.render_colors if garment is not None else None
         if garment is not None:
             dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
-                d.legs_verts, dyn_leg_cols, t_pos, c_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
+                d.legs_verts, dyn_leg_cols, p_org, p_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
             )
             if d.garment_verts is not None and d.garment_norms is not None:
                 gm = garment.mesh

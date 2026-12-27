@@ -372,10 +372,10 @@ def evaluate_sit_pose(
     # flexion so the ribcage stays poised upright and ischial glutes tuck cleanly underneath the seat!
     mid_lean = 20.0 * math.sin(math.pi * p)
     p_s = p * p * (3.0 - 2.0 * p)
-    post_tilt = -14.0 * p_s
+    post_tilt = -10.2 * p_s
     pel_rx = mid_lean * 0.28 + post_tilt
-    sl_rx = mid_lean * 0.42 - post_tilt * 0.78 + 1.5 * p_s
-    sc_rx = mid_lean * 0.30 - post_tilt * 0.22 + 1.0 * p_s
+    sl_rx = mid_lean * 0.42 - post_tilt * 0.74 + 1.5 * p_s
+    sc_rx = mid_lean * 0.30 - post_tilt * 0.26 + 1.0 * p_s
     tot_chest = pel_rx + sl_rx + sc_rx
     pose.set_bone_euler("pelvis", rx_deg=pel_rx)
     pose.set_bone_euler("spine_lower", rx_deg=sl_rx)

@@ -765,13 +765,15 @@ def draw_legs_3d_atlas(atlas: Surface, cfg: Any) -> None:
             canvas.drawRect(sg_rect, skia.Paint(Shader=sg_fade, BlendMode=skia.BlendMode.kDstIn, AntiAlias=True))
             canvas.restore()
 
-        # Downward jacket/shirt overhang cast shadow strictly on upper trouser top (0..16% UV)
-        y_hem0 = (v0 + (v1 - v0) * 0.072) * S
-        y_hem1 = (v0 + (v1 - v0) * 0.165) * S
+        # Ultra-subtle waistband shading strictly above the hip pivot (0..7.5% UV); live 3D hem shadows
+        # are cast dynamically in world space (`compute_hem_cast_shadow_on_legs_numba`) so sitting never
+        # drags a dark baked horizontal bar vertically down across the seated buttock!
+        y_hem0 = (v0 + (v1 - v0) * 0.035) * S
+        y_hem1 = (v0 + (v1 - v0) * 0.082) * S
         hem_sh = skia.GradientShader.MakeLinear(
             points=[skia.Point(0.0, y_hem0), skia.Point(0.0, y_hem1)],
-            colors=[_parse_color((6, 8, 16, 95)), _parse_color((6, 8, 16, 36)), _parse_color((6, 8, 16, 0))],
-            positions=[0.0, 0.45, 1.0],
+            colors=[_parse_color((6, 8, 16, 26)), _parse_color((6, 8, 16, 0))],
+            positions=[0.0, 1.0],
         )
         canvas.drawRect(skia.Rect(qx0, qy0, qx1, y_hem1), skia.Paint(Shader=hem_sh, AntiAlias=True))
 
@@ -1111,34 +1113,36 @@ def _build_hip_flex_psd_deltas(
     is_left: bool,
 ) -> np.ndarray:
     """
-    Precomputes smooth C-inf rest-space Pose-Space Deformation (PSD) corrective deltas
+    Precomputes volume-conserving rest-space Pose-Space Deformation (PSD) corrective deltas
     for 90-deg forward hip flexion on `thigh_L` or `thigh_R`.
 
-    Applied in rest space BEFORE DQS & `deform_analytical_legs_numba`, strictly confined
-    to the proximal hip socket (`s < 0.37 * uleg_len`) so mid-thigh shafts preserve 100% radius:
-      - Rest pose (`alpha_fwd == 0`): exact 0.00000u drift.
-      - Posterior glute (`z < 0`): smoothly flattens the excessive diagonal lever arm around
-        the gluteal apex so seated glutes stay cleanly flush with the thigh underside.
-      - Anterior inguinal crease (`z > 0`): gently cushions the lap fold without creating
-        discontinuous post-skinning edges or triangle inversions.
+    Biomechanical seated buttock conservation (applied in rest space BEFORE DQS):
+      - Rest pose (`alpha_fwd == 0`): exact `0.00000u` drift.
+      - Upper/mid gluteal cheek (`y_r ~ -33..-44`, `z < 0`): preserves FULL rounded posterior
+        glute volume (`-Z`) while gently expanding downward & slightly laterally (`+sx`) so
+        the seated butt forms a natural, full, flat-bottomed chair silhouette (ZERO diagonal wedge!).
+      - Infragluteal / proximal hamstring junction (`y_r ~ -44..-53`, `z < 0`): softly lifts the
+        diagonal lever-arm droop flush onto the horizontal thigh underside with zero crease.
+      - Anterior inguinal crease (`z > 0`): gentle cushion with zero mid-thigh shaft drift (`s < 0.37*L1`).
     """
     n_v = len(verts)
     deltas = np.zeros((n_v, 3), dtype=np.float32)
     th = float(rest.torso_h)
     lr = float(rest.leg_r)
+    ul = float(rest.uleg_len)
     t_b = BONE_INDEX["thigh_L" if is_left else "thigh_R"]
     tw_b = BONE_INDEX["thigh_twist_L" if is_left else "thigh_twist_R"]
     H0 = rest.bone_heads[t_b].astype(np.float64)
     sx = -1.0 if is_left else 1.0
 
     w_prox = np.sum(np.where((bone_ids == t_b) | (bone_ids == tw_b), bone_weights, 0.0), axis=1).astype(np.float64)
-    s_lim_p = float(rest.uleg_len) * 0.37
-    s_span_p = max(1e-4, float(rest.uleg_len) * 0.09)
-    s_lim_a = float(rest.uleg_len) * 0.27
-    s_span_a = max(1e-4, float(rest.uleg_len) * 0.15)
+    s_lim_p = ul * 0.37
+    s_span_p = max(1e-4, ul * 0.10)
+    s_lim_a = ul * 0.27
+    s_span_a = max(1e-4, ul * 0.15)
     for vi in range(n_v):
         wp = float(w_prox[vi])
-        if wp <= 0.03 or wp >= 0.97:
+        if wp <= 0.02 or wp >= 0.97:
             continue
         x0, y0, z0 = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
         ux = (sx * x0 + lr * 0.30) / (lr * 0.55)
@@ -1154,20 +1158,43 @@ def _build_hip_flex_psd_deltas(
         if s_fem >= s_lim_p:
             continue
         r_yz = math.hypot(ry, rz)
-        if r_yz < lr * 0.72:
+        if r_yz < lr * 0.65:
             continue
 
         if rz < 0.0:
             u_sf = (s_lim_p - s_fem) / s_span_p
             w_sf = 1.0 if u_sf >= 1.0 else u_sf * u_sf * (3.0 - 2.0 * u_sf)
-            w_wt = math.sin(math.pi * wp)
-            y_ctr = -th * 0.135
-            wy = math.exp(-(((ry - y_ctr) / (th * 0.18)) ** 2))
-            w_ang = min(1.0, (-rz) / r_yz) ** 0.78
-            excess = max(0.0, r_yz - lr * 0.72)
-            mag = min(excess * 1.00, lr * 0.94) * math.pow(w_wt, 0.65) * w_sf * wy * w_ang * w_side
-            deltas[vi, 1] = float(-mag * (ry / r_yz))
-            deltas[vi, 2] = float(-mag * (rz / r_yz))
+            w_ang = min(1.0, (-rz) / r_yz) ** 0.90
+            a_eff = wp * math.radians(82.0)
+            ca, sa = math.cos(a_eff), math.sin(a_eff)
+            y_rot = ry * ca + rz * sa
+            z_rot = -ry * sa + rz * ca
+
+            dy_posed = 0.0
+            dz_posed = 0.0
+            y_floor = -lr * 0.915
+            if y_rot < y_floor:
+                dy_posed = (y_floor - y_rot) * 0.96
+            elif z_rot < -lr * 0.60 and s_fem > -lr * 0.20:
+                u_bk = min(1.0, (-z_rot - lr * 0.60) / (lr * 0.70))
+                w_bk = u_bk * u_bk * (3.0 - 2.0 * u_bk)
+                w_cheek = math.exp(-(((s_fem - lr * 0.55) / (lr * 0.58)) ** 2))
+                gap_to_seat = max(0.0, y_rot - (y_floor + lr * 0.14))
+                dy_posed = -min(gap_to_seat * 0.72, lr * 0.40) * w_bk * w_cheek
+                dz_posed = -lr * 0.22 * w_bk * w_cheek
+
+            w_env = w_sf * w_ang * w_side * min(1.0, wp / 0.14)
+            d_ry = (dy_posed * ca - dz_posed * sa) * w_env
+            d_rz = (dy_posed * sa + dz_posed * ca) * w_env
+
+            w_sp_lat = math.sin(math.pi * wp) * w_sf * w_ang * w_side
+            x_rel = sx * x0 - abs(float(H0[0]))
+            w_out = max(0.0, min(1.0, (x_rel + lr * 0.50) / (lr * 1.40)))
+            d_rx = sx * lr * 0.065 * w_sp_lat * w_out
+
+            deltas[vi, 0] = float(d_rx)
+            deltas[vi, 1] = float(d_ry)
+            deltas[vi, 2] = float(d_rz)
         elif s_fem < s_lim_a:
             u_sa = (s_lim_a - s_fem) / s_span_a
             w_sa = 1.0 if u_sa >= 1.0 else u_sa * u_sa * (3.0 - 2.0 * u_sa)
@@ -1640,7 +1667,7 @@ def deform_connected_legs(
     ):
         s_verts = taubin_smooth_numba(
             s_verts, legs_data.nbr_offsets, legs_data.nbr_indices,
-            legs_data.hip_smooth_weights, 4, 0.28, -0.292,
+            legs_data.hip_smooth_weights, 6, 0.30, -0.312,
         )
 
     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)

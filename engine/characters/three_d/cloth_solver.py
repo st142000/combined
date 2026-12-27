@@ -1117,11 +1117,11 @@ def compute_hem_cast_shadow_on_legs_numba(
     tx, ty, tz = t_pos[0], t_pos[1], t_pos[2]
     cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
     y_hem = -torso_h * 0.495
-    span = arm_r * 0.62
-    top_fade = arm_r * 0.24
-    r_hem = torso_w * 0.56 if torso_w > 1e-3 else torso_h * 0.42
-    r_in = r_hem * 0.85
-    r_out = r_hem * 1.18
+    span = arm_r * 0.95
+    top_fade = arm_r * 0.40
+    r_hem = torso_w * 0.54 if torso_w > 1e-3 else torso_h * 0.40
+    r_in = r_hem * 0.76
+    r_out = r_hem * 1.08
     r_span = max(1e-4, r_out - r_in)
 
     for i in range(n):
@@ -1147,7 +1147,7 @@ def compute_hem_cast_shadow_on_legs_numba(
                 else:
                     u = 1.0 - dy / span
                     w_vert = u * u
-                occ = 0.34 * w_vert * w_rad
+                occ = 0.16 * w_vert * w_rad
                 out_cols[i, 0] *= (1.0 - occ)
                 out_cols[i, 1] *= (1.0 - occ)
                 out_cols[i, 2] *= (1.0 - occ * 0.94)
@@ -1267,7 +1267,7 @@ def apply_skirt_helper_bones_numba(
     w_seat_b = 0.0 if u_seat_b <= 0.0 else (1.0 if u_seat_b >= 1.0 else u_seat_b * u_seat_b * (3.0 - 2.0 * u_seat_b))
     ang_bl = min(0.78, ext_l * 0.68)
     ang_br = min(0.78, ext_r * 0.68)
-    seat_hug_b = 0.22 * w_seat_b
+    seat_hug_b = 0.10 * w_seat_b
     flr_l = -min(0.42, abd_l * 0.65 + flex_l * 0.04)
     flr_r = min(0.42, abd_r * 0.65 + flex_r * 0.04)
 

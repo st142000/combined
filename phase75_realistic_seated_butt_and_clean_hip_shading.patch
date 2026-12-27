@@ -1,0 +1,295 @@
+diff --git a/engine/characters/three_d/cloth_solver.py b/engine/characters/three_d/cloth_solver.py
+--- a/engine/characters/three_d/cloth_solver.py
++++ b/engine/characters/three_d/cloth_solver.py
+@@ -1117,11 +1117,11 @@
+     tx, ty, tz = t_pos[0], t_pos[1], t_pos[2]
+     cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
+     y_hem = -torso_h * 0.495
+-    span = arm_r * 0.62
+-    top_fade = arm_r * 0.24
+-    r_hem = torso_w * 0.56 if torso_w > 1e-3 else torso_h * 0.42
+-    r_in = r_hem * 0.85
+-    r_out = r_hem * 1.18
++    span = arm_r * 0.95
++    top_fade = arm_r * 0.40
++    r_hem = torso_w * 0.54 if torso_w > 1e-3 else torso_h * 0.40
++    r_in = r_hem * 0.76
++    r_out = r_hem * 1.08
+     r_span = max(1e-4, r_out - r_in)
+ 
+     for i in range(n):
+@@ -1147,7 +1147,7 @@
+                 else:
+                     u = 1.0 - dy / span
+                     w_vert = u * u
+-                occ = 0.34 * w_vert * w_rad
++                occ = 0.16 * w_vert * w_rad
+                 out_cols[i, 0] *= (1.0 - occ)
+                 out_cols[i, 1] *= (1.0 - occ)
+                 out_cols[i, 2] *= (1.0 - occ * 0.94)
+@@ -1267,7 +1267,7 @@
+     w_seat_b = 0.0 if u_seat_b <= 0.0 else (1.0 if u_seat_b >= 1.0 else u_seat_b * u_seat_b * (3.0 - 2.0 * u_seat_b))
+     ang_bl = min(0.78, ext_l * 0.68)
+     ang_br = min(0.78, ext_r * 0.68)
+-    seat_hug_b = 0.22 * w_seat_b
++    seat_hug_b = 0.10 * w_seat_b
+     flr_l = -min(0.42, abd_l * 0.65 + flex_l * 0.04)
+     flr_r = min(0.42, abd_r * 0.65 + flex_r * 0.04)
+ 
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -765,13 +765,15 @@
+             canvas.drawRect(sg_rect, skia.Paint(Shader=sg_fade, BlendMode=skia.BlendMode.kDstIn, AntiAlias=True))
+             canvas.restore()
+ 
+-        # Downward jacket/shirt overhang cast shadow strictly on upper trouser top (0..16% UV)
+-        y_hem0 = (v0 + (v1 - v0) * 0.072) * S
+-        y_hem1 = (v0 + (v1 - v0) * 0.165) * S
++        # Ultra-subtle waistband shading strictly above the hip pivot (0..7.5% UV); live 3D hem shadows
++        # are cast dynamically in world space (`compute_hem_cast_shadow_on_legs_numba`) so sitting never
++        # drags a dark baked horizontal bar vertically down across the seated buttock!
++        y_hem0 = (v0 + (v1 - v0) * 0.035) * S
++        y_hem1 = (v0 + (v1 - v0) * 0.082) * S
+         hem_sh = skia.GradientShader.MakeLinear(
+             points=[skia.Point(0.0, y_hem0), skia.Point(0.0, y_hem1)],
+-            colors=[_parse_color((6, 8, 16, 95)), _parse_color((6, 8, 16, 36)), _parse_color((6, 8, 16, 0))],
+-            positions=[0.0, 0.45, 1.0],
++            colors=[_parse_color((6, 8, 16, 26)), _parse_color((6, 8, 16, 0))],
++            positions=[0.0, 1.0],
+         )
+         canvas.drawRect(skia.Rect(qx0, qy0, qx1, y_hem1), skia.Paint(Shader=hem_sh, AntiAlias=True))
+ 
+@@ -1111,34 +1113,36 @@
+     is_left: bool,
+ ) -> np.ndarray:
+     """
+-    Precomputes smooth C-inf rest-space Pose-Space Deformation (PSD) corrective deltas
++    Precomputes volume-conserving rest-space Pose-Space Deformation (PSD) corrective deltas
+     for 90-deg forward hip flexion on `thigh_L` or `thigh_R`.
+ 
+-    Applied in rest space BEFORE DQS & `deform_analytical_legs_numba`, strictly confined
+-    to the proximal hip socket (`s < 0.37 * uleg_len`) so mid-thigh shafts preserve 100% radius:
+-      - Rest pose (`alpha_fwd == 0`): exact 0.00000u drift.
+-      - Posterior glute (`z < 0`): smoothly flattens the excessive diagonal lever arm around
+-        the gluteal apex so seated glutes stay cleanly flush with the thigh underside.
+-      - Anterior inguinal crease (`z > 0`): gently cushions the lap fold without creating
+-        discontinuous post-skinning edges or triangle inversions.
++    Biomechanical seated buttock conservation (applied in rest space BEFORE DQS):
++      - Rest pose (`alpha_fwd == 0`): exact `0.00000u` drift.
++      - Upper/mid gluteal cheek (`y_r ~ -33..-44`, `z < 0`): preserves FULL rounded posterior
++        glute volume (`-Z`) while gently expanding downward & slightly laterally (`+sx`) so
++        the seated butt forms a natural, full, flat-bottomed chair silhouette (ZERO diagonal wedge!).
++      - Infragluteal / proximal hamstring junction (`y_r ~ -44..-53`, `z < 0`): softly lifts the
++        diagonal lever-arm droop flush onto the horizontal thigh underside with zero crease.
++      - Anterior inguinal crease (`z > 0`): gentle cushion with zero mid-thigh shaft drift (`s < 0.37*L1`).
+     """
+     n_v = len(verts)
+     deltas = np.zeros((n_v, 3), dtype=np.float32)
+     th = float(rest.torso_h)
+     lr = float(rest.leg_r)
++    ul = float(rest.uleg_len)
+     t_b = BONE_INDEX["thigh_L" if is_left else "thigh_R"]
+     tw_b = BONE_INDEX["thigh_twist_L" if is_left else "thigh_twist_R"]
+     H0 = rest.bone_heads[t_b].astype(np.float64)
+     sx = -1.0 if is_left else 1.0
+ 
+     w_prox = np.sum(np.where((bone_ids == t_b) | (bone_ids == tw_b), bone_weights, 0.0), axis=1).astype(np.float64)
+-    s_lim_p = float(rest.uleg_len) * 0.37
+-    s_span_p = max(1e-4, float(rest.uleg_len) * 0.09)
+-    s_lim_a = float(rest.uleg_len) * 0.27
+-    s_span_a = max(1e-4, float(rest.uleg_len) * 0.15)
++    s_lim_p = ul * 0.37
++    s_span_p = max(1e-4, ul * 0.10)
++    s_lim_a = ul * 0.27
++    s_span_a = max(1e-4, ul * 0.15)
+     for vi in range(n_v):
+         wp = float(w_prox[vi])
+-        if wp <= 0.03 or wp >= 0.97:
++        if wp <= 0.02 or wp >= 0.97:
+             continue
+         x0, y0, z0 = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
+         ux = (sx * x0 + lr * 0.30) / (lr * 0.55)
+@@ -1154,20 +1158,43 @@
+         if s_fem >= s_lim_p:
+             continue
+         r_yz = math.hypot(ry, rz)
+-        if r_yz < lr * 0.72:
++        if r_yz < lr * 0.65:
+             continue
+ 
+         if rz < 0.0:
+             u_sf = (s_lim_p - s_fem) / s_span_p
+             w_sf = 1.0 if u_sf >= 1.0 else u_sf * u_sf * (3.0 - 2.0 * u_sf)
+-            w_wt = math.sin(math.pi * wp)
+-            y_ctr = -th * 0.135
+-            wy = math.exp(-(((ry - y_ctr) / (th * 0.18)) ** 2))
+-            w_ang = min(1.0, (-rz) / r_yz) ** 0.78
+-            excess = max(0.0, r_yz - lr * 0.72)
+-            mag = min(excess * 1.00, lr * 0.94) * math.pow(w_wt, 0.65) * w_sf * wy * w_ang * w_side
+-            deltas[vi, 1] = float(-mag * (ry / r_yz))
+-            deltas[vi, 2] = float(-mag * (rz / r_yz))
++            w_ang = min(1.0, (-rz) / r_yz) ** 0.90
++            a_eff = wp * math.radians(82.0)
++            ca, sa = math.cos(a_eff), math.sin(a_eff)
++            y_rot = ry * ca + rz * sa
++            z_rot = -ry * sa + rz * ca
++
++            dy_posed = 0.0
++            dz_posed = 0.0
++            y_floor = -lr * 0.915
++            if y_rot < y_floor:
++                dy_posed = (y_floor - y_rot) * 0.96
++            elif z_rot < -lr * 0.60 and s_fem > -lr * 0.20:
++                u_bk = min(1.0, (-z_rot - lr * 0.60) / (lr * 0.70))
++                w_bk = u_bk * u_bk * (3.0 - 2.0 * u_bk)
++                w_cheek = math.exp(-(((s_fem - lr * 0.55) / (lr * 0.58)) ** 2))
++                gap_to_seat = max(0.0, y_rot - (y_floor + lr * 0.14))
++                dy_posed = -min(gap_to_seat * 0.72, lr * 0.40) * w_bk * w_cheek
++                dz_posed = -lr * 0.22 * w_bk * w_cheek
++
++            w_env = w_sf * w_ang * w_side * min(1.0, wp / 0.14)
++            d_ry = (dy_posed * ca - dz_posed * sa) * w_env
++            d_rz = (dy_posed * sa + dz_posed * ca) * w_env
++
++            w_sp_lat = math.sin(math.pi * wp) * w_sf * w_ang * w_side
++            x_rel = sx * x0 - abs(float(H0[0]))
++            w_out = max(0.0, min(1.0, (x_rel + lr * 0.50) / (lr * 1.40)))
++            d_rx = sx * lr * 0.065 * w_sp_lat * w_out
++
++            deltas[vi, 0] = float(d_rx)
++            deltas[vi, 1] = float(d_ry)
++            deltas[vi, 2] = float(d_rz)
+         elif s_fem < s_lim_a:
+             u_sa = (s_lim_a - s_fem) / s_span_a
+             w_sa = 1.0 if u_sa >= 1.0 else u_sa * u_sa * (3.0 - 2.0 * u_sa)
+@@ -1640,7 +1667,7 @@
+     ):
+         s_verts = taubin_smooth_numba(
+             s_verts, legs_data.nbr_offsets, legs_data.nbr_indices,
+-            legs_data.hip_smooth_weights, 4, 0.28, -0.292,
++            legs_data.hip_smooth_weights, 6, 0.30, -0.312,
+         )
+ 
+     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
+diff --git a/engine/characters/three_d/locomotion.py b/engine/characters/three_d/locomotion.py
+--- a/engine/characters/three_d/locomotion.py
++++ b/engine/characters/three_d/locomotion.py
+@@ -372,10 +372,10 @@
+     # flexion so the ribcage stays poised upright and ischial glutes tuck cleanly underneath the seat!
+     mid_lean = 20.0 * math.sin(math.pi * p)
+     p_s = p * p * (3.0 - 2.0 * p)
+-    post_tilt = -14.0 * p_s
++    post_tilt = -10.2 * p_s
+     pel_rx = mid_lean * 0.28 + post_tilt
+-    sl_rx = mid_lean * 0.42 - post_tilt * 0.78 + 1.5 * p_s
+-    sc_rx = mid_lean * 0.30 - post_tilt * 0.22 + 1.0 * p_s
++    sl_rx = mid_lean * 0.42 - post_tilt * 0.74 + 1.5 * p_s
++    sc_rx = mid_lean * 0.30 - post_tilt * 0.26 + 1.0 * p_s
+     tot_chest = pel_rx + sl_rx + sc_rx
+     pose.set_bone_euler("pelvis", rx_deg=pel_rx)
+     pose.set_bone_euler("spine_lower", rx_deg=sl_rx)
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -3583,11 +3583,19 @@
+                 _update_gl_mesh_geom(mesh_garment_rarm_low, garment_rarm_v_idx, g_ren_v, g_ren_n, dyn_garment_cols)
+         dyn_leg_cols = None
+         if garment is not None and is_bare_hyb:
++            _pel_b_sh = BONE_INDEX["pelvis"]
++            _p_up_sh = _quat_rotate_vec(posed_quats[_pel_b_sh], np.array([0.0, 1.0, 0.0], dtype=np.float32))
++            _p_org_sh = skin_dqs_numba(
++                np.zeros((1, 3), dtype=np.float32),
++                np.array([[_pel_b_sh, 0, 0, 0]], dtype=np.int32),
++                np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
++                dq_r, dq_d,
++            )[0]
+             dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
+                 leg_v,
+                 legs_data.mesh.render_colors,
+-                t_pos_sh,
+-                c_up_sh,
++                _p_org_sh,
++                _p_up_sh,
+                 float(rp.torso_h),
+                 float(rp.arm_r),
+                 float(rp.torso_w),
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -712,11 +712,11 @@
+         garment = ch.garment
+         legs = ch.legs
+         rp = body.mesh.rest_pose
+-        sc_b = BONE_INDEX["spine_chest"]
+-        c_up = quat_rotate_vec(d.posed_quats[sc_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
+-        t_pos = skin_dqs_numba(
++        pel_b = BONE_INDEX["pelvis"]
++        p_up = quat_rotate_vec(d.posed_quats[pel_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
++        p_org = skin_dqs_numba(
+             np.zeros((1, 3), dtype=np.float32),
+-            np.array([[sc_b, 0, 0, 0]], dtype=np.int32),
++            np.array([[pel_b, 0, 0, 0]], dtype=np.int32),
+             np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+             d.dq_r, d.dq_d,
+         )[0]
+@@ -725,7 +725,7 @@
+         dyn_grm_cols = garment.mesh.render_colors if garment is not None else None
+         if garment is not None:
+             dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
+-                d.legs_verts, dyn_leg_cols, t_pos, c_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
++                d.legs_verts, dyn_leg_cols, p_org, p_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
+             )
+             if d.garment_verts is not None and d.garment_norms is not None:
+                 gm = garment.mesh
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -418,3 +418,47 @@
+     assert float(gv_w[m_gfl, 2].max() - lv_w[m_lfl, 2].max()) <= 3.2, (
+         f"Walk 0.0 jacket front protrudes too far ahead of thigh ({gv_w[m_gfl,2].max():.1f} vs {lv_w[m_lfl,2].max():.1f})"
+     )
++
++
++def test_phase75_realistic_seated_butt_contour_and_clean_hip_shading() -> None:
++    """Locks Phase 75: flat seated weight-bearing underside, full rounded rear glute cheek, and zero dark hip stripe."""
++    from engine.characters.three_d.cloth_solver import compute_hem_cast_shadow_on_legs_numba
++    from engine.characters.three_d.pose import quat_rotate_vec
++    from engine.characters.three_d.skinning import skin_dqs_numba
++
++    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
++    rp = ch.rest_pose
++    th = float(rp.torso_h)
++    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
++    l_rest = ch.legs.mesh.sim_verts[ch.legs.mesh.render_sim_idx].astype(np.float64)
++
++    ch.reset_pose().pose_sit(progress=1.0)
++    d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
++    lv = d.legs_verts.astype(np.float64)
++
++    m_side = (l_rest[:, 0] > 2.0) & (l_rest[:, 1] > -75.0) & (l_rest[:, 1] < -25.0)
++    sz = lv[m_side, 2]
++    sy = lv[m_side, 1]
++    y_thigh_bot = float(sy[(sz >= -26.0) & (sz <= -14.0)].min())
++    y_butt_mid = float(sy[(sz >= -44.0) & (sz <= -36.0)].min())
++    y_butt_rear = float(sy[(sz >= -50.0) & (sz <= -44.0)].min())
++    assert abs(y_butt_mid - y_thigh_bot) <= 1.8, f"Mid-butt step vs thigh bottom too large ({y_butt_mid:.2f} vs {y_thigh_bot:.2f})"
++    assert y_butt_rear <= y_thigh_bot + 1.6, f"Rear butt scooped upward into diagonal wedge ({y_butt_rear:.2f} vs {y_thigh_bot:.2f})"
++
++    m_rear_g = (np.abs(l_rest[:, 0] - hip_x) < 4.0) & (l_rest[:, 2] < -4.0) & (l_rest[:, 1] > -46.0) & (l_rest[:, 1] < -32.0)
++    assert float(lv[m_rear_g, 2].min()) <= -51.5, f"Seated rear buttock lacks rounded fullness (min Z={lv[m_rear_g, 2].min():.2f})"
++
++    pel_b = BONE_INDEX["pelvis"]
++    p_up = quat_rotate_vec(d.posed_quats[pel_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
++    p_org = skin_dqs_numba(
++        np.zeros((1, 3), dtype=np.float32),
++        np.array([[pel_b, 0, 0, 0]], dtype=np.int32),
++        np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
++        d.dq_r, d.dq_d,
++    )[0]
++    bc = ch.legs.mesh.render_colors
++    dc = compute_hem_cast_shadow_on_legs_numba(d.legs_verts, bc, p_org, p_up, th, float(rp.arm_r), float(rp.torso_w))
++    m_lat_hip = (l_rest[:, 0] > 18.0) & (np.abs(l_rest[:, 2]) < 2.5) & (l_rest[:, 1] > -52.0) & (l_rest[:, 1] < -38.0)
++    assert float(np.max(bc[m_lat_hip, 0] - dc[m_lat_hip, 0])) <= 0.17, "Dark stripe across seated lateral hip!"
++    m_knee = np.linalg.norm(l_rest - rp.bone_heads[BONE_INDEX["shin_R"]][None, :], axis=1) < 15.0
++    assert float(np.max(np.abs(dc[m_knee, :3] - bc[m_knee, :3]))) < 1e-3
