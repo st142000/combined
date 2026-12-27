@@ -34,6 +34,7 @@ CORE_3D_MODULES = (
     "motion_clip",
     "facial",
     "studio_renderer",
+    "viewer",
 )
 
 REMOVED_LEGACY_SHIMS = (

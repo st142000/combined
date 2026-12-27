@@ -42,6 +42,7 @@ from .manifold import (
     WatertightHumanoidData,
     _QuadCageBuilder,
     _compile_quad_manifold_data,
+    compute_neck_z_center,
 )
 from .._opts import clamp_u8, shade_rgb
 from .._anatomy_specs import _gum_palette, _lip_palette
@@ -305,10 +306,10 @@ def compute_head_landmark_specs(
         )
         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
         _rx_mul = 0.92 if is_child else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
-        _rz_mul = 1.08 if is_child else (1.18 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
+        _rz_mul = 1.08 if is_child else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
         nk_r_x = min(sh_x_hyb * 0.470, nk_r_x * _rx_mul)
-        nk_r_z = min(td_base * 0.370, nk_r_x * 0.98, nk_r_z * _rz_mul)
-    nk_zc = torso_w_2d * 0.088
+        nk_r_z = min(td_base * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
+    nk_zc = compute_neck_z_center(torso_w_2d, config)
 
     chin_l_cfg = float(getattr(config, "chin_length", 1.0) if config else 1.0)
     chin_y_term = 1.00 + 0.025 * (chin_l_cfg - 1.0)
@@ -332,8 +333,8 @@ def compute_head_landmark_specs(
     )
     chin_y = float(torso_h_2d) * 0.50 + vis_neck_3d
     head_cy = chin_y + ry * max(0.95, chin_y_term)
-    # Balance cranium cleanly over cervical C1 column
-    head_cz = nk_zc + rx * 0.22
+    # Balance cranium over cervical C1 column so ear canal aligns with the acromion/hip/ankle plumb line
+    head_cz = nk_zc + rx * 0.20
 
     # ── 1. OPHTHALMOLOGICALLY PROPORTIONED 3D EYES & RULE OF FIFTHS (EXACT LOOMIS MIDPOINT!) ──
     eye_sz = float(getattr(config, "eye_size", 0.86) if config else 0.86)

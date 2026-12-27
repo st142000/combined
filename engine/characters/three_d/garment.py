@@ -34,6 +34,8 @@ from .manifold import (
     _resolve_effective_shirt_style,
     _subdivide_catmull_clark,
     _torso_weights_at_y,
+    compute_neck_z_center,
+    compute_torso_depth_base,
 )
 from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
 from ..types import ShirtStyle
@@ -608,7 +610,8 @@ def build_garment_shell(
 
     sh_x_hyb = abs(float(rp.bone_heads[BONE_INDEX["upper_arm_R"]][0]))
     sh_y_hyb = float(rp.bone_heads[BONE_INDEX["upper_arm_R"]][1])
-    td_base = max(min(tw_2d * 0.34, sh_x_2d * 0.85, th * 0.365), th * 0.23)
+    td_base_ref = max(min(tw_2d * 0.34, sh_x_2d * 0.85, th * 0.365), th * 0.23)
+    td_base = compute_torso_depth_base(tw_2d, sh_x_2d, th, config)
 
     cc_g = 1.028
     (
@@ -665,15 +668,17 @@ def build_garment_shell(
             return -dip_front * (c_phi ** 1.65)
         return -dip_back * ((-c_phi) ** 1.65)
 
+    # Garment sagittal spine shift: tailored jackets bridge lumbar hollow gently while tees/tanks contour closely
+    z_waist_g = td_base * (0.036 if (is_suit or is_hoodie) else (0.046 if is_dress else 0.058))
     torso_levels = [
-        (y_hem,           hw_hem_g,         hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.00, 0.72, 0.18),
-        (-th * 0.435,     hw_hem_g * 0.994, hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.06, 0.74, 0.12),
-        (-th * 0.31,      hw_hip_g,         hip_td_f + ease_z * 0.68,   hip_td_b + ease_z * 0.68,   0.00, 0.22, 0.72, 0.08),
-        (-th * 0.13,      hw_waist_g,       waist_td_f + ease_z * 0.70, waist_td_b + ease_z * 0.70, 0.00, 0.44, 0.68, 0.06),
-        (th * 0.06,       hw_chest_g,       chest_td_f + ease_z * 0.80, td_base * 0.46 + ease_z,    0.28, 0.66, 0.64, 0.05),
-        (axilla_y_g,      ax_hw_g,          td_base * 0.48 + ease_z,    td_base * 0.47 + ease_z,    0.34, 0.80, 0.42, 0.10),
-        (sh_y_hyb,        sh_hw_g,          td_base * 0.46 + ease_z,    td_base * 0.46 + ease_z,    0.20, 0.90, 0.56, 0.05),
-        (y_sh_top_g,      top_hw_g,         td_base * 0.41 + ease_z * 0.82, td_base * 0.42 + ease_z * 0.82, 0.00, 1.00, 0.84, 0.00),
+        (y_hem,           hw_hem_g,         hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.00, 0.72, 0.18, -td_base * 0.020),
+        (-th * 0.435,     hw_hem_g * 0.994, hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.06, 0.74, 0.12, -td_base * 0.018),
+        (-th * 0.31,      hw_hip_g,         hip_td_f + ease_z * 0.68,   hip_td_b + ease_z * 0.68,   0.00, 0.22, 0.72, 0.08, -td_base * 0.008),
+        (-th * 0.13,      hw_waist_g,       waist_td_f + ease_z * 0.70, waist_td_b + ease_z * 0.70, 0.00, 0.44, 0.68, 0.06,  z_waist_g),
+        (th * 0.06,       hw_chest_g,       chest_td_f + ease_z * 0.80, td_base * 0.475 + ease_z,   0.30, 0.66, 0.64, 0.05,  td_base * 0.018),
+        (axilla_y_g,      ax_hw_g,          td_base * 0.495 + ease_z,   td_base * 0.485 + ease_z,   0.36, 0.80, 0.42, 0.10, -td_base * 0.012),
+        (sh_y_hyb,        sh_hw_g,          td_base * 0.460 + ease_z,   td_base * 0.470 + ease_z,   0.20, 0.90, 0.56, 0.05, -td_base * 0.018),
+        (y_sh_top_g,      top_hw_g,         td_base * 0.375 + ease_z * 0.82, td_base * 0.395 + ease_z * 0.82, 0.00, 1.00, 0.84, 0.00, -td_base * 0.014),
     ]
 
     builder = _QuadCageBuilder()
@@ -706,8 +711,8 @@ def build_garment_shell(
         c2 = math.cos(2.0 * ci * (2.0 * math.pi / 16.0))
         return (-0.0015 * th * c2) * amp_scale
 
-    for r_i, (y_v, hw_x, tdf, tdb, pec, yn, teth_r, grav_r) in enumerate(torso_levels):
-        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, exp_p=2.12)
+    for r_i, (y_v, hw_x, tdf, tdb, pec, yn, teth_r, grav_r, z_sh) in enumerate(torso_levels):
+        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, exp_p=2.12, z_shift=z_sh)
         if r_i in (0, 1):
             sc_h = 1.0 if r_i == 0 else 0.55
             coords = [(px, py + _hem_curve_dy(ci, sc_h), pz) for ci, (px, py, pz) in enumerate(coords)]
@@ -857,7 +862,7 @@ def build_garment_shell(
 
     # ── Open Uniform-Width Convex Rolled Crew / Scoop Neckline Collar Band (`UV_GARMENT_COLLAR`) ──
     nk_r_x = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
-    nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
+    nk_r_z = min(td_base_ref * 0.32, nk_r_x * 0.88)
     if config is not None and bool(getattr(config, "head_3d", False)):
         _cid_nk = str(getattr(config, "character_id", "") or "").lower()
         _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
@@ -868,12 +873,12 @@ def build_garment_shell(
         )
         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
         _rx_mul = 0.92 if _is_ch_nk else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
-        _rz_mul = 1.08 if _is_ch_nk else (1.18 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
+        _rz_mul = 1.08 if _is_ch_nk else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
         nk_r_x = min(sh_x_hyb * 0.470, nk_r_x * _rx_mul)
-        nk_r_z = min(td_base * 0.370, nk_r_x * 0.98, nk_r_z * _rz_mul)
+        nk_r_z = min(td_base_ref * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
     top_f_z = float(builder.verts[rings[-1][0]][2])
     top_b_z = abs(float(builder.verts[rings[-1][8]][2]))
-    nk_zc = min(tw_2d * 0.056, max(0.0, top_f_z * 0.74 - nk_r_z * 1.08))
+    nk_zc = compute_neck_z_center(tw_2d, config) - nk_r_z * 0.24
     col_rx = min(top_hw_g * (0.54 if is_tank else 0.66), max(nk_r_x * 1.12, nk_r_x * (1.20 if is_tank_neck else (1.12 if (is_suit or is_dress) else (1.22 if is_hoodie else 1.28)))))
     # On TANK_TOP, the deep U-scoop sits across the upper pectoral front (`top_f_z * 0.98`), so match front Z cleanly
     # so `r_col_top` and `r_col_roll` NEVER separate during bare-body clearance projection!

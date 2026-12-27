@@ -636,6 +636,44 @@ def _resolve_3d_arm_muscle(config: Any) -> float:
     return res
 
 
+def compute_torso_depth_base(
+    tw_2d: float,
+    sh_x_2d: float,
+    th: float,
+    config: Optional[Any] = None,
+) -> float:
+    """Computes unified anatomical sagittal torso depth (`td_base`) shared across body, garment, legs, and head."""
+    body_type = getattr(config, "body_type", None) if config is not None else None
+    cid = str(getattr(config, "character_id", "") or "").lower() if config is not None else ""
+    bt_val = str(getattr(body_type, "value", body_type or "")).lower()
+    is_child = (body_type == BodyType.CHILD) or (cid == "child") or (bt_val == "child")
+    is_slim = (body_type == BodyType.SLIM and cid != "punk") or (bt_val == "slim" and cid != "punk")
+    is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
+    ratio = 0.47 if is_child else (0.48 if is_slim else (0.52 if is_ath else 0.50))
+    return max(min(float(tw_2d) * ratio, float(sh_x_2d) * 1.15, float(th) * 0.46), float(th) * 0.31)
+
+
+def compute_neck_z_center(tw_2d: float, config: Optional[Any] = None) -> float:
+    """Returns anatomically plumb-aligned cervical C1 Z-center relative to the thoracic spine."""
+    del config
+    return float(tw_2d) * 0.022
+
+
+def compute_foot_dimensions(
+    leg_r: float,
+    leg_h: float,
+    is_dress: bool = False,
+) -> Tuple[float, float, float, float]:
+    """Returns unified `(ankle_h, toe_z, ball_z, heel_z)` (~15.5-16.2% stature, 25/75 heel-toe split)."""
+    lr = float(leg_r)
+    lh = max(lr * 4.0, float(leg_h))
+    ankle_h = lr * 0.94
+    toe_z = max(lr * (2.55 if is_dress else 2.40), lh * (0.268 if is_dress else 0.252))
+    heel_z = -max(lr * (0.88 if is_dress else 0.86), lh * (0.092 if is_dress else 0.090))
+    ball_z = toe_z * 0.58
+    return ankle_h, toe_z, ball_z, heel_z
+
+
 def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> SkeletonRestPose:
     """Computes anatomical Y-UP rest bone anchors matching `PuppetCharacter` dimensions."""
     bp = config.get_body_params() if hasattr(config, "get_body_params") else {
@@ -794,19 +832,18 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
     # share bit-identical rest pelvis/hip/knee/ankle/toe/root bone coordinates for unified 60-bone DQS!
     tw_2d_r = 0.58 * float(sf) * float(bp.get("torso_w", 1.0))
     _, _, sh_x_2d_r, _, _, _, _, _ = _get_shoulder_specs(tw_2d_r, th, 0.0, config)
-    td_base_r = max(tw_2d_r * 0.34, th * 0.23)
+    td_base_r = compute_torso_depth_base(tw_2d_r, sh_x_2d_r, th, config)
     _, _, _, hw_hem_r, hem_turn_r, _, _, _, _, _, _, _ = _compute_torso_profile_envelope(
         config, sh_x_2d_r, td_base_r, cc_t=1.055,
     )
     hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else 0.495)
     hip_y = -th * 0.44
     ap_y_est = hip_y - uleg_len - lleg_len
-    sole_y_est = ap_y_est - leg_r * 0.78
     shirt_s_r = getattr(config, "shirt_style", ShirtStyle.T_SHIRT) if config is not None else ShirtStyle.T_SHIRT
     is_dress_r = shirt_s_r in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
     leg_h_est = max(leg_r * 4.0, uleg_len + lleg_len)
-    toe_z_est = max(leg_r * (3.45 if is_dress_r else 3.25), leg_h_est * (0.375 if is_dress_r else 0.355))
-    ball_z_est = toe_z_est * 0.56
+    ankle_h_est, toe_z_est, ball_z_est, _ = compute_foot_dimensions(leg_r, leg_h_est, is_dress=is_dress_r)
+    sole_y_est = ap_y_est - ankle_h_est
 
     bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_est, 0.0)
     bone_dirs[BONE_INDEX["root"]] = (0.0, 1.0, 0.0)
@@ -826,7 +863,7 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
         bone_dirs[BONE_INDEX[s_k]] = (0.0, -1.0, 0.0)
         bone_heads[BONE_INDEX[f_k]] = ap
         bone_dirs[BONE_INDEX[f_k]] = (0.0, 0.0, 1.0)
-        bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_est + leg_r * 0.14, ball_z_est], dtype=np.float32)
+        bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_est + leg_r * 0.18, ball_z_est], dtype=np.float32)
         bone_dirs[BONE_INDEX[toe_k]] = (0.0, 0.0, 1.0)
 
     return SkeletonRestPose(
@@ -2151,9 +2188,9 @@ def _compute_torso_profile_envelope(
         r_hip = 0.890 if is_slim else (0.895 if is_child else 0.885)
         r_hem = 0.895 if is_slim else (0.898 if is_child else 0.890)
         hem_turn = 0.978
-        zf_w, zb_w = 0.425, 0.415
-        zf_h, zb_h = 0.445, 0.455
-        zf_b, zb_b = 0.448, 0.458
+        zf_w, zb_w = 0.408, 0.378
+        zf_h, zb_h = 0.436, 0.484
+        zf_b, zb_b = 0.438, 0.486
     elif is_hoodie:
         # Relaxed pullover with full ribcage and clean ribbed-waistband cinch
         r_chest = 0.950
@@ -2161,9 +2198,9 @@ def _compute_torso_profile_envelope(
         r_hip = 0.915
         r_hem = 0.885
         hem_turn = 0.975
-        zf_w, zb_w = 0.452, 0.448
-        zf_h, zb_h = 0.462, 0.470
-        zf_b, zb_b = 0.448, 0.456
+        zf_w, zb_w = 0.456, 0.436
+        zf_h, zb_h = 0.464, 0.492
+        zf_b, zb_b = 0.450, 0.478
     elif is_tailored:
         # Tailored jacket/shirt: full structured chest -> clean waist taper -> grounded hip drape
         r_chest = 0.924 if is_slim else (0.930 if is_child else 0.945)
@@ -2171,9 +2208,9 @@ def _compute_torso_profile_envelope(
         r_hip = 0.934 if is_slim else (0.925 if is_child else 0.935)
         r_hem = 0.938 if is_slim else (0.930 if is_child else 0.942)
         hem_turn = 0.982
-        zf_w, zb_w = 0.436, 0.426
-        zf_h, zb_h = 0.460, 0.470
-        zf_b, zb_b = 0.464, 0.474
+        zf_w, zb_w = 0.436, 0.406
+        zf_h, zb_h = 0.448, 0.488
+        zf_b, zb_b = 0.452, 0.492
     else:
         # Everyday casual T-shirt: natural human chest, subtle waist, grounded hips
         r_chest = 0.910 if is_slim else (0.925 if is_child else 0.935)
@@ -2181,9 +2218,9 @@ def _compute_torso_profile_envelope(
         r_hip = 0.910 if is_slim else (0.915 if is_child else 0.915)
         r_hem = 0.915 if is_slim else (0.918 if is_child else 0.918)
         hem_turn = 0.980
-        zf_w, zb_w = 0.432, 0.422
-        zf_h, zb_h = 0.450, 0.460
-        zf_b, zb_b = 0.452, 0.462
+        zf_w, zb_w = 0.426, 0.394
+        zf_h, zb_h = 0.442, 0.482
+        zf_b, zb_b = 0.446, 0.486
 
     # Apply independent Phase 2 torso proportion ratios relative to shoulder_width (already baked into sh_x_2d)
     sh_mul = max(0.75, min(1.35, float(getattr(config, "shoulder_width", 1.0))))
@@ -2207,7 +2244,7 @@ def _compute_torso_profile_envelope(
         td_base * zf_w, td_base * zb_w,
         td_base * zf_h, td_base * zb_h,
         td_base * zf_b, td_base * zb_b,
-        0.490 * td_base,
+        0.515 * td_base,
     )
 
 

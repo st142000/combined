@@ -207,10 +207,19 @@ def run_client_check_cli(client_name: str, out_dir: Optional[str] = None) -> Non
     """Shared CLI entry point for `clients/<client>/_brand/check_characters.py`."""
     parser = argparse.ArgumentParser(description=f"Validate and export character check sheets for client '{client_name}'.")
     parser.add_argument("--test", action="store_true", help="Run headless validation only (no image/PDF export).")
+    parser.add_argument("--view", nargs="?", const="", default=None, help="Open interactive 360-degree 3D studio viewer for default or named client character.")
+    parser.add_argument("--watch", action="store_true", help="Auto-reload character on save when used with --view.")
     parser.add_argument("--pdf", action="store_true", help="Export check sheet as PDF instead of PNG.")
     parser.add_argument("--poses", nargs="?", const="", default=None, help="Export 5-pose expression/turn sheet for default or named character.")
     parser.add_argument("-o", "--output", default=None, help="Custom output path (.png or .pdf).")
     args = parser.parse_args()
+
+    if args.view is not None:
+        from engine.characters.three_d.viewer import preview_character_3d
+
+        target = f"{client_name}:{args.view}" if args.view else client_name
+        preview_character_3d(target, watch=bool(args.watch))
+        return
 
     validated = validate_client_characters(client_name, render_smoke=True)
     print(f"[✓] Validated {len(validated)} character(s) for '{client_name}': {', '.join(validated)}")
@@ -225,13 +234,24 @@ def run_client_check_cli(client_name: str, out_dir: Optional[str] = None) -> Non
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Export all 13 characters (or a client's roster) to a static PNG or PDF.")
+    parser = argparse.ArgumentParser(description="Export all 13 characters (or a client's roster) to a static PNG or PDF, or inspect in 360-degree 3D.")
+    parser.add_argument("--view", nargs="?", const="businessman", default=None, help="Launch interactive 360-degree 3D viewer for a preset, client:name, or DNA JSON.")
+    parser.add_argument("--watch", action="store_true", help="Hot-reload watched character file on save when using --view.")
     parser.add_argument("--pdf", action="store_true", help="Export showcase as a PDF instead of PNG.")
     parser.add_argument("--client", default=None, help="Client slug under clients/<client>/_brand/characters.py.")
     parser.add_argument("--poses", nargs="?", const="", default=None, help="Export 5-pose check sheet for default or named character.")
     parser.add_argument("--yaw", type=float, default=0.0, help="3D yaw rotation in radians for the showcase roster (e.g. 0.45 for 3/4 view).")
     parser.add_argument("-o", "--output", default=None, help="Output file path (.png or .pdf).")
     args = parser.parse_args()
+
+    if args.view is not None:
+        from engine.characters.three_d.viewer import preview_character_3d
+
+        target = args.view
+        if args.client and ":" not in str(target):
+            target = f"{args.client}:{target}" if target != "businessman" else args.client
+        preview_character_3d(target, watch=bool(args.watch))
+        sys.exit(0)
 
     if args.poses is not None:
         stem = f"{args.client or 'default'}_{args.poses or 'character'}_poses"

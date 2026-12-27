@@ -7,6 +7,7 @@ Provides clean, powerful commands for AI agents and users to synthesize:
 - Graphics:      python -m engine graphic "HEADLINE" [--open]
 - Animations:    python -m engine lottie "Name" [--open]
 - Motion Videos: python -m engine video "Topic" [--preview]
+- 3D Characters: python -m engine character <preset|client:name|dna.json> [--watch]
 - Declarative:   python -m engine compile spec.json [-o output]
 """
 
@@ -34,6 +35,7 @@ __all__ = [
     "build_parser",
     "main",
     "run_carousel_cli",
+    "run_character_cli",
     "run_compile_cli",
     "run_deck_cli",
     "run_doc_cli",
@@ -207,6 +209,32 @@ def run_compile_cli(args):
         _open_file(res)
 
 
+def run_character_cli(args):
+    """Launch the interactive 360-degree ModernGL studio 3D character viewer."""
+    from engine.characters.presets import CharacterPresets
+    from engine.characters.three_d.viewer import preview_character_3d
+
+    if args.list:
+        print("Built-in 3D character presets:", ", ".join(CharacterPresets.list_names()))
+        return
+    preview_character_3d(
+        args.target,
+        client=args.client,
+        width=args.width,
+        height=args.height,
+        mode=args.mode,
+        azimuth_deg=args.azimuth,
+        elevation_deg=args.elevation,
+        ortho=args.ortho,
+        shadows=args.shadows,
+        turntable=args.spin,
+        subdiv_levels=args.subdiv,
+        watch=args.watch,
+        include_garment=not args.no_garment,
+        include_hair=not args.no_hair,
+    )
+
+
 def run_validate_cli(args):
     """Pre-flight headless spec validator and self-healing advisor."""
     print(f"[*] Validating declarative spec: '{args.spec}'...")
@@ -302,6 +330,32 @@ def _add_motion_and_workflow_parsers(sub: argparse._SubParsersAction) -> None:
     p_new.add_argument("--title", "-t", type=str, default=None, help="Scene title")
     p_new.add_argument("--force", "-f", action="store_true", help="Overwrite existing file")
 
+    p_char = sub.add_parser(
+        "character",
+        allow_abbrev=False,
+        help="Launch interactive 360-degree studio 3D character viewer",
+    )
+    p_char.add_argument(
+        "target",
+        nargs="?",
+        default="businessman",
+        help="Preset name, 'client:name' (e.g. flavia:flavia), client slug, or CharacterDNA .json path",
+    )
+    p_char.add_argument("--client", default=None, help="Client slug under clients/<client>/_brand/characters.py")
+    p_char.add_argument("--mode", default="full_body", choices=["full_body", "three_quarter", "side_profile", "head_closeup", "eyes"], help="Initial camera framing preset")
+    p_char.add_argument("--azimuth", type=float, default=0.0, help="Initial camera azimuth in degrees")
+    p_char.add_argument("--elevation", type=float, default=6.0, help="Initial camera elevation in degrees")
+    p_char.add_argument("--width", type=_positive_int, default=960, help="Initial viewport width in pixels")
+    p_char.add_argument("--height", type=_positive_int, default=960, help="Initial viewport height in pixels")
+    p_char.add_argument("--subdiv", type=int, default=2, choices=[0, 1, 2], help="Catmull-Clark subdivision level (default: 2)")
+    p_char.add_argument("--ortho", action="store_true", help="Start in orthographic projection")
+    p_char.add_argument("--shadows", action="store_true", help="Enable real-time shadow mapping")
+    p_char.add_argument("--spin", action="store_true", help="Start with continuous 360-degree turntable spin")
+    p_char.add_argument("--watch", action="store_true", help="Hot-reload on save when inspecting a client or DNA JSON file")
+    p_char.add_argument("--no-garment", action="store_true", help="Inspect bare anatomical 3D body without layered garments")
+    p_char.add_argument("--no-hair", action="store_true", help="Hide 3D hair manifold")
+    p_char.add_argument("--list", action="store_true", help="List all built-in character preset names and exit")
+
     sub.add_parser("clean", allow_abbrev=False, help="Flush typesetting and SVG caches")
 
 
@@ -325,6 +379,7 @@ _CLI_HANDLERS: Dict[str, Callable] = {
     "graphic": run_graphic_cli,
     "lottie": run_lottie_cli,
     "video": run_video_cli,
+    "character": run_character_cli,
     "compile": run_compile_cli,
     "validate": run_validate_cli,
     "new": cmd_new,

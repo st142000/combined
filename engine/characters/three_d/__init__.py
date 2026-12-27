@@ -69,6 +69,9 @@ from .manifold import (
     SkeletonRestPose,
     WatertightHumanoidData,
     build_connected_torso_arms,
+    compute_foot_dimensions,
+    compute_neck_z_center,
+    compute_torso_depth_base,
 )
 from .pose import (
     SkeletonPose3D,
@@ -139,6 +142,14 @@ from .studio_renderer import (
     make_character_studio_lights,
     render_character_3d,
 )
+from .viewer import (
+    CharacterViewer3D,
+    CharacterViewerConfig,
+    OrbitCameraState,
+    ResolvedCharacterTarget,
+    preview_character_3d,
+    resolve_character_target,
+)
 from .skinning import (
     compute_normals_numba,
     evaluate_pose_dq_3d,
@@ -158,6 +169,9 @@ __all__ = [
     "SkeletonRestPose",
     "WatertightHumanoidData",
     "build_connected_torso_arms",
+    "compute_foot_dimensions",
+    "compute_neck_z_center",
+    "compute_torso_depth_base",
     # Bare Body & Skinning
     "BareBodyData",
     "build_bare_anatomical_body",
@@ -268,4 +282,11 @@ __all__ = [
     "make_character_studio_camera",
     "make_character_studio_lights",
     "render_character_3d",
+    # Interactive 360-Degree Studio Viewer
+    "CharacterViewer3D",
+    "CharacterViewerConfig",
+    "OrbitCameraState",
+    "ResolvedCharacterTarget",
+    "preview_character_3d",
+    "resolve_character_target",
 ]

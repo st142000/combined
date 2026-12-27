@@ -18,7 +18,7 @@ from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
-from .manifold import BONE_INDEX, BONE_PARENT_IDS, SkeletonRestPose
+from .manifold import BONE_INDEX, BONE_PARENT_IDS, SkeletonRestPose, compute_foot_dimensions
 from .pose import (
     SkeletonPose3D,
     axis_angle_to_quat,
@@ -70,11 +70,10 @@ def compute_foot_contact_metrics(
     sole_y = float(rest.bone_heads[BONE_INDEX["root"], 1])
     ankle_h = max(1e-3, ap_y - sole_y)
     leg_h = max(lr * 4.0, ul + ll)
-    toe_z = max(lr * (3.45 if is_dress else 3.25), leg_h * (0.375 if is_dress else 0.355))
+    _, toe_z, ball_z_def, heel_z = compute_foot_dimensions(lr, leg_h, is_dress=is_dress)
     ball_z = float(rest.bone_heads[BONE_INDEX["toe_L"], 2])
     if ball_z <= 1e-3:
-        ball_z = toe_z * 0.56
-    heel_z = -max(lr * 0.82, leg_h * 0.088)
+        ball_z = ball_z_def
     foot_half_w = lr * 0.65
     return FootContactMetrics(
         sole_y=sole_y,

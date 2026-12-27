@@ -190,6 +190,14 @@ from .three_d.studio_renderer import (
     make_character_studio_lights,
     render_character_3d,
 )
+from .three_d.viewer import (
+    CharacterViewer3D,
+    CharacterViewerConfig,
+    OrbitCameraState,
+    ResolvedCharacterTarget,
+    preview_character_3d,
+    resolve_character_target,
+)
 from .two_d.rig import PuppetCharacter
 from .studio_comp import draw_studio_composited_character
 from .mocap import (
@@ -339,6 +347,12 @@ __all__ = [
     "make_character_studio_camera",
     "make_character_studio_lights",
     "render_character_3d",
+    "CharacterViewer3D",
+    "CharacterViewerConfig",
+    "OrbitCameraState",
+    "ResolvedCharacterTarget",
+    "preview_character_3d",
+    "resolve_character_target",
     "DEFAULT_MEDIAPIPE_MODELS_DIR",
     "MocapClip",
     "MocapSample",

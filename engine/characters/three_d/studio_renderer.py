@@ -68,28 +68,50 @@ from .renderer import bake_character_3d_atlases
 from .skinning import skin_dqs_numba
 
 
-def make_character_studio_lights(light_angle_deg: float = -42.0) -> List[GL3DLight]:
+def _rotate_dir_y(
+    direction: Tuple[float, float, float],
+    azimuth_deg: float,
+) -> Tuple[float, float, float]:
+    """Rotates a 3D light direction vector around the world `+Y` axis by `azimuth_deg`."""
+    if abs(float(azimuth_deg)) < 1e-6:
+        return direction
+    rad = math.radians(float(azimuth_deg))
+    c, s = math.cos(rad), math.sin(rad)
+    x, y, z = float(direction[0]), float(direction[1]), float(direction[2])
+    return (x * c + z * s, y, -x * s + z * c)
+
+
+def make_character_studio_lights(
+    light_angle_deg: float = -42.0,
+    azimuth_deg: float = 0.0,
+) -> List[GL3DLight]:
     """Builds a balanced 3-point studio beauty-dish lighting rig for `Character3D`."""
     l_rad = math.radians(float(light_angle_deg))
+    key_dir = _rotate_dir_y(
+        (math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90),
+        azimuth_deg,
+    )
+    fill_dir = _rotate_dir_y((-0.34, 0.14, 0.92), azimuth_deg)
+    rim_dir = _rotate_dir_y((0.30, 0.45, -0.84), azimuth_deg)
     return [
         # Overhead warm beauty-dish key light
         GL3DLight(
             kind="directional",
-            direction=(math.cos(l_rad) * 0.28, max(0.36, -math.sin(l_rad) * 0.64), 0.90),
+            direction=key_dir,
             color=(1.0, 0.985, 0.965),
             intensity=0.68,
         ),
         # Opposing soft eye-level cool fill light
         GL3DLight(
             kind="directional",
-            direction=(-0.34, 0.14, 0.92),
+            direction=fill_dir,
             color=(0.95, 0.97, 1.0),
             intensity=0.38,
         ),
         # Subtle studio edge/rim separation light
         GL3DLight(
             kind="directional",
-            direction=(0.30, 0.45, -0.84),
+            direction=rim_dir,
             color=(0.98, 0.97, 1.0),
             intensity=0.18,
         ),
@@ -155,6 +177,8 @@ def make_character_studio_camera(
     ortho: bool = False,
     margin: float = 1.18,
     head_specs: Optional[Any] = None,
+    target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    distance_scale: float = 1.0,
 ) -> GL3DCamera:
     """
     Constructs a cleanly framed studio `GL3DCamera` centered on `deformed`.
@@ -182,12 +206,13 @@ def make_character_studio_camera(
         el_d = float(elevation_deg)
 
     b_min, b_max = _deformed_bounds_for_mode(deformed, mode=mode_l, head_specs=head_specs)
-    ctr = 0.5 * (b_min + b_max)
+    ctr = 0.5 * (b_min + b_max) + np.asarray(target_offset, dtype=np.float64)
     ext = np.maximum(1.0, b_max - b_min)
     span_y = float(ext[1]) * float(margin)
     span_xz = max(float(ext[0]), float(ext[2])) * float(margin)
     asp = max(0.2, float(aspect))
     req_h = max(span_y, span_xz / asp)
+    d_scale = max(0.20, min(4.0, float(distance_scale)))
 
     az = math.radians(az_d)
     el = math.radians(el_d)
@@ -198,7 +223,8 @@ def make_character_studio_camera(
     view_dir /= max(1e-6, float(np.linalg.norm(view_dir)))
 
     if ortho:
-        dist = max(220.0, req_h * 2.5)
+        ortho_h = float(req_h) * d_scale
+        dist = max(220.0, ortho_h * 2.5)
         pos = ctr + view_dir * dist
         return GL3DCamera(
             pos=(float(pos[0]), float(pos[1]), float(pos[2])),
@@ -207,18 +233,22 @@ def make_character_studio_camera(
             fov=float(fov_deg),
             near=5.0,
             far=dist * 4.0,
-            ortho_height=float(req_h),
+            ortho_height=ortho_h,
         )
 
     fov_rad = math.radians(max(10.0, min(75.0, float(fov_deg))))
-    dist = max(req_h * 1.15, (0.5 * req_h) / max(1e-4, math.tan(0.5 * fov_rad)) + 0.5 * float(max(ext[0], ext[2])))
+    base_dist = max(
+        req_h * 1.15,
+        (0.5 * req_h) / max(1e-4, math.tan(0.5 * fov_rad)) + 0.5 * float(max(ext[0], ext[2])),
+    )
+    dist = max(12.0, base_dist * d_scale)
     pos = ctr + view_dir * dist
     return GL3DCamera(
         pos=(float(pos[0]), float(pos[1]), float(pos[2])),
         look_at=(float(ctr[0]), float(ctr[1]), float(ctr[2])),
         up=(0.0, 1.0, 0.0),
         fov=float(fov_deg),
-        near=max(1.0, dist * 0.05),
+        near=max(0.5, dist * 0.04),
         far=max(dist * 6.0, 1000.0),
     )
 
@@ -260,6 +290,15 @@ class Character3DRenderer:
     def __init__(self, character: Any) -> None:
         self._character = character
         self._state: Optional[Dict[str, Any]] = None
+        self._cached_meshes: Optional[List[GL3DMesh]] = None
+        self._cached_deformed: Optional[Any] = None
+        self._cached_deformed_id: Optional[int] = None
+
+    def invalidate_geometry_cache(self) -> None:
+        """Marks cached GPU vertex buffers stale so the next render re-deforms & re-uploads."""
+        self._cached_meshes = None
+        self._cached_deformed = None
+        self._cached_deformed_id = None
 
     def _ensure_gpu_state(self) -> Dict[str, Any]:
         if self._state is not None:
@@ -650,11 +689,21 @@ class Character3DRenderer:
         deformed: Optional[Any] = None,
         *,
         n_xpbd_iters: int = 4,
+        force: bool = True,
     ) -> Tuple[List[GL3DMesh], Any]:
         """
         Deforms (if `deformed` is None) and uploads every live 3D submesh onto GPU `GL3DMesh` objects.
-        Returns `(ordered_meshes, deformed_character_3d)`.
+        When `force=False` and GPU meshes are already synchronized, reuses cached GPU buffers for
+        zero-upload camera/light orbit frames. Returns `(ordered_meshes, deformed_character_3d)`.
         """
+        if (
+            not force
+            and self._state is not None
+            and self._cached_meshes is not None
+            and self._cached_deformed is not None
+            and (deformed is None or id(deformed) == self._cached_deformed_id)
+        ):
+            return self._cached_meshes, self._cached_deformed
         st = self._ensure_gpu_state()
         ch = self._character
         d = deformed if deformed is not None else ch.deform(n_xpbd_iters=int(n_xpbd_iters))
@@ -778,6 +827,9 @@ class Character3DRenderer:
                 st["mesh_hair_cards"],
             ) if m is not None
         ]
+        self._cached_meshes = meshes
+        self._cached_deformed = d
+        self._cached_deformed_id = id(d)
         return meshes, d
 
     def render_to_surface(
@@ -797,11 +849,20 @@ class Character3DRenderer:
         bg_color: Optional[Tuple[int, int, int, int]] = None,
         shadows: bool = False,
         n_xpbd_iters: int = 4,
+        sync_geometry: bool = True,
+        target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        distance_scale: float = 1.0,
+        light_azimuth_deg: float = 0.0,
+        out_surface: Optional[Surface] = None,
     ) -> Optional[Surface]:
         """Renders the character cleanly to an offscreen `Surface` `(width, height)`."""
         w = max(64, int(width))
         h = max(64, int(height))
-        meshes, d = self.sync_meshes(deformed=deformed, n_xpbd_iters=n_xpbd_iters)
+        meshes, d = self.sync_meshes(
+            deformed=deformed,
+            n_xpbd_iters=n_xpbd_iters,
+            force=bool(sync_geometry),
+        )
         if not meshes:
             return None
 
@@ -819,9 +880,12 @@ class Character3DRenderer:
             ortho=ortho,
             margin=margin,
             head_specs=self._character.head.specs,
+            target_offset=target_offset,
+            distance_scale=distance_scale,
         )
         gl_lights = lights if lights is not None else make_character_studio_lights(
-            float(getattr(self._character.config, "light_angle", -42.0))
+            float(getattr(self._character.config, "light_angle", -42.0)),
+            azimuth_deg=light_azimuth_deg,
         )
         gl_surf = renderer.render(
             meshes,
@@ -837,7 +901,11 @@ class Character3DRenderer:
         if bg_color is None:
             return gl_surf
 
-        out = Surface(w, h)
+        out = (
+            out_surface
+            if (out_surface is not None and out_surface.get_size() == (w, h))
+            else Surface(w, h)
+        )
         r, g, b = int(bg_color[0]), int(bg_color[1]), int(bg_color[2])
         a = int(bg_color[3]) if len(bg_color) >= 4 else 255
         out.canvas.clear(skia.ColorSetARGB(a, r, g, b))
@@ -853,6 +921,7 @@ class Character3DRenderer:
 
     def release(self) -> None:
         """Releases all cached GPU VBOs and textures owned by this renderer."""
+        self.invalidate_geometry_cache()
         if self._state is None:
             return
         for key, val in self._state.items():

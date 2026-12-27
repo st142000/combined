@@ -870,6 +870,11 @@ class Character3D:
         bg_color: Optional[Tuple[int, int, int, int]] = None,
         shadows: bool = False,
         n_xpbd_iters: int = 4,
+        sync_geometry: bool = True,
+        target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        distance_scale: float = 1.0,
+        light_azimuth_deg: float = 0.0,
+        out_surface: Optional[Any] = None,
     ) -> Optional[Any]:
         """Renders this standalone 3D character directly to an offscreen `Surface`."""
         return self._get_studio_renderer().render_to_surface(
@@ -887,7 +892,17 @@ class Character3D:
             bg_color=bg_color,
             shadows=shadows,
             n_xpbd_iters=n_xpbd_iters,
+            sync_geometry=sync_geometry,
+            target_offset=target_offset,
+            distance_scale=distance_scale,
+            light_azimuth_deg=light_azimuth_deg,
+            out_surface=out_surface,
         )
+
+    def preview(self, **kwargs: Any) -> None:
+        """Launches the native GLFW + ModernGL 360-degree interactive studio viewer."""
+        from .viewer import preview_character_3d
+        preview_character_3d(self, **kwargs)
 
     def release_gpu(self) -> None:
         """Releases any cached ModernGL buffers & textures associated with this `Character3D`."""

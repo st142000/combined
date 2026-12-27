@@ -1,0 +1,825 @@
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -69,6 +69,9 @@
+     SkeletonRestPose,
+     WatertightHumanoidData,
+     build_connected_torso_arms,
++    compute_foot_dimensions,
++    compute_neck_z_center,
++    compute_torso_depth_base,
+ )
+ from .pose import (
+     SkeletonPose3D,
+@@ -166,6 +169,9 @@
+     "SkeletonRestPose",
+     "WatertightHumanoidData",
+     "build_connected_torso_arms",
++    "compute_foot_dimensions",
++    "compute_neck_z_center",
++    "compute_torso_depth_base",
+     # Bare Body & Skinning
+     "BareBodyData",
+     "build_bare_anatomical_body",
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -40,6 +40,8 @@
+     _resolve_3d_arm_muscle,
+     _subdivide_catmull_clark,
+     _torso_weights_at_y,
++    compute_neck_z_center,
++    compute_torso_depth_base,
+ )
+ from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
+ from .skinning import (
+@@ -807,9 +809,10 @@
+     _, _, sh_x_2d, _, _, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
+     w_nk_mid, _, _, _, vis_neck = get_neck_specs(float(scale_factor), config)
+ 
+-    td_base = max(min(tw_2d * 0.34, sh_x_2d * 0.85, th * 0.365), th * 0.23)
++    td_base_ref = max(min(tw_2d * 0.34, sh_x_2d * 0.85, th * 0.365), th * 0.23)
++    td_base = compute_torso_depth_base(tw_2d, sh_x_2d, th, config)
+     ar_raw = float(rest.arm_r) * 0.90
+-    ar_lo = td_base / 4.26
++    ar_lo = td_base_ref / 4.26
+     ar_hi = float(rest.uarm_len) * 0.435
+     rest.arm_r = max(min(ar_lo, ar_hi), min(ar_hi, ar_raw))
+     ar = float(rest.arm_r)
+@@ -858,8 +861,8 @@
+ 
+     # Match jeans pelvis envelope (`hw_hem * hem_turn * 0.945`) and tuck bare abdomen cleanly INSIDE jeans!
+     hw_jeans = hw_hem * hem_turn * 0.945
+-    z_jeans_f = min(float(rest.leg_r) * 1.02 * 1.016, hem_td_f * hem_turn * 0.925)
+-    z_jeans_b = min(float(rest.leg_r) * 1.02 * 1.016, hem_td_b * hem_turn * 0.925)
++    z_jeans_f = min(float(rest.leg_r) * 1.48 * 1.016, hem_td_f * hem_turn * 0.915)
++    z_jeans_b = min(float(rest.leg_r) * 1.56 * 1.016, hem_td_b * hem_turn * 0.925)
+ 
+     # Natural athletic/average human V-taper (broad chest -> trimmer ribcage -> natural waist -> iliac -> tucked pelvis)
+     is_child = (getattr(config, "body_type", None) == BodyType.CHILD) or (getattr(config, "character_id", "") == "child")
+@@ -876,16 +879,16 @@
+     # Broad, level anatomical acromion shelf (prevents bottle-sloped shoulders in Idle!)
+     y_sh_top = min(th * 0.474, max(th * 0.425, sh_y_hyb + ar * 0.92))
+ 
+-    # 8 anatomical torso levels with subtle human sagittal S-curve (thoracic chest forward, lumbar hollow back)
++    # 8 anatomical torso levels with real human sagittal S-curve (gluteal pelvis -> lumbar hollow -> ribcage/scapulae)
+     torso_levels = [
+-        (y_hem,           hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, 0.00),
+-        (-th * 0.445,     hw_tuck_b,               z_jeans_f * 0.84,      z_jeans_b * 0.84,     0.00, 0.05, 0.00),
+-        (-th * 0.34,      hw_iliac_b,              hip_td_f * 0.86,       hip_td_b * 0.88,      0.00, 0.22, td_base * 0.015),
+-        (-th * 0.14,      hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.84,    0.00, 0.44, td_base * 0.032),
+-        (th * 0.06,       hw_rib_b,                chest_td_f * 0.92,     td_base * 0.45,       0.28, 0.66, td_base * 0.012),
+-        (axilla_y,        sh_x_hyb * 0.915 * cc_t, td_base * 0.48,        td_base * 0.46,       0.42, 0.80, 0.00),
+-        (sh_y_hyb,        sh_x_hyb * 0.930 * cc_t, td_base * 0.46,        td_base * 0.45,       0.26, 0.90, 0.00),
+-        (y_sh_top,        sh_x_hyb * 0.915 * cc_t, td_base * 0.38,        td_base * 0.40,       0.00, 1.00, 0.00),
++        (y_hem,           hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, -td_base * 0.024),
++        (-th * 0.445,     hw_tuck_b,               z_jeans_f * 0.84,      z_jeans_b * 0.84,     0.00, 0.05, -td_base * 0.020),
++        (-th * 0.34,      hw_iliac_b,              hip_td_f * 0.86,       hip_td_b * 0.90,      0.00, 0.22, -td_base * 0.010),
++        (-th * 0.14,      hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
++        (th * 0.06,       hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
++        (axilla_y,        sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
++        (sh_y_hyb,        sh_x_hyb * 0.930 * cc_t, td_base * 0.460,       td_base * 0.465,      0.26, 0.90, -td_base * 0.022),
++        (y_sh_top,        sh_x_hyb * 0.915 * cc_t, td_base * 0.365,       td_base * 0.390,      0.00, 1.00, -td_base * 0.016),
+     ]
+ 
+     builder = _QuadCageBuilder()
+@@ -927,11 +930,11 @@
+             new_c = []
+             for ci, (px, py, pz) in enumerate(coords):
+                 if ci in (0, 8):
+-                    new_c.append((px, top_c_y, td_base * (0.44 if ci == 0 else -0.42)))
++                    new_c.append((px, top_c_y, td_base * (0.375 if ci == 0 else -0.395)))
+                 elif ci in (1, 7, 9, 15):
+-                    new_c.append((px, 0.55 * col_side_y + 0.45 * y_sh_mid, td_base * (0.405 if ci in (1, 15) else -0.385)))
++                    new_c.append((px, 0.55 * col_side_y + 0.45 * y_sh_mid, td_base * (0.345 if ci in (1, 15) else -0.360)))
+                 elif ci in (2, 6, 10, 14):
+-                    pz_n = math.copysign(min(max(abs(pz), z_top_d), td_base * 0.40), pz)
++                    pz_n = math.copysign(min(max(abs(pz), z_top_d), td_base * 0.35), pz)
+                     new_c.append((px, 0.68 * py + 0.32 * y_sh_mid, pz_n))
+                 elif ci in (3, 5, 11, 13):
+                     pz_n = math.copysign(min(abs(pz), z_top_s), pz)
+@@ -985,7 +988,7 @@
+     # ── Integrated Anatomical 3D Trapezius + Seamless Cylindrical Neck (ZERO horizontal neck-to-torso ledge!) ──
+     r_top = rings[-1]
+     nk_r_x = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
+-    nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
++    nk_r_z = min(td_base_ref * 0.32, nk_r_x * 0.88)
+     if config is not None and bool(getattr(config, "head_3d", False)):
+         _cid_nk = str(getattr(config, "character_id", "") or "").lower()
+         _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
+@@ -996,34 +999,34 @@
+         )
+         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
+         _rx_mul = 0.92 if _is_ch_nk else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
+-        _rz_mul = 1.08 if _is_ch_nk else (1.18 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
++        _rz_mul = 1.08 if _is_ch_nk else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
+         nk_r_x = min(sh_x_hyb * 0.470, nk_r_x * _rx_mul)
+-        nk_r_z = min(td_base * 0.370, nk_r_x * 0.98, nk_r_z * _rz_mul)
+-    # Monotonic Y spacing (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`) and smooth Z sweep
+-    # with ZERO inward trench and ZERO downward-facing overhanging shelf across the front throat!
+-    nk_zc_top = tw_2d * 0.088
+-    nk_zc_trap = nk_zc_top * 0.36
+-    nk_zc_base = nk_zc_top * 0.56
+-    nk_zc_mid = nk_zc_top * 0.78
++        nk_r_z = min(td_base_ref * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
++    # Plumb-aligned anatomical cervical sweep (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`):
++    # neck base sits slightly posterior over C7/upper thoracic spine and rises cleanly under the mandible!
++    nk_zc_top = compute_neck_z_center(tw_2d, config)
++    nk_zc_trap = nk_zc_top - nk_r_z * 0.34
++    nk_zc_base = nk_zc_top - nk_r_z * 0.28
++    nk_zc_mid = nk_zc_top - nk_r_z * 0.12
+     trap_rx = min(sh_x_hyb * 0.60, nk_r_x * 1.32)
+-    z_f_top = td_base * 0.44
+-    z_f_base = min(z_f_top * 0.96, max(z_f_top * 0.88, nk_zc_base + nk_r_z * 1.00))
+-    z_f_trap = 0.55 * z_f_top + 0.45 * z_f_base
+-    trap_rz_f = min(td_base * 0.415 - nk_zc_trap, max(nk_r_z * 1.02, z_f_trap - nk_zc_trap))
+-    trap_rz_b = max(nk_r_z * 1.04, min(td_base * 0.40 + nk_zc_trap, nk_r_z * 1.18))
+-    nb_rz_f = max(nk_r_z * 1.02, z_f_base - nk_zc_base)
+-    nb_rz_b = nk_r_z * 1.04
++    z_f_top = td_base * 0.375
++    z_b_top = td_base * 0.395
++    z_f_base = min(z_f_top * 0.78, nk_zc_base + nk_r_z * 0.98)
++    z_f_trap = 0.52 * z_f_top + 0.48 * z_f_base
++    trap_rz_f = min(z_f_top - nk_zc_trap, max(nk_r_z * 1.00, z_f_trap - nk_zc_trap))
++    trap_rz_b = max(nk_r_z * 1.08, 0.50 * (z_b_top + (nk_r_z * 1.08 - nk_zc_base)) + nk_zc_trap)
++    nb_rz_f = max(nk_r_z * 0.96, z_f_base - nk_zc_base)
++    nb_rz_b = nk_r_z * 1.06
+     nb_zc_eff = nk_zc_base
+     if config is not None and bool(getattr(config, "head_3d", False)):
+-        # Smooth anatomical chest -> sternal-notch -> neck-base Z flow (`r_top >= ring_trap >= ring_nk_base`):
+-        # fills the tailored collar front cleanly (`0.992 * z_f_top`) with zero empty gap and zero overhanging chest ledge!
+-        z_f_trap_3d = z_f_top * 0.996
+-        z_f_base_3d = z_f_top * 0.992
+-        trap_rz_f = max(nk_r_z * 0.94, z_f_trap_3d - nk_zc_trap)
+-        nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 1.00)
+-        nb_rz_f = max(1.0, z_f_base_3d - nb_zc_eff)
++        # Keep anterior neck base well behind the menton so submental floor remains taut on every build!
++        z_f_base_3d = min(z_f_top * 0.76, nk_zc_top + nk_r_z * 0.72)
++        z_f_trap_3d = 0.50 * z_f_top + 0.50 * z_f_base_3d
++        trap_rz_f = max(nk_r_z * 0.96, z_f_trap_3d - nk_zc_trap)
++        nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 0.96)
++        nb_rz_f = max(nk_r_z * 0.96, z_f_base_3d - nb_zc_eff)
+         nb_rz_b = nk_r_z * 1.06
+-        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.06)
++        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.10)
+     y_trap = th * 0.490
+     y_nk_base = th * 0.514
+     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
+diff --git a/engine/characters/three_d/garment.py b/engine/characters/three_d/garment.py
+--- a/engine/characters/three_d/garment.py
++++ b/engine/characters/three_d/garment.py
+@@ -34,6 +34,8 @@
+     _resolve_effective_shirt_style,
+     _subdivide_catmull_clark,
+     _torso_weights_at_y,
++    compute_neck_z_center,
++    compute_torso_depth_base,
+ )
+ from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
+ from ..types import ShirtStyle
+@@ -608,7 +610,8 @@
+ 
+     sh_x_hyb = abs(float(rp.bone_heads[BONE_INDEX["upper_arm_R"]][0]))
+     sh_y_hyb = float(rp.bone_heads[BONE_INDEX["upper_arm_R"]][1])
+-    td_base = max(min(tw_2d * 0.34, sh_x_2d * 0.85, th * 0.365), th * 0.23)
++    td_base_ref = max(min(tw_2d * 0.34, sh_x_2d * 0.85, th * 0.365), th * 0.23)
++    td_base = compute_torso_depth_base(tw_2d, sh_x_2d, th, config)
+ 
+     cc_g = 1.028
+     (
+@@ -665,15 +668,17 @@
+             return -dip_front * (c_phi ** 1.65)
+         return -dip_back * ((-c_phi) ** 1.65)
+ 
++    # Garment sagittal spine shift: tailored jackets bridge lumbar hollow gently while tees/tanks contour closely
++    z_waist_g = td_base * (0.036 if (is_suit or is_hoodie) else (0.046 if is_dress else 0.058))
+     torso_levels = [
+-        (y_hem,           hw_hem_g,         hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.00, 0.72, 0.18),
+-        (-th * 0.435,     hw_hem_g * 0.994, hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.06, 0.74, 0.12),
+-        (-th * 0.31,      hw_hip_g,         hip_td_f + ease_z * 0.68,   hip_td_b + ease_z * 0.68,   0.00, 0.22, 0.72, 0.08),
+-        (-th * 0.13,      hw_waist_g,       waist_td_f + ease_z * 0.70, waist_td_b + ease_z * 0.70, 0.00, 0.44, 0.68, 0.06),
+-        (th * 0.06,       hw_chest_g,       chest_td_f + ease_z * 0.80, td_base * 0.46 + ease_z,    0.28, 0.66, 0.64, 0.05),
+-        (axilla_y_g,      ax_hw_g,          td_base * 0.48 + ease_z,    td_base * 0.47 + ease_z,    0.34, 0.80, 0.42, 0.10),
+-        (sh_y_hyb,        sh_hw_g,          td_base * 0.46 + ease_z,    td_base * 0.46 + ease_z,    0.20, 0.90, 0.56, 0.05),
+-        (y_sh_top_g,      top_hw_g,         td_base * 0.41 + ease_z * 0.82, td_base * 0.42 + ease_z * 0.82, 0.00, 1.00, 0.84, 0.00),
++        (y_hem,           hw_hem_g,         hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.00, 0.72, 0.18, -td_base * 0.020),
++        (-th * 0.435,     hw_hem_g * 0.994, hem_td_f + ease_z * 0.68,   hem_td_b + ease_z * 0.68,   0.00, 0.06, 0.74, 0.12, -td_base * 0.018),
++        (-th * 0.31,      hw_hip_g,         hip_td_f + ease_z * 0.68,   hip_td_b + ease_z * 0.68,   0.00, 0.22, 0.72, 0.08, -td_base * 0.008),
++        (-th * 0.13,      hw_waist_g,       waist_td_f + ease_z * 0.70, waist_td_b + ease_z * 0.70, 0.00, 0.44, 0.68, 0.06,  z_waist_g),
++        (th * 0.06,       hw_chest_g,       chest_td_f + ease_z * 0.80, td_base * 0.475 + ease_z,   0.30, 0.66, 0.64, 0.05,  td_base * 0.018),
++        (axilla_y_g,      ax_hw_g,          td_base * 0.495 + ease_z,   td_base * 0.485 + ease_z,   0.36, 0.80, 0.42, 0.10, -td_base * 0.012),
++        (sh_y_hyb,        sh_hw_g,          td_base * 0.460 + ease_z,   td_base * 0.470 + ease_z,   0.20, 0.90, 0.56, 0.05, -td_base * 0.018),
++        (y_sh_top_g,      top_hw_g,         td_base * 0.375 + ease_z * 0.82, td_base * 0.395 + ease_z * 0.82, 0.00, 1.00, 0.84, 0.00, -td_base * 0.014),
+     ]
+ 
+     builder = _QuadCageBuilder()
+@@ -706,8 +711,8 @@
+         c2 = math.cos(2.0 * ci * (2.0 * math.pi / 16.0))
+         return (-0.0015 * th * c2) * amp_scale
+ 
+-    for r_i, (y_v, hw_x, tdf, tdb, pec, yn, teth_r, grav_r) in enumerate(torso_levels):
+-        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, exp_p=2.12)
++    for r_i, (y_v, hw_x, tdf, tdb, pec, yn, teth_r, grav_r, z_sh) in enumerate(torso_levels):
++        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, exp_p=2.12, z_shift=z_sh)
+         if r_i in (0, 1):
+             sc_h = 1.0 if r_i == 0 else 0.55
+             coords = [(px, py + _hem_curve_dy(ci, sc_h), pz) for ci, (px, py, pz) in enumerate(coords)]
+@@ -857,7 +862,7 @@
+ 
+     # ── Open Uniform-Width Convex Rolled Crew / Scoop Neckline Collar Band (`UV_GARMENT_COLLAR`) ──
+     nk_r_x = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
+-    nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
++    nk_r_z = min(td_base_ref * 0.32, nk_r_x * 0.88)
+     if config is not None and bool(getattr(config, "head_3d", False)):
+         _cid_nk = str(getattr(config, "character_id", "") or "").lower()
+         _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
+@@ -868,12 +873,12 @@
+         )
+         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
+         _rx_mul = 0.92 if _is_ch_nk else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
+-        _rz_mul = 1.08 if _is_ch_nk else (1.18 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
++        _rz_mul = 1.08 if _is_ch_nk else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
+         nk_r_x = min(sh_x_hyb * 0.470, nk_r_x * _rx_mul)
+-        nk_r_z = min(td_base * 0.370, nk_r_x * 0.98, nk_r_z * _rz_mul)
++        nk_r_z = min(td_base_ref * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
+     top_f_z = float(builder.verts[rings[-1][0]][2])
+     top_b_z = abs(float(builder.verts[rings[-1][8]][2]))
+-    nk_zc = min(tw_2d * 0.056, max(0.0, top_f_z * 0.74 - nk_r_z * 1.08))
++    nk_zc = compute_neck_z_center(tw_2d, config) - nk_r_z * 0.24
+     col_rx = min(top_hw_g * (0.54 if is_tank else 0.66), max(nk_r_x * 1.12, nk_r_x * (1.20 if is_tank_neck else (1.12 if (is_suit or is_dress) else (1.22 if is_hoodie else 1.28)))))
+     # On TANK_TOP, the deep U-scoop sits across the upper pectoral front (`top_f_z * 0.98`), so match front Z cleanly
+     # so `r_col_top` and `r_col_roll` NEVER separate during bare-body clearance projection!
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -42,6 +42,7 @@
+     WatertightHumanoidData,
+     _QuadCageBuilder,
+     _compile_quad_manifold_data,
++    compute_neck_z_center,
+ )
+ from .._opts import clamp_u8, shade_rgb
+ from .._anatomy_specs import _gum_palette, _lip_palette
+@@ -305,10 +306,10 @@
+         )
+         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
+         _rx_mul = 0.92 if is_child else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
+-        _rz_mul = 1.08 if is_child else (1.18 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
++        _rz_mul = 1.08 if is_child else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
+         nk_r_x = min(sh_x_hyb * 0.470, nk_r_x * _rx_mul)
+-        nk_r_z = min(td_base * 0.370, nk_r_x * 0.98, nk_r_z * _rz_mul)
+-    nk_zc = torso_w_2d * 0.088
++        nk_r_z = min(td_base * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
++    nk_zc = compute_neck_z_center(torso_w_2d, config)
+ 
+     chin_l_cfg = float(getattr(config, "chin_length", 1.0) if config else 1.0)
+     chin_y_term = 1.00 + 0.025 * (chin_l_cfg - 1.0)
+@@ -332,8 +333,8 @@
+     )
+     chin_y = float(torso_h_2d) * 0.50 + vis_neck_3d
+     head_cy = chin_y + ry * max(0.95, chin_y_term)
+-    # Balance cranium cleanly over cervical C1 column
+-    head_cz = nk_zc + rx * 0.22
++    # Balance cranium over cervical C1 column so ear canal aligns with the acromion/hip/ankle plumb line
++    head_cz = nk_zc + rx * 0.20
+ 
+     # ── 1. OPHTHALMOLOGICALLY PROPORTIONED 3D EYES & RULE OF FIFTHS (EXACT LOOMIS MIDPOINT!) ──
+     eye_sz = float(getattr(config, "eye_size", 0.86) if config else 0.86)
+diff --git a/engine/characters/three_d/ik.py b/engine/characters/three_d/ik.py
+--- a/engine/characters/three_d/ik.py
++++ b/engine/characters/three_d/ik.py
+@@ -18,7 +18,7 @@
+ 
+ import numpy as np
+ 
+-from .manifold import BONE_INDEX, BONE_PARENT_IDS, SkeletonRestPose
++from .manifold import BONE_INDEX, BONE_PARENT_IDS, SkeletonRestPose, compute_foot_dimensions
+ from .pose import (
+     SkeletonPose3D,
+     axis_angle_to_quat,
+@@ -70,11 +70,10 @@
+     sole_y = float(rest.bone_heads[BONE_INDEX["root"], 1])
+     ankle_h = max(1e-3, ap_y - sole_y)
+     leg_h = max(lr * 4.0, ul + ll)
+-    toe_z = max(lr * (3.45 if is_dress else 3.25), leg_h * (0.375 if is_dress else 0.355))
++    _, toe_z, ball_z_def, heel_z = compute_foot_dimensions(lr, leg_h, is_dress=is_dress)
+     ball_z = float(rest.bone_heads[BONE_INDEX["toe_L"], 2])
+     if ball_z <= 1e-3:
+-        ball_z = toe_z * 0.56
+-    heel_z = -max(lr * 0.82, leg_h * 0.088)
++        ball_z = ball_z_def
+     foot_half_w = lr * 0.65
+     return FootContactMetrics(
+         sole_y=sole_y,
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -21,6 +21,8 @@
+     _compile_quad_manifold_data,
+     _compute_torso_profile_envelope,
+     _compute_rest_skeleton,
++    compute_foot_dimensions,
++    compute_torso_depth_base,
+ )
+ from .._opts import clamp_u8, rgb_luminance, shade_rgb
+ from .._anatomy_specs import _get_shoulder_specs
+@@ -151,10 +153,11 @@
+     tdb_hem_env: float,
+     hem_y_bot: float,
+     ap_y: float,
++    pel_z_shift: float = 0.0,
+ ) -> Tuple[List[int], List[int], List[Tuple[float, float]], List[Tuple[float, float]]]:
+     """
+     Builds a single closed 26-gon trouser pelvis recessed cleanly inside the torso hem
+-    (`<= 0.88` of hem X/Z envelope) and branches into exact Left & Right 16-gon leg portals.
++    (`<= 0.92` of hem X/Z envelope) with natural posterior seat fullness and exact L/R 16-gon portals.
+     """
+     th = float(rest.torso_h)
+     lr = float(rest.leg_r)
+@@ -167,8 +170,8 @@
+     y_hem = -th * 0.50
+     x_hip_straight = hw_hem_env * 0.945
+     x_mid = max(x_hip_straight * 0.026, min(hip_x * 0.075, x_hip_straight * 0.042))
+-    zf_hip_straight = min(lr * 1.02 * cc_c, tdf_hem_env * 0.925)
+-    zb_hip_straight = min(lr * 1.02 * cc_c, tdb_hem_env * 0.925)
++    zf_hip_straight = min(lr * 1.48 * cc_c, tdf_hem_env * 0.915)
++    zb_hip_straight = min(lr * 1.56 * cc_c, tdb_hem_env * 0.925)
+ 
+     uv_top_y = -th * 0.440
+     uv_y_span = max(1e-4, uv_top_y - (hem_y_bot - lr * 0.04))
+@@ -186,7 +189,7 @@
+             phi = u * math.pi  # 0 (front) -> pi (back)
+             c_p, s_p = math.cos(phi), math.sin(phi)
+             px = -x_mid * (1.0 - s_p) - rx_out * s_p
+-            pz = (rzf if c_p >= 0.0 else rzb) * c_p
++            pz = (rzf if c_p >= 0.0 else rzb) * c_p + pel_z_shift
+             side_tag = 0 if step in (0, 12) else -1
+             pts.append((px, pz, side_tag))
+         # 13..25: Right outer arc from back-center (+x_mid, -rzb) around (+rx_out, 0) to front-center (+x_mid, +rzf)
+@@ -195,7 +198,7 @@
+             phi = math.pi + u * math.pi  # pi (back) -> 2*pi (front)
+             c_p, s_p = math.cos(phi), math.sin(phi)
+             px = x_mid * (1.0 + s_p) - rx_out * s_p  # -s_p > 0 on right half
+-            pz = (rzf if c_p >= 0.0 else rzb) * c_p
++            pz = (rzf if c_p >= 0.0 else rzb) * c_p + pel_z_shift
+             side_tag = 0 if step in (0, 12) else 1
+             pts.append((px, pz, side_tag))
+         return pts
+@@ -204,8 +207,8 @@
+     pel_stations = [
+         (y_hem + th * 0.134, x_hip_straight * 0.84, zf_hip_straight * 0.84, zb_hip_straight * 0.84, 0.0,  0.88, 0.92),
+         (y_hem + th * 0.105, x_hip_straight * 0.94, zf_hip_straight * 0.93, zb_hip_straight * 0.94, 0.0,  0.88, 0.94),
+-        (y_hem + th * 0.055, x_hip_straight * 0.985, zf_hip_straight * 0.98, zb_hip_straight * 0.99, 0.06, 0.84, 0.94),
+-        (y_hem - th * 0.032, x_hip_straight * 1.00, zf_hip_straight * 1.00, zb_hip_straight * 1.02, 0.24, 0.74, 0.95),
++        (y_hem + th * 0.055, x_hip_straight * 0.985, zf_hip_straight * 0.98, zb_hip_straight * 1.00, 0.06, 0.84, 0.94),
++        (y_hem - th * 0.032, x_hip_straight * 1.00, zf_hip_straight * 0.99, zb_hip_straight * 1.045, 0.24, 0.74, 0.95),
+     ]
+     pel_rings: List[List[int]] = []
+     for y_v, rx_o, rzf_v, rzb_v, t_mix, teth_p, ao_p in pel_stations:
+@@ -244,9 +247,9 @@
+     x_sad_mid = x_mid * 0.52
+     saddle_rows: List[Tuple[int, int]] = [(r_bot[0], r_bot[25])]
+     for z_s, y_s, xs, t_leg, ao_s in (
+-        (zf_hip_straight * 0.46,  y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
+-        (0.0,                     y_hem - th * 0.092, x_sad_mid, 0.22, 0.88),
+-        (-zb_hip_straight * 0.46, y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
++        (zf_hip_straight * 0.46 + pel_z_shift,  y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
++        (pel_z_shift,                           y_hem - th * 0.092, x_sad_mid, 0.22, 0.88),
++        (-zb_hip_straight * 0.46 + pel_z_shift, y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
+     ):
+         vl = builder.add_vert((-xs, y_s, z_s), {pel_b: 1.0 - t_leg, t_l: t_leg}, tether=0.66, ao=ao_s)
+         vr = builder.add_vert((xs, y_s, z_s),  {pel_b: 1.0 - t_leg, t_r: t_leg}, tether=0.66, ao=ao_s)
+@@ -309,9 +312,11 @@
+ 
+     kp_y = float(hp[1]) - ul
+     ap_y = kp_y - ll
++    leg_h = max(lr * 4.0, ul + ll)
++    ankle_h, toe_z, ball_z_foot, heel_z = compute_foot_dimensions(lr, leg_h, is_dress=is_dress)
+     hem_raise = min(ll * 0.15, lr * 0.38)
+     hem_y = ap_y + hem_raise
+-    sole_y = ap_y - lr * 0.78
++    sole_y = ap_y - ankle_h
+ 
+     # Compensate ~1.6% 16-gon Catmull-Clark shrinkage so front silhouette matches 2.5D width
+     cc_c = 1.016
+@@ -328,9 +333,6 @@
+     def _pants_uv(vid: int, is_front: bool, in_recess: bool = False) -> Tuple[float, float]:
+         return _pants_uv_for_vert(builder, vid, float(hp[0]), uv_x_span, uv_top_y, uv_y_span, hem_y, ap_y, lr, is_front, in_recess)
+ 
+-    leg_h = max(lr * 4.0, ul + ll)
+-    toe_z = max(lr * (3.45 if is_dress else 3.25), leg_h * (0.375 if is_dress else 0.355))
+-    heel_z = -max(lr * 0.82, leg_h * 0.088)
+     lng_span = max(1e-4, toe_z - heel_z + lr * 0.06)
+     vert_shoe_meta: Dict[int, Tuple[float, float, float]] = {}
+ 
+@@ -410,30 +412,32 @@
+     rx_lat_shin = rx_lat_hip * 0.720
+     rx_lat_ank = rx_lat_hip * 0.685
+ 
+-    rz_f_top = p_outer_zf * 1.025
+-    rz_b_top = p_outer_zb * 1.020
+-    rz_f_mid = p_outer_zf * 0.945
+-    rz_b_mid = p_outer_zb * 0.925
+-    rz_f_low = p_outer_zf * 0.865
+-    rz_b_low = p_outer_zb * 0.845
+-    rz_f_knee = p_outer_zf * 0.800
+-    rz_b_knee = p_outer_zb * 0.780
+-    rz_f_calf = p_outer_zf * 0.810
+-    rz_b_calf = p_outer_zb * 0.860
+-    rz_f_shin = p_outer_zf * 0.735
+-    rz_b_shin = p_outer_zb * 0.735
+-    rz_f_ank = p_outer_zf * 0.700
+-    rz_b_ank = p_outer_zb * 0.700
++    # Anatomical sagittal leg taper: glute/thigh -> anterior quad sweep -> popliteal hollow -> gastrocnemius calf -> Achilles/ankle
++    calf_shift = -lr * (0.14 if is_dress else 0.20)
++    rz_f_top = p_outer_zf * 0.960
++    rz_b_top = p_outer_zb * 0.985
++    rz_f_mid = p_outer_zf * 0.900
++    rz_b_mid = p_outer_zb * 0.835
++    rz_f_low = p_outer_zf * 0.795
++    rz_b_low = p_outer_zb * 0.735
++    rz_f_knee = p_outer_zf * 0.715
++    rz_b_knee = p_outer_zb * 0.650
++    rz_f_calf = p_outer_zf * 0.640
++    rz_b_calf = p_outer_zb * (0.775 if is_dress else 0.805)
++    rz_f_shin = p_outer_zf * 0.565
++    rz_b_shin = p_outer_zb * 0.555
++    rz_f_ank = p_outer_zf * (0.545 if is_dress else 0.515)
++    rz_b_ank = p_outer_zb * (0.545 if is_dress else 0.515)
+     r_cuff_in = min(rx_lat_ank, rx_med_ank) * 0.78
+ 
+     # Tuple: (y, rx_lat, rx_med, rz_f, rz_b, z_shift, w_mix, tether, ao, is_recess)
+     trouser_stations = [
+-        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,  rz_f_top,        rz_b_top,        0.0,       {t_b: 0.44, tw_b: 0.34, pel_b: 0.22}, 0.74, 0.97, False),
+-        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,  rz_f_mid,        rz_b_mid,        lr * 0.02, {t_b: 0.80, tw_b: 0.16, s_b: 0.04},   0.84, 0.99, False),
+-        (hp[1] - ul * 0.70,  rx_lat_low,       rx_med_low * cc_c,  rz_f_low,        rz_b_low,        lr * 0.02, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
+-        (kp_y,               rx_lat_knee,      rx_med_knee * cc_c, rz_f_knee,       rz_b_knee,       lr * 0.01, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
+-        (kp_y - ll * 0.28,   rx_lat_calf,      rx_med_calf * cc_c, rz_f_calf,       rz_b_calf,      -lr * 0.04, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
+-        (kp_y - ll * 0.66,   rx_lat_shin,      rx_med_shin * cc_c, rz_f_shin,       rz_b_shin,      -lr * 0.01, {s_b: 0.97, f_b: 0.03},   0.88, 1.00, False),
++        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,  rz_f_top,        rz_b_top,       -lr * 0.03, {t_b: 0.44, tw_b: 0.34, pel_b: 0.22}, 0.74, 0.97, False),
++        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,  rz_f_mid,        rz_b_mid,        lr * 0.16, {t_b: 0.80, tw_b: 0.16, s_b: 0.04},   0.84, 0.99, False),
++        (hp[1] - ul * 0.70,  rx_lat_low,       rx_med_low * cc_c,  rz_f_low,        rz_b_low,        lr * 0.10, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
++        (kp_y,               rx_lat_knee,      rx_med_knee * cc_c, rz_f_knee,       rz_b_knee,       lr * 0.06, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
++        (kp_y - ll * 0.28,   rx_lat_calf,      rx_med_calf * cc_c, rz_f_calf,       rz_b_calf,      calf_shift, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
++        (kp_y - ll * 0.66,   rx_lat_shin,      rx_med_shin * cc_c, rz_f_shin,       rz_b_shin,      -lr * 0.06, {s_b: 0.97, f_b: 0.03},   0.88, 1.00, False),
+         (hem_y,              rx_lat_ank,       rx_med_ank * cc_c,  rz_f_ank,        rz_b_ank,        0.0,       {s_b: 0.92, f_b: 0.08},   0.92, 0.98, False),
+         (hem_y - lr * 0.028, rx_lat_ank * 0.98, rx_med_ank * 0.98 * cc_c, rz_f_ank * 0.98, rz_b_ank * 0.98, 0.0, {s_b: 0.90, f_b: 0.10},  0.92, 0.94, False),
+         (hem_y + lr * 0.02,  r_cuff_in,        r_cuff_in,          rz_f_ank * 0.78, rz_b_ank * 0.78, 0.0,       {s_b: 0.82, f_b: 0.18},   0.92, 0.72, True),
+@@ -525,7 +529,7 @@
+             py = y_top_col + (y_toe - y_top_col) * s_yf + (y_heel - y_top_col) * s_yb
+             w_eff = w_mix
+             if f_b in w_mix and w_mix.get(f_b, 0.0) >= 0.95:
+-                ball_z = toe_z * 0.56
++                ball_z = ball_z_foot
+                 if pz > ball_z * 0.80:
+                     t_tb = max(0.0, min(1.0, (pz - ball_z * 0.80) / max(1e-4, ball_z * 1.16 - ball_z * 0.80)))
+                     w_toe = t_tb * t_tb * (3.0 - 2.0 * t_tb)
+@@ -536,37 +540,38 @@
+             ring_out.append(vid)
+         return ring_out
+ 
+-    sole_top_y = sole_y + lr * (0.14 if is_dress else 0.17)
+-    # Proportion shoe width cleanly to the tapered ankle cuff so footwear matches realistic legs across all builds
++    sole_top_y = sole_y + lr * (0.19 if is_dress else 0.23)
++    # Proportion shoe width cleanly to the tapered ankle cuff with a true 3D anatomical shoe last
++    # (structured heel counter -> curved instep -> full rounded toe box -> solid welt/outsole, ZERO knife-edge wedge!)
+     lr_sh = min(lr, max(r_leg_ref * 0.88, rx_lat_ank * 1.38))
+     collar_r = _shoe_ring(
+-        y_top_col=ap_y + lr * 0.10, y_toe=ap_y + lr * 0.02, y_heel=ap_y + lr * 0.11,
+-        z_f=max(lr_sh * 0.74, toe_z * 0.22), z_b=heel_z * 0.82,
++        y_top_col=ap_y + lr * 0.08, y_toe=ap_y - lr * 0.04, y_heel=ap_y + lr * 0.12,
++        z_f=max(lr_sh * 0.74, toe_z * 0.28), z_b=heel_z * 0.84,
+         rx_lat=lr_sh * 0.59, rx_med=lr_sh * 0.56, toe_taper=0.92, heel_taper=0.90,
+         w_mix=w_shoe_col, s_prof=0.00, ao_s=0.80,
+     )
+     instep_r = _shoe_ring(
+-        y_top_col=ap_y - lr * 0.13, y_toe=ap_y - lr * 0.34, y_heel=ap_y - lr * 0.13,
+-        z_f=toe_z * 0.48, z_b=heel_z * 0.96,
+-        rx_lat=lr_sh * 0.65, rx_med=lr_sh * 0.59, toe_taper=0.80, heel_taper=0.87,
++        y_top_col=ap_y - lr * 0.20, y_toe=sole_top_y + lr * 0.46, y_heel=ap_y - lr * 0.18,
++        z_f=toe_z * 0.54, z_b=heel_z * 0.97,
++        rx_lat=lr_sh * 0.65, rx_med=lr_sh * 0.59, toe_taper=0.82, heel_taper=0.88,
+         w_mix=w_shoe_mid, s_prof=0.32, ao_s=0.95,
+     )
+     vamp_hi_r = _shoe_ring(
+-        y_top_col=ap_y - lr * 0.34, y_toe=ap_y - lr * 0.48, y_heel=ap_y - lr * 0.36,
+-        z_f=toe_z * 0.78, z_b=heel_z * 1.00,
+-        rx_lat=lr_sh * 0.68, rx_med=lr_sh * 0.61, toe_taper=0.60 if is_dress else 0.70, heel_taper=0.84,
++        y_top_col=sole_top_y + lr * 0.44, y_toe=sole_top_y + lr * 0.34, y_heel=sole_top_y + lr * 0.46,
++        z_f=toe_z * 0.84, z_b=heel_z * 1.00,
++        rx_lat=lr_sh * 0.68, rx_med=lr_sh * 0.61, toe_taper=0.68 if is_dress else 0.75, heel_taper=0.86,
+         w_mix=w_foot, s_prof=0.64, ao_s=0.99,
+     )
+     vamp_lo_r = _shoe_ring(
+-        y_top_col=ap_y - lr * 0.50, y_toe=sole_top_y + lr * 0.08, y_heel=ap_y - lr * 0.52,
+-        z_f=toe_z * 0.96, z_b=heel_z * 1.01,
+-        rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.49 if is_dress else 0.64, heel_taper=0.82,
++        y_top_col=sole_top_y + lr * 0.24, y_toe=sole_top_y + lr * 0.21, y_heel=sole_top_y + lr * 0.24,
++        z_f=toe_z * 0.985, z_b=heel_z * 1.01,
++        rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.58 if is_dress else 0.70, heel_taper=0.84,
+         w_mix=w_foot, s_prof=0.86, ao_s=0.99,
+     )
+     upper_bot_r = _shoe_ring(
+         y_top_col=sole_top_y, y_toe=sole_top_y, y_heel=sole_top_y,
+         z_f=toe_z, z_b=heel_z,
+-        rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.45 if is_dress else 0.62, heel_taper=0.80,
++        rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.52 if is_dress else 0.66, heel_taper=0.82,
+         w_mix=w_foot, s_prof=1.00, ao_s=0.96,
+     )
+ 
+@@ -911,7 +916,7 @@
+     shirt_style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+     is_dress = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+     _, _, sh_x_2d, _, _, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
+-    td_base = max(tw_2d * 0.34, th * 0.23)
++    td_base = compute_torso_depth_base(tw_2d, sh_x_2d, th, config)
+     _, _, _, hw_hem_e, hem_turn_e, _, _, _, _, tdf_hem_e, tdb_hem_e, _ = _compute_torso_profile_envelope(
+         config, sh_x_2d, td_base, cc_t=1.055,
+     )
+@@ -923,13 +928,11 @@
+     hip_y = -th * 0.44
+ 
+     ap_y_root = hip_y - float(rest.uleg_len) - float(rest.lleg_len)
+-    sole_y_root = ap_y_root - float(rest.leg_r) * 0.78
+     leg_h_root = max(float(rest.leg_r) * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
+-    toe_z_root = max(
+-        float(rest.leg_r) * (3.45 if is_dress else 3.25),
+-        leg_h_root * (0.375 if is_dress else 0.355),
+-    )
+-    ball_z_root = toe_z_root * 0.56
++    ankle_h_root, toe_z_root, ball_z_root, _ = compute_foot_dimensions(
++        float(rest.leg_r), leg_h_root, is_dress=is_dress,
++    )
++    sole_y_root = ap_y_root - ankle_h_root
+     rest.bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_root, 0.0)
+     rest.bone_dirs[BONE_INDEX["root"]] = (0.0, 1.0, 0.0)
+     for is_l, t_k, tw_k, s_k, f_k, toe_k in (
+@@ -948,7 +951,7 @@
+         rest.bone_dirs[BONE_INDEX[s_k]] = (0.0, -1.0, 0.0)
+         rest.bone_heads[BONE_INDEX[f_k]] = ap
+         rest.bone_dirs[BONE_INDEX[f_k]] = (0.0, 0.0, 1.0)
+-        rest.bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_root + float(rest.leg_r) * 0.14, ball_z_root], dtype=np.float32)
++        rest.bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_root + float(rest.leg_r) * 0.18, ball_z_root], dtype=np.float32)
+         rest.bone_dirs[BONE_INDEX[toe_k]] = (0.0, 0.0, 1.0)
+ 
+     builder = _QuadCageBuilder()
+@@ -962,6 +965,7 @@
+         tdf_hem_env=tdf_hem_e * hem_turn_e,
+         tdb_hem_env=tdb_hem_e * hem_turn_e,
+         hem_y_bot=hem_y_bot, ap_y=ap_y_l,
++        pel_z_shift=-td_base * 0.020,
+     )
+     _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l)
+     _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r)
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -636,6 +636,44 @@
+     return res
+ 
+ 
++def compute_torso_depth_base(
++    tw_2d: float,
++    sh_x_2d: float,
++    th: float,
++    config: Optional[Any] = None,
++) -> float:
++    """Computes unified anatomical sagittal torso depth (`td_base`) shared across body, garment, legs, and head."""
++    body_type = getattr(config, "body_type", None) if config is not None else None
++    cid = str(getattr(config, "character_id", "") or "").lower() if config is not None else ""
++    bt_val = str(getattr(body_type, "value", body_type or "")).lower()
++    is_child = (body_type == BodyType.CHILD) or (cid == "child") or (bt_val == "child")
++    is_slim = (body_type == BodyType.SLIM and cid != "punk") or (bt_val == "slim" and cid != "punk")
++    is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
++    ratio = 0.47 if is_child else (0.48 if is_slim else (0.52 if is_ath else 0.50))
++    return max(min(float(tw_2d) * ratio, float(sh_x_2d) * 1.15, float(th) * 0.46), float(th) * 0.31)
++
++
++def compute_neck_z_center(tw_2d: float, config: Optional[Any] = None) -> float:
++    """Returns anatomically plumb-aligned cervical C1 Z-center relative to the thoracic spine."""
++    del config
++    return float(tw_2d) * 0.022
++
++
++def compute_foot_dimensions(
++    leg_r: float,
++    leg_h: float,
++    is_dress: bool = False,
++) -> Tuple[float, float, float, float]:
++    """Returns unified `(ankle_h, toe_z, ball_z, heel_z)` (~15.5-16.2% stature, 25/75 heel-toe split)."""
++    lr = float(leg_r)
++    lh = max(lr * 4.0, float(leg_h))
++    ankle_h = lr * 0.94
++    toe_z = max(lr * (2.55 if is_dress else 2.40), lh * (0.268 if is_dress else 0.252))
++    heel_z = -max(lr * (0.88 if is_dress else 0.86), lh * (0.092 if is_dress else 0.090))
++    ball_z = toe_z * 0.58
++    return ankle_h, toe_z, ball_z, heel_z
++
++
+ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> SkeletonRestPose:
+     """Computes anatomical Y-UP rest bone anchors matching `PuppetCharacter` dimensions."""
+     bp = config.get_body_params() if hasattr(config, "get_body_params") else {
+@@ -794,19 +832,18 @@
+     # share bit-identical rest pelvis/hip/knee/ankle/toe/root bone coordinates for unified 60-bone DQS!
+     tw_2d_r = 0.58 * float(sf) * float(bp.get("torso_w", 1.0))
+     _, _, sh_x_2d_r, _, _, _, _, _ = _get_shoulder_specs(tw_2d_r, th, 0.0, config)
+-    td_base_r = max(tw_2d_r * 0.34, th * 0.23)
++    td_base_r = compute_torso_depth_base(tw_2d_r, sh_x_2d_r, th, config)
+     _, _, _, hw_hem_r, hem_turn_r, _, _, _, _, _, _, _ = _compute_torso_profile_envelope(
+         config, sh_x_2d_r, td_base_r, cc_t=1.055,
+     )
+     hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else 0.495)
+     hip_y = -th * 0.44
+     ap_y_est = hip_y - uleg_len - lleg_len
+-    sole_y_est = ap_y_est - leg_r * 0.78
+     shirt_s_r = getattr(config, "shirt_style", ShirtStyle.T_SHIRT) if config is not None else ShirtStyle.T_SHIRT
+     is_dress_r = shirt_s_r in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+     leg_h_est = max(leg_r * 4.0, uleg_len + lleg_len)
+-    toe_z_est = max(leg_r * (3.45 if is_dress_r else 3.25), leg_h_est * (0.375 if is_dress_r else 0.355))
+-    ball_z_est = toe_z_est * 0.56
++    ankle_h_est, toe_z_est, ball_z_est, _ = compute_foot_dimensions(leg_r, leg_h_est, is_dress=is_dress_r)
++    sole_y_est = ap_y_est - ankle_h_est
+ 
+     bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_est, 0.0)
+     bone_dirs[BONE_INDEX["root"]] = (0.0, 1.0, 0.0)
+@@ -826,7 +863,7 @@
+         bone_dirs[BONE_INDEX[s_k]] = (0.0, -1.0, 0.0)
+         bone_heads[BONE_INDEX[f_k]] = ap
+         bone_dirs[BONE_INDEX[f_k]] = (0.0, 0.0, 1.0)
+-        bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_est + leg_r * 0.14, ball_z_est], dtype=np.float32)
++        bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_est + leg_r * 0.18, ball_z_est], dtype=np.float32)
+         bone_dirs[BONE_INDEX[toe_k]] = (0.0, 0.0, 1.0)
+ 
+     return SkeletonRestPose(
+@@ -2151,9 +2188,9 @@
+         r_hip = 0.890 if is_slim else (0.895 if is_child else 0.885)
+         r_hem = 0.895 if is_slim else (0.898 if is_child else 0.890)
+         hem_turn = 0.978
+-        zf_w, zb_w = 0.425, 0.415
+-        zf_h, zb_h = 0.445, 0.455
+-        zf_b, zb_b = 0.448, 0.458
++        zf_w, zb_w = 0.408, 0.378
++        zf_h, zb_h = 0.436, 0.484
++        zf_b, zb_b = 0.438, 0.486
+     elif is_hoodie:
+         # Relaxed pullover with full ribcage and clean ribbed-waistband cinch
+         r_chest = 0.950
+@@ -2161,9 +2198,9 @@
+         r_hip = 0.915
+         r_hem = 0.885
+         hem_turn = 0.975
+-        zf_w, zb_w = 0.452, 0.448
+-        zf_h, zb_h = 0.462, 0.470
+-        zf_b, zb_b = 0.448, 0.456
++        zf_w, zb_w = 0.456, 0.436
++        zf_h, zb_h = 0.464, 0.492
++        zf_b, zb_b = 0.450, 0.478
+     elif is_tailored:
+         # Tailored jacket/shirt: full structured chest -> clean waist taper -> grounded hip drape
+         r_chest = 0.924 if is_slim else (0.930 if is_child else 0.945)
+@@ -2171,9 +2208,9 @@
+         r_hip = 0.934 if is_slim else (0.925 if is_child else 0.935)
+         r_hem = 0.938 if is_slim else (0.930 if is_child else 0.942)
+         hem_turn = 0.982
+-        zf_w, zb_w = 0.436, 0.426
+-        zf_h, zb_h = 0.460, 0.470
+-        zf_b, zb_b = 0.464, 0.474
++        zf_w, zb_w = 0.436, 0.406
++        zf_h, zb_h = 0.448, 0.488
++        zf_b, zb_b = 0.452, 0.492
+     else:
+         # Everyday casual T-shirt: natural human chest, subtle waist, grounded hips
+         r_chest = 0.910 if is_slim else (0.925 if is_child else 0.935)
+@@ -2181,9 +2218,9 @@
+         r_hip = 0.910 if is_slim else (0.915 if is_child else 0.915)
+         r_hem = 0.915 if is_slim else (0.918 if is_child else 0.918)
+         hem_turn = 0.980
+-        zf_w, zb_w = 0.432, 0.422
+-        zf_h, zb_h = 0.450, 0.460
+-        zf_b, zb_b = 0.452, 0.462
++        zf_w, zb_w = 0.426, 0.394
++        zf_h, zb_h = 0.442, 0.482
++        zf_b, zb_b = 0.446, 0.486
+ 
+     # Apply independent Phase 2 torso proportion ratios relative to shoulder_width (already baked into sh_x_2d)
+     sh_mul = max(0.75, min(1.35, float(getattr(config, "shoulder_width", 1.0))))
+@@ -2207,7 +2244,7 @@
+         td_base * zf_w, td_base * zb_w,
+         td_base * zf_h, td_base * zb_h,
+         td_base * zf_b, td_base * zb_b,
+-        0.490 * td_base,
++        0.515 * td_base,
+     )
+ 
+ 
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -0,0 +1,106 @@
++"""
++Phase 69 Invariant Suite: Mathematically Realistic 3D Sagittal Body, Plumb-Line & Shoe Proportions.
++
++Locks down:
++  1. Unified `compute_torso_depth_base`, `compute_neck_z_center`, and `compute_foot_dimensions`
++     shared across `manifold.py`, `body.py`, `garment.py`, `legs.py`, `head.py`, and `ik.py`.
++  2. Realistic sagittal chest thickness relative to cranial depth (zero flat cardboard torso).
++  3. Plumb-aligned head/ear/neck posture over the thoracic spine (zero forward-head jut).
++  4. True sagittal spinal S-curve (lumbar hollow forward of posterior thoracic/pelvic contour).
++  5. Anatomical sagittal leg taper (quad sweep -> gastrocnemius calf -> tapered ankle cuff).
++  6. Grounded 3D shoe last proportions (~14-17% stature, ~25/75 heel-toe split, rounded toe box).
++"""
++
++import numpy as np
++
++from engine.characters import Character3D, CharacterPresets
++from engine.characters.three_d import (
++    BONE_INDEX,
++    compute_foot_contact_metrics,
++    compute_foot_dimensions,
++    compute_neck_z_center,
++    compute_torso_depth_base,
++)
++
++
++def test_sagittal_torso_plumb_line_and_s_curve() -> None:
++    """Verifies anatomical chest depth, ear plumb-line alignment, and lumbar S-curve across presets."""
++    for pname in ("businessman", "woman_leader", "athlete", "child", "casual"):
++        cfg = CharacterPresets.get(pname)
++        ch = Character3D(cfg, subdiv_levels=1)
++        d = ch.deform(n_xpbd_iters=2)
++        sp = ch.head.specs
++        bv = d.body_verts
++        gv = d.garment_verts
++        assert gv is not None
++
++        head_z = bv[ch.body.body_region_id[ch.body.mesh.render_sim_idx] == 5, 2]
++        skull_d = float(head_z.max() - head_z.min())
++
++        chest_m = (bv[:, 1] > 0.0) & (bv[:, 1] < 20.0) & (np.abs(bv[:, 0]) < 15.0)
++        gchest_m = (gv[:, 1] > 0.0) & (gv[:, 1] < 20.0) & (np.abs(gv[:, 0]) < 15.0)
++        gwaist_m = (gv[:, 1] > -16.0) & (gv[:, 1] < -4.0) & (np.abs(gv[:, 0]) < 15.0)
++
++        bare_chest_d = float(bv[chest_m, 2].max() - bv[chest_m, 2].min())
++        grm_chest_d = float(gv[gchest_m, 2].max() - gv[gchest_m, 2].min())
++        assert grm_chest_d >= skull_d * 0.64, f"{pname}: garment chest too thin ({grm_chest_d:.1f} vs skull {skull_d:.1f})"
++        assert bare_chest_d >= 20.0, f"{pname}: bare chest too thin ({bare_chest_d:.1f})"
++
++        # Ear canal sits near the torso vertical plumb line (never shoved far in front of chest)
++        assert -1.0 <= float(sp.ear_z) <= 4.0, f"{pname}: ear plumb drifted (ear_z={sp.ear_z:+.2f})"
++
++        # Lumbar back contour curves inward (+Z) compared to posterior thoracic chest
++        chest_back_z = float(gv[gchest_m, 2].min())
++        waist_back_z = float(gv[gwaist_m, 2].min())
++        assert waist_back_z > chest_back_z + 0.8, (
++            f"{pname}: flat back silhouette (waist_back_z={waist_back_z:+.2f} vs chest_back_z={chest_back_z:+.2f})"
++        )
++
++
++def test_sagittal_leg_taper_and_3d_shoe_last() -> None:
++    """Verifies sagittal leg contour (thigh/calf/ankle) and realistic 3D shoe last proportions."""
++    for pname in ("businessman", "casual", "woman_leader", "athlete"):
++        cfg = CharacterPresets.get(pname)
++        ch = Character3D(cfg, subdiv_levels=1, include_garment=False, include_hair=False)
++        d = ch.deform(include_garment=False, include_hair=False)
++        lv = d.legs_verts
++        rp = ch.rest_pose
++        is_dress = ch._is_dress_shoe()
++        fm = compute_foot_contact_metrics(rp, is_dress=is_dress)
++
++        stature = float(d.body_verts[:, 1].max() - lv[:, 1].min())
++        shoe_m = lv[:, 1] < float(rp.bone_heads[BONE_INDEX["foot_L"], 1]) + 2.0
++        shoe_v = lv[shoe_m]
++        shoe_len = float(shoe_v[:, 2].max() - shoe_v[:, 2].min())
++        len_ratio = shoe_len / max(1.0, stature)
++        assert 0.135 <= len_ratio <= 0.180, f"{pname}: shoe length ratio {len_ratio:.3f} out of [0.135, 0.180]"
++
++        # Heel accounts for ~24-28% of total shoe length behind the ankle axis
++        heel_frac = abs(fm.heel_z) / max(1e-4, fm.toe_z - fm.heel_z)
++        assert 0.22 <= heel_frac <= 0.30, f"{pname}: heel split {heel_frac:.3f} out of [0.22, 0.30]"
++
++        # Toe-box front (z >= 0.85 * toe_z) has real vertical thickness above outsole (no knife-edge blade)
++        sole_y = float(shoe_v[:, 1].min())
++        toe_m = shoe_v[:, 2] >= fm.toe_z * 0.85
++        toe_box_h = float(shoe_v[toe_m, 1].max() - sole_y)
++        assert toe_box_h >= float(rp.leg_r) * 0.42, f"{pname}: flattened toe box ({toe_box_h:.2f}u)"
++
++        # Sagittal ankle depth is noticeably trimmer than upper thigh depth (no uniform stovepipe)
++        hip_y = float(rp.bone_heads[BONE_INDEX["thigh_L"], 1])
++        ank_y = float(rp.bone_heads[BONE_INDEX["foot_L"], 1])
++        thigh_m = (lv[:, 0] < 0.0) & (np.abs(lv[:, 1] - (hip_y - float(rp.uleg_len) * 0.35)) < 4.0)
++        ank_m = (lv[:, 0] < 0.0) & (np.abs(lv[:, 1] - (ank_y + float(rp.leg_r) * 0.5)) < 3.0)
++        thigh_d = float(lv[thigh_m, 2].max() - lv[thigh_m, 2].min())
++        ank_d = float(lv[ank_m, 2].max() - lv[ank_m, 2].min())
++        assert ank_d < thigh_d * 0.72, f"{pname}: leg lacks sagittal taper (ank={ank_d:.1f} vs thigh={thigh_d:.1f})"
++
++
++def test_shared_sagittal_helpers_consistency() -> None:
++    """Verifies exported shared helpers return finite, monotonic anatomical values."""
++    td_slim = compute_torso_depth_base(54.0, 27.0, 76.0, CharacterPresets.woman_leader())
++    td_avg = compute_torso_depth_base(58.0, 29.0, 76.0, CharacterPresets.businessman())
++    td_ath = compute_torso_depth_base(70.0, 35.0, 76.0, CharacterPresets.athlete())
++    assert 22.0 < td_slim < td_avg < td_ath < 40.0
++    assert 0.5 < compute_neck_z_center(58.0) < 2.5
++    ank_h, toe_z, ball_z, heel_z = compute_foot_dimensions(9.8, 98.0, is_dress=True)
++    assert ank_h > 8.5 and heel_z < -8.0 and 0.0 < ball_z < toe_z < 30.0

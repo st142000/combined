@@ -40,6 +40,8 @@ from .manifold import (
     _resolve_3d_arm_muscle,
     _subdivide_catmull_clark,
     _torso_weights_at_y,
+    compute_neck_z_center,
+    compute_torso_depth_base,
 )
 from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
 from .skinning import (
@@ -807,9 +809,10 @@ def build_bare_anatomical_body(
     _, _, sh_x_2d, _, _, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
     w_nk_mid, _, _, _, vis_neck = get_neck_specs(float(scale_factor), config)
 
-    td_base = max(min(tw_2d * 0.34, sh_x_2d * 0.85, th * 0.365), th * 0.23)
+    td_base_ref = max(min(tw_2d * 0.34, sh_x_2d * 0.85, th * 0.365), th * 0.23)
+    td_base = compute_torso_depth_base(tw_2d, sh_x_2d, th, config)
     ar_raw = float(rest.arm_r) * 0.90
-    ar_lo = td_base / 4.26
+    ar_lo = td_base_ref / 4.26
     ar_hi = float(rest.uarm_len) * 0.435
     rest.arm_r = max(min(ar_lo, ar_hi), min(ar_hi, ar_raw))
     ar = float(rest.arm_r)
@@ -858,8 +861,8 @@ def build_bare_anatomical_body(
 
     # Match jeans pelvis envelope (`hw_hem * hem_turn * 0.945`) and tuck bare abdomen cleanly INSIDE jeans!
     hw_jeans = hw_hem * hem_turn * 0.945
-    z_jeans_f = min(float(rest.leg_r) * 1.02 * 1.016, hem_td_f * hem_turn * 0.925)
-    z_jeans_b = min(float(rest.leg_r) * 1.02 * 1.016, hem_td_b * hem_turn * 0.925)
+    z_jeans_f = min(float(rest.leg_r) * 1.48 * 1.016, hem_td_f * hem_turn * 0.915)
+    z_jeans_b = min(float(rest.leg_r) * 1.56 * 1.016, hem_td_b * hem_turn * 0.925)
 
     # Natural athletic/average human V-taper (broad chest -> trimmer ribcage -> natural waist -> iliac -> tucked pelvis)
     is_child = (getattr(config, "body_type", None) == BodyType.CHILD) or (getattr(config, "character_id", "") == "child")
@@ -876,16 +879,16 @@ def build_bare_anatomical_body(
     # Broad, level anatomical acromion shelf (prevents bottle-sloped shoulders in Idle!)
     y_sh_top = min(th * 0.474, max(th * 0.425, sh_y_hyb + ar * 0.92))
 
-    # 8 anatomical torso levels with subtle human sagittal S-curve (thoracic chest forward, lumbar hollow back)
+    # 8 anatomical torso levels with real human sagittal S-curve (gluteal pelvis -> lumbar hollow -> ribcage/scapulae)
     torso_levels = [
-        (y_hem,           hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, 0.00),
-        (-th * 0.445,     hw_tuck_b,               z_jeans_f * 0.84,      z_jeans_b * 0.84,     0.00, 0.05, 0.00),
-        (-th * 0.34,      hw_iliac_b,              hip_td_f * 0.86,       hip_td_b * 0.88,      0.00, 0.22, td_base * 0.015),
-        (-th * 0.14,      hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.84,    0.00, 0.44, td_base * 0.032),
-        (th * 0.06,       hw_rib_b,                chest_td_f * 0.92,     td_base * 0.45,       0.28, 0.66, td_base * 0.012),
-        (axilla_y,        sh_x_hyb * 0.915 * cc_t, td_base * 0.48,        td_base * 0.46,       0.42, 0.80, 0.00),
-        (sh_y_hyb,        sh_x_hyb * 0.930 * cc_t, td_base * 0.46,        td_base * 0.45,       0.26, 0.90, 0.00),
-        (y_sh_top,        sh_x_hyb * 0.915 * cc_t, td_base * 0.38,        td_base * 0.40,       0.00, 1.00, 0.00),
+        (y_hem,           hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, -td_base * 0.024),
+        (-th * 0.445,     hw_tuck_b,               z_jeans_f * 0.84,      z_jeans_b * 0.84,     0.00, 0.05, -td_base * 0.020),
+        (-th * 0.34,      hw_iliac_b,              hip_td_f * 0.86,       hip_td_b * 0.90,      0.00, 0.22, -td_base * 0.010),
+        (-th * 0.14,      hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
+        (th * 0.06,       hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
+        (axilla_y,        sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
+        (sh_y_hyb,        sh_x_hyb * 0.930 * cc_t, td_base * 0.460,       td_base * 0.465,      0.26, 0.90, -td_base * 0.022),
+        (y_sh_top,        sh_x_hyb * 0.915 * cc_t, td_base * 0.365,       td_base * 0.390,      0.00, 1.00, -td_base * 0.016),
     ]
 
     builder = _QuadCageBuilder()
@@ -927,11 +930,11 @@ def build_bare_anatomical_body(
             new_c = []
             for ci, (px, py, pz) in enumerate(coords):
                 if ci in (0, 8):
-                    new_c.append((px, top_c_y, td_base * (0.44 if ci == 0 else -0.42)))
+                    new_c.append((px, top_c_y, td_base * (0.375 if ci == 0 else -0.395)))
                 elif ci in (1, 7, 9, 15):
-                    new_c.append((px, 0.55 * col_side_y + 0.45 * y_sh_mid, td_base * (0.405 if ci in (1, 15) else -0.385)))
+                    new_c.append((px, 0.55 * col_side_y + 0.45 * y_sh_mid, td_base * (0.345 if ci in (1, 15) else -0.360)))
                 elif ci in (2, 6, 10, 14):
-                    pz_n = math.copysign(min(max(abs(pz), z_top_d), td_base * 0.40), pz)
+                    pz_n = math.copysign(min(max(abs(pz), z_top_d), td_base * 0.35), pz)
                     new_c.append((px, 0.68 * py + 0.32 * y_sh_mid, pz_n))
                 elif ci in (3, 5, 11, 13):
                     pz_n = math.copysign(min(abs(pz), z_top_s), pz)
@@ -985,7 +988,7 @@ def build_bare_anatomical_body(
     # ── Integrated Anatomical 3D Trapezius + Seamless Cylindrical Neck (ZERO horizontal neck-to-torso ledge!) ──
     r_top = rings[-1]
     nk_r_x = min(sh_x_hyb * 0.46, max(tw_2d * 0.135, 0.50 * w_nk_mid * 1.02))
-    nk_r_z = min(td_base * 0.32, nk_r_x * 0.88)
+    nk_r_z = min(td_base_ref * 0.32, nk_r_x * 0.88)
     if config is not None and bool(getattr(config, "head_3d", False)):
         _cid_nk = str(getattr(config, "character_id", "") or "").lower()
         _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
@@ -996,34 +999,34 @@ def build_bare_anatomical_body(
         )
         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
         _rx_mul = 0.92 if _is_ch_nk else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
-        _rz_mul = 1.08 if _is_ch_nk else (1.18 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
+        _rz_mul = 1.08 if _is_ch_nk else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
         nk_r_x = min(sh_x_hyb * 0.470, nk_r_x * _rx_mul)
-        nk_r_z = min(td_base * 0.370, nk_r_x * 0.98, nk_r_z * _rz_mul)
-    # Monotonic Y spacing (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`) and smooth Z sweep
-    # with ZERO inward trench and ZERO downward-facing overhanging shelf across the front throat!
-    nk_zc_top = tw_2d * 0.088
-    nk_zc_trap = nk_zc_top * 0.36
-    nk_zc_base = nk_zc_top * 0.56
-    nk_zc_mid = nk_zc_top * 0.78
+        nk_r_z = min(td_base_ref * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
+    # Plumb-aligned anatomical cervical sweep (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`):
+    # neck base sits slightly posterior over C7/upper thoracic spine and rises cleanly under the mandible!
+    nk_zc_top = compute_neck_z_center(tw_2d, config)
+    nk_zc_trap = nk_zc_top - nk_r_z * 0.34
+    nk_zc_base = nk_zc_top - nk_r_z * 0.28
+    nk_zc_mid = nk_zc_top - nk_r_z * 0.12
     trap_rx = min(sh_x_hyb * 0.60, nk_r_x * 1.32)
-    z_f_top = td_base * 0.44
-    z_f_base = min(z_f_top * 0.96, max(z_f_top * 0.88, nk_zc_base + nk_r_z * 1.00))
-    z_f_trap = 0.55 * z_f_top + 0.45 * z_f_base
-    trap_rz_f = min(td_base * 0.415 - nk_zc_trap, max(nk_r_z * 1.02, z_f_trap - nk_zc_trap))
-    trap_rz_b = max(nk_r_z * 1.04, min(td_base * 0.40 + nk_zc_trap, nk_r_z * 1.18))
-    nb_rz_f = max(nk_r_z * 1.02, z_f_base - nk_zc_base)
-    nb_rz_b = nk_r_z * 1.04
+    z_f_top = td_base * 0.375
+    z_b_top = td_base * 0.395
+    z_f_base = min(z_f_top * 0.78, nk_zc_base + nk_r_z * 0.98)
+    z_f_trap = 0.52 * z_f_top + 0.48 * z_f_base
+    trap_rz_f = min(z_f_top - nk_zc_trap, max(nk_r_z * 1.00, z_f_trap - nk_zc_trap))
+    trap_rz_b = max(nk_r_z * 1.08, 0.50 * (z_b_top + (nk_r_z * 1.08 - nk_zc_base)) + nk_zc_trap)
+    nb_rz_f = max(nk_r_z * 0.96, z_f_base - nk_zc_base)
+    nb_rz_b = nk_r_z * 1.06
     nb_zc_eff = nk_zc_base
     if config is not None and bool(getattr(config, "head_3d", False)):
-        # Smooth anatomical chest -> sternal-notch -> neck-base Z flow (`r_top >= ring_trap >= ring_nk_base`):
-        # fills the tailored collar front cleanly (`0.992 * z_f_top`) with zero empty gap and zero overhanging chest ledge!
-        z_f_trap_3d = z_f_top * 0.996
-        z_f_base_3d = z_f_top * 0.992
-        trap_rz_f = max(nk_r_z * 0.94, z_f_trap_3d - nk_zc_trap)
-        nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 1.00)
-        nb_rz_f = max(1.0, z_f_base_3d - nb_zc_eff)
+        # Keep anterior neck base well behind the menton so submental floor remains taut on every build!
+        z_f_base_3d = min(z_f_top * 0.76, nk_zc_top + nk_r_z * 0.72)
+        z_f_trap_3d = 0.50 * z_f_top + 0.50 * z_f_base_3d
+        trap_rz_f = max(nk_r_z * 0.96, z_f_trap_3d - nk_zc_trap)
+        nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 0.96)
+        nb_rz_f = max(nk_r_z * 0.96, z_f_base_3d - nb_zc_eff)
         nb_rz_b = nk_r_z * 1.06
-        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.06)
+        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.10)
     y_trap = th * 0.490
     y_nk_base = th * 0.514
     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)

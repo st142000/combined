@@ -1,0 +1,24 @@
+diff --git a/engine/characters/three_d/viewer.py b/engine/characters/three_d/viewer.py
+--- a/engine/characters/three_d/viewer.py
++++ b/engine/characters/three_d/viewer.py
+@@ -270,7 +270,7 @@
+ 
+     # 1. Explicit CharacterDNA JSON file
+     if spec.lower().endswith(".json") or os.path.isfile(spec):
+-        p = os.path.abspath(spec)
++        p = str(Path(spec).resolve())
+         if not os.path.isfile(p):
+             raise FileNotFoundError(f"Character DNA JSON not found: {p}")
+         dna = CharacterDNA.load_json(p)
+diff --git a/tests/test_character_3d_viewer.py b/tests/test_character_3d_viewer.py
+--- a/tests/test_character_3d_viewer.py
++++ b/tests/test_character_3d_viewer.py
+@@ -172,7 +172,7 @@
+     assert isinstance(r_preset.character, Character3D) and r_preset.label == "businessman"
+ 
+     r_dna = resolve_character_target(str(dna_path), subdiv_levels=0, include_garment=False, include_hair=False)
+-    assert r_dna.watch_path == str(dna_path.resolve())
++    assert r_dna.watch_path is not None and Path(r_dna.watch_path).resolve() == dna_path.resolve()
+     assert callable(r_dna.reloader)
+ 
+     r_client = resolve_character_target("flavia:flavia", subdiv_levels=0, include_garment=False, include_hair=False)
