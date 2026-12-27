@@ -905,10 +905,15 @@ def _torso_ring_coords(
 
 
 def _torso_weights_at_y(y_norm: float) -> Dict[int, float]:
-    """Smooth spinal + bilateral clavicle blending weight distribution across torso height `y_norm` in [0..1]."""
-    w_p = max(0.0, 1.0 - max(0.0, (y_norm - 0.10) / 0.32))
-    w_sl = max(0.0, 1.0 - abs(y_norm - 0.45) / 0.34)
-    w_sc = max(0.0, min(1.0, (y_norm - 0.38) / 0.35))
+    """C2 quintic partition-of-unity spine blending weights across torso height `y_norm` in [0..1]."""
+    u = max(0.0, min(1.0, float(y_norm)))
+    t1 = max(0.0, min(1.0, (u - 0.02) / 0.48))
+    s1 = t1 * t1 * t1 * (10.0 + t1 * (-15.0 + 6.0 * t1))
+    t2 = max(0.0, min(1.0, (u - 0.34) / 0.48))
+    s2 = t2 * t2 * t2 * (10.0 + t2 * (-15.0 + 6.0 * t2))
+    w_p = 1.0 - s1
+    w_sc = s2
+    w_sl = max(0.0, s1 - s2)
     return {
         BONE_INDEX["pelvis"]: w_p,
         BONE_INDEX["spine_lower"]: w_sl,

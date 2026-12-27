@@ -1,0 +1,437 @@
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -154,25 +154,38 @@
+     hem_y_bot: float,
+     ap_y: float,
+     pel_z_shift: float = 0.0,
++    hw_waist_env: Optional[float] = None,
++    tdf_waist_env: Optional[float] = None,
++    tdb_waist_env: Optional[float] = None,
++    td_base: float = 28.0,
++    fit_contour: float = 0.65,
+ ) -> Tuple[List[int], List[int], List[Tuple[float, float]], List[Tuple[float, float]]]:
+     """
+-    Builds a single closed 26-gon trouser pelvis recessed cleanly inside the torso hem
+-    (`<= 0.92` of hem X/Z envelope) with natural posterior seat fullness and exact L/R 16-gon portals.
++    Builds a single closed 26-gon anatomical trouser waist -> iliac crest -> sculpted bilateral glutes
++    pelvis nested cleanly inside the torso/garment waist & hem, branching into exact L/R 16-gon leg portals.
+     """
+     th = float(rest.torso_h)
+     lr = float(rest.leg_r)
++    sp_l = BONE_INDEX["spine_lower"]
+     pel_b = BONE_INDEX["pelvis"]
+     t_l = BONE_INDEX["thigh_L"]
+     t_r = BONE_INDEX["thigh_R"]
+     cc_c = 1.016
+ 
+-    # Solid, weight-bearing anatomical pelvis nested cleanly inside torso hem
++    # Solid, weight-bearing anatomical pelvis starting at the natural waist (`-0.19 * th`) and flaring over iliac & glutes
+     y_hem = -th * 0.50
+     x_hip_straight = hw_hem_env * 0.945
+     x_mid = max(x_hip_straight * 0.026, min(hip_x * 0.075, x_hip_straight * 0.042))
+     zf_hip_straight = min(lr * 1.48 * cc_c, tdf_hem_env * 0.915)
+     zb_hip_straight = min(lr * 1.56 * cc_c, tdb_hem_env * 0.925)
+ 
++    hw_w_ref = hw_waist_env if hw_waist_env is not None else (x_hip_straight * 0.92)
++    zf_w_ref = tdf_waist_env if tdf_waist_env is not None else (zf_hip_straight * 0.94)
++    zb_w_ref = tdb_waist_env if tdb_waist_env is not None else (zb_hip_straight * 0.92)
++    x_waist_top = min(x_hip_straight * 0.925, hw_w_ref * 0.935)
++    zf_waist_top = min(zf_hip_straight * 0.945, zf_w_ref * 0.925)
++    zb_waist_top = min(zb_hip_straight * 0.925, zb_w_ref * 0.915)
++
+     uv_top_y = -th * 0.440
+     uv_y_span = max(1e-4, uv_top_y - (hem_y_bot - lr * 0.04))
+     pel_x_span = max(1e-4, x_hip_straight * 2.15)
+@@ -180,52 +193,75 @@
+     def _p_uv(vid: int, is_f: bool) -> Tuple[float, float]:
+         return _pants_uv_for_vert(builder, vid, 0.0, pel_x_span, uv_top_y, uv_y_span, hem_y_bot, ap_y, lr, is_f, False)
+ 
+-    def _pelvis_ring_pts(rx_out: float, rzf: float, rzb: float) -> List[Tuple[float, float, int]]:
+-        """Returns 26 `(x, z, side_flag)` CW-around-+Y coordinates (`side_flag`: -1=L, 0=center, +1=R)."""
+-        pts: List[Tuple[float, float, int]] = []
++    def _pelvis_ring_pts(
++        rx_out: float,
++        rzf: float,
++        rzb: float,
++        z_sh: float,
++        glute_amp: float = 0.0,
++        cleft_amp: float = 0.0,
++    ) -> List[Tuple[float, float, int, float]]:
++        """Returns 26 `(x, z, side_flag, ao_mul)` CW-around-+Y coordinates (`side_flag`: -1=L, 0=center, +1=R)."""
++        pts: List[Tuple[float, float, int, float]] = []
++
++        def _back_relief(c_val: float, s_abs: float) -> Tuple[float, float]:
++            if c_val >= 0.0 or (glute_amp <= 1e-5 and cleft_amp <= 1e-5):
++                return 0.0, 1.0
++            back_w = (-c_val) ** 1.18
++            w_lobe = math.exp(-(((s_abs - 0.54) / 0.34) ** 2)) * back_w
++            w_cleft = math.exp(-((s_abs / 0.23) ** 2)) * ((-c_val) ** 1.35)
++            dz = -rzb * glute_amp * w_lobe + rzb * cleft_amp * w_cleft
++            ao_m = 1.0 - min(0.06, cleft_amp * 0.42 * w_cleft)
++            return dz, ao_m
++
+         # 0..12: Left outer arc from front-center (-x_mid, +rzf) around (-rx_out, 0) to back-center (-x_mid, -rzb)
+         for step in range(13):
+             u = float(step) / 12.0
+-            phi = u * math.pi  # 0 (front) -> pi (back)
++            phi = u * math.pi
+             c_p, s_p = math.cos(phi), math.sin(phi)
+             px = -x_mid * (1.0 - s_p) - rx_out * s_p
+-            pz = (rzf if c_p >= 0.0 else rzb) * c_p + pel_z_shift
++            dz_g, ao_g = _back_relief(c_p, abs(s_p))
++            pz = (rzf if c_p >= 0.0 else rzb) * c_p + dz_g + z_sh
+             side_tag = 0 if step in (0, 12) else -1
+-            pts.append((px, pz, side_tag))
++            pts.append((px, pz, side_tag, ao_g))
+         # 13..25: Right outer arc from back-center (+x_mid, -rzb) around (+rx_out, 0) to front-center (+x_mid, +rzf)
+         for step in range(13):
+             u = float(step) / 12.0
+-            phi = math.pi + u * math.pi  # pi (back) -> 2*pi (front)
++            phi = math.pi + u * math.pi
+             c_p, s_p = math.cos(phi), math.sin(phi)
+-            px = x_mid * (1.0 + s_p) - rx_out * s_p  # -s_p > 0 on right half
+-            pz = (rzf if c_p >= 0.0 else rzb) * c_p + pel_z_shift
++            px = x_mid * (1.0 + s_p) - rx_out * s_p
++            dz_g, ao_g = _back_relief(c_p, abs(s_p))
++            pz = (rzf if c_p >= 0.0 else rzb) * c_p + dz_g + z_sh
+             side_tag = 0 if step in (0, 12) else 1
+-            pts.append((px, pz, side_tag))
++            pts.append((px, pz, side_tag, ao_g))
+         return pts
+ 
+-    # Smooth anatomical pelvis contour: recessed top inside waist -> full iliac hip -> subtle trochanter swell below hem
++    # 5-station anatomical waist -> iliac crest -> upper pelvis -> trochanter -> sculpted bilateral gluteal peak
++    fc = max(0.35, min(1.10, float(fit_contour)))
+     pel_stations = [
+-        (y_hem + th * 0.134, x_hip_straight * 0.84, zf_hip_straight * 0.84, zb_hip_straight * 0.84, 0.0,  0.88, 0.92),
+-        (y_hem + th * 0.105, x_hip_straight * 0.94, zf_hip_straight * 0.93, zb_hip_straight * 0.94, 0.0,  0.88, 0.94),
+-        (y_hem + th * 0.055, x_hip_straight * 0.985, zf_hip_straight * 0.98, zb_hip_straight * 1.00, 0.06, 0.84, 0.94),
+-        (y_hem - th * 0.032, x_hip_straight * 1.00, zf_hip_straight * 0.99, zb_hip_straight * 1.045, 0.24, 0.74, 0.95),
++        (-th * 0.190, x_waist_top * 0.94,      zf_waist_top * 0.93,      zb_waist_top * 0.92,                   td_base * 0.036, 0.000,      0.000,      0.26, 0.00, 0.90, 0.93),
++        (-th * 0.295, x_waist_top * 0.99,      zf_waist_top * 0.97,      zb_waist_top * 0.97,                   td_base * 0.008, 0.000,      0.000,      0.08, 0.00, 0.88, 0.94),
++        (-th * 0.405, x_hip_straight * 0.960,  zf_hip_straight * 0.950,  zb_hip_straight * 0.960,               pel_z_shift,     0.000,      0.014 * fc, 0.00, 0.00, 0.86, 0.94),
++        (-th * 0.485, x_hip_straight * 0.986,  zf_hip_straight * 0.970,  zb_hip_straight * 0.985,               pel_z_shift,     0.018 * fc, 0.042 * fc, 0.00, 0.08, 0.82, 0.95),
++        (-th * 0.542, x_hip_straight * 1.002,  zf_hip_straight * 0.972,  zb_hip_straight * (1.055 + 0.048 * fc), pel_z_shift,    0.072 * fc, 0.088 * fc, 0.00, 0.25, 0.74, 0.96),
+     ]
+     pel_rings: List[List[int]] = []
+-    for y_v, rx_o, rzf_v, rzb_v, t_mix, teth_p, ao_p in pel_stations:
++    for y_v, rx_o, rzf_v, rzb_v, z_sh_v, g_amp, c_amp, sp_mix, t_mix, teth_p, ao_p in pel_stations:
+         ring: List[int] = []
+-        for step_i, (px, pz, side_tag) in enumerate(_pelvis_ring_pts(rx_o, rzf_v, rzb_v)):
+-            if t_mix <= 1e-5:
++        for step_i, (px, pz, side_tag, ao_g) in enumerate(_pelvis_ring_pts(rx_o, rzf_v, rzb_v, z_sh_v, g_amp, c_amp)):
++            if sp_mix > 1e-5:
++                w_m = {pel_b: 1.0 - sp_mix, sp_l: sp_mix}
++            elif t_mix <= 1e-5:
+                 w_m = {pel_b: 1.0}
+             elif side_tag < 0:
+                 w_m = {pel_b: 1.0 - t_mix, t_l: t_mix}
+             elif side_tag > 0:
+                 w_m = {pel_b: 1.0 - t_mix, t_r: t_mix}
+             else:
+-                # Center front fly / back seat stays strongly pelvis-bound with subtle symmetric leg pull
+                 t_c = t_mix * 0.50
+                 leg_b = t_l if step_i <= 12 else t_r
+                 w_m = {pel_b: 1.0 - t_c, leg_b: t_c}
+-            ring.append(builder.add_vert((px, y_v, pz), w_m, tether=teth_p, ao=ao_p))
++            ring.append(builder.add_vert((px, y_v, pz), w_m, tether=teth_p, ao=ao_p * ao_g))
+         pel_rings.append(ring)
+ 
+     _cap_26gon_quads(builder, pel_rings[0], "pants_back", lambda vid: _p_uv(vid, False), upward=True)
+@@ -241,15 +277,15 @@
+                 uvs=[_p_uv(ra[i], is_f), _p_uv(ra[j], is_f), _p_uv(rb[j], is_f), _p_uv(rb[i], is_f)],
+             )
+ 
+-    # 4-Quad Crotch Saddle Strip bridging front edge (r_bot[25], r_bot[0]) to back edge (r_bot[12], r_bot[13]) below y_hem
++    # 4-Quad Crotch Saddle Strip bridging front edge (r_bot[25], r_bot[0]) to back edge (r_bot[12], r_bot[13]) below seat
+     r_bot = pel_rings[-1]
+     x_sad_end = x_mid * 0.72
+     x_sad_mid = x_mid * 0.52
+     saddle_rows: List[Tuple[int, int]] = [(r_bot[0], r_bot[25])]
+     for z_s, y_s, xs, t_leg, ao_s in (
+-        (zf_hip_straight * 0.46 + pel_z_shift,  y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
+-        (pel_z_shift,                           y_hem - th * 0.092, x_sad_mid, 0.22, 0.88),
+-        (-zb_hip_straight * 0.46 + pel_z_shift, y_hem - th * 0.064, x_sad_end, 0.26, 0.92),
++        (zf_hip_straight * 0.45 + pel_z_shift,  y_hem - th * 0.072, x_sad_end, 0.26, 0.92),
++        (pel_z_shift,                           y_hem - th * 0.102, x_sad_mid, 0.22, 0.88),
++        (-zb_hip_straight * 0.48 + pel_z_shift, y_hem - th * 0.074, x_sad_end, 0.26, 0.90),
+     ):
+         vl = builder.add_vert((-xs, y_s, z_s), {pel_b: 1.0 - t_leg, t_l: t_leg}, tether=0.66, ao=ao_s)
+         vr = builder.add_vert((xs, y_s, z_s),  {pel_b: 1.0 - t_leg, t_r: t_leg}, tether=0.66, ao=ao_s)
+@@ -295,6 +331,7 @@
+     is_dress: bool,
+     portal_ring: Sequence[int],
+     ang_16: Sequence[Tuple[float, float]],
++    fit_contour: float = 0.65,
+ ) -> None:
+     """Extends a shared 16-gon pelvis leg portal into trouser thigh/knee/calf, cuff, sculpted shoe, and flat outsole."""
+     t_b = BONE_INDEX["thigh_L" if is_left else "thigh_R"]
+@@ -395,56 +432,82 @@
+     r_leg_ref = 0.5 * (rx_lat_hip + hip_abs)
+     gap_half_top = max(r_leg_ref * 0.055, hip_abs * 0.060)
+     max_med_safe = max(hip_abs * 0.45, (hip_abs - gap_half_top) / cc_c)
+-    rx_med_top = min(max_med_safe, rx_lat_hip * 0.945)
+-    rx_med_mid = min(max_med_safe * 0.91, rx_lat_hip * 0.865)
+-    rx_med_low = min(max_med_safe * 0.84, rx_lat_hip * 0.790)
+-    rx_med_knee = min(max_med_safe * 0.78, rx_lat_hip * 0.740)
+-    rx_med_calf = min(max_med_safe * 0.80, rx_lat_hip * 0.765)
+-    rx_med_shin = min(max_med_safe * 0.72, rx_lat_hip * 0.685)
+-    rx_med_ank = min(max_med_safe * 0.68, rx_lat_hip * 0.655)
+-
+-    upper_thigh_y = min(-th * 0.635, hp[1] - ul * 0.24)
++    fc = max(0.35, min(1.10, float(fit_contour)))
++    # Anatomical lower-limb proportions (Phase 70):
++    #   glute tuck -> convex quadriceps -> 3-ring knee (patella + popliteal hollow) ->
++    #   plumb anterior shin + asymmetric gastrocnemius calf -> narrow Achilles -> angled trouser break
++    rx_med_top = min(max_med_safe, rx_lat_hip * 0.915)
++    rx_med_mid = min(max_med_safe * 0.89, rx_lat_hip * 0.845)
++    rx_med_low = min(max_med_safe * 0.81, rx_lat_hip * 0.765)
++    rx_med_ksup = min(max_med_safe * 0.76, rx_lat_hip * 0.720)
++    rx_med_knee = min(max_med_safe * 0.74, rx_lat_hip * 0.705)
++    rx_med_kinf = min(max_med_safe * 0.73, rx_lat_hip * 0.695)
++    rx_med_calfu = min(max_med_safe * 0.77, rx_lat_hip * 0.745)
++    rx_med_calfl = min(max_med_safe * 0.79, rx_lat_hip * (0.760 + 0.015 * fc))
++    rx_med_shin = min(max_med_safe * 0.68, rx_lat_hip * 0.640)
++    rx_med_ank_n = min(max_med_safe * 0.64, rx_lat_hip * (0.620 if is_dress else 0.595))
++    rx_med_ank = min(max_med_safe * 0.66, rx_lat_hip * (0.640 if is_dress else 0.605))
++
++    upper_thigh_y = min(-th * 0.625, hp[1] - ul * 0.22)
+     rx_lat_top = rx_lat_hip * 0.985
+-    rx_lat_mid = rx_lat_hip * 0.920
+-    rx_lat_low = rx_lat_hip * 0.840
+-    rx_lat_knee = rx_lat_hip * 0.775
+-    rx_lat_calf = rx_lat_hip * 0.805
+-    rx_lat_shin = rx_lat_hip * 0.720
+-    rx_lat_ank = rx_lat_hip * 0.685
+-
+-    # Anatomical sagittal leg taper: glute/thigh -> anterior quad sweep -> popliteal hollow -> gastrocnemius calf -> Achilles/ankle
+-    calf_shift = -lr * (0.14 if is_dress else 0.20)
+-    rz_f_top = p_outer_zf * 0.960
+-    rz_b_top = p_outer_zb * 0.985
+-    rz_f_mid = p_outer_zf * 0.900
+-    rz_b_mid = p_outer_zb * 0.835
+-    rz_f_low = p_outer_zf * 0.795
+-    rz_b_low = p_outer_zb * 0.735
+-    rz_f_knee = p_outer_zf * 0.715
+-    rz_b_knee = p_outer_zb * 0.650
+-    rz_f_calf = p_outer_zf * 0.640
+-    rz_b_calf = p_outer_zb * (0.775 if is_dress else 0.805)
+-    rz_f_shin = p_outer_zf * 0.565
+-    rz_b_shin = p_outer_zb * 0.555
+-    rz_f_ank = p_outer_zf * (0.545 if is_dress else 0.515)
+-    rz_b_ank = p_outer_zb * (0.545 if is_dress else 0.515)
++    rx_lat_mid = rx_lat_hip * 0.915
++    rx_lat_low = rx_lat_hip * 0.825
++    rx_lat_ksup = rx_lat_hip * 0.770
++    rx_lat_knee = rx_lat_hip * 0.745
++    rx_lat_kinf = rx_lat_hip * 0.735
++    rx_lat_calfu = rx_lat_hip * (0.785 + 0.025 * fc)
++    rx_lat_calfl = rx_lat_hip * 0.755
++    rx_lat_shin = rx_lat_hip * 0.665
++    rx_lat_ank_n = rx_lat_hip * (0.640 if is_dress else 0.615)
++    rx_lat_ank = rx_lat_hip * (0.665 if is_dress else 0.625)
++
++    zb_base = p_outer_zb / (1.055 + 0.095 * fc)
++    zf_base = p_outer_zf
++
++    rz_f_top = zf_base * 0.960
++    rz_b_top = zb_base * (0.915 - 0.035 * fc)
++    rz_f_mid = zf_base * (0.935 + 0.030 * fc)
++    rz_b_mid = zb_base * 0.855
++    rz_f_low = zf_base * 0.805
++    rz_b_low = zb_base * 0.735
++    rz_f_ksup = zf_base * 0.735
++    rz_b_ksup = zb_base * 0.670
++    rz_f_knee = zf_base * 0.730
++    rz_b_knee = zb_base * (0.640 - 0.035 * fc)
++    rz_f_kinf = zf_base * 0.675
++    rz_b_kinf = zb_base * 0.675
++    rz_f_calfu = zf_base * 0.645
++    rz_b_calfu = zb_base * (0.815 + 0.075 * fc)
++    rz_f_calfl = zf_base * 0.615
++    rz_b_calfl = zb_base * (0.775 + 0.060 * fc)
++    rz_f_shin = zf_base * 0.560
++    rz_b_shin = zb_base * (0.565 - 0.025 * fc)
++    rz_f_ank_n = zf_base * (0.535 if is_dress else 0.495)
++    rz_b_ank_n = zb_base * (0.525 if is_dress else 0.485)
++    rz_f_ank = zf_base * (0.555 if is_dress else 0.510)
++    rz_b_ank = zb_base * (0.555 if is_dress else 0.510)
+     r_cuff_in = min(rx_lat_ank, rx_med_ank) * 0.78
+ 
+-    # Tuple: (y, rx_lat, rx_med, rz_f, rz_b, z_shift, w_mix, tether, ao, is_recess)
++    break_dy_f = lr * (0.045 if is_dress else 0.020)
++    break_dy_b = -lr * (0.125 if is_dress else 0.045)
++
+     trouser_stations = [
+-        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,  rz_f_top,        rz_b_top,       -lr * 0.03, {t_b: 0.44, tw_b: 0.34, pel_b: 0.22}, 0.74, 0.97, False),
+-        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,  rz_f_mid,        rz_b_mid,        lr * 0.16, {t_b: 0.80, tw_b: 0.16, s_b: 0.04},   0.84, 0.99, False),
+-        (hp[1] - ul * 0.70,  rx_lat_low,       rx_med_low * cc_c,  rz_f_low,        rz_b_low,        lr * 0.10, {t_b: 0.90, s_b: 0.10},   0.82, 1.00, False),
+-        (kp_y,               rx_lat_knee,      rx_med_knee * cc_c, rz_f_knee,       rz_b_knee,       lr * 0.06, {t_b: 0.50, s_b: 0.50},   0.60, 1.00, False),
+-        (kp_y - ll * 0.28,   rx_lat_calf,      rx_med_calf * cc_c, rz_f_calf,       rz_b_calf,      calf_shift, {s_b: 0.94, t_b: 0.06},   0.84, 1.00, False),
+-        (kp_y - ll * 0.66,   rx_lat_shin,      rx_med_shin * cc_c, rz_f_shin,       rz_b_shin,      -lr * 0.06, {s_b: 0.97, f_b: 0.03},   0.88, 1.00, False),
+-        (hem_y,              rx_lat_ank,       rx_med_ank * cc_c,  rz_f_ank,        rz_b_ank,        0.0,       {s_b: 0.92, f_b: 0.08},   0.92, 0.98, False),
+-        (hem_y - lr * 0.028, rx_lat_ank * 0.98, rx_med_ank * 0.98 * cc_c, rz_f_ank * 0.98, rz_b_ank * 0.98, 0.0, {s_b: 0.90, f_b: 0.10},  0.92, 0.94, False),
+-        (hem_y + lr * 0.02,  r_cuff_in,        r_cuff_in,          rz_f_ank * 0.78, rz_b_ank * 0.78, 0.0,       {s_b: 0.82, f_b: 0.18},   0.92, 0.72, True),
++        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,   rz_f_top,    rz_b_top,    0.0,       0.0,                 "glute_tuck",   {t_b: 0.46, tw_b: 0.34, pel_b: 0.20}, 0.74, 0.96, False),
++        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,   rz_f_mid,    rz_b_mid,    lr * 0.07, -m_lat * lr * 0.015, "",             {t_b: 0.80, tw_b: 0.16, s_b: 0.04},   0.84, 0.99, False),
++        (hp[1] - ul * 0.72,  rx_lat_low,       rx_med_low * cc_c,   rz_f_low,    rz_b_low,    lr * 0.03, -m_lat * lr * 0.024, "",             {t_b: 0.92, s_b: 0.08},               0.82, 1.00, False),
++        (kp_y + ul * 0.10,   rx_lat_ksup,      rx_med_ksup * cc_c,  rz_f_ksup,   rz_b_ksup,   lr * 0.02, -m_lat * lr * 0.026, "",             {t_b: 0.78, s_b: 0.22},               0.70, 1.00, False),
++        (kp_y,               rx_lat_knee,      rx_med_knee * cc_c,  rz_f_knee,   rz_b_knee,   lr * 0.015, -m_lat * lr * 0.025, "knee_patella",{t_b: 0.50, s_b: 0.50},               0.58, 1.00, False),
++        (kp_y - ll * 0.11,   rx_lat_kinf,      rx_med_kinf * cc_c,  rz_f_kinf,   rz_b_kinf,   0.0,       -m_lat * lr * 0.022, "",             {t_b: 0.16, s_b: 0.84},               0.72, 1.00, False),
++        (kp_y - ll * 0.27,   rx_lat_calfu,     rx_med_calfu * cc_c, rz_f_calfu,  rz_b_calfu,  0.0,       -m_lat * lr * 0.014, "calf_up",      {s_b: 0.96, t_b: 0.04},               0.84, 1.00, False),
++        (kp_y - ll * 0.42,   rx_lat_calfl,     rx_med_calfl * cc_c, rz_f_calfl,  rz_b_calfl,  0.0,       -m_lat * lr * 0.010, "",             {s_b: 0.98, t_b: 0.02},               0.86, 1.00, False),
++        (kp_y - ll * 0.68,   rx_lat_shin,      rx_med_shin * cc_c,  rz_f_shin,   rz_b_shin,   0.0,       -m_lat * lr * 0.004, "",             {s_b: 0.97, f_b: 0.03},               0.88, 1.00, False),
++        (kp_y - ll * 0.84,   rx_lat_ank_n,     rx_med_ank_n * cc_c, rz_f_ank_n,  rz_b_ank_n,  0.0,       0.0,                 "",             {s_b: 0.95, f_b: 0.05},               0.90, 0.99, False),
++        (hem_y,              rx_lat_ank,       rx_med_ank * cc_c,   rz_f_ank,    rz_b_ank,    0.0,       0.0,                 "cuff",         {s_b: 0.92, f_b: 0.08},               0.92, 0.98, False),
++        (hem_y - lr * 0.028, rx_lat_ank * 0.98, rx_med_ank * 0.98 * cc_c, rz_f_ank * 0.98, rz_b_ank * 0.98, 0.0, 0.0,         "cuff",         {s_b: 0.90, f_b: 0.10},               0.92, 0.94, False),
++        (hem_y + lr * 0.02,  r_cuff_in,        r_cuff_in,           rz_f_ank * 0.78, rz_b_ank * 0.78, 0.0, 0.0,               "cuff",         {s_b: 0.82, f_b: 0.18},               0.92, 0.72, True),
+     ]
+ 
+     leg_rings: List[Tuple[List[int], bool]] = [(list(portal_ring), False)]
+-    # Ease smoothly from non-uniform pelvis portal angles into uniform 22.5-deg 16-gon aligned to k_front
+     k_front = 2 if is_left else 14
+     uni_ang = [
+         (
+@@ -466,8 +529,8 @@
+             out.append((-math.sin(th), math.cos(th)))
+         return out
+ 
+-    ang_blend = (0.35, 0.72, 1.0)
+-    for st_i, (y_v, rx_lat, rx_med, rz_f, rz_b, z_off, w_mix, teth, ao_l, is_rec) in enumerate(trouser_stations):
++    ang_blend = (0.38, 0.74, 1.0)
++    for st_i, (y_v, rx_lat, rx_med, rz_f, rz_b, z_off, x_sh, tag, w_mix, teth, ao_l, is_rec) in enumerate(trouser_stations):
+         ring: List[int] = []
+         st_angs = _station_angles(ang_blend[st_i] if st_i < len(ang_blend) else 1.0)
+         for ux, uz in st_angs:
+@@ -475,8 +538,28 @@
+             t_lat = 0.5 * (1.0 + math.sin(0.5 * math.pi * max(-1.0, min(1.0, lat_ux))))
+             rx_eff = rx_med + (rx_lat - rx_med) * t_lat
+             rz_eff = rz_f if uz >= 0.0 else rz_b
+-            ao_v = ao_l * (0.84 if (st_i == 0 and lat_ux < -0.35) else (0.92 if (st_i == 1 and lat_ux < -0.35) else 1.0))
+-            pt = np.array([hp[0] + ux * rx_eff, y_v, uz * rz_eff + z_off], dtype=np.float64)
++            dz_local = 0.0
++            dy_local = 0.0
++            ao_mod = 1.0
++            if tag == "glute_tuck" and uz < -0.25:
++                w_ig = ((-uz - 0.25) / 0.75) ** 1.4
++                dz_local += lr * 0.055 * fc * w_ig
++                ao_mod *= 1.0 - 0.045 * fc * w_ig
++            elif tag == "knee_patella":
++                if uz > 0.45:
++                    w_pat = ((uz - 0.45) / 0.55) ** 1.4
++                    dz_local += lr * 0.068 * fc * w_pat
++                elif uz < -0.35:
++                    w_pop = ((-uz - 0.35) / 0.65) ** 1.4
++                    dz_local += lr * 0.080 * fc * w_pop
++                    ao_mod *= 1.0 - 0.045 * fc * w_pop
++            elif tag == "calf_up" and uz < -0.20:
++                w_cf = ((-uz - 0.20) / 0.80) ** 1.25
++                dz_local -= lr * 0.045 * fc * w_cf
++            elif tag == "cuff":
++                dy_local = break_dy_f * max(0.0, uz) + break_dy_b * max(0.0, -uz)
++            ao_v = ao_l * ao_mod * (0.84 if (st_i == 0 and lat_ux < -0.35) else (0.92 if (st_i == 1 and lat_ux < -0.35) else 1.0))
++            pt = np.array([hp[0] + x_sh + ux * rx_eff, y_v + dy_local, uz * rz_eff + z_off + dz_local], dtype=np.float64)
+             vid = builder.add_vert(pt, w_mix, tether=teth, ao=ao_v)
+             if st_i == len(trouser_stations) - 1:
+                 vert_shoe_meta[vid] = (ux * m_lat, uz, -0.14)
+@@ -917,9 +1000,11 @@
+     is_dress = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+     _, _, sh_x_2d, _, _, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
+     td_base = compute_torso_depth_base(tw_2d, sh_x_2d, th, config)
+-    _, _, _, hw_hem_e, hem_turn_e, _, _, _, _, tdf_hem_e, tdb_hem_e, _ = _compute_torso_profile_envelope(
++    _, hw_waist_e, _, hw_hem_e, hem_turn_e, tdf_waist_e, tdb_waist_e, _, _, tdf_hem_e, tdb_hem_e, _ = _compute_torso_profile_envelope(
+         config, sh_x_2d, td_base, cc_t=1.055,
+     )
++    is_hoodie = (shirt_style == ShirtStyle.HOODIE)
++    fit_contour = 0.60 if is_dress else (0.78 if is_hoodie else 0.96)
+     # Mathematically couple femur hip spacing `hip_x` directly to shoulder-matched pelvis width so
+     # legs always align realistically underneath the hips with a natural V-inseam (never splayed stovepipes!)
+     hw_hem_eff = hw_hem_e * hem_turn_e
+@@ -966,9 +1051,14 @@
+         tdb_hem_env=tdb_hem_e * hem_turn_e,
+         hem_y_bot=hem_y_bot, ap_y=ap_y_l,
+         pel_z_shift=-td_base * 0.020,
+-    )
+-    _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l)
+-    _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r)
++        hw_waist_env=hw_waist_e,
++        tdf_waist_env=tdf_waist_e,
++        tdb_waist_env=tdb_waist_e,
++        td_base=td_base,
++        fit_contour=fit_contour,
++    )
++    _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l, fit_contour=fit_contour)
++    _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r, fit_contour=fit_contour)
+     mesh = _compile_quad_manifold_data(builder, rest, subdiv_levels=subdiv_levels, smooth_interior_uvs=True)
+ 
+     # Exact post-subdivision ball-of-foot crease weights (`[0.86*ball_z .. 1.06*ball_z]`) so coarse
+diff --git a/engine/characters/three_d/locomotion.py b/engine/characters/three_d/locomotion.py
+--- a/engine/characters/three_d/locomotion.py
++++ b/engine/characters/three_d/locomotion.py
+@@ -152,7 +152,7 @@
+ 
+     q_head = axis_angle_to_quat((0.0, 1.0, 0.0), float(heading_deg))
+     root_origin = np.array([sp[0], fy, sp[2]], dtype=np.float32)
+-    for is_l, sfx, splay in ((True, "L", -3.0), (False, "R", 3.0)):
++    for is_l, sfx, splay in ((True, "L", -5.0), (False, "R", 5.0)):
+         hx = float(rest.bone_heads[BONE_INDEX[f"thigh_{sfx}"], 0])
+         f_loc = np.array([hx * 1.04, 0.0, 0.0], dtype=np.float32)
+         f_world = root_origin + quat_rotate_vec(q_head, f_loc)
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -104,3 +104,53 @@
+     assert 0.5 < compute_neck_z_center(58.0) < 2.5
+     ank_h, toe_z, ball_z, heel_z = compute_foot_dimensions(9.8, 98.0, is_dress=True)
+     assert ank_h > 8.5 and heel_z < -8.0 and 0.0 < ball_z < toe_z < 30.0
++
++
++def test_phase70_anatomical_waist_glutes_knee_and_plumb_shin() -> None:
++    """Locks Phase 70 anatomical lower-body sculpting: waist start, bilateral glutes, 3-ring knee, plumb shin & calf."""
++    from engine.characters.three_d.legs import build_connected_legs
++
++    for pname in ("businessman", "casual", "woman_leader", "athlete", "child"):
++        cfg = CharacterPresets.get(pname)
++        lg0 = build_connected_legs(cfg, scale_factor=100.0, subdiv_levels=0)
++        m0 = lg0.mesh
++        assert m0.boundary_edges == 0 and m0.non_manifold_edges == 0, f"{pname}: non-manifold L0 legs"
++        v0 = m0.sim_verts.astype(np.float64)
++        for qi, (a, b, c, d) in enumerate(m0.sim_quads):
++            n1 = np.cross(v0[b] - v0[a], v0[c] - v0[a])
++            n2 = np.cross(v0[c] - v0[a], v0[d] - v0[a])
++            assert float(np.dot(n1, n2)) >= -1e-4, f"{pname}: L0 legs bowtie quad {qi}"
++
++        lg1 = build_connected_legs(cfg, scale_factor=100.0, subdiv_levels=1)
++        lv = lg1.mesh.sim_verts
++        rp = lg1.mesh.rest_pose
++        th = float(rp.torso_h)
++        kp_y = float(rp.bone_heads[BONE_INDEX["shin_L"], 1])
++        ll = float(rp.lleg_len)
++
++        # 1. Trouser waist starts at the anatomical waist (`-0.21*th .. -0.17*th`), never truncated at hip level
++        y_top = float(lv[:, 1].max())
++        assert -th * 0.21 <= y_top <= -th * 0.17, f"{pname}: trouser waist start off ({y_top:.1f} vs -0.19*th={-th*0.19:.1f})"
++
++        # 2. Bilateral gluteal lobes project cleanly behind central intergluteal valley
++        gl_m = (np.abs(lv[:, 1] - (-th * 0.542)) < 2.0) & (lv[:, 2] < -2.0)
++        gl_ctr = gl_m & (np.abs(lv[:, 0]) < 2.2)
++        gl_lobe = gl_m & (np.abs(lv[:, 0]) > 3.8) & (np.abs(lv[:, 0]) < 12.5)
++        assert float(lv[gl_ctr, 2].min()) > float(lv[gl_lobe, 2].min()) + 0.10, (
++            f"{pname}: flat posterior pelvis lacks bilateral gluteal contour"
++        )
++
++        # 3. Popliteal hollow behind knee sits forward of both posterior glute/thigh AND posterior gastrocnemius calf
++        def _z_minmax(y_tgt: float, dy: float = 2.2):
++            m = (lv[:, 0] < -1.0) & (np.abs(lv[:, 1] - y_tgt) < dy)
++            return float(lv[m, 2].min()), float(lv[m, 2].max())
++
++        kb_z, kf_z = _z_minmax(kp_y)
++        cb_z, cf_z = _z_minmax(kp_y - ll * 0.27)
++        ab_z, af_z = _z_minmax(kp_y - ll * 0.84)
++        assert cb_z < kb_z - 1.5, f"{pname}: calf fails to swell rearward behind popliteal hollow (calf={cb_z:.1f} vs knee={kb_z:.1f})"
++        assert ab_z > cb_z + 1.8, f"{pname}: Achilles fails to taper forward below calf (ank={ab_z:.1f} vs calf={cb_z:.1f})"
++
++        # 4. Plumb anterior shin crest: front calf never bows backward behind the front ankle line!
++        assert cf_z >= af_z + 0.4, f"{pname}: anterior shin bows backward (calf_f={cf_z:.1f} vs ank_f={af_z:.1f})"
++        assert kf_z > cf_z + 0.4, f"{pname}: patella/knee lacks forward contour over shin (knee_f={kf_z:.1f} vs calf_f={cf_z:.1f})"

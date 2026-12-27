@@ -725,7 +725,7 @@ class Character3DRenderer:
         dyn_grm_cols = garment.mesh.render_colors if garment is not None else None
         if garment is not None:
             dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
-                d.legs_verts, dyn_leg_cols, t_pos, c_up, float(rp.torso_h), float(rp.arm_r),
+                d.legs_verts, dyn_leg_cols, t_pos, c_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
             )
             if d.garment_verts is not None and d.garment_norms is not None:
                 gm = garment.mesh

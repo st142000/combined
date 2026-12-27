@@ -386,6 +386,107 @@ def _project_cloth_vertex_clearance(
     return px, py, pz
 
 
+
+
+@jit_fast(cache=True)
+def _project_skirt_thigh_capsule_scalar(
+    px: float,
+    py: float,
+    pz: float,
+    rx0: float,
+    ry0: float,
+    rz0: float,
+    region_tag_i: int,
+    is_lining_v: int,
+    h_min: float,
+    torso_h: float,
+    chest_up: np.ndarray,
+    chest_fwd: np.ndarray,
+    thigh_pts: np.ndarray,
+    leg_r: float,
+    flex_l: float,
+    flex_r: float,
+) -> Tuple[float, float, float]:
+    """
+    Projects lower-torso garment vertices (`region_tag == 0`, `ry0 < -0.22 * torso_h`) cleanly
+    outside posed L/R thigh capsules INSIDE every XPBD iteration so fabric drapes snugly onto
+    the thighs without floating air gaps or thigh poke-through.
+    """
+    if region_tag_i != 0 or leg_r <= 1e-3 or ry0 >= -torso_h * 0.22:
+        return px, py, pz
+    if flex_l <= 0.06 and flex_r <= 0.06:
+        return px, py, pz
+
+    cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
+    cfx, cfy, cfz = chest_fwd[0], chest_fwd[1], chest_fwd[2]
+    is_front = rz0 >= -leg_r * 0.14
+
+    for sd in range(2):
+        fl_sd = flex_l if sd == 0 else flex_r
+        if fl_sd <= 0.06:
+            continue
+        if sd == 0 and rx0 > leg_r * 0.50:
+            continue
+        if sd == 1 and rx0 < -leg_r * 0.50:
+            continue
+
+        hx = thigh_pts[sd * 2, 0]
+        hy = thigh_pts[sd * 2, 1]
+        hz = thigh_pts[sd * 2, 2]
+        kx = thigh_pts[sd * 2 + 1, 0]
+        ky = thigh_pts[sd * 2 + 1, 1]
+        kz = thigh_pts[sd * 2 + 1, 2]
+
+        ax, ay, az = kx - hx, ky - hy, kz - hz
+        al2 = max(1e-5, ax * ax + ay * ay + az * az)
+        t_raw = ((px - hx) * ax + (py - hy) * ay + (pz - hz) * az) / al2
+        if t_raw < -0.10 or t_raw > 0.85:
+            continue
+        t_cl = 0.0 if t_raw < 0.0 else (0.85 if t_raw > 0.85 else t_raw)
+        cpx = hx + ax * t_cl
+        cpy = hy + ay * t_cl
+        cpz = hz + az * t_cl
+
+        vx, vy, vz = px - cpx, py - cpy, pz - cpz
+        d = math.sqrt(vx * vx + vy * vy + vz * vz)
+        r_th = leg_r * (1.03 - 0.14 * t_cl) + h_min + (0.05 if is_lining_v == 1 else 0.42)
+        if d < r_th and d > 1e-5:
+            u_fl = (fl_sd - 0.06) / 0.24
+            w_sd = 1.0 if u_fl >= 1.0 else u_fl * u_fl * (3.0 - 2.0 * u_fl)
+            ax_len = math.sqrt(al2)
+            th_fwd_sin = (ax * cfx + ay * cfy + az * cfz) / max(1e-5, ax_len)
+            if is_front and th_fwd_sin > 0.35:
+                v_up = vx * cux + vy * cuy + vz * cuz
+                if v_up < r_th * 0.25:
+                    nx = cux * (0.78 * th_fwd_sin) + cfx * (1.0 - 0.42 * th_fwd_sin)
+                    ny = cuy * (0.78 * th_fwd_sin) + cfy * (1.0 - 0.42 * th_fwd_sin)
+                    nz = cuz * (0.78 * th_fwd_sin) + cfz * (1.0 - 0.42 * th_fwd_sin)
+                    ndot = (nx * ax + ny * ay + nz * az) / al2
+                    nx -= ax * ndot
+                    ny -= ay * ndot
+                    nz -= az * ndot
+                    nl = max(1e-5, math.sqrt(nx * nx + ny * ny + nz * nz))
+                    nx /= nl; ny /= nl; nz /= nl
+                    cur_p = vx * nx + vy * ny + vz * nz
+                    if cur_p < r_th:
+                        push = (r_th - cur_p) * w_sd
+                        px += nx * push
+                        py += ny * push
+                        pz += nz * push
+                else:
+                    push = (r_th - d) * w_sd
+                    px += (vx / d) * push
+                    py += (vy / d) * push
+                    pz += (vz / d) * push
+            else:
+                push = (r_th - d) * w_sd
+                px += (vx / d) * push
+                py += (vy / d) * push
+                pz += (vz / d) * push
+
+    return px, py, pz
+
+
 @jit_fast(cache=True)
 def solve_cloth_xpbd_clearance_numba(
     target_pos: np.ndarray,
@@ -426,6 +527,12 @@ def solve_cloth_xpbd_clearance_numba(
     fair_weight: np.ndarray,
     n_iters: int = 6,
     forearm_cuff_frac: float = 1.0,
+    rest_verts: np.ndarray = np.zeros((1, 3), dtype=np.float32),
+    thigh_pts: np.ndarray = np.zeros((4, 3), dtype=np.float32),
+    torso_h: float = 76.0,
+    leg_r: float = 0.0,
+    flex_l: float = 0.0,
+    flex_r: float = 0.0,
 ) -> np.ndarray:
     """Quasi-static Numba XPBD fabric solver with guaranteed hard body clearance projection."""
     n = target_pos.shape[0]
@@ -456,16 +563,24 @@ def solve_cloth_xpbd_clearance_numba(
         b_nrm[i, 1] = ny / nl
         b_nrm[i, 2] = nz / nl
 
+    use_thigh_col = (leg_r > 1e-3) and (rest_verts.shape[0] == n) and ((flex_l > 0.06) or (flex_r > 0.06))
     p = target_pos.copy()
     for i in range(n):
+        is_lin_i = 1 if is_lining[i] else 0
         px, py, pz = _project_cloth_vertex_clearance(
             p[i, 0], p[i, 1], p[i, 2],
             b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
             b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
-            bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
+            bind_min_clear[i], region_tag[i], is_lin_i,
             t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
             sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
         )
+        if use_thigh_col:
+            px, py, pz = _project_skirt_thigh_capsule_scalar(
+                px, py, pz, rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
+                region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
+                thigh_pts, leg_r, flex_l, flex_r,
+            )
         p[i, 0], p[i, 1], p[i, 2] = px, py, pz
 
     lam_e = np.zeros(e_cnt, dtype=np.float32)
@@ -530,14 +645,21 @@ def solve_cloth_xpbd_clearance_numba(
             p[i, 0] += (target_pos[i, 0] - p[i, 0]) * k_t
             p[i, 1] += (target_pos[i, 1] - p[i, 1]) * k_t
             p[i, 2] += (target_pos[i, 2] - p[i, 2]) * k_t
+            is_lin_i = 1 if is_lining[i] else 0
             px, py, pz = _project_cloth_vertex_clearance(
                 p[i, 0], p[i, 1], p[i, 2],
                 b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
                 b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
-                bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
+                bind_min_clear[i], region_tag[i], is_lin_i,
                 t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
                 sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
             )
+            if use_thigh_col:
+                px, py, pz = _project_skirt_thigh_capsule_scalar(
+                    px, py, pz, rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
+                    region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
+                    thigh_pts, leg_r, flex_l, flex_r,
+                )
             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
 
     # Volume-preserving Taubin (lambda=+0.44, mu=-0.41) cloth fairing:
@@ -595,14 +717,21 @@ def solve_cloth_xpbd_clearance_numba(
                 py = tmp[i, 1] + mu * (ay_m * inv_d - tmp[i, 1])
                 pz = tmp[i, 2] + mu * (az_m * inv_d - tmp[i, 2])
             if do_proj:
+                is_lin_i = 1 if is_lining[i] else 0
                 px, py, pz = _project_cloth_vertex_clearance(
                     px, py, pz,
                     b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
                     b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
-                    bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
+                    bind_min_clear[i], region_tag[i], is_lin_i,
                     t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
                     sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
                 )
+                if use_thigh_col:
+                    px, py, pz = _project_skirt_thigh_capsule_scalar(
+                        px, py, pz, rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
+                        region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
+                        thigh_pts, leg_r, flex_l, flex_r,
+                    )
             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
 
     # Final exact K-triangle local neighborhood hard-clearance pass:
@@ -643,6 +772,15 @@ def solve_cloth_xpbd_clearance_numba(
                 p[i, 0] = px + best_nx * corr_k
                 p[i, 1] = py + best_ny * corr_k
                 p[i, 2] = pz + best_nz * corr_k
+
+    if use_thigh_col:
+        for i in range(n):
+            px, py, pz = _project_skirt_thigh_capsule_scalar(
+                p[i, 0], p[i, 1], p[i, 2], rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
+                region_tag[i], 1 if is_lining[i] else 0, bind_min_clear[i], torso_h, chest_up, chest_fwd,
+                thigh_pts, leg_r, flex_l, flex_r,
+            )
+            p[i, 0], p[i, 1], p[i, 2] = px, py, pz
 
     return p
 
@@ -967,27 +1105,52 @@ def compute_hem_cast_shadow_on_legs_numba(
     chest_up: np.ndarray,
     torso_h: float,
     arm_r: float,
+    torso_w: float = 0.0,
 ) -> np.ndarray:
-    """Casts a soft, grounded 3D ambient shadow from the overhanging open shirt hem onto upper trousers."""
+    """Casts a soft, radially-bounded 3D ambient shadow from the overhanging shirt/jacket hem onto upper trousers.
+
+    Uses perpendicular radial falloff around the torso spine axis so forward-extended seated knees/shins
+    at the same world elevation as the hem receive strictly zero hem shadow (zero dark knee stripe!).
+    """
     out_cols = base_leg_cols.copy()
     n = leg_verts.shape[0]
     tx, ty, tz = t_pos[0], t_pos[1], t_pos[2]
     cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
     y_hem = -torso_h * 0.495
     span = arm_r * 0.62
+    top_fade = arm_r * 0.24
+    r_hem = torso_w * 0.56 if torso_w > 1e-3 else torso_h * 0.42
+    r_in = r_hem * 0.85
+    r_out = r_hem * 1.18
+    r_span = max(1e-4, r_out - r_in)
 
     for i in range(n):
-        ly = (leg_verts[i, 0] - tx) * cux + (leg_verts[i, 1] - ty) * cuy + (leg_verts[i, 2] - tz) * cuz
+        dx = leg_verts[i, 0] - tx
+        dy_w = leg_verts[i, 1] - ty
+        dz = leg_verts[i, 2] - tz
+        ly = dx * cux + dy_w * cuy + dz * cuz
         dy = y_hem - ly
-        if dy >= -arm_r * 0.20 and dy <= span:
-            if dy <= 0.0:
-                occ = 0.34
-            else:
-                u = 1.0 - dy / span
-                occ = 0.34 * u * u
-            out_cols[i, 0] *= (1.0 - occ)
-            out_cols[i, 1] *= (1.0 - occ)
-            out_cols[i, 2] *= (1.0 - occ * 0.94)
+        if dy >= -top_fade and dy <= span:
+            rx_p = dx - ly * cux
+            ry_p = dy_w - ly * cuy
+            rz_p = dz - ly * cuz
+            r_perp = math.sqrt(rx_p * rx_p + ry_p * ry_p + rz_p * rz_p)
+            if r_perp < r_out:
+                if r_perp <= r_in:
+                    w_rad = 1.0
+                else:
+                    ur = (r_perp - r_in) / r_span
+                    w_rad = 1.0 - ur * ur * (3.0 - 2.0 * ur)
+                if dy <= 0.0:
+                    ut = (dy + top_fade) / max(1e-4, top_fade)
+                    w_vert = ut * ut * (3.0 - 2.0 * ut)
+                else:
+                    u = 1.0 - dy / span
+                    w_vert = u * u
+                occ = 0.34 * w_vert * w_rad
+                out_cols[i, 0] *= (1.0 - occ)
+                out_cols[i, 1] *= (1.0 - occ)
+                out_cols[i, 2] *= (1.0 - occ * 0.94)
     return out_cols
 
 
@@ -1035,6 +1198,191 @@ def smooth_garment_normals_numba(
             cur[i, 0], cur[i, 1], cur[i, 2] = nxt[i, 0], nxt[i, 1], nxt[i, 2]
     return cur
 
+
+
+
+@jit_fast(cache=True)
+def apply_skirt_helper_bones_numba(
+    dqs_verts: np.ndarray,
+    rest_verts: np.ndarray,
+    region_tag: np.ndarray,
+    is_lining: np.ndarray,
+    pel_pos: np.ndarray,
+    pel_quat: np.ndarray,
+    torso_h: float,
+    hip_y: float,
+    leg_r: float,
+    z_front_max: float,
+    z_back_min: float,
+    flex_l: float,
+    flex_r: float,
+    ext_l: float,
+    ext_r: float,
+    abd_l: float,
+    abd_r: float,
+    pel_rest_y: float,
+) -> np.ndarray:
+    """
+    Studio procedural 4-bone skirt helper rig (`skirt_FL`, `skirt_FR`, `skirt_BL`, `skirt_BR`)
+    using exact C1 constant-curvature circular-arc bend kinematics in pelvis space BEFORE XPBD.
+
+    Properties:
+      - Exact unit arc-length preservation along the lower jacket/shirt skirt (zero upward teleports).
+      - Front waist-to-lap crease radius `R_f = 0.30 * leg_r` starts cleanly above the flexed thigh top
+        with a wide circumferential side-seam transition so the skirt glides smoothly OVER the lap in
+        Sit/Crouch/Walk/Run with zero thigh clipping, high triangle quality, and zero winding flips.
+      - Hem inner facing (`is_lining`) rides on the rotated inward normal of the same arc.
+      - Exact identity (`0.000u` delta) in rest pose.
+    """
+    if (
+        flex_l <= 0.02 and flex_r <= 0.02
+        and ext_l <= 0.02 and ext_r <= 0.02
+        and abd_l <= 0.02 and abd_r <= 0.02
+    ):
+        return dqs_verts
+
+    out = dqs_verts.copy()
+    n = out.shape[0]
+    y_hem = -torso_h * 0.494
+
+    # Hinge at the true anatomical hip crease (not navel!) so Walk/Run stays tailored & snug,
+    # while Sit/Crouch pre-drapes cleanly onto the thigh top for XPBD capsule contact!
+    R_f = max(2.4, leg_r * 0.28)
+    max_fl_h = flex_l if flex_l > flex_r else flex_r
+    u_sit_h = (max_fl_h - 0.55) / 0.70
+    w_sit_h = 0.0 if u_sit_h <= 0.0 else (1.0 if u_sit_h >= 1.0 else u_sit_h * u_sit_h * (3.0 - 2.0 * u_sit_h))
+    y_hinge_f = hip_y + leg_r * (0.52 + 0.56 * w_sit_h) + R_f
+    R_b = max(2.6, leg_r * 0.34)
+    y_hinge_b = hip_y + leg_r * 0.68
+
+    u_fl_p = (flex_l - 0.45) / 0.75
+    w_fl_p = 0.0 if u_fl_p <= 0.0 else (1.0 if u_fl_p >= 1.0 else u_fl_p * u_fl_p * (3.0 - 2.0 * u_fl_p))
+    u_fr_p = (flex_r - 0.45) / 0.75
+    w_fr_p = 0.0 if u_fr_p <= 0.0 else (1.0 if u_fr_p >= 1.0 else u_fr_p * u_fr_p * (3.0 - 2.0 * u_fr_p))
+    ang_fl = min(1.48, flex_l * (0.36 + 0.50 * w_fl_p))
+    ang_fr = min(1.48, flex_r * (0.36 + 0.50 * w_fr_p))
+
+    both_fl = flex_l if flex_l < flex_r else flex_r
+    u_seat_b = (both_fl - 0.35) / 0.75
+    w_seat_b = 0.0 if u_seat_b <= 0.0 else (1.0 if u_seat_b >= 1.0 else u_seat_b * u_seat_b * (3.0 - 2.0 * u_seat_b))
+    ang_bl = min(0.78, ext_l * 0.68)
+    ang_br = min(0.78, ext_r * 0.68)
+    seat_hug_b = 0.22 * w_seat_b
+    flr_l = -min(0.42, abd_l * 0.65 + flex_l * 0.04)
+    flr_r = min(0.42, abd_r * 0.65 + flex_r * 0.04)
+
+    pw, pxq, pyq, pzq = pel_quat[0], pel_quat[1], pel_quat[2], pel_quat[3]
+    z_scale_f = max(1.0, abs(z_front_max))
+    z_scale_b = max(1.0, abs(z_back_min))
+    x_blend = max(1.5, leg_r * 0.45)
+
+    for i in range(n):
+        if region_tag[i] != 0:
+            continue
+        x0 = rest_verts[i, 0]
+        y0 = rest_verts[i, 1]
+        z0 = rest_verts[i, 2]
+        if y0 >= y_hinge_f and y0 >= y_hinge_b:
+            continue
+
+        ux = (x0 + x_blend) / (2.0 * x_blend)
+        if ux < 0.0:
+            ux = 0.0
+        elif ux > 1.0:
+            ux = 1.0
+        w_right = ux * ux * (3.0 - 2.0 * ux)
+        w_left = 1.0 - w_right
+
+        uz_f = (z0 / z_scale_f + 0.36) / 0.94
+        if uz_f < 0.0:
+            uz_f = 0.0
+        elif uz_f > 1.0:
+            uz_f = 1.0
+        w_f = uz_f * uz_f * (3.0 - 2.0 * uz_f)
+
+        uz_b = (-z0 / z_scale_b + 0.14) / 0.72
+        if uz_b < 0.0:
+            uz_b = 0.0
+        elif uz_b > 1.0:
+            uz_b = 1.0
+        w_b = uz_b * uz_b * (3.0 - 2.0 * uz_b)
+
+        th_f = (w_left * ang_fl + w_right * ang_fr) * w_f
+        th_b = (w_left * ang_bl + w_right * ang_br) * w_b
+        flr_lr = w_left * flr_l + w_right * flr_r
+
+        dy_f_tot = 0.0
+        dz_f_tot = 0.0
+        s_f = y_hinge_f - y0
+        if s_f > 0.0 and th_f > 1e-4:
+            s_arc_f = R_f * th_f
+            if s_f <= s_arc_f:
+                phi = s_f / R_f
+                ny_f = y_hinge_f - R_f * math.sin(phi)
+                nz_f = z0 + R_f * (1.0 - math.cos(phi))
+                psi = phi
+            else:
+                rem = s_f - s_arc_f
+                ny_f = y_hinge_f - R_f * math.sin(th_f) - rem * math.cos(th_f)
+                nz_f = z0 + R_f * (1.0 - math.cos(th_f)) + rem * math.sin(th_f)
+                psi = th_f
+            if is_lining[i]:
+                ny_f -= math.sin(psi) * 0.45
+                nz_f -= math.cos(psi) * 0.45
+            dy_f_tot = ny_f - y0
+            dz_f_tot = nz_f - z0
+
+        dy_b_tot = 0.0
+        dz_b_tot = 0.0
+        s_b = y_hinge_b - y0
+        if s_b > 0.0 and th_b > 1e-4:
+            s_arc_b = R_b * th_b
+            if s_b <= s_arc_b:
+                phi_b = s_b / R_b
+                ny_b = y_hinge_b - R_b * math.sin(phi_b)
+                nz_b = z0 - R_b * (1.0 - math.cos(phi_b))
+                psi_b = phi_b
+            else:
+                rem_b = s_b - s_arc_b
+                ny_b = y_hinge_b - R_b * math.sin(th_b) - rem_b * math.cos(th_b)
+                nz_b = z0 - R_b * (1.0 - math.cos(th_b)) - rem_b * math.sin(th_b)
+                psi_b = th_b
+            if is_lining[i]:
+                ny_b -= math.sin(psi_b) * 0.40
+                nz_b += math.cos(psi_b) * 0.40
+            dy_b_tot = ny_b - y0
+            dz_b_tot = nz_b - z0
+        elif s_b > 0.0 and seat_hug_b > 1e-4 and w_b > 1e-4:
+            # Smoothly contour rear jacket hem inward along seated glute curve (eliminates 5u rear undercut step!)
+            u_sb = s_b / max(1e-4, y_hinge_b - y_hem)
+            if u_sb > 1.0:
+                u_sb = 1.0
+            hug_a = seat_hug_b * w_b * (u_sb * u_sb * (3.0 - 2.0 * u_sb))
+            dz_b_tot = s_b * math.sin(hug_a) * 0.72
+            dy_b_tot = s_b * (1.0 - math.cos(hug_a)) * 0.35
+
+        dx_tot = 0.0
+        if s_f > 0.0 and abs(flr_lr) > 1e-4:
+            u_lat = s_f / max(1e-4, y_hinge_f - y_hem)
+            if u_lat > 1.0:
+                u_lat = 1.0
+            dx_tot = math.sin(flr_lr * u_lat) * s_f * (0.45 + 0.55 * w_f)
+
+        dlx = dx_tot
+        dly = dy_f_tot + dy_b_tot
+        dlz = dz_f_tot + dz_b_tot
+        if abs(dlx) > 1e-6 or abs(dly) > 1e-6 or abs(dlz) > 1e-6:
+            tx_q = 2.0 * (pyq * dlz - pzq * dly)
+            ty_q = 2.0 * (pzq * dlx - pxq * dlz)
+            tz_q = 2.0 * (pxq * dly - pyq * dlx)
+            wx = dlx + pw * tx_q + (pyq * tz_q - pzq * ty_q)
+            wy = dly + pw * ty_q + (pzq * tx_q - pxq * tz_q)
+            wz = dlz + pw * tz_q + (pxq * ty_q - pyq * tx_q)
+            out[i, 0] += wx
+            out[i, 1] += wy
+            out[i, 2] += wz
+
+    return out
 
 def deform_layered_garment_3d(
     garment: Any,
@@ -1165,6 +1513,61 @@ def deform_layered_garment_3d(
         arm_params[b_r + 14] = (L1, L2, L1p)
         arm_params[b_r + 15] = (L2p, theta, fore_tw)
 
+    # Apply procedural 4-bone skirt helper rig (`skirt_FL/FR/BL/BR`) in pelvis space BEFORE XPBD!
+    pel_b = BONE_INDEX["pelvis"]
+    tl_b, sl_b = BONE_INDEX["thigh_L"], BONE_INDEX["shin_L"]
+    tr_b, sr_b = BONE_INDEX["thigh_R"], BONE_INDEX["shin_R"]
+    q_pel = posed_quats[pel_b].astype(np.float32)
+    q_pel_inv = np.array([q_pel[0], -q_pel[1], -q_pel[2], -q_pel[3]], dtype=np.float32)
+    p_pel = skin_dqs_numba(
+        rp.bone_heads[pel_b:pel_b + 1],
+        np.array([[pel_b, 0, 0, 0]], dtype=np.int32),
+        np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+        dq_r, dq_d,
+    )[0]
+    p_leg_anc = skin_dqs_numba(
+        np.array([rp.bone_heads[tl_b], rp.bone_heads[sl_b], rp.bone_heads[tr_b], rp.bone_heads[sr_b]], dtype=np.float32),
+        np.array([[tl_b, 0, 0, 0], [sl_b, 0, 0, 0], [tr_b, 0, 0, 0], [sr_b, 0, 0, 0]], dtype=np.int32),
+        np.array([[1.0, 0.0, 0.0, 0.0]] * 4, dtype=np.float32),
+        dq_r, dq_d,
+    )
+    def _thigh_pel_angles(h_p, k_p, sx_sign: float):
+        d_w = (k_p - h_p).astype(np.float32)
+        d_n = float(np.linalg.norm(d_w))
+        if d_n < 1e-5:
+            return 0.0, 0.0, 0.0
+        d_pel = _quat_rotate_vec(q_pel_inv, d_w / d_n)
+        pitch = math.atan2(float(d_pel[2]), float(-d_pel[1]))
+        abd = math.atan2(float(sx_sign * d_pel[0]), float(-d_pel[1]))
+        return max(0.0, pitch), max(0.0, -pitch), max(0.0, abd)
+
+    flex_l, ext_l, abd_l = _thigh_pel_angles(p_leg_anc[0], p_leg_anc[1], -1.0)
+    flex_r, ext_r, abd_r = _thigh_pel_angles(p_leg_anc[2], p_leg_anc[3], 1.0)
+
+    r0_m = garment.region_tag == 0
+    z_f_max = float(cm.sim_verts[r0_m, 2].max()) if np.any(r0_m) else float(body.sdf_torso_radii[2])
+    z_b_min = float(cm.sim_verts[r0_m, 2].min()) if np.any(r0_m) else -float(body.sdf_torso_radii[2])
+    dqs_c = apply_skirt_helper_bones_numba(
+        dqs_c,
+        cm.sim_verts,
+        garment.region_tag,
+        garment.is_lining,
+        p_pel,
+        q_pel,
+        float(rp.torso_h),
+        float(rp.bone_heads[tl_b, 1]),
+        float(rp.leg_r),
+        z_f_max,
+        z_b_min,
+        float(flex_l),
+        float(flex_r),
+        float(ext_l),
+        float(ext_r),
+        float(abd_l),
+        float(abd_r),
+        float(rp.bone_heads[pel_b, 1]),
+    )
+
     has_slv = 1 if garment.has_sleeves else 0
     kin_c = deform_cloth_kinematic_numba(
         dqs_c,
@@ -1182,6 +1585,14 @@ def deform_layered_garment_3d(
         is_long_slv_i,
     )
 
+    teth_eff = cm.tether_stiffness
+    max_fl_g = max(flex_l, flex_r, ext_l, ext_r)
+    if max_fl_g > 0.14:
+        hem_m = (garment.region_tag == 0) & (cm.sim_verts[:, 1] < -float(rp.torso_h) * 0.22)
+        if np.any(hem_m):
+            u_tf = min(1.0, (max_fl_g - 0.14) / 0.95)
+            teth_eff = cm.tether_stiffness.copy()
+            teth_eff[hem_m] *= np.float32(1.0 - 0.56 * u_tf)
     return solve_cloth_xpbd_clearance_numba(
         kin_c,
         cm.edge_pairs,
@@ -1190,7 +1601,7 @@ def deform_layered_garment_3d(
         garment.bend_pairs,
         garment.bend_rest_len,
         garment.bend_compliance,
-        cm.tether_stiffness,
+        teth_eff,
         garment.region_tag,
         garment.is_lining,
         garment.bind_body_tri,
@@ -1221,6 +1632,12 @@ def deform_layered_garment_3d(
         garment.fair_weight,
         n_iters=int(n_xpbd_iters),
         forearm_cuff_frac=float(getattr(garment, "forearm_cuff_frac", 1.0 if bool(getattr(garment, "is_long_sleeve", False)) else 0.0)),
+        rest_verts=cm.sim_verts,
+        thigh_pts=p_leg_anc,
+        torso_h=float(rp.torso_h),
+        leg_r=float(rp.leg_r),
+        flex_l=float(flex_l),
+        flex_r=float(flex_r),
     )
 
 
@@ -1228,6 +1645,7 @@ __all__ = [
     "compute_cloth_cast_shadow_on_skin_numba",
     "compute_garment_dynamic_ao_numba",
     "compute_hem_cast_shadow_on_legs_numba",
+    "apply_skirt_helper_bones_numba",
     "deform_cloth_kinematic_numba",
     "deform_layered_garment_3d",
     "smooth_garment_normals_numba",

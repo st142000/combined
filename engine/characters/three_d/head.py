@@ -366,7 +366,7 @@ def compute_head_landmark_specs(
     x_rim_ref = min(rx * 0.86, eye_x + eye_open_rx * 1.08)
     cos_phi_rim = math.sqrt(max(0.18, 1.0 - (x_rim_ref / max(1e-4, rx)) ** 2))
     z_lat_rim = head_cz + rz_front * 0.96 * cos_phi_rim
-    eye_cz_off = 0.24 if is_child else (0.125 if is_fem_e else 0.125)
+    eye_cz_off = 0.24 if is_child else (0.132 if is_fem_e else 0.132)
     eye_cz = z_lat_rim - eye_r * eye_cz_off
 
     # ── 2. MATHEMATICALLY PROPORTIONED 3D HUMAN NOSE (Goode 0.55-0.60, Dorsum 30-35 deg, Nasolabial 95-106 deg!) ──
@@ -1546,11 +1546,10 @@ def append_welded_head_and_neck_l0(
                     q_ids = (ra[k], ra[kn], rb[kn], rb[k])
                 else:
                     q_ids = (ra[kn], ra[k], rb[k], rb[kn])
-                # Choose convex triangulation diagonal (preserves outward winding & L/R mirror symmetry across folded corners)
+                # Rotate strictly when diagonal (0,2) is concave/bowtie so convex eyelid quads keep radial triangulation
                 p0, p1, p2, p3 = (np.asarray(builder.verts[vid], dtype=np.float64) for vid in q_ids)
-                if float(np.dot(np.cross(p1 - p0, p2 - p0), np.cross(p2 - p0, p3 - p0))) < float(
-                    np.dot(np.cross(p2 - p1, p3 - p1), np.cross(p3 - p1, p0 - p1))
-                ):
+                d_ac = float(np.dot(np.cross(p1 - p0, p2 - p0), np.cross(p2 - p0, p3 - p0)))
+                if d_ac < 0.0 and float(np.dot(np.cross(p2 - p1, p3 - p1), np.cross(p3 - p1, p0 - p1))) > d_ac:
                     q_ids = (q_ids[1], q_ids[2], q_ids[3], q_ids[0])
                 q_uvs = [_eye_pt_uv(np.asarray(builder.verts[vid], dtype=np.float64)) for vid in q_ids]
                 builder.add_quad(q_ids[0], q_ids[1], q_ids[2], q_ids[3], zone=zn_e, uvs=q_uvs, is_skin=True)
@@ -1825,7 +1824,7 @@ def append_welded_head_and_neck_l0(
             # Phase 78 Real Labial Vestibule: inner upper lip mucosa turns smoothly UP behind the vermilion
             # (`+0.072 * ry * env_k`) instead of slicing horizontally backward through the upper gums!
             y_r5 = part_y_k + ry_m * 0.072 * env_k + 0.004
-            y_r6 = float(sp.mouth_y) + ry_m * (0.132 + 0.055 * env_k)
+            y_r6 = min(float(sp.nose_base_y) - 1.25, float(sp.mouth_y) + ry_m * (0.132 + 0.055 * env_k))
         elif is_m_lo:
             y_r2 = part_y_k - lip_h_l_k
             y_r3 = part_y_k - lip_h_l_k * 0.46
@@ -2258,11 +2257,10 @@ def append_welded_head_and_neck_l0(
                 else:
                     eq_ids = (ra[kn], ra[k], rb[k], rb[kn])
                     eq_uvs = [uva_l[kn], uva_l[k], uvb_l[k], uvb_l[kn]]
-                # Choose convex triangulation diagonal (preserves outward winding & L/R mirror symmetry across folded cartilage)
+                # Rotate strictly when diagonal (0,2) is concave/bowtie so convex ear quads keep spiral-flow triangulation
                 ep0, ep1, ep2, ep3 = (np.asarray(builder.verts[vid], dtype=np.float64) for vid in eq_ids)
-                if float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0))) < float(
-                    np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1))
-                ):
+                ed_ac = float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0)))
+                if ed_ac < 0.0 and float(np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1))) > ed_ac:
                     eq_ids = (eq_ids[1], eq_ids[2], eq_ids[3], eq_ids[0])
                     eq_uvs = [eq_uvs[1], eq_uvs[2], eq_uvs[3], eq_uvs[0]]
                 builder.add_quad(

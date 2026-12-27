@@ -2737,13 +2737,16 @@ def evaluate_pose_dq_3d_ex(
         joint_flex_sin[th_tb] = max(0.0, math.sin(math.radians(th_ang[4])))
         thenar_opp[slot_i] = float(max(0.0, min(1.0, (th_ang[0] + 10.0) / 40.0)))
 
-    # Legs & Feet
+    # Legs & Feet: chain cleanly from `pel_q -> thigh -> thigh_twist -> shin -> foot` (exact parity with arm chain!)
     resolved_feet = getattr(rig, "_resolved_foot_angles", None) or {}
-    for is_l, side_k, t_k, s_k, f_k, ul_key, ll_key in (
-        (True, "L", "thigh_L", "shin_L", "foot_L", "upper_leg_L", "lower_leg_L"),
-        (False, "R", "thigh_R", "shin_R", "foot_R", "upper_leg_R", "lower_leg_R"),
+    pel_q_inv = np.array([pel_q[0], -pel_q[1], -pel_q[2], -pel_q[3]], dtype=np.float32)
+    for is_l, side_k, t_k, tw_k, s_k, f_k, toe_k, ul_key, ll_key in (
+        (True, "L", "thigh_L", "thigh_twist_L", "shin_L", "foot_L", "toe_L", "upper_leg_L", "lower_leg_L"),
+        (False, "R", "thigh_R", "thigh_twist_R", "shin_R", "foot_R", "toe_R", "upper_leg_R", "lower_leg_R"),
     ):
-        tb, sb, fb = BONE_INDEX[t_k], BONE_INDEX[s_k], BONE_INDEX[f_k]
+        tb, twb, sb, fb, toeb = (
+            BONE_INDEX[t_k], BONE_INDEX[tw_k], BONE_INDEX[s_k], BONE_INDEX[f_k], BONE_INDEX[toe_k],
+        )
         ul_p, ll_p = parts.get(ul_key), parts.get(ll_key)
         deg_t = float(ul_p.rotation) if ul_p is not None else 90.0
         deg_s = float(ll_p.rotation) if ll_p is not None else 90.0
@@ -2757,19 +2760,40 @@ def evaluate_pose_dq_3d_ex(
         s_plane = np.array([math.cos(rad_s), -math.sin(rad_s), 0.0], dtype=np.float32)
 
         t_fwd = 0.24 * max(0.0, 1.0 - math.sin(rad_t))
-        t_dir = _quat_rotate_vec(q_torso_base, np.array([t_plane[0], t_plane[1], t_fwd], dtype=np.float32))
+        t_dir = _quat_rotate_vec(pel_q, np.array([t_plane[0], t_plane[1], t_fwd], dtype=np.float32))
         t_dir /= max(1e-6, float(np.linalg.norm(t_dir)))
 
-        t_rest_y = _quat_rotate_vec(q_torso_base, rest.bone_dirs[tb])
-        q_t = _quat_mul(_quat_from_two_vecs(t_rest_y, t_dir), q_torso_base)
+        t_rest_y = _quat_rotate_vec(pel_q, rest.bone_dirs[tb])
+        q_t = _quat_mul(_quat_from_two_vecs(t_rest_y, t_dir), pel_q)
         posed_quats[tb] = q_t
         knee_p = hip_p + t_dir * rest.uleg_len
         posed_heads[sb] = knee_p
 
-        s_dir = _quat_rotate_vec(q_torso_base, np.array([s_plane[0], s_plane[1], t_fwd * 0.35], dtype=np.float32))
+        # Route 50% of proximal femoral axial roll onto `thigh_twist_L/R` (zero hip candy-wrapper!)
+        q_t_loc = _quat_mul(pel_q_inv, q_t)
+        ax_fem = rest.bone_dirs[tb]
+        proj_tw = float(np.dot(q_t_loc[1:], ax_fem))
+        q_tw_loc = np.array([q_t_loc[0], ax_fem[0] * proj_tw, ax_fem[1] * proj_tw, ax_fem[2] * proj_tw], dtype=np.float32)
+        tw_n = float(np.linalg.norm(q_tw_loc))
+        if tw_n > 1e-6:
+            q_tw_loc /= tw_n
+            if q_tw_loc[0] < 0.0:
+                q_tw_loc = -q_tw_loc
+            q_tw_unwind = _quat_slerp(
+                np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
+                np.array([q_tw_loc[0], -q_tw_loc[1], -q_tw_loc[2], -q_tw_loc[3]], dtype=np.float32),
+                0.50,
+            )
+            posed_quats[twb] = _quat_mul(q_t, q_tw_unwind)
+        else:
+            posed_quats[twb] = q_t
+        posed_heads[twb] = hip_p + _quat_rotate_vec(q_t, rest.bone_heads[twb] - rest.bone_heads[tb])
+
+        # Chain shin directly from thigh (`q_t -> q_s`) for zero-twist shortest-arc knee hinge kinematics!
+        s_dir = _quat_rotate_vec(pel_q, np.array([s_plane[0], s_plane[1], t_fwd * 0.35], dtype=np.float32))
         s_dir /= max(1e-6, float(np.linalg.norm(s_dir)))
-        s_rest_y = _quat_rotate_vec(q_torso_base, rest.bone_dirs[sb])
-        q_s = _quat_mul(_quat_from_two_vecs(s_rest_y, s_dir), q_torso_base)
+        s_cur_y = _quat_rotate_vec(q_t, rest.bone_dirs[sb])
+        q_s = _quat_mul(_quat_from_two_vecs(s_cur_y, s_dir), q_t)
         posed_quats[sb] = q_s
 
         ankle_p = knee_p + s_dir * rest.lleg_len
@@ -2778,16 +2802,19 @@ def evaluate_pose_dq_3d_ex(
         splay_deg = -2.5 if is_l else 2.5
         if shoe_deg is not None:
             f_yaw = math.radians((float(shoe_deg) - 90.0 - rot_deg) * 0.25 + splay_deg)
-            q_foot_base = q_torso_base
+            q_foot_base = pel_q
         else:
             f_yaw = math.radians(splay_deg)
             q_foot_base = q_s
-        posed_quats[fb] = _quat_mul(
+        q_f = _quat_mul(
             _quat_from_axis_angle(_quat_rotate_vec(q_foot_base, np.array([0.0, 1.0, 0.0], dtype=np.float32)), f_yaw),
             q_foot_base,
         )
+        posed_quats[fb] = q_f
+        posed_quats[toeb] = q_f
+        posed_heads[toeb] = ankle_p + _quat_rotate_vec(q_f, rest.bone_heads[toeb] - rest.bone_heads[fb])
 
-    # Populate locomotion root + twist + toe bones cleanly for legacy 2D-driven poses (all 60 bones unit-valid!)
+    # Populate locomotion root + upper-arm twist bones cleanly for legacy 2D-driven poses (all 60 bones unit-valid!)
     b_root = BONE_INDEX["root"]
     posed_quats[b_root] = q_torso_base
     posed_heads[b_root] = t_pos + _quat_rotate_vec(pel_q, rest.bone_heads[b_root])
@@ -2795,15 +2822,6 @@ def evaluate_pose_dq_3d_ex(
         ub, twb = BONE_INDEX[u_k], BONE_INDEX[utw_k]
         posed_quats[twb] = posed_quats[ub]
         posed_heads[twb] = posed_heads[ub] + _quat_rotate_vec(posed_quats[ub], rest.bone_heads[twb] - rest.bone_heads[ub])
-    for t_k, ttw_k, f_k, toe_k in (
-        ("thigh_L", "thigh_twist_L", "foot_L", "toe_L"),
-        ("thigh_R", "thigh_twist_R", "foot_R", "toe_R"),
-    ):
-        tb, twb, fb, toeb = BONE_INDEX[t_k], BONE_INDEX[ttw_k], BONE_INDEX[f_k], BONE_INDEX[toe_k]
-        posed_quats[twb] = posed_quats[tb]
-        posed_heads[twb] = posed_heads[tb] + _quat_rotate_vec(posed_quats[tb], rest.bone_heads[twb] - rest.bone_heads[tb])
-        posed_quats[toeb] = posed_quats[fb]
-        posed_heads[toeb] = posed_heads[fb] + _quat_rotate_vec(posed_quats[fb], rest.bone_heads[toeb] - rest.bone_heads[fb])
 
     # Convert (posed_heads, posed_quats) -> delta dual quaternions from rest pose!
     dq_r = np.zeros((NUM_BONES, 4), dtype=np.float32)
@@ -3390,6 +3408,259 @@ def deform_analytical_arms_numba(
 
 
 
+
+@jit_fast(cache=True)
+def deform_analytical_legs_numba(
+    dqs_verts: np.ndarray,
+    rest_verts: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    side_vidx_l: np.ndarray,
+    side_vidx_r: np.ndarray,
+    leg_params: np.ndarray,
+    leg_quats: np.ndarray,
+    bone_cfg: np.ndarray,
+    leg_r: float,
+) -> np.ndarray:
+    """
+    Exact differential-geometry hip, thigh, knee, and shin deformer (Numba-jitted).
+
+    Brings legs to 1:1 mathematical parity with `deform_bare_body_numba` / `deform_analytical_arms_numba`:
+    1. Pivot-centered spherical SLERP around the femoral head `H` across the hip/glute/upper-thigh socket
+       with a smooth C2 quintic ramp (`w_leg_prox in [0.16..0.72]`) so the crotch midline blends seamlessly
+       between both legs with zero DQS screw shear and zero midline discontinuity.
+    2. Rigid Bishop parallel-transported thigh & shin shafts with C2 proximal femoral roll unwinding
+       (`thigh_twist`) and C2 distal tibial twist alignment -> zero waviness, zero candy-wrapper collapse.
+    3. Inscribed circular-arc knee diffeomorphism (`C_arc`, `R_c = d_bend / tan(theta/2)`) with exact C1
+       entry/exit tangency, anterior patella volume cap (`p_out >= 0`), and guaranteed positive posterior
+       popliteal radius floor (`>= 0.28 * leg_r`) -> zero creases, zero inverted triangles from 0..145 deg.
+    4. Smooth C1 ankle handoff (`s in [L1 + 0.74*L2 .. L1 + 0.88*L2]`) into exact reverse-foot DQS so
+       cuffs, shoes, heel/ball/toe pivots, and floor-lock remain bit-exact.
+    """
+    out = dqs_verts.copy()
+
+    pel_b = bone_cfg[0]
+    qpel_w, qpel_x, qpel_y, qpel_z = leg_quats[0, 0], leg_quats[0, 1], leg_quats[0, 2], leg_quats[0, 3]
+
+    for sd in range(2):
+        v_list = side_vidx_l if sd == 0 else side_vidx_r
+        m_v = v_list.shape[0]
+        t_b = bone_cfg[1 + sd * 4]
+        tw_b = bone_cfg[2 + sd * 4]
+        s_b = bone_cfg[3 + sd * 4]
+        f_b = bone_cfg[4 + sd * 4]
+
+        base_r = sd * 17
+        H0x, H0y, H0z = leg_params[base_r + 0, 0], leg_params[base_r + 0, 1], leg_params[base_r + 0, 2]
+        t0x, t0y, t0z = leg_params[base_r + 1, 0], leg_params[base_r + 1, 1], leg_params[base_r + 1, 2]
+        o0x, o0y, o0z = leg_params[base_r + 2, 0], leg_params[base_r + 2, 1], leg_params[base_r + 2, 2]
+        h0x, h0y, h0z = leg_params[base_r + 3, 0], leg_params[base_r + 3, 1], leg_params[base_r + 3, 2]
+
+        Hx, Hy, Hz = leg_params[base_r + 4, 0], leg_params[base_r + 4, 1], leg_params[base_r + 4, 2]
+        Kx, Ky, Kz = leg_params[base_r + 5, 0], leg_params[base_r + 5, 1], leg_params[base_r + 5, 2]
+        t1x, t1y, t1z = leg_params[base_r + 6, 0], leg_params[base_r + 6, 1], leg_params[base_r + 6, 2]
+        t2x, t2y, t2z = leg_params[base_r + 7, 0], leg_params[base_r + 7, 1], leg_params[base_r + 7, 2]
+        o1x, o1y, o1z = leg_params[base_r + 8, 0], leg_params[base_r + 8, 1], leg_params[base_r + 8, 2]
+        o2x, o2y, o2z = leg_params[base_r + 9, 0], leg_params[base_r + 9, 1], leg_params[base_r + 9, 2]
+        hax, hay, haz = leg_params[base_r + 10, 0], leg_params[base_r + 10, 1], leg_params[base_r + 10, 2]
+        eb2x, eb2y, eb2z = leg_params[base_r + 11, 0], leg_params[base_r + 11, 1], leg_params[base_r + 11, 2]
+        mbx, mby, mbz = leg_params[base_r + 12, 0], leg_params[base_r + 12, 1], leg_params[base_r + 12, 2]
+        box, boy, boz = leg_params[base_r + 13, 0], leg_params[base_r + 13, 1], leg_params[base_r + 13, 2]
+
+        L1 = leg_params[base_r + 14, 0]
+        L2 = leg_params[base_r + 14, 1]
+        L1p = leg_params[base_r + 14, 2]
+        L2p = leg_params[base_r + 15, 0]
+        theta = leg_params[base_r + 15, 1]
+        shin_tw = leg_params[base_r + 15, 2]
+        prox_tw = leg_params[base_r + 16, 0]
+
+        qt_w, qt_x, qt_y, qt_z = leg_quats[1 + sd * 2, 0], leg_quats[1 + sd * 2, 1], leg_quats[1 + sd * 2, 2], leg_quats[1 + sd * 2, 3]
+        qtw_w, qtw_x, qtw_y, qtw_z = leg_quats[2 + sd * 2, 0], leg_quats[2 + sd * 2, 1], leg_quats[2 + sd * 2, 2], leg_quats[2 + sd * 2, 3]
+
+        sin_h = max(1e-4, math.sin(0.5 * theta))
+        tan_h = math.tan(min(1.26, 0.5 * theta))
+        d_bend = max(leg_r * 0.95, leg_r * 1.12 * tan_h)
+        if d_bend > L1 * 0.42:
+            d_bend = L1 * 0.42
+        if d_bend > L2 * 0.38:
+            d_bend = L2 * 0.38
+        R_c = d_bend / max(1e-4, tan_h)
+        Cax = Kx - (d_bend / sin_h) * box
+        Cay = Ky - (d_bend / sin_h) * boy
+        Caz = Kz - (d_bend / sin_h) * boz
+
+        h_dot_eb2 = hax * eb2x + hay * eb2y + haz * eb2z
+        leg_end_s = L1 + L2 * 0.88
+        ank_fade_s0 = L1 + L2 * 0.74
+        ank_fade_span = max(1e-4, L2 * 0.14)
+        pat_gain = 0.09
+        r_in_floor = 0.28 * leg_r
+
+        for ii in range(m_v):
+            vi = v_list[ii]
+            w_pel = 0.0
+            w_th = 0.0
+            w_tw = 0.0
+            w_sh = 0.0
+            w_ft = 0.0
+            w_other = 0.0
+            for k in range(4):
+                wk = bone_weights[vi, k]
+                if wk <= 1e-6:
+                    continue
+                bk = bone_ids[vi, k]
+                if bk == pel_b:
+                    w_pel += wk
+                elif bk == t_b:
+                    w_th += wk
+                elif bk == tw_b:
+                    w_tw += wk
+                elif bk == s_b:
+                    w_sh += wk
+                elif bk == f_b:
+                    w_ft += wk
+                else:
+                    w_other += wk
+
+            if w_other > 0.01 or w_ft > 0.06:
+                continue
+
+            w_leg_prox = w_th + w_tw
+            w_leg_tot = w_leg_prox + w_sh
+            rx0 = rest_verts[vi, 0] - H0x
+            ry0 = rest_verts[vi, 1] - H0y
+            rz0 = rest_verts[vi, 2] - H0z
+            s = rx0 * t0x + ry0 * t0y + rz0 * t0z
+
+            # 1. Pivot-centered spherical SLERP around femoral head `H` across the hip/glute/upper-thigh socket
+            #    with smooth C2 quintic ramp (`0.16..0.72`, matching `deform_bare_body_numba` deltoid SLERP!)
+            if w_leg_prox > 0.16 and w_sh < 0.02 and w_ft < 0.01 and s <= 0.48 * L1:
+                t_tw = w_tw / max(1e-5, w_leg_prox)
+                qth_w, qth_x, qth_y, qth_z = _q_slerp_s(qt_w, qt_x, qt_y, qt_z, qtw_w, qtw_x, qtw_y, qtw_z, t_tw)
+                qs_w, qs_x, qs_y, qs_z = _q_slerp_s(qpel_w, qpel_x, qpel_y, qpel_z, qth_w, qth_x, qth_y, qth_z, w_leg_prox)
+                drx, dry, drz = _q_rot_s(qs_w, qs_x, qs_y, qs_z, rx0, ry0, rz0)
+                psx = Hx + drx
+                psy = Hy + dry
+                psz = Hz + drz
+
+                u_sp = (w_leg_prox - 0.16) / 0.56
+                if u_sp < 0.0:
+                    u_sp = 0.0
+                elif u_sp > 1.0:
+                    u_sp = 1.0
+                w_sp = u_sp * u_sp * u_sp * (10.0 + u_sp * (-15.0 + 6.0 * u_sp))
+                out[vi, 0] = out[vi, 0] * (1.0 - w_sp) + psx * w_sp
+                out[vi, 1] = out[vi, 1] * (1.0 - w_sp) + psy * w_sp
+                out[vi, 2] = out[vi, 2] * (1.0 - w_sp) + psz * w_sp
+
+            # 2. Exact Bishop-frame thigh/shin shafts + inscribed circular-arc knee diffeomorphism
+            #    Smoothly gated along `s in [0.32*L1 .. 0.38*L1]` AND `w_leg_tot in [0.80 .. 0.95]` so
+            #    inner-groin hip SLERP stays unpinched while mid-thigh (`s >= 0.38*L1`) is 100%-rigid Bishop!
+            if w_leg_tot > 0.80 and s >= 0.32 * L1 and s <= leg_end_s:
+                rpx = rx0 - s * t0x
+                rpy = ry0 - s * t0y
+                rpz = rz0 - s * t0z
+
+                w_ank_fade = 1.0
+                if s > ank_fade_s0:
+                    uf = (s - ank_fade_s0) / ank_fade_span
+                    if uf < 0.0:
+                        uf = 0.0
+                    elif uf > 1.0:
+                        uf = 1.0
+                    w_ank_fade = 1.0 - uf * uf * (3.0 - 2.0 * uf)
+
+                d = s - L1
+                p_out = rpx * o0x + rpy * o0y + rpz * o0z
+                p_lat = rpx * h0x + rpy * h0y + rpz * h0z
+                r_loc = math.sqrt(p_out * p_out + p_lat * p_lat)
+
+                if theta < 0.03 or abs(d) >= d_bend:
+                    if d <= 0.0:
+                        s_frac = s / max(1e-5, L1)
+                        tw_u = 1.0 - s_frac / 0.52
+                        if tw_u < 0.0:
+                            tw_u = 0.0
+                        elif tw_u > 1.0:
+                            tw_u = 1.0
+                        tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
+                        ang_ptw = prox_tw * tw_w
+                        ct_p = math.cos(ang_ptw)
+                        st_p = math.sin(ang_ptw)
+                        c_o1 = p_out * ct_p - p_lat * st_p
+                        c_h1 = p_out * st_p + p_lat * ct_p
+                        s_sc = s * (L1p / L1)
+                        pax = Hx + s_sc * t1x + c_o1 * o1x + c_h1 * hax
+                        pay = Hy + s_sc * t1y + c_o1 * o1y + c_h1 * hay
+                        paz = Hz + s_sc * t1z + c_o1 * o1z + c_h1 * haz
+                    else:
+                        f_frac = d / max(1e-5, L2)
+                        if f_frac < 0.0:
+                            f_frac = 0.0
+                        elif f_frac > 1.0:
+                            f_frac = 1.0
+                        tw_u = (f_frac - 0.14) / 0.64
+                        if tw_u < 0.0:
+                            tw_u = 0.0
+                        elif tw_u > 1.0:
+                            tw_u = 1.0
+                        tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
+                        ang_tw = shin_tw * tw_w
+                        ct = math.cos(ang_tw)
+                        st = math.sin(ang_tw)
+                        cb_lat = h_dot_eb2 * p_lat
+                        c_o2 = p_out * ct - cb_lat * st
+                        c_eb = p_out * st + cb_lat * ct
+                        d_sc = d * (L2p / L2)
+                        pax = Kx + d_sc * t2x + c_o2 * o2x + c_eb * eb2x
+                        pay = Ky + d_sc * t2y + c_o2 * o2y + c_eb * eb2y
+                        paz = Kz + d_sc * t2z + c_o2 * o2z + c_eb * eb2z
+                else:
+                    u_e = d / d_bend
+                    phi_arc = u_e * (0.5 * theta)
+                    cp = math.cos(phi_arc)
+                    sp = math.sin(phi_arc)
+                    nox = cp * box + sp * mbx
+                    noy = cp * boy + sp * mby
+                    noz = cp * boz + sp * mbz
+                    bell_o = 0.5 * (1.0 + math.cos(math.pi * u_e))
+                    if p_out >= 0.0:
+                        w_out_ang = math.pow(p_out / max(1e-5, r_loc), 1.5)
+                        pat_bump = pat_gain * r_loc * sin_h * math.pow(bell_o, 1.5) * w_out_ang
+                        r_eff_arc = R_c + p_out + pat_bump
+                    else:
+                        r_raw = R_c + p_out
+                        if r_raw < r_in_floor:
+                            r_tgt = r_in_floor + 0.14 * leg_r * (1.0 - bell_o)
+                            r_eff_arc = r_raw * (1.0 - bell_o) + r_tgt * bell_o
+                            if r_eff_arc < r_in_floor:
+                                r_eff_arc = r_in_floor
+                        else:
+                            r_eff_arc = r_raw
+                    pax = Cax + r_eff_arc * nox + p_lat * hax
+                    pay = Cay + r_eff_arc * noy + p_lat * hay
+                    paz = Caz + r_eff_arc * noz + p_lat * haz
+
+                u_hp = (w_leg_tot - 0.80) / 0.15
+                if u_hp < 0.0:
+                    u_hp = 0.0
+                elif u_hp > 1.0:
+                    u_hp = 1.0
+                w_hp = u_hp * u_hp * u_hp * (10.0 + u_hp * (-15.0 + 6.0 * u_hp))
+                u_sr = (s - 0.32 * L1) / max(1e-4, 0.06 * L1)
+                if u_sr < 0.0:
+                    u_sr = 0.0
+                elif u_sr > 1.0:
+                    u_sr = 1.0
+                w_sr = u_sr * u_sr * u_sr * (10.0 + u_sr * (-15.0 + 6.0 * u_sr))
+                w_eff = w_hp * w_sr * w_ank_fade
+                out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
+                out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
+                out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
+
+    return out
+
 @jit_fast(cache=True)
 def apply_idle_axilla_seal_numba(
     verts: np.ndarray,
@@ -3914,6 +4185,7 @@ __all__ = [
     "compute_hand_contact_ao_numba",
     "compute_normals_numba",
     "deform_analytical_arms_numba",
+    "deform_analytical_legs_numba",
     "deform_connected_torso_arms",
     "deform_watertight_body",
     "enforce_arm_volume_numba",

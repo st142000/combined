@@ -3405,7 +3405,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
 
     ren_v = s_verts[m_data.render_sim_idx]
     ren_n = s_norms[m_data.render_sim_idx]
-    leg_v, leg_n = deform_connected_legs(legs_data, rig, dq_r=dq_r, dq_d=dq_d)
+    leg_v, leg_n = deform_connected_legs(legs_data, rig, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats)
 
     # Exact 2x supersampled orthographic FBO registered cleanly to Skia screen coordinates
     torso_part = rig.body_parts.get("torso")
@@ -3590,6 +3590,7 @@ def draw_character_3d(rig: Any, surface: Surface, camera: Any = None) -> bool:
                 c_up_sh,
                 float(rp.torso_h),
                 float(rp.arm_r),
+                float(rp.torso_w),
             )
         mesh_legs.update_geometry(verts=leg_v, normals=leg_n, colors=dyn_leg_cols)
         if has_head_3d:

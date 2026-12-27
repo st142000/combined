@@ -123,6 +123,98 @@ def swing_twist_decompose(q: np.ndarray, axis: np.ndarray) -> Tuple[np.ndarray, 
     return q_sw, q_tw
 
 
+
+def clamp_hip_rom_quat(q_loc: np.ndarray, is_left: bool = True) -> np.ndarray:
+    """Clamps a local hip quaternion `(thigh_L/R)` inside anatomical human ROM.
+
+    Decomposes `q_loc = q_swing * q_twist` about the femoral axis `(0, -1, 0)`:
+      - Axial femoral roll (internal/external rotation): clamped to `[-45, +45]` deg
+      - Swing plane: flexion (`-X`, forward) `[0..135]` deg, extension (`+X`, backward) `[0..32]` deg,
+        abduction (outward) `[0..52]` deg, adduction (inward) `[0..30]` deg via smooth elliptical cone.
+    """
+    q = normalize_quat(np.asarray(q_loc, dtype=np.float32))
+    if _is_identity_quat(q, tol=1e-6):
+        return q
+    fem_ax = np.array([0.0, -1.0, 0.0], dtype=np.float32)
+    q_sw, q_tw = swing_twist_decompose(q, fem_ax)
+
+    tw_sin = float(np.dot(q_tw[1:], fem_ax))
+    tw_ang = 2.0 * math.atan2(tw_sin, float(q_tw[0]))
+    tw_ang = max(math.radians(-45.0), min(math.radians(45.0), tw_ang))
+    q_tw_c = axis_angle_to_quat(fem_ax, math.degrees(tw_ang))
+
+    sw_v = q_sw[1:].astype(np.float64)
+    sw_n = float(np.linalg.norm(sw_v))
+    if sw_n < 1e-6:
+        return q_tw_c
+    sw_ang = 2.0 * math.atan2(sw_n, max(1e-8, float(q_sw[0])))
+    rot_vec = (sw_v / sw_n) * sw_ang
+    rx = float(rot_vec[0])
+    rz = float(rot_vec[2])
+    lim_x = math.radians(135.0 if rx <= 0.0 else 32.0)
+    is_abd = (rz < 0.0) if is_left else (rz > 0.0)
+    lim_z = math.radians(52.0 if is_abd else 30.0)
+    ell = math.hypot(rx / lim_x, rz / lim_z)
+    if ell > 1.0:
+        rx /= ell
+        rz /= ell
+    ang_c = math.hypot(rx, rz)
+    if ang_c < 1e-6:
+        q_sw_c = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    else:
+        q_sw_c = axis_angle_to_quat((rx / ang_c, 0.0, rz / ang_c), math.degrees(ang_c))
+    return normalize_quat(quat_mul(q_sw_c, q_tw_c))
+
+
+def clamp_knee_hinge_quat(q_loc: np.ndarray, max_flex_deg: float = 145.0) -> np.ndarray:
+    """Enforces a strict 1-DOF anatomical knee hinge (`+X` flexion `[0..max_flex_deg]`, `0.000 deg` twist/valgus)."""
+    q = normalize_quat(np.asarray(q_loc, dtype=np.float32))
+    if _is_identity_quat(q, tol=1e-6):
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    hinge_ax = np.array([1.0, 0.0, 0.0], dtype=np.float32)
+    _, q_x = swing_twist_decompose(q, hinge_ax)
+    ang = 2.0 * math.atan2(float(q_x[1]), float(q_x[0]))
+    ang_deg = max(0.0, min(float(max_flex_deg), math.degrees(ang)))
+    return axis_angle_to_quat(hinge_ax, ang_deg)
+
+
+def clamp_ankle_rom_quat(q_loc: np.ndarray) -> np.ndarray:
+    """Clamps local ankle quaternion (`foot_L/R`) inside anatomical talocrural + subtalar ROM.
+
+    - Dorsiflexion (`-X`, toes up): `[-42, 0]` deg; Plantarflexion (`+X`, toes down): `[0, +55]` deg
+    - Inversion / eversion (`±Z` bank): `[-24, +24]` deg
+    - Subtalar transverse yaw (`±Y`): `[-20, +20]` deg
+    """
+    q = normalize_quat(np.asarray(q_loc, dtype=np.float32))
+    if _is_identity_quat(q, tol=1e-6):
+        return q
+    y_ax = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    q_xz, q_y = swing_twist_decompose(q, y_ax)
+    yaw_ang = 2.0 * math.atan2(float(q_y[2]), float(q_y[0]))
+    yaw_c = max(math.radians(-20.0), min(math.radians(20.0), yaw_ang))
+    q_y_c = axis_angle_to_quat(y_ax, math.degrees(yaw_c))
+
+    v_xz = q_xz[1:].astype(np.float64)
+    n_xz = float(np.linalg.norm(v_xz))
+    if n_xz < 1e-6:
+        return q_y_c
+    ang_xz = 2.0 * math.atan2(n_xz, max(1e-8, float(q_xz[0])))
+    rv = (v_xz / n_xz) * ang_xz
+    rx = float(rv[0])
+    rz = float(rv[2])
+    lim_x = math.radians(42.0 if rx <= 0.0 else 55.0)
+    lim_z = math.radians(24.0)
+    ell = math.hypot(rx / lim_x, rz / lim_z)
+    if ell > 1.0:
+        rx /= ell
+        rz /= ell
+    ang_c = math.hypot(rx, rz)
+    if ang_c < 1e-6:
+        q_xz_c = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    else:
+        q_xz_c = axis_angle_to_quat((rx / ang_c, 0.0, rz / ang_c), math.degrees(ang_c))
+    return normalize_quat(quat_mul(q_xz_c, q_y_c))
+
 def _rigid_delta_to_dq(rest_p: np.ndarray, posed_p: np.ndarray, q_delta: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Converts rigid transform `x' = R(q_delta)(x - rest_p) + posed_p` into unit dual quaternion `(qr, qd)`."""
     qr = normalize_quat(q_delta)
@@ -245,6 +337,17 @@ class SkeletonPose3D:
     ) -> "SkeletonPose3D":
         """Sets local rotation of `bone` via XYZ Euler degrees."""
         return self.set_bone_quat(bone, euler_xyz_to_quat(rx_deg, ry_deg, rz_deg))
+
+    def clamp_leg_rom(self, max_knee_flex_deg: float = 145.0) -> "SkeletonPose3D":
+        """Clamps both hips, knees (strict 1-DOF hinge, 0-deg twist), and ankles to anatomical human ROM."""
+        for is_l, sfx in ((True, "L"), (False, "R")):
+            tb = BONE_INDEX[f"thigh_{sfx}"]
+            sb = BONE_INDEX[f"shin_{sfx}"]
+            fb = BONE_INDEX[f"foot_{sfx}"]
+            self.local_quats[tb] = clamp_hip_rom_quat(self.local_quats[tb], is_left=is_l)
+            self.local_quats[sb] = clamp_knee_hinge_quat(self.local_quats[sb], max_flex_deg=max_knee_flex_deg)
+            self.local_quats[fb] = clamp_ankle_rom_quat(self.local_quats[fb])
+        return self
 
     def slerp(self, other: "SkeletonPose3D", alpha: float) -> "SkeletonPose3D":
         """Smoothly blends this pose toward `other` by `alpha in [0, 1]` using per-bone quaternion SLERP."""
@@ -481,6 +584,9 @@ def extract_pose_3d_from_rig(rig: Any, rest: SkeletonRestPose) -> SkeletonPose3D
 __all__ = [
     "SkeletonPose3D",
     "axis_angle_to_quat",
+    "clamp_ankle_rom_quat",
+    "clamp_hip_rom_quat",
+    "clamp_knee_hinge_quat",
     "euler_xyz_to_quat",
     "evaluate_skeleton_pose_3d",
     "evaluate_skeleton_pose_3d_world",

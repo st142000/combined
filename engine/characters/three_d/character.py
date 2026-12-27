@@ -767,7 +767,7 @@ class Character3D:
         )
         s_norms = compute_body_skin_normals(s_verts, self._body)
 
-        leg_v, leg_n = deform_connected_legs(self._legs, self, dq_r=dq_r, dq_d=dq_d)
+        leg_v, leg_n = deform_connected_legs(self._legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats)
 
         is_w_head = bool(getattr(self._head, "is_welded", False))
         _h_skin_m = (self._body.body_region_id == 5) if is_w_head else None

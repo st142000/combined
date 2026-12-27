@@ -104,3 +104,317 @@ def test_shared_sagittal_helpers_consistency() -> None:
     assert 0.5 < compute_neck_z_center(58.0) < 2.5
     ank_h, toe_z, ball_z, heel_z = compute_foot_dimensions(9.8, 98.0, is_dress=True)
     assert ank_h > 8.5 and heel_z < -8.0 and 0.0 < ball_z < toe_z < 30.0
+
+
+def test_phase70_anatomical_waist_glutes_knee_and_plumb_shin() -> None:
+    """Locks Phase 70 anatomical lower-body sculpting: waist start, bilateral glutes, 3-ring knee, plumb shin & calf."""
+    from engine.characters.three_d.legs import build_connected_legs
+
+    for pname in ("businessman", "casual", "woman_leader", "athlete", "child"):
+        cfg = CharacterPresets.get(pname)
+        lg0 = build_connected_legs(cfg, scale_factor=100.0, subdiv_levels=0)
+        m0 = lg0.mesh
+        assert m0.boundary_edges == 0 and m0.non_manifold_edges == 0, f"{pname}: non-manifold L0 legs"
+        v0 = m0.sim_verts.astype(np.float64)
+        for qi, (a, b, c, d) in enumerate(m0.sim_quads):
+            n1 = np.cross(v0[b] - v0[a], v0[c] - v0[a])
+            n2 = np.cross(v0[c] - v0[a], v0[d] - v0[a])
+            assert float(np.dot(n1, n2)) >= -1e-4, f"{pname}: L0 legs bowtie quad {qi}"
+
+        lg1 = build_connected_legs(cfg, scale_factor=100.0, subdiv_levels=1)
+        lv = lg1.mesh.sim_verts
+        rp = lg1.mesh.rest_pose
+        th = float(rp.torso_h)
+        kp_y = float(rp.bone_heads[BONE_INDEX["shin_L"], 1])
+        ll = float(rp.lleg_len)
+
+        # 1. Trouser waist starts at the anatomical waist (`-0.21*th .. -0.17*th`), never truncated at hip level
+        y_top = float(lv[:, 1].max())
+        assert -th * 0.21 <= y_top <= -th * 0.17, f"{pname}: trouser waist start off ({y_top:.1f} vs -0.19*th={-th*0.19:.1f})"
+
+        # 2. Bilateral gluteal lobes project cleanly behind central intergluteal valley
+        gl_m = (np.abs(lv[:, 1] - (-th * 0.542)) < 2.0) & (lv[:, 2] < -2.0)
+        gl_ctr = gl_m & (np.abs(lv[:, 0]) < 2.2)
+        gl_lobe = gl_m & (np.abs(lv[:, 0]) > 3.8) & (np.abs(lv[:, 0]) < 12.5)
+        assert float(lv[gl_ctr, 2].min()) > float(lv[gl_lobe, 2].min()) + 0.10, (
+            f"{pname}: flat posterior pelvis lacks bilateral gluteal contour"
+        )
+
+        # 3. Popliteal hollow behind knee sits forward of both posterior glute/thigh AND posterior gastrocnemius calf
+        def _z_minmax(y_tgt: float, dy: float = 2.2):
+            m = (lv[:, 0] < -1.0) & (np.abs(lv[:, 1] - y_tgt) < dy)
+            return float(lv[m, 2].min()), float(lv[m, 2].max())
+
+        hip_y = float(rp.bone_heads[BONE_INDEX["thigh_L"], 1])
+        ul = float(rp.uleg_len)
+        tb_z, _ = _z_minmax(hip_y - ul * 0.44)
+        kb_z, kf_z = _z_minmax(kp_y)
+        cb_z, cf_z = _z_minmax(kp_y - ll * 0.29)
+        ab_z, af_z = _z_minmax(kp_y - ll * 0.84)
+        assert cb_z < kb_z - 0.9, f"{pname}: calf fails to swell rearward behind popliteal hollow (calf={cb_z:.1f} vs knee={kb_z:.1f})"
+        assert cb_z > tb_z + 0.15, f"{pname}: calf protrudes behind posterior thigh (calf={cb_z:.1f} vs thigh={tb_z:.1f})"
+        assert ab_z > cb_z + 1.5, f"{pname}: Achilles fails to taper forward below calf (ank={ab_z:.1f} vs calf={cb_z:.1f})"
+
+        # 4. Plumb anterior shin crest: front calf never bows backward behind the front ankle line!
+        assert cf_z >= af_z + 0.4, f"{pname}: anterior shin bows backward (calf_f={cf_z:.1f} vs ank_f={af_z:.1f})"
+        assert kf_z > cf_z + 0.4, f"{pname}: patella/knee lacks forward contour over shin (knee_f={kf_z:.1f} vs calf_f={cf_z:.1f})"
+
+    # 5. Deep 90-deg sitting knee rotation smoothness guard (zero sharp popliteal pinch >= 90 deg!)
+    ch_sit = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=False, include_hair=False)
+    ch_sit.reset_pose().pose_sit(progress=1.0)
+    d_sit = ch_sit.deform(include_garment=False, include_hair=False)
+    v_s = d_sit.legs_verts.astype(np.float64)
+    t_s = ch_sit.legs.mesh.render_tris
+    all_e = np.vstack([t_s[:, [0, 1]], t_s[:, [1, 2]], t_s[:, [2, 0]]])
+    all_t = np.tile(np.arange(len(t_s), dtype=np.int32), 3)
+    lo, hi = np.minimum(all_e[:, 0], all_e[:, 1]), np.maximum(all_e[:, 0], all_e[:, 1])
+    keys = lo.astype(np.int64) * 1000000 + hi.astype(np.int64)
+    order = np.argsort(keys)
+    ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+    same = ks[:-1] == ks[1:]
+    pe = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+    fn_s = np.cross(v_s[t_s[:, 1]] - v_s[t_s[:, 0]], v_s[t_s[:, 2]] - v_s[t_s[:, 0]])
+    fn_s /= np.maximum(1e-8, np.linalg.norm(fn_s, axis=1, keepdims=True))
+    ang_s = np.degrees(np.arccos(np.clip(np.sum(fn_s[pe[:, 2]] * fn_s[pe[:, 3]], axis=1), -1.0, 1.0)))
+    mid_s = 0.5 * (v_s[pe[:, 0]] + v_s[pe[:, 1]])
+    km_s = np.linalg.norm(mid_s - d_sit.posed_heads[BONE_INDEX["shin_L"]][None, :], axis=1) < 14.0
+    assert float(ang_s[km_s].max()) < 90.0, f"Deep sit knee fold pinched ({ang_s[km_s].max():.1f} deg >= 90 deg)"
+
+
+def test_phase71_analytical_leg_rotation_shaft_volume_and_rom() -> None:
+    """Locks Phase 71 arm-parity leg rotation: exact shaft volume, smooth 0..135 deg knee arc & ROM clamps."""
+    from engine.characters.three_d import (
+        clamp_ankle_rom_quat,
+        clamp_hip_rom_quat,
+        clamp_knee_hinge_quat,
+        euler_xyz_to_quat,
+        swing_twist_decompose,
+    )
+
+    q_bad_knee = euler_xyz_to_quat(rx_deg=175.0, ry_deg=45.0, rz_deg=-30.0)
+    q_fix_knee = clamp_knee_hinge_quat(q_bad_knee)
+    _, q_tw_y = swing_twist_decompose(q_fix_knee, np.array([0.0, -1.0, 0.0], dtype=np.float32))
+    knee_deg = 2.0 * np.degrees(np.arctan2(float(q_fix_knee[1]), float(q_fix_knee[0])))
+    assert abs(knee_deg - 145.0) < 0.05 and abs(float(q_fix_knee[2])) < 1e-5 and abs(float(q_fix_knee[3])) < 1e-5
+    assert abs(float(clamp_knee_hinge_quat(euler_xyz_to_quat(rx_deg=-30.0))[0]) - 1.0) < 1e-5
+    assert abs(float(np.linalg.norm(clamp_hip_rom_quat(euler_xyz_to_quat(rx_deg=-170.0, ry_deg=80.0, rz_deg=-90.0), True))) - 1.0) < 1e-5
+    assert abs(float(np.linalg.norm(clamp_ankle_rom_quat(euler_xyz_to_quat(rx_deg=90.0, ry_deg=60.0, rz_deg=-55.0)))) - 1.0) < 1e-5
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=False, include_hair=False)
+    rp = ch.rest_pose
+    rest_lv = ch.legs.mesh.sim_verts[ch.legs.mesh.render_sim_idx].astype(np.float64)
+    t_tris = ch.legs.mesh.render_tris
+    all_e = np.vstack([t_tris[:, [0, 1]], t_tris[:, [1, 2]], t_tris[:, [2, 0]]])
+    all_t = np.tile(np.arange(len(t_tris), dtype=np.int32), 3)
+    lo, hi = np.minimum(all_e[:, 0], all_e[:, 1]), np.maximum(all_e[:, 0], all_e[:, 1])
+    keys = lo.astype(np.int64) * 1000000 + hi.astype(np.int64)
+    order = np.argsort(keys)
+    ks, ts_e, los, his = keys[order], all_t[order], lo[order], hi[order]
+    same = ks[:-1] == ks[1:]
+    pe = np.column_stack([los[:-1][same], his[:-1][same], ts_e[:-1][same], ts_e[1:][same]]).astype(np.int32)
+
+    H0 = rp.bone_heads[BONE_INDEX["thigh_L"]].astype(np.float64)
+    K0 = rp.bone_heads[BONE_INDEX["shin_L"]].astype(np.float64)
+    A0 = rp.bone_heads[BONE_INDEX["foot_L"]].astype(np.float64)
+    ax_t0 = K0 - H0; l2_t0 = float(np.dot(ax_t0, ax_t0))
+    ax_s0 = A0 - K0; l2_s0 = float(np.dot(ax_s0, ax_s0))
+    b0_ren = ch.legs.mesh.bone_ids[ch.legs.mesh.render_sim_idx, 0]
+    ts_t0 = ((rest_lv - H0) @ ax_t0) / l2_t0
+    ts_s0 = ((rest_lv - K0) @ ax_s0) / l2_s0
+    m_tm = (b0_ren == BONE_INDEX["thigh_L"]) & (ts_t0 > 0.38) & (ts_t0 < 0.62)
+    m_sm = (b0_ren == BONE_INDEX["shin_L"]) & (ts_s0 > 0.38) & (ts_s0 < 0.65)
+    r_t0 = np.linalg.norm(rest_lv[m_tm] - (H0 + np.outer(ts_t0[m_tm], ax_t0)), axis=1)
+    r_s0 = np.linalg.norm(rest_lv[m_sm] - (K0 + np.outer(ts_s0[m_sm], ax_s0)), axis=1)
+
+    for lbl, fn, max_knee_deg in (
+        ("idle",      lambda c: c.pose_idle_3d(), 25.0),
+        ("walk_0.25", lambda c: c.pose_walk(0.25), 35.0),
+        ("sit_90",    lambda c: c.pose_sit(progress=1.0), 48.0),
+        ("crouch",    lambda c: c.pose_crouch(depth=0.60), 48.0),
+        ("bend_135",  lambda c: (c.set_bone_euler("thigh_L", rx_deg=-105.0), c.set_bone_euler("shin_L", rx_deg=135.0)), 65.0),
+    ):
+        ch.reset_pose()
+        fn(ch)
+        d = ch.deform(include_garment=False, include_hair=False)
+        v = d.legs_verts.astype(np.float64)
+        assert np.all(np.isfinite(v)), f"{lbl}: non-finite leg vertices"
+        ph = d.posed_heads.astype(np.float64)
+        Hp, Kp, Ap = ph[BONE_INDEX["thigh_L"]], ph[BONE_INDEX["shin_L"]], ph[BONE_INDEX["foot_L"]]
+        ax_tp = Kp - Hp; l2_tp = max(1e-6, float(np.dot(ax_tp, ax_tp)))
+        ax_sp = Ap - Kp; l2_sp = max(1e-6, float(np.dot(ax_sp, ax_sp)))
+        r_tp = np.linalg.norm(v[m_tm] - (Hp + np.outer(((v[m_tm] - Hp) @ ax_tp) / l2_tp, ax_tp)), axis=1)
+        r_sp = np.linalg.norm(v[m_sm] - (Kp + np.outer(((v[m_sm] - Kp) @ ax_sp) / l2_sp, ax_sp)), axis=1)
+        dr_t = float(np.max(np.abs(r_tp - r_t0) / np.maximum(1.0, r_t0)))
+        dr_s = float(np.max(np.abs(r_sp - r_s0) / np.maximum(1.0, r_s0)))
+        assert dr_t < 0.015 and dr_s < 0.015, f"{lbl}: shaft radius drift too large (T={dr_t:.3%}, S={dr_s:.3%})"
+
+        fn_v = np.cross(v[t_tris[:, 1]] - v[t_tris[:, 0]], v[t_tris[:, 2]] - v[t_tris[:, 0]])
+        fn_v /= np.maximum(1e-8, np.linalg.norm(fn_v, axis=1, keepdims=True))
+        ang = np.degrees(np.arccos(np.clip(np.sum(fn_v[pe[:, 2]] * fn_v[pe[:, 3]], axis=1), -1.0, 1.0)))
+        mid = 0.5 * (v[pe[:, 0]] + v[pe[:, 1]])
+        km = np.linalg.norm(mid - Kp[None, :], axis=1) < 14.0
+        assert float(ang[km].max()) < max_knee_deg, f"{lbl}: knee bend crease ({ang[km].max():.1f} deg >= {max_knee_deg})"
+
+
+def test_phase73_skirt_helpers_psd_zero_flips_and_radial_shadow() -> None:
+    """Locks Phase 73 studio rig: zero seated-knee shadow, zero flipped skirt tris, thigh drape & rest-space hip PSD."""
+    from engine.characters.three_d.cloth_solver import compute_hem_cast_shadow_on_legs_numba
+    from engine.characters.three_d.locomotion import WalkCycleConfig
+    from engine.characters.three_d.pose import quat_rotate_vec
+    from engine.characters.three_d.skinning import skin_dqs_numba
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    th = float(rp.torso_h)
+    sc_b = BONE_INDEX["spine_chest"]
+    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
+
+    g_rest = ch.garment.mesh.sim_verts[ch.garment.mesh.render_sim_idx].astype(np.float64)
+    g_lin = ch.garment.is_lining[ch.garment.mesh.render_sim_idx]
+    g_reg = ch.garment.region_tag[ch.garment.mesh.render_sim_idx]
+    gt = ch.garment.mesh.render_tris
+    g_ctr_r = (g_rest[gt[:, 0]] + g_rest[gt[:, 1]] + g_rest[gt[:, 2]]) / 3.0
+    g_fn_r = -np.cross(g_rest[gt[:, 1]] - g_rest[gt[:, 0]], g_rest[gt[:, 2]] - g_rest[gt[:, 0]])
+    g_area_r = 0.5 * np.linalg.norm(g_fn_r, axis=1)
+    g_fn_r /= np.maximum(1e-8, np.linalg.norm(g_fn_r, axis=1, keepdims=True))
+    g_outer_sk = (g_reg[gt[:, 0]] == 0) & (~np.any(g_lin[gt], axis=1)) & (g_ctr_r[:, 1] < -th * 0.20)
+    g_front_outer = g_outer_sk & (g_ctr_r[:, 2] > 5.0) & (g_fn_r[:, 2] > 0.30)
+    g_hem_out = (g_reg == 0) & (~g_lin) & (g_rest[:, 1] < -th * 0.44)
+
+    l_rest = ch.legs.mesh.sim_verts[ch.legs.mesh.render_sim_idx].astype(np.float64)
+    lt = ch.legs.mesh.render_tris
+    l_ctr_r = (l_rest[lt[:, 0]] + l_rest[lt[:, 1]] + l_rest[lt[:, 2]]) / 3.0
+    l_area_r = 0.5 * np.linalg.norm(np.cross(l_rest[lt[:, 1]] - l_rest[lt[:, 0]], l_rest[lt[:, 2]] - l_rest[lt[:, 0]]), axis=1)
+    l_hip_t = (l_ctr_r[:, 1] > -65.0) & (l_ctr_r[:, 1] < -25.0)
+
+    # 1. Exact rest-pose identity on legs (0.00000u PSD drift at rest!)
+    ch.reset_pose()
+    d_rest = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    assert float(np.max(np.linalg.norm(d_rest.legs_verts.astype(np.float64) - l_rest, axis=1))) < 1e-3
+
+    # 2. Zero flipped outer front skirt triangles, positive area ratios, & thigh clearance across locomotion/sit poses!
+    for lbl, fn in (
+        ("Idle",     lambda c: c.pose_idle_3d()),
+        ("Walk 0.0", lambda c: c.pose_walk(0.0, WalkCycleConfig(apply_root_motion=False))),
+        ("Run 0.15", lambda c: c.pose_run(0.15, apply_root_motion=False)),
+        ("Sit 1.0",  lambda c: c.pose_sit(progress=1.0)),
+        ("Crouch",   lambda c: c.pose_crouch(depth=0.42)),
+    ):
+        ch.reset_pose()
+        fn(ch)
+        d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+        gv = d.garment_verts.astype(np.float64)
+        lv = d.legs_verts.astype(np.float64)
+        ph = d.posed_heads.astype(np.float64)
+
+        g_fn = -np.cross(gv[gt[:, 1]] - gv[gt[:, 0]], gv[gt[:, 2]] - gv[gt[:, 0]])
+        g_area = 0.5 * np.linalg.norm(g_fn, axis=1)
+        g_ratio = g_area[g_outer_sk] / np.maximum(1e-6, g_area_r[g_outer_sk])
+        assert float(g_ratio.min()) >= 0.25, f"{lbl}: collapsed skirt triangle (min area ratio={g_ratio.min():.2f})"
+
+        g_fn /= np.maximum(1e-8, np.linalg.norm(g_fn, axis=1, keepdims=True))
+        q_pel = d.posed_quats[BONE_INDEX["pelvis"]]
+        p_up = quat_rotate_vec(q_pel, np.array([0.0, 1.0, 0.0], dtype=np.float32)).astype(np.float64)
+        p_fw = quat_rotate_vec(q_pel, np.array([0.0, 0.0, 1.0], dtype=np.float32)).astype(np.float64)
+        nf = g_fn[g_front_outer]
+        n_inv = int(np.sum((nf @ p_fw < -0.10) & (nf @ p_up < 0.10)))
+        assert n_inv == 0, f"{lbl}: {n_inv} inverted outer front skirt triangles (backface-culled hole!)"
+
+        l_area = 0.5 * np.linalg.norm(np.cross(lv[lt[:, 1]] - lv[lt[:, 0]], lv[lt[:, 2]] - lv[lt[:, 0]]), axis=1)
+        l_ratio = l_area[l_hip_t] / np.maximum(1e-6, l_area_r[l_hip_t])
+        assert float(l_ratio.min()) >= 0.25, f"{lbl}: collapsed hip triangle (min area ratio={l_ratio.min():.2f})"
+
+        g_pts = gv[g_hem_out]
+        for tb, sb in ((BONE_INDEX["thigh_L"], BONE_INDEX["shin_L"]), (BONE_INDEX["thigh_R"], BONE_INDEX["shin_R"])):
+            H, K = ph[tb], ph[sb]
+            ax = K - H; al2 = max(1e-6, float(np.dot(ax, ax)))
+            t_raw = ((g_pts - H) @ ax) / al2
+            in_z = (t_raw >= 0.02) & (t_raw <= 0.80)
+            if np.any(in_z):
+                cp = H + np.outer(np.clip(t_raw[in_z], 0.0, 0.85), ax)
+                min_d = float(np.linalg.norm(g_pts[in_z] - cp, axis=1).min())
+                assert min_d >= float(rp.leg_r) * 1.02, f"{lbl}: jacket hem clipped into flexed thigh ({min_d:.2f}u)"
+
+        if lbl == "Sit 1.0":
+            c_up = quat_rotate_vec(d.posed_quats[sc_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
+            t_pos = skin_dqs_numba(
+                np.zeros((1, 3), dtype=np.float32),
+                np.array([[sc_b, 0, 0, 0]], dtype=np.int32),
+                np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32),
+                d.dq_r, d.dq_d,
+            )[0]
+            base_cols = ch.legs.mesh.render_colors
+            dyn_cols = compute_hem_cast_shadow_on_legs_numba(
+                d.legs_verts, base_cols, t_pos, c_up, th, float(rp.arm_r), float(rp.torso_w),
+            )
+            m_knee = np.linalg.norm(l_rest - rp.bone_heads[BONE_INDEX["shin_R"]][None, :], axis=1) < 15.0
+            assert float(np.max(np.abs(dyn_cols[m_knee, :3] - base_cols[m_knee, :3]))) < 1e-5
+
+            m_butt = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -52.0) & (l_rest[:, 1] < -34.0)
+            m_th_b = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -66.0) & (l_rest[:, 1] < -54.0)
+            butt_hang = float(lv[m_th_b, 1].min() - lv[m_butt, 1].min())
+            assert butt_hang <= 3.1, f"Seated glute hangs too far below thigh underside ({butt_hang:+.2f}u)"
+
+
+def test_phase74_xpbd_thigh_contact_pelvic_rhythm_and_c2_spine() -> None:
+    """Locks Phase 74 Stage A: C2 spine weights, seated posterior pelvic tilt, & contact-driven XPBD jacket skirt."""
+    from engine.characters.three_d.locomotion import WalkCycleConfig
+    from engine.characters.three_d.manifold import _torso_weights_at_y
+
+    # 1. Exact C2 quintic partition-of-unity spine weights across [0, 1]
+    for i in range(21):
+        u = i / 20.0
+        w = _torso_weights_at_y(u)
+        assert abs(sum(w.values()) - 1.0) < 1e-6 and all(v >= -1e-6 for v in w.values())
+    assert _torso_weights_at_y(0.0)[BONE_INDEX["pelvis"]] > 0.999
+    assert _torso_weights_at_y(1.0)[BONE_INDEX["spine_chest"]] > 0.999
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    th = float(rp.torso_h)
+    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
+
+    g_rest = ch.garment.mesh.sim_verts[ch.garment.mesh.render_sim_idx].astype(np.float64)
+    g_lin = ch.garment.is_lining[ch.garment.mesh.render_sim_idx]
+    g_reg = ch.garment.region_tag[ch.garment.mesh.render_sim_idx]
+    gt = ch.garment.mesh.render_tris
+    g_ctr_r = (g_rest[gt[:, 0]] + g_rest[gt[:, 1]] + g_rest[gt[:, 2]]) / 3.0
+    g_area_r = 0.5 * np.linalg.norm(np.cross(g_rest[gt[:, 1]] - g_rest[gt[:, 0]], g_rest[gt[:, 2]] - g_rest[gt[:, 0]]), axis=1)
+    g_outer_sk = (g_reg[gt[:, 0]] == 0) & (~np.any(g_lin[gt], axis=1)) & (g_ctr_r[:, 1] < -th * 0.20)
+    l_rest = ch.legs.mesh.sim_verts[ch.legs.mesh.render_sim_idx].astype(np.float64)
+
+    # 2. Seated pelvic-femoral rhythm: posterior pelvic tilt (< -10 deg), flush glute underside (<= 2.2u),
+    #    & tailored front jacket hem resting snugly on top of the seated thigh (zero floating shelf / zero poke-through)
+    ch.reset_pose().pose_sit(progress=1.0)
+    q_pel = ch.pose.local_quats[BONE_INDEX["pelvis"]]
+    pel_rx_deg = 2.0 * np.degrees(np.arctan2(float(q_pel[1]), float(q_pel[0])))
+    assert -20.0 <= pel_rx_deg <= -10.0, f"Sit pose missing posterior pelvic tilt (pel_rx={pel_rx_deg:+.1f} deg)"
+
+    d_sit = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    gv = d_sit.garment_verts.astype(np.float64)
+    lv = d_sit.legs_verts.astype(np.float64)
+
+    g_area = 0.5 * np.linalg.norm(np.cross(gv[gt[:, 1]] - gv[gt[:, 0]], gv[gt[:, 2]] - gv[gt[:, 0]]), axis=1)
+    g_ratio = g_area[g_outer_sk] / np.maximum(1e-6, g_area_r[g_outer_sk])
+    assert float(g_ratio.min()) >= 0.45, f"Sit skirt triangle quality regressed (min ratio={g_ratio.min():.2f})"
+
+    m_butt = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -52.0) & (l_rest[:, 1] < -34.0)
+    m_th_b = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -66.0) & (l_rest[:, 1] < -54.0)
+    butt_hang = float(lv[m_th_b, 1].min() - lv[m_butt, 1].min())
+    assert butt_hang <= 2.2, f"Seated glute underside not flush ({butt_hang:+.2f}u)"
+
+    m_gf_hem = (g_reg == 0) & (~g_lin) & (np.abs(g_rest[:, 0] - hip_x) < 3.0) & (g_rest[:, 2] > 4.0) & (g_rest[:, 1] < -th * 0.46)
+    m_th_top = (np.abs(l_rest[:, 0] - hip_x) < 2.5) & (l_rest[:, 2] > 3.0) & (l_rest[:, 1] > -62.0) & (l_rest[:, 1] < -50.0)
+    lap_gap = float(gv[m_gf_hem, 1].mean() - lv[m_th_top, 1].max())
+    assert 0.2 <= lap_gap <= 3.0, f"Seated front jacket hem not resting cleanly on lap (gap={lap_gap:+.2f}u)"
+
+    # 3. Walk 0.0: zero floating front diving board (front hem stays tailored near thigh!)
+    ch.reset_pose().pose_walk(0.0, WalkCycleConfig(apply_root_motion=False))
+    d_w = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    gv_w = d_w.garment_verts.astype(np.float64)
+    lv_w = d_w.legs_verts.astype(np.float64)
+    m_gfl = (g_reg == 0) & (~g_lin) & (np.abs(g_rest[:, 0] + hip_x) < 3.0) & (g_rest[:, 2] > 4.0) & (g_rest[:, 1] < -th * 0.44)
+    m_lfl = (np.abs(l_rest[:, 0] + hip_x) < 2.5) & (l_rest[:, 2] > 3.0) & (l_rest[:, 1] > -62.0) & (l_rest[:, 1] < -32.0)
+    assert float(gv_w[m_gfl, 2].max() - lv_w[m_lfl, 2].max()) <= 3.2, (
+        f"Walk 0.0 jacket front protrudes too far ahead of thigh ({gv_w[m_gfl,2].max():.1f} vs {lv_w[m_lfl,2].max():.1f})"
+    )

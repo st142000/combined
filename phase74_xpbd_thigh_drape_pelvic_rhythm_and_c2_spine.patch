@@ -1,0 +1,464 @@
+diff --git a/engine/characters/three_d/cloth_solver.py b/engine/characters/three_d/cloth_solver.py
+--- a/engine/characters/three_d/cloth_solver.py
++++ b/engine/characters/three_d/cloth_solver.py
+@@ -386,6 +386,107 @@
+     return px, py, pz
+ 
+ 
++
++
++@jit_fast(cache=True)
++def _project_skirt_thigh_capsule_scalar(
++    px: float,
++    py: float,
++    pz: float,
++    rx0: float,
++    ry0: float,
++    rz0: float,
++    region_tag_i: int,
++    is_lining_v: int,
++    h_min: float,
++    torso_h: float,
++    chest_up: np.ndarray,
++    chest_fwd: np.ndarray,
++    thigh_pts: np.ndarray,
++    leg_r: float,
++    flex_l: float,
++    flex_r: float,
++) -> Tuple[float, float, float]:
++    """
++    Projects lower-torso garment vertices (`region_tag == 0`, `ry0 < -0.22 * torso_h`) cleanly
++    outside posed L/R thigh capsules INSIDE every XPBD iteration so fabric drapes snugly onto
++    the thighs without floating air gaps or thigh poke-through.
++    """
++    if region_tag_i != 0 or leg_r <= 1e-3 or ry0 >= -torso_h * 0.22:
++        return px, py, pz
++    if flex_l <= 0.06 and flex_r <= 0.06:
++        return px, py, pz
++
++    cux, cuy, cuz = chest_up[0], chest_up[1], chest_up[2]
++    cfx, cfy, cfz = chest_fwd[0], chest_fwd[1], chest_fwd[2]
++    is_front = rz0 >= -leg_r * 0.14
++
++    for sd in range(2):
++        fl_sd = flex_l if sd == 0 else flex_r
++        if fl_sd <= 0.06:
++            continue
++        if sd == 0 and rx0 > leg_r * 0.50:
++            continue
++        if sd == 1 and rx0 < -leg_r * 0.50:
++            continue
++
++        hx = thigh_pts[sd * 2, 0]
++        hy = thigh_pts[sd * 2, 1]
++        hz = thigh_pts[sd * 2, 2]
++        kx = thigh_pts[sd * 2 + 1, 0]
++        ky = thigh_pts[sd * 2 + 1, 1]
++        kz = thigh_pts[sd * 2 + 1, 2]
++
++        ax, ay, az = kx - hx, ky - hy, kz - hz
++        al2 = max(1e-5, ax * ax + ay * ay + az * az)
++        t_raw = ((px - hx) * ax + (py - hy) * ay + (pz - hz) * az) / al2
++        if t_raw < -0.10 or t_raw > 0.85:
++            continue
++        t_cl = 0.0 if t_raw < 0.0 else (0.85 if t_raw > 0.85 else t_raw)
++        cpx = hx + ax * t_cl
++        cpy = hy + ay * t_cl
++        cpz = hz + az * t_cl
++
++        vx, vy, vz = px - cpx, py - cpy, pz - cpz
++        d = math.sqrt(vx * vx + vy * vy + vz * vz)
++        r_th = leg_r * (1.03 - 0.14 * t_cl) + h_min + (0.05 if is_lining_v == 1 else 0.42)
++        if d < r_th and d > 1e-5:
++            u_fl = (fl_sd - 0.06) / 0.24
++            w_sd = 1.0 if u_fl >= 1.0 else u_fl * u_fl * (3.0 - 2.0 * u_fl)
++            ax_len = math.sqrt(al2)
++            th_fwd_sin = (ax * cfx + ay * cfy + az * cfz) / max(1e-5, ax_len)
++            if is_front and th_fwd_sin > 0.35:
++                v_up = vx * cux + vy * cuy + vz * cuz
++                if v_up < r_th * 0.25:
++                    nx = cux * (0.78 * th_fwd_sin) + cfx * (1.0 - 0.42 * th_fwd_sin)
++                    ny = cuy * (0.78 * th_fwd_sin) + cfy * (1.0 - 0.42 * th_fwd_sin)
++                    nz = cuz * (0.78 * th_fwd_sin) + cfz * (1.0 - 0.42 * th_fwd_sin)
++                    ndot = (nx * ax + ny * ay + nz * az) / al2
++                    nx -= ax * ndot
++                    ny -= ay * ndot
++                    nz -= az * ndot
++                    nl = max(1e-5, math.sqrt(nx * nx + ny * ny + nz * nz))
++                    nx /= nl; ny /= nl; nz /= nl
++                    cur_p = vx * nx + vy * ny + vz * nz
++                    if cur_p < r_th:
++                        push = (r_th - cur_p) * w_sd
++                        px += nx * push
++                        py += ny * push
++                        pz += nz * push
++                else:
++                    push = (r_th - d) * w_sd
++                    px += (vx / d) * push
++                    py += (vy / d) * push
++                    pz += (vz / d) * push
++            else:
++                push = (r_th - d) * w_sd
++                px += (vx / d) * push
++                py += (vy / d) * push
++                pz += (vz / d) * push
++
++    return px, py, pz
++
++
+ @jit_fast(cache=True)
+ def solve_cloth_xpbd_clearance_numba(
+     target_pos: np.ndarray,
+@@ -426,6 +527,12 @@
+     fair_weight: np.ndarray,
+     n_iters: int = 6,
+     forearm_cuff_frac: float = 1.0,
++    rest_verts: np.ndarray = np.zeros((1, 3), dtype=np.float32),
++    thigh_pts: np.ndarray = np.zeros((4, 3), dtype=np.float32),
++    torso_h: float = 76.0,
++    leg_r: float = 0.0,
++    flex_l: float = 0.0,
++    flex_r: float = 0.0,
+ ) -> np.ndarray:
+     """Quasi-static Numba XPBD fabric solver with guaranteed hard body clearance projection."""
+     n = target_pos.shape[0]
+@@ -456,16 +563,24 @@
+         b_nrm[i, 1] = ny / nl
+         b_nrm[i, 2] = nz / nl
+ 
++    use_thigh_col = (leg_r > 1e-3) and (rest_verts.shape[0] == n) and ((flex_l > 0.06) or (flex_r > 0.06))
+     p = target_pos.copy()
+     for i in range(n):
++        is_lin_i = 1 if is_lining[i] else 0
+         px, py, pz = _project_cloth_vertex_clearance(
+             p[i, 0], p[i, 1], p[i, 2],
+             b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
+             b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+-            bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
++            bind_min_clear[i], region_tag[i], is_lin_i,
+             t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+             sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+         )
++        if use_thigh_col:
++            px, py, pz = _project_skirt_thigh_capsule_scalar(
++                px, py, pz, rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
++                region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
++                thigh_pts, leg_r, flex_l, flex_r,
++            )
+         p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+ 
+     lam_e = np.zeros(e_cnt, dtype=np.float32)
+@@ -530,14 +645,21 @@
+             p[i, 0] += (target_pos[i, 0] - p[i, 0]) * k_t
+             p[i, 1] += (target_pos[i, 1] - p[i, 1]) * k_t
+             p[i, 2] += (target_pos[i, 2] - p[i, 2]) * k_t
++            is_lin_i = 1 if is_lining[i] else 0
+             px, py, pz = _project_cloth_vertex_clearance(
+                 p[i, 0], p[i, 1], p[i, 2],
+                 b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
+                 b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+-                bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
++                bind_min_clear[i], region_tag[i], is_lin_i,
+                 t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+                 sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+             )
++            if use_thigh_col:
++                px, py, pz = _project_skirt_thigh_capsule_scalar(
++                    px, py, pz, rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
++                    region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
++                    thigh_pts, leg_r, flex_l, flex_r,
++                )
+             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+ 
+     # Volume-preserving Taubin (lambda=+0.44, mu=-0.41) cloth fairing:
+@@ -595,14 +717,21 @@
+                 py = tmp[i, 1] + mu * (ay_m * inv_d - tmp[i, 1])
+                 pz = tmp[i, 2] + mu * (az_m * inv_d - tmp[i, 2])
+             if do_proj:
++                is_lin_i = 1 if is_lining[i] else 0
+                 px, py, pz = _project_cloth_vertex_clearance(
+                     px, py, pz,
+                     b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
+                     b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+-                    bind_min_clear[i], region_tag[i], 1 if is_lining[i] else 0,
++                    bind_min_clear[i], region_tag[i], is_lin_i,
+                     t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+                     sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+                 )
++                if use_thigh_col:
++                    px, py, pz = _project_skirt_thigh_capsule_scalar(
++                        px, py, pz, rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
++                        region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
++                        thigh_pts, leg_r, flex_l, flex_r,
++                    )
+             p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+ 
+     # Final exact K-triangle local neighborhood hard-clearance pass:
+@@ -643,6 +772,15 @@
+                 p[i, 0] = px + best_nx * corr_k
+                 p[i, 1] = py + best_ny * corr_k
+                 p[i, 2] = pz + best_nz * corr_k
++
++    if use_thigh_col:
++        for i in range(n):
++            px, py, pz = _project_skirt_thigh_capsule_scalar(
++                p[i, 0], p[i, 1], p[i, 2], rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
++                region_tag[i], 1 if is_lining[i] else 0, bind_min_clear[i], torso_h, chest_up, chest_fwd,
++                thigh_pts, leg_r, flex_l, flex_r,
++            )
++            p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+ 
+     return p
+ 
+@@ -1107,17 +1245,31 @@
+     n = out.shape[0]
+     y_hem = -torso_h * 0.494
+ 
+-    R_f = max(2.6, leg_r * 0.30)
+-    y_hinge_f = hip_y + leg_r + 2.8 + R_f
++    # Hinge at the true anatomical hip crease (not navel!) so Walk/Run stays tailored & snug,
++    # while Sit/Crouch pre-drapes cleanly onto the thigh top for XPBD capsule contact!
++    R_f = max(2.4, leg_r * 0.28)
++    max_fl_h = flex_l if flex_l > flex_r else flex_r
++    u_sit_h = (max_fl_h - 0.55) / 0.70
++    w_sit_h = 0.0 if u_sit_h <= 0.0 else (1.0 if u_sit_h >= 1.0 else u_sit_h * u_sit_h * (3.0 - 2.0 * u_sit_h))
++    y_hinge_f = hip_y + leg_r * (0.52 + 0.56 * w_sit_h) + R_f
+     R_b = max(2.6, leg_r * 0.34)
+-    y_hinge_b = hip_y + leg_r * 0.78
+-
+-    ang_fl = min(1.54, flex_l * 0.96)
+-    ang_fr = min(1.54, flex_r * 0.96)
+-    ang_bl = min(0.82, ext_l * 0.80 + flex_l * 0.08)
+-    ang_br = min(0.82, ext_r * 0.80 + flex_r * 0.08)
+-    flr_l = -min(0.42, abd_l * 0.65 + flex_l * 0.07)
+-    flr_r = min(0.42, abd_r * 0.65 + flex_r * 0.07)
++    y_hinge_b = hip_y + leg_r * 0.68
++
++    u_fl_p = (flex_l - 0.45) / 0.75
++    w_fl_p = 0.0 if u_fl_p <= 0.0 else (1.0 if u_fl_p >= 1.0 else u_fl_p * u_fl_p * (3.0 - 2.0 * u_fl_p))
++    u_fr_p = (flex_r - 0.45) / 0.75
++    w_fr_p = 0.0 if u_fr_p <= 0.0 else (1.0 if u_fr_p >= 1.0 else u_fr_p * u_fr_p * (3.0 - 2.0 * u_fr_p))
++    ang_fl = min(1.48, flex_l * (0.36 + 0.50 * w_fl_p))
++    ang_fr = min(1.48, flex_r * (0.36 + 0.50 * w_fr_p))
++
++    both_fl = flex_l if flex_l < flex_r else flex_r
++    u_seat_b = (both_fl - 0.35) / 0.75
++    w_seat_b = 0.0 if u_seat_b <= 0.0 else (1.0 if u_seat_b >= 1.0 else u_seat_b * u_seat_b * (3.0 - 2.0 * u_seat_b))
++    ang_bl = min(0.78, ext_l * 0.68)
++    ang_br = min(0.78, ext_r * 0.68)
++    seat_hug_b = 0.22 * w_seat_b
++    flr_l = -min(0.42, abd_l * 0.65 + flex_l * 0.04)
++    flr_r = min(0.42, abd_r * 0.65 + flex_r * 0.04)
+ 
+     pw, pxq, pyq, pzq = pel_quat[0], pel_quat[1], pel_quat[2], pel_quat[3]
+     z_scale_f = max(1.0, abs(z_front_max))
+@@ -1200,6 +1352,14 @@
+                 nz_b += math.cos(psi_b) * 0.40
+             dy_b_tot = ny_b - y0
+             dz_b_tot = nz_b - z0
++        elif s_b > 0.0 and seat_hug_b > 1e-4 and w_b > 1e-4:
++            # Smoothly contour rear jacket hem inward along seated glute curve (eliminates 5u rear undercut step!)
++            u_sb = s_b / max(1e-4, y_hinge_b - y_hem)
++            if u_sb > 1.0:
++                u_sb = 1.0
++            hug_a = seat_hug_b * w_b * (u_sb * u_sb * (3.0 - 2.0 * u_sb))
++            dz_b_tot = s_b * math.sin(hug_a) * 0.72
++            dy_b_tot = s_b * (1.0 - math.cos(hug_a)) * 0.35
+ 
+         dx_tot = 0.0
+         if s_f > 0.0 and abs(flr_lr) > 1e-4:
+@@ -1426,11 +1586,13 @@
+     )
+ 
+     teth_eff = cm.tether_stiffness
+-    if max(flex_l, flex_r, ext_l, ext_r) > 0.14:
+-        hem_m = (garment.region_tag == 0) & (cm.sim_verts[:, 1] < -float(rp.torso_h) * 0.25)
++    max_fl_g = max(flex_l, flex_r, ext_l, ext_r)
++    if max_fl_g > 0.14:
++        hem_m = (garment.region_tag == 0) & (cm.sim_verts[:, 1] < -float(rp.torso_h) * 0.22)
+         if np.any(hem_m):
++            u_tf = min(1.0, (max_fl_g - 0.14) / 0.95)
+             teth_eff = cm.tether_stiffness.copy()
+-            teth_eff[hem_m] *= np.float32(0.85)
++            teth_eff[hem_m] *= np.float32(1.0 - 0.56 * u_tf)
+     return solve_cloth_xpbd_clearance_numba(
+         kin_c,
+         cm.edge_pairs,
+@@ -1470,6 +1632,12 @@
+         garment.fair_weight,
+         n_iters=int(n_xpbd_iters),
+         forearm_cuff_frac=float(getattr(garment, "forearm_cuff_frac", 1.0 if bool(getattr(garment, "is_long_sleeve", False)) else 0.0)),
++        rest_verts=cm.sim_verts,
++        thigh_pts=p_leg_anc,
++        torso_h=float(rp.torso_h),
++        leg_r=float(rp.leg_r),
++        flex_l=float(flex_l),
++        flex_r=float(flex_r),
+     )
+ 
+ 
+diff --git a/engine/characters/three_d/locomotion.py b/engine/characters/three_d/locomotion.py
+--- a/engine/characters/three_d/locomotion.py
++++ b/engine/characters/three_d/locomotion.py
+@@ -270,14 +270,17 @@
+     # Pelvic yaw (advances forward leg hip) + subtle Trendelenburg pelvic obliquity
+     pel_yaw = (6.5 if is_run else 5.0) * math.cos(ang1)
+     pel_roll = (3.0 if is_run else 2.2) * math.sin(ang1)
+-    pel_pitch = 2.0 if is_run else 0.8
++    # Distribute running/walking forward lean cleanly from pelvis through lumbar & thoracic spine (no C-hunch!)
++    pel_pitch = lean_deg * (0.40 if is_run else 0.32)
++    sl_pitch = lean_deg * (0.36 if is_run else 0.40)
++    sc_pitch = lean_deg * (0.24 if is_run else 0.28)
+     pose.set_bone_euler("pelvis", rx_deg=pel_pitch, ry_deg=pel_yaw, rz_deg=pel_roll)
+ 
+     # Counter-rotating spine & chest keep head/gaze steady while shoulders oppose hips
+-    pose.set_bone_euler("spine_lower", rx_deg=lean_deg * 0.55, ry_deg=-pel_yaw * 0.85, rz_deg=-pel_roll * 0.50)
+-    pose.set_bone_euler("spine_chest", rx_deg=lean_deg * 0.45, ry_deg=-pel_yaw * 0.95, rz_deg=-pel_roll * 0.50)
+-    pose.set_bone_euler("neck", rx_deg=-lean_deg * 0.50, ry_deg=pel_yaw * 0.45)
+-    pose.set_bone_euler("head", rx_deg=-lean_deg * 0.50, ry_deg=pel_yaw * 0.35)
++    pose.set_bone_euler("spine_lower", rx_deg=sl_pitch, ry_deg=-pel_yaw * 0.85, rz_deg=-pel_roll * 0.50)
++    pose.set_bone_euler("spine_chest", rx_deg=sc_pitch, ry_deg=-pel_yaw * 0.95, rz_deg=-pel_roll * 0.50)
++    pose.set_bone_euler("neck", rx_deg=-lean_deg * 0.48, ry_deg=pel_yaw * 0.45)
++    pose.set_bone_euler("head", rx_deg=-lean_deg * 0.48, ry_deg=pel_yaw * 0.35)
+ 
+     # Solve both legs via Reverse-Foot IK!
+     root_origin = np.array([root_xz[0], fy, root_xz[2]], dtype=np.float32)
+@@ -364,15 +367,21 @@
+     pel_back = -back_shift_full * p
+     pose.pelvis_offset = np.array([0.0, pel_drop, pel_back], dtype=np.float32)
+ 
+-    # Natural CoM anticipation lean peaks at mid-transfer (`sin(pi * p)`), settles upright when seated
++    # Anatomical pelvic-femoral rhythm: CoM leans forward at mid-transfer (`sin(pi * p)`), while settling
++    # into the seat introduces natural posterior pelvic tilt (`-14 deg`) compensated smoothly by lumbar/chest
++    # flexion so the ribcage stays poised upright and ischial glutes tuck cleanly underneath the seat!
+     mid_lean = 20.0 * math.sin(math.pi * p)
+-    seated_lean = 4.0 * p
+-    total_lean = mid_lean + seated_lean
+-    pose.set_bone_euler("pelvis", rx_deg=total_lean * 0.30)
+-    pose.set_bone_euler("spine_lower", rx_deg=total_lean * 0.42)
+-    pose.set_bone_euler("spine_chest", rx_deg=total_lean * 0.28)
+-    pose.set_bone_euler("neck", rx_deg=-total_lean * 0.45)
+-    pose.set_bone_euler("head", rx_deg=-total_lean * 0.45)
++    p_s = p * p * (3.0 - 2.0 * p)
++    post_tilt = -14.0 * p_s
++    pel_rx = mid_lean * 0.28 + post_tilt
++    sl_rx = mid_lean * 0.42 - post_tilt * 0.78 + 1.5 * p_s
++    sc_rx = mid_lean * 0.30 - post_tilt * 0.22 + 1.0 * p_s
++    tot_chest = pel_rx + sl_rx + sc_rx
++    pose.set_bone_euler("pelvis", rx_deg=pel_rx)
++    pose.set_bone_euler("spine_lower", rx_deg=sl_rx)
++    pose.set_bone_euler("spine_chest", rx_deg=sc_rx)
++    pose.set_bone_euler("neck", rx_deg=-tot_chest * 0.48)
++    pose.set_bone_euler("head", rx_deg=-tot_chest * 0.48)
+ 
+     q_head = axis_angle_to_quat((0.0, 1.0, 0.0), float(heading_deg))
+     root_origin = np.array([sp[0], fy, sp[2]], dtype=np.float32)
+@@ -436,10 +445,10 @@
+     pose.set_bone_axis_angle("root", (0.0, 1.0, 0.0), float(heading_deg))
+ 
+     pose.pelvis_offset = np.array([0.0, -leg_len * (0.012 + 0.42 * d), -leg_len * 0.14 * d], dtype=np.float32)
+-    lean = 26.0 * d
+-    pose.set_bone_euler("pelvis", rx_deg=lean * 0.35)
+-    pose.set_bone_euler("spine_lower", rx_deg=lean * 0.38)
+-    pose.set_bone_euler("spine_chest", rx_deg=lean * 0.27)
++    lean = 24.0 * d
++    pose.set_bone_euler("pelvis", rx_deg=lean * 0.42)
++    pose.set_bone_euler("spine_lower", rx_deg=lean * 0.34)
++    pose.set_bone_euler("spine_chest", rx_deg=lean * 0.24)
+     pose.set_bone_euler("neck", rx_deg=-lean * 0.45)
+     pose.set_bone_euler("head", rx_deg=-lean * 0.45)
+ 
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -905,10 +905,15 @@
+ 
+ 
+ def _torso_weights_at_y(y_norm: float) -> Dict[int, float]:
+-    """Smooth spinal + bilateral clavicle blending weight distribution across torso height `y_norm` in [0..1]."""
+-    w_p = max(0.0, 1.0 - max(0.0, (y_norm - 0.10) / 0.32))
+-    w_sl = max(0.0, 1.0 - abs(y_norm - 0.45) / 0.34)
+-    w_sc = max(0.0, min(1.0, (y_norm - 0.38) / 0.35))
++    """C2 quintic partition-of-unity spine blending weights across torso height `y_norm` in [0..1]."""
++    u = max(0.0, min(1.0, float(y_norm)))
++    t1 = max(0.0, min(1.0, (u - 0.02) / 0.48))
++    s1 = t1 * t1 * t1 * (10.0 + t1 * (-15.0 + 6.0 * t1))
++    t2 = max(0.0, min(1.0, (u - 0.34) / 0.48))
++    s2 = t2 * t2 * t2 * (10.0 + t2 * (-15.0 + 6.0 * t2))
++    w_p = 1.0 - s1
++    w_sc = s2
++    w_sl = max(0.0, s1 - s2)
+     return {
+         BONE_INDEX["pelvis"]: w_p,
+         BONE_INDEX["spine_lower"]: w_sl,
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -354,3 +354,67 @@
+             m_th_b = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -66.0) & (l_rest[:, 1] < -54.0)
+             butt_hang = float(lv[m_th_b, 1].min() - lv[m_butt, 1].min())
+             assert butt_hang <= 3.1, f"Seated glute hangs too far below thigh underside ({butt_hang:+.2f}u)"
++
++
++def test_phase74_xpbd_thigh_contact_pelvic_rhythm_and_c2_spine() -> None:
++    """Locks Phase 74 Stage A: C2 spine weights, seated posterior pelvic tilt, & contact-driven XPBD jacket skirt."""
++    from engine.characters.three_d.locomotion import WalkCycleConfig
++    from engine.characters.three_d.manifold import _torso_weights_at_y
++
++    # 1. Exact C2 quintic partition-of-unity spine weights across [0, 1]
++    for i in range(21):
++        u = i / 20.0
++        w = _torso_weights_at_y(u)
++        assert abs(sum(w.values()) - 1.0) < 1e-6 and all(v >= -1e-6 for v in w.values())
++    assert _torso_weights_at_y(0.0)[BONE_INDEX["pelvis"]] > 0.999
++    assert _torso_weights_at_y(1.0)[BONE_INDEX["spine_chest"]] > 0.999
++
++    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
++    rp = ch.rest_pose
++    th = float(rp.torso_h)
++    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
++
++    g_rest = ch.garment.mesh.sim_verts[ch.garment.mesh.render_sim_idx].astype(np.float64)
++    g_lin = ch.garment.is_lining[ch.garment.mesh.render_sim_idx]
++    g_reg = ch.garment.region_tag[ch.garment.mesh.render_sim_idx]
++    gt = ch.garment.mesh.render_tris
++    g_ctr_r = (g_rest[gt[:, 0]] + g_rest[gt[:, 1]] + g_rest[gt[:, 2]]) / 3.0
++    g_area_r = 0.5 * np.linalg.norm(np.cross(g_rest[gt[:, 1]] - g_rest[gt[:, 0]], g_rest[gt[:, 2]] - g_rest[gt[:, 0]]), axis=1)
++    g_outer_sk = (g_reg[gt[:, 0]] == 0) & (~np.any(g_lin[gt], axis=1)) & (g_ctr_r[:, 1] < -th * 0.20)
++    l_rest = ch.legs.mesh.sim_verts[ch.legs.mesh.render_sim_idx].astype(np.float64)
++
++    # 2. Seated pelvic-femoral rhythm: posterior pelvic tilt (< -10 deg), flush glute underside (<= 2.2u),
++    #    & tailored front jacket hem resting snugly on top of the seated thigh (zero floating shelf / zero poke-through)
++    ch.reset_pose().pose_sit(progress=1.0)
++    q_pel = ch.pose.local_quats[BONE_INDEX["pelvis"]]
++    pel_rx_deg = 2.0 * np.degrees(np.arctan2(float(q_pel[1]), float(q_pel[0])))
++    assert -20.0 <= pel_rx_deg <= -10.0, f"Sit pose missing posterior pelvic tilt (pel_rx={pel_rx_deg:+.1f} deg)"
++
++    d_sit = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
++    gv = d_sit.garment_verts.astype(np.float64)
++    lv = d_sit.legs_verts.astype(np.float64)
++
++    g_area = 0.5 * np.linalg.norm(np.cross(gv[gt[:, 1]] - gv[gt[:, 0]], gv[gt[:, 2]] - gv[gt[:, 0]]), axis=1)
++    g_ratio = g_area[g_outer_sk] / np.maximum(1e-6, g_area_r[g_outer_sk])
++    assert float(g_ratio.min()) >= 0.45, f"Sit skirt triangle quality regressed (min ratio={g_ratio.min():.2f})"
++
++    m_butt = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -52.0) & (l_rest[:, 1] < -34.0)
++    m_th_b = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -66.0) & (l_rest[:, 1] < -54.0)
++    butt_hang = float(lv[m_th_b, 1].min() - lv[m_butt, 1].min())
++    assert butt_hang <= 2.2, f"Seated glute underside not flush ({butt_hang:+.2f}u)"
++
++    m_gf_hem = (g_reg == 0) & (~g_lin) & (np.abs(g_rest[:, 0] - hip_x) < 3.0) & (g_rest[:, 2] > 4.0) & (g_rest[:, 1] < -th * 0.46)
++    m_th_top = (np.abs(l_rest[:, 0] - hip_x) < 2.5) & (l_rest[:, 2] > 3.0) & (l_rest[:, 1] > -62.0) & (l_rest[:, 1] < -50.0)
++    lap_gap = float(gv[m_gf_hem, 1].mean() - lv[m_th_top, 1].max())
++    assert 0.2 <= lap_gap <= 3.0, f"Seated front jacket hem not resting cleanly on lap (gap={lap_gap:+.2f}u)"
++
++    # 3. Walk 0.0: zero floating front diving board (front hem stays tailored near thigh!)
++    ch.reset_pose().pose_walk(0.0, WalkCycleConfig(apply_root_motion=False))
++    d_w = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
++    gv_w = d_w.garment_verts.astype(np.float64)
++    lv_w = d_w.legs_verts.astype(np.float64)
++    m_gfl = (g_reg == 0) & (~g_lin) & (np.abs(g_rest[:, 0] + hip_x) < 3.0) & (g_rest[:, 2] > 4.0) & (g_rest[:, 1] < -th * 0.44)
++    m_lfl = (np.abs(l_rest[:, 0] + hip_x) < 2.5) & (l_rest[:, 2] > 3.0) & (l_rest[:, 1] > -62.0) & (l_rest[:, 1] < -32.0)
++    assert float(gv_w[m_gfl, 2].max() - lv_w[m_lfl, 2].max()) <= 3.2, (
++        f"Walk 0.0 jacket front protrudes too far ahead of thigh ({gv_w[m_gfl,2].max():.1f} vs {lv_w[m_lfl,2].max():.1f})"
++    )

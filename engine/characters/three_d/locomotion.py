@@ -152,7 +152,7 @@ def evaluate_idle_pose_3d(
 
     q_head = axis_angle_to_quat((0.0, 1.0, 0.0), float(heading_deg))
     root_origin = np.array([sp[0], fy, sp[2]], dtype=np.float32)
-    for is_l, sfx, splay in ((True, "L", -3.0), (False, "R", 3.0)):
+    for is_l, sfx, splay in ((True, "L", -5.0), (False, "R", 5.0)):
         hx = float(rest.bone_heads[BONE_INDEX[f"thigh_{sfx}"], 0])
         f_loc = np.array([hx * 1.04, 0.0, 0.0], dtype=np.float32)
         f_world = root_origin + quat_rotate_vec(q_head, f_loc)
@@ -270,14 +270,17 @@ def evaluate_walk_cycle(
     # Pelvic yaw (advances forward leg hip) + subtle Trendelenburg pelvic obliquity
     pel_yaw = (6.5 if is_run else 5.0) * math.cos(ang1)
     pel_roll = (3.0 if is_run else 2.2) * math.sin(ang1)
-    pel_pitch = 2.0 if is_run else 0.8
+    # Distribute running/walking forward lean cleanly from pelvis through lumbar & thoracic spine (no C-hunch!)
+    pel_pitch = lean_deg * (0.40 if is_run else 0.32)
+    sl_pitch = lean_deg * (0.36 if is_run else 0.40)
+    sc_pitch = lean_deg * (0.24 if is_run else 0.28)
     pose.set_bone_euler("pelvis", rx_deg=pel_pitch, ry_deg=pel_yaw, rz_deg=pel_roll)
 
     # Counter-rotating spine & chest keep head/gaze steady while shoulders oppose hips
-    pose.set_bone_euler("spine_lower", rx_deg=lean_deg * 0.55, ry_deg=-pel_yaw * 0.85, rz_deg=-pel_roll * 0.50)
-    pose.set_bone_euler("spine_chest", rx_deg=lean_deg * 0.45, ry_deg=-pel_yaw * 0.95, rz_deg=-pel_roll * 0.50)
-    pose.set_bone_euler("neck", rx_deg=-lean_deg * 0.50, ry_deg=pel_yaw * 0.45)
-    pose.set_bone_euler("head", rx_deg=-lean_deg * 0.50, ry_deg=pel_yaw * 0.35)
+    pose.set_bone_euler("spine_lower", rx_deg=sl_pitch, ry_deg=-pel_yaw * 0.85, rz_deg=-pel_roll * 0.50)
+    pose.set_bone_euler("spine_chest", rx_deg=sc_pitch, ry_deg=-pel_yaw * 0.95, rz_deg=-pel_roll * 0.50)
+    pose.set_bone_euler("neck", rx_deg=-lean_deg * 0.48, ry_deg=pel_yaw * 0.45)
+    pose.set_bone_euler("head", rx_deg=-lean_deg * 0.48, ry_deg=pel_yaw * 0.35)
 
     # Solve both legs via Reverse-Foot IK!
     root_origin = np.array([root_xz[0], fy, root_xz[2]], dtype=np.float32)
@@ -364,15 +367,21 @@ def evaluate_sit_pose(
     pel_back = -back_shift_full * p
     pose.pelvis_offset = np.array([0.0, pel_drop, pel_back], dtype=np.float32)
 
-    # Natural CoM anticipation lean peaks at mid-transfer (`sin(pi * p)`), settles upright when seated
+    # Anatomical pelvic-femoral rhythm: CoM leans forward at mid-transfer (`sin(pi * p)`), while settling
+    # into the seat introduces natural posterior pelvic tilt (`-14 deg`) compensated smoothly by lumbar/chest
+    # flexion so the ribcage stays poised upright and ischial glutes tuck cleanly underneath the seat!
     mid_lean = 20.0 * math.sin(math.pi * p)
-    seated_lean = 4.0 * p
-    total_lean = mid_lean + seated_lean
-    pose.set_bone_euler("pelvis", rx_deg=total_lean * 0.30)
-    pose.set_bone_euler("spine_lower", rx_deg=total_lean * 0.42)
-    pose.set_bone_euler("spine_chest", rx_deg=total_lean * 0.28)
-    pose.set_bone_euler("neck", rx_deg=-total_lean * 0.45)
-    pose.set_bone_euler("head", rx_deg=-total_lean * 0.45)
+    p_s = p * p * (3.0 - 2.0 * p)
+    post_tilt = -14.0 * p_s
+    pel_rx = mid_lean * 0.28 + post_tilt
+    sl_rx = mid_lean * 0.42 - post_tilt * 0.78 + 1.5 * p_s
+    sc_rx = mid_lean * 0.30 - post_tilt * 0.22 + 1.0 * p_s
+    tot_chest = pel_rx + sl_rx + sc_rx
+    pose.set_bone_euler("pelvis", rx_deg=pel_rx)
+    pose.set_bone_euler("spine_lower", rx_deg=sl_rx)
+    pose.set_bone_euler("spine_chest", rx_deg=sc_rx)
+    pose.set_bone_euler("neck", rx_deg=-tot_chest * 0.48)
+    pose.set_bone_euler("head", rx_deg=-tot_chest * 0.48)
 
     q_head = axis_angle_to_quat((0.0, 1.0, 0.0), float(heading_deg))
     root_origin = np.array([sp[0], fy, sp[2]], dtype=np.float32)
@@ -436,10 +445,10 @@ def evaluate_crouch_pose(
     pose.set_bone_axis_angle("root", (0.0, 1.0, 0.0), float(heading_deg))
 
     pose.pelvis_offset = np.array([0.0, -leg_len * (0.012 + 0.42 * d), -leg_len * 0.14 * d], dtype=np.float32)
-    lean = 26.0 * d
-    pose.set_bone_euler("pelvis", rx_deg=lean * 0.35)
-    pose.set_bone_euler("spine_lower", rx_deg=lean * 0.38)
-    pose.set_bone_euler("spine_chest", rx_deg=lean * 0.27)
+    lean = 24.0 * d
+    pose.set_bone_euler("pelvis", rx_deg=lean * 0.42)
+    pose.set_bone_euler("spine_lower", rx_deg=lean * 0.34)
+    pose.set_bone_euler("spine_chest", rx_deg=lean * 0.24)
     pose.set_bone_euler("neck", rx_deg=-lean * 0.45)
     pose.set_bone_euler("head", rx_deg=-lean * 0.45)
 
