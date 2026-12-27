@@ -650,7 +650,11 @@ def test_head_3d_pixel_exact_zbuffer_eye_socket_0_45_88_deg() -> None:
     def _raster_eye_ids(h1, yaw_deg: float, W: int = 76, H: int = 48) -> np.ndarray:
         sv, st = h1.skin_mesh.sim_verts, h1.skin_mesh.sim_tris
         ev, et = h1.eye_verts_r, h1.eye_tris_r
-        lv, lt = h1.eyelid_verts, h1.eyelid_tris
+        # When eyelids are welded into `skin_mesh`, `eyelid_verts` bundles alpha-feathered translucent lash cards;
+        # rasterize only opaque solid eyelid geometry (`skin_mesh` + `eye_wet`) in this binary Z-buffer test.
+        use_wet = bool(getattr(h1, "is_welded", False)) and (h1.eye_wet_verts is not None) and (h1.eye_wet_tris is not None)
+        lv = h1.eye_wet_verts if use_wet else h1.eyelid_verts
+        lt = h1.eye_wet_tris if use_wet else h1.eyelid_tris
         rad = math.radians(yaw_deg)
         c, s = math.cos(rad), math.sin(rad)
 

@@ -1005,29 +1005,38 @@ def build_bare_anatomical_body(
     # Plumb-aligned anatomical cervical sweep (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`):
     # neck base sits slightly posterior over C7/upper thoracic spine and rises cleanly under the mandible!
     nk_zc_top = compute_neck_z_center(tw_2d, config)
-    nk_zc_trap = nk_zc_top - nk_r_z * 0.48
-    nk_zc_base = nk_zc_top - nk_r_z * 0.42
-    nk_zc_mid = nk_zc_top - nk_r_z * 0.18
     trap_rx = min(sh_x_hyb * 0.60, nk_r_x * 1.32)
     z_f_top = td_base * 0.375
     z_b_top = td_base * 0.395
-    z_f_base = min(z_f_top * 0.72, nk_zc_base + nk_r_z * 0.96)
-    z_f_trap = 0.50 * z_f_top + 0.50 * z_f_base
-    trap_rz_f = min(z_f_top - nk_zc_trap, max(nk_r_z * 0.98, z_f_trap - nk_zc_trap))
-    trap_rz_b = max(nk_r_z * 1.06, 0.50 * (z_b_top + (nk_r_z * 1.04 - nk_zc_base)) + nk_zc_trap)
-    nb_rz_f = max(nk_r_z * 0.94, z_f_base - nk_zc_base)
-    nb_rz_b = nk_r_z * 1.02
-    nb_zc_eff = nk_zc_base
     if config is not None and bool(getattr(config, "head_3d", False)):
         # Seat lower cervical C7 column posteriorly over the thoracic spine so anterior throat stays cleanly behind
         # the mandible/chin across all builds (including stocky athlete) with a crisp submental shelf!
+        nk_zc_trap = nk_zc_top - nk_r_z * 0.48
+        nk_zc_base = nk_zc_top - nk_r_z * 0.42
+        nk_zc_mid = nk_zc_top - nk_r_z * 0.18
         z_f_base_3d = min(z_f_top * 0.70, nk_zc_top + nk_r_z * 0.52)
         z_f_trap_3d = 0.48 * z_f_top + 0.52 * z_f_base_3d
         trap_rz_f = max(nk_r_z * 0.94, z_f_trap_3d - nk_zc_trap)
         nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 0.94)
         nb_rz_f = max(nk_r_z * 0.94, z_f_base_3d - nb_zc_eff)
         nb_rz_b = nk_r_z * 1.02
-        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.08)
+        trap_rz_b = max(
+            nk_r_z * 1.06,
+            0.50 * (z_b_top + (nk_r_z * 1.04 - nk_zc_base)) + nk_zc_trap,
+            nb_rz_b * 1.08,
+        )
+    else:
+        # Smooth monotonic front-throat sweep for non-welded (`head_3d=False`) bare necks (zero inward V-notch!)
+        nk_zc_trap = nk_zc_top * 0.36
+        nk_zc_base = nk_zc_top * 0.56
+        nk_zc_mid = nk_zc_top * 0.78
+        z_f_base = min(z_f_top * 0.88, max(z_f_top * 0.78, nk_zc_base + nk_r_z * 1.04))
+        z_f_trap = 0.54 * z_f_top + 0.46 * z_f_base
+        trap_rz_f = min(z_f_top - nk_zc_trap, max(nk_r_z * 1.04, z_f_trap - nk_zc_trap))
+        trap_rz_b = max(nk_r_z * 1.06, 0.50 * (z_b_top + (nk_r_z * 1.04 - nk_zc_base)) + nk_zc_trap)
+        nb_rz_f = max(nk_r_z * 1.02, z_f_base - nk_zc_base)
+        nb_rz_b = nk_r_z * 1.04
+        nb_zc_eff = nk_zc_base
     y_trap = th * 0.490
     y_nk_base = th * 0.514
     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)

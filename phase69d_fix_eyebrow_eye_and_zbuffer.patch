@@ -1,0 +1,45 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -366,7 +366,7 @@
+     x_rim_ref = min(rx * 0.86, eye_x + eye_open_rx * 1.08)
+     cos_phi_rim = math.sqrt(max(0.18, 1.0 - (x_rim_ref / max(1e-4, rx)) ** 2))
+     z_lat_rim = head_cz + rz_front * 0.96 * cos_phi_rim
+-    eye_cz_off = 0.24 if is_child else (0.135 if is_fem_e else 0.135)
++    eye_cz_off = 0.24 if is_child else (0.125 if is_fem_e else 0.125)
+     eye_cz = z_lat_rim - eye_r * eye_cz_off
+ 
+     # ── 2. MATHEMATICALLY PROPORTIONED 3D HUMAN NOSE (Goode 0.55-0.60, Dorsum 30-35 deg, Nasolabial 95-106 deg!) ──
+@@ -4502,12 +4502,15 @@
+                 # Strictly positive outward clearance `[clear_base, clear_base + 1.52 * tz_loc]` across entire brow pad
+                 out_off = clear_base + tz_loc * ((0.52 + 1.00 * ca) if ca >= 0.0 else (0.52 + 0.36 * ca))
+                 pt = np.array([x_loc, yk, zk], dtype=np.float64) + nk * out_off
+-                # Exact clearance guard against full subdivided supraorbital rim (zero clipping anywhere!)
++                # Exact symmetric clearance guard against full subdivided supraorbital rim (zero clipping & zero floating!)
+                 j_nr = int(np.argmin(np.sum((fh_v - pt[None, :]) ** 2, axis=1)))
+                 cur_cl = float(np.dot(pt - fh_v[j_nr], fh_n[j_nr]))
+                 min_cl = clear_base * 0.88
++                max_cl = sp.rx * 0.036
+                 if cur_cl < min_cl:
+                     pt = pt + fh_n[j_nr] * (min_cl - cur_cl)
++                elif cur_cl > max_cl:
++                    pt = pt - fh_n[j_nr] * (cur_cl - max_cl)
+                 all_v.append((float(pt[0]), float(pt[1]), float(pt[2])))
+                 u_b = max(0.018, min(0.982, t))
+                 if ca >= -0.05:
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -650,7 +650,11 @@
+     def _raster_eye_ids(h1, yaw_deg: float, W: int = 76, H: int = 48) -> np.ndarray:
+         sv, st = h1.skin_mesh.sim_verts, h1.skin_mesh.sim_tris
+         ev, et = h1.eye_verts_r, h1.eye_tris_r
+-        lv, lt = h1.eyelid_verts, h1.eyelid_tris
++        # When eyelids are welded into `skin_mesh`, `eyelid_verts` bundles alpha-feathered translucent lash cards;
++        # rasterize only opaque solid eyelid geometry (`skin_mesh` + `eye_wet`) in this binary Z-buffer test.
++        use_wet = bool(getattr(h1, "is_welded", False)) and (h1.eye_wet_verts is not None) and (h1.eye_wet_tris is not None)
++        lv = h1.eye_wet_verts if use_wet else h1.eyelid_verts
++        lt = h1.eye_wet_tris if use_wet else h1.eyelid_tris
+         rad = math.radians(yaw_deg)
+         c, s = math.cos(rad), math.sin(rad)
+ 

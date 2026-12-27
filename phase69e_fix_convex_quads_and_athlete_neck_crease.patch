@@ -1,0 +1,100 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1005,29 +1005,38 @@
+     # Plumb-aligned anatomical cervical sweep (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`):
+     # neck base sits slightly posterior over C7/upper thoracic spine and rises cleanly under the mandible!
+     nk_zc_top = compute_neck_z_center(tw_2d, config)
+-    nk_zc_trap = nk_zc_top - nk_r_z * 0.48
+-    nk_zc_base = nk_zc_top - nk_r_z * 0.42
+-    nk_zc_mid = nk_zc_top - nk_r_z * 0.18
+     trap_rx = min(sh_x_hyb * 0.60, nk_r_x * 1.32)
+     z_f_top = td_base * 0.375
+     z_b_top = td_base * 0.395
+-    z_f_base = min(z_f_top * 0.72, nk_zc_base + nk_r_z * 0.96)
+-    z_f_trap = 0.50 * z_f_top + 0.50 * z_f_base
+-    trap_rz_f = min(z_f_top - nk_zc_trap, max(nk_r_z * 0.98, z_f_trap - nk_zc_trap))
+-    trap_rz_b = max(nk_r_z * 1.06, 0.50 * (z_b_top + (nk_r_z * 1.04 - nk_zc_base)) + nk_zc_trap)
+-    nb_rz_f = max(nk_r_z * 0.94, z_f_base - nk_zc_base)
+-    nb_rz_b = nk_r_z * 1.02
+-    nb_zc_eff = nk_zc_base
+     if config is not None and bool(getattr(config, "head_3d", False)):
+         # Seat lower cervical C7 column posteriorly over the thoracic spine so anterior throat stays cleanly behind
+         # the mandible/chin across all builds (including stocky athlete) with a crisp submental shelf!
++        nk_zc_trap = nk_zc_top - nk_r_z * 0.48
++        nk_zc_base = nk_zc_top - nk_r_z * 0.42
++        nk_zc_mid = nk_zc_top - nk_r_z * 0.18
+         z_f_base_3d = min(z_f_top * 0.70, nk_zc_top + nk_r_z * 0.52)
+         z_f_trap_3d = 0.48 * z_f_top + 0.52 * z_f_base_3d
+         trap_rz_f = max(nk_r_z * 0.94, z_f_trap_3d - nk_zc_trap)
+         nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 0.94)
+         nb_rz_f = max(nk_r_z * 0.94, z_f_base_3d - nb_zc_eff)
+         nb_rz_b = nk_r_z * 1.02
+-        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.08)
++        trap_rz_b = max(
++            nk_r_z * 1.06,
++            0.50 * (z_b_top + (nk_r_z * 1.04 - nk_zc_base)) + nk_zc_trap,
++            nb_rz_b * 1.08,
++        )
++    else:
++        # Smooth monotonic front-throat sweep for non-welded (`head_3d=False`) bare necks (zero inward V-notch!)
++        nk_zc_trap = nk_zc_top * 0.36
++        nk_zc_base = nk_zc_top * 0.56
++        nk_zc_mid = nk_zc_top * 0.78
++        z_f_base = min(z_f_top * 0.88, max(z_f_top * 0.78, nk_zc_base + nk_r_z * 1.04))
++        z_f_trap = 0.54 * z_f_top + 0.46 * z_f_base
++        trap_rz_f = min(z_f_top - nk_zc_trap, max(nk_r_z * 1.04, z_f_trap - nk_zc_trap))
++        trap_rz_b = max(nk_r_z * 1.06, 0.50 * (z_b_top + (nk_r_z * 1.04 - nk_zc_base)) + nk_zc_trap)
++        nb_rz_f = max(nk_r_z * 1.02, z_f_base - nk_zc_base)
++        nb_rz_b = nk_r_z * 1.04
++        nb_zc_eff = nk_zc_base
+     y_trap = th * 0.490
+     y_nk_base = th * 0.514
+     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -1546,6 +1546,12 @@
+                     q_ids = (ra[k], ra[kn], rb[kn], rb[k])
+                 else:
+                     q_ids = (ra[kn], ra[k], rb[k], rb[kn])
++                # Choose convex triangulation diagonal (preserves outward winding & L/R mirror symmetry across folded corners)
++                p0, p1, p2, p3 = (np.asarray(builder.verts[vid], dtype=np.float64) for vid in q_ids)
++                if float(np.dot(np.cross(p1 - p0, p2 - p0), np.cross(p2 - p0, p3 - p0))) < float(
++                    np.dot(np.cross(p2 - p1, p3 - p1), np.cross(p3 - p1, p0 - p1))
++                ):
++                    q_ids = (q_ids[1], q_ids[2], q_ids[3], q_ids[0])
+                 q_uvs = [_eye_pt_uv(np.asarray(builder.verts[vid], dtype=np.float64)) for vid in q_ids]
+                 builder.add_quad(q_ids[0], q_ids[1], q_ids[2], q_ids[3], zone=zn_e, uvs=q_uvs, is_skin=True)
+ 
+@@ -2247,15 +2253,22 @@
+             for k in range(16):
+                 kn = (k + 1) % 16
+                 if sgn_e > 0.0:
+-                    builder.add_quad(
+-                        ra[k], ra[kn], rb[kn], rb[k],
+-                        zone=zn_e, uvs=[uva_l[k], uva_l[kn], uvb_l[kn], uvb_l[k]], is_skin=True,
+-                    )
++                    eq_ids = (ra[k], ra[kn], rb[kn], rb[k])
++                    eq_uvs = [uva_l[k], uva_l[kn], uvb_l[kn], uvb_l[k]]
+                 else:
+-                    builder.add_quad(
+-                        ra[kn], ra[k], rb[k], rb[kn],
+-                        zone=zn_e, uvs=[uva_l[kn], uva_l[k], uvb_l[k], uvb_l[kn]], is_skin=True,
+-                    )
++                    eq_ids = (ra[kn], ra[k], rb[k], rb[kn])
++                    eq_uvs = [uva_l[kn], uva_l[k], uvb_l[k], uvb_l[kn]]
++                # Choose convex triangulation diagonal (preserves outward winding & L/R mirror symmetry across folded cartilage)
++                ep0, ep1, ep2, ep3 = (np.asarray(builder.verts[vid], dtype=np.float64) for vid in eq_ids)
++                if float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0))) < float(
++                    np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1))
++                ):
++                    eq_ids = (eq_ids[1], eq_ids[2], eq_ids[3], eq_ids[0])
++                    eq_uvs = [eq_uvs[1], eq_uvs[2], eq_uvs[3], eq_uvs[0]]
++                builder.add_quad(
++                    eq_ids[0], eq_ids[1], eq_ids[2], eq_ids[3],
++                    zone=zn_e, uvs=eq_uvs, is_skin=True,
++                )
+ 
+         # 4. Seal `ring_10` (`16`-gon) with an exact `3x5` (`4x6` grid = 15 quads) Coons-interpolated concha floor cap!
+         r10 = rings[10]

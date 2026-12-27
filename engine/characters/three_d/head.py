@@ -366,7 +366,7 @@ def compute_head_landmark_specs(
     x_rim_ref = min(rx * 0.86, eye_x + eye_open_rx * 1.08)
     cos_phi_rim = math.sqrt(max(0.18, 1.0 - (x_rim_ref / max(1e-4, rx)) ** 2))
     z_lat_rim = head_cz + rz_front * 0.96 * cos_phi_rim
-    eye_cz_off = 0.24 if is_child else (0.135 if is_fem_e else 0.135)
+    eye_cz_off = 0.24 if is_child else (0.125 if is_fem_e else 0.125)
     eye_cz = z_lat_rim - eye_r * eye_cz_off
 
     # ── 2. MATHEMATICALLY PROPORTIONED 3D HUMAN NOSE (Goode 0.55-0.60, Dorsum 30-35 deg, Nasolabial 95-106 deg!) ──
@@ -1546,6 +1546,12 @@ def append_welded_head_and_neck_l0(
                     q_ids = (ra[k], ra[kn], rb[kn], rb[k])
                 else:
                     q_ids = (ra[kn], ra[k], rb[k], rb[kn])
+                # Choose convex triangulation diagonal (preserves outward winding & L/R mirror symmetry across folded corners)
+                p0, p1, p2, p3 = (np.asarray(builder.verts[vid], dtype=np.float64) for vid in q_ids)
+                if float(np.dot(np.cross(p1 - p0, p2 - p0), np.cross(p2 - p0, p3 - p0))) < float(
+                    np.dot(np.cross(p2 - p1, p3 - p1), np.cross(p3 - p1, p0 - p1))
+                ):
+                    q_ids = (q_ids[1], q_ids[2], q_ids[3], q_ids[0])
                 q_uvs = [_eye_pt_uv(np.asarray(builder.verts[vid], dtype=np.float64)) for vid in q_ids]
                 builder.add_quad(q_ids[0], q_ids[1], q_ids[2], q_ids[3], zone=zn_e, uvs=q_uvs, is_skin=True)
 
@@ -2247,15 +2253,22 @@ def append_welded_head_and_neck_l0(
             for k in range(16):
                 kn = (k + 1) % 16
                 if sgn_e > 0.0:
-                    builder.add_quad(
-                        ra[k], ra[kn], rb[kn], rb[k],
-                        zone=zn_e, uvs=[uva_l[k], uva_l[kn], uvb_l[kn], uvb_l[k]], is_skin=True,
-                    )
+                    eq_ids = (ra[k], ra[kn], rb[kn], rb[k])
+                    eq_uvs = [uva_l[k], uva_l[kn], uvb_l[kn], uvb_l[k]]
                 else:
-                    builder.add_quad(
-                        ra[kn], ra[k], rb[k], rb[kn],
-                        zone=zn_e, uvs=[uva_l[kn], uva_l[k], uvb_l[k], uvb_l[kn]], is_skin=True,
-                    )
+                    eq_ids = (ra[kn], ra[k], rb[k], rb[kn])
+                    eq_uvs = [uva_l[kn], uva_l[k], uvb_l[k], uvb_l[kn]]
+                # Choose convex triangulation diagonal (preserves outward winding & L/R mirror symmetry across folded cartilage)
+                ep0, ep1, ep2, ep3 = (np.asarray(builder.verts[vid], dtype=np.float64) for vid in eq_ids)
+                if float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0))) < float(
+                    np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1))
+                ):
+                    eq_ids = (eq_ids[1], eq_ids[2], eq_ids[3], eq_ids[0])
+                    eq_uvs = [eq_uvs[1], eq_uvs[2], eq_uvs[3], eq_uvs[0]]
+                builder.add_quad(
+                    eq_ids[0], eq_ids[1], eq_ids[2], eq_ids[3],
+                    zone=zn_e, uvs=eq_uvs, is_skin=True,
+                )
 
         # 4. Seal `ring_10` (`16`-gon) with an exact `3x5` (`4x6` grid = 15 quads) Coons-interpolated concha floor cap!
         r10 = rings[10]
@@ -4502,12 +4515,15 @@ def _build_3d_eyebrows(
                 # Strictly positive outward clearance `[clear_base, clear_base + 1.52 * tz_loc]` across entire brow pad
                 out_off = clear_base + tz_loc * ((0.52 + 1.00 * ca) if ca >= 0.0 else (0.52 + 0.36 * ca))
                 pt = np.array([x_loc, yk, zk], dtype=np.float64) + nk * out_off
-                # Exact clearance guard against full subdivided supraorbital rim (zero clipping anywhere!)
+                # Exact symmetric clearance guard against full subdivided supraorbital rim (zero clipping & zero floating!)
                 j_nr = int(np.argmin(np.sum((fh_v - pt[None, :]) ** 2, axis=1)))
                 cur_cl = float(np.dot(pt - fh_v[j_nr], fh_n[j_nr]))
                 min_cl = clear_base * 0.88
+                max_cl = sp.rx * 0.036
                 if cur_cl < min_cl:
                     pt = pt + fh_n[j_nr] * (min_cl - cur_cl)
+                elif cur_cl > max_cl:
+                    pt = pt - fh_n[j_nr] * (cur_cl - max_cl)
                 all_v.append((float(pt[0]), float(pt[1]), float(pt[2])))
                 u_b = max(0.018, min(0.982, t))
                 if ca >= -0.05:
