@@ -1,0 +1,30 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -876,7 +876,7 @@
+             # True convex Lower Lip pillow swelling gently forward from tucked stomion (`z_lo > z_stom`, `+N.y` top bevel!)
+             lo_pillow = 0.92 + 0.16 * _gauss(abs(u_m) - 0.25, 0.26) - 0.08 * _gauss(u_m, 0.10)
+             w_lo = _gauss(d_part + lip_h_lo * 0.54, max(0.34, lip_h_lo * 0.48)) * env_m * lo_pillow
+-            z += f_mask * sp.rx * (0.038 if sp.is_child else 0.036) * sp.lip_full * w_lo
++            z += f_mask * sp.rx * (0.024 if sp.is_child else 0.028) * sp.lip_full * w_lo
+ 
+             # Gentle organic kissing recess at stomion (tucked softly behind both lip pillows, ZERO black vertex-AO stain!)
+             w_line = _gauss(d_part, max(0.28 if sp.is_child else 0.24, sp.ry * (0.022 if sp.is_child else 0.017))) * (env_m ** 0.85)
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -797,9 +797,11 @@
+         z_nose_by_pose[lbl] = float(hs_v[tip_i, 2])
+         eye_center_x[lbl] = float(he_v[0, 0])
+ 
+-    assert z_nose_by_pose["front"] > 22.5, "Front nose tip should face +Z"
+-    assert x_nose_by_pose["profile_R"] > 20.5, f"True 90-deg Profile Right should turn nose to +X ({x_nose_by_pose['profile_R']:+.2f})"
+-    assert z_nose_by_pose["back"] < -16.5, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
++    assert z_nose_by_pose["front"] > float(h1.specs.head_cz) + float(h1.specs.rx) * 1.12, (
++        f"Front nose tip should project cleanly in +Z ({z_nose_by_pose['front']:+.2f} vs head_cz={h1.specs.head_cz:+.2f})"
++    )
++    assert x_nose_by_pose["profile_R"] > float(h1.specs.rx) * 1.35, f"True 90-deg Profile Right should turn nose to +X ({x_nose_by_pose['profile_R']:+.2f})"
++    assert z_nose_by_pose["back"] < -float(h1.specs.rx) * 1.15, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
+     assert abs(eye_center_x["gaze_R"] - eye_center_x["front"]) > 0.35, "Eyeball gaze rotation did not move cornea"
+ 
+     # Phase 37 Guards: scale-invariant gaze + _talk_gaze_offset, head-space dynamic socket tuck (0 collapsed

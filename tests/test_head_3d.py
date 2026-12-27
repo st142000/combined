@@ -797,9 +797,11 @@ def test_head_3d_dqs_turnaround_pitch_and_gaze_deformation() -> None:
         z_nose_by_pose[lbl] = float(hs_v[tip_i, 2])
         eye_center_x[lbl] = float(he_v[0, 0])
 
-    assert z_nose_by_pose["front"] > 22.5, "Front nose tip should face +Z"
-    assert x_nose_by_pose["profile_R"] > 20.5, f"True 90-deg Profile Right should turn nose to +X ({x_nose_by_pose['profile_R']:+.2f})"
-    assert z_nose_by_pose["back"] < -16.5, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
+    assert z_nose_by_pose["front"] > float(h1.specs.head_cz) + float(h1.specs.rx) * 1.12, (
+        f"Front nose tip should project cleanly in +Z ({z_nose_by_pose['front']:+.2f} vs head_cz={h1.specs.head_cz:+.2f})"
+    )
+    assert x_nose_by_pose["profile_R"] > float(h1.specs.rx) * 1.35, f"True 90-deg Profile Right should turn nose to +X ({x_nose_by_pose['profile_R']:+.2f})"
+    assert z_nose_by_pose["back"] < -float(h1.specs.rx) * 1.15, f"Back view should turn nose to -Z ({z_nose_by_pose['back']:+.2f})"
     assert abs(eye_center_x["gaze_R"] - eye_center_x["front"]) > 0.35, "Eyeball gaze rotation did not move cornea"
 
     # Phase 37 Guards: scale-invariant gaze + _talk_gaze_offset, head-space dynamic socket tuck (0 collapsed

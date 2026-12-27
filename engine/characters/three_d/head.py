@@ -876,7 +876,7 @@ def _eval_craniofacial_surface(
             # True convex Lower Lip pillow swelling gently forward from tucked stomion (`z_lo > z_stom`, `+N.y` top bevel!)
             lo_pillow = 0.92 + 0.16 * _gauss(abs(u_m) - 0.25, 0.26) - 0.08 * _gauss(u_m, 0.10)
             w_lo = _gauss(d_part + lip_h_lo * 0.54, max(0.34, lip_h_lo * 0.48)) * env_m * lo_pillow
-            z += f_mask * sp.rx * (0.038 if sp.is_child else 0.036) * sp.lip_full * w_lo
+            z += f_mask * sp.rx * (0.024 if sp.is_child else 0.028) * sp.lip_full * w_lo
 
             # Gentle organic kissing recess at stomion (tucked softly behind both lip pillows, ZERO black vertex-AO stain!)
             w_line = _gauss(d_part, max(0.28 if sp.is_child else 0.24, sp.ry * (0.022 if sp.is_child else 0.017))) * (env_m ** 0.85)

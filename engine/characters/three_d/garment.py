@@ -878,7 +878,7 @@ def build_garment_shell(
         nk_r_z = min(td_base_ref * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
     top_f_z = float(builder.verts[rings[-1][0]][2])
     top_b_z = abs(float(builder.verts[rings[-1][8]][2]))
-    nk_zc = compute_neck_z_center(tw_2d, config) - nk_r_z * 0.24
+    nk_zc = compute_neck_z_center(tw_2d, config) - nk_r_z * 0.38
     col_rx = min(top_hw_g * (0.54 if is_tank else 0.66), max(nk_r_x * 1.12, nk_r_x * (1.20 if is_tank_neck else (1.12 if (is_suit or is_dress) else (1.22 if is_hoodie else 1.28)))))
     # On TANK_TOP, the deep U-scoop sits across the upper pectoral front (`top_f_z * 0.98`), so match front Z cleanly
     # so `r_col_top` and `r_col_roll` NEVER separate during bare-body clearance projection!

@@ -1,0 +1,62 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1005,28 +1005,29 @@
+     # Plumb-aligned anatomical cervical sweep (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`):
+     # neck base sits slightly posterior over C7/upper thoracic spine and rises cleanly under the mandible!
+     nk_zc_top = compute_neck_z_center(tw_2d, config)
+-    nk_zc_trap = nk_zc_top - nk_r_z * 0.34
+-    nk_zc_base = nk_zc_top - nk_r_z * 0.28
+-    nk_zc_mid = nk_zc_top - nk_r_z * 0.12
++    nk_zc_trap = nk_zc_top - nk_r_z * 0.48
++    nk_zc_base = nk_zc_top - nk_r_z * 0.42
++    nk_zc_mid = nk_zc_top - nk_r_z * 0.18
+     trap_rx = min(sh_x_hyb * 0.60, nk_r_x * 1.32)
+     z_f_top = td_base * 0.375
+     z_b_top = td_base * 0.395
+-    z_f_base = min(z_f_top * 0.78, nk_zc_base + nk_r_z * 0.98)
+-    z_f_trap = 0.52 * z_f_top + 0.48 * z_f_base
+-    trap_rz_f = min(z_f_top - nk_zc_trap, max(nk_r_z * 1.00, z_f_trap - nk_zc_trap))
+-    trap_rz_b = max(nk_r_z * 1.08, 0.50 * (z_b_top + (nk_r_z * 1.08 - nk_zc_base)) + nk_zc_trap)
+-    nb_rz_f = max(nk_r_z * 0.96, z_f_base - nk_zc_base)
+-    nb_rz_b = nk_r_z * 1.06
++    z_f_base = min(z_f_top * 0.72, nk_zc_base + nk_r_z * 0.96)
++    z_f_trap = 0.50 * z_f_top + 0.50 * z_f_base
++    trap_rz_f = min(z_f_top - nk_zc_trap, max(nk_r_z * 0.98, z_f_trap - nk_zc_trap))
++    trap_rz_b = max(nk_r_z * 1.06, 0.50 * (z_b_top + (nk_r_z * 1.04 - nk_zc_base)) + nk_zc_trap)
++    nb_rz_f = max(nk_r_z * 0.94, z_f_base - nk_zc_base)
++    nb_rz_b = nk_r_z * 1.02
+     nb_zc_eff = nk_zc_base
+     if config is not None and bool(getattr(config, "head_3d", False)):
+-        # Keep anterior neck base well behind the menton so submental floor remains taut on every build!
+-        z_f_base_3d = min(z_f_top * 0.76, nk_zc_top + nk_r_z * 0.72)
+-        z_f_trap_3d = 0.50 * z_f_top + 0.50 * z_f_base_3d
+-        trap_rz_f = max(nk_r_z * 0.96, z_f_trap_3d - nk_zc_trap)
+-        nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 0.96)
+-        nb_rz_f = max(nk_r_z * 0.96, z_f_base_3d - nb_zc_eff)
+-        nb_rz_b = nk_r_z * 1.06
+-        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.10)
++        # Seat lower cervical C7 column posteriorly over the thoracic spine so anterior throat stays cleanly behind
++        # the mandible/chin across all builds (including stocky athlete) with a crisp submental shelf!
++        z_f_base_3d = min(z_f_top * 0.70, nk_zc_top + nk_r_z * 0.52)
++        z_f_trap_3d = 0.48 * z_f_top + 0.52 * z_f_base_3d
++        trap_rz_f = max(nk_r_z * 0.94, z_f_trap_3d - nk_zc_trap)
++        nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 0.94)
++        nb_rz_f = max(nk_r_z * 0.94, z_f_base_3d - nb_zc_eff)
++        nb_rz_b = nk_r_z * 1.02
++        trap_rz_b = max(trap_rz_b, nb_rz_b * 1.08)
+     y_trap = th * 0.490
+     y_nk_base = th * 0.514
+     y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
+diff --git a/engine/characters/three_d/garment.py b/engine/characters/three_d/garment.py
+--- a/engine/characters/three_d/garment.py
++++ b/engine/characters/three_d/garment.py
+@@ -878,7 +878,7 @@
+         nk_r_z = min(td_base_ref * 0.355, nk_r_x * 0.94, nk_r_z * _rz_mul)
+     top_f_z = float(builder.verts[rings[-1][0]][2])
+     top_b_z = abs(float(builder.verts[rings[-1][8]][2]))
+-    nk_zc = compute_neck_z_center(tw_2d, config) - nk_r_z * 0.24
++    nk_zc = compute_neck_z_center(tw_2d, config) - nk_r_z * 0.38
+     col_rx = min(top_hw_g * (0.54 if is_tank else 0.66), max(nk_r_x * 1.12, nk_r_x * (1.20 if is_tank_neck else (1.12 if (is_suit or is_dress) else (1.22 if is_hoodie else 1.28)))))
+     # On TANK_TOP, the deep U-scoop sits across the upper pectoral front (`top_f_z * 0.98`), so match front Z cleanly
+     # so `r_col_top` and `r_col_roll` NEVER separate during bare-body clearance projection!
