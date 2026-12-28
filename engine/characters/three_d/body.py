@@ -1255,7 +1255,7 @@ def build_bare_anatomical_body(
             chord = t_xyz - p_xyz
             ch_len = max(1e-4, float(np.linalg.norm(chord)))
             # Smooth convex tangent: slight outward swell on top deltoid (idx 6..10), gentle concave sweep in axilla (idx 1..3)
-            ty_m0 = 0.08 if idx_p in (1, 2, 3) else (0.04 if idx_p in (7, 8, 9) else 0.0)
+            ty_m0 = 0.08 if idx_p in (1, 2, 3) else (-0.17 if idx_p in (7, 8, 9) else (-0.09 if idx_p in (6, 10) else 0.0))
             m0 = np.array([math.copysign(0.65, float(ax[0])), ty_m0, 0.0], dtype=np.float64)
             m0 /= max(1e-5, float(np.linalg.norm(m0)))
             m0 *= ch_len * 0.88

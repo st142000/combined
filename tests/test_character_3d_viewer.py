@@ -309,3 +309,81 @@ def test_joint_inspector_anatomical_bends_mirror_sweep_and_panel_ui() -> None:
 
     args = build_parser().parse_args(["character", "businessman", "--pose", "sit", "--joints"])
     assert args.pose == "sit" and args.joints is True
+
+
+def test_viewer_slide_pan_modes_toolbar_keyboard_and_wheel() -> None:
+    """Verifies screen-space sliding math, Slide/Orbit drag toggle, toolbar buttons, Ctrl+Arrows, & Shift/Alt+Scroll."""
+    # 1. Exact screen-space pan math at non-zero elevation (orthogonal to view direction) & reset_pan()
+    cam = OrbitCameraState(azimuth_deg=35.0, elevation_deg=40.0, distance_scale=0.6)
+    cam.pan(dx_px=100.0, dy_px=80.0, viewport_h=960, ref_span=165.0)
+    az, el = np.radians(cam.azimuth_deg), np.radians(cam.elevation_deg)
+    view_dir = np.array([np.cos(el) * np.sin(az), np.sin(el), np.cos(el) * np.cos(az)], dtype=np.float64)
+    pan_vec = np.asarray(cam.pan_offset, dtype=np.float64)
+    assert float(np.linalg.norm(pan_vec)) > 5.0
+    assert abs(float(np.dot(pan_vec, view_dir))) < 1e-6, "Screen-space slide drifted along view depth axis"
+    cam.reset_pan()
+    assert cam.pan_offset == (0.0, 0.0, 0.0) and cam.azimuth_deg == 35.0 and cam.distance_scale == 0.6
+
+    viewer = CharacterViewer3D(
+        "businessman",
+        config=CharacterViewerConfig(subdiv_levels=0, n_xpbd_iters=1),
+        include_garment=False,
+        include_hair=False,
+    )
+
+    # 2. D key toggles Left-Drag into Slide/Pan mode (Left-Drag slides character without orbiting!)
+    assert viewer.camera.drag_mode == "orbit"
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=ord("d"), mod=0, unicode="d"), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.drag_mode == "pan"
+    az0, el0 = viewer.camera.azimuth_deg, viewer.camera.elevation_deg
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEBUTTONDOWN, button=1, pos=(480, 480), mod=0), 960, 960, win_mod=_DummyWin)
+    assert viewer._dragging_pan is True and viewer._dragging_orbit is False
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEMOTION, rel=(90, -60), pos=(570, 420)), 960, 960, win_mod=_DummyWin)
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEBUTTONUP, button=1, pos=(570, 420), mod=0), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.azimuth_deg == az0 and viewer.camera.elevation_deg == el0
+    assert viewer.camera.pan_offset[0] < -5.0 and viewer.camera.pan_offset[1] < -5.0
+
+    # 3. 0 key re-centers slide offset cleanly without resetting angle/zoom
+    viewer.camera.azimuth_deg = 45.0
+    viewer.camera.zoom(2.0)
+    z_keep = viewer.camera.distance_scale
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=ord("0"), mod=0, unicode="0"), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.pan_offset == (0.0, 0.0, 0.0)
+    assert viewer.camera.azimuth_deg == 45.0 and viewer.camera.distance_scale == z_keep
+
+    # 4. Event-embedded Shift modifier (from fixed window.py _on_mouse_button) slides even in Orbit mode!
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=ord("d"), mod=0, unicode="d"), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.drag_mode == "orbit"
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEBUTTONDOWN, button=1, pos=(480, 480), mod=_DummyWin.KMOD_SHIFT), 960, 960, win_mod=_DummyWin)
+    assert viewer._dragging_pan is True and viewer._dragging_orbit is False
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEMOTION, rel=(60, 40), pos=(540, 520)), 960, 960, win_mod=_DummyWin)
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEBUTTONUP, button=1, pos=(540, 520), mod=_DummyWin.KMOD_SHIFT), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.pan_offset != (0.0, 0.0, 0.0)
+
+    # 5. Ctrl+Arrows keyboard sliding + Shift+Scroll & horizontal scroll sliding + keyboard -/= zoom
+    viewer.camera.reset()
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_RIGHT, mod=64, unicode=""), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.azimuth_deg == 0.0 and viewer.camera.pan_offset[0] < -1.0
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=1073741906, mod=64, unicode=""), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.pan_offset[1] < -1.0
+    y_before_wheel = viewer.camera.pan_offset[1]
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEWHEEL, x=0, y=1, mod=_DummyWin.KMOD_SHIFT), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.pan_offset[1] > y_before_wheel
+    d0 = viewer.camera.distance_scale
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=ord("="), mod=0, unicode="="), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.distance_scale < d0
+
+    # 6. Clickable top-left Orbit / Slide toolbar buttons (headless hit-zone click)
+    viewer._rebuild_toolbar_hit_zones(960, 960)
+    btn_map = {act: rect for rect, act, _lbl in viewer._toolbar_hit_zones}
+    for act_name in ("mode_pan", "slide_right", "slide_up", "reset_pan", "mode_orbit"):
+        x0, y0, x1, y1 = btn_map[act_name]
+        cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+        assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEBUTTONDOWN, button=1, pos=(cx, cy), mod=0), 960, 960, win_mod=_DummyWin)
+        assert viewer._dragging_orbit is False and viewer._dragging_pan is False
+        if act_name == "mode_pan":
+            assert viewer.camera.drag_mode == "pan"
+        elif act_name == "reset_pan":
+            assert viewer.camera.pan_offset == (0.0, 0.0, 0.0)
+        elif act_name == "mode_orbit":
+            assert viewer.camera.drag_mode == "orbit"

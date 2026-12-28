@@ -362,23 +362,57 @@ class WindowManager:
         self.event_queue.append(Event(MOUSEMOTION, pos=self.mouse_pos, rel=rel, buttons=buttons))
 
     def _on_mouse_button(self, win, button, action, mods):
-        """Update button state and queue mouse click events."""
-        del win, mods
+        """Update button state, sync active modifiers, and queue mouse click events."""
+        del win
+        mod_mask = (
+            (KMOD_SHIFT if (mods & glfw.MOD_SHIFT) else 0)
+            | (KMOD_CTRL if (mods & glfw.MOD_CONTROL) else 0)
+            | (KMOD_ALT if (mods & glfw.MOD_ALT) else 0)
+        )
+        self.current_mods = mod_mask
         btn_idx = {glfw.MOUSE_BUTTON_LEFT: 1, glfw.MOUSE_BUTTON_RIGHT: 3, glfw.MOUSE_BUTTON_MIDDLE: 2}.get(button, 1)
         if btn_idx in (1, 2, 3):
             self.mouse_buttons[btn_idx - 1] = action == glfw.PRESS
-        self.event_queue.append(Event(MOUSEBUTTONDOWN if action == glfw.PRESS else MOUSEBUTTONUP, pos=self.mouse_pos, button=btn_idx))
+        self.event_queue.append(
+            Event(
+                MOUSEBUTTONDOWN if action == glfw.PRESS else MOUSEBUTTONUP,
+                pos=self.mouse_pos,
+                button=btn_idx,
+                mod=mod_mask,
+            )
+        )
 
     def _on_scroll(self, win, xoff, yoff):
-        """Queue MOUSEWHEEL event."""
+        """Queue MOUSEWHEEL event with active modifier mask and precision trackpad deltas."""
         del win
-        self.event_queue.append(Event(MOUSEWHEEL, x=int(xoff), y=int(yoff), pos=self.mouse_pos))
+        sx = float(xoff)
+        sy = float(yoff)
+        self.event_queue.append(
+            Event(
+                MOUSEWHEEL,
+                x=int(sx) if sx.is_integer() else sx,
+                y=int(sy) if sy.is_integer() else sy,
+                pos=self.mouse_pos,
+                mod=self.current_mods,
+            )
+        )
 
     def _on_key(self, win, key_code, scancode, action, mods):
         """Translate GLFW key/modifier codes into engine keyboard events."""
         del win, scancode
         k = _GLFW_KEY_MAP.get(key_code, key_code)
-        mod_mask = (KMOD_SHIFT if (mods & glfw.MOD_SHIFT) else 0) | (KMOD_CTRL if (mods & glfw.MOD_CONTROL) else 0) | (KMOD_ALT if (mods & glfw.MOD_ALT) else 0)
+        mod_mask = (
+            (KMOD_SHIFT if (mods & glfw.MOD_SHIFT) else 0)
+            | (KMOD_CTRL if (mods & glfw.MOD_CONTROL) else 0)
+            | (KMOD_ALT if (mods & glfw.MOD_ALT) else 0)
+        )
+        is_down = action != glfw.RELEASE
+        if key_code in (glfw.KEY_LEFT_SHIFT, glfw.KEY_RIGHT_SHIFT):
+            mod_mask = (mod_mask | KMOD_SHIFT) if is_down else (mod_mask & ~KMOD_SHIFT)
+        elif key_code in (glfw.KEY_LEFT_CONTROL, glfw.KEY_RIGHT_CONTROL):
+            mod_mask = (mod_mask | KMOD_CTRL) if is_down else (mod_mask & ~KMOD_CTRL)
+        elif key_code in (glfw.KEY_LEFT_ALT, glfw.KEY_RIGHT_ALT):
+            mod_mask = (mod_mask | KMOD_ALT) if is_down else (mod_mask & ~KMOD_ALT)
         self.current_mods = mod_mask
         if action in (glfw.PRESS, glfw.REPEAT):
             self.pressed_keys[k] = True

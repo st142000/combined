@@ -1259,7 +1259,7 @@ def build_garment_shell(
         for idx_p, (p_xyz, t_xyz) in enumerate(zip(portal_pts, s0_pts)):
             chord = t_xyz - p_xyz
             ch_len = max(1e-4, float(np.linalg.norm(chord)))
-            ty_m0 = -0.06 if idx_p in (1, 2, 3) else (0.0 if idx_p in (0, 4) else (0.04 if idx_p in (7, 8, 9) else 0.0))
+            ty_m0 = -0.06 if idx_p in (1, 2, 3) else (0.0 if idx_p in (0, 4) else (-0.17 if idx_p in (7, 8, 9) else (-0.09 if idx_p in (6, 10) else 0.0)))
             m0 = np.array([math.copysign(0.65, float(ax[0])), ty_m0, 0.0], dtype=np.float64)
             m0 /= max(1e-5, float(np.linalg.norm(m0)))
             m0 *= ch_len * 0.85
@@ -1689,46 +1689,49 @@ def build_garment_shell(
     ax_l_v = rp.bone_dirs[BONE_INDEX["upper_arm_L"]]
     sh_r_v = rp.bone_heads[BONE_INDEX["upper_arm_R"]]
     ax_r_v = rp.bone_dirs[BONE_INDEX["upper_arm_R"]]
+    def _qstep(val: float) -> float:
+        u = 0.0 if val <= 0.0 else (1.0 if val >= 1.0 else val)
+        return u * u * u * (10.0 + u * (-15.0 + 6.0 * u))
+
     fair_weight = np.zeros(n_sv, dtype=np.float32)
+    y_hem_lim = y_hem + th * 0.045
+    y_top_lim = y_sh_top_g - th * 0.012
     for vi in range(n_sv):
         if is_lining[vi] or is_bnd[vi]:
             continue
         pt_i = mesh.sim_verts[vi]
         vx_i = abs(float(pt_i[0]))
         vy_i = float(pt_i[1])
-        if vy_i <= y_hem + th * 0.045 or vy_i >= y_sh_top_g - th * 0.020:
+        if vy_i <= y_hem_lim or vy_i >= y_top_lim:
             continue
+        # Smooth C2 top-edge taper toward collar/shoulder ridge (eliminates hard binary weight cliff!)
+        top_fade = _qstep((y_top_lim - vy_i) / max(1e-4, ar * 0.42))
         if has_sleeves:
             reg_i = int(region_tag[vi])
             if reg_i == 1 or reg_i == 2:
                 s_ax = float(np.dot(pt_i - (sh_l_v if reg_i == 1 else sh_r_v), (ax_l_v if reg_i == 1 else ax_r_v)))
                 if s_ax >= s_cuff_lim:
                     continue
-                u_cf = min(1.0, max(0.0, (s_cuff_lim - s_ax) / s_fade_span))
-                cuff_fade = u_cf * u_cf * u_cf * (10.0 + u_cf * (-15.0 + 6.0 * u_cf))
+                cuff_fade = _qstep((s_cuff_lim - s_ax) / s_fade_span)
             else:
                 cuff_fade = 1.0
-            # Strictly bound `in_axilla` laterally to the shoulder/armpit socket (`vx_i < sh_x_hyb + 1.05*ar`) on
-            # full sleeves so concave crease-unfolding NEVER shrinks the straight upper-arm & forearm cylinders!
+            # Smooth C2 quintic axilla-fold envelope strictly BELOW the convex top deltoid cap
+            # (`y <= sh_y_hyb + 0.46*ar`): unfolds concave armpit/chest adduction creases while
+            # leaving the convex upper shoulder & deltoid silhouette 100% free of Laplacian shrinkage!
+            w_ax_x_in = _qstep((vx_i - sh_x_hyb * 0.40) / max(1e-4, sh_x_hyb * 0.22))
+            w_ax_y_lo = _qstep((vy_i - (axilla_y_g - ar * 1.45)) / max(1e-4, ar * 0.72))
+            w_ax_y_hi = _qstep(((sh_y_hyb + ar * 0.46) - vy_i) / max(1e-4, ar * 0.48))
             if is_long_sleeve:
-                in_axilla = (
-                    (vx_i > sh_x_hyb * 0.44)
-                    and (vx_i < sh_x_hyb + ar * 1.05)
-                    and (vy_i > axilla_y_g - ar * 1.40)
-                    and (vy_i < sh_y_hyb + ar * 0.95)
-                )
-                if reg_i in (1, 2):
-                    # Exact Bishop-frame circular-arc elbow kinematics already guarantees smooth concentric elbow bends;
-                    # use gentle volume-preserving Taubin (`0.22`) along the entire shaft (zero elbow flattening!)
-                    base_fw = 1.0 if in_axilla else 0.22
-                else:
-                    base_fw = 1.0 if in_axilla else 0.22
+                w_ax_x_out = _qstep(((sh_x_hyb + ar * 1.12) - vx_i) / max(1e-4, ar * 0.62))
+                w_ax = w_ax_x_in * w_ax_x_out * w_ax_y_lo * w_ax_y_hi
+                base_fw = 0.22 + 0.78 * w_ax
             else:
-                in_axilla = (vx_i > sh_x_hyb * 0.44) and (vy_i > axilla_y_g - ar * 1.40) and (vy_i < sh_y_hyb + ar * 0.95)
-                base_fw = 1.0 if in_axilla else (0.45 if reg_i != 0 else 0.22)
-            fair_weight[vi] = float(base_fw * cuff_fade)
+                w_ax = w_ax_x_in * w_ax_y_lo * w_ax_y_hi
+                floor_fw = 0.36 if reg_i != 0 else 0.22
+                base_fw = floor_fw + (1.0 - floor_fw) * w_ax
+            fair_weight[vi] = float(base_fw * cuff_fade * top_fade)
         else:
-            fair_weight[vi] = 0.20
+            fair_weight[vi] = float(0.20 * top_fade)
 
     return GarmentShellData(
         mesh=mesh,

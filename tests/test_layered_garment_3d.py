@@ -956,3 +956,46 @@ if __name__ == "__main__":
     test_pants_atlas_clean_no_painted_lines()
     test_phase_a_decoupled_sleeve_matrix_and_layered_default()
     print("ALL LAYERED GARMENT TESTS PASSED!")
+
+
+def test_phase80_convex_shoulder_spline_and_zero_deltoid_dent() -> None:
+    """Locks Phase 80: zero rest-pose deltoid shrinkage & strictly convex top-shoulder silhouette across presets."""
+    from engine.characters.three_d.character import Character3D
+
+    for nm, cfg in (
+        ("businessman",  CharacterPresets.businessman()),
+        ("casual",       CharacterPresets.casual()),
+        ("woman_leader", CharacterPresets.woman_leader()),
+        ("child",        CharacterPresets.child()),
+    ):
+        ch = Character3D(cfg, subdiv_levels=1, include_garment=True, include_hair=False)
+        ch.reset_pose()
+        d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+        g = ch.garment
+        rp = ch.rest_pose
+        th, ar = float(rp.torso_h), float(rp.arm_r)
+        sh_x = float(rp.bone_heads[BONE_INDEX["upper_arm_R"], 0])
+
+        gvr = g.mesh.sim_verts[g.mesh.render_sim_idx].astype(np.float64)
+        gvd = d.garment_verts.astype(np.float64)
+        gl = g.is_lining[g.mesh.render_sim_idx]
+        m_top = (~gl) & (gvr[:, 0] > sh_x * 0.70) & (gvr[:, 0] < sh_x + ar * 2.0) & (gvr[:, 1] > th * 0.30) & (np.abs(gvr[:, 2]) < 1.2)
+        idx_t = np.nonzero(m_top)[0]
+        idx_t = idx_t[np.argsort(gvr[idx_t, 0])]
+        assert idx_t.size >= 5
+
+        max_drift = float(np.max(np.linalg.norm(gvd[idx_t] - gvr[idx_t], axis=1)))
+        assert max_drift <= 0.05, f"{nm}: rest-pose shoulder deltoid dent/drift ({max_drift:.3f}u > 0.05u)"
+
+        r_pts = []
+        for vi in idx_t:
+            if not r_pts or gvd[vi, 0] - r_pts[-1][0] >= 1.2:
+                r_pts.append((float(gvd[vi, 0]), float(gvd[vi, 1])))
+        angs = [float(np.degrees(np.arctan2(r_pts[k][1] - r_pts[k - 1][1], r_pts[k][0] - r_pts[k - 1][0]))) for k in range(1, len(r_pts))]
+        max_concave = max((angs[k] - angs[k - 1] for k in range(1, len(angs))), default=0.0)
+        assert max_concave <= 2.5, f"{nm}: concave shoulder scoop detected ({max_concave:+.1f} deg; angs={angs})"
+
+        sv = g.mesh.sim_verts.astype(np.float64)
+        sh_y = float(rp.bone_heads[BONE_INDEX["upper_arm_R"], 1])
+        m_cap = (~g.is_lining) & (np.abs(sv[:, 0]) > sh_x * 0.85) & (sv[:, 1] > sh_y + ar * 0.55)
+        assert float(g.fair_weight[m_cap].max()) < 0.45, f"{nm}: top deltoid cap still exposed to shrinking axilla fairing"

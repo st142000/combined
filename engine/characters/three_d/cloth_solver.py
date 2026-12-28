@@ -533,6 +533,8 @@ def solve_cloth_xpbd_clearance_numba(
     leg_r: float = 0.0,
     flex_l: float = 0.0,
     flex_r: float = 0.0,
+    arm_act_l: float = 1.0,
+    arm_act_r: float = 1.0,
 ) -> np.ndarray:
     """Quasi-static Numba XPBD fabric solver with guaranteed hard body clearance projection."""
     n = target_pos.shape[0]
@@ -665,11 +667,21 @@ def solve_cloth_xpbd_clearance_numba(
     # Volume-preserving Taubin (lambda=+0.44, mu=-0.41) cloth fairing:
     # Kills high-frequency creases while preserving sleeve cylinder radius (ZERO hourglass necking behind cuff!)
     # followed by exact final body clearance projection guaranteeing 0 skin poke-through!
+    # Pose-gated, volume-preserving cloth fairing:
+    # - Strictly 0.0 fairing when the character is in neutral rest pose (`act_max == 0`) -> 0.000u deltoid dent!
+    # - Convex upper shoulders, chest, and sleeve shafts (`fw <= 0.40`) ALWAYS use volume-preserving Taubin (`mu_k = -0.42`).
+    # - Smooth C1 blend to concave armpit crease-unfolding (`mu_k -> 0.0`) ONLY inside the lower axilla fold (`fw in [0.40..0.85]`).
+    hip_act = max(0.0, min(1.0, (max(flex_l, flex_r) - 0.08) / 0.35))
+    torso_act = arm_act_l if arm_act_l > arm_act_r else arm_act_r
+    if hip_act > torso_act:
+        torso_act = hip_act
     tmp = np.empty_like(p)
-    n_fair = (32 if n >= 3500 else 14) if has_sleeves == 1 else (3 if n >= 3000 else 2)
+    n_fair = ((32 if n >= 3500 else 14) if has_sleeves == 1 else (3 if n >= 3000 else 2)) if torso_act > 1e-4 else 0
     for _fp in range(n_fair):
         for i in range(n):
-            fw = fair_weight[i]
+            reg_i = region_tag[i]
+            act_i = arm_act_l if reg_i == 1 else (arm_act_r if reg_i == 2 else torso_act)
+            fw = fair_weight[i] * act_i
             s0 = fair_offsets[i]
             s1 = fair_offsets[i + 1]
             deg = s1 - s0
@@ -685,14 +697,18 @@ def solve_cloth_xpbd_clearance_numba(
                 ay_m += p[nb, 1]
                 az_m += p[nb, 2]
             inv_d = 1.0 / float(deg)
-            # Stronger crease-unfolding step inside high-fw armpit zone (`0.58`) vs gentle (`0.44`) on distal sleeve shaft!
-            lam = (0.58 if fw >= 0.85 else 0.44) * fw
+            u_ax = (fair_weight[i] - 0.40) / 0.45
+            u_ax = 0.0 if u_ax <= 0.0 else (1.0 if u_ax >= 1.0 else u_ax)
+            w_unfold = u_ax * u_ax * (3.0 - 2.0 * u_ax)
+            lam = (0.44 + 0.14 * w_unfold) * fw
             tmp[i, 0] = p[i, 0] + lam * (ax_m * inv_d - p[i, 0])
             tmp[i, 1] = p[i, 1] + lam * (ay_m * inv_d - p[i, 1])
             tmp[i, 2] = p[i, 2] + lam * (az_m * inv_d - p[i, 2])
         do_proj = ((_fp + 1) % 4 == 0) or (_fp == n_fair - 1)
         for i in range(n):
-            fw = fair_weight[i]
+            reg_i = region_tag[i]
+            act_i = arm_act_l if reg_i == 1 else (arm_act_r if reg_i == 2 else torso_act)
+            fw = fair_weight[i] * act_i
             s0 = fair_offsets[i]
             s1 = fair_offsets[i + 1]
             deg = s1 - s0
@@ -708,10 +724,10 @@ def solve_cloth_xpbd_clearance_numba(
                     ay_m += tmp[nb, 1]
                     az_m += tmp[nb, 2]
                 inv_d = 1.0 / float(deg)
-                # Pure crease-unfolding (`mu_k = 0.0`) inside the concave axilla fold (`fw >= 0.85` or `reg==0`)
-                # unfolds BOTH L & R adduction pinches symmetrically, while volume-preserving Taubin (`-0.42`)
-                # along the convex distal sleeve shaft (`fw < 0.85`) guarantees 0 radial hourglass necking!
-                mu_k = 0.0 if (region_tag[i] == 0 or fw >= 0.85) else -0.42
+                u_ax = (fair_weight[i] - 0.40) / 0.45
+                u_ax = 0.0 if u_ax <= 0.0 else (1.0 if u_ax >= 1.0 else u_ax)
+                w_unfold = u_ax * u_ax * (3.0 - 2.0 * u_ax)
+                mu_k = -0.42 * (1.0 - w_unfold)
                 mu = mu_k * fw
                 px = tmp[i, 0] + mu * (ax_m * inv_d - tmp[i, 0])
                 py = tmp[i, 1] + mu * (ay_m * inv_d - tmp[i, 1])
@@ -1414,6 +1430,7 @@ def deform_layered_garment_3d(
 
     is_long_slv_i = 1 if bool(getattr(garment, "is_long_sleeve", False)) else 0
     arm_params = np.zeros((36, 3), dtype=np.float32)
+    arm_act_pair = [0.0, 0.0]
     arm_quats = np.zeros((5, 4), dtype=np.float32)
     arm_quats[0] = sc_q
     bone_cfg = np.array([
@@ -1512,6 +1529,12 @@ def deform_layered_garment_3d(
         arm_params[b_r + 13] = b_out
         arm_params[b_r + 14] = (L1, L2, L1p)
         arm_params[b_r + 15] = (L2p, theta, fore_tw)
+        t0_ch = _quat_rotate_vec(sc_q, t0.astype(np.float32)).astype(np.float64)
+        t0_ch /= max(1e-8, float(np.linalg.norm(t0_ch)))
+        sh_ang = math.acos(float(np.clip(np.dot(t1, t0_ch), -1.0, 1.0)))
+        ang_comb = max(sh_ang, float(theta) * 0.65)
+        u_act = max(0.0, min(1.0, (ang_comb - 0.05) / 0.35))
+        arm_act_pair[sd] = u_act * u_act * (3.0 - 2.0 * u_act)
 
     # Apply procedural 4-bone skirt helper rig (`skirt_FL/FR/BL/BR`) in pelvis space BEFORE XPBD!
     pel_b = BONE_INDEX["pelvis"]
@@ -1638,6 +1661,8 @@ def deform_layered_garment_3d(
         leg_r=float(rp.leg_r),
         flex_l=float(flex_l),
         flex_r=float(flex_r),
+        arm_act_l=float(arm_act_pair[0]),
+        arm_act_r=float(arm_act_pair[1]),
     )
 
 

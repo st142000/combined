@@ -399,6 +399,7 @@ class OrbitCameraState:
     bg_index: int = 0
     show_hud: bool = True
     show_help: bool = False
+    drag_mode: str = "orbit"
 
     def effective_light_azimuth_deg(self) -> float:
         """Returns world-space `+Y` rotation (degrees) of the 3-point studio light rig."""
@@ -413,15 +414,34 @@ class OrbitCameraState:
         self.elevation_deg = max(-85.0, min(85.0, self.elevation_deg + float(dy_px) * scale_y))
 
     def pan(self, dx_px: float, dy_px: float, viewport_h: int = 960, ref_span: float = 160.0) -> None:
-        """Pans camera look-at target along view-right and world-up axes."""
+        """Slides the character cleanly in screen space along the exact camera right & up axes."""
         px_to_world = (float(ref_span) * self.distance_scale) / max(200.0, float(viewport_h))
         az = math.radians(self.azimuth_deg)
-        right_x, right_z = math.cos(az), -math.sin(az)
+        el = math.radians(self.elevation_deg)
+        sin_az, cos_az = math.sin(az), math.cos(az)
+        sin_el, cos_el = math.sin(el), math.cos(el)
+        right_x, right_z = cos_az, -sin_az
+        up_x, up_y, up_z = -sin_el * sin_az, cos_el, -sin_el * cos_az
+        sx = float(dx_px) * px_to_world
+        sy = float(dy_px) * px_to_world
         ox, oy, oz = self.pan_offset
-        ox -= float(dx_px) * px_to_world * right_x
-        oz -= float(dx_px) * px_to_world * right_z
-        oy += float(dy_px) * px_to_world
+        ox = max(-260.0, min(260.0, ox - sx * right_x + sy * up_x))
+        oy = max(-260.0, min(260.0, oy + sy * up_y))
+        oz = max(-260.0, min(260.0, oz - sx * right_z + sy * up_z))
         self.pan_offset = (ox, oy, oz)
+
+    def slide_screen(self, dx_frac: float, dy_frac: float, ref_span: float = 165.0) -> None:
+        """Slides the character by a screen-space fraction (`+dx` right, `+dy` down) scaled by zoom."""
+        self.pan(dx_px=float(dx_frac) * 960.0, dy_px=float(dy_frac) * 960.0, viewport_h=960, ref_span=ref_span)
+
+    def reset_pan(self) -> None:
+        """Re-centers the character slide offset without resetting orbit angle or zoom."""
+        self.pan_offset = (0.0, 0.0, 0.0)
+
+    def toggle_drag_mode(self) -> str:
+        """Switches primary Left-Drag between 360-degree `'orbit'` and 2D screen-space `'pan'` (slide)."""
+        self.drag_mode = "pan" if self.drag_mode != "pan" else "orbit"
+        return self.drag_mode
 
     def zoom(self, wheel_y: float) -> None:
         """Zooms smoothly toward/away from target on mouse scroll wheel."""
@@ -459,6 +479,7 @@ class OrbitCameraState:
         self.ortho = False
         self.light_azimuth_deg = 0.0
         self.turntable_active = False
+        self.drag_mode = "orbit"
 
 
 @dataclass
@@ -699,6 +720,7 @@ class CharacterViewer3D:
         self.joints = JointInspectorState(panel_visible=bool(self.cfg.show_joints))
         self._dragging_slider_axis: Optional[int] = None
         self._panel_hit_zones: List[Tuple[Tuple[float, float, float, float], str, Any]] = []
+        self._toolbar_hit_zones: List[Tuple[Tuple[float, float, float, float], str, Any]] = []
         self._slider_rects: Dict[int, Tuple[float, float, float, float]] = {}
         self._geometry_dirty = True
         self._frame_dirty = True
@@ -891,6 +913,65 @@ class CharacterViewer3D:
                 return True
         return True
 
+    def _pan_ref_span(self) -> float:
+        return 42.0 if self.camera.mode in ("head_closeup", "eyes") else 165.0
+
+    def _rebuild_toolbar_hit_zones(self, width: int, height: int) -> None:
+        """Computes clickable hit rects for the top-left Orbit / Slide toolbar (works headless!)."""
+        del width, height
+        self._toolbar_hit_zones = []
+        if not self.camera.show_hud:
+            return
+        x_cur = 14.0
+        y0 = 74.0
+        h_btn = 24.0
+        gap = 5.0
+        items: Tuple[Tuple[str, str, float], ...] = (
+            ("mode_orbit", "Orbit", 54.0),
+            ("mode_pan", "Slide (D)", 72.0),
+            ("slide_left", "<", 24.0),
+            ("slide_up", "^", 24.0),
+            ("slide_down", "v", 24.0),
+            ("slide_right", ">", 24.0),
+            ("reset_pan", "Center (0)", 76.0),
+        )
+        for act, lbl, bw in items:
+            self._toolbar_hit_zones.append(((x_cur, y0, x_cur + bw, y0 + h_btn), act, lbl))
+            x_cur += bw + gap
+
+    def _handle_toolbar_click(self, mx: float, my: float, width: int, height: int) -> bool:
+        """Returns True if `(mx, my)` clicked a button on the Orbit / Slide toolbar."""
+        if not self.camera.show_hud:
+            return False
+        self._rebuild_toolbar_hit_zones(width, height)
+        ref = self._pan_ref_span()
+        for (x0, y0, x1, y1), act, _lbl in self._toolbar_hit_zones:
+            if x0 <= mx <= x1 and y0 <= my <= y1:
+                if act == "mode_orbit":
+                    self.camera.drag_mode = "orbit"
+                    self._set_toast("Drag Mode: ORBIT 360 deg")
+                elif act == "mode_pan":
+                    self.camera.drag_mode = "pan"
+                    self._set_toast("Drag Mode: SLIDE / PAN (Left-Drag moves character)")
+                elif act == "slide_left":
+                    self.camera.slide_screen(-0.08, 0.0, ref_span=ref)
+                    self._frame_dirty = True
+                elif act == "slide_right":
+                    self.camera.slide_screen(0.08, 0.0, ref_span=ref)
+                    self._frame_dirty = True
+                elif act == "slide_up":
+                    self.camera.slide_screen(0.0, -0.08, ref_span=ref)
+                    self._frame_dirty = True
+                elif act == "slide_down":
+                    self.camera.slide_screen(0.0, 0.08, ref_span=ref)
+                    self._frame_dirty = True
+                elif act == "reset_pan":
+                    self.camera.reset_pan()
+                    self._set_toast("Character Centered")
+                self._frame_dirty = True
+                return True
+        return False
+
     def reload_character(self) -> bool:
         """Hot-reloads the character from disk while preserving camera & inspection state."""
         if self._resolved.reloader is None:
@@ -991,13 +1072,30 @@ class CharacterViewer3D:
         proj = "ORTHO" if self.camera.ortho else "PERSP"
         lmode = "CAM-LOCK" if self.camera.light_follow_camera else "WORLD"
         watch_tag = "  [WATCH]" if (self.cfg.watch and self._resolved.watch_path) else ""
-        line1 = f"{self._resolved.label}  |  {self.camera.mode.upper()}  ({proj}){watch_tag}"
+        drag_tag = "  [SLIDE]" if self.camera.drag_mode == "pan" else ""
+        line1 = f"{self._resolved.label}  |  {self.camera.mode.upper()}  ({proj}){drag_tag}{watch_tag}"
+        px_o, py_o, pz_o = self.camera.pan_offset
+        pan_tag = f"   PAN ({px_o:+.0f},{py_o:+.0f})" if (abs(px_o) > 0.4 or abs(py_o) > 0.4 or abs(pz_o) > 0.4) else ""
         line2 = (
             f"AZ {self.camera.azimuth_deg:5.1f} deg   EL {self.camera.elevation_deg:+5.1f} deg   "
-            f"ZOOM {1.0 / self.camera.distance_scale:4.2f}x   LIGHT {self.camera.light_azimuth_deg:3.0f} ({lmode})"
+            f"ZOOM {1.0 / self.camera.distance_scale:4.2f}x{pan_tag}   LIGHT {self.camera.light_azimuth_deg:3.0f} ({lmode})"
         )
         c.drawString(line1, 26.0, 35.0, self._hud_font_bold.skia_font, txt_main)
         c.drawString(line2, 26.0, 56.0, self._hud_font.skia_font, txt_accent)
+
+        # Clickable Orbit / Slide toolbar directly under top-left HUD bar
+        self._rebuild_toolbar_hit_zones(w, h)
+        p_tb_bg = skia.Paint(Color=skia.ColorSetARGB(185, 22, 30, 46), AntiAlias=True)
+        p_tb_act = skia.Paint(Color=skia.ColorSetARGB(230, 34, 128, 176), AntiAlias=True)
+        for (x0, y0, x1, y1), act, lbl in self._toolbar_hit_zones:
+            tr_btn = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(x0, y0, x1 - x0, y1 - y0), 6.0, 6.0)
+            is_act = (act == "mode_orbit" and self.camera.drag_mode == "orbit") or (
+                act == "mode_pan" and self.camera.drag_mode == "pan"
+            )
+            c.drawRRect(tr_btn, p_tb_act if is_act else p_tb_bg)
+            c.drawRRect(tr_btn, border)
+            tx_off = 8.0 if len(lbl) > 1 else 8.5
+            c.drawString(lbl, x0 + tx_off, y0 + 16.0, self._hud_font_sm.skia_font, txt_main if is_act else txt_dim)
 
         bot_r = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(14.0, float(h - 46), float(w - 28), 32.0), 8.0, 8.0)
         c.drawRRect(bot_r, bg_pill)
@@ -1024,15 +1122,17 @@ class CharacterViewer3D:
             c.drawString(self._status_toast, float(w - 298), 35.0, self._hud_font.skia_font, txt_accent)
 
         if self.camera.show_help:
-            hw, hh = min(600.0, w - 40.0), 382.0
+            hw, hh = min(620.0, w - 40.0), 410.0
             hx, hy = (w - hw) * 0.5, (h - hh) * 0.5
             hr = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(hx, hy, hw, hh), 12.0, 12.0)
             c.drawRRect(hr, skia.Paint(Color=skia.ColorSetARGB(232, 12, 16, 24), AntiAlias=True))
             c.drawRRect(hr, border)
             help_lines = (
                 "360-DEGREE STUDIO VIEWER & JOINT INSPECTOR CONTROLS",
-                "Left Drag: Orbit 360 deg   |  Right / Shift+Left Drag: Pan",
-                "Scroll Wheel: Zoom         |  L + Drag (or [ / ]): Orbit Light",
+                "Left Drag: Orbit 360 deg (or Slide when Slide mode ON)",
+                "D: Toggle Orbit / Slide   |  Right / Mid / Shift+Left Drag: Slide",
+                "Ctrl+Arrows (or Shift/Alt+Scroll): Slide   |  0: Center Character",
+                "Scroll Wheel (or - / +): Zoom   |  L + Drag (or [ / ]): Orbit Light",
                 "1..7: Front/3/4/R/Back/L/Head/Eyes  |  8: Waist/Hip  |  9: Legs/Knee",
                 "Left/Right Arrows: Step +/-15 deg (Shift: +/-45 deg)",
                 "Space: Auto-Turntable      |  O: Persp / Ortho   |  K: Light Lock",
@@ -1040,8 +1140,7 @@ class CharacterViewer3D:
                 "J: Joint Bend Panel (Click/Drag Sliders!)  |  Tab/N: Next Joint",
                 "Up/Down: Bend Joint +/-5 deg (Shift: +/-15)  |  X/Y/Z: Select Axis",
                 "M: Mirror L/R  |  A: Auto-Sweep ROM  |  U/Bksp: Reset Joint (Shift: All)",
-                "E: Expression  |  V: Viseme  |  G: Garment  |  H: Hair  |  T: Shadows",
-                "S: Clean PNG  |  C: 4-Angle Sheet  |  F5: Reload  |  R: Reset  |  Esc: Quit",
+                "E: Expr | V: Viseme | G: Garment | H: Hair | T: Shadows | R: Reset | Esc",
             )
             for idx, ln in enumerate(help_lines):
                 paint = txt_accent if idx == 0 else txt_main
@@ -1190,14 +1289,33 @@ class CharacterViewer3D:
         if etype == win_mod.MOUSEBUTTONDOWN:
             btn = getattr(event, "button", 1)
             pos = getattr(event, "pos", None)
-            if btn == 1 and pos is not None and self.joints.panel_visible:
-                if self._handle_panel_click(float(pos[0]), float(pos[1]), width, height):
+            if btn == 1 and pos is not None:
+                if self._handle_toolbar_click(float(pos[0]), float(pos[1]), width, height):
                     return True
-            mods = mods_override if mods_override is not None else win_mod.window_manager.get_mods()
-            if btn == 1 and not (mods & win_mod.KMOD_SHIFT):
-                self._dragging_orbit = True
-            elif btn in (2, 3) or (btn == 1 and (mods & win_mod.KMOD_SHIFT)):
+                if self.joints.panel_visible and self._handle_panel_click(float(pos[0]), float(pos[1]), width, height):
+                    return True
+            if mods_override is not None:
+                mods = mods_override
+            else:
+                ev_mod = getattr(event, "mod", None)
+                mods = int(ev_mod) if ev_mod is not None else win_mod.window_manager.get_mods()
+            kmod_ctrl = getattr(win_mod, "KMOD_CTRL", 64)
+            kmod_alt = getattr(win_mod, "KMOD_ALT", 256)
+            pan_mod = bool(mods & (win_mod.KMOD_SHIFT | kmod_ctrl))
+            if btn in (2, 3):
                 self._dragging_pan = True
+            elif btn == 1:
+                if self._light_drag_held:
+                    self._dragging_orbit = True
+                elif self.camera.drag_mode == "pan":
+                    if mods & kmod_alt:
+                        self._dragging_orbit = True
+                    else:
+                        self._dragging_pan = True
+                elif pan_mod:
+                    self._dragging_pan = True
+                else:
+                    self._dragging_orbit = True
             return True
 
         if etype == win_mod.MOUSEBUTTONUP:
@@ -1226,15 +1344,30 @@ class CharacterViewer3D:
                     self.camera.orbit(dx, dy, viewport_w=width, viewport_h=height)
                 self._frame_dirty = True
             elif self._dragging_pan:
-                ref = 42.0 if self.camera.mode in ("head_closeup", "eyes") else 165.0
-                self.camera.pan(dx, dy, viewport_h=height, ref_span=ref)
+                self.camera.pan(dx, dy, viewport_h=height, ref_span=self._pan_ref_span())
                 self._frame_dirty = True
             return True
 
         if etype == win_mod.MOUSEWHEEL:
-            wy = getattr(event, "y", 0)
-            if wy != 0:
-                self.camera.zoom(wy)
+            wx = float(getattr(event, "x", 0) or 0.0)
+            wy = float(getattr(event, "y", 0) or 0.0)
+            if mods_override is not None:
+                wmods = mods_override
+            else:
+                ev_mod = getattr(event, "mod", None)
+                wmods = int(ev_mod) if ev_mod is not None else win_mod.window_manager.get_mods()
+            kmod_alt = getattr(win_mod, "KMOD_ALT", 256)
+            ref = self._pan_ref_span()
+            if wx != 0.0:
+                self.camera.slide_screen(wx * 0.05, 0.0, ref_span=ref)
+                self._frame_dirty = True
+            if wy != 0.0:
+                if wmods & win_mod.KMOD_SHIFT:
+                    self.camera.slide_screen(0.0, wy * 0.06, ref_span=ref)
+                elif wmods & kmod_alt:
+                    self.camera.slide_screen(wy * 0.06, 0.0, ref_span=ref)
+                else:
+                    self.camera.zoom(wy)
                 self._frame_dirty = True
             return True
 
@@ -1247,6 +1380,7 @@ class CharacterViewer3D:
             key = getattr(event, "key", None)
             mods = getattr(event, "mod", 0)
             shift = bool(mods & win_mod.KMOD_SHIFT)
+            ctrl = bool(mods & getattr(win_mod, "KMOD_CTRL", 64))
             uni = getattr(event, "unicode", "")
             if key == win_mod.K_ESCAPE:
                 return False
@@ -1276,10 +1410,16 @@ class CharacterViewer3D:
                 self.camera.turntable_active = not self.camera.turntable_active
                 self._frame_dirty = True
             elif key in (win_mod.K_LEFT, win_mod.K_q):
-                self.camera.step_angle(-(45.0 if shift else 15.0))
+                if ctrl and key == win_mod.K_LEFT:
+                    self.camera.slide_screen(-(0.14 if shift else 0.06), 0.0, ref_span=self._pan_ref_span())
+                else:
+                    self.camera.step_angle(-(45.0 if shift else 15.0))
                 self._frame_dirty = True
             elif key in (win_mod.K_RIGHT, win_mod.K_w):
-                self.camera.step_angle(45.0 if shift else 15.0)
+                if ctrl and key == win_mod.K_RIGHT:
+                    self.camera.slide_screen(0.14 if shift else 0.06, 0.0, ref_span=self._pan_ref_span())
+                else:
+                    self.camera.step_angle(45.0 if shift else 15.0)
                 self._frame_dirty = True
             elif key == win_mod.K_LEFTBRACKET:
                 self.camera.light_azimuth_deg = (self.camera.light_azimuth_deg - 15.0) % 360.0
@@ -1341,19 +1481,43 @@ class CharacterViewer3D:
                 self._set_toast(f"Joint: {sp.label} ({sp.bone})")
                 self._frame_dirty = True
             elif key == getattr(win_mod, "K_UP", 1073741906):
-                self.joints.auto_sweep = False
-                ang = self.joints.adjust_active(15.0 if shift else 5.0)
-                self._apply_current_pose_and_face()
-                sp = self.joints.current_spec
-                ax = sp.axes[self.joints.active_axis]
-                self._set_toast(f"{sp.label}.{ax.label}: {ang:+.1f} deg")
+                if ctrl:
+                    self.camera.slide_screen(0.0, -(0.14 if shift else 0.06), ref_span=self._pan_ref_span())
+                    self._frame_dirty = True
+                else:
+                    self.joints.auto_sweep = False
+                    ang = self.joints.adjust_active(15.0 if shift else 5.0)
+                    self._apply_current_pose_and_face()
+                    sp = self.joints.current_spec
+                    ax = sp.axes[self.joints.active_axis]
+                    self._set_toast(f"{sp.label}.{ax.label}: {ang:+.1f} deg")
             elif key == getattr(win_mod, "K_DOWN", 1073741905):
-                self.joints.auto_sweep = False
-                ang = self.joints.adjust_active(-(15.0 if shift else 5.0))
-                self._apply_current_pose_and_face()
-                sp = self.joints.current_spec
-                ax = sp.axes[self.joints.active_axis]
-                self._set_toast(f"{sp.label}.{ax.label}: {ang:+.1f} deg")
+                if ctrl:
+                    self.camera.slide_screen(0.0, 0.14 if shift else 0.06, ref_span=self._pan_ref_span())
+                    self._frame_dirty = True
+                else:
+                    self.joints.auto_sweep = False
+                    ang = self.joints.adjust_active(-(15.0 if shift else 5.0))
+                    self._apply_current_pose_and_face()
+                    sp = self.joints.current_spec
+                    ax = sp.axes[self.joints.active_axis]
+                    self._set_toast(f"{sp.label}.{ax.label}: {ang:+.1f} deg")
+            elif key == getattr(win_mod, "K_d", ord("d")):
+                dm = self.camera.toggle_drag_mode()
+                self._set_toast(
+                    "Drag Mode: SLIDE / PAN (Left-Drag moves character)"
+                    if dm == "pan"
+                    else "Drag Mode: ORBIT 360 deg"
+                )
+            elif key in (getattr(win_mod, "K_0", ord("0")), getattr(win_mod, "K_KP0", 1073741912)):
+                self.camera.reset_pan()
+                self._set_toast("Character Centered")
+            elif uni in ("-", "_") or key == ord("-"):
+                self.camera.zoom(-1.0)
+                self._frame_dirty = True
+            elif uni in ("=", "+") or key == ord("="):
+                self.camera.zoom(1.0)
+                self._frame_dirty = True
             elif key == getattr(win_mod, "K_x", ord("x")):
                 ai = self.joints.set_axis(0)
                 self._set_toast(f"{self.joints.current_spec.label} Axis: {self.joints.current_spec.axes[ai].label}")
