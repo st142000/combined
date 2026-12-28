@@ -54,6 +54,7 @@ from .delta_mush import (
     apply_delta_mush_numba,
     build_body_delta_mush_weights,
     precompute_delta_mush,
+    relax_sharp_joint_creases_numba,
 )
 from .skinning import (
     compute_normals_numba,
@@ -1979,8 +1980,23 @@ def build_bare_anatomical_body(
     dm_weights = build_body_delta_mush_weights(
         body_region_id, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, n_diffuse=3,
     )
+    # Shoulder/axilla crease-opener mask: torso + proximal upper arms (`s_arm < 0.62 * uarm_len`),
+    # strictly excluding elbows & welded head so human elbow V-creases stay crisp!
+    sh_l0 = mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_L"]]
+    sh_r0 = mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_R"]]
+    ax_l0 = mesh.rest_pose.bone_dirs[BONE_INDEX["upper_arm_L"]]
+    ax_r0 = mesh.rest_pose.bone_dirs[BONE_INDEX["upper_arm_R"]]
+    ul_dm = float(mesh.rest_pose.uarm_len)
+    s_l_dm = (mesh.sim_verts - sh_l0[None, :]) @ ax_l0
+    s_r_dm = (mesh.sim_verts - sh_r0[None, :]) @ ax_r0
+    crease_mask = (
+        (body_region_id == 0)
+        | ((body_region_id == 1) & (s_l_dm < ul_dm * 0.62))
+        | ((body_region_id == 2) & (s_r_dm < ul_dm * 0.62))
+    )
     delta_mush = precompute_delta_mush(
-        mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_weights, n_iters=8, lam=0.50,
+        mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_weights,
+        n_iters=8, lam=0.50, crease_vert_mask=crease_mask,
     )
 
     return BareBodyData(
@@ -2168,8 +2184,19 @@ def deform_bare_body_3d(
             body.body_region_id, m_data.bone_ids, m_data.bone_weights,
             body.nbr_offsets, body.nbr_indices, n_diffuse=3,
         )
+        sh_l0 = rp.bone_heads[BONE_INDEX["upper_arm_L"]]
+        sh_r0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]]
+        ax_l0 = rp.bone_dirs[BONE_INDEX["upper_arm_L"]]
+        ax_r0 = rp.bone_dirs[BONE_INDEX["upper_arm_R"]]
+        ul_dm = float(rp.uarm_len)
+        c_mask_l = (
+            (body.body_region_id == 0)
+            | ((body.body_region_id == 1) & (((m_data.sim_verts - sh_l0[None, :]) @ ax_l0) < ul_dm * 0.62))
+            | ((body.body_region_id == 2) & (((m_data.sim_verts - sh_r0[None, :]) @ ax_r0) < ul_dm * 0.62))
+        )
         dm_data = precompute_delta_mush(
-            m_data.sim_verts, m_data.sim_tris, body.nbr_offsets, body.nbr_indices, dm_w, n_iters=8, lam=0.50,
+            m_data.sim_verts, m_data.sim_tris, body.nbr_offsets, body.nbr_indices, dm_w,
+            n_iters=8, lam=0.50, crease_vert_mask=c_mask_l,
         )
         body.delta_mush = dm_data
 
@@ -2195,6 +2222,7 @@ def deform_bare_body_3d(
             dm_data.deltas,
             dm_data.n_iters,
             dm_data.lam,
+            dm_data.rest_edge_len,
         )
 
     # Stage 3: Anatomical Straight-Bone Elbow Bisector Flesh-on-Flesh Contact + Crisp Bony Olecranon
@@ -2249,16 +2277,10 @@ def deform_bare_body_3d(
         s_verts, m_data.sim_verts, body.body_region_id, arm_frames, ar, 0,
     )
 
-    # Stage 4: Pose-gated adducted-armpit crease smoothing (strictly 0 at Rest!), ribcage anti-clip, & hand fairing
-    if sh_deflect_max > 0.08 and len(body.armpit_fair_idx) > 0:
-        u_pit = min(1.0, (sh_deflect_max - 0.08) / 0.25)
-        lam_pit = 0.44 * (u_pit * u_pit * (3.0 - 2.0 * u_pit))
-        s_verts = enforce_armpit_smooth_numba(
-            s_verts, body.nbr_offsets, body.nbr_indices,
-            body.armpit_fair_idx, body.armpit_fair_side, body.armpit_fair_pit_w, body.armpit_fair_top_w,
-            posed_arm_pts[0], posed_arm_pts[1], posed_arm_pts[2], posed_arm_pts[3],
-            chest_up, 14, lam_pit,
-        )
+    # Stage 4: Dihedral-guided shoulder/axilla crease opener (0.0000u at Rest, <= 0.05u max shift),
+    # ribcage anti-clipping, & subtle hand fairing
+    if len(dm_data.crease_edges) > 0:
+        s_verts = relax_sharp_joint_creases_numba(s_verts, dm_data.crease_edges, 0.5299, 6, 0.30)
 
     s_verts = project_bare_arms_outside_ribcage_numba(
         s_verts, body.body_region_id, t_pos,

@@ -639,85 +639,133 @@ def solve_cloth_xpbd_clearance_numba(
             b_eff_len[b_i] = l0
             b_comp_eff[b_i] = bend_compliance[b_i]
 
-    lam_e = np.zeros(e_cnt, dtype=np.float32)
-    lam_b = np.zeros(b_cnt, dtype=np.float32)
+    # FIZT-Style Multi-Substep XPBD (Phase 86 — Macklin et al. "Small Steps in Physics Simulation"):
+    n_substeps = 3 if n_iters >= 3 else max(1, n_iters)
+    sub_iters = max(1, (n_iters + n_substeps - 1) // n_substeps)
+    sub_comp_mul = float(n_substeps)
+    teth_sub_mul = 0.24 / float(n_substeps)
+    k_nbr_sub = bind_nbr_tris.shape[1]
 
-    for _it in range(n_iters):
+    lam_e = np.empty(e_cnt, dtype=np.float32)
+    lam_b = np.empty(b_cnt, dtype=np.float32)
+
+    for _ss in range(n_substeps):
         for e in range(e_cnt):
-            a = edge_pairs[e, 0]
-            b = edge_pairs[e, 1]
-            wa = inv_m[a]
-            wb = inv_m[b]
-            wsum = wa + wb
-            if wsum <= 1e-6:
-                continue
-            dx = p[a, 0] - p[b, 0]
-            dy = p[a, 1] - p[b, 1]
-            dz = p[a, 2] - p[b, 2]
-            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-            if dist <= 1e-6:
-                continue
-            c_val = dist - e_eff_len[e]
-            alpha = e_comp_eff[e] * (12.0 if c_val < 0.0 else 1.0)
-            dlam = (-c_val - alpha * lam_e[e]) / (wsum + alpha)
-            lam_e[e] += dlam
-            s_corr = dlam / dist
-            p[a, 0] += dx * (s_corr * wa)
-            p[a, 1] += dy * (s_corr * wa)
-            p[a, 2] += dz * (s_corr * wa)
-            p[b, 0] -= dx * (s_corr * wb)
-            p[b, 1] -= dy * (s_corr * wb)
-            p[b, 2] -= dz * (s_corr * wb)
-
+            lam_e[e] = 0.0
         for b_i in range(b_cnt):
-            a = bend_pairs[b_i, 0]
-            b = bend_pairs[b_i, 1]
-            wa = inv_m[a]
-            wb = inv_m[b]
-            wsum = wa + wb
-            if wsum <= 1e-6:
-                continue
-            dx = p[a, 0] - p[b, 0]
-            dy = p[a, 1] - p[b, 1]
-            dz = p[a, 2] - p[b, 2]
-            dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-            if dist <= 1e-6:
-                continue
-            c_val = dist - b_eff_len[b_i]
-            alpha = b_comp_eff[b_i]
-            dlam = (-c_val - alpha * lam_b[b_i]) / (wsum + alpha)
-            lam_b[b_i] += dlam
-            s_corr = dlam / dist
-            p[a, 0] += dx * (s_corr * wa)
-            p[a, 1] += dy * (s_corr * wa)
-            p[a, 2] += dz * (s_corr * wa)
-            p[b, 0] -= dx * (s_corr * wb)
-            p[b, 1] -= dy * (s_corr * wb)
-            p[b, 2] -= dz * (s_corr * wb)
+            lam_b[b_i] = 0.0
 
-        for i in range(n):
-            k_t = tether_stiffness[i] * 0.24
-            p[i, 0] += (target_pos[i, 0] - p[i, 0]) * k_t
-            p[i, 1] += (target_pos[i, 1] - p[i, 1]) * k_t
-            p[i, 2] += (target_pos[i, 2] - p[i, 2]) * k_t
-            is_lin_i = 1 if is_lining[i] else 0
-            s_rest_i = float(s_rest_arr[i])
-            d_comp_i = d_comp_l if region_tag[i] == 1 else d_comp_r
-            px, py, pz = _project_cloth_vertex_clearance(
-                p[i, 0], p[i, 1], p[i, 2],
-                b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
-                b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
-                bind_min_clear[i], region_tag[i], is_lin_i,
-                t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
-                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, s_rest_i, uarm_len_r, d_comp_i,
-            )
-            if use_thigh_col:
-                px, py, pz = _project_skirt_thigh_capsule_scalar(
-                    px, py, pz, rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
-                    region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
-                    thigh_pts, leg_r, flex_l, flex_r,
+        for _it in range(sub_iters):
+            for e in range(e_cnt):
+                a = edge_pairs[e, 0]
+                b = edge_pairs[e, 1]
+                wa = inv_m[a]
+                wb = inv_m[b]
+                wsum = wa + wb
+                if wsum <= 1e-6:
+                    continue
+                dx = p[a, 0] - p[b, 0]
+                dy = p[a, 1] - p[b, 1]
+                dz = p[a, 2] - p[b, 2]
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if dist <= 1e-6:
+                    continue
+                c_val = dist - e_eff_len[e]
+                alpha = e_comp_eff[e] * sub_comp_mul * (12.0 if c_val < 0.0 else 1.0)
+                dlam = (-c_val - alpha * lam_e[e]) / (wsum + alpha)
+                lam_e[e] += dlam
+                s_corr = dlam / dist
+                p[a, 0] += dx * (s_corr * wa)
+                p[a, 1] += dy * (s_corr * wa)
+                p[a, 2] += dz * (s_corr * wa)
+                p[b, 0] -= dx * (s_corr * wb)
+                p[b, 1] -= dy * (s_corr * wb)
+                p[b, 2] -= dz * (s_corr * wb)
+
+            for b_i in range(b_cnt):
+                a = bend_pairs[b_i, 0]
+                b = bend_pairs[b_i, 1]
+                wa = inv_m[a]
+                wb = inv_m[b]
+                wsum = wa + wb
+                if wsum <= 1e-6:
+                    continue
+                dx = p[a, 0] - p[b, 0]
+                dy = p[a, 1] - p[b, 1]
+                dz = p[a, 2] - p[b, 2]
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if dist <= 1e-6:
+                    continue
+                c_val = dist - b_eff_len[b_i]
+                alpha = b_comp_eff[b_i] * sub_comp_mul
+                dlam = (-c_val - alpha * lam_b[b_i]) / (wsum + alpha)
+                lam_b[b_i] += dlam
+                s_corr = dlam / dist
+                p[a, 0] += dx * (s_corr * wa)
+                p[a, 1] += dy * (s_corr * wa)
+                p[a, 2] += dz * (s_corr * wa)
+                p[b, 0] -= dx * (s_corr * wb)
+                p[b, 1] -= dy * (s_corr * wb)
+                p[b, 2] -= dz * (s_corr * wb)
+
+            for i in range(n):
+                k_t = tether_stiffness[i] * teth_sub_mul
+                p[i, 0] += (target_pos[i, 0] - p[i, 0]) * k_t
+                p[i, 1] += (target_pos[i, 1] - p[i, 1]) * k_t
+                p[i, 2] += (target_pos[i, 2] - p[i, 2]) * k_t
+                is_lin_i = 1 if is_lining[i] else 0
+                s_rest_i = float(s_rest_arr[i])
+                d_comp_i = d_comp_l if region_tag[i] == 1 else d_comp_r
+                px, py, pz = _project_cloth_vertex_clearance(
+                    p[i, 0], p[i, 1], p[i, 2],
+                    b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
+                    b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+                    bind_min_clear[i], region_tag[i], is_lin_i,
+                    t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, s_rest_i, uarm_len_r, d_comp_i,
                 )
-            p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+                if use_thigh_col:
+                    px, py, pz = _project_skirt_thigh_capsule_scalar(
+                        px, py, pz, rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
+                        region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
+                        thigh_pts, leg_r, flex_l, flex_r,
+                    )
+                p[i, 0], p[i, 1], p[i, 2] = px, py, pz
+
+        if k_nbr_sub > 0:
+            for i in range(n):
+                px, py, pz = p[i, 0], p[i, 1], p[i, 2]
+                h_req = bind_min_clear[i]
+                best_d2 = 1e20
+                best_qx, best_qy, best_qz = 0.0, 0.0, 0.0
+                best_nx, best_ny, best_nz = 0.0, 0.0, 1.0
+                for kk in range(k_nbr_sub):
+                    ti = bind_nbr_tris[i, kk]
+                    ia = body_tris[ti, 0]
+                    ib = body_tris[ti, 1]
+                    ic = body_tris[ti, 2]
+                    qx, qy, qz, u_b, v_b, w_b = _closest_pt_on_tri_scalar(
+                        px, py, pz,
+                        body_verts[ia, 0], body_verts[ia, 1], body_verts[ia, 2],
+                        body_verts[ib, 0], body_verts[ib, 1], body_verts[ib, 2],
+                        body_verts[ic, 0], body_verts[ic, 1], body_verts[ic, 2],
+                    )
+                    ddx, ddy, ddz = px - qx, py - qy, pz - qz
+                    d2 = ddx * ddx + ddy * ddy + ddz * ddz
+                    if d2 < best_d2:
+                        best_d2 = d2
+                        best_qx, best_qy, best_qz = qx, qy, qz
+                        nx = u_b * body_norms[ia, 0] + v_b * body_norms[ib, 0] + w_b * body_norms[ic, 0]
+                        ny = u_b * body_norms[ia, 1] + v_b * body_norms[ib, 1] + w_b * body_norms[ic, 1]
+                        nz = u_b * body_norms[ia, 2] + v_b * body_norms[ib, 2] + w_b * body_norms[ic, 2]
+                        nl = max(1e-6, math.sqrt(nx * nx + ny * ny + nz * nz))
+                        best_nx, best_ny, best_nz = nx / nl, ny / nl, nz / nl
+                sd_s = (px - best_qx) * best_nx + (py - best_qy) * best_ny + (pz - best_qz) * best_nz
+                if sd_s < h_req:
+                    corr_s = (h_req - sd_s) * 0.90
+                    p[i, 0] = px + best_nx * corr_s
+                    p[i, 1] = py + best_ny * corr_s
+                    p[i, 2] = pz + best_nz * corr_s
 
     # Volume-preserving Taubin (lambda=+0.44, mu=-0.41) cloth fairing:
     # Kills high-frequency creases while preserving sleeve cylinder radius (ZERO hourglass necking behind cuff!)
@@ -906,17 +954,61 @@ def solve_cloth_xpbd_clearance_numba(
                             )
                     p[i, 0], p[i, 1], p[i, 2] = px, py, pz
 
+    # Bent-elbow sleeve fold fairing (Phase 85b):
+    # On bent long/3q/rolled sleeves (`d_comp_l > 0` or `d_comp_r > 0`), runs 14 light volume-preserving
+    # Taubin passes strictly over the elbow bend band (`|s - uarm_len| < 1.15 * d_comp`) so woven cloth
+    # bridges smoothly over the inner V-crook with zero tucked-ring normal inversion!
+    if is_long_sleeve == 1 and (d_comp_l > 0.1 or d_comp_r > 0.1):
+        for _eb in range(14):
+            eb_mul = 0.46 if (_eb % 2 == 0) else -0.34
+            for i in range(n):
+                reg_i = region_tag[i]
+                dc_i = d_comp_l if reg_i == 1 else (d_comp_r if reg_i == 2 else 0.0)
+                if dc_i <= 0.1 or is_lining[i]:
+                    tmp[i, 0], tmp[i, 1], tmp[i, 2] = p[i, 0], p[i, 1], p[i, 2]
+                    continue
+                d_el_i = abs(float(s_rest_arr[i]) - uarm_len_r)
+                if d_el_i >= dc_i * 1.15:
+                    tmp[i, 0], tmp[i, 1], tmp[i, 2] = p[i, 0], p[i, 1], p[i, 2]
+                    continue
+                s0 = fair_offsets[i]
+                s1 = fair_offsets[i + 1]
+                deg = s1 - s0
+                if deg <= 0:
+                    tmp[i, 0], tmp[i, 1], tmp[i, 2] = p[i, 0], p[i, 1], p[i, 2]
+                    continue
+                u_eb = 1.0 - d_el_i / (dc_i * 1.15)
+                w_eb = u_eb * u_eb * (3.0 - 2.0 * u_eb)
+                ax_m = 0.0
+                ay_m = 0.0
+                az_m = 0.0
+                for j in range(s0, s1):
+                    nb = fair_nbrs[j]
+                    ax_m += p[nb, 0]
+                    ay_m += p[nb, 1]
+                    az_m += p[nb, 2]
+                inv_d = 1.0 / float(deg)
+                k_eb = eb_mul * w_eb
+                tmp[i, 0] = p[i, 0] + k_eb * (ax_m * inv_d - p[i, 0])
+                tmp[i, 1] = p[i, 1] + k_eb * (ay_m * inv_d - p[i, 1])
+                tmp[i, 2] = p[i, 2] + k_eb * (az_m * inv_d - p[i, 2])
+            for i in range(n):
+                p[i, 0], p[i, 1], p[i, 2] = tmp[i, 0], tmp[i, 1], tmp[i, 2]
+
     # Final exact K-triangle local neighborhood hard-clearance pass:
-    # Projects every cloth vertex strictly outside ALL `K = 6` nearest posed bare-body triangles
-    # (prevents neighboring bulging axilla/chest/shoulder triangles from EVER peeking through cloth in any pose!)
+    # Projects every cloth vertex strictly outside ALL `K = 12` nearest posed bare-body triangles,
+    # with horizontal slit-mouth escape (`±chest_fwd`) when trapped between opposing arm & ribcage walls!
     k_nbr = bind_nbr_tris.shape[1]
-    for _kp in range(6):
+    cfx_k, cfy_k, cfz_k = chest_fwd[0], chest_fwd[1], chest_fwd[2]
+    for _kp in range(10):
         for i in range(n):
             px, py, pz = p[i, 0], p[i, 1], p[i, 2]
             h_req = bind_min_clear[i]
             best_d2 = 1e20
             best_qx, best_qy, best_qz = 0.0, 0.0, 0.0
             best_nx, best_ny, best_nz = 0.0, 0.0, 1.0
+            sec_d2 = 1e20
+            sec_nx, sec_ny, sec_nz = 0.0, 0.0, 1.0
             for kk in range(k_nbr):
                 ti = bind_nbr_tris[i, kk]
                 ia = body_tris[ti, 0]
@@ -931,6 +1023,9 @@ def solve_cloth_xpbd_clearance_numba(
                 ddx, ddy, ddz = px - qx, py - qy, pz - qz
                 d2 = ddx * ddx + ddy * ddy + ddz * ddz
                 if d2 < best_d2:
+                    if best_d2 < 1e19:
+                        sec_d2 = best_d2
+                        sec_nx, sec_ny, sec_nz = best_nx, best_ny, best_nz
                     best_d2 = d2
                     best_qx, best_qy, best_qz = qx, qy, qz
                     nx = u_b * body_norms[ia, 0] + v_b * body_norms[ib, 0] + w_b * body_norms[ic, 0]
@@ -938,12 +1033,26 @@ def solve_cloth_xpbd_clearance_numba(
                     nz = u_b * body_norms[ia, 2] + v_b * body_norms[ib, 2] + w_b * body_norms[ic, 2]
                     nl = max(1e-6, math.sqrt(nx * nx + ny * ny + nz * nz))
                     best_nx, best_ny, best_nz = nx / nl, ny / nl, nz / nl
+                elif d2 < sec_d2:
+                    nx2 = u_b * body_norms[ia, 0] + v_b * body_norms[ib, 0] + w_b * body_norms[ic, 0]
+                    ny2 = u_b * body_norms[ia, 1] + v_b * body_norms[ib, 1] + w_b * body_norms[ic, 1]
+                    nz2 = u_b * body_norms[ia, 2] + v_b * body_norms[ib, 2] + w_b * body_norms[ic, 2]
+                    nl2 = max(1e-6, math.sqrt(nx2 * nx2 + ny2 * ny2 + nz2 * nz2))
+                    if (nx2 / nl2) * best_nx + (ny2 / nl2) * best_ny + (nz2 / nl2) * best_nz < -0.25:
+                        sec_d2 = d2
+                        sec_nx, sec_ny, sec_nz = nx2 / nl2, ny2 / nl2, nz2 / nl2
             sd_k = (px - best_qx) * best_nx + (py - best_qy) * best_ny + (pz - best_qz) * best_nz
             if sd_k < h_req:
                 corr_k = (h_req - sd_k) * 1.06
-                p[i, 0] = px + best_nx * corr_k
-                p[i, 1] = py + best_ny * corr_k
-                p[i, 2] = pz + best_nz * corr_k
+                if sec_d2 < (h_req * 4.5) * (h_req * 4.5) and (best_nx * sec_nx + best_ny * sec_ny + best_nz * sec_nz) < -0.25:
+                    fwd_sgn = -1.0 if ((px - t_pos[0]) * cfx_k + (py - t_pos[1]) * cfy_k + (pz - t_pos[2]) * cfz_k) < -0.05 else 1.0
+                    p[i, 0] = px + best_nx * (corr_k * 0.45) + cfx_k * (fwd_sgn * max(corr_k * 1.65, h_req * 0.85))
+                    p[i, 1] = py + best_ny * (corr_k * 0.45) + cfy_k * (fwd_sgn * max(corr_k * 1.65, h_req * 0.85))
+                    p[i, 2] = pz + best_nz * (corr_k * 0.45) + cfz_k * (fwd_sgn * max(corr_k * 1.65, h_req * 0.85))
+                else:
+                    p[i, 0] = px + best_nx * corr_k
+                    p[i, 1] = py + best_ny * corr_k
+                    p[i, 2] = pz + best_nz * corr_k
 
     if use_thigh_col:
         for i in range(n):

@@ -352,9 +352,9 @@ def apply_elbow_bisector_contact_numba(
             u_th = 1.0
         w_th = u_th * u_th * (3.0 - 2.0 * u_th)
 
-        pad = (0.115 if is_cloth == 1 else 0.080) * arm_r * sin_h
+        pad = (0.26 if is_cloth == 1 else 0.080) * arm_r * sin_h
         olec_amp = (0.145 if is_cloth == 1 else 0.135) * arm_r * sin_h * w_th
-        lat_gain = 0.28 if is_cloth == 1 else 0.32
+        lat_gain = 0.20 if is_cloth == 1 else 0.32
         d_min = -L1 * 0.72
         d_max = L2 * 0.65
 
@@ -382,23 +382,46 @@ def apply_elbow_bisector_contact_numba(
                 if u_in > 1.0:
                     u_in = 1.0
                 w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_th
-                t_side = math.tanh(dz / (0.28 * arm_r))
-                push_n = 0.0
-                if dz < 0.0:
-                    lim_u = -pad * (-t_side)
-                    if proj_bis > lim_u:
-                        push_n = -(proj_bis - lim_u) * w_in
-                elif dz > 0.0:
-                    lim_f = pad * t_side
-                    if proj_bis < lim_f:
-                        push_n = (lim_f - proj_bis) * w_in
-                if abs(push_n) > 1e-6:
-                    comp_mag = abs(push_n)
-                    lat_dir = math.tanh(proj_lat / (0.35 * arm_r))
-                    lat_shift = lat_gain * comp_mag * lat_dir
-                    out[i, 0] += push_n * nbx + lat_shift * hax
-                    out[i, 1] += push_n * nby + lat_shift * hay
-                    out[i, 2] += push_n * nbz + lat_shift * haz
+                if is_cloth == 1:
+                    # Fabric sleeve inner-crook cushion:
+                    # 1. Keep axial sleeve rings strictly ordered along n_bis (`min_sep` monotonic in |dz|)
+                    # 2. Lift the inner-crease ring outward along `-b_out` (into the open crook, away from E!)
+                    #    so adjacent rings never pile onto one point or invert their vertex normals.
+                    min_sep = min(abs(dz) * 0.55, pad * (0.40 + 0.60 * math.tanh(abs(dz) / (0.65 * arm_r))))
+                    push_n = 0.0
+                    if dz < -0.05:
+                        if proj_bis > -min_sep:
+                            push_n = -(proj_bis + min_sep) * w_in
+                    elif dz > 0.05:
+                        if proj_bis < min_sep:
+                            push_n = (min_sep - proj_bis) * w_in
+                    fold_w = math.exp(-0.5 * (dz / (0.68 * arm_r)) ** 2) * w_in
+                    fold_crook = -0.46 * arm_r * sin_h * fold_w
+                    if abs(push_n) > 1e-6 or abs(fold_crook) > 1e-6:
+                        comp_mag = abs(push_n)
+                        lat_dir = math.tanh(proj_lat / (0.35 * arm_r))
+                        lat_shift = lat_gain * comp_mag * lat_dir
+                        out[i, 0] += push_n * nbx + lat_shift * hax + fold_crook * box
+                        out[i, 1] += push_n * nby + lat_shift * hay + fold_crook * boy
+                        out[i, 2] += push_n * nbz + lat_shift * haz + fold_crook * boz
+                else:
+                    t_side = math.tanh(dz / (0.28 * arm_r))
+                    push_n = 0.0
+                    if dz < 0.0:
+                        lim_u = -pad * (-t_side)
+                        if proj_bis > lim_u:
+                            push_n = -(proj_bis - lim_u) * w_in
+                    elif dz > 0.0:
+                        lim_f = pad * t_side
+                        if proj_bis < lim_f:
+                            push_n = (lim_f - proj_bis) * w_in
+                    if abs(push_n) > 1e-6:
+                        comp_mag = abs(push_n)
+                        lat_dir = math.tanh(proj_lat / (0.35 * arm_r))
+                        lat_shift = lat_gain * comp_mag * lat_dir
+                        out[i, 0] += push_n * nbx + lat_shift * hax
+                        out[i, 1] += push_n * nby + lat_shift * hay
+                        out[i, 2] += push_n * nbz + lat_shift * haz
 
             if proj_out > 0.12 * arm_r and abs(dz) < 0.95 * arm_r:
                 u_o1 = 1.0 - abs(dz) / (0.95 * arm_r)
@@ -563,9 +586,246 @@ def apply_csr_stencil_numba(
     return out
 
 
+@jit_fast(cache=True)
+def apply_leg_anatomy_numba(
+    verts: np.ndarray,
+    rest_verts: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    leg_frames: np.ndarray,
+    pel_down: np.ndarray,
+    pel_back: np.ndarray,
+    leg_bone_cfg: np.ndarray,
+    torso_h: float,
+    leg_r: float,
+) -> np.ndarray:
+    """
+    Unified anatomical lower-body contact & soft-tissue conservation over CoR + Delta Mush:
+      1. Knee bisector popliteal cushion + anterior patella contour (straight femur/tibia shafts,
+         smooth back-of-knee trouser fold at 90..135 deg flexion, zero self-penetration).
+      2. Seated weight-bearing flat glute support, incompressible posterior fullness, and anterior
+         inguinal groin crease fillet strictly on forward hip flexion (`hip_flex_fwd > 0.14`,
+         exact `0.0000u` at Rest/Idle/Walk).
+    """
+    out = verts.copy()
+    n_v = out.shape[0]
+    if leg_r <= 1e-4 or n_v <= 0:
+        return out
+
+    pbx, pby, pbz = pel_back[0], pel_back[1], pel_back[2]
+    b_fl = leg_bone_cfg[3]
+    b_fr = leg_bone_cfg[7]
+
+    for sd in range(2):
+        sx = -1.0 if sd == 0 else 1.0
+        tb = leg_bone_cfg[sd * 4 + 0]
+        twb = leg_bone_cfg[sd * 4 + 1]
+        sb = leg_bone_cfg[sd * 4 + 2]
+
+        H0x, H0y, H0z = leg_frames[sd, 0, 0], leg_frames[sd, 0, 1], leg_frames[sd, 0, 2]
+        ax0x, ax0y, ax0z = leg_frames[sd, 1, 0], leg_frames[sd, 1, 1], leg_frames[sd, 1, 2]
+        Hx, Hy, Hz = leg_frames[sd, 2, 0], leg_frames[sd, 2, 1], leg_frames[sd, 2, 2]
+        Kx, Ky, Kz = leg_frames[sd, 3, 0], leg_frames[sd, 3, 1], leg_frames[sd, 3, 2]
+        box, boy, boz = leg_frames[sd, 4, 0], leg_frames[sd, 4, 1], leg_frames[sd, 4, 2]
+        nbx, nby, nbz = leg_frames[sd, 5, 0], leg_frames[sd, 5, 1], leg_frames[sd, 5, 2]
+        hax, hay, haz = leg_frames[sd, 6, 0], leg_frames[sd, 6, 1], leg_frames[sd, 6, 2]
+        ohx, ohy, ohz = leg_frames[sd, 7, 0], leg_frames[sd, 7, 1], leg_frames[sd, 7, 2]
+        L1 = leg_frames[sd, 8, 0]
+        L2 = leg_frames[sd, 8, 1]
+        theta_k = leg_frames[sd, 8, 2]
+        hip_flex_fwd = leg_frames[sd, 9, 0]
+        knee_act = leg_frames[sd, 9, 1] > 0.5
+        seat_act = leg_frames[sd, 9, 2] > 0.5
+
+        if not knee_act and not seat_act:
+            continue
+
+        sin_kh = math.sin(0.5 * theta_k) if knee_act else 0.0
+        w_k = 0.0
+        if knee_act:
+            uk = (theta_k - 0.25) / 0.45
+            if uk < 0.0:
+                uk = 0.0
+            elif uk > 1.0:
+                uk = 1.0
+            w_k = uk * uk * (3.0 - 2.0 * uk)
+        pad_k = 0.28 * leg_r * sin_kh
+
+        w_fl = 0.0
+        if seat_act:
+            ufl = (hip_flex_fwd - 0.14) / 0.80
+            if ufl < 0.0:
+                ufl = 0.0
+            elif ufl > 1.0:
+                ufl = 1.0
+            w_fl = ufl * ufl * (3.0 - 2.0 * ufl)
+
+        y_gl_hi = -torso_h * 0.24
+        y_gl_lo = H0y - L1 * 0.380
+        seat_cap = leg_r * 0.835
+        k_soft = 0.068 * leg_r
+
+        for i in range(n_v):
+            x0 = rest_verts[i, 0]
+            y0 = rest_verts[i, 1]
+            z0 = rest_verts[i, 2]
+            if sx * x0 <= -leg_r * 0.35:
+                continue
+
+            w_leg = 0.0
+            is_ft = 0
+            for k in range(4):
+                wk = bone_weights[i, k]
+                if wk <= 1e-6:
+                    continue
+                bk = bone_ids[i, k]
+                if bk == tb or bk == twb or bk == sb:
+                    w_leg += wk
+                elif bk == b_fl or bk == b_fr:
+                    if wk > 0.15:
+                        is_ft = 1
+            if is_ft == 1:
+                continue
+
+            s_r = (x0 - H0x) * ax0x + (y0 - H0y) * ax0y + (z0 - H0z) * ax0z
+
+            # 1. Knee bisector popliteal cushion + anterior patella (strictly inside knee band, zero mid-shaft drift!)
+            if knee_act and w_leg > 0.05:
+                dz_k = s_r - L1
+                if dz_k > -L1 * 0.30 and dz_k < L2 * 0.28:
+                    rx = out[i, 0] - Kx
+                    ry = out[i, 1] - Ky
+                    rz = out[i, 2] - Kz
+                    p_bis = rx * nbx + ry * nby + rz * nbz
+                    p_out = rx * box + ry * boy + rz * boz
+                    p_lat = rx * hax + ry * hay + rz * haz
+
+                    u_in = (0.28 * leg_r - p_out) / (0.60 * leg_r)
+                    if u_in > 0.0:
+                        if u_in > 1.0:
+                            u_in = 1.0
+                        w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_k
+                        u_end = 1.0 - max(max(0.0, -dz_k / (L1 * 0.30)), max(0.0, dz_k / (L2 * 0.28)))
+                        w_end = u_end * u_end * (3.0 - 2.0 * u_end)
+                        w_in *= w_end
+                        min_sep = min(abs(dz_k) * 0.56, pad_k * (0.42 + 0.58 * math.tanh(abs(dz_k) / (0.65 * leg_r))))
+                        push_n = 0.0
+                        if dz_k < -0.05:
+                            if p_bis > -min_sep:
+                                push_n = -(p_bis + min_sep) * w_in
+                        elif dz_k > 0.05:
+                            if p_bis < min_sep:
+                                push_n = (min_sep - p_bis) * w_in
+                        fold_w = math.exp(-0.5 * (dz_k / (0.72 * leg_r)) ** 2) * w_in
+                        fold_out = -0.22 * leg_r * sin_kh * fold_w
+                        lat_shift = 0.14 * abs(push_n) * math.tanh(p_lat / (0.35 * leg_r))
+                        out[i, 0] += push_n * nbx + lat_shift * hax + fold_out * box
+                        out[i, 1] += push_n * nby + lat_shift * hay + fold_out * boy
+                        out[i, 2] += push_n * nbz + lat_shift * haz + fold_out * boz
+
+                    if p_out > 0.12 * leg_r and abs(dz_k) < 0.90 * leg_r:
+                        u_p1 = 1.0 - abs(dz_k) / (0.90 * leg_r)
+                        w_p1 = u_p1 * u_p1 * (3.0 - 2.0 * u_p1)
+                        u_p2 = (p_out - 0.12 * leg_r) / (0.62 * leg_r)
+                        if u_p2 > 1.0:
+                            u_p2 = 1.0
+                        lq = p_lat / (0.58 * leg_r)
+                        w_pat = w_p1 * u_p2 * math.exp(-0.5 * lq * lq)
+                        sh_p = 0.10 * leg_r * sin_kh * w_k * w_pat
+                        out[i, 0] += sh_p * box
+                        out[i, 1] += sh_p * boy
+                        out[i, 2] += sh_p * boz
+
+            # 2. Seated weight-bearing flat glute support, posterior fullness, & anterior groin fillet
+            if seat_act and y0 < y_gl_hi and y0 > y_gl_lo:
+                ux_g = (sx * x0 + leg_r * 0.35) / (leg_r * 0.70)
+                if ux_g > 0.0:
+                    if ux_g > 1.0:
+                        ux_g = 1.0
+                    w_sd = ux_g * ux_g * (3.0 - 2.0 * ux_g)
+                    u_lo = (s_r + leg_r * 1.45) / (leg_r * 0.85)
+                    if u_lo < 0.0:
+                        u_lo = 0.0
+                    elif u_lo > 1.0:
+                        u_lo = 1.0
+                    w_lo = u_lo * u_lo * (3.0 - 2.0 * u_lo)
+                    u_hi = (L1 * 0.380 - s_r) / (L1 * 0.036)
+                    if u_hi < 0.0:
+                        u_hi = 0.0
+                    elif u_hi > 1.0:
+                        u_hi = 1.0
+                    w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
+                    w_env = w_fl * w_sd * w_lo * w_hi
+                    if w_env > 1e-5:
+                        grx = out[i, 0] - Hx
+                        gry = out[i, 1] - Hy
+                        grz = out[i, 2] - Hz
+                        depth_seat = grx * ohx + gry * ohy + grz * ohz
+                        back_proj = grx * pbx + gry * pby + grz * pbz
+
+                        # Anterior proximal quadriceps volume conservation (`z0 > 2.5`, `s_r > 0.24*L1`):
+                        # Prevents CoR hip blending from pinching the top of the seated thigh (`-o_ht`)
+                        # inward beneath the jacket lap (keeps seated thigh top flush & void-free!).
+                        if z0 > 2.5 and s_r > L1 * 0.24:
+                            h_top = -depth_seat
+                            h_req_q = z0 * 0.96
+                            if h_top < h_req_q:
+                                u_q1 = (s_r - L1 * 0.24) / max(1e-4, L1 * 0.08)
+                                if u_q1 > 1.0:
+                                    u_q1 = 1.0
+                                w_q1 = u_q1 * u_q1 * (3.0 - 2.0 * u_q1)
+                                u_zq = (z0 - 2.5) / max(1e-4, leg_r * 0.45)
+                                if u_zq > 1.0:
+                                    u_zq = 1.0
+                                w_zq = u_zq * u_zq * (3.0 - 2.0 * u_zq)
+                                lift_q = (h_req_q - h_top) * w_fl * w_sd * w_q1 * w_hi * w_zq
+                                out[i, 0] -= lift_q * ohx
+                                out[i, 1] -= lift_q * ohy
+                                out[i, 2] -= lift_q * ohz
+
+                        # Flush flat chair-plane saturation & rear glute fullness (`z0 <= 1.5`)
+                        if z0 <= 1.5:
+                            push_up = 0.0
+                            if depth_seat > seat_cap:
+                                ex = depth_seat - seat_cap
+                                push_up = (ex - k_soft * (ex / (ex + k_soft))) * w_env
+
+                            u_bk = (back_proj - leg_r * 0.35) / (leg_r * 0.65)
+                            if u_bk < 0.0:
+                                u_bk = 0.0
+                            elif u_bk > 1.0:
+                                u_bk = 1.0
+                            w_bk = u_bk * u_bk * (3.0 - 2.0 * u_bk)
+
+                            u_sg = (leg_r * 0.90 - s_r) / (leg_r * 0.90)
+                            if u_sg < 0.0:
+                                u_sg = 0.0
+                            elif u_sg > 1.0:
+                                u_sg = 1.0
+                            w_sg = u_sg * u_sg * (3.0 - 2.0 * u_sg)
+
+                            u_bot = (depth_seat - leg_r * 0.10) / (leg_r * 0.45)
+                            if u_bot < 0.0:
+                                u_bot = 0.0
+                            elif u_bot > 1.0:
+                                u_bot = 1.0
+                            w_bot = u_bot * u_bot * (3.0 - 2.0 * u_bot)
+
+                            gap_down = max(0.0, seat_cap - depth_seat)
+                            pull_down = min(gap_down * 0.86, leg_r * 0.56) * w_env * w_bk * w_sg * w_bot
+                            bulge_back = push_up * 0.34 + leg_r * 0.20 * w_env * w_bk * w_sg
+                            dy_s = -push_up + pull_down
+                            out[i, 0] += dy_s * ohx + bulge_back * pbx
+                            out[i, 1] += dy_s * ohy + bulge_back * pby
+                            out[i, 2] += dy_s * ohz + bulge_back * pbz
+
+    return out
+
+
 __all__ = [
     "apply_csr_stencil_numba",
     "apply_elbow_bisector_contact_numba",
+    "apply_leg_anatomy_numba",
     "build_catmull_clark_stencil_csr",
     "precompute_cor_pivots",
     "skin_cor_numba",

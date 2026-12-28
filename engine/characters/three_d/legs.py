@@ -13,6 +13,19 @@ import numpy as np
 import skia
 
 from engine.core.surface import Surface, _parse_color
+from .cor_skinning import (
+    apply_leg_anatomy_numba,
+    precompute_cor_pivots,
+    skin_cor_numba,
+)
+from .delta_mush import (
+    DeltaMushData,
+    _laplacian_smooth_sparse_numba,
+    apply_delta_mush_numba,
+    build_legs_delta_mush_weights,
+    precompute_delta_mush,
+    relax_sharp_joint_creases_numba,
+)
 from .manifold import (
     BONE_INDEX,
     SkeletonRestPose,
@@ -71,6 +84,9 @@ class ConnectedLegsData:
     hip_smooth_weights: Optional[np.ndarray] = None
     psd_hip_flex_l: Optional[np.ndarray] = None
     psd_hip_flex_r: Optional[np.ndarray] = None
+    cor_pivots: Optional[np.ndarray] = None
+    has_cor: Optional[np.ndarray] = None
+    delta_mush: Optional[DeltaMushData] = None
 
 
 def _cap_16gon_quads(
@@ -504,14 +520,14 @@ def _build_single_leg_and_shoe(
     # (`+0.13*ul .. -0.14*ll`) so the knee folds smoothly without sharp popliteal creases at 90-115 deg!
     trouser_stations = [
         (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,   rz_f_top,    rz_b_top,    0.0,       0.0,                 "glute_tuck",   {t_b: 0.46, tw_b: 0.34, pel_b: 0.20}, 0.74, 0.96, False),
-        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,   rz_f_mid,    rz_b_mid,    lr * 0.07, -m_lat * lr * 0.015, "",             {t_b: 0.80, tw_b: 0.16, s_b: 0.04},   0.84, 0.99, False),
-        (hp[1] - ul * 0.72,  rx_lat_low,       rx_med_low * cc_c,   rz_f_low,    rz_b_low,    lr * 0.03, -m_lat * lr * 0.024, "",             {t_b: 0.92, s_b: 0.08},               0.82, 1.00, False),
-        (kp_y + ul * 0.13,   rx_lat_ksup,      rx_med_ksup * cc_c,  rz_f_ksup,   rz_b_ksup,   lr * 0.02, -m_lat * lr * 0.025, "",             {t_b: 0.74, s_b: 0.26},               0.70, 1.00, False),
+        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,   rz_f_mid,    rz_b_mid,    lr * 0.07, -m_lat * lr * 0.015, "",             {t_b: 0.84, tw_b: 0.16},              0.84, 0.99, False),
+        (hp[1] - ul * 0.72,  rx_lat_low,       rx_med_low * cc_c,   rz_f_low,    rz_b_low,    lr * 0.03, -m_lat * lr * 0.024, "",             {t_b: 1.00},                          0.82, 1.00, False),
+        (kp_y + ul * 0.13,   rx_lat_ksup,      rx_med_ksup * cc_c,  rz_f_ksup,   rz_b_ksup,   lr * 0.02, -m_lat * lr * 0.025, "",             {t_b: 0.76, s_b: 0.24},               0.70, 1.00, False),
         (kp_y,               rx_lat_knee,      rx_med_knee * cc_c,  rz_f_knee,   rz_b_knee,   lr * 0.015, -m_lat * lr * 0.024, "knee_patella",{t_b: 0.50, s_b: 0.50},               0.58, 1.00, False),
-        (kp_y - ll * 0.14,   rx_lat_kinf,      rx_med_kinf * cc_c,  rz_f_kinf,   rz_b_kinf,   0.0,       -m_lat * lr * 0.020, "",             {t_b: 0.26, s_b: 0.74},               0.70, 1.00, False),
-        (kp_y - ll * 0.29,   rx_lat_calfu,     rx_med_calfu * cc_c, rz_f_calfu,  rz_b_calfu,  0.0,       -m_lat * lr * 0.012, "calf_up",      {s_b: 0.93, t_b: 0.07},               0.84, 1.00, False),
-        (kp_y - ll * 0.44,   rx_lat_calfl,     rx_med_calfl * cc_c, rz_f_calfl,  rz_b_calfl,  0.0,       -m_lat * lr * 0.008, "",             {s_b: 0.98, t_b: 0.02},               0.86, 1.00, False),
-        (kp_y - ll * 0.68,   rx_lat_shin,      rx_med_shin * cc_c,  rz_f_shin,   rz_b_shin,   0.0,       -m_lat * lr * 0.004, "",             {s_b: 0.97, f_b: 0.03},               0.88, 1.00, False),
+        (kp_y - ll * 0.14,   rx_lat_kinf,      rx_med_kinf * cc_c,  rz_f_kinf,   rz_b_kinf,   0.0,       -m_lat * lr * 0.020, "",             {t_b: 0.24, s_b: 0.76},               0.70, 1.00, False),
+        (kp_y - ll * 0.29,   rx_lat_calfu,     rx_med_calfu * cc_c, rz_f_calfu,  rz_b_calfu,  0.0,       -m_lat * lr * 0.012, "calf_up",      {s_b: 1.00},                          0.84, 1.00, False),
+        (kp_y - ll * 0.44,   rx_lat_calfl,     rx_med_calfl * cc_c, rz_f_calfl,  rz_b_calfl,  0.0,       -m_lat * lr * 0.008, "",             {s_b: 1.00},                          0.86, 1.00, False),
+        (kp_y - ll * 0.68,   rx_lat_shin,      rx_med_shin * cc_c,  rz_f_shin,   rz_b_shin,   0.0,       -m_lat * lr * 0.004, "",             {s_b: 1.00},                          0.88, 1.00, False),
         (kp_y - ll * 0.84,   rx_lat_ank_n,     rx_med_ank_n * cc_c, rz_f_ank_n,  rz_b_ank_n,  0.0,       0.0,                 "",             {s_b: 0.95, f_b: 0.05},               0.90, 0.99, False),
         (hem_y,              rx_lat_ank,       rx_med_ank * cc_c,   rz_f_ank,    rz_b_ank,    0.0,       0.0,                 "cuff",         {s_b: 0.92, f_b: 0.08},               0.92, 0.98, False),
         (hem_y - lr * 0.028, rx_lat_ank * 0.98, rx_med_ank * 0.98 * cc_c, rz_f_ank * 0.98, rz_b_ank * 0.98, 0.0, 0.0,         "cuff",         {s_b: 0.90, f_b: 0.10},               0.92, 0.94, False),
@@ -1399,11 +1415,23 @@ def build_connected_legs(
         w_tot = w_prox + w_sh
         side_vidx_pair.append(np.nonzero(w_tot > 0.14)[0].astype(np.int32))
         vy_v = mesh.sim_verts[:, 1]
-        band = (w_sh < 0.02) & (vy_v < -th * 0.28) & (vy_v > hip_y - float(rest.uleg_len) * 0.44) & (np.abs(mesh.sim_verts[:, 0]) > 0.35)
+        band = (w_sh < 0.02) & (vy_v < -th * 0.28) & (vy_v > hip_y - float(rest.uleg_len) * 0.375) & ((np.abs(mesh.sim_verts[:, 0]) > 0.35) | (mesh.sim_verts[:, 2] > 2.0))
         if np.any(band):
             u_b = np.clip(((-th * 0.28) - vy_v[band]) / max(1e-4, (-th * 0.28) - (hip_y - float(rest.uleg_len) * 0.44)), 0.0, 1.0)
             w_bell = np.sin(math.pi * u_b)
             hip_sm_w[band] = np.maximum(hip_sm_w[band], (0.72 * w_bell).astype(np.float32))
+
+    cor_pivots, has_cor = _precompute_legs_cor_pivots(
+        mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights,
+        n_bones=len(rest.bone_heads),
+    )
+    dm_w_lg = build_legs_delta_mush_weights(
+        mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest, n_diffuse=2,
+    )
+    delta_mush_lg = precompute_delta_mush(
+        mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_w_lg,
+        n_iters=6, lam=0.45, crease_vert_mask=(dm_w_lg > 0.08) & (np.abs(mesh.sim_verts[:, 1] - float(rest.bone_heads[BONE_INDEX['shin_L'], 1])) < float(rest.uleg_len) * 0.28),
+    )
 
     return ConnectedLegsData(
         mesh=mesh,
@@ -1424,6 +1452,29 @@ def build_connected_legs(
         hip_smooth_weights=hip_sm_w,
         psd_hip_flex_l=_build_hip_flex_psd_deltas(mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, rest, True),
         psd_hip_flex_r=_build_hip_flex_psd_deltas(mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, rest, False),
+        cor_pivots=cor_pivots,
+        has_cor=has_cor,
+        delta_mush=delta_mush_lg,
+    )
+
+
+def _precompute_legs_cor_pivots(
+    rest_verts: np.ndarray,
+    sim_tris: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    n_bones: int,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Precomputes Le & Hodgins CoR pivots for `ConnectedLegsData`, merging co-axial
+    `thigh_twist_L/R` weights into `thigh_L/R` solely for similarity grouping so every
+    hip-socket vertex gets a smooth, jump-free femoral-head pivot (zero groin collapse!).
+    """
+    bids_m = bone_ids.copy()
+    bids_m[bids_m == BONE_INDEX["thigh_twist_L"]] = BONE_INDEX["thigh_L"]
+    bids_m[bids_m == BONE_INDEX["thigh_twist_R"]] = BONE_INDEX["thigh_R"]
+    return precompute_cor_pivots(
+        rest_verts, sim_tris, bids_m, bone_weights, n_bones=n_bones, sigma=0.10,
     )
 
 
@@ -1435,16 +1486,17 @@ def deform_connected_legs(
     dq_d: Optional[np.ndarray] = None,
     posed_quats: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Runs DQS + exact analytical leg kinematics (hip SLERP + Bishop shafts + circular-arc knee).
-
-    Matches `deform_bare_body_3d` / `deform_analytical_arms_numba` 1:1 on leg joints while keeping
-    cuffs, shoes, reverse-foot roll, and floor contact bit-exact. When pre-evaluated
-    `(dq_r, dq_d, posed_quats)` are provided, reuses the single-pass 60-bone skeletal evaluation.
+    """
+    Unified Pixar/Disney Lower-Body Deformer (Phase 86):
+      1. Center-of-Rotation (CoR) Skinning (`skin_cor_numba`) across pelvis, thighs, knees, and shoes.
+      2. Compression-Aware Tangent-Space Delta Mush (`apply_delta_mush_numba`) on hips, glutes, groin,
+         and knees while strictly locking shoes and rigid mid-thigh/mid-shin shafts (`< 1.5%` drift).
+      3. Anatomical Knee Bisector Cushion + Patella + Seated Weight-Bearing Glute Support (`apply_leg_anatomy_numba`).
+      4. Pose-gated knee/hip Taubin fairing & dihedral crease opener (`0.0000u` at Rest).
     """
     from .skinning import (
         _quat_rotate_vec,
         compute_normals_numba,
-        deform_analytical_legs_numba,
         evaluate_pose_dq_3d_ex,
         skin_dqs_numba,
         taubin_smooth_numba,
@@ -1458,7 +1510,55 @@ def deform_connected_legs(
         posed_quats = dq_r
 
     v_rest_in = m_data.sim_verts
-    s_verts = skin_dqs_numba(v_rest_in, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d)
+
+    cor_pivots = legs_data.cor_pivots
+    has_cor = legs_data.has_cor
+    if cor_pivots is None or has_cor is None or len(cor_pivots) != len(v_rest_in):
+        cor_pivots, has_cor = _precompute_legs_cor_pivots(
+            v_rest_in, m_data.sim_tris, m_data.bone_ids, m_data.bone_weights,
+            n_bones=len(rp.bone_heads),
+        )
+        legs_data.cor_pivots = cor_pivots
+        legs_data.has_cor = has_cor
+    dm_data = legs_data.delta_mush
+    if (
+        (dm_data is None or len(dm_data.weights) != len(v_rest_in))
+        and legs_data.nbr_offsets is not None
+        and legs_data.nbr_indices is not None
+    ):
+        dm_w = build_legs_delta_mush_weights(
+            v_rest_in, m_data.bone_ids, m_data.bone_weights,
+            legs_data.nbr_offsets, legs_data.nbr_indices, rp, n_diffuse=2,
+        )
+        dm_data = precompute_delta_mush(
+            v_rest_in, m_data.sim_tris, legs_data.nbr_offsets, legs_data.nbr_indices,
+            dm_w, n_iters=6, lam=0.45, crease_vert_mask=(dm_w > 0.08) & (np.abs(v_rest_in[:, 1] - float(rp.bone_heads[BONE_INDEX['shin_L'], 1])) < float(rp.uleg_len) * 0.28),
+        )
+        legs_data.delta_mush = dm_data
+
+    s_verts = skin_cor_numba(
+        v_rest_in, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d, cor_pivots, has_cor,
+    )
+
+    if (
+        dm_data is not None
+        and len(dm_data.active_idx) > 0
+        and legs_data.nbr_offsets is not None
+        and legs_data.nbr_indices is not None
+    ):
+        s_verts = apply_delta_mush_numba(
+            s_verts,
+            m_data.sim_tris,
+            legs_data.nbr_offsets,
+            legs_data.nbr_indices,
+            dm_data.active_idx,
+            dm_data.weights,
+            dm_data.ref_nbr,
+            dm_data.deltas,
+            dm_data.n_iters,
+            dm_data.lam,
+            dm_data.rest_edge_len,
+        )
 
     anchors = np.array([
         rp.bone_heads[BONE_INDEX["thigh_L"]],
@@ -1481,239 +1581,145 @@ def deform_connected_legs(
     posed_pts = skin_dqs_numba(anchors, a_bids, a_bw, dq_r, dq_d)
 
     pel_b = BONE_INDEX["pelvis"]
-    leg_params = np.zeros((56, 3), dtype=np.float32)
-    leg_quats = np.zeros((5, 4), dtype=np.float32)
     q_pel = posed_quats[pel_b].astype(np.float32)
-    leg_quats[0] = q_pel
-    bone_cfg = np.array([
-        pel_b,
+    pel_down = _quat_rotate_vec(q_pel, np.array([0.0, -1.0, 0.0], dtype=np.float32)).astype(np.float64)
+    pel_back = _quat_rotate_vec(q_pel, np.array([0.0, 0.0, -1.0], dtype=np.float32)).astype(np.float64)
+    pel_fwd = -pel_back
+
+    leg_frames = np.zeros((2, 10, 3), dtype=np.float32)
+    leg_bone_cfg = np.array([
         BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"],
         BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"],
     ], dtype=np.int32)
 
-    f0 = np.array([0.0, 0.0, 1.0], dtype=np.float32)
-    hip_flex_max = 0.0
-
-    for sd, t_k, tw_k, s_k, f_k, hi_i, ki_i, ai_i in (
-        (0, "thigh_L", "thigh_twist_L", "shin_L", "foot_L", 0, 1, 2),
-        (1, "thigh_R", "thigh_twist_R", "shin_R", "foot_R", 3, 4, 5),
+    for sd, t_k, s_k, f_k, hi_i, ki_i, ai_i in (
+        (0, "thigh_L", "shin_L", "foot_L", 0, 1, 2),
+        (1, "thigh_R", "shin_R", "foot_R", 3, 4, 5),
     ):
-        t_b, tw_b, s_b, f_b = BONE_INDEX[t_k], BONE_INDEX[tw_k], BONE_INDEX[s_k], BONE_INDEX[f_k]
-        q_t = posed_quats[t_b].astype(np.float32)
-        q_tw = posed_quats[tw_b].astype(np.float32)
-        q_s = posed_quats[s_b].astype(np.float32)
-        leg_quats[1 + sd * 2] = q_t
-        leg_quats[2 + sd * 2] = q_tw
-
-        dot_hp = min(1.0, abs(float(np.dot(q_pel.astype(np.float64), q_t.astype(np.float64)))))
-        hip_flex_max = max(hip_flex_max, 2.0 * math.acos(dot_hp))
-
+        t_b, s_b, f_b = BONE_INDEX[t_k], BONE_INDEX[s_k], BONE_INDEX[f_k]
         H0 = rp.bone_heads[t_b].astype(np.float64)
         K0 = rp.bone_heads[s_b].astype(np.float64)
         A0 = rp.bone_heads[f_b].astype(np.float64)
-        t0 = K0 - H0
-        L1 = max(1e-5, float(np.linalg.norm(t0)))
-        t0 /= L1
+        ax0 = K0 - H0
+        L1 = max(1e-5, float(np.linalg.norm(ax0)))
+        ax0 /= L1
         L2 = max(1e-5, float(np.linalg.norm(A0 - K0)))
 
         H = posed_pts[hi_i].astype(np.float64)
         K = posed_pts[ki_i].astype(np.float64)
         A = posed_pts[ai_i].astype(np.float64)
         t1 = K - H
-        L1p = max(1e-5, float(np.linalg.norm(t1)))
-        t1 /= L1p
+        t1 /= max(1e-5, float(np.linalg.norm(t1)))
         t2 = A - K
-        L2p = max(1e-5, float(np.linalg.norm(t2)))
-        t2 /= L2p
+        t2 /= max(1e-5, float(np.linalg.norm(t2)))
 
-        cos_th = float(np.clip(np.dot(t1, t2), -0.96, 1.0))
-        theta = math.acos(cos_th)
-        h_vec = np.cross(t1, t2)
-        h_norm = float(np.linalg.norm(h_vec))
-        if h_norm > 1e-4:
-            h_ax = h_vec / h_norm
-            o1 = np.cross(h_ax, t1); o1 /= max(1e-8, float(np.linalg.norm(o1)))
-            o2 = np.cross(h_ax, t2); o2 /= max(1e-8, float(np.linalg.norm(o2)))
-            if float(np.dot(o1, t1 - t2)) < 0.0:
-                h_ax, o1, o2 = -h_ax, -o1, -o2
+        hip_flex_fwd = max(0.0, math.atan2(float(np.dot(t1, pel_fwd)), float(np.dot(t1, pel_down))))
+        theta_k = math.acos(float(np.clip(np.dot(t1, t2), -0.99, 1.0)))
+
+        hv = np.cross(t1, t2)
+        hn = float(np.linalg.norm(hv))
+        knee_act = 0.0
+        b_out = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        n_bis = np.array([0.0, -1.0, 0.0], dtype=np.float64)
+        h_ax = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+        if hn > 1e-4 and theta_k > 0.25:
+            h_ax = hv / hn
+            b_out = t1 - t2
+            b_out /= max(1e-8, float(np.linalg.norm(b_out)))
+            n_bis = t1 + t2
+            n_bis /= max(1e-8, float(np.linalg.norm(n_bis)))
+            knee_act = 1.0
+
+        seat_act = 0.0
+        o_ht = pel_down - float(np.dot(pel_down, t1)) * t1
+        o_ht_n = float(np.linalg.norm(o_ht))
+        if hip_flex_fwd > 0.14 and o_ht_n > 1e-4:
+            o_ht /= o_ht_n
+            seat_act = 1.0
         else:
-            o1 = _quat_rotate_vec(q_t, f0).astype(np.float64)
-            o1 -= t1 * float(np.dot(o1, t1))
-            o1 /= max(1e-8, float(np.linalg.norm(o1)))
-            o2 = o1.copy()
-            h_ax = np.cross(t1, o1)
-            h_ax /= max(1e-8, float(np.linalg.norm(h_ax)))
+            o_ht = np.array([0.0, -1.0, 0.0], dtype=np.float64)
 
-        q_t_inv = np.array([q_t[0], -q_t[1], -q_t[2], -q_t[3]], dtype=np.float32)
-        o0_rest = _quat_rotate_vec(q_t_inv, o1.astype(np.float32)).astype(np.float64)
-        o0_rest -= t0 * float(np.dot(o0_rest, t0))
-        o0_rest /= max(1e-8, float(np.linalg.norm(o0_rest)))
-        h0_rest = np.cross(t0, o0_rest)
-        if float(np.dot(_quat_rotate_vec(q_t, h0_rest.astype(np.float32)), h_ax)) < 0.0:
-            h0_rest = -h0_rest
-        h0_rest /= max(1e-8, float(np.linalg.norm(h0_rest)))
+        leg_frames[sd, 0] = H0
+        leg_frames[sd, 1] = ax0
+        leg_frames[sd, 2] = H
+        leg_frames[sd, 3] = K
+        leg_frames[sd, 4] = b_out
+        leg_frames[sd, 5] = n_bis
+        leg_frames[sd, 6] = h_ax
+        leg_frames[sd, 7] = o_ht
+        leg_frames[sd, 8] = (L1, L2, theta_k)
+        leg_frames[sd, 9] = (hip_flex_fwd, knee_act, seat_act)
 
-        o_t_ref = o1
-        o_tw_ref = _quat_rotate_vec(q_tw, o0_rest.astype(np.float32)).astype(np.float64)
-        o_tw_ref -= t1 * float(np.dot(o_tw_ref, t1))
-        o_tw_ref /= max(1e-8, float(np.linalg.norm(o_tw_ref)))
-        prox_tw = 2.0 * math.atan2(
-            float(np.dot(np.cross(o_t_ref, o_tw_ref), t1)),
-            float(np.clip(np.dot(o_t_ref, o_tw_ref), -1.0, 1.0)),
-        )
-
-        o_s_ref = _quat_rotate_vec(q_s, o0_rest.astype(np.float32)).astype(np.float64)
-        o_s_ref -= t2 * float(np.dot(o_s_ref, t2))
-        o_s_ref /= max(1e-8, float(np.linalg.norm(o_s_ref)))
-        shin_tw = math.atan2(
-            float(np.dot(np.cross(o2, o_s_ref), t2)),
-            float(np.clip(np.dot(o2, o_s_ref), -1.0, 1.0)),
-        )
-
-        eb2 = np.cross(t2, o2); eb2 /= max(1e-8, float(np.linalg.norm(eb2)))
-        m_bis = t1 + t2; m_bis /= max(1e-8, float(np.linalg.norm(m_bis)))
-        b_out = o1 + o2; b_out /= max(1e-8, float(np.linalg.norm(b_out)))
-
-        q_pel_inv = np.array([q_pel[0], -q_pel[1], -q_pel[2], -q_pel[3]], dtype=np.float32)
-        t_p = _quat_rotate_vec(q_pel, t0.astype(np.float32)).astype(np.float64)
-        t_p /= max(1e-8, float(np.linalg.norm(t_p)))
-        pel_fwd = _quat_rotate_vec(q_pel, f0).astype(np.float64)
-        pel_fwd -= t_p * float(np.dot(pel_fwd, t_p))
-        pel_fwd /= max(1e-8, float(np.linalg.norm(pel_fwd)))
-        hip_flex_fwd = max(0.0, math.atan2(float(np.dot(t1, pel_fwd)), float(np.dot(t1, t_p))))
-
-        cos_th_h = float(np.clip(np.dot(t_p, t1), -0.96, 1.0))
-        theta_h = math.acos(cos_th_h)
-        hv_h = np.cross(t_p, t1)
-        hn_h = float(np.linalg.norm(hv_h))
-        if hn_h > 1e-4:
-            h_h = hv_h / hn_h
-            o_hp = np.cross(h_h, t_p); o_hp /= max(1e-8, float(np.linalg.norm(o_hp)))
-            o_ht = np.cross(h_h, t1); o_ht /= max(1e-8, float(np.linalg.norm(o_ht)))
-            if float(np.dot(o_hp, t_p - t1)) < 0.0:
-                h_h, o_hp, o_ht = -h_h, -o_hp, -o_ht
-        else:
-            o_hp = -pel_fwd
-            o_ht = o_hp - t1 * float(np.dot(o_hp, t1))
-            o_ht /= max(1e-8, float(np.linalg.norm(o_ht)))
-            h_h = np.cross(t_p, o_hp)
-            h_h /= max(1e-8, float(np.linalg.norm(h_h)))
-
-        o_h0 = _quat_rotate_vec(q_pel_inv, o_hp.astype(np.float32)).astype(np.float64)
-        o_h0 -= t0 * float(np.dot(o_h0, t0))
-        o_h0 /= max(1e-8, float(np.linalg.norm(o_h0)))
-        h_h0 = _quat_rotate_vec(q_pel_inv, h_h.astype(np.float32)).astype(np.float64)
-        h_h0 -= t0 * float(np.dot(h_h0, t0))
-        h_h0 /= max(1e-8, float(np.linalg.norm(h_h0)))
-
-        m_bis_h = t_p + t1; m_bis_h /= max(1e-8, float(np.linalg.norm(m_bis_h)))
-        b_out_h = o_hp + o_ht; b_out_h /= max(1e-8, float(np.linalg.norm(b_out_h)))
-
-        lr_f = float(rp.leg_r)
-        sin_hh = max(1e-4, math.sin(0.5 * theta_h))
-        tan_hh = math.tan(min(1.26, 0.5 * theta_h))
-        d_h = min(L1 * 0.28, max(lr_f * 1.00, lr_f * (0.98 + 0.18 * tan_hh)))
-        R_h = d_h / max(1e-4, tan_hh)
-        C_h = H - (d_h / sin_hh) * b_out_h
-
-        tw_u_ex = max(0.0, min(1.0, 1.0 - (d_h / L1) / 0.52))
-        ang_ptw_ex = prox_tw * (tw_u_ex * tw_u_ex * (3.0 - 2.0 * tw_u_ex))
-        co0_h = float(np.dot(o_h0, o0_rest))
-        ch0_h = float(np.dot(o_h0, h0_rest))
-        ct_ex, st_ex = math.cos(ang_ptw_ex), math.sin(ang_ptw_ex)
-        o_shaft_ex = (co0_h * ct_ex - ch0_h * st_ex) * o1 + (co0_h * st_ex + ch0_h * ct_ex) * h_ax
-        o_shaft_ex /= max(1e-8, float(np.linalg.norm(o_shaft_ex)))
-        hip_tw_exit = math.atan2(
-            float(np.dot(o_shaft_ex, h_h)),
-            float(np.clip(np.dot(o_shaft_ex, o_ht), -1.0, 1.0)),
-        )
-
-        b_r = sd * 28
-        leg_params[b_r + 0] = H0
-        leg_params[b_r + 1] = t0
-        leg_params[b_r + 2] = o0_rest
-        leg_params[b_r + 3] = h0_rest
-        leg_params[b_r + 4] = H
-        leg_params[b_r + 5] = K
-        leg_params[b_r + 6] = t1
-        leg_params[b_r + 7] = t2
-        leg_params[b_r + 8] = o1
-        leg_params[b_r + 9] = o2
-        leg_params[b_r + 10] = h_ax
-        leg_params[b_r + 11] = eb2
-        leg_params[b_r + 12] = m_bis
-        leg_params[b_r + 13] = b_out
-        leg_params[b_r + 14] = (L1, L2, L1p)
-        leg_params[b_r + 15] = (L2p, theta, shin_tw)
-        leg_params[b_r + 16] = (prox_tw, 0.0, 0.0)
-        leg_params[b_r + 17] = t_p
-        leg_params[b_r + 18] = o_hp
-        leg_params[b_r + 19] = o_ht
-        leg_params[b_r + 20] = h_h
-        leg_params[b_r + 21] = o_h0
-        leg_params[b_r + 22] = h_h0
-        leg_params[b_r + 23] = m_bis_h
-        leg_params[b_r + 24] = b_out_h
-        leg_params[b_r + 25] = (theta_h, hip_tw_exit, hip_flex_fwd)
-        leg_params[b_r + 26] = (abs(float(H0[0])), d_h, R_h)
-        leg_params[b_r + 27] = C_h
-
-    vidx_l = legs_data.side_vidx_l
-    vidx_r = legs_data.side_vidx_r
-    if vidx_l is None or vidx_r is None:
-        w_l = np.sum(
-            np.where(
-                (m_data.bone_ids == BONE_INDEX["thigh_L"])
-                | (m_data.bone_ids == BONE_INDEX["thigh_twist_L"])
-                | (m_data.bone_ids == BONE_INDEX["shin_L"]),
-                m_data.bone_weights, 0.0,
-            ),
-            axis=1,
-        )
-        w_r = np.sum(
-            np.where(
-                (m_data.bone_ids == BONE_INDEX["thigh_R"])
-                | (m_data.bone_ids == BONE_INDEX["thigh_twist_R"])
-                | (m_data.bone_ids == BONE_INDEX["shin_R"]),
-                m_data.bone_weights, 0.0,
-            ),
-            axis=1,
-        )
-        vidx_l = np.nonzero(w_l > 0.14)[0].astype(np.int32)
-        vidx_r = np.nonzero(w_r > 0.14)[0].astype(np.int32)
-        legs_data.side_vidx_l = vidx_l
-        legs_data.side_vidx_r = vidx_r
-
-    s_verts = deform_analytical_legs_numba(
+    s_verts = apply_leg_anatomy_numba(
         s_verts,
         v_rest_in,
         m_data.bone_ids,
         m_data.bone_weights,
-        vidx_l,
-        vidx_r,
-        leg_params,
-        leg_quats,
-        bone_cfg,
+        leg_frames,
+        pel_down.astype(np.float32),
+        pel_back.astype(np.float32),
+        leg_bone_cfg,
+        float(rp.torso_h),
         float(rp.leg_r),
     )
 
-    # Gentle volume-preserving fairing strictly on the flexed hip/groin band (zero touch in rest pose!)
+    # Stage 4: Pose-gated knee/hip fairing & dihedral crease opener (strictly 0.0000u at Rest & on rigid shafts!)
+    max_kn_th = max(float(leg_frames[0, 8, 2]), float(leg_frames[1, 8, 2]))
+    max_hip_fl = max(float(leg_frames[0, 9, 0]), float(leg_frames[1, 9, 0]))
     if (
-        hip_flex_max > 0.08
+        max_kn_th > 0.35
+        and legs_data.nbr_offsets is not None
+        and legs_data.nbr_indices is not None
+    ):
+        kp_y_f = float(rp.bone_heads[BONE_INDEX["shin_L"], 1])
+        kn_span = float(rp.uleg_len) * 0.24
+        dy_k = np.abs(v_rest_in[:, 1] - kp_y_f)
+        u_kn = np.clip(1.0 - dy_k / max(1e-4, kn_span), 0.0, 1.0)
+        kn_w = (u_kn * u_kn * (3.0 - 2.0 * u_kn)).astype(np.float32)
+        n_kn_it = 10 if max_kn_th > 1.35 else 6
+        s_verts = taubin_smooth_numba(
+            s_verts, legs_data.nbr_offsets, legs_data.nbr_indices, kn_w, n_kn_it, 0.42, -0.36,
+        )
+
+    if (
+        max_hip_fl > 0.14
         and legs_data.nbr_offsets is not None
         and legs_data.nbr_indices is not None
         and legs_data.hip_smooth_weights is not None
     ):
-        n_hip_sm = 10 if hip_flex_max > 0.55 else 6
+        n_hip_sm = 10 if max_hip_fl > 0.55 else 4
         s_verts = taubin_smooth_numba(
             s_verts, legs_data.nbr_offsets, legs_data.nbr_indices,
             legs_data.hip_smooth_weights, n_hip_sm, 0.34, -0.352,
         )
+        # Anterior lap-fold relaxation on deep forward hip flexion (Sit/Deep Crouch, `max_hip_fl > 0.45`):
+        # Equalizes compressed front-fly groin triangles cleanly (`hip_minA >= 0.32`, zero touch at Rest/Walk/Run!)
+        if max_hip_fl > 0.45:
+            u_fg = min(1.0, (max_hip_fl - 0.45) / 0.55)
+            w_fg_act = u_fg * u_fg * (3.0 - 2.0 * u_fg)
+            lr_f = float(rp.leg_r)
+            hy_f = float(rp.bone_heads[BONE_INDEX["thigh_L"], 1])
+            y_lo_fg = hy_f - float(rp.uleg_len) * 0.30
+            y_hi_fg = -float(rp.torso_h) * 0.44
+            if y_hi_fg > y_lo_fg + 1.0:
+                m_fg = (v_rest_in[:, 2] > lr_f * 0.30) & (v_rest_in[:, 1] > y_lo_fg) & (v_rest_in[:, 1] < y_hi_fg)
+                if np.any(m_fg):
+                    uz_fg = np.clip((v_rest_in[:, 2] - lr_f * 0.30) / max(1e-4, lr_f * 0.36), 0.0, 1.0)
+                    uy_fg = np.clip((v_rest_in[:, 1] - y_lo_fg) / (y_hi_fg - y_lo_fg), 0.0, 1.0)
+                    w_fg = np.where(m_fg, uz_fg * np.sin(math.pi * uy_fg) * w_fg_act, 0.0).astype(np.float32)
+                    act_fg = np.nonzero(w_fg > 1e-3)[0].astype(np.int32)
+                    if act_fg.size > 0:
+                        s_verts = _laplacian_smooth_sparse_numba(
+                            s_verts, legs_data.nbr_offsets, legs_data.nbr_indices,
+                            act_fg, w_fg, 6, 0.45,
+                        )
+
+    if dm_data is not None and len(dm_data.crease_edges) > 0 and max_kn_th > 0.25:
+        s_verts = relax_sharp_joint_creases_numba(s_verts, dm_data.crease_edges, 0.7660, 8, 0.34)
 
     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
     ren_idx = m_data.render_sim_idx
     return s_verts[ren_idx], s_norms[ren_idx]
-
 
 __all__ = [
     "ConnectedLegsData",

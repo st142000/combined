@@ -109,3 +109,88 @@ def test_studio_renderer_eye_atlas_suit_shim_and_oral_cavity_invariants() -> Non
     cav_r = np.isin(role[ch.body.mesh.render_sim_idx], [4, 5, 6])
     assert float(ch.body.mesh.render_colors[cav_r, 1].min()) < 0.15, "Welded 3D oral cavity missing dark mucosa shading!"
     assert ch.head.mouth_part_ranges is not None and len(ch.head.mouth_verts) > 600
+
+
+def test_phase87_studio_lookdev_cloth_charlie_sheen_weave_vogel_shadows_and_ibl() -> None:
+    """Locks Phase 87: studio_cloth shader (mode 4), Charlie sheen, procedural weave, 16-tap Vogel PCF, & studio IBL."""
+    import inspect
+    import re
+    from engine.characters.presets import CharacterPresets
+    from engine.characters.three_d.studio_renderer import build_studio_cloth_material_params
+    from engine.geometry.three_d._gl_shaders_solid import _GL3D_SOLID_FRAG_SRC
+    from engine.geometry.three_d.gl_buffers import _GL3DBufferMixin
+    from engine.geometry.three_d.gl_material import GL3DMaterial
+    from engine.geometry.three_d.gl_renderer import GL3DRenderer
+
+    # 1. GL3DMaterial cloth lookdev properties & deep clone preservation
+    mat = GL3DMaterial(
+        shading_mode="studio_cloth",
+        sheen_strength=0.38,
+        sheen_roughness=0.52,
+        sheen_tint=(0.88, 0.91, 0.98),
+        weave_scale=112.0,
+        weave_strength=0.14,
+        weave_type=1,
+    )
+    cloned = mat.clone()
+    assert cloned.shading_mode == "studio_cloth"
+    assert abs(cloned.sheen_strength - 0.38) < 1e-6
+    assert abs(cloned.sheen_roughness - 0.52) < 1e-6
+    assert cloned.sheen_tint == (0.88, 0.91, 0.98)
+    assert abs(cloned.weave_scale - 112.0) < 1e-6
+    assert abs(cloned.weave_strength - 0.14) < 1e-6
+    assert cloned.weave_type == 1
+
+    # 2. GLSL 3.30 shader structural, brace-balance, & lookdev math invariants
+    frag_nc = re.sub(r"//.*", "", _GL3D_SOLID_FRAG_SRC)
+    frag_nc = re.sub(r"/\*.*?\*/", "", frag_nc, flags=re.S)
+    depth = 0
+    for ch_s in frag_nc:
+        if ch_s == "{":
+            depth += 1
+        elif ch_s == "}":
+            depth -= 1
+            assert depth >= 0, "Unmatched closing brace in _GL3D_SOLID_FRAG_SRC"
+    assert depth == 0, f"Unclosed brace in _GL3D_SOLID_FRAG_SRC (depth={depth})"
+    assert _GL3D_SOLID_FRAG_SRC.count("u_shading_mode == 4") == 1, "studio_cloth mode 4 missing or duplicated"
+    assert frag_nc.count("vec4 albedoSample =") == 4, "Preserve mode 0..3 albedoSample invariant for test_hair_3d"
+    for tok in (
+        "float D_Charlie(",
+        "float V_Neubelt(",
+        "vec4 evalClothWeaveNormal(",
+        "vec3 studioDiffuseIBL(",
+        "2.39996323",
+        "u_sheen_strength",
+        "u_weave_scale",
+        "u_weave_type",
+    ):
+        assert tok in _GL3D_SOLID_FRAG_SRC, f"Missing Phase 87 GLSL feature: {tok}"
+
+    # 3. Renderer uniform routing & GL_CLAMP_TO_EDGE atlas guard include `"studio_cloth"`
+    bind_src = inspect.getsource(GL3DRenderer._bind_solid_material_and_textures)
+    assert '"studio_cloth": 4' in bind_src and "u_sheen_strength" in bind_src and "u_weave_type" in bind_src
+    glb_src = inspect.getsource(_GL3DBufferMixin._ensure_material_texture_slot)
+    assert '"studio_cloth"' in glb_src
+
+    # 4. Preset cloth lookdev calibration across Suit (twill+dress leather), Hoodie (fleece), & Athlete (cotton+sneaker)
+    p_suit = build_studio_cloth_material_params(CharacterPresets.businessman(), is_legs=False)
+    p_suit_legs = build_studio_cloth_material_params(CharacterPresets.businessman(), is_legs=True)
+    p_hoodie = build_studio_cloth_material_params(CharacterPresets.software_engineer(), is_legs=False)
+    p_tank = build_studio_cloth_material_params(CharacterPresets.athlete(), is_legs=False)
+    p_ath_legs = build_studio_cloth_material_params(CharacterPresets.athlete(), is_legs=True)
+
+    assert p_suit["shading_mode"] == "studio_cloth" and p_suit["weave_type"] == 1 and p_suit["sheen_strength"] > 0.25
+    assert p_hoodie["weave_type"] == 2 and p_hoodie["sheen_strength"] > p_suit["sheen_strength"]
+    assert p_tank["weave_type"] == 0 and p_tank["weave_strength"] > 0.08
+    assert p_suit_legs["weave_type"] == 3 and p_suit_legs["clearcoat"] > 0.30
+    assert p_ath_legs["weave_type"] == 3 and p_ath_legs["clearcoat"] < 0.12
+
+    # 5. Live Character3DRenderer submeshes bind `studio_cloth` on both garment and legs!
+    ch = Character3D.from_preset("businessman", subdiv_levels=0, include_garment=True, include_hair=False)
+    ren = Character3DRenderer(ch)
+    ren.sync_meshes(n_xpbd_iters=1)
+    assert ren._state is not None
+    assert ren._state["mesh_garment"].material.shading_mode == "studio_cloth"
+    assert ren._state["mesh_legs"].material.shading_mode == "studio_cloth"
+    assert ren._state["mesh_body_skin"].material.shading_mode == "studio_skin"
+    ren.release()

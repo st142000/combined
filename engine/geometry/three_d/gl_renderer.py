@@ -104,7 +104,7 @@ class GL3DRenderer(_GL3DBufferMixin):
             extents.append(max(50.0, float(np.linalg.norm(bmax - bmin)) * max(abs(float(s)) for s in m.scale) * 0.65))
         if centers:
             c_arr = np.mean(np.array(centers, dtype=np.float32), axis=0)
-            span = max(float(np.max(np.linalg.norm(np.array(centers) - c_arr, axis=1))) + max(extents), 250.0)
+            span = max(float(np.max(np.linalg.norm(np.array(centers) - c_arr, axis=1))) + max(extents), 160.0)
         else:
             c_arr, span = np.zeros(3, dtype=np.float32), 400.0
 
@@ -191,7 +191,22 @@ class GL3DRenderer(_GL3DBufferMixin):
             ("u_alpha_pass", int(alpha_pass)),
             ("u_depth_bias", float(getattr(mat, "wire_depth_bias", 0.0))),
             ("u_is_wireframe", 1 if (getattr(mesh, "is_wireframe_mesh", False) or getattr(mat, "is_wireframe", False)) else 0),
-            ("u_shading_mode", 3 if getattr(mat, "shading_mode", "pbr") == "studio_hair" else (2 if getattr(mat, "shading_mode", "pbr") == "studio_skin" else (1 if getattr(mat, "shading_mode", "pbr") == "2d_srgb" else 0))),
+            ("u_sheen_strength", float(getattr(mat, "sheen_strength", 0.0))),
+            ("u_sheen_roughness", float(getattr(mat, "sheen_roughness", 0.56))),
+            ("u_sheen_tint", tuple(getattr(mat, "sheen_tint", (1.0, 0.99, 0.98))[:3])),
+            ("u_weave_scale", float(getattr(mat, "weave_scale", 110.0))),
+            ("u_weave_strength", float(getattr(mat, "weave_strength", 0.0))),
+            ("u_weave_type", int(getattr(mat, "weave_type", 0))),
+            (
+                "u_shading_mode",
+                {
+                    "pbr": 0,
+                    "2d_srgb": 1,
+                    "studio_skin": 2,
+                    "studio_hair": 3,
+                    "studio_cloth": 4,
+                }.get(str(getattr(mat, "shading_mode", "pbr")).lower(), 0),
+            ),
         ):
             self._safe_uniform(prog, name, val)
         self._upload_clip_uniforms(prog, mesh, include_rim=True)

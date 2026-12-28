@@ -64,6 +64,14 @@ class GL3DMaterial:
         emissive = opts.pop("emissive", (0.0, 0.0, 0.0))
         self.emissive = tuple(float(c) for c in emissive[:3])
         self.emissive_strength = float(opts.pop("emissive_strength", 0.0))
+        # Studio Cloth Lookdev (Phase 87 — Charlie micro-fiber sheen & procedural weave micro-normals)
+        self.sheen_strength = float(opts.pop("sheen_strength", 0.0))
+        self.sheen_roughness = float(opts.pop("sheen_roughness", 0.56))
+        sheen_tint = opts.pop("sheen_tint", (1.0, 0.99, 0.98))
+        self.sheen_tint = tuple(float(c) for c in sheen_tint[:3])
+        self.weave_scale = float(opts.pop("weave_scale", 110.0))
+        self.weave_strength = float(opts.pop("weave_strength", 0.0))
+        self.weave_type = int(opts.pop("weave_type", 0))
 
     def _init_textures_and_wire(self, opts: dict) -> None:
         """Internal helper to init textures and wire."""
@@ -103,6 +111,9 @@ class GL3DMaterial:
             metallic=self.metallic, env_strength=self.env_strength, wrap_diffuse=self.wrap_diffuse,
             sss_strength=self.sss_strength, clearcoat=self.clearcoat, clearcoat_roughness=self.clearcoat_roughness,
             emissive=self.emissive, emissive_strength=self.emissive_strength,
+            sheen_strength=self.sheen_strength, sheen_roughness=self.sheen_roughness,
+            sheen_tint=self.sheen_tint, weave_scale=self.weave_scale,
+            weave_strength=self.weave_strength, weave_type=self.weave_type,
             albedo_texture=self.albedo_texture, normal_texture=self.normal_texture,
             normal_scale=self.normal_scale, roughness_texture=self.roughness_texture,
             metallic_texture=self.metallic_texture, metallic_roughness_texture=self.metallic_roughness_texture,

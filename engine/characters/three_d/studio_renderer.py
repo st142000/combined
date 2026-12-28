@@ -254,6 +254,126 @@ def make_character_studio_camera(
     )
 
 
+def build_studio_cloth_material_params(
+    cfg: Any,
+    *,
+    is_legs: bool = False,
+) -> Dict[str, Any]:
+    """
+    Resolves physically calibrated `shading_mode="studio_cloth"` PBR + Charlie sheen +
+    procedural weave micro-normal parameters for a character's garment or trousers/shoes.
+    """
+    shirt_style = getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT)
+    if is_legs:
+        pants_rgb = tuple(int(c) for c in getattr(cfg, "pants_color", (28, 32, 44))[:3])
+        dark_pants = rgb_luminance(pants_rgb) < 85.0
+        is_dress_shoe = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
+        return dict(
+            shading_mode="studio_cloth",
+            cull_backfaces=False,
+            roughness=0.74 if dark_pants else 0.80,
+            metallic=0.0,
+            ambient=0.24 if dark_pants else 0.26,
+            wrap_diffuse=0.44 if dark_pants else 0.48,
+            sss_strength=0.025,
+            specular_strength=0.14 if dark_pants else 0.09,
+            rim_strength=0.13 if dark_pants else 0.09,
+            rim_color=(0.64, 0.70, 0.82) if dark_pants else (1.0, 0.98, 0.95),
+            env_strength=0.12,
+            sheen_strength=0.34 if dark_pants else 0.26,
+            sheen_roughness=0.52 if is_dress_shoe else 0.58,
+            sheen_tint=(0.82, 0.86, 0.94) if dark_pants else (1.0, 0.985, 0.965),
+            weave_scale=115.0,
+            weave_strength=0.13,
+            weave_type=3,
+            clearcoat=0.44 if is_dress_shoe else 0.06,
+            clearcoat_roughness=0.22 if is_dress_shoe else 0.45,
+        )
+
+    shirt_rgb = tuple(int(c) for c in getattr(cfg, "shirt_color", (65, 105, 225))[:3])
+    dark_cloth = rgb_luminance(shirt_rgb) < 95.0
+    if shirt_style == ShirtStyle.SUIT:
+        return dict(
+            shading_mode="studio_cloth",
+            cull_backfaces=False,
+            roughness=0.72 if dark_cloth else 0.78,
+            metallic=0.0,
+            ambient=0.22 if dark_cloth else 0.20,
+            wrap_diffuse=0.46,
+            sss_strength=0.03,
+            specular_strength=0.16 if dark_cloth else 0.10,
+            rim_strength=0.12,
+            rim_color=(0.66, 0.72, 0.84) if dark_cloth else (1.0, 0.98, 0.96),
+            env_strength=0.12,
+            sheen_strength=0.36 if dark_cloth else 0.28,
+            sheen_roughness=0.50,
+            sheen_tint=(0.84, 0.88, 0.96) if dark_cloth else (1.0, 0.99, 0.97),
+            weave_scale=112.0,
+            weave_strength=0.14,
+            weave_type=1,
+        )
+    if shirt_style == ShirtStyle.DRESS_SHIRT:
+        return dict(
+            shading_mode="studio_cloth",
+            cull_backfaces=False,
+            roughness=0.74,
+            metallic=0.0,
+            ambient=0.20,
+            wrap_diffuse=0.44,
+            sss_strength=0.04,
+            specular_strength=0.12,
+            rim_strength=0.10,
+            rim_color=(0.88, 0.92, 0.98) if dark_cloth else (1.0, 0.99, 0.97),
+            env_strength=0.10,
+            sheen_strength=0.24,
+            sheen_roughness=0.46,
+            sheen_tint=(0.94, 0.96, 1.0),
+            weave_scale=148.0,
+            weave_strength=0.09,
+            weave_type=0,
+        )
+    if shirt_style == ShirtStyle.HOODIE:
+        return dict(
+            shading_mode="studio_cloth",
+            cull_backfaces=False,
+            roughness=0.88,
+            metallic=0.0,
+            ambient=0.22,
+            wrap_diffuse=0.50,
+            sss_strength=0.04,
+            specular_strength=0.06,
+            rim_strength=0.11,
+            rim_color=(0.74, 0.78, 0.88) if dark_cloth else (1.0, 0.98, 0.96),
+            env_strength=0.10,
+            sheen_strength=0.44,
+            sheen_roughness=0.68,
+            sheen_tint=(0.90, 0.92, 0.98) if dark_cloth else (1.0, 0.985, 0.965),
+            weave_scale=92.0,
+            weave_strength=0.18,
+            weave_type=2,
+        )
+    # T_SHIRT / TANK_TOP: combed cotton athletic jersey
+    return dict(
+        shading_mode="studio_cloth",
+        cull_backfaces=False,
+        roughness=0.82,
+        metallic=0.0,
+        ambient=0.20,
+        wrap_diffuse=0.46,
+        sss_strength=0.055,
+        specular_strength=0.08,
+        rim_strength=0.10,
+        rim_color=(0.76, 0.80, 0.90) if dark_cloth else (1.0, 0.98, 0.96),
+        env_strength=0.10,
+        sheen_strength=0.34,
+        sheen_roughness=0.60,
+        sheen_tint=(0.92, 0.94, 0.99) if dark_cloth else (1.0, 0.985, 0.965),
+        weave_scale=126.0,
+        weave_strength=0.12,
+        weave_type=0,
+    )
+
+
 def _build_compacted_submesh_data(
     ren_v: np.ndarray,
     ren_n: np.ndarray,
@@ -357,17 +477,7 @@ class Character3DRenderer:
             mat_garment = GL3DMaterial(
                 color=(1.0, 1.0, 1.0, 1.0),
                 albedo_texture=garment_atlas,
-                shading_mode="2d_srgb",
-                cull_backfaces=False,
-                roughness=0.76 if dark_cloth else 0.84,
-                metallic=0.0,
-                ambient=0.23 if dark_cloth else 0.19,
-                wrap_diffuse=0.50 if dark_cloth else 0.46,
-                sss_strength=0.06 if dark_cloth else 0.08,
-                specular_strength=0.06 if dark_cloth else 0.035,
-                rim_strength=0.11,
-                rim_color=(0.55, 0.62, 0.78) if dark_cloth else (1.0, 0.98, 0.96),
-                env_strength=0.045 if dark_cloth else 0.035,
+                **build_studio_cloth_material_params(cfg, is_legs=False),
             )
             mesh_garment = GL3DMesh(
                 gv0, gn0, gm.render_colors, gm.render_tris[:, [0, 2, 1]],
@@ -385,17 +495,7 @@ class Character3DRenderer:
         mat_legs = GL3DMaterial(
             color=(1.0, 1.0, 1.0, 1.0),
             albedo_texture=legs_atlas,
-            shading_mode="2d_srgb",
-            cull_backfaces=False,
-            roughness=0.72 if dark_pants else 0.78,
-            metallic=0.0,
-            ambient=0.25 if dark_pants else 0.27,
-            wrap_diffuse=0.46 if dark_pants else 0.54,
-            sss_strength=0.04,
-            specular_strength=0.08 if dark_pants else 0.05,
-            rim_strength=0.14 if dark_pants else 0.09,
-            rim_color=(0.56, 0.62, 0.76) if dark_pants else (1.0, 0.98, 0.95),
-            env_strength=0.05,
+            **build_studio_cloth_material_params(cfg, is_legs=True),
         )
         mesh_legs = GL3DMesh(
             lv0, ln0, lm.render_colors, lm.render_tris[:, [0, 2, 1]],
@@ -948,6 +1048,7 @@ def render_character_3d(
 
 __all__ = [
     "Character3DRenderer",
+    "build_studio_cloth_material_params",
     "make_character_studio_camera",
     "make_character_studio_lights",
     "render_character_3d",

@@ -111,6 +111,14 @@ uniform float u_clearcoat_roughness;   // Clearcoat microfacet roughness [0.04 .
 uniform vec3 u_emissive;               // Emissive linear/sRGB color
 uniform float u_emissive_strength;     // Emissive HDR intensity
 
+// Studio Cloth Lookdev (Phase 87 — Charlie micro-fiber sheen & procedural weave micro-normals)
+uniform float u_sheen_strength;        // Charlie micro-fiber sheen weight [0.0 .. 1.0]
+uniform float u_sheen_roughness;       // Charlie fiber lobe roughness [0.14 .. 1.0]
+uniform vec3 u_sheen_tint;             // Micro-fiber sheen color tint (sRGB [0..1])
+uniform float u_weave_scale;           // Procedural weave UV frequency
+uniform float u_weave_strength;        // Procedural weave micro-normal amplitude [0.0 .. 0.35]
+uniform int u_weave_type;              // 0 = cotton/plain, 1 = worsted twill, 2 = fleece/knit, 3 = legs+shoes hybrid
+
 // PBR Texture maps
 uniform int u_use_albedo_tex;
 uniform sampler2D u_albedo_tex;
@@ -132,7 +140,7 @@ uniform float u_shadow_bias;
 
 uniform int u_target_bgra;             // Native Skia BGRA pixel layout match
 uniform int u_is_wireframe;            // Unlit emissive CAD wireframe flag
-uniform int u_shading_mode;            // 0 = ACES PBR, 1 = Exact 2.5D sRGB, 2 = Studio Skin PBR, 3 = Studio Anisotropic Hair
+uniform int u_shading_mode;            // 0 = ACES PBR, 1 = Exact 2.5D sRGB, 2 = Studio Skin PBR, 3 = Studio Anisotropic Hair, 4 = Studio Cloth PBR
 uniform int u_tone_map;                // 1 = ACESFilm in-shader, 0 = defer full ACES to post-processor
 uniform int u_fog_enabled;             // 1 = exponential atmospheric depth fog
 uniform vec3 u_fog_color;              // Atmospheric fog color (sRGB [0..1])
@@ -218,6 +226,96 @@ vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN, float scale) {
     return normalize(TBN * tangentN);
 }
 
+// ── Estevez & Kulla (Sony Pictures Imageworks / OpenPBR) Charlie Micro-Fiber Sheen ──
+float D_Charlie(float rough, float NoH) {
+    float r = clamp(rough, 0.14, 1.0);
+    float invR = 1.0 / r;
+    float cos2h = NoH * NoH;
+    float sin2h = max(1.0 - cos2h, 0.0078125);
+    return (2.0 + invR) * pow(sin2h, invR * 0.5) / (2.0 * 3.14159265);
+}
+
+float V_Neubelt(float NoV, float NoL) {
+    return clamp(1.0 / (4.0 * (NoL + NoV - NoL * NoV) + 1e-4), 0.0, 2.5);
+}
+
+// ── Phase 87 Anti-Aliased Procedural Fabric Weave Micro-Normal & Valley AO ──
+// Evaluates screen-space TBN warp/weft/twill/fleece relief with automatic Nyquist mip-fading
+// (`fwidth(uv * scale)`) so fabric looks tactile up close with ZERO moire at full-body distance.
+vec4 evalClothWeaveNormal(vec3 N, vec3 worldPos, vec2 uv, float scale, float strength, int wType) {
+    if (strength <= 0.001 || scale <= 1.0) {
+        return vec4(N, 1.0);
+    }
+    vec2 suv = uv * scale;
+    vec2 dx_s = dFdx(suv);
+    vec2 dy_s = dFdy(suv);
+    float freq = max(length(dx_s), length(dy_s));
+    float nyq = 1.0 - smoothstep(0.18, 0.48, freq);
+    if (nyq <= 0.005) {
+        return vec4(N, 1.0);
+    }
+
+    vec3 dp1 = dFdx(worldPos);
+    vec3 dp2 = dFdy(worldPos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    float uvEnergy = dot(duv1, duv1) + dot(duv2, duv2);
+    if (uvEnergy < 1e-10) {
+        return vec4(N, 1.0);
+    }
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-10);
+    float uv_damp = 1.0 - smoothstep(0.06, 0.22, length(duv1) + length(duv2));
+
+    float pu = suv.x * 6.2831853;
+    float pv = suv.y * 6.2831853;
+    vec2 g_xy = vec2(0.0);
+    float valley = 1.0;
+
+    if (wType == 1) {
+        // Worsted 45-deg diagonal suit twill + subtle cross-yarn beat
+        float diag = (pu + pv) * 0.85;
+        float c_tw = cos(diag);
+        float s_tw = sin(diag);
+        float c_cr = cos((pu - pv) * 0.42);
+        g_xy = vec2(c_tw * 0.78 + c_cr * 0.22, c_tw * 0.78 - c_cr * 0.22);
+        valley = 1.0 - 0.042 * (0.5 - 0.5 * s_tw) * nyq;
+    } else if (wType == 2) {
+        // Brushed hoodie fleece / vertical rib knit
+        float wale = cos(pu * 0.72);
+        float nap = cos(pv * 1.15 + sin(pu * 0.36) * 1.4);
+        g_xy = vec2(wale * 0.85, nap * 0.45);
+        valley = 1.0 - 0.055 * (0.5 - 0.5 * sin(pu * 0.72)) * nyq;
+    } else {
+        // Combed cotton plain / jersey interlock weave
+        float su = sin(pu);
+        float cu = cos(pu);
+        float sv = sin(pv);
+        float cv = cos(pv);
+        g_xy = vec2(cu * sv * 0.65 + cu * 0.25, su * cv * 0.65 + cv * 0.25);
+        valley = 1.0 - 0.036 * (0.5 - 0.5 * su * sv) * nyq;
+    }
+
+    float eff_s = strength * nyq * uv_damp;
+    mat3 TBN = mat3(T * invmax, B * invmax, N);
+    vec3 N_out = normalize(TBN * normalize(vec3(g_xy * eff_s, 1.0)));
+    return vec4(N_out, valley);
+}
+
+// ── Phase 87 3-Panel Studio Cyclorama Diffuse IBL ──
+vec3 studioDiffuseIBL(vec3 N) {
+    float up = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    float key_side = clamp(dot(N, normalize(vec3(0.42, 0.62, 0.66))) * 0.5 + 0.5, 0.0, 1.0);
+    float fill_side = clamp(dot(N, normalize(vec3(-0.68, 0.24, 0.69))) * 0.5 + 0.5, 0.0, 1.0);
+    vec3 sky_box = vec3(0.96, 0.94, 0.92) * (0.48 * up + 0.32 * key_side);
+    vec3 cool_fill = vec3(0.84, 0.90, 1.00) * (0.28 * fill_side);
+    vec3 floor_bnc = vec3(0.76, 0.74, 0.72) * (0.18 * (1.0 - up));
+    return sky_box + cool_fill + floor_bnc;
+}
+
 // ── Analytical Studio HDRI Environment Reflection ──
 vec3 studioEnv(vec3 r, float rough) {
     vec3 sb1_dir = normalize(vec3(0.5, 0.8, -0.6));
@@ -251,7 +349,7 @@ vec3 ACESFilm(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-// ── 3x3 PCF Directional Shadow Sampling ──
+// ── Phase 87 16-Tap Rotated Vogel Disk PCF Soft Directional Shadows ──
 float sampleShadowFactor(vec3 N, vec3 L) {
     if (u_use_shadows == 0 || u_receive_shadows == 0) {
         return 1.0;
@@ -261,16 +359,22 @@ float sampleShadowFactor(vec3 N, vec3 L) {
     if (uvz.z > 1.0 || uvz.x < 0.0 || uvz.x > 1.0 || uvz.y < 0.0 || uvz.y > 1.0) {
         return 1.0;
     }
-    float bias = max(u_shadow_bias * (1.0 - max(dot(N, L), 0.0)), u_shadow_bias * 0.35);
+    float ndl = max(dot(N, L), 0.0);
+    float bias = max(u_shadow_bias * (1.0 - ndl), u_shadow_bias * 0.38);
     vec2 texelSize = 1.0 / vec2(textureSize(u_shadow_tex, 0));
+    float penumbra = 2.15;
+    // Jimenez interleaved gradient noise per-pixel rotation (zero banding, silky soft studio shadows!)
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float rot = ign * 6.2831853;
     float shadow = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            float pcfDepth = texture(u_shadow_tex, uvz.xy + vec2(x, y) * texelSize).r;
-            shadow += ((uvz.z - bias) > pcfDepth) ? 1.0 : 0.0;
-        }
+    for (int k = 0; k < 16; ++k) {
+        float r_v = sqrt((float(k) + 0.5) / 16.0);
+        float th_v = float(k) * 2.39996323 + rot;
+        vec2 off_v = vec2(cos(th_v), sin(th_v)) * (r_v * penumbra) * texelSize;
+        float pcfDepth = texture(u_shadow_tex, uvz.xy + off_v).r;
+        shadow += ((uvz.z - bias) > pcfDepth) ? 1.0 : 0.0;
     }
-    return 1.0 - (shadow / 9.0) * 0.88;
+    return 1.0 - (shadow / 16.0) * 0.86;
 }
 
 void evalLight(
@@ -539,7 +643,8 @@ void main() {
             float rim_vis = smoothstep(0.05, 0.32, raw_ndv) * (0.45 + 0.55 * clamp(dot(N_st, L_rim) * 0.5 + 0.5, 0.0, 1.0)) * mix(0.35, 1.0, sss_vis) * crease_damp;
             float rim_f = pow(1.0 - NdotV_st, 3.0) * (u_rim_strength * 0.85) * rim_vis;
             vec3 rim_tint = mix(clamp(baseSrgb * 1.18, 0.0, 1.0), u_rim_color, 0.25);
-            outSrgb = clamp(lit_rgb + sss_glow + spec_st + rim_tint * rim_f, 0.0, 1.0);
+            vec3 skin_ibl = baseSrgb * studioDiffuseIBL(N_st) * (0.045 * clamp(u_env_strength * 4.0, 0.0, 1.0)) * (1.0 - 0.55 * lit_s);
+            outSrgb = clamp(lit_rgb + skin_ibl + sss_glow + spec_st + rim_tint * rim_f, 0.0, 1.0);
         } else if (u_sss_strength > 0.03) {
             // Phase 52 Wet Dental Enamel & Oral Mucosa PBR (`mat_mouth`: `sss_strength ~ 0.08`):
             //   - Warm dentin subsurface wrap (red wraps wider than blue -> natural ivory shadow, ZERO cool grey!)
@@ -821,7 +926,182 @@ void main() {
         float rim_f = pow(1.0 - NdotV_h, 2.6) * (u_rim_strength * 1.15) * rim_vis;
         vec3 rim_col = mix(trt_tint, u_rim_color, 0.52);
 
-        vec3 outSrgb = clamp(lit_rgb + spec_r + spec_trt + rim_col * rim_f, 0.0, 1.0);
+        vec3 hair_ibl = baseSrgb * studioDiffuseIBL(N_h) * (0.040 * clamp(u_env_strength * 4.0, 0.0, 1.0)) * fiber_ao;
+        vec3 outSrgb = clamp(lit_rgb + hair_ibl + spec_r + spec_trt + rim_col * rim_f, 0.0, 1.0);
+        if (u_target_bgra != 0) {
+            fragColor = vec4(outSrgb.b, outSrgb.g, outSrgb.r, alpha);
+        } else {
+            fragColor = vec4(outSrgb, alpha);
+        }
+        return;
+    }
+
+    if (u_shading_mode == 4) {
+        // ── Phase 87 Studio Cloth & Footwear Lookdev (`shading_mode="studio_cloth"`) ──
+        // Combines exact brand sRGB fidelity with:
+        //   - Estevez & Kulla (Sony/Pixar OpenPBR) Charlie micro-fiber grazing sheen + Neubelt visibility
+        //   - Anti-aliased procedural warp/weft/twill/fleece micro-normals with Nyquist moire fading
+        //   - 16-tap rotated Vogel disk soft self-shadows (`sampleShadowFactor`)
+        //   - 3-panel studio cyclorama diffuse IBL (`studioDiffuseIBL`) & shadowed inner fabric backfaces
+        //   - UV-routed leather/sneaker/rubber outsole shading when `u_weave_type == 3` (`mat_legs`)
+        if (u_opacity * v_color.a <= 0.004) {
+            discard;
+        }
+        vec4 clothSample = (u_use_albedo_tex != 0) ? sampleAlbedoSafe(u_albedo_tex, v_uv) : vec4(1.0);
+        vec3 baseSrgb = clamp(v_color.rgb * clothSample.rgb, 0.0, 1.0);
+        float alpha = clamp(u_opacity * v_color.a * clothSample.a, 0.0, 1.0);
+        if (u_alpha_pass == 1 && alpha < 0.98) {
+            discard;
+        }
+        if (u_alpha_pass == 2 && (alpha >= 0.98 || alpha <= 0.004)) {
+            discard;
+        }
+        if (u_alpha_pass == 0 && alpha <= 0.004) {
+            discard;
+        }
+
+        float n_len_cl = length(v_normal);
+        vec3 N_raw = (n_len_cl > 1e-4) ? (v_normal / n_len_cl) : vec3(0.0, 0.0, 1.0);
+        vec3 v_vec_cl = u_camera_pos - v_world_pos;
+        float v_len_cl = length(v_vec_cl);
+        vec3 V_cl = (v_len_cl > 1e-5) ? (v_vec_cl / v_len_cl) : vec3(0.0, 0.0, 1.0);
+        float raw_ndv = dot(N_raw, V_cl);
+        bool is_inner_face = (raw_ndv < 0.0);
+        vec3 N_base = is_inner_face ? -N_raw : N_raw;
+        float n_var_cl = length(fwidth(N_raw));
+
+        // Detect hybrid legs/footwear UV islands (`u_weave_type == 3`: pants y<=0.5, shoe upper x<=0.5 y>0.5, sole x>0.5 y>0.5)
+        bool is_shoe_upper = (u_weave_type == 3) && (v_uv.y > 0.50) && (v_uv.x <= 0.50);
+        bool is_shoe_sole  = (u_weave_type == 3) && (v_uv.y > 0.50) && (v_uv.x > 0.50);
+
+        int eff_wtype = (u_weave_type == 3) ? 1 : u_weave_type;
+        float eff_wstr = (is_shoe_upper || is_shoe_sole) ? (u_weave_strength * 0.25) : u_weave_strength;
+        float eff_wscale = is_shoe_upper ? (u_weave_scale * 1.45) : u_weave_scale;
+        vec4 w_res = evalClothWeaveNormal(N_base, v_world_pos, v_uv, eff_wscale, eff_wstr, eff_wtype);
+        vec3 N_cl = w_res.xyz;
+        float weave_ao = w_res.w;
+        if (u_use_normal_tex != 0) {
+            N_cl = perturbNormal(N_cl, v_world_pos, v_uv, texture(u_normal_tex, v_uv).rgb, u_normal_scale);
+        }
+
+        float NdotV_cl = max(dot(N_cl, V_cl), 1e-4);
+        vec3 L_key = normalize((u_light_count >= 1) ? u_light_dirs[0] : u_light_dir);
+        vec3 L_fill = normalize((u_light_count >= 2) ? u_light_dirs[1] : vec3(-0.48, -0.22, 0.85));
+        vec3 L_bnc = normalize(vec3(0.0, -0.45, 0.89));
+        vec3 L_rim = normalize(vec3(-0.55, 0.55, -0.62));
+
+        float shadowVis_cl = sampleShadowFactor(N_cl, L_key);
+        float vis_cl = mix(0.60, 1.0, shadowVis_cl);
+
+        float ndl_k = dot(N_cl, L_key);
+        float ndl_f = dot(N_cl, L_fill);
+        float ndl_b = dot(N_cl, L_bnc);
+        float wrap_c = clamp(u_wrap_diffuse, 0.20, 0.70);
+        float k_diff = clamp((ndl_k + wrap_c) / (1.0 + wrap_c), 0.0, 1.0) * vis_cl;
+        float f_diff = clamp((ndl_f + wrap_c + 0.12) / (1.12 + wrap_c), 0.0, 1.0);
+        float b_diff = clamp((ndl_b + 0.50) / 1.50, 0.0, 1.0);
+
+        float cloth_luma = dot(baseSrgb, vec3(0.299, 0.587, 0.114));
+        float dark_k = clamp((0.36 - cloth_luma) / 0.28, 0.0, 1.0);
+        float bright_k = clamp((cloth_luma - 0.72) / 0.24, 0.0, 1.0);
+
+        float irr_cl = clamp(0.64 * k_diff + 0.26 * f_diff + 0.10 * b_diff, 0.0, 1.0);
+        float lit_c = clamp(0.90 * irr_cl + 0.10 * pow(NdotV_cl, 0.55), 0.0, 1.0);
+
+        // Soft luminous shadow floor (never crushes dark navy/charcoal suits, never blows out bright white shirts!)
+        vec3 sh_floor = mix(vec3(0.56, 0.57, 0.62), vec3(0.46, 0.48, 0.55), dark_k);
+        vec3 hi_ceil  = mix(vec3(1.04, 1.035, 1.03), vec3(0.985, 0.985, 0.985), bright_k);
+        vec3 form_col = mix(sh_floor, hi_ceil, smoothstep(0.02, 0.96, lit_c));
+
+        // 3-panel Studio Cyclorama diffuse IBL lift (subtle multi-bounce realism on shadow side)
+        vec3 ibl_cl = studioDiffuseIBL(N_cl) * (0.085 + 0.045 * clamp(u_env_strength * 4.0, 0.0, 1.0)) * (1.0 - 0.55 * lit_c);
+        vec3 lit_rgb = baseSrgb * (form_col + ibl_cl) * weave_ao;
+
+        // Shadowed interior fabric lining when viewing the inside of an open cuff/armhole/hem
+        if (is_inner_face) {
+            lit_rgb *= 0.64;
+        }
+
+        // Toksvig curvature/crease damping so folded elbow/armpit seams stay velvety instead of flashing white!
+        float crease_damp = 1.0 - smoothstep(0.08, 0.36, n_var_cl);
+        float front_vis = smoothstep(0.04, 0.28, raw_ndv);
+
+        vec3 sheen_col = vec3(0.0);
+        vec3 spec_col = vec3(0.0);
+        vec3 env_col = vec3(0.0);
+
+        if (is_shoe_upper) {
+            // Polished dress leather (u_clearcoat > 0.15) or matte athletic sneaker upper
+            float r_sh = clamp(u_roughness * 0.55, 0.18, 0.72);
+            vec3 H_k = normalize(L_key + V_cl);
+            float ndh_k = max(dot(N_cl, H_k), 0.0);
+            float vdh_k = max(dot(V_cl, H_k), 0.0);
+            float ndl_pos = max(ndl_k, 0.0);
+            float F_sh = 0.04 + 0.96 * pow(1.0 - vdh_k, 5.0);
+            float sp_sh = D_GGX(ndh_k, r_sh) * F_sh * ndl_pos * vis_cl * (0.28 + 0.45 * u_clearcoat);
+            spec_col = vec3(1.0, 0.99, 0.97) * clamp(sp_sh, 0.0, 0.28);
+            if (u_clearcoat > 0.12) {
+                float r_cc = clamp(u_clearcoat_roughness, 0.12, 0.45);
+                float sp_cc = D_GGX(ndh_k, r_cc) * F_sh * ndl_pos * vis_cl * (u_clearcoat * 0.36);
+                spec_col += vec3(1.0, 0.995, 0.99) * clamp(sp_cc, 0.0, 0.26);
+                vec3 R_sh = reflect(-V_cl, N_cl);
+                env_col = studioEnv(R_sh, r_cc) * (0.04 + 0.14 * pow(1.0 - NdotV_cl, 4.0)) * (u_clearcoat * 0.075) * vis_cl;
+            }
+        } else if (is_shoe_sole) {
+            // Matte vulcanized rubber outsole
+            vec3 H_k = normalize(L_key + V_cl);
+            float ndh_k = max(dot(N_cl, H_k), 0.0);
+            float sp_so = D_GGX(ndh_k, 0.84) * 0.03 * max(ndl_k, 0.0) * vis_cl;
+            spec_col = vec3(0.95, 0.95, 0.97) * clamp(sp_so, 0.0, 0.04);
+        } else {
+            // Charlie Micro-Fiber Grazing Sheen (Estevez & Kulla / Pixar OpenPBR)
+            float sh_str = clamp(u_sheen_strength, 0.0, 1.0) * (is_inner_face ? 0.20 : 1.0);
+            if (sh_str > 0.001) {
+                float sh_r = clamp(u_sheen_roughness, 0.16, 0.98);
+                vec3 H_k = normalize(L_key + V_cl);
+                float ndh_k = max(dot(N_cl, H_k), 0.0);
+                float ndl_k_pos = max(ndl_k, 0.0);
+                float ch_k = D_Charlie(sh_r, ndh_k) * V_Neubelt(NdotV_cl, max(ndl_k_pos, 0.05)) * ndl_k_pos * vis_cl;
+
+                vec3 H_f = normalize(L_fill + V_cl);
+                float ndh_f = max(dot(N_cl, H_f), 0.0);
+                float ndl_f_pos = max(ndl_f, 0.0);
+                float ch_f = D_Charlie(sh_r, ndh_f) * V_Neubelt(NdotV_cl, max(ndl_f_pos, 0.05)) * ndl_f_pos;
+
+                // Grazing fiber silhouette catch-light from studio rim softbox
+                float rim_gate = front_vis * (0.42 + 0.58 * clamp(dot(N_cl, L_rim) * 0.5 + 0.5, 0.0, 1.0));
+                float graz_fib = pow(1.0 - NdotV_cl, mix(2.2, 3.6, sh_r)) * rim_gate * mix(0.45, 1.0, vis_cl);
+
+                // Tinted velvety fiber glow: subtly picks up garment hue so sheen never looks chalky grey!
+                vec3 fiber_tint = mix(clamp(baseSrgb * 1.38 + vec3(0.07), 0.0, 1.0), u_sheen_tint, 0.42);
+                float sh_energy = clamp((ch_k * 0.16 + ch_f * 0.07 + graz_fib * 0.24) * sh_str * crease_damp, 0.0, 0.26);
+                // Energy conservation so bright shirts never clip to flat white
+                lit_rgb *= (1.0 - sh_energy * 0.34);
+                sheen_col = fiber_tint * sh_energy * mix(1.0, 0.48, bright_k);
+            }
+
+            // Broad subtle yarn specular (higher on worsted wool/poplin, minimal on matte fleece)
+            if (u_specular_strength > 0.01 && !is_inner_face) {
+                vec3 H_k = normalize(L_key + V_cl);
+                float ndh_k = max(dot(N_cl, H_k), 0.0);
+                float r_cl = clamp(u_roughness + (1.0 - crease_damp) * 0.16, 0.38, 0.96);
+                float sp_cl = D_GGX(ndh_k, r_cl) * 0.032 * max(ndl_k, 0.0) * vis_cl * u_specular_strength * weave_ao;
+                spec_col = mix(vec3(1.0, 0.99, 0.97), baseSrgb, 0.35) * clamp(sp_cl, 0.0, 0.055);
+            }
+
+            // Subtle studio rim separation along outer key-lit cloth edge
+            float rim_c = pow(1.0 - NdotV_cl, 2.8) * (u_rim_strength * 0.72) * front_vis * smoothstep(0.14, 0.62, k_diff) * crease_damp;
+            env_col = mix(clamp(baseSrgb * 1.25 + vec3(0.05), 0.0, 1.0), u_rim_color, 0.45) * rim_c;
+        }
+
+        // Subtle warm fabric translucency on thin cotton/jersey edges
+        vec3 cloth_sss = vec3(0.0);
+        if (u_sss_strength > 0.005 && !is_shoe_upper && !is_shoe_sole && !is_inner_face) {
+            float sss_t = pow(clamp(1.0 - abs(ndl_k), 0.0, 1.0), 1.7) * clamp(dot(-V_cl, L_key) * 0.5 + 0.5, 0.0, 1.0);
+            cloth_sss = baseSrgb * vec3(1.08, 0.78, 0.64) * (sss_t * u_sss_strength * 0.24) * vis_cl;
+        }
+
+        vec3 outSrgb = clamp(lit_rgb + sheen_col + spec_col + env_col + cloth_sss, 0.0, 1.0);
         if (u_target_bgra != 0) {
             fragColor = vec4(outSrgb.b, outSrgb.g, outSrgb.r, alpha);
         } else {

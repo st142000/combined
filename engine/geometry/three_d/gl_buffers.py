@@ -310,7 +310,7 @@ class _GL3DBufferMixin:
         tex = self._ctx.texture((arr.shape[1], arr.shape[0]), 4, arr.tobytes())
         tex.build_mipmaps()
         tex.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR)
-        if getattr(mat, "shading_mode", "pbr") in ("studio_skin", "studio_hair", "2d_srgb") or bool(getattr(mat, "clamp_to_edge", False)):
+        if getattr(mat, "shading_mode", "pbr") in ("studio_skin", "studio_hair", "studio_cloth", "2d_srgb") or bool(getattr(mat, "clamp_to_edge", False)):
             tex.repeat_x = False
             tex.repeat_y = False
         try:

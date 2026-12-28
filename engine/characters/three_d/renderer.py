@@ -2342,20 +2342,11 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         gm_data = garment.mesh
         g_v0 = gm_data.sim_verts[gm_data.render_sim_idx]
         g_n0 = gm_data.sim_normals[gm_data.render_sim_idx]
+        from .studio_renderer import build_studio_cloth_material_params
         mat_garment = GL3DMaterial(
             color=(1.0, 1.0, 1.0, 1.0),
             albedo_texture=garment_atlas,
-            shading_mode="2d_srgb",
-            cull_backfaces=False,
-            roughness=0.76 if dark_cloth else 0.84,
-            metallic=0.0,
-            ambient=0.23 if dark_cloth else 0.19,
-            wrap_diffuse=0.50 if dark_cloth else 0.46,
-            sss_strength=0.06 if dark_cloth else 0.08,
-            specular_strength=0.06 if dark_cloth else 0.035,
-            rim_strength=0.11,
-            rim_color=(0.55, 0.62, 0.78) if dark_cloth else (1.0, 0.98, 0.96),
-            env_strength=0.045 if dark_cloth else 0.035,
+            **build_studio_cloth_material_params(cfg, is_legs=False),
         )
         mesh_garment_cloth = GL3DMesh(
             g_v0, g_n0, gm_data.render_colors, gm_data.render_tris[:, [0, 2, 1]],
@@ -2386,20 +2377,11 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
     leg_n0 = lm_data.sim_normals[lm_data.render_sim_idx]
     pants_rgb = tuple(int(c) for c in getattr(cfg, "pants_color", (28, 32, 44))[:3]) if cfg else (28, 32, 44)
     dark_pants = rgb_luminance(pants_rgb) < 85.0
+    from .studio_renderer import build_studio_cloth_material_params as _build_cloth_params
     mat_legs = GL3DMaterial(
         color=(1.0, 1.0, 1.0, 1.0),
         albedo_texture=legs_atlas,
-        shading_mode="2d_srgb",
-        cull_backfaces=False,
-        roughness=0.72 if dark_pants else 0.78,
-        metallic=0.0,
-        ambient=0.25 if dark_pants else 0.27,
-        wrap_diffuse=0.46 if dark_pants else 0.54,
-        sss_strength=0.04,
-        specular_strength=0.08 if dark_pants else 0.05,
-        rim_strength=0.14 if dark_pants else 0.09,
-        rim_color=(0.56, 0.62, 0.76) if dark_pants else (1.0, 0.98, 0.95),
-        env_strength=0.05,
+        **_build_cloth_params(cfg, is_legs=True),
     )
     mesh_legs = GL3DMesh(
         leg_v0, leg_n0, lm_data.render_colors, lm_data.render_tris[:, [0, 2, 1]],

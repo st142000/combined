@@ -14,6 +14,7 @@ from .character import (
 from .cor_skinning import (
     apply_csr_stencil_numba,
     apply_elbow_bisector_contact_numba,
+    apply_leg_anatomy_numba,
     build_catmull_clark_stencil_csr,
     precompute_cor_pivots,
     skin_cor_numba,
@@ -22,6 +23,7 @@ from .delta_mush import (
     DeltaMushData,
     apply_delta_mush_numba,
     build_body_delta_mush_weights,
+    build_legs_delta_mush_weights,
     precompute_delta_mush,
 )
 from .body import (
@@ -198,7 +200,9 @@ __all__ = [
     "apply_csr_stencil_numba",
     "apply_delta_mush_numba",
     "apply_elbow_bisector_contact_numba",
+    "apply_leg_anatomy_numba",
     "build_body_delta_mush_weights",
+    "build_legs_delta_mush_weights",
     "build_catmull_clark_stencil_csr",
     "precompute_cor_pivots",
     "precompute_delta_mush",
