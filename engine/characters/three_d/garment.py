@@ -2080,7 +2080,12 @@ def compute_body_occlusion_tri_mask(
                 enc_r = enclosed_sim[r_sim]
                 geo_occ = enc_r[t0_i] & enc_r[t1_i] & enc_r[t2_i]
                 if not garment.has_sleeves:
-                    geo_occ &= all_torso
+                    # Keep the ENTIRE upper chest, ribcage, pectoral, lat, and axilla 100% solid
+                    # & watertight inside sleeveless vests/tank tops so looking sideways into an
+                    # open armhole NEVER reveals a hollow void or jagged occlusion edge!
+                    # Only occlude the closed lower waist/abdomen well below the open armholes.
+                    armhole_y_lim = min(float(rp.bone_heads[BONE_INDEX["upper_arm_R"], 1]) - ar_o * 1.45, float(rp.torso_h) * 0.16)
+                    geo_occ &= all_torso & (tri_ymax < armhole_y_lim)
                 occluded |= geo_occ
 
     return occluded

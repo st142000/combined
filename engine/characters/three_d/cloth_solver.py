@@ -58,6 +58,12 @@ def deform_cloth_kinematic_numba(
     n = out.shape[0]
     sc_b = bone_cfg[0]
     qsc_w, qsc_x, qsc_y, qsc_z = arm_quats[0, 0], arm_quats[0, 1], arm_quats[0, 2], arm_quats[0, 3]
+    has_sl_q = (arm_quats.shape[0] >= 6) and (bone_cfg.shape[0] >= 12)
+    sl_b = bone_cfg[11] if has_sl_q else -1
+    qsl_w = arm_quats[5, 0] if has_sl_q else qsc_w
+    qsl_x = arm_quats[5, 1] if has_sl_q else qsc_x
+    qsl_y = arm_quats[5, 2] if has_sl_q else qsc_y
+    qsl_z = arm_quats[5, 3] if has_sl_q else qsc_z
 
     if has_sleeves == 1:
         for sd in range(2):
@@ -81,6 +87,7 @@ def deform_cloth_kinematic_numba(
                     if (sd == 0 and rest_verts[vi, 0] >= 0.0) or (sd == 1 and rest_verts[vi, 0] <= 0.0):
                         continue
                 w_sc = 0.0
+                w_sl = 0.0
                 w_cl = 0.0
                 w_ua = 0.0
                 w_la = 0.0
@@ -93,6 +100,8 @@ def deform_cloth_kinematic_numba(
                     bk = bone_ids[vi, k]
                     if bk == sc_b:
                         w_sc += wk
+                    elif bk == sl_b:
+                        w_sl += wk
                     elif bk == c_b:
                         w_cl += wk
                     elif bk == u_b:
@@ -103,8 +112,6 @@ def deform_cloth_kinematic_numba(
                         w_tw += wk
                     else:
                         w_other += wk
-                if w_other > 0.05:
-                    continue
 
                 rx0 = rest_verts[vi, 0] - S0x
                 ry0 = rest_verts[vi, 1] - S0y
@@ -116,14 +123,25 @@ def deform_cloth_kinematic_numba(
                 w_arm_tot = w_ua + w_la + w_tw
                 if w_arm_tot <= 0.015:
                     continue
+
+                w_clean = 1.0
+                if w_other > 0.0:
+                    uo = w_other / 0.30
+                    if uo >= 1.0:
+                        continue
+                    w_clean = 1.0 - uo * uo * (3.0 - 2.0 * uo)
+
                 u_top = (w_arm_tot - 0.015) / 0.365
                 if u_top > 1.0:
                     u_top = 1.0
-                w_eff = u_top * u_top * u_top * (10.0 + u_top * (-15.0 + 6.0 * u_top))
+                w_eff = u_top * u_top * u_top * (10.0 + u_top * (-15.0 + 6.0 * u_top)) * w_clean
 
-                w_tor_c = max(1e-5, w_sc + w_cl)
+                w_sp = max(1e-5, w_sc + w_sl)
+                t_sl = w_sl / w_sp
+                qsp_w, qsp_x, qsp_y, qsp_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qsl_w, qsl_x, qsl_y, qsl_z, t_sl)
+                w_tor_c = max(1e-5, w_sc + w_sl + w_cl)
                 t_cl = w_cl / w_tor_c
-                qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
+                qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsp_w, qsp_x, qsp_y, qsp_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
                 pax, pay, paz = _eval_single_side_arm_arc_scalar(
                     rx0, ry0, rz0, arm_params, base_r,
                     qbc_w, qbc_x, qbc_y, qbc_z, arm_r, 1, is_long_sleeve,
@@ -1565,12 +1583,14 @@ def deform_layered_garment_3d(
     is_long_slv_i = 1 if bool(getattr(garment, "is_long_sleeve", False)) else 0
     arm_params = np.zeros((56, 3), dtype=np.float32)
     arm_act_pair = [0.0, 0.0]
-    arm_quats = np.zeros((5, 4), dtype=np.float32)
+    arm_quats = np.zeros((6, 4), dtype=np.float32)
     arm_quats[0] = sc_q
+    arm_quats[5] = posed_quats[BONE_INDEX["spine_lower"]]
     bone_cfg = np.array([
         sc_b,
         BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["hand_L"],
         BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["hand_R"],
+        BONE_INDEX["spine_lower"],
     ], dtype=np.int32)
     f0 = np.array([0.0, 0.0, 1.0], dtype=np.float64)
 
@@ -1825,6 +1845,33 @@ def deform_layered_garment_3d(
         has_slv,
         is_long_slv_i,
     )
+
+    # Studio live-body surface tracking on sleeveless vests/tank tops (Phase 84):
+    # Upper-chest, shoulder-strap, and open armhole-rim cloth smoothly tracks its exact
+    # rest-pose outward offset `(b_pos + b_nrm * clear0)` over the live posed bare body
+    # (while leaving the waist/hip hem below `y < 0.08 * torso_h` free to drape over thighs!).
+    # Eliminates floating 5.5u armhole gaps when arms swing across the chest or raise overhead!
+    if not garment.has_sleeves:
+        bt_b = body.mesh.sim_tris
+        b_tri = garment.bind_body_tri
+        b_bar = garment.bind_bary
+        va_b, vb_b, vc_b = bt_b[b_tri, 0], bt_b[b_tri, 1], bt_b[b_tri, 2]
+        w0_b, w1_b, w2_b = b_bar[:, 0:1], b_bar[:, 1:2], b_bar[:, 2:3]
+        bv0_b = body.mesh.sim_verts
+        bn0_b = body.mesh.sim_normals
+        bp0 = w0_b * bv0_b[va_b] + w1_b * bv0_b[vb_b] + w2_b * bv0_b[vc_b]
+        bn0 = w0_b * bn0_b[va_b] + w1_b * bn0_b[vb_b] + w2_b * bn0_b[vc_b]
+        bn0 /= np.maximum(1e-6, np.linalg.norm(bn0, axis=1, keepdims=True))
+        d0_vec = cm.sim_verts - bp0
+        h0_clear = np.maximum(garment.bind_min_clear[:, None], np.einsum("ij,ij->i", d0_vec, bn0)[:, None])
+        bp_live = w0_b * body_verts[va_b] + w1_b * body_verts[vb_b] + w2_b * body_verts[vc_b]
+        bn_live = w0_b * body_norms[va_b] + w1_b * body_norms[vb_b] + w2_b * body_norms[vc_b]
+        bn_live /= np.maximum(1e-6, np.linalg.norm(bn_live, axis=1, keepdims=True))
+        p_hug = bp_live + bn_live * h0_clear
+        th_f = max(1e-4, float(rp.torso_h))
+        u_hug = np.clip((cm.sim_verts[:, 1] - th_f * 0.08) / (th_f * 0.20), 0.0, 1.0)
+        w_hug = (u_hug * u_hug * (3.0 - 2.0 * u_hug) * 0.90)[:, None].astype(np.float32)
+        kin_c = (kin_c * (1.0 - w_hug) + p_hug * w_hug).astype(np.float32)
 
     teth_eff = cm.tether_stiffness
     max_fl_g = max(flex_l, flex_r, ext_l, ext_r)

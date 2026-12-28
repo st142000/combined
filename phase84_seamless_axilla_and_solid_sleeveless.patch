@@ -1,0 +1,305 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -732,6 +732,12 @@
+     sc_b = bone_cfg[0]
+     qsc_w, qsc_x, qsc_y, qsc_z = arm_quats[0, 0], arm_quats[0, 1], arm_quats[0, 2], arm_quats[0, 3]
+     has_ext_q = arm_quats.shape[0] >= 9
++    has_sl_q = (arm_quats.shape[0] >= 10) and (bone_cfg.shape[0] >= 12)
++    sl_b = bone_cfg[11] if has_sl_q else -1
++    qsl_w = arm_quats[9, 0] if has_sl_q else qsc_w
++    qsl_x = arm_quats[9, 1] if has_sl_q else qsc_x
++    qsl_y = arm_quats[9, 2] if has_sl_q else qsc_y
++    qsl_z = arm_quats[9, 3] if has_sl_q else qsc_z
+ 
+     for sd in range(2):
+         v_list = side_vidx_l if sd == 0 else side_vidx_r
+@@ -768,6 +774,7 @@
+         for ii in range(m_v):
+             vi = v_list[ii]
+             w_sc = 0.0
++            w_sl = 0.0
+             w_cl = 0.0
+             w_ua = 0.0
+             w_la = 0.0
+@@ -781,6 +788,8 @@
+                 bk = bone_ids[vi, k]
+                 if bk == sc_b:
+                     w_sc += wk
++                elif bk == sl_b:
++                    w_sl += wk
+                 elif bk == c_b:
+                     w_cl += wk
+                 elif bk == u_b:
+@@ -814,12 +823,20 @@
+                 out[vi, 2] = out[vi, 2] * (1.0 - w_mix) + (Wz + dwz) * w_mix
+                 continue
+ 
+-            if w_other > 0.02 or w_hd > 0.01 or s <= -d_sh or s > arm_end_s:
++            if w_hd > 0.01 or s <= -d_sh or s > arm_end_s:
+                 continue
+ 
+             w_arm_tot = w_ua + w_la + w_tw
+             if w_arm_tot <= 0.015:
+                 continue
++
++            # Smooth C2 fade for any residual non-arm/non-spine weight (NEVER a binary cutoff cliff!)
++            w_clean = 1.0
++            if w_other > 0.0:
++                uo = w_other / 0.30
++                if uo >= 1.0:
++                    continue
++                w_clean = 1.0 - uo * uo * (3.0 - 2.0 * uo)
+ 
+             u_top = (w_arm_tot - 0.015) / 0.365
+             if u_top > 1.0:
+@@ -835,15 +852,19 @@
+                     uf = 1.0
+                 w_wri_fade = 1.0 - uf * uf * (3.0 - 2.0 * uf)
+ 
+-            w_tor_c = max(1e-5, w_sc + w_cl)
++            # Smoothly blend spine_chest + spine_lower + clavicle into the shoulder base quaternion
++            w_sp = max(1e-5, w_sc + w_sl)
++            t_sl = w_sl / w_sp
++            qsp_w, qsp_x, qsp_y, qsp_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qsl_w, qsl_x, qsl_y, qsl_z, t_sl)
++            w_tor_c = max(1e-5, w_sc + w_sl + w_cl)
+             t_cl = w_cl / w_tor_c
+-            qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
++            qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsp_w, qsp_x, qsp_y, qsp_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
+             pax, pay, paz = _eval_single_side_arm_arc_scalar(
+                 rx0, ry0, rz0, arm_params, base_r,
+                 qbc_w, qbc_x, qbc_y, qbc_z, arm_r, 0, 1,
+             )
+ 
+-            w_eff = w_top * w_wri_fade
++            w_eff = w_top * w_wri_fade * w_clean
+             out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
+             out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
+             out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
+@@ -2111,13 +2132,15 @@
+ 
+     ar = float(rp.arm_r)
+     arm_params = np.zeros((56, 3), dtype=np.float32)
+-    arm_quats = np.zeros((9, 4), dtype=np.float32)
++    arm_quats = np.zeros((10, 4), dtype=np.float32)
+     arm_quats[0] = sc_q
++    arm_quats[9] = posed_quats[BONE_INDEX["spine_lower"]]
+     chest_axes = np.vstack([chest_right, chest_up, chest_fwd]).astype(np.float32)
+     bone_cfg = np.array([
+         sc_b,
+         BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["hand_L"],
+         BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["hand_R"],
++        BONE_INDEX["spine_lower"],
+     ], dtype=np.int32)
+ 
+     cr64 = chest_right.astype(np.float64)
+diff --git a/engine/characters/three_d/cloth_solver.py b/engine/characters/three_d/cloth_solver.py
+--- a/engine/characters/three_d/cloth_solver.py
++++ b/engine/characters/three_d/cloth_solver.py
+@@ -58,6 +58,12 @@
+     n = out.shape[0]
+     sc_b = bone_cfg[0]
+     qsc_w, qsc_x, qsc_y, qsc_z = arm_quats[0, 0], arm_quats[0, 1], arm_quats[0, 2], arm_quats[0, 3]
++    has_sl_q = (arm_quats.shape[0] >= 6) and (bone_cfg.shape[0] >= 12)
++    sl_b = bone_cfg[11] if has_sl_q else -1
++    qsl_w = arm_quats[5, 0] if has_sl_q else qsc_w
++    qsl_x = arm_quats[5, 1] if has_sl_q else qsc_x
++    qsl_y = arm_quats[5, 2] if has_sl_q else qsc_y
++    qsl_z = arm_quats[5, 3] if has_sl_q else qsc_z
+ 
+     if has_sleeves == 1:
+         for sd in range(2):
+@@ -81,6 +87,7 @@
+                     if (sd == 0 and rest_verts[vi, 0] >= 0.0) or (sd == 1 and rest_verts[vi, 0] <= 0.0):
+                         continue
+                 w_sc = 0.0
++                w_sl = 0.0
+                 w_cl = 0.0
+                 w_ua = 0.0
+                 w_la = 0.0
+@@ -93,6 +100,8 @@
+                     bk = bone_ids[vi, k]
+                     if bk == sc_b:
+                         w_sc += wk
++                    elif bk == sl_b:
++                        w_sl += wk
+                     elif bk == c_b:
+                         w_cl += wk
+                     elif bk == u_b:
+@@ -103,8 +112,6 @@
+                         w_tw += wk
+                     else:
+                         w_other += wk
+-                if w_other > 0.05:
+-                    continue
+ 
+                 rx0 = rest_verts[vi, 0] - S0x
+                 ry0 = rest_verts[vi, 1] - S0y
+@@ -116,14 +123,25 @@
+                 w_arm_tot = w_ua + w_la + w_tw
+                 if w_arm_tot <= 0.015:
+                     continue
++
++                w_clean = 1.0
++                if w_other > 0.0:
++                    uo = w_other / 0.30
++                    if uo >= 1.0:
++                        continue
++                    w_clean = 1.0 - uo * uo * (3.0 - 2.0 * uo)
++
+                 u_top = (w_arm_tot - 0.015) / 0.365
+                 if u_top > 1.0:
+                     u_top = 1.0
+-                w_eff = u_top * u_top * u_top * (10.0 + u_top * (-15.0 + 6.0 * u_top))
+-
+-                w_tor_c = max(1e-5, w_sc + w_cl)
++                w_eff = u_top * u_top * u_top * (10.0 + u_top * (-15.0 + 6.0 * u_top)) * w_clean
++
++                w_sp = max(1e-5, w_sc + w_sl)
++                t_sl = w_sl / w_sp
++                qsp_w, qsp_x, qsp_y, qsp_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qsl_w, qsl_x, qsl_y, qsl_z, t_sl)
++                w_tor_c = max(1e-5, w_sc + w_sl + w_cl)
+                 t_cl = w_cl / w_tor_c
+-                qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
++                qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsp_w, qsp_x, qsp_y, qsp_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
+                 pax, pay, paz = _eval_single_side_arm_arc_scalar(
+                     rx0, ry0, rz0, arm_params, base_r,
+                     qbc_w, qbc_x, qbc_y, qbc_z, arm_r, 1, is_long_sleeve,
+@@ -1565,12 +1583,14 @@
+     is_long_slv_i = 1 if bool(getattr(garment, "is_long_sleeve", False)) else 0
+     arm_params = np.zeros((56, 3), dtype=np.float32)
+     arm_act_pair = [0.0, 0.0]
+-    arm_quats = np.zeros((5, 4), dtype=np.float32)
++    arm_quats = np.zeros((6, 4), dtype=np.float32)
+     arm_quats[0] = sc_q
++    arm_quats[5] = posed_quats[BONE_INDEX["spine_lower"]]
+     bone_cfg = np.array([
+         sc_b,
+         BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["hand_L"],
+         BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["hand_R"],
++        BONE_INDEX["spine_lower"],
+     ], dtype=np.int32)
+     f0 = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+ 
+@@ -1825,6 +1845,33 @@
+         has_slv,
+         is_long_slv_i,
+     )
++
++    # Studio live-body surface tracking on sleeveless vests/tank tops (Phase 84):
++    # Upper-chest, shoulder-strap, and open armhole-rim cloth smoothly tracks its exact
++    # rest-pose outward offset `(b_pos + b_nrm * clear0)` over the live posed bare body
++    # (while leaving the waist/hip hem below `y < 0.08 * torso_h` free to drape over thighs!).
++    # Eliminates floating 5.5u armhole gaps when arms swing across the chest or raise overhead!
++    if not garment.has_sleeves:
++        bt_b = body.mesh.sim_tris
++        b_tri = garment.bind_body_tri
++        b_bar = garment.bind_bary
++        va_b, vb_b, vc_b = bt_b[b_tri, 0], bt_b[b_tri, 1], bt_b[b_tri, 2]
++        w0_b, w1_b, w2_b = b_bar[:, 0:1], b_bar[:, 1:2], b_bar[:, 2:3]
++        bv0_b = body.mesh.sim_verts
++        bn0_b = body.mesh.sim_normals
++        bp0 = w0_b * bv0_b[va_b] + w1_b * bv0_b[vb_b] + w2_b * bv0_b[vc_b]
++        bn0 = w0_b * bn0_b[va_b] + w1_b * bn0_b[vb_b] + w2_b * bn0_b[vc_b]
++        bn0 /= np.maximum(1e-6, np.linalg.norm(bn0, axis=1, keepdims=True))
++        d0_vec = cm.sim_verts - bp0
++        h0_clear = np.maximum(garment.bind_min_clear[:, None], np.einsum("ij,ij->i", d0_vec, bn0)[:, None])
++        bp_live = w0_b * body_verts[va_b] + w1_b * body_verts[vb_b] + w2_b * body_verts[vc_b]
++        bn_live = w0_b * body_norms[va_b] + w1_b * body_norms[vb_b] + w2_b * body_norms[vc_b]
++        bn_live /= np.maximum(1e-6, np.linalg.norm(bn_live, axis=1, keepdims=True))
++        p_hug = bp_live + bn_live * h0_clear
++        th_f = max(1e-4, float(rp.torso_h))
++        u_hug = np.clip((cm.sim_verts[:, 1] - th_f * 0.08) / (th_f * 0.20), 0.0, 1.0)
++        w_hug = (u_hug * u_hug * (3.0 - 2.0 * u_hug) * 0.90)[:, None].astype(np.float32)
++        kin_c = (kin_c * (1.0 - w_hug) + p_hug * w_hug).astype(np.float32)
+ 
+     teth_eff = cm.tether_stiffness
+     max_fl_g = max(flex_l, flex_r, ext_l, ext_r)
+diff --git a/engine/characters/three_d/garment.py b/engine/characters/three_d/garment.py
+--- a/engine/characters/three_d/garment.py
++++ b/engine/characters/three_d/garment.py
+@@ -2080,7 +2080,12 @@
+                 enc_r = enclosed_sim[r_sim]
+                 geo_occ = enc_r[t0_i] & enc_r[t1_i] & enc_r[t2_i]
+                 if not garment.has_sleeves:
+-                    geo_occ &= all_torso
++                    # Keep the ENTIRE upper chest, ribcage, pectoral, lat, and axilla 100% solid
++                    # & watertight inside sleeveless vests/tank tops so looking sideways into an
++                    # open armhole NEVER reveals a hollow void or jagged occlusion edge!
++                    # Only occlude the closed lower waist/abdomen well below the open armholes.
++                    armhole_y_lim = min(float(rp.bone_heads[BONE_INDEX["upper_arm_R"], 1]) - ar_o * 1.45, float(rp.torso_h) * 0.16)
++                    geo_occ &= all_torso & (tri_ymax < armhole_y_lim)
+                 occluded |= geo_occ
+ 
+     return occluded
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -943,3 +943,67 @@
+         if g.is_long_sleeve:
+             m_sh_cov = vis & (tri_c[:, 1] > 12.0) & (tri_c[:, 1] < 36.5) & (np.abs(tri_c[:, 0]) > 11.0)
+             assert int(m_sh_cov.sum()) == 0, f"{nm}: {int(m_sh_cov.sum())} covered shoulder tris unoccluded"
++
++
++def test_phase84_seamless_axilla_and_solid_sleeveless_garment() -> None:
++    """Locks Phase 84: zero boxy axilla w_other cliff, 100% solid upper torso inside tank top, & snug live armhole tracking."""
++    from engine.characters.three_d.garment import compute_body_occlusion_tri_mask
++    from engine.characters.three_d.viewer import JointInspectorState
++
++    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
++    rp = ch.rest_pose
++    b, g = ch.body, ch.garment
++    bt = b.mesh.render_tris
++    r_sim = b.mesh.render_sim_idx
++    rv = b.mesh.sim_verts[r_sim].astype(np.float64)
++    tri_c = (rv[bt[:, 0]] + rv[bt[:, 1]] + rv[bt[:, 2]]) / 3.0
++
++    # 1. Entire upper chest, ribcage, and axilla (`y > 14`) stays 100% solid & unoccluded inside sleeveless vest!
++    occ = compute_body_occlusion_tri_mask(b, garment=g, has_legs=True)
++    assert int(np.sum(occ & (tri_c[:, 1] > 14.0))) == 0, "Sleeveless vest erroneously occluded upper-torso/armhole skin"
++
++    # 2. Extreme cross-chest raised arm pose: smooth axilla (no 9.8u binary cliff!) & snug armhole rim (< 2.5u gap!)
++    ch.reset_pose()
++    ch.pose_sit(progress=1.0)
++    ji = JointInspectorState()
++    ji.set_angle("upper_arm_R", 0, 75.0, apply_mirror=False)
++    ji.set_angle("upper_arm_R", 1, 75.0, apply_mirror=False)
++    ji.set_angle("lower_arm_R", 0, 95.0, apply_mirror=False)
++    ji.apply_to_pose(ch.pose, rp)
++    d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
++
++    b0 = b.mesh.sim_verts.astype(np.float64)
++    bv_s = np.empty_like(b0); bv_s[r_sim] = d.body_verts.astype(np.float64)
++    gv0 = g.mesh.sim_verts.astype(np.float64)
++    gv_s = np.empty_like(gv0); gv_s[g.mesh.render_sim_idx] = d.garment_verts.astype(np.float64)
++
++    # Verify zero giant axilla edge tear (no ring snapping > 2.2x rest length across right axilla)
++    bt_sim = b.mesh.sim_tris
++    m_pit = (b0[:, 0] > 18.0) & (b0[:, 0] < 36.0) & (b0[:, 1] > 14.0) & (b0[:, 1] < 26.0)
++    max_ax_stretch = 0.0
++    for a_i, b_i, c_i in bt_sim:
++        if not (m_pit[a_i] or m_pit[b_i] or m_pit[c_i]):
++            continue
++        for u, v in ((a_i, b_i), (b_i, c_i), (c_i, a_i)):
++            l0 = float(np.linalg.norm(b0[u] - b0[v]))
++            if l0 > 0.5:
++                st = float(np.linalg.norm(bv_s[u] - bv_s[v])) / l0
++                if st > max_ax_stretch:
++                    max_ax_stretch = st
++    assert max_ax_stretch < 2.20, f"Bare axilla shear/cliff stretch too high ({max_ax_stretch:.2f}x)"
++
++    # Verify right armhole rim hugs live posed bare body (< 2.5u max gap, was 5.57u!)
++    g_lin = g.is_lining
++    adj_lin = np.zeros(len(gv0), dtype=bool)
++    for qa, qb, qc, qd in g.mesh.sim_quads:
++        for u, v in ((qa, qb), (qb, qc), (qc, qd), (qd, qa)):
++            if g_lin[u] != g_lin[v]:
++                adj_lin[u] = True; adj_lin[v] = True
++    rim_r = adj_lin & (~g_lin) & (gv0[:, 0] > 14.0) & (gv0[:, 1] > 10.0)
++    gaps = []
++    for vi in np.nonzero(rim_r)[0]:
++        ti = int(g.bind_body_tri[vi])
++        va, vb, vc = bt_sim[ti]
++        bp = g.bind_bary[vi, 0]*bv_s[va] + g.bind_bary[vi, 1]*bv_s[vb] + g.bind_bary[vi, 2]*bv_s[vc]
++        gaps.append(float(np.linalg.norm(gv_s[vi] - bp)))
++    assert max(gaps) < 2.50, f"Tank-top armhole rim floating too far off shoulder ({max(gaps):.2f}u)"

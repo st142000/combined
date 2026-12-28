@@ -732,6 +732,12 @@ def deform_bare_body_numba(
     sc_b = bone_cfg[0]
     qsc_w, qsc_x, qsc_y, qsc_z = arm_quats[0, 0], arm_quats[0, 1], arm_quats[0, 2], arm_quats[0, 3]
     has_ext_q = arm_quats.shape[0] >= 9
+    has_sl_q = (arm_quats.shape[0] >= 10) and (bone_cfg.shape[0] >= 12)
+    sl_b = bone_cfg[11] if has_sl_q else -1
+    qsl_w = arm_quats[9, 0] if has_sl_q else qsc_w
+    qsl_x = arm_quats[9, 1] if has_sl_q else qsc_x
+    qsl_y = arm_quats[9, 2] if has_sl_q else qsc_y
+    qsl_z = arm_quats[9, 3] if has_sl_q else qsc_z
 
     for sd in range(2):
         v_list = side_vidx_l if sd == 0 else side_vidx_r
@@ -768,6 +774,7 @@ def deform_bare_body_numba(
         for ii in range(m_v):
             vi = v_list[ii]
             w_sc = 0.0
+            w_sl = 0.0
             w_cl = 0.0
             w_ua = 0.0
             w_la = 0.0
@@ -781,6 +788,8 @@ def deform_bare_body_numba(
                 bk = bone_ids[vi, k]
                 if bk == sc_b:
                     w_sc += wk
+                elif bk == sl_b:
+                    w_sl += wk
                 elif bk == c_b:
                     w_cl += wk
                 elif bk == u_b:
@@ -814,12 +823,20 @@ def deform_bare_body_numba(
                 out[vi, 2] = out[vi, 2] * (1.0 - w_mix) + (Wz + dwz) * w_mix
                 continue
 
-            if w_other > 0.02 or w_hd > 0.01 or s <= -d_sh or s > arm_end_s:
+            if w_hd > 0.01 or s <= -d_sh or s > arm_end_s:
                 continue
 
             w_arm_tot = w_ua + w_la + w_tw
             if w_arm_tot <= 0.015:
                 continue
+
+            # Smooth C2 fade for any residual non-arm/non-spine weight (NEVER a binary cutoff cliff!)
+            w_clean = 1.0
+            if w_other > 0.0:
+                uo = w_other / 0.30
+                if uo >= 1.0:
+                    continue
+                w_clean = 1.0 - uo * uo * (3.0 - 2.0 * uo)
 
             u_top = (w_arm_tot - 0.015) / 0.365
             if u_top > 1.0:
@@ -835,15 +852,19 @@ def deform_bare_body_numba(
                     uf = 1.0
                 w_wri_fade = 1.0 - uf * uf * (3.0 - 2.0 * uf)
 
-            w_tor_c = max(1e-5, w_sc + w_cl)
+            # Smoothly blend spine_chest + spine_lower + clavicle into the shoulder base quaternion
+            w_sp = max(1e-5, w_sc + w_sl)
+            t_sl = w_sl / w_sp
+            qsp_w, qsp_x, qsp_y, qsp_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qsl_w, qsl_x, qsl_y, qsl_z, t_sl)
+            w_tor_c = max(1e-5, w_sc + w_sl + w_cl)
             t_cl = w_cl / w_tor_c
-            qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
+            qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsp_w, qsp_x, qsp_y, qsp_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
             pax, pay, paz = _eval_single_side_arm_arc_scalar(
                 rx0, ry0, rz0, arm_params, base_r,
                 qbc_w, qbc_x, qbc_y, qbc_z, arm_r, 0, 1,
             )
 
-            w_eff = w_top * w_wri_fade
+            w_eff = w_top * w_wri_fade * w_clean
             out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
             out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
             out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
@@ -2111,13 +2132,15 @@ def deform_bare_body_3d(
 
     ar = float(rp.arm_r)
     arm_params = np.zeros((56, 3), dtype=np.float32)
-    arm_quats = np.zeros((9, 4), dtype=np.float32)
+    arm_quats = np.zeros((10, 4), dtype=np.float32)
     arm_quats[0] = sc_q
+    arm_quats[9] = posed_quats[BONE_INDEX["spine_lower"]]
     chest_axes = np.vstack([chest_right, chest_up, chest_fwd]).astype(np.float32)
     bone_cfg = np.array([
         sc_b,
         BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["hand_L"],
         BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["hand_R"],
+        BONE_INDEX["spine_lower"],
     ], dtype=np.int32)
 
     cr64 = chest_right.astype(np.float64)

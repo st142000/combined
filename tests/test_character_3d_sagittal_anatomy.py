@@ -943,3 +943,67 @@ def test_phase83_exact_cone_raycast_zero_hollow_cutouts_all_styles() -> None:
         if g.is_long_sleeve:
             m_sh_cov = vis & (tri_c[:, 1] > 12.0) & (tri_c[:, 1] < 36.5) & (np.abs(tri_c[:, 0]) > 11.0)
             assert int(m_sh_cov.sum()) == 0, f"{nm}: {int(m_sh_cov.sum())} covered shoulder tris unoccluded"
+
+
+def test_phase84_seamless_axilla_and_solid_sleeveless_garment() -> None:
+    """Locks Phase 84: zero boxy axilla w_other cliff, 100% solid upper torso inside tank top, & snug live armhole tracking."""
+    from engine.characters.three_d.garment import compute_body_occlusion_tri_mask
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    b, g = ch.body, ch.garment
+    bt = b.mesh.render_tris
+    r_sim = b.mesh.render_sim_idx
+    rv = b.mesh.sim_verts[r_sim].astype(np.float64)
+    tri_c = (rv[bt[:, 0]] + rv[bt[:, 1]] + rv[bt[:, 2]]) / 3.0
+
+    # 1. Entire upper chest, ribcage, and axilla (`y > 14`) stays 100% solid & unoccluded inside sleeveless vest!
+    occ = compute_body_occlusion_tri_mask(b, garment=g, has_legs=True)
+    assert int(np.sum(occ & (tri_c[:, 1] > 14.0))) == 0, "Sleeveless vest erroneously occluded upper-torso/armhole skin"
+
+    # 2. Extreme cross-chest raised arm pose: smooth axilla (no 9.8u binary cliff!) & snug armhole rim (< 2.5u gap!)
+    ch.reset_pose()
+    ch.pose_sit(progress=1.0)
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 75.0, apply_mirror=False)
+    ji.set_angle("upper_arm_R", 1, 75.0, apply_mirror=False)
+    ji.set_angle("lower_arm_R", 0, 95.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+
+    b0 = b.mesh.sim_verts.astype(np.float64)
+    bv_s = np.empty_like(b0); bv_s[r_sim] = d.body_verts.astype(np.float64)
+    gv0 = g.mesh.sim_verts.astype(np.float64)
+    gv_s = np.empty_like(gv0); gv_s[g.mesh.render_sim_idx] = d.garment_verts.astype(np.float64)
+
+    # Verify zero giant axilla edge tear (no ring snapping > 2.2x rest length across right axilla)
+    bt_sim = b.mesh.sim_tris
+    m_pit = (b0[:, 0] > 18.0) & (b0[:, 0] < 36.0) & (b0[:, 1] > 14.0) & (b0[:, 1] < 26.0)
+    max_ax_stretch = 0.0
+    for a_i, b_i, c_i in bt_sim:
+        if not (m_pit[a_i] or m_pit[b_i] or m_pit[c_i]):
+            continue
+        for u, v in ((a_i, b_i), (b_i, c_i), (c_i, a_i)):
+            l0 = float(np.linalg.norm(b0[u] - b0[v]))
+            if l0 > 0.5:
+                st = float(np.linalg.norm(bv_s[u] - bv_s[v])) / l0
+                if st > max_ax_stretch:
+                    max_ax_stretch = st
+    assert max_ax_stretch < 2.20, f"Bare axilla shear/cliff stretch too high ({max_ax_stretch:.2f}x)"
+
+    # Verify right armhole rim hugs live posed bare body (< 2.5u max gap, was 5.57u!)
+    g_lin = g.is_lining
+    adj_lin = np.zeros(len(gv0), dtype=bool)
+    for qa, qb, qc, qd in g.mesh.sim_quads:
+        for u, v in ((qa, qb), (qb, qc), (qc, qd), (qd, qa)):
+            if g_lin[u] != g_lin[v]:
+                adj_lin[u] = True; adj_lin[v] = True
+    rim_r = adj_lin & (~g_lin) & (gv0[:, 0] > 14.0) & (gv0[:, 1] > 10.0)
+    gaps = []
+    for vi in np.nonzero(rim_r)[0]:
+        ti = int(g.bind_body_tri[vi])
+        va, vb, vc = bt_sim[ti]
+        bp = g.bind_bary[vi, 0]*bv_s[va] + g.bind_bary[vi, 1]*bv_s[vb] + g.bind_bary[vi, 2]*bv_s[vc]
+        gaps.append(float(np.linalg.norm(gv_s[vi] - bp)))
+    assert max(gaps) < 2.50, f"Tank-top armhole rim floating too far off shoulder ({max(gaps):.2f}u)"
