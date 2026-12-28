@@ -181,10 +181,6 @@ def _bind_cloth_to_body_surface(
     t_ctr = (ta + tb + tc) / 3.0
     t_reg = breg[bt[:, 0]]
 
-    cand_torso = np.nonzero((t_reg == 0) & (t_ctr[:, 1] <= body.neck_base_y + ar * 0.18))[0]
-    if cand_torso.size == 0:
-        cand_torso = np.nonzero(t_reg == 0)[0]
-
     sh_l = rp.bone_heads[BONE_INDEX["upper_arm_L"]].astype(np.float64)
     ax_l = rp.bone_dirs[BONE_INDEX["upper_arm_L"]].astype(np.float64)
     sh_r = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
@@ -193,22 +189,34 @@ def _bind_cloth_to_body_surface(
 
     s_l_all = (t_ctr - sh_l[None, :]) @ ax_l
     s_r_all = (t_ctr - sh_r[None, :]) @ ax_r
+
+    if has_sleeves:
+        cand_torso = np.nonzero(
+            ((t_reg == 0) & (t_ctr[:, 1] <= body.neck_base_y + ar * 0.28))
+            | ((t_reg == 1) & (s_l_all <= ar * 1.45))
+            | ((t_reg == 2) & (s_r_all <= ar * 1.45))
+        )[0]
+    else:
+        cand_torso = np.nonzero((t_reg == 0) & (t_ctr[:, 1] <= body.neck_base_y + ar * 0.18))[0]
+    if cand_torso.size == 0:
+        cand_torso = np.nonzero(t_reg == 0)[0]
+
     cand_slv_l = np.nonzero(
         ((t_reg == 1) & (s_l_all <= s_max))
-        | ((t_reg == 0) & (t_ctr[:, 0] < -float(sh_r[0]) * 0.35) & (t_ctr[:, 1] > 0.0) & (t_ctr[:, 1] <= body.neck_base_y))
+        | ((t_reg == 0) & (t_ctr[:, 0] < -float(sh_r[0]) * 0.25) & (t_ctr[:, 1] > -ar * 0.8) & (t_ctr[:, 1] <= body.neck_base_y + ar * 0.30))
     )[0]
     cand_slv_r = np.nonzero(
         ((t_reg == 2) & (s_r_all <= s_max))
-        | ((t_reg == 0) & (t_ctr[:, 0] > float(sh_r[0]) * 0.35) & (t_ctr[:, 1] > 0.0) & (t_ctr[:, 1] <= body.neck_base_y))
+        | ((t_reg == 0) & (t_ctr[:, 0] > float(sh_r[0]) * 0.25) & (t_ctr[:, 1] > -ar * 0.8) & (t_ctr[:, 1] <= body.neck_base_y + ar * 0.30))
     )[0]
 
     n_c = cloth_verts.shape[0]
-    k_nbr = 6
+    k_nbr = 12
     bind_tri = np.zeros(n_c, dtype=np.int32)
     bind_bary = np.zeros((n_c, 3), dtype=np.float32)
     bind_nbr_tris = np.zeros((n_c, k_nbr), dtype=np.int32)
     cv64 = cloth_verts.astype(np.float64)
-    k_top = 18
+    k_top = 28
     chunk_sz = 128
 
     for reg_val, cands in (
@@ -1763,6 +1771,177 @@ def build_garment_shell(
 
 
 
+def _ray_cone_body_occlusion_vec(
+    pts: np.ndarray,
+    nrms: np.ndarray,
+    ta: np.ndarray,
+    e1: np.ndarray,
+    e2: np.ndarray,
+    ctr: np.ndarray,
+    fn: np.ndarray,
+    rim_pts: np.ndarray,
+    cone_deg: float,
+    max_gap: float,
+    rim_margin: float,
+    neck_y_lim: float,
+    neck_x_lim: float,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    BLAS-accelerated vectorized exact 5-ray cone Möller–Trumbore visibility test (outward body
+    normal + 4 tilted guard-cone rays) against outer garment triangles using a zero-3D-allocation
+    ray-segment distance prefilter.
+
+    Returns `(enclosed, dist_to_rim)`:
+      - `enclosed`: `(N,)` bool — True ONLY when:
+          1. Center outward ray hits a front-facing outer garment triangle (`dot(n_v, fn) > 0.05`)
+             within `t in [-0.15, max_gap]`.
+          2. All 4 tilted guard-cone rays (`+/-cone_deg` around `n_v`) intersect the enclosing
+             outer garment shell within `t in [-0.15, max_gap]`.
+          3. Center hit point stays strictly clear (`> rim_margin`) of every open garment rim
+             (collar neckline, sleeve cuffs, tank-top armholes, hem), and the vertex is outside
+             the exposed neck/throat cylinder.
+      - `dist_to_rim`: `(N,)` float32 — Euclidean distance from each candidate body vertex to the
+        nearest open garment rim vertex (used for deep-interior concave armpit crease sealing).
+    """
+    n_v = pts.shape[0]
+    n_t = ta.shape[0]
+    enclosed = np.zeros(n_v, dtype=bool)
+    dist_to_rim = np.full(n_v, 1e6, dtype=np.float32)
+    if n_v == 0 or n_t == 0:
+        return enclosed, dist_to_rim
+
+    pts32 = np.ascontiguousarray(pts, dtype=np.float32)
+    nrm32 = np.ascontiguousarray(nrms, dtype=np.float32)
+    nlen = np.linalg.norm(nrm32, axis=1, keepdims=True)
+    valid_n = nlen[:, 0] > 1e-6
+    nrm32 = nrm32 / np.maximum(np.float32(1e-7), nlen)
+
+    ta32 = np.ascontiguousarray(ta, dtype=np.float32)
+    e1_32 = np.ascontiguousarray(e1, dtype=np.float32)
+    e2_32 = np.ascontiguousarray(e2, dtype=np.float32)
+    ctr32 = np.ascontiguousarray(ctr, dtype=np.float32)
+    fn32 = np.ascontiguousarray(fn, dtype=np.float32)
+    rim32 = np.ascontiguousarray(rim_pts, dtype=np.float32)
+    rim2 = np.sum(rim32 * rim32, axis=1)[None, :] if len(rim32) > 0 else None
+    ctr2 = np.sum(ctr32 * ctr32, axis=1)[None, :]
+
+    if rim2 is not None:
+        for st_r in range(0, n_v, 512):
+            sl_r = slice(st_r, st_r + 512)
+            pr = pts32[sl_r]
+            d2_vr = np.sum(pr * pr, axis=1, keepdims=True) + rim2 - np.float32(2.0) * (pr @ rim32.T)
+            dist_to_rim[sl_r] = np.sqrt(np.maximum(np.float32(0.0), np.min(d2_vr, axis=1)))
+
+    in_neck = (pts32[:, 1] > np.float32(neck_y_lim)) & (np.abs(pts32[:, 0]) < np.float32(neck_x_lim))
+    active = np.nonzero(valid_n & (~in_neck))[0]
+    if active.size == 0:
+        return enclosed, dist_to_rim
+
+    p_a = pts32[active]
+    n_a = nrm32[active]
+    ref_up = np.where(
+        np.abs(n_a[:, 1:2]) < np.float32(0.85),
+        np.array([0.0, 1.0, 0.0], dtype=np.float32),
+        np.array([1.0, 0.0, 0.0], dtype=np.float32),
+    )
+    u1 = np.cross(ref_up, n_a)
+    u1 /= np.maximum(np.float32(1e-7), np.linalg.norm(u1, axis=1, keepdims=True))
+    u2 = np.cross(n_a, u1)
+
+    sin_c = np.float32(math.sin(math.radians(cone_deg)))
+    cos_c = np.float32(math.cos(math.radians(cone_deg)))
+    dirs_5 = np.stack([
+        n_a,
+        cos_c * n_a + sin_c * u1,
+        cos_c * n_a - sin_c * u1,
+        cos_c * n_a + sin_c * u2,
+        cos_c * n_a - sin_c * u2,
+    ], axis=1)
+
+    max_gap_f = np.float32(max_gap)
+    rim_m_f = np.float32(rim_margin)
+    k_use = min(48, n_t)
+    chunk_sz = 256
+
+    def _cast_batch(rd_s, e1_s, e2_s, fn_s, tvec_s, qv_s, e2q_s, require_front: bool):
+        pvec = np.cross(rd_s[:, None, :], e2_s)
+        det = np.einsum("bki,bki->bk", e1_s, pvec)
+        ok = np.abs(det) > np.float32(1e-6)
+        if require_front:
+            ok &= np.einsum("bi,bki->bk", rd_s, fn_s) > np.float32(0.05)
+        inv_det = np.where(ok, np.float32(1.0) / np.where(ok, det, np.float32(1.0)), np.float32(0.0))
+        u_b = np.einsum("bki,bki->bk", tvec_s, pvec) * inv_det
+        ok &= (u_b >= np.float32(-1e-3)) & (u_b <= np.float32(1.001))
+        v_b = np.einsum("bi,bki->bk", rd_s, qv_s) * inv_det
+        ok &= (v_b >= np.float32(-1e-3)) & ((u_b + v_b) <= np.float32(1.001))
+        t_h = e2q_s * inv_det
+        ok &= (t_h >= np.float32(-0.15)) & (t_h <= max_gap_f)
+        return ok, t_h
+
+    for st in range(0, active.size, chunk_sz):
+        sl = slice(st, st + chunk_sz)
+        p_c = p_a[sl]
+        n_c = n_a[sl]
+        d_c = dirs_5[sl]
+        bsz = len(p_c)
+
+        # BLAS SGEMM ray-segment squared distance `||c - (p + t*n)||^2` with zero 3D tensor allocation!
+        p2 = np.sum(p_c * p_c, axis=1, keepdims=True)
+        pn = np.sum(p_c * n_c, axis=1, keepdims=True)
+        d2_pt = p2 + ctr2 - np.float32(2.0) * (p_c @ ctr32.T)
+        dot_rn = (n_c @ ctr32.T) - pn
+        t_proj = np.clip(dot_rn, np.float32(0.0), max_gap_f)
+        d2_seg = d2_pt - np.float32(2.0) * t_proj * dot_rn + t_proj * t_proj
+
+        if n_t > k_use:
+            top = np.argpartition(d2_seg, k_use, axis=1)[:, :k_use]
+        else:
+            top = np.broadcast_to(np.arange(n_t)[None, :], (bsz, n_t))
+
+        ta_k = ta32[top]
+        e1_k = e1_32[top]
+        e2_k = e2_32[top]
+        fn_k = fn32[top]
+        tvec = p_c[:, None, :] - ta_k
+        qvec = np.cross(tvec, e1_k)
+        e2_q = np.einsum("bki,bki->bk", e2_k, qvec)
+
+        ok0, t0_h = _cast_batch(d_c[:, 0, :], e1_k, e2_k, fn_k, tvec, qvec, e2_q, require_front=True)
+        hit0 = np.any(ok0, axis=1)
+        idx_h = np.nonzero(hit0)[0]
+        if idx_h.size == 0:
+            continue
+
+        t_m0 = np.where(ok0[idx_h], np.abs(t0_h[idx_h]), np.float32(1e9))
+        t_best = t0_h[idx_h, np.argmin(t_m0, axis=1)]
+        center_q = p_c[idx_h] + d_c[idx_h, 0, :] * t_best[:, None]
+
+        cone_ok = np.ones(idx_h.size, dtype=bool)
+        for ri in range(1, 5):
+            okr, _ = _cast_batch(
+                d_c[idx_h, ri, :],
+                e1_k[idx_h], e2_k[idx_h], fn_k[idx_h],
+                tvec[idx_h], qvec[idx_h], e2_q[idx_h],
+                require_front=False,
+            )
+            cone_ok &= np.any(okr, axis=1)
+
+        idx_c = idx_h[cone_ok]
+        if idx_c.size == 0:
+            continue
+
+        if rim2 is not None:
+            hq = center_q[cone_ok]
+            d2_r = np.sum(hq * hq, axis=1, keepdims=True) + rim2 - np.float32(2.0) * (hq @ rim32.T)
+            d_r = np.sqrt(np.maximum(np.float32(0.0), np.min(d2_r, axis=1)))
+            idx_c = idx_c[d_r > rim_m_f]
+
+        if idx_c.size > 0:
+            enclosed[active[sl][idx_c]] = True
+
+    return enclosed, dist_to_rim
+
+
 def compute_body_occlusion_tri_mask(
     body: BareBodyData,
     garment: Optional[GarmentShellData] = None,
@@ -1774,19 +1953,18 @@ def compute_body_occlusion_tri_mask(
     permanently enclosed inside opaque clothing (trousers and/or layered upper garment).
 
     Keeps `body.mesh.sim_verts` 100% intact for XPBD cloth collision and bare-body toggling
-    while eliminating hidden skin poke-through (e.g. bare pelvis cap protruding behind seated
-    or crouched trousers, or torso/arm skin poking through shirts/jackets in extreme bends):
+    while eliminating BOTH hidden skin poke-through AND open-garment hollow cutouts:
       1. Trousers pelvis-cap occlusion (`has_legs=True`, active even when `garment=None`):
          Masks lower-torso bare triangles (`body_region_id == 0`) strictly below the hip-arc
          entry inside the trouser waistband (`max_v_y < max(hip_y + 0.90 * leg_r, -0.29 * torso_h)`).
-      2. Garment torso occlusion (`garment is not None`):
-         Masks covered torso triangles (`body_region_id == 0`) strictly below the garment's
-         inner neckline/armhole rim (`max_v_y < col_y_min - max(4.2, 0.08 * torso_h)`),
-         preserving neck, throat, and tank-top shoulder/armhole skin with a deep overlap margin.
-      3. Garment sleeve occlusion (`garment is not None and garment.has_sleeves`):
-         Masks covered arm triangles (`body_region_id in (1, 2)`) strictly inside the sleeve
-         tube (`max_s_arm < sleeve_end_dist - 1.15 * arm_r`), preserving wrists and short-sleeve
-         cuff openings cleanly.
+      2. Exact 5-ray cone Möller–Trumbore garment occlusion (`garment is not None`):
+         Casts each candidate bare-body vertex's outward normal plus a 4-ray tilted guard cone
+         against the outer garment shell. Exposed skin inside scoop necks, V-necks, sleeveless
+         armholes, and open cuffs shoots into open air (0 false deletions!), while genuinely
+         covered torso, clavicle, shoulder, mixed torso/arm seam, and sleeve interiors hit the
+         outer garment on all 5 rays and are 100% occluded. A deep-interior topological seal
+         (`dist_to_rim > max(4.5, 0.65 * arm_r)`) closes concave armpit crease vertices whose
+         outward normal points straight into the enclosed ribcage.
     """
     m_data = body.mesh
     r_tris = m_data.render_tris
@@ -1805,40 +1983,107 @@ def compute_body_occlusion_tri_mask(
     tri_ymax = np.maximum(np.maximum(rv[t0_i, 1], rv[t1_i, 1]), rv[t2_i, 1])
 
     # 1. Trousers pelvis-cap occlusion (prevents rigid bare pelvis cap from protruding behind trousers!)
-    #    Stays cleanly ~8u below the trouser waistband (`-0.19 * torso_h`) while clearing the entire hip-bend zone!
     if has_legs:
         hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
         y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.90, -float(rp.torso_h) * 0.29)
         occluded |= all_torso & (tri_ymax < y_pelvis_cut)
 
-    # 2. Upper garment torso & sleeve occlusion
+    # 2. Exact 5-ray cone Möller–Trumbore garment occlusion (Phase 83)
     if garment is not None:
-        th = float(rp.torso_h)
-        gv = garment.mesh.sim_verts.astype(np.float64)
-        top_lin = (garment.region_tag == 0) & garment.is_lining & (gv[:, 1] > 0.0)
-        col_y_min = float(gv[top_lin, 1].min()) if np.any(top_lin) else float(body.neck_base_y)
-        y_torso_cut = min(col_y_min - max(4.2, th * 0.08), float(body.neck_base_y) - max(4.5, th * 0.08))
-        occluded |= all_torso & (tri_ymax < y_torso_cut)
+        ar_o = float(rp.arm_r)
+        sh_x_o = abs(float(rp.bone_heads[BONE_INDEX["upper_arm_R"], 0]))
+        gm_o = garment.mesh
+        gv = gm_o.sim_verts.astype(np.float32)
+        g_lin_o = garment.is_lining
+        gq_o = gm_o.sim_quads
+        gt_o = gm_o.sim_tris
 
-        if garment.has_sleeves and float(garment.sleeve_end_dist) > 1e-3:
-            s_cut = float(garment.sleeve_end_dist) - float(rp.arm_r) * 1.15
-            if s_cut > 0.5:
-                for reg_id, bk in ((1, "upper_arm_L"), (2, "upper_arm_R")):
-                    all_arm = (r_reg[t0_i] == reg_id) & (r_reg[t1_i] == reg_id) & (r_reg[t2_i] == reg_id)
-                    if not np.any(all_arm):
-                        continue
-                    sh = rp.bone_heads[BONE_INDEX[bk]].astype(np.float64)
-                    ax = rp.bone_dirs[BONE_INDEX[bk]].astype(np.float64)
-                    an = float(np.linalg.norm(ax))
-                    if an < 1e-6:
-                        continue
-                    ax /= an
-                    s_v = (rv - sh[None, :]) @ ax
-                    tri_smax = np.maximum(np.maximum(s_v[t0_i], s_v[t1_i]), s_v[t2_i])
-                    occluded |= all_arm & (tri_smax < s_cut)
+        # Identify open garment rim vertices (boundary edges OR outer-to-lining transitions)
+        e_cnt_o: Dict[Tuple[int, int], int] = {}
+        adj_lin_o = np.zeros(len(gv), dtype=bool)
+        for qa, qb, qc, qd in gq_o:
+            ai, bi, ci, di = int(qa), int(qb), int(qc), int(qd)
+            for u_e, v_e in ((ai, bi), (bi, ci), (ci, di), (di, ai)):
+                ek = (u_e, v_e) if u_e < v_e else (v_e, u_e)
+                e_cnt_o[ek] = e_cnt_o.get(ek, 0) + 1
+                if g_lin_o[u_e] != g_lin_o[v_e]:
+                    adj_lin_o[u_e] = True
+                    adj_lin_o[v_e] = True
+        is_rim_o = adj_lin_o & (~g_lin_o)
+        for (u_e, v_e), cnt_e in e_cnt_o.items():
+            if cnt_e == 1:
+                if not g_lin_o[u_e]:
+                    is_rim_o[u_e] = True
+                if not g_lin_o[v_e]:
+                    is_rim_o[v_e] = True
+        rim_pts_o = gv[is_rim_o]
+
+        out_t_o = (~g_lin_o[gt_o[:, 0]]) & (~g_lin_o[gt_o[:, 1]]) & (~g_lin_o[gt_o[:, 2]])
+        gt_out_o = gt_o[out_t_o]
+        if len(gt_out_o) > 0:
+            ta_o = gv[gt_out_o[:, 0]]
+            tb_o = gv[gt_out_o[:, 1]]
+            tc_o = gv[gt_out_o[:, 2]]
+            e1_o = tb_o - ta_o
+            e2_o = tc_o - ta_o
+            ctr_o = (ta_o + tb_o + tc_o) * np.float32(1.0 / 3.0)
+            fn_o = np.cross(e1_o, e2_o)
+            fn_o /= np.maximum(np.float32(1e-8), np.linalg.norm(fn_o, axis=1, keepdims=True))
+
+            bv_sim = m_data.sim_verts.astype(np.float32)
+            bn_sim = m_data.sim_normals.astype(np.float32)
+            breg_sim = body.body_region_id
+            allowed_sim = (breg_sim == 0) | (breg_sim == 1) | (breg_sim == 2) if garment.has_sleeves else (breg_sim == 0)
+            cand_sim = np.nonzero(allowed_sim)[0]
+            if cand_sim.size > 0:
+                neck_y_lim = float(body.neck_base_y) - 1.5
+                neck_x_lim = float(sh_x_o) * 0.46
+                enc_c, d_rim_c = _ray_cone_body_occlusion_vec(
+                    bv_sim[cand_sim],
+                    bn_sim[cand_sim],
+                    ta_o, e1_o, e2_o, ctr_o, fn_o, rim_pts_o,
+                    cone_deg=14.0,
+                    max_gap=max(7.5, ar_o * 1.45),
+                    rim_margin=max(1.35, ar_o * 0.18),
+                    neck_y_lim=neck_y_lim,
+                    neck_x_lim=neck_x_lim,
+                )
+                enclosed_sim = np.zeros(len(bv_sim), dtype=bool)
+                enclosed_sim[cand_sim] = enc_c
+
+                # Deep-interior topological seal for concave armpit crease vertices whose outward
+                # normal points into the enclosed ribcage (`d_rim > max(4.5, 0.65 * ar)` and
+                # >= 50% of 1-ring mesh neighbors are already occluded). Never fires near any cutout!
+                if garment.has_sleeves and hasattr(body, "nbr_offsets") and len(body.nbr_offsets) == len(bv_sim) + 1:
+                    deep_lim = max(4.5, ar_o * 0.65)
+                    deep_cands = cand_sim[(~enc_c) & (d_rim_c > deep_lim)]
+                    if deep_cands.size > 0:
+                        in_nk_d = (bv_sim[deep_cands, 1] > neck_y_lim) & (np.abs(bv_sim[deep_cands, 0]) < neck_x_lim)
+                        deep_cands = deep_cands[~in_nk_d]
+                        nbr_off = body.nbr_offsets
+                        nbr_idx = body.nbr_indices
+                        for _pass in range(2):
+                            to_fill: List[int] = []
+                            for vi_d in deep_cands:
+                                vi_i = int(vi_d)
+                                if enclosed_sim[vi_i]:
+                                    continue
+                                s0 = int(nbr_off[vi_i])
+                                s1 = int(nbr_off[vi_i + 1])
+                                deg = s1 - s0
+                                if deg > 0 and int(np.sum(enclosed_sim[nbr_idx[s0:s1]])) * 2 >= deg:
+                                    to_fill.append(vi_i)
+                            if not to_fill:
+                                break
+                            enclosed_sim[to_fill] = True
+
+                enc_r = enclosed_sim[r_sim]
+                geo_occ = enc_r[t0_i] & enc_r[t1_i] & enc_r[t2_i]
+                if not garment.has_sleeves:
+                    geo_occ &= all_torso
+                occluded |= geo_occ
 
     return occluded
-
 
 __all__ = [
     "GarmentShellData",

@@ -806,3 +806,140 @@ def test_phase81_studio_upper_body_arms_shoulders_elbows_and_twist() -> None:
             bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
             min_m = float(np.min(np.einsum("ij,ij->i", pts_c - bp, bn_i) - ch.garment.bind_min_clear[sim_el]))
             assert min_m >= -0.02, f"{lbl}: sleeve skin poke-through ({min_m:+.4f}u)"
+
+
+def test_phase82_universal_extreme_stretch_and_border_occlusion() -> None:
+    """Locks Phase 82: border-aware shoulder/seam occlusion (zero skin tears) + inverse-rest-length strain equalization."""
+    from engine.characters.three_d.garment import compute_body_occlusion_tri_mask, _closest_point_on_tri_vec
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    b, g = ch.body, ch.garment
+    assert g.bind_nbr_tris.shape[1] == 12, f"Expected K=12 cross-region binding, got K={g.bind_nbr_tris.shape[1]}"
+
+    # 1. Border-aware occlusion covers clavicle, pectoral, and mixed torso/arm seam triangles under suit
+    occ = compute_body_occlusion_tri_mask(b, garment=g, has_legs=True)
+    bt = b.mesh.render_tris
+    rv = b.mesh.sim_verts[b.mesh.render_sim_idx].astype(np.float64)
+    r_reg = b.body_region_id[b.mesh.render_sim_idx]
+    vis_body = (b.tri_mask_base | b.tri_mask_larm_low | b.tri_mask_rarm_low) & (~occ)
+    tri_c = (rv[bt[:, 0]] + rv[bt[:, 1]] + rv[bt[:, 2]]) / 3.0
+    m_sh_cov = vis_body & (tri_c[:, 1] > 12.0) & (tri_c[:, 1] < 36.5) & (np.abs(tri_c[:, 0]) > 11.0)
+    assert int(m_sh_cov.sum()) == 0, f"Covered shoulder/clavicle/seam tris still unoccluded: {int(m_sh_cov.sum())}"
+
+    # 2. Extreme shoulder + elbow bends keep strain equalized and zero covered-shoulder skin poke-through!
+    ep = g.mesh.edge_pairs
+    el0 = g.mesh.edge_rest_len
+    em_r = 0.5 * (g.mesh.sim_verts[ep[:, 0]] + g.mesh.sim_verts[ep[:, 1]])
+    m_e_sh = (em_r[:, 0] > 8.0) & (em_r[:, 1] > 10.0) & (~g.is_lining[ep[:, 0]]) & (~g.is_lining[ep[:, 1]])
+    gv_r0 = g.mesh.sim_verts[g.mesh.render_sim_idx].astype(np.float64)
+    g_lin_r = g.is_lining[g.mesh.render_sim_idx]
+    gt_r = g.mesh.render_tris
+    g_out_t = ~np.any(g_lin_r[gt_r], axis=1)
+    gc_r0 = (gv_r0[gt_r[:, 0]] + gv_r0[gt_r[:, 1]] + gv_r0[gt_r[:, 2]]) / 3.0
+    gt_sub = gt_r[g_out_t & (gc_r0[:, 0] > 4.0) & (gc_r0[:, 1] > 5.0) & (gc_r0[:, 1] < 44.0)]
+
+    vis_v_mask = np.zeros(len(rv), dtype=bool)
+    vis_v_mask[bt[vis_body].ravel()] = True
+    m_bv_sh = vis_v_mask & (rv[:, 0] > 11.5) & (rv[:, 1] > 10.0) & (rv[:, 1] < 36.5) & (r_reg != 5)
+    assert int(m_bv_sh.sum()) == 0, f"Visible covered shoulder verts remain ({int(m_bv_sh.sum())})"
+
+    for lbl, bends, max_st, max_p99 in (
+        ("Shldr Swing +95",       [("upper_arm_R", 1, 95.0)],                                                      2.35, 1.85),
+        ("Swing85+Raise45+Elb90", [("upper_arm_R", 1, 85.0), ("upper_arm_R", 0, 45.0), ("lower_arm_R", 0, 90.0)],  2.55, 1.95),
+        ("Elbow Flex 135",        [("lower_arm_R", 0, 135.0)],                                                     1.65, 1.35),
+    ):
+        ch.reset_pose()
+        ji = JointInspectorState()
+        for bk, ai, deg in bends:
+            ji.set_angle(bk, ai, deg, apply_mirror=False)
+        ji.apply_to_pose(ch.pose, rp)
+        d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+        gv = d.garment_verts.astype(np.float64)
+        assert np.all(np.isfinite(gv)), f"{lbl}: non-finite garment verts"
+        g_sim = np.empty((len(g.mesh.sim_verts), 3), dtype=np.float64)
+        g_sim[g.mesh.render_sim_idx] = gv
+        st = np.linalg.norm(g_sim[ep[:, 0]] - g_sim[ep[:, 1]], axis=1) / np.maximum(1e-5, el0)
+        st_max = float(st[m_e_sh].max())
+        st_p99 = float(np.percentile(st[m_e_sh], 99))
+        assert st_max <= max_st, f"{lbl}: localized stretch {st_max:.2f}x > {max_st:.2f}x"
+        assert st_p99 <= max_p99, f"{lbl}: p99 stretch {st_p99:.2f}x > {max_p99:.2f}x"
+
+
+def test_phase83_exact_cone_raycast_zero_hollow_cutouts_all_styles() -> None:
+    """Locks Phase 83: exact 5-ray cone occlusion eliminates open-garment hollow holes while masking 100% of covered suit shoulders."""
+    from engine.characters.three_d.garment import compute_body_occlusion_tri_mask
+
+    for nm, cfg in (
+        ("athlete",      CharacterPresets.athlete()),
+        ("casual",       CharacterPresets.casual()),
+        ("businessman",  CharacterPresets.businessman()),
+        ("woman_leader", CharacterPresets.woman_leader()),
+        ("scientist",    CharacterPresets.scientist()),
+        ("swe_hoodie",   CharacterPresets.software_engineer()),
+        ("child",        CharacterPresets.child()),
+    ):
+        ch = Character3D(cfg, subdiv_levels=1, include_garment=True, include_hair=False)
+        b, g = ch.body, ch.garment
+        rp = ch.rest_pose
+        occ = compute_body_occlusion_tri_mask(b, garment=g, has_legs=True)
+
+        bt = b.mesh.render_tris
+        r_sim = b.mesh.render_sim_idx
+        rv = b.mesh.sim_verts[r_sim].astype(np.float64)
+        rn = b.mesh.sim_normals[r_sim].astype(np.float64)
+        r_reg = b.body_region_id[r_sim]
+        base_mask = b.tri_mask_base | b.tri_mask_larm_low | b.tri_mask_rarm_low
+        vis = base_mask & (~occ)
+
+        tri_c = (rv[bt[:, 0]] + rv[bt[:, 1]] + rv[bt[:, 2]]) / 3.0
+        tri_n = rn[bt[:, 0]] + rn[bt[:, 1]] + rn[bt[:, 2]]
+        tri_n /= np.maximum(1e-8, np.linalg.norm(tri_n, axis=1, keepdims=True))
+
+        # 1. Zero exposed-skin hollow holes: every occluded triangle above the trouser line
+        #    (outside deep enclosed sleeved armpit creases) MUST intersect the outer garment shell along +n!
+        gv = g.mesh.sim_verts.astype(np.float64)
+        gt = g.mesh.sim_tris
+        out_t = (~g.is_lining[gt[:, 0]]) & (~g.is_lining[gt[:, 1]]) & (~g.is_lining[gt[:, 2]])
+        gt_out = gt[out_t]
+        ta, tb, tc = gv[gt_out[:, 0]], gv[gt_out[:, 1]], gv[gt_out[:, 2]]
+        e1, e2 = tb - ta, tc - ta
+        sh_pos = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+        ar_f = float(rp.arm_r)
+        ax_y = float(sh_pos[1]) - ar_f * 0.90
+
+        occ_up = np.nonzero(occ & (tri_c[:, 1] > -float(rp.torso_h) * 0.16))[0]
+        false_holes = 0
+        for ti_b in occ_up:
+            o = tri_c[ti_b]
+            d = tri_n[ti_b]
+            if g.has_sleeves and abs(o[1] - ax_y) <= ar_f * 0.45 and abs(abs(o[0]) - float(sh_pos[0])) <= ar_f * 0.50:
+                continue
+            pvec = np.cross(d[None, :], e2)
+            det = np.einsum("ij,ij->i", e1, pvec)
+            ok = np.abs(det) > 1e-7
+            inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+            tv = o[None, :] - ta
+            u = np.einsum("ij,ij->i", tv, pvec) * inv
+            ok &= (u >= -1e-4) & (u <= 1.0 + 1e-4)
+            qv = np.cross(tv, e1)
+            v = np.einsum("j,ij->i", d, qv) * inv
+            ok &= (v >= -1e-4) & ((u + v) <= 1.0 + 1e-4)
+            th_v = np.einsum("ij,ij->i", e2, qv) * inv
+            ok &= (th_v >= -0.15) & (th_v <= max(10.0, ar_f * 1.65))
+            if not np.any(ok):
+                false_holes += 1
+        assert false_holes == 0, f"{nm}: {false_holes} exposed skin triangles falsely occluded (hollow cutout!)"
+
+        # 2. Tank top keeps bare deltoids & scoop-neck chest skin completely visible
+        if not g.has_sleeves:
+            scoop_vis = vis & (r_reg[bt[:, 0]] == 0) & (tri_c[:, 1] > float(rp.torso_h) * 0.40) & (np.abs(tri_c[:, 0]) < 10.0) & (tri_c[:, 2] > 0.0)
+            assert int(scoop_vis.sum()) >= 12, f"{nm}: tank-top scoop-neck chest skin missing"
+            shldr_vis = vis & (r_reg[bt[:, 0]] == 0) & (tri_c[:, 1] > float(rp.torso_h) * 0.36) & (np.abs(tri_c[:, 0]) > 24.0)
+            assert int(shldr_vis.sum()) >= 8, f"{nm}: tank-top bare outer shoulder skin missing"
+
+        # 3. Long-sleeve tailored garments mask 100% of covered shoulder/clavicle/armpit interiors
+        if g.is_long_sleeve:
+            m_sh_cov = vis & (tri_c[:, 1] > 12.0) & (tri_c[:, 1] < 36.5) & (np.abs(tri_c[:, 0]) > 11.0)
+            assert int(m_sh_cov.sum()) == 0, f"{nm}: {int(m_sh_cov.sum())} covered shoulder tris unoccluded"

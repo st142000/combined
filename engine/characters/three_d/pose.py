@@ -463,7 +463,7 @@ def evaluate_skeleton_pose_3d_world(
             el_rise = max(0.0, float(d1_c[1] - d0_c[1]))
             pro_fwd = max(0.0, float(d1_c[2] - d0_c[2]))
             el_deg = max(0.0, min(26.0, (el_rise - 0.18) * 28.0))
-            pro_deg = max(0.0, min(14.0, (pro_fwd - 0.16) * 18.0))
+            pro_deg = max(0.0, min(18.0, (pro_fwd - 0.14) * 22.0))
             if el_deg > 0.2 or pro_deg > 0.2:
                 sx_c = -1.0 if is_l_c else 1.0
                 q_el = axis_angle_to_quat((0.0, 0.0, 1.0), sx_c * el_deg)

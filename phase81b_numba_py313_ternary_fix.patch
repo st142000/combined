@@ -1,0 +1,66 @@
+diff --git a/engine/characters/three_d/cloth_solver.py b/engine/characters/three_d/cloth_solver.py
+--- a/engine/characters/three_d/cloth_solver.py
++++ b/engine/characters/three_d/cloth_solver.py
+@@ -539,13 +539,15 @@
+     p = target_pos.copy()
+     for i in range(n):
+         is_lin_i = 1 if is_lining[i] else 0
++        s_rest_i = float(s_rest_arr[i])
++        d_comp_i = d_comp_l if region_tag[i] == 1 else d_comp_r
+         px, py, pz = _project_cloth_vertex_clearance(
+             p[i, 0], p[i, 1], p[i, 2],
+             b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
+             b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+             bind_min_clear[i], region_tag[i], is_lin_i,
+             t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+-            sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, float(s_rest_arr[i]), uarm_len_r, (d_comp_l if region_tag[i] == 1 else d_comp_r),
++            sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, s_rest_i, uarm_len_r, d_comp_i,
+         )
+         if use_thigh_col:
+             px, py, pz = _project_skirt_thigh_capsule_scalar(
+@@ -618,13 +620,15 @@
+             p[i, 1] += (target_pos[i, 1] - p[i, 1]) * k_t
+             p[i, 2] += (target_pos[i, 2] - p[i, 2]) * k_t
+             is_lin_i = 1 if is_lining[i] else 0
++            s_rest_i = float(s_rest_arr[i])
++            d_comp_i = d_comp_l if region_tag[i] == 1 else d_comp_r
+             px, py, pz = _project_cloth_vertex_clearance(
+                 p[i, 0], p[i, 1], p[i, 2],
+                 b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
+                 b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+                 bind_min_clear[i], region_tag[i], is_lin_i,
+                 t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+-                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, float(s_rest_arr[i]), uarm_len_r, (d_comp_l if region_tag[i] == 1 else d_comp_r),
++                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, s_rest_i, uarm_len_r, d_comp_i,
+             )
+             if use_thigh_col:
+                 px, py, pz = _project_skirt_thigh_capsule_scalar(
+@@ -704,13 +708,15 @@
+                 pz = tmp[i, 2] + mu * (az_m * inv_d - tmp[i, 2])
+             if do_proj:
+                 is_lin_i = 1 if is_lining[i] else 0
++                s_rest_i = float(s_rest_arr[i])
++                d_comp_i = d_comp_l if region_tag[i] == 1 else d_comp_r
+                 px, py, pz = _project_cloth_vertex_clearance(
+                     px, py, pz,
+                     b_pos[i, 0], b_pos[i, 1], b_pos[i, 2],
+                     b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
+                     bind_min_clear[i], region_tag[i], is_lin_i,
+                     t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
+-                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, float(s_rest_arr[i]), uarm_len_r, (d_comp_l if region_tag[i] == 1 else d_comp_r),
++                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, s_rest_i, uarm_len_r, d_comp_i,
+                 )
+                 if use_thigh_col:
+                     px, py, pz = _project_skirt_thigh_capsule_scalar(
+@@ -761,9 +767,10 @@
+ 
+     if use_thigh_col:
+         for i in range(n):
++            is_lin_i = 1 if is_lining[i] else 0
+             px, py, pz = _project_skirt_thigh_capsule_scalar(
+                 p[i, 0], p[i, 1], p[i, 2], rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2],
+-                region_tag[i], 1 if is_lining[i] else 0, bind_min_clear[i], torso_h, chest_up, chest_fwd,
++                region_tag[i], is_lin_i, bind_min_clear[i], torso_h, chest_up, chest_fwd,
+                 thigh_pts, leg_r, flex_l, flex_r,
+             )
+             p[i, 0], p[i, 1], p[i, 2] = px, py, pz

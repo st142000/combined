@@ -818,10 +818,10 @@ def deform_bare_body_numba(
                 continue
 
             w_arm_tot = w_ua + w_la + w_tw
-            if w_arm_tot <= 0.005:
+            if w_arm_tot <= 0.015:
                 continue
 
-            u_top = (w_arm_tot - 0.005) / 0.14
+            u_top = (w_arm_tot - 0.015) / 0.365
             if u_top > 1.0:
                 u_top = 1.0
             w_top = u_top * u_top * u_top * (10.0 + u_top * (-15.0 + 6.0 * u_top))
