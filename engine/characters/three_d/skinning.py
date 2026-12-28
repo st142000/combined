@@ -4070,9 +4070,18 @@ def deform_connected_torso_arms(
                 o1 = -o1
                 o2 = -o2
         else:
-            h_ax = np.array([0.0, 0.0, 1.0], dtype=np.float64)
             o1 = _quat_rotate_vec(q_u.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
+            o1 -= t1 * float(np.dot(o1, t1))
+            o1_n = float(np.linalg.norm(o1))
+            if o1_n > 1e-6:
+                o1 /= o1_n
+            else:
+                ref_fb = np.array([0.0, 1.0, 0.0], dtype=np.float64) if abs(t1[1]) < 0.9 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+                o1 = np.cross(ref_fb, t1)
+                o1 /= max(1e-8, float(np.linalg.norm(o1)))
             o2 = o1.copy()
+            h_ax = np.cross(t1, o1)
+            h_ax /= max(1e-8, float(np.linalg.norm(h_ax)))
 
         q_u_inv = np.array([q_u[0], -q_u[1], -q_u[2], -q_u[3]], dtype=np.float32)
         o0_rest = _quat_rotate_vec(q_u_inv, o1.astype(np.float32)).astype(np.float64)

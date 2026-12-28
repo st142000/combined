@@ -25,6 +25,7 @@ import numpy as np
 from engine.utils.jit import jit_fast
 
 from .manifold import BONE_INDEX
+from .body import _eval_single_side_arm_arc_scalar
 from .skinning import (
     _q_rot_s,
     _q_slerp_s,
@@ -50,144 +51,87 @@ def deform_cloth_kinematic_numba(
     is_long_sleeve: int,
 ) -> np.ndarray:
     """
-    Smooth kinematical cloth initialization before XPBD relaxation:
-    - For full sleeves (`is_long_sleeve == 1`): applies the exact same Bishop-frame shaft +
-      inscribed circular-arc elbow diffeomorphism as the underlying bare arm (`_body_3d.py`),
-      blended smoothly with a C2 quintic ramp starting at `s = 0.42 * L1` through the wrist cuff.
-      Guarantees concentric, positive-Jacobian elbow bending with ZERO hollowness or inverted normals!
-    - Subtle gravity drape (`-Y_world`) on free open sleeve undersides & waist hems.
+    Studio-grade kinematical cloth initialization calling `_eval_single_side_arm_arc_scalar`
+    in 1:1 mathematical concentric harmony with `deform_bare_body_numba` across ALL sleeved garments!
     """
     out = dqs_verts.copy()
     n = out.shape[0]
+    sc_b = bone_cfg[0]
+    qsc_w, qsc_x, qsc_y, qsc_z = arm_quats[0, 0], arm_quats[0, 1], arm_quats[0, 2], arm_quats[0, 3]
 
-    if is_long_sleeve == 1:
+    if has_sleeves == 1:
         for sd in range(2):
             sd_tag = 1 if sd == 0 else 2
-            base_r = sd * 18
+            c_b = bone_cfg[1 + sd * 5]
+            u_b = bone_cfg[2 + sd * 5]
+            l_b = bone_cfg[3 + sd * 5]
+            tw_b = bone_cfg[4 + sd * 5]
+
+            base_r = sd * 28
             S0x, S0y, S0z = arm_params[base_r + 0, 0], arm_params[base_r + 0, 1], arm_params[base_r + 0, 2]
             t0x, t0y, t0z = arm_params[base_r + 1, 0], arm_params[base_r + 1, 1], arm_params[base_r + 1, 2]
-            o0x, o0y, o0z = arm_params[base_r + 2, 0], arm_params[base_r + 2, 1], arm_params[base_r + 2, 2]
-            h0x, h0y, h0z = arm_params[base_r + 3, 0], arm_params[base_r + 3, 1], arm_params[base_r + 3, 2]
-
-            Sx, Sy, Sz = arm_params[base_r + 4, 0], arm_params[base_r + 4, 1], arm_params[base_r + 4, 2]
-            Ex, Ey, Ez = arm_params[base_r + 5, 0], arm_params[base_r + 5, 1], arm_params[base_r + 5, 2]
-            t1x, t1y, t1z = arm_params[base_r + 6, 0], arm_params[base_r + 6, 1], arm_params[base_r + 6, 2]
-            t2x, t2y, t2z = arm_params[base_r + 7, 0], arm_params[base_r + 7, 1], arm_params[base_r + 7, 2]
-            o1x, o1y, o1z = arm_params[base_r + 8, 0], arm_params[base_r + 8, 1], arm_params[base_r + 8, 2]
-            o2x, o2y, o2z = arm_params[base_r + 9, 0], arm_params[base_r + 9, 1], arm_params[base_r + 9, 2]
-            hax, hay, haz = arm_params[base_r + 10, 0], arm_params[base_r + 10, 1], arm_params[base_r + 10, 2]
-            eb2x, eb2y, eb2z = arm_params[base_r + 11, 0], arm_params[base_r + 11, 1], arm_params[base_r + 11, 2]
-            mbx, mby, mbz = arm_params[base_r + 12, 0], arm_params[base_r + 12, 1], arm_params[base_r + 12, 2]
-            box, boy, boz = arm_params[base_r + 13, 0], arm_params[base_r + 13, 1], arm_params[base_r + 13, 2]
-
-            L1 = arm_params[base_r + 14, 0]
-            L2 = arm_params[base_r + 14, 1]
-            L1p = arm_params[base_r + 14, 2]
-            L2p = arm_params[base_r + 15, 0]
-            theta = arm_params[base_r + 15, 1]
-            fore_tw = arm_params[base_r + 15, 2]
-
-            sin_h = max(1e-4, math.sin(0.5 * theta))
-            tan_h = math.tan(min(1.22, 0.5 * theta))
-            d_bend = max(arm_r * 0.98, arm_r * 1.18 * tan_h)
-            if d_bend > L1 * 0.44:
-                d_bend = L1 * 0.44
-            if d_bend > L2 * 0.40:
-                d_bend = L2 * 0.40
-            R_c = d_bend / max(1e-4, tan_h)
-            Cax = Ex - (d_bend / sin_h) * box
-            Cay = Ey - (d_bend / sin_h) * boy
-            Caz = Ez - (d_bend / sin_h) * boz
-
-            h_dot_eb2 = hax * eb2x + hay * eb2y + haz * eb2z
-            # Concentric cloth olecranon ease & inner-crook arc floor strictly outside bare arm (`0.14*arm_r` < bare `0.26*arm_r`)
-            olec_gain = 0.14
-            r_in_floor = 0.14 * arm_r
-            s_blend0 = L1 * 0.42
-            s_blend_span = max(1e-4, L1 * 0.22)
+            d_sh = arm_params[base_r + 25, 0]
+            qcl_w, qcl_x, qcl_y, qcl_z = arm_quats[1 + sd * 2, 0], arm_quats[1 + sd * 2, 1], arm_quats[1 + sd * 2, 2], arm_quats[1 + sd * 2, 3]
 
             for vi in range(n):
-                if region_tag[vi] != sd_tag:
+                rt_v = region_tag[vi]
+                if rt_v != sd_tag:
+                    if rt_v != 0:
+                        continue
+                    if (sd == 0 and rest_verts[vi, 0] >= 0.0) or (sd == 1 and rest_verts[vi, 0] <= 0.0):
+                        continue
+                w_sc = 0.0
+                w_cl = 0.0
+                w_ua = 0.0
+                w_la = 0.0
+                w_tw = 0.0
+                w_other = 0.0
+                for k in range(4):
+                    wk = bone_weights[vi, k]
+                    if wk <= 1e-6:
+                        continue
+                    bk = bone_ids[vi, k]
+                    if bk == sc_b:
+                        w_sc += wk
+                    elif bk == c_b:
+                        w_cl += wk
+                    elif bk == u_b:
+                        w_ua += wk
+                    elif bk == l_b:
+                        w_la += wk
+                    elif bk == tw_b:
+                        w_tw += wk
+                    else:
+                        w_other += wk
+                if w_other > 0.05:
                     continue
+
                 rx0 = rest_verts[vi, 0] - S0x
                 ry0 = rest_verts[vi, 1] - S0y
                 rz0 = rest_verts[vi, 2] - S0z
                 s = rx0 * t0x + ry0 * t0y + rz0 * t0z
-                if s <= s_blend0:
+                if s <= -d_sh:
                     continue
 
-                u_bl = (s - s_blend0) / s_blend_span
-                if u_bl > 1.0:
-                    u_bl = 1.0
-                w_eff = u_bl * u_bl * u_bl * (10.0 + u_bl * (-15.0 + 6.0 * u_bl))
+                w_arm_tot = w_ua + w_la + w_tw
+                if w_arm_tot <= 0.005:
+                    continue
+                u_top = (w_arm_tot - 0.005) / 0.14
+                if u_top > 1.0:
+                    u_top = 1.0
+                w_eff = u_top * u_top * u_top * (10.0 + u_top * (-15.0 + 6.0 * u_top))
 
-                rpx = rx0 - s * t0x
-                rpy = ry0 - s * t0y
-                rpz = rz0 - s * t0z
-                d = s - L1
-                p_out = rpx * o0x + rpy * o0y + rpz * o0z
-                p_lat = rpx * h0x + rpy * h0y + rpz * h0z
-                r_loc = math.sqrt(p_out * p_out + p_lat * p_lat)
-
-                if theta < 0.03 or abs(d) >= d_bend:
-                    if d <= 0.0:
-                        s_sc = s * (L1p / max(1e-5, L1))
-                        pax = Sx + s_sc * t1x + p_out * o1x + p_lat * hax
-                        pay = Sy + s_sc * t1y + p_out * o1y + p_lat * hay
-                        paz = Sz + s_sc * t1z + p_out * o1z + p_lat * haz
-                    else:
-                        f_frac = d / max(1e-5, L2)
-                        if f_frac < 0.0:
-                            f_frac = 0.0
-                        elif f_frac > 1.0:
-                            f_frac = 1.0
-                        tw_u = (f_frac - 0.12) / 0.68
-                        if tw_u < 0.0:
-                            tw_u = 0.0
-                        elif tw_u > 1.0:
-                            tw_u = 1.0
-                        tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
-                        ang_tw = fore_tw * tw_w
-                        ct = math.cos(ang_tw)
-                        st = math.sin(ang_tw)
-                        cb_lat = h_dot_eb2 * p_lat
-                        c_o2 = p_out * ct - cb_lat * st
-                        c_eb = p_out * st + cb_lat * ct
-                        d_sc = d * (L2p / max(1e-5, L2))
-                        pax = Ex + d_sc * t2x + c_o2 * o2x + c_eb * eb2x
-                        pay = Ey + d_sc * t2y + c_o2 * o2y + c_eb * eb2y
-                        paz = Ez + d_sc * t2z + c_o2 * o2z + c_eb * eb2z
-                else:
-                    u_e = d / d_bend
-                    phi_arc = u_e * (0.5 * theta)
-                    cp = math.cos(phi_arc)
-                    sp = math.sin(phi_arc)
-                    nox = cp * box + sp * mbx
-                    noy = cp * boy + sp * mby
-                    noz = cp * boz + sp * mbz
-                    bell_o = 0.5 * (1.0 + math.cos(math.pi * u_e))
-                    if p_out >= 0.0:
-                        w_out_ang = math.pow(p_out / max(1e-5, r_loc), 1.5)
-                        olec_bump = olec_gain * r_loc * sin_h * math.pow(bell_o, 1.5) * w_out_ang
-                        r_eff_arc = R_c + p_out + olec_bump
-                    else:
-                        r_raw = R_c + p_out
-                        if r_raw < r_in_floor:
-                            r_tgt = r_in_floor + 0.10 * arm_r * (1.0 - bell_o)
-                            r_eff_arc = r_raw * (1.0 - bell_o) + r_tgt * bell_o
-                            if r_eff_arc < r_in_floor:
-                                r_eff_arc = r_in_floor
-                        else:
-                            r_eff_arc = r_raw
-                    pax = Cax + r_eff_arc * nox + p_lat * hax
-                    pay = Cay + r_eff_arc * noy + p_lat * hay
-                    paz = Caz + r_eff_arc * noz + p_lat * haz
-
+                w_tor_c = max(1e-5, w_sc + w_cl)
+                t_cl = w_cl / w_tor_c
+                qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
+                pax, pay, paz = _eval_single_side_arm_arc_scalar(
+                    rx0, ry0, rz0, arm_params, base_r,
+                    qbc_w, qbc_x, qbc_y, qbc_z, arm_r, 1, is_long_sleeve,
+                )
                 out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
                 out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
                 out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
 
-    # Apply gentle open-hem gravity drape
     g_amp = arm_r * 0.055
     gux, guy, guz = chest_up[0], chest_up[1], chest_up[2]
     for vi in range(n):
@@ -199,7 +143,6 @@ def deform_cloth_kinematic_numba(
             out[vi, 2] -= guz * drop
 
     return out
-
 
 @jit_fast(cache=True)
 def _closest_pt_on_tri_scalar(
@@ -282,6 +225,9 @@ def _project_cloth_vertex_clearance(
     has_sleeves: int,
     is_long_sleeve: int,
     forearm_cuff_frac: float = 1.0,
+    s_rest_arm: float = -1e6,
+    uarm_len_r: float = 0.0,
+    d_comp_el: float = 0.0,
 ) -> Tuple[float, float, float]:
     """
     Projects a single cloth vertex strictly outside BOTH:
@@ -330,7 +276,9 @@ def _project_cloth_vertex_clearance(
         sl2 = max(1e-5, sx * sx + sy * sy + sz * sz)
         t_raw = ((px - ax0) * sx + (py - ay0) * sy + (pz - az0) * sz) / sl2
         t_max = 0.72 if is_long_sleeve == 1 else min(0.95, s_cuff_frac + 0.14)
-        if t_raw > 0.24 and t_raw <= t_max:
+        ua_lim = (uarm_len_r - d_comp_el) if (is_long_sleeve == 1 and d_comp_el > 1e-3) else (uarm_len_r * 0.80)
+        allow_ua = (uarm_len_r <= 1e-3) or (s_rest_arm <= ua_lim)
+        if allow_ua and t_raw > 0.24 and t_raw <= t_max:
             u_cap = (t_raw - 0.24) / 0.14
             if u_cap > 1.0:
                 u_cap = 1.0
@@ -362,7 +310,9 @@ def _project_cloth_vertex_clearance(
             tf_max = 0.84
             if forearm_cuff_frac > 0.0 and forearm_cuff_frac + 0.06 < tf_max:
                 tf_max = forearm_cuff_frac + 0.06
-            if tf >= 0.28 and tf <= tf_max:
+            fa_lim = (uarm_len_r + d_comp_el) if (is_long_sleeve == 1 and d_comp_el > 1e-3) else (uarm_len_r + arm_r * 0.65)
+            allow_fa = (uarm_len_r <= 1e-3) or (s_rest_arm >= fa_lim)
+            if allow_fa and tf >= 0.28 and tf <= tf_max:
                 tf_cl = 0.0 if tf < 0.0 else (1.0 if tf > 1.0 else tf)
                 cpx, cpy, cpz = fx0 + fsx * tf_cl, fy0 + fsy * tf_cl, fz0 + fsz * tf_cl
                 vx, vy, vz = px - cpx, py - cpy, pz - cpz
@@ -535,12 +485,32 @@ def solve_cloth_xpbd_clearance_numba(
     flex_r: float = 0.0,
     arm_act_l: float = 1.0,
     arm_act_r: float = 1.0,
+    arm_rest_info: np.ndarray = np.zeros((5, 3), dtype=np.float32),
 ) -> np.ndarray:
     """Quasi-static Numba XPBD fabric solver with guaranteed hard body clearance projection."""
     n = target_pos.shape[0]
     e_cnt = edge_pairs.shape[0]
     b_cnt = bend_pairs.shape[0]
 
+    uarm_len_r = float(arm_rest_info[4, 0]) if arm_rest_info.shape[0] >= 5 else 0.0
+    d_comp_l = float(arm_rest_info[4, 1]) if arm_rest_info.shape[0] >= 5 else 0.0
+    d_comp_r = float(arm_rest_info[4, 2]) if arm_rest_info.shape[0] >= 5 else 0.0
+    s_rest_arr = np.full(n, -1e6, dtype=np.float32)
+    if uarm_len_r > 1e-3 and rest_verts.shape[0] == n:
+        for i in range(n):
+            rt_i = region_tag[i]
+            if rt_i == 1:
+                s_rest_arr[i] = (
+                    (rest_verts[i, 0] - arm_rest_info[0, 0]) * arm_rest_info[1, 0]
+                    + (rest_verts[i, 1] - arm_rest_info[0, 1]) * arm_rest_info[1, 1]
+                    + (rest_verts[i, 2] - arm_rest_info[0, 2]) * arm_rest_info[1, 2]
+                )
+            elif rt_i == 2:
+                s_rest_arr[i] = (
+                    (rest_verts[i, 0] - arm_rest_info[2, 0]) * arm_rest_info[3, 0]
+                    + (rest_verts[i, 1] - arm_rest_info[2, 1]) * arm_rest_info[3, 1]
+                    + (rest_verts[i, 2] - arm_rest_info[2, 2]) * arm_rest_info[3, 2]
+                )
     b_pos = np.empty((n, 3), dtype=np.float32)
     b_nrm = np.empty((n, 3), dtype=np.float32)
     inv_m = np.empty(n, dtype=np.float32)
@@ -575,7 +545,7 @@ def solve_cloth_xpbd_clearance_numba(
             b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
             bind_min_clear[i], region_tag[i], is_lin_i,
             t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
-            sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+            sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, float(s_rest_arr[i]), uarm_len_r, (d_comp_l if region_tag[i] == 1 else d_comp_r),
         )
         if use_thigh_col:
             px, py, pz = _project_skirt_thigh_capsule_scalar(
@@ -654,7 +624,7 @@ def solve_cloth_xpbd_clearance_numba(
                 b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
                 bind_min_clear[i], region_tag[i], is_lin_i,
                 t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
-                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+                sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, float(s_rest_arr[i]), uarm_len_r, (d_comp_l if region_tag[i] == 1 else d_comp_r),
             )
             if use_thigh_col:
                 px, py, pz = _project_skirt_thigh_capsule_scalar(
@@ -740,7 +710,7 @@ def solve_cloth_xpbd_clearance_numba(
                     b_nrm[i, 0], b_nrm[i, 1], b_nrm[i, 2],
                     bind_min_clear[i], region_tag[i], is_lin_i,
                     t_pos, chest_right, chest_up, chest_fwd, torso_cy, torso_radii,
-                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac,
+                    sh_l, elb_l, wri_l, sh_r, elb_r, wri_r, arm_r, s_cuff_frac, has_sleeves, is_long_sleeve, forearm_cuff_frac, float(s_rest_arr[i]), uarm_len_r, (d_comp_l if region_tag[i] == 1 else d_comp_r),
                 )
                 if use_thigh_col:
                     px, py, pz = _project_skirt_thigh_capsule_scalar(
@@ -1429,7 +1399,7 @@ def deform_layered_garment_3d(
     t_pos = skin_dqs_numba(t_zero, t_bid, t_bw, dq_r, dq_d)[0]
 
     is_long_slv_i = 1 if bool(getattr(garment, "is_long_sleeve", False)) else 0
-    arm_params = np.zeros((36, 3), dtype=np.float32)
+    arm_params = np.zeros((56, 3), dtype=np.float32)
     arm_act_pair = [0.0, 0.0]
     arm_quats = np.zeros((5, 4), dtype=np.float32)
     arm_quats[0] = sc_q
@@ -1486,9 +1456,16 @@ def deform_layered_garment_3d(
             if float(np.dot(o1, t1 - t2)) < 0.0:
                 h_ax, o1, o2 = -h_ax, -o1, -o2
         else:
-            h_ax = np.array([0.0, 0.0, 1.0], dtype=np.float64)
             o1 = _quat_rotate_vec(q_u.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
+            o1 -= t1 * float(np.dot(o1, t1))
+            o1_n = float(np.linalg.norm(o1))
+            if o1_n > 1e-6:
+                o1 /= o1_n
+            else:
+                ref_fb = np.array([0.0, 1.0, 0.0], dtype=np.float64) if abs(t1[1]) < 0.9 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+                o1 = np.cross(ref_fb, t1); o1 /= max(1e-8, float(np.linalg.norm(o1)))
             o2 = o1.copy()
+            h_ax = np.cross(t1, o1); h_ax /= max(1e-8, float(np.linalg.norm(h_ax)))
 
         q_u_inv = np.array([q_u[0], -q_u[1], -q_u[2], -q_u[3]], dtype=np.float32)
         o0_rest = _quat_rotate_vec(q_u_inv, o1.astype(np.float32)).astype(np.float64)
@@ -1499,20 +1476,85 @@ def deform_layered_garment_3d(
             h0_rest = -h0_rest
         h0_rest /= max(1e-8, float(np.linalg.norm(h0_rest)))
 
-        u_l_ref = _quat_rotate_vec(q_l.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
-        u_tw_ref = _quat_rotate_vec(q_tw.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
-        u_l_ref -= t2 * float(np.dot(u_l_ref, t2)); u_l_ref /= max(1e-8, float(np.linalg.norm(u_l_ref)))
-        u_tw_ref -= t2 * float(np.dot(u_tw_ref, t2)); u_tw_ref /= max(1e-8, float(np.linalg.norm(u_tw_ref)))
-        fore_tw = math.atan2(
-            float(np.dot(np.cross(u_l_ref, u_tw_ref), t2)),
-            float(np.clip(np.dot(u_l_ref, u_tw_ref), -1.0, 1.0)),
+        eb2 = np.cross(t2, o2); eb2 /= max(1e-8, float(np.linalg.norm(eb2)))
+        o_tw_dist = _quat_rotate_vec(q_tw.astype(np.float32), o0_rest.astype(np.float32)).astype(np.float64)
+        o_tw_dist -= t2 * float(np.dot(o_tw_dist, t2))
+        o_tw_n = float(np.linalg.norm(o_tw_dist))
+        if o_tw_n > 1e-6:
+            o_tw_dist /= o_tw_n
+            fore_tw = math.atan2(float(np.dot(o_tw_dist, eb2)), float(np.clip(np.dot(o_tw_dist, o2), -1.0, 1.0)))
+        else:
+            fore_tw = 0.0
+
+        q_cl = posed_quats[c_b].astype(np.float32)
+        q_cl_inv = np.array([q_cl[0], -q_cl[1], -q_cl[2], -q_cl[3]], dtype=np.float32)
+        t_cl = _quat_rotate_vec(q_cl, t0.astype(np.float32)).astype(np.float64)
+        t_cl /= max(1e-8, float(np.linalg.norm(t_cl)))
+        cos_sh = float(np.clip(np.dot(t_cl, t1), -0.96, 1.0))
+        theta_sh = math.acos(cos_sh)
+        hv_sh = np.cross(t_cl, t1)
+        hn_sh = float(np.linalg.norm(hv_sh))
+        if hn_sh > 1e-4:
+            h_sh = hv_sh / hn_sh
+            o_sh_c = np.cross(h_sh, t_cl); o_sh_c /= max(1e-8, float(np.linalg.norm(o_sh_c)))
+            o_sh_u = np.cross(h_sh, t1); o_sh_u /= max(1e-8, float(np.linalg.norm(o_sh_u)))
+            if float(np.dot(o_sh_c, t_cl - t1)) < 0.0:
+                h_sh, o_sh_c, o_sh_u = -h_sh, -o_sh_c, -o_sh_u
+        else:
+            o_sh_c = _quat_rotate_vec(q_cl, u0.astype(np.float32)).astype(np.float64)
+            o_sh_c -= t_cl * float(np.dot(o_sh_c, t_cl))
+            o_sh_c /= max(1e-8, float(np.linalg.norm(o_sh_c)))
+            o_sh_u = o_sh_c - t1 * float(np.dot(o_sh_c, t1))
+            o_sh_u /= max(1e-8, float(np.linalg.norm(o_sh_u)))
+            h_sh = np.cross(t_cl, o_sh_c); h_sh /= max(1e-8, float(np.linalg.norm(h_sh)))
+
+        o_sh0 = _quat_rotate_vec(q_cl_inv, o_sh_c.astype(np.float32)).astype(np.float64)
+        o_sh0 -= t0 * float(np.dot(o_sh0, t0)); o_sh0 /= max(1e-8, float(np.linalg.norm(o_sh0)))
+        h_sh0 = _quat_rotate_vec(q_cl_inv, h_sh.astype(np.float32)).astype(np.float64)
+        h_sh0 -= t0 * float(np.dot(h_sh0, t0)); h_sh0 /= max(1e-8, float(np.linalg.norm(h_sh0)))
+
+        m_bis_sh = t_cl + t1; m_bis_sh /= max(1e-8, float(np.linalg.norm(m_bis_sh)))
+        b_out_sh = o_sh_c + o_sh_u; b_out_sh /= max(1e-8, float(np.linalg.norm(b_out_sh)))
+
+        ar_f = float(rp.arm_r)
+        sin_shh = max(1e-4, math.sin(0.5 * theta_sh))
+        tan_shh = math.tan(min(1.24, 0.5 * theta_sh))
+        d_sh = min(L1 * 0.34, max(ar_f * 0.92, ar_f * (0.90 + 0.16 * tan_shh)))
+        R_sh = d_sh / max(1e-4, tan_shh)
+        C_sh = S - (d_sh / sin_shh) * b_out_sh
+
+        o_cl = _quat_rotate_vec(q_cl, o0_rest.astype(np.float32)).astype(np.float64)
+        o_cl -= t_cl * float(np.dot(o_cl, t_cl)); o_cl /= max(1e-8, float(np.linalg.norm(o_cl)))
+        dot_ct = float(np.dot(t_cl, t1))
+        if dot_ct > -0.995:
+            o_cl_pt = o_cl - (float(np.dot(o_cl, t1)) / max(1e-6, 1.0 + dot_ct)) * (t_cl + t1)
+        else:
+            o_cl_pt = o_cl.copy()
+        o_cl_pt -= t1 * float(np.dot(o_cl_pt, t1))
+        o_cl_pt_n = float(np.linalg.norm(o_cl_pt))
+        if o_cl_pt_n > 1e-6:
+            o_cl_pt /= o_cl_pt_n
+            prox_tw = math.atan2(float(np.dot(o_cl_pt, h_ax)), float(np.clip(np.dot(o_cl_pt, o1), -1.0, 1.0)))
+        else:
+            prox_tw = 0.0
+
+        tw_span_ex = max(1e-4, 0.68 * L1 + d_sh)
+        tw_u_ex = max(0.0, min(1.0, (0.68 * L1 - d_sh) / tw_span_ex))
+        ang_ptw_ex = prox_tw * (tw_u_ex * tw_u_ex * (3.0 - 2.0 * tw_u_ex))
+        co0_s = float(np.dot(o_sh0, o0_rest))
+        ch0_s = float(np.dot(o_sh0, h0_rest))
+        ct_ex, st_ex = math.cos(ang_ptw_ex), math.sin(ang_ptw_ex)
+        o_shaft_ex = (co0_s * ct_ex - ch0_s * st_ex) * o1 + (co0_s * st_ex + ch0_s * ct_ex) * h_ax
+        o_shaft_ex /= max(1e-8, float(np.linalg.norm(o_shaft_ex)))
+        sh_tw_exit = math.atan2(
+            float(np.dot(o_shaft_ex, h_sh)),
+            float(np.clip(np.dot(o_shaft_ex, o_sh_u), -1.0, 1.0)),
         )
 
-        eb2 = np.cross(t2, o2); eb2 /= max(1e-8, float(np.linalg.norm(eb2)))
         m_bis = t1 + t2; m_bis /= max(1e-8, float(np.linalg.norm(m_bis)))
         b_out = o1 + o2; b_out /= max(1e-8, float(np.linalg.norm(b_out)))
 
-        b_r = sd * 18
+        b_r = sd * 28
         arm_params[b_r + 0] = S0
         arm_params[b_r + 1] = t0
         arm_params[b_r + 2] = o0_rest
@@ -1529,10 +1571,22 @@ def deform_layered_garment_3d(
         arm_params[b_r + 13] = b_out
         arm_params[b_r + 14] = (L1, L2, L1p)
         arm_params[b_r + 15] = (L2p, theta, fore_tw)
+        arm_params[b_r + 16] = (prox_tw, theta_sh, sh_tw_exit)
+        arm_params[b_r + 17] = W
+        arm_params[b_r + 18] = o_sh_c
+        arm_params[b_r + 19] = o_sh_u
+        arm_params[b_r + 20] = h_sh
+        arm_params[b_r + 21] = o_sh0
+        arm_params[b_r + 22] = h_sh0
+        arm_params[b_r + 23] = m_bis_sh
+        arm_params[b_r + 24] = b_out_sh
+        arm_params[b_r + 25] = (d_sh, R_sh, 0.0)
+        arm_params[b_r + 26] = C_sh
+        arm_params[b_r + 27] = t_cl
         t0_ch = _quat_rotate_vec(sc_q, t0.astype(np.float32)).astype(np.float64)
         t0_ch /= max(1e-8, float(np.linalg.norm(t0_ch)))
         sh_ang = math.acos(float(np.clip(np.dot(t1, t0_ch), -1.0, 1.0)))
-        ang_comb = max(sh_ang, float(theta) * 0.65)
+        ang_comb = max(sh_ang, float(theta) * 0.65, abs(prox_tw) * 0.85, abs(fore_tw) * 0.50)
         u_act = max(0.0, min(1.0, (ang_comb - 0.05) / 0.35))
         arm_act_pair[sd] = u_act * u_act * (3.0 - 2.0 * u_act)
 
@@ -1663,6 +1717,14 @@ def deform_layered_garment_3d(
         flex_r=float(flex_r),
         arm_act_l=float(arm_act_pair[0]),
         arm_act_r=float(arm_act_pair[1]),
+        arm_rest_info=np.array([
+            arm_params[0], arm_params[1], arm_params[28], arm_params[29],
+            (
+                float(rp.uarm_len),
+                1.52 * min(float(rp.uarm_len) * 0.52, float(rp.larm_len) * 0.46, max(float(rp.arm_r) * 0.98, float(rp.arm_r) * 1.16 * math.tan(min(1.24, 0.5 * float(arm_params[15, 1]))))) if float(arm_params[15, 1]) > 0.18 else 0.0,
+                1.52 * min(float(rp.uarm_len) * 0.52, float(rp.larm_len) * 0.46, max(float(rp.arm_r) * 0.98, float(rp.arm_r) * 1.16 * math.tan(min(1.24, 0.5 * float(arm_params[28 + 15, 1]))))) if float(arm_params[28 + 15, 1]) > 0.18 else 0.0,
+            ),
+        ], dtype=np.float32),
     )
 
 

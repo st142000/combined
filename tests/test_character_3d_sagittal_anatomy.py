@@ -673,3 +673,136 @@ def test_phase78_anatomical_seated_glute_flat_support_and_smoothness() -> None:
     assert float(np.percentile(outer_dih, 95)) < 25.0, (
         f"Seated outer butt shading too rough (p95 dihedral={np.percentile(outer_dih, 95):.1f} deg)"
     )
+
+
+def test_phase81_studio_upper_body_arms_shoulders_elbows_and_twist() -> None:
+    """Locks Phase 81: zero straight-arm pancake collapse, scapulohumeral clavicle rhythm, smooth twist, & deep elbows."""
+    from collections import defaultdict
+    from engine.characters.three_d.garment import _closest_point_on_tri_vec
+    from engine.characters.three_d.pose import evaluate_skeleton_pose_3d_world
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    gt, bt = ch.garment.mesh.render_tris, ch.body.mesh.render_tris
+    bt_sim = ch.body.mesh.sim_tris
+    g_rest = ch.garment.mesh.sim_verts[ch.garment.mesh.render_sim_idx].astype(np.float64)
+    b_rest = ch.body.mesh.sim_verts[ch.body.mesh.render_sim_idx].astype(np.float64)
+    g_reg = ch.garment.region_tag[ch.garment.mesh.render_sim_idx]
+    g_lin = ch.garment.is_lining[ch.garment.mesh.render_sim_idx]
+    b_reg = ch.body.body_region_id[ch.body.mesh.render_sim_idx]
+    sh0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    ax0 = rp.bone_dirs[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    ul, ll = float(rp.uarm_len), float(rp.larm_len)
+
+    s_g = (g_rest - sh0[None, :]) @ ax0
+    s_b = (b_rest - sh0[None, :]) @ ax0
+    m_ua_g = (~g_lin) & (g_reg == 2) & (s_g >= ul * 0.30) & (s_g <= ul * 0.50)
+    m_fa_g = (~g_lin) & (g_reg == 2) & (s_g >= ul + ll * 0.42) & (s_g <= ul + ll * 0.72)
+    m_ua_b = (b_reg == 2) & (s_b >= ul * 0.30) & (s_b <= ul * 0.50)
+    m_fa_b = (b_reg == 2) & (s_b >= ul + ll * 0.42) & (s_b <= ul + ll * 0.72)
+    r_ua_g0 = np.linalg.norm((g_rest[m_ua_g] - sh0) - np.outer(s_g[m_ua_g], ax0), axis=1)
+    r_fa_g0 = np.linalg.norm((g_rest[m_fa_g] - sh0) - np.outer(s_g[m_fa_g], ax0), axis=1)
+    r_ua_b0 = np.linalg.norm((b_rest[m_ua_b] - sh0) - np.outer(s_b[m_ua_b], ax0), axis=1)
+    r_fa_b0 = np.linalg.norm((b_rest[m_fa_b] - sh0) - np.outer(s_b[m_fa_b], ax0), axis=1)
+
+    def _build_ep(tris, rest, keep_v, s_lo, s_hi):
+        keep = keep_v[tris[:, 0]] & keep_v[tris[:, 1]] & keep_v[tris[:, 2]]
+        ts_sub = tris[keep]
+        e2t = defaultdict(list)
+        for ti, (a, b, c) in enumerate(ts_sub):
+            for u, v in ((a, b), (b, c), (c, a)):
+                e2t[(min(u, v), max(u, v))].append(ti)
+        ep = [
+            (t_l[0], t_l[1])
+            for (u, v), t_l in e2t.items()
+            if len(t_l) == 2 and s_lo <= float((0.5 * (rest[u] + rest[v]) - sh0) @ ax0) <= s_hi and 0.5 * (rest[u, 0] + rest[v, 0]) > 8.0
+        ]
+        return ts_sub, np.array([p[0] for p in ep], dtype=np.int32), np.array([p[1] for p in ep], dtype=np.int32)
+
+    g_el_ep = _build_ep(gt, g_rest, (~g_lin) & (g_reg == 2), 16.0, 46.0)
+    b_el_ep = _build_ep(bt, b_rest, b_reg == 2, 16.0, 46.0)
+
+    def _dih(verts, pack):
+        ts_sub, a, b = pack
+        fn = np.cross(verts[ts_sub[:, 1]] - verts[ts_sub[:, 0]], verts[ts_sub[:, 2]] - verts[ts_sub[:, 0]])
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        angs = np.degrees(np.arccos(np.clip(np.sum(fn[a] * fn[b], axis=1), -1.0, 1.0)))
+        return float(angs.max()), float(np.percentile(angs, 95))
+
+    # 1. Scapulohumeral clavicle rhythm elevates clavicle while keeping arm world direction exact!
+    ch.reset_pose()
+    ji_r = JointInspectorState()
+    ji_r.set_angle("upper_arm_R", 0, 110.0, apply_mirror=False)
+    ji_r.apply_to_pose(ch.pose, rp)
+    ph_auto, pq_auto, _, _ = evaluate_skeleton_pose_3d_world(ch.pose, rp, auto_twist=True)
+    ph_raw, _, _, _ = evaluate_skeleton_pose_3d_world(ch.pose, rp, auto_twist=False)
+    assert abs(float(pq_auto[BONE_INDEX["clavicle_R"], 0])) < 0.995, "Clavicle failed to elevate on 110-deg raise"
+    d_auto = ph_auto[BONE_INDEX["lower_arm_R"]] - ph_auto[BONE_INDEX["upper_arm_R"]]
+    d_raw = ph_raw[BONE_INDEX["lower_arm_R"]] - ph_raw[BONE_INDEX["upper_arm_R"]]
+    d_auto /= np.linalg.norm(d_auto); d_raw /= np.linalg.norm(d_raw)
+    assert float(np.dot(d_auto, d_raw)) > 0.999, "Clavicle compensation altered humerus world direction"
+
+    # 2. Zero straight-arm pancake collapse & smooth deep-elbow / pronation / roll / spine-twist deformation!
+    for lbl, bends, max_g_el, min_r_ua, min_r_fa in (
+        ("Shldr Swing +90", [("upper_arm_R", 1, 90.0)],                             30.0, 0.88, 0.95),
+        ("Shldr Roll +90",  [("upper_arm_R", 2, 90.0)],                             35.0, 0.88, 0.95),
+        ("Spine Twist +40", [("spine_lower", 1, 20.0), ("spine_chest", 1, 20.0)],   30.0, 0.88, 0.95),
+        ("Elbow Pron +85",  [("lower_arm_R", 1, 85.0)],                             45.0, 0.88, 0.92),
+        ("Elbow Flex 110",  [("lower_arm_R", 0, 110.0)],                            45.0, 0.85, 0.92),
+        ("Swing90+Elb110",  [("upper_arm_R", 1, 90.0), ("lower_arm_R", 0, 110.0)],  55.0, 0.85, 0.92),
+        ("Elbow Flex 135",  [("lower_arm_R", 0, 135.0)],                           105.0, 0.44, 0.90),
+    ):
+        ch.reset_pose()
+        ji = JointInspectorState()
+        for bk, ai, deg in bends:
+            ji.set_angle(bk, ai, deg, apply_mirror=False)
+        ji.apply_to_pose(ch.pose, rp)
+        d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=2)
+        bv, gv, ph = d.body_verts.astype(np.float64), d.garment_verts.astype(np.float64), d.posed_heads.astype(np.float64)
+
+        S, E, W = ph[BONE_INDEX["upper_arm_R"]], ph[BONE_INDEX["lower_arm_R"]], ph[BONE_INDEX["hand_R"]]
+        t1 = (E - S) / max(1e-6, float(np.linalg.norm(E - S)))
+        t2 = (W - E) / max(1e-6, float(np.linalg.norm(W - E)))
+        for tag, pts, m_v, orig, ax_p, r0, lim in (
+            ("B_UA", bv, m_ua_b, S, t1, r_ua_b0, min_r_ua),
+            ("B_FA", bv, m_fa_b, E, t2, r_fa_b0, min_r_fa),
+            ("G_UA", gv, m_ua_g, S, t1, r_ua_g0, min_r_ua),
+            ("G_FA", gv, m_fa_g, E, t2, r_fa_g0, min_r_fa),
+        ):
+            rel = pts[m_v] - orig
+            r1 = np.linalg.norm(rel - np.outer(rel @ ax_p, ax_p), axis=1)
+            r_ratio = float(np.min(r1 / r0))
+            assert r_ratio >= lim, f"{lbl} {tag}: radial collapse {r_ratio:.2f} < {lim}"
+
+        be_m, be_p = _dih(bv, b_el_ep)
+        ge_m, ge_p = _dih(gv, g_el_ep)
+        assert be_m < 60.0 and be_p < 24.0, f"{lbl}: bare elbow crease max={be_m:.1f}, p95={be_p:.1f}"
+        assert ge_m < max_g_el, f"{lbl}: garment elbow crease max={ge_m:.1f} >= {max_g_el} (p95={ge_p:.1f})"
+
+        # Verify K=6 zero skin-through-sleeve clearance on elbow bend poses
+        if lbl in ("Swing90+Elb110", "Elbow Flex 135"):
+            g_sim_idx = ch.garment.mesh.render_sim_idx
+            m_el_r = (~g_lin) & (g_reg == 2) & (s_g >= 16.0) & (s_g <= 46.0)
+            sim_el = g_sim_idx[m_el_r]
+            pts_c = gv[m_el_r]
+            nbr_t = ch.garment.bind_nbr_tris[sim_el]
+            bv_s = bv[np.argsort(ch.body.mesh.render_sim_idx)]
+            # Compare against actual render-mapped body sim verts
+            b_sim_v = np.empty((len(ch.body.mesh.sim_verts), 3), dtype=np.float64)
+            b_sim_v[ch.body.mesh.render_sim_idx] = bv
+            b_sim_n = np.empty((len(ch.body.mesh.sim_verts), 3), dtype=np.float64)
+            b_sim_n[ch.body.mesh.render_sim_idx] = d.body_norms.astype(np.float64)
+            d2_n, bary_n = _closest_point_on_tri_vec(
+                pts_c[:, None, :],
+                b_sim_v[bt_sim[nbr_t, 0]], b_sim_v[bt_sim[nbr_t, 1]], b_sim_v[bt_sim[nbr_t, 2]],
+            )
+            bj = np.argmin(d2_n, axis=1)
+            rr = np.arange(len(sim_el))
+            bt_b = nbr_t[rr, bj]; bb_b = bary_n[rr, bj]
+            va, vb, vc = bt_sim[bt_b, 0], bt_sim[bt_b, 1], bt_sim[bt_b, 2]
+            bp = bb_b[:, 0:1]*b_sim_v[va] + bb_b[:, 1:2]*b_sim_v[vb] + bb_b[:, 2:3]*b_sim_v[vc]
+            bn_i = bb_b[:, 0:1]*b_sim_n[va] + bb_b[:, 1:2]*b_sim_n[vb] + bb_b[:, 2:3]*b_sim_n[vc]
+            bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
+            min_m = float(np.min(np.einsum("ij,ij->i", pts_c - bp, bn_i) - ch.garment.bind_min_clear[sim_el]))
+            assert min_m >= -0.02, f"{lbl}: sleeve skin poke-through ({min_m:+.4f}u)"

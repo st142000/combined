@@ -497,6 +497,223 @@ def eval_body_sdf_and_normal_numba(
 
 
 @jit_fast(cache=True)
+def _eval_single_side_arm_arc_scalar(
+    rx0: float,
+    ry0: float,
+    rz0: float,
+    arm_params: np.ndarray,
+    base_r: int,
+    qbc_w: float,
+    qbc_x: float,
+    qbc_y: float,
+    qbc_z: float,
+    arm_r: float,
+    is_cloth: int,
+    is_long_sleeve: int,
+) -> Tuple[float, float, float]:
+    """
+    Unified C1-tangent studio arm diffeomorphism (exact parity with Phase 76/78 leg arc!):
+      - `s <= -d_sh`: exact rigid clavicle/chest frame (`S + rot(q_bc, r0)`)
+      - `-d_sh < s < +d_sh`: inscribed circular-arc glenohumeral shoulder bend (`C_sh`, `R_sh`)
+        with strictly C2 monotonic inner-fold soft-tissue compression + smooth axial roll handoff.
+      - `s >= +d_sh`: orthonormal Bishop humerus shaft (monotonic `prox_tw` roll unwinding) ->
+        strictly C2 monotonic circular-arc deep elbow (`0..145 deg`, ZERO hard-clamp fold!) ->
+        orthonormal Bishop forearm shaft with full smooth `fore_tw` pronation/supination.
+    """
+    t0x, t0y, t0z = arm_params[base_r + 1, 0], arm_params[base_r + 1, 1], arm_params[base_r + 1, 2]
+    o0x, o0y, o0z = arm_params[base_r + 2, 0], arm_params[base_r + 2, 1], arm_params[base_r + 2, 2]
+    h0x, h0y, h0z = arm_params[base_r + 3, 0], arm_params[base_r + 3, 1], arm_params[base_r + 3, 2]
+
+    Sx, Sy, Sz = arm_params[base_r + 4, 0], arm_params[base_r + 4, 1], arm_params[base_r + 4, 2]
+    Ex, Ey, Ez = arm_params[base_r + 5, 0], arm_params[base_r + 5, 1], arm_params[base_r + 5, 2]
+    t1x, t1y, t1z = arm_params[base_r + 6, 0], arm_params[base_r + 6, 1], arm_params[base_r + 6, 2]
+    t2x, t2y, t2z = arm_params[base_r + 7, 0], arm_params[base_r + 7, 1], arm_params[base_r + 7, 2]
+    o1x, o1y, o1z = arm_params[base_r + 8, 0], arm_params[base_r + 8, 1], arm_params[base_r + 8, 2]
+    o2x, o2y, o2z = arm_params[base_r + 9, 0], arm_params[base_r + 9, 1], arm_params[base_r + 9, 2]
+    hax, hay, haz = arm_params[base_r + 10, 0], arm_params[base_r + 10, 1], arm_params[base_r + 10, 2]
+    eb2x, eb2y, eb2z = arm_params[base_r + 11, 0], arm_params[base_r + 11, 1], arm_params[base_r + 11, 2]
+    mbx, mby, mbz = arm_params[base_r + 12, 0], arm_params[base_r + 12, 1], arm_params[base_r + 12, 2]
+    box, boy, boz = arm_params[base_r + 13, 0], arm_params[base_r + 13, 1], arm_params[base_r + 13, 2]
+
+    L1 = arm_params[base_r + 14, 0]
+    L2 = arm_params[base_r + 14, 1]
+    L1p = arm_params[base_r + 14, 2]
+    L2p = arm_params[base_r + 15, 0]
+    theta = arm_params[base_r + 15, 1]
+    fore_tw = arm_params[base_r + 15, 2]
+    prox_tw = arm_params[base_r + 16, 0]
+    theta_sh = arm_params[base_r + 16, 1]
+    sh_tw_exit = arm_params[base_r + 16, 2]
+
+    o_shux, o_shuy, o_shuz = arm_params[base_r + 19, 0], arm_params[base_r + 19, 1], arm_params[base_r + 19, 2]
+    h_shx, h_shy, h_shz = arm_params[base_r + 20, 0], arm_params[base_r + 20, 1], arm_params[base_r + 20, 2]
+    o_sh0x, o_sh0y, o_sh0z = arm_params[base_r + 21, 0], arm_params[base_r + 21, 1], arm_params[base_r + 21, 2]
+    h_sh0x, h_sh0y, h_sh0z = arm_params[base_r + 22, 0], arm_params[base_r + 22, 1], arm_params[base_r + 22, 2]
+    mbshx, mbshy, mbshz = arm_params[base_r + 23, 0], arm_params[base_r + 23, 1], arm_params[base_r + 23, 2]
+    boshx, boshy, boshz = arm_params[base_r + 24, 0], arm_params[base_r + 24, 1], arm_params[base_r + 24, 2]
+    d_sh = arm_params[base_r + 25, 0]
+    R_sh = arm_params[base_r + 25, 1]
+    Cshx, Cshy, Cshz = arm_params[base_r + 26, 0], arm_params[base_r + 26, 1], arm_params[base_r + 26, 2]
+
+    s = rx0 * t0x + ry0 * t0y + rz0 * t0z
+    rpx = rx0 - s * t0x
+    rpy = ry0 - s * t0y
+    rpz = rz0 - s * t0z
+
+    if s <= -d_sh:
+        drx, dry, drz = _q_rot_s(qbc_w, qbc_x, qbc_y, qbc_z, rx0, ry0, rz0)
+        return Sx + drx, Sy + dry, Sz + drz
+
+    if s < d_sh:
+        u_sh = s / max(1e-5, d_sh)
+        t_u = 0.5 * (u_sh + 1.0)
+        w_tw_sh = t_u * t_u * (3.0 - 2.0 * t_u)
+        ang_tw_sh = sh_tw_exit * w_tw_sh
+        ct_s = math.cos(ang_tw_sh)
+        st_s = math.sin(ang_tw_sh)
+
+        p_out_sh = rpx * o_sh0x + rpy * o_sh0y + rpz * o_sh0z
+        p_lat_sh = rpx * h_sh0x + rpy * h_sh0y + rpz * h_sh0z
+        p_out_tw = p_out_sh * ct_s - p_lat_sh * st_s
+        p_lat_tw = p_out_sh * st_s + p_lat_sh * ct_s
+
+        if theta_sh < 0.03:
+            s_sc = s * (L1p / max(1e-5, L1)) if s > 0.0 else s
+            pax = Sx + s_sc * t1x + p_out_tw * o_shux + p_lat_tw * h_shx
+            pay = Sy + s_sc * t1y + p_out_tw * o_shuy + p_lat_tw * h_shy
+            paz = Sz + s_sc * t1z + p_out_tw * o_shuz + p_lat_tw * h_shz
+            return pax, pay, paz
+
+        phi_sh = u_sh * (0.5 * theta_sh)
+        cph = math.cos(phi_sh)
+        sph = math.sin(phi_sh)
+        nshx = cph * boshx + sph * mbshx
+        nshy = cph * boshy + sph * mbshy
+        nshz = cph * boshz + sph * mbshz
+        bell_sh = 0.5 * (1.0 + math.cos(math.pi * u_sh))
+        bell_sq = bell_sh * bell_sh
+
+        r_in_sh = (0.28 if is_cloth == 1 else 0.42) * arm_r
+        if p_out_tw >= 0.0:
+            r_eff_sh = R_sh + p_out_tw
+        else:
+            p_max_sh = max(0.24 * arm_r, R_sh - r_in_sh)
+            p_knee_sh = 0.65 * p_max_sh
+            if (-p_out_tw) > p_knee_sh:
+                k_sh = max(1e-4, 0.35 * p_max_sh)
+                ex_sh = (-p_out_tw) - p_knee_sh
+                p_sat_sh = -(p_knee_sh + k_sh * (ex_sh / (ex_sh + k_sh)))
+                p_eff_sh = p_out_tw * (1.0 - bell_sq) + p_sat_sh * bell_sq
+                r_eff_sh = R_sh + p_eff_sh
+            else:
+                r_eff_sh = R_sh + p_out_tw
+
+        pax = Cshx + r_eff_sh * nshx + p_lat_tw * h_shx
+        pay = Cshy + r_eff_sh * nshy + p_lat_tw * h_shy
+        paz = Cshz + r_eff_sh * nshz + p_lat_tw * h_shz
+        return pax, pay, paz
+
+    sin_h = max(1e-4, math.sin(0.5 * theta))
+    tan_h = math.tan(min(1.24, 0.5 * theta))
+    d_bend = max(arm_r * (0.98 if is_cloth == 1 else 0.94), arm_r * (1.16 if is_cloth == 1 else 1.12) * tan_h)
+    if d_bend > L1 * 0.52:
+        d_bend = L1 * 0.52
+    if d_bend > L2 * 0.46:
+        d_bend = L2 * 0.46
+    R_c = d_bend / max(1e-4, tan_h)
+    Cax = Ex - (d_bend / sin_h) * box
+    Cay = Ey - (d_bend / sin_h) * boy
+    Caz = Ez - (d_bend / sin_h) * boz
+
+    d_comp = d_bend * 1.46
+    d_comp_span = max(1e-4, d_comp - d_bend)
+    r_in_floor = (0.30 if is_cloth == 1 else 0.42) * arm_r
+    p_max_in = max((0.28 if is_cloth == 1 else 0.22) * arm_r, R_c - r_in_floor)
+    p_knee_in = 0.72 * p_max_in
+    k_in_sat = max(1e-4, 0.28 * p_max_in)
+
+    h_dot_eb2 = hax * eb2x + hay * eb2y + haz * eb2z
+    d = s - L1
+    p_out = rpx * o0x + rpy * o0y + rpz * o0z
+    p_lat = rpx * h0x + rpy * h0y + rpz * h0z
+    r_loc = math.sqrt(p_out * p_out + p_lat * p_lat)
+
+    use_elbow_arc = (is_cloth == 0) or (is_long_sleeve == 1)
+    p_out_c = p_out
+    if use_elbow_arc and theta > 0.03 and p_out < -p_knee_in and abs(d) < d_comp:
+        if abs(d) <= d_bend:
+            w_comp = 1.0
+        else:
+            uc = (d_comp - abs(d)) / d_comp_span
+            w_comp = uc * uc * uc * (10.0 + uc * (-15.0 + 6.0 * uc))
+        ex_in = (-p_out) - p_knee_in
+        p_sat = -(p_knee_in + k_in_sat * (ex_in / (ex_in + k_in_sat)))
+        p_out_c = p_out * (1.0 - w_comp) + p_sat * w_comp
+
+    if (not use_elbow_arc) or theta < 0.03 or abs(d) >= d_bend:
+        if d <= 0.0 or (not use_elbow_arc):
+            tw_span = max(1e-4, 0.68 * L1 + d_sh)
+            tw_u = (0.68 * L1 - s) / tw_span
+            if tw_u < 0.0:
+                tw_u = 0.0
+            elif tw_u > 1.0:
+                tw_u = 1.0
+            tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
+            ang_ptw = prox_tw * tw_w
+            ct_p = math.cos(ang_ptw)
+            st_p = math.sin(ang_ptw)
+            c_o1 = p_out_c * ct_p - p_lat * st_p
+            c_h1 = p_out_c * st_p + p_lat * ct_p
+            s_sc = s * (L1p / max(1e-5, L1))
+            pax = Sx + s_sc * t1x + c_o1 * o1x + c_h1 * hax
+            pay = Sy + s_sc * t1y + c_o1 * o1y + c_h1 * hay
+            paz = Sz + s_sc * t1z + c_o1 * o1z + c_h1 * haz
+        else:
+            f_frac = d / max(1e-5, L2)
+            if f_frac < 0.0:
+                f_frac = 0.0
+            elif f_frac > 1.0:
+                f_frac = 1.0
+            tw_u = (f_frac - 0.10) / 0.68
+            if tw_u < 0.0:
+                tw_u = 0.0
+            elif tw_u > 1.0:
+                tw_u = 1.0
+            tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
+            ang_tw = fore_tw * tw_w
+            ct = math.cos(ang_tw)
+            st = math.sin(ang_tw)
+            cb_lat = h_dot_eb2 * p_lat
+            c_o2 = p_out_c * ct - cb_lat * st
+            c_eb = p_out_c * st + cb_lat * ct
+            d_sc = d * (L2p / max(1e-5, L2))
+            pax = Ex + d_sc * t2x + c_o2 * o2x + c_eb * eb2x
+            pay = Ey + d_sc * t2y + c_o2 * o2y + c_eb * eb2y
+            paz = Ez + d_sc * t2z + c_o2 * o2z + c_eb * eb2z
+    else:
+        u_e = d / d_bend
+        phi_arc = u_e * (0.5 * theta)
+        cp = math.cos(phi_arc)
+        sp = math.sin(phi_arc)
+        nox = cp * box + sp * mbx
+        noy = cp * boy + sp * mby
+        noz = cp * boz + sp * mbz
+        bell_o = 0.5 * (1.0 + math.cos(math.pi * u_e))
+        olec_gain = 0.14 if is_cloth == 1 else 0.13
+        if p_out >= 0.0:
+            w_out_ang = math.pow(p_out / max(1e-5, r_loc), 1.5)
+            olec_bump = olec_gain * r_loc * sin_h * math.pow(bell_o, 1.5) * w_out_ang
+            r_eff_arc = R_c + p_out + olec_bump
+        else:
+            r_eff_arc = R_c + p_out_c
+        pax = Cax + r_eff_arc * nox + p_lat * hax
+        pay = Cay + r_eff_arc * noy + p_lat * hay
+        paz = Caz + r_eff_arc * noz + p_lat * haz
+
+    return pax, pay, paz
+
+
+@jit_fast(cache=True)
 def deform_bare_body_numba(
     dqs_verts: np.ndarray,
     rest_verts: np.ndarray,
@@ -510,17 +727,11 @@ def deform_bare_body_numba(
     bone_cfg: np.ndarray,
     arm_r: float,
 ) -> np.ndarray:
-    """
-    Unified, mathematically clean bare-body shoulder + arm + elbow deformation kernel:
-    1. Pivot-centered spherical SLERP around the glenohumeral ball center `S` across the deltoid
-       hemisphere (`S + R(slerp(q_clav, q_ua, w_ua_eff)) * (p0 - S0)`): preserves 100% of radial
-       deltoid volume across ALL arm elevations & forward swings (0% shrinkage, 0% mushroom crease!).
-    2. Exact Bishop-frame analytical upper-arm/forearm + inscribed circular-arc elbow diffeomorphism
-       with smooth C2 quintic transition from the spherical deltoid cap (`s >= 0.20 * L1`).
-    """
+    """Unified studio bare-body shoulder + arm + deep-elbow + wrist diffeomorphism (Numba-jitted)."""
     out = dqs_verts.copy()
     sc_b = bone_cfg[0]
     qsc_w, qsc_x, qsc_y, qsc_z = arm_quats[0, 0], arm_quats[0, 1], arm_quats[0, 2], arm_quats[0, 3]
+    has_ext_q = arm_quats.shape[0] >= 9
 
     for sd in range(2):
         v_list = side_vidx_l if sd == 0 else side_vidx_r
@@ -529,52 +740,30 @@ def deform_bare_body_numba(
         u_b = bone_cfg[2 + sd * 5]
         l_b = bone_cfg[3 + sd * 5]
         tw_b = bone_cfg[4 + sd * 5]
+        h_b = bone_cfg[5 + sd * 5]
 
-        base_r = sd * 18
+        base_r = sd * 28
         S0x, S0y, S0z = arm_params[base_r + 0, 0], arm_params[base_r + 0, 1], arm_params[base_r + 0, 2]
         t0x, t0y, t0z = arm_params[base_r + 1, 0], arm_params[base_r + 1, 1], arm_params[base_r + 1, 2]
-        o0x, o0y, o0z = arm_params[base_r + 2, 0], arm_params[base_r + 2, 1], arm_params[base_r + 2, 2]
-        h0x, h0y, h0z = arm_params[base_r + 3, 0], arm_params[base_r + 3, 1], arm_params[base_r + 3, 2]
-
-        Sx, Sy, Sz = arm_params[base_r + 4, 0], arm_params[base_r + 4, 1], arm_params[base_r + 4, 2]
-        Ex, Ey, Ez = arm_params[base_r + 5, 0], arm_params[base_r + 5, 1], arm_params[base_r + 5, 2]
-        t1x, t1y, t1z = arm_params[base_r + 6, 0], arm_params[base_r + 6, 1], arm_params[base_r + 6, 2]
-        t2x, t2y, t2z = arm_params[base_r + 7, 0], arm_params[base_r + 7, 1], arm_params[base_r + 7, 2]
-        o1x, o1y, o1z = arm_params[base_r + 8, 0], arm_params[base_r + 8, 1], arm_params[base_r + 8, 2]
-        o2x, o2y, o2z = arm_params[base_r + 9, 0], arm_params[base_r + 9, 1], arm_params[base_r + 9, 2]
-        hax, hay, haz = arm_params[base_r + 10, 0], arm_params[base_r + 10, 1], arm_params[base_r + 10, 2]
-        eb2x, eb2y, eb2z = arm_params[base_r + 11, 0], arm_params[base_r + 11, 1], arm_params[base_r + 11, 2]
-        mbx, mby, mbz = arm_params[base_r + 12, 0], arm_params[base_r + 12, 1], arm_params[base_r + 12, 2]
-        box, boy, boz = arm_params[base_r + 13, 0], arm_params[base_r + 13, 1], arm_params[base_r + 13, 2]
-
         L1 = arm_params[base_r + 14, 0]
         L2 = arm_params[base_r + 14, 1]
-        L1p = arm_params[base_r + 14, 2]
-        L2p = arm_params[base_r + 15, 0]
-        theta = arm_params[base_r + 15, 1]
-        fore_tw = arm_params[base_r + 15, 2]
+        d_sh = arm_params[base_r + 25, 0]
+        Wx, Wy, Wz = arm_params[base_r + 17, 0], arm_params[base_r + 17, 1], arm_params[base_r + 17, 2]
+        W0x = S0x + (L1 + L2) * t0x
+        W0y = S0y + (L1 + L2) * t0y
+        W0z = S0z + (L1 + L2) * t0z
 
         qcl_w, qcl_x, qcl_y, qcl_z = arm_quats[1 + sd * 2, 0], arm_quats[1 + sd * 2, 1], arm_quats[1 + sd * 2, 2], arm_quats[1 + sd * 2, 3]
-        qu_w, qu_x, qu_y, qu_z = arm_quats[2 + sd * 2, 0], arm_quats[2 + sd * 2, 1], arm_quats[2 + sd * 2, 2], arm_quats[2 + sd * 2, 3]
+        if has_ext_q:
+            qtw_w, qtw_x, qtw_y, qtw_z = arm_quats[5 + sd * 2, 0], arm_quats[5 + sd * 2, 1], arm_quats[5 + sd * 2, 2], arm_quats[5 + sd * 2, 3]
+            qh_w, qh_x, qh_y, qh_z = arm_quats[6 + sd * 2, 0], arm_quats[6 + sd * 2, 1], arm_quats[6 + sd * 2, 2], arm_quats[6 + sd * 2, 3]
+        else:
+            qtw_w, qtw_x, qtw_y, qtw_z = 1.0, 0.0, 0.0, 0.0
+            qh_w, qh_x, qh_y, qh_z = 1.0, 0.0, 0.0, 0.0
 
-        sin_h = max(1e-4, math.sin(0.5 * theta))
-        tan_h = math.tan(min(1.22, 0.5 * theta))
-        d_bend = max(arm_r * 0.92, arm_r * 1.10 * tan_h)
-        if d_bend > L1 * 0.44:
-            d_bend = L1 * 0.44
-        if d_bend > L2 * 0.40:
-            d_bend = L2 * 0.40
-        R_c = d_bend / max(1e-4, tan_h)
-        Cax = Ex - (d_bend / sin_h) * box
-        Cay = Ey - (d_bend / sin_h) * boy
-        Caz = Ez - (d_bend / sin_h) * boz
-
-        h_dot_eb2 = hax * eb2x + hay * eb2y + haz * eb2z
-        arm_end_s = L1 + L2 * 0.84
+        arm_end_s = L1 + L2 * 0.86
         wri_fade_s0 = L1 + L2 * 0.72
-        wri_fade_span = max(1e-4, L2 * 0.12)
-        olec_gain = 0.13
-        r_in_floor = 0.26 * arm_r
+        wri_fade_span = max(1e-4, L2 * 0.14)
 
         for ii in range(m_v):
             vi = v_list[ii]
@@ -583,6 +772,7 @@ def deform_bare_body_numba(
             w_ua = 0.0
             w_la = 0.0
             w_tw = 0.0
+            w_hd = 0.0
             w_other = 0.0
             for k in range(4):
                 wk = bone_weights[vi, k]
@@ -599,127 +789,66 @@ def deform_bare_body_numba(
                     w_la += wk
                 elif bk == tw_b:
                     w_tw += wk
+                elif bk == h_b:
+                    w_hd += wk
                 else:
                     w_other += wk
 
-            if w_other > 0.01:
-                continue
-
-            w_arm_tot = w_ua + w_la + w_tw
             rx0 = rest_verts[vi, 0] - S0x
             ry0 = rest_verts[vi, 1] - S0y
             rz0 = rest_verts[vi, 2] - S0z
             s = rx0 * t0x + ry0 * t0y + rz0 * t0z
 
-            # 1. Pivot-centered spherical SLERP across the glenohumeral deltoid cap!
-            #    Starts gently at w_ua > 0.24 -> 1.0 at w_ua >= 0.78 so the inner axillary crease stays C2-smooth (< 72 deg)!
-            if w_ua > 0.24 and w_la < 0.02 and w_tw < 0.02 and s <= 0.48 * L1:
-                w_tor_c = max(1e-5, w_sc + w_cl)
-                t_cl = w_cl / w_tor_c
-                qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
-                qs_w, qs_x, qs_y, qs_z = _q_slerp_s(qbc_w, qbc_x, qbc_y, qbc_z, qu_w, qu_x, qu_y, qu_z, w_ua)
-                drx, dry, drz = _q_rot_s(qs_w, qs_x, qs_y, qs_z, rx0, ry0, rz0)
-                psx = Sx + drx
-                psy = Sy + dry
-                psz = Sz + drz
+            w_fore = w_tw + w_la
+            w_palm = w_hd + w_other
+            if has_ext_q and s > L1 + L2 * 0.78 and s < L1 + L2 + arm_r * 0.45 and w_fore > 0.02 and w_palm > 0.02:
+                t_hd = w_palm / max(1e-5, w_palm + w_fore)
+                qw_w, qw_x, qw_y, qw_z = _q_slerp_s(qtw_w, qtw_x, qtw_y, qtw_z, qh_w, qh_x, qh_y, qh_z, t_hd)
+                wx0 = rest_verts[vi, 0] - W0x
+                wy0 = rest_verts[vi, 1] - W0y
+                wz0 = rest_verts[vi, 2] - W0z
+                dwx, dwy, dwz = _q_rot_s(qw_w, qw_x, qw_y, qw_z, wx0, wy0, wz0)
+                w_mix = 4.0 * t_hd * (1.0 - t_hd)
+                out[vi, 0] = out[vi, 0] * (1.0 - w_mix) + (Wx + dwx) * w_mix
+                out[vi, 1] = out[vi, 1] * (1.0 - w_mix) + (Wy + dwy) * w_mix
+                out[vi, 2] = out[vi, 2] * (1.0 - w_mix) + (Wz + dwz) * w_mix
+                continue
 
-                u_sp = (w_ua - 0.24) / 0.54
-                if u_sp < 0.0:
-                    u_sp = 0.0
-                elif u_sp > 1.0:
-                    u_sp = 1.0
-                w_sp = u_sp * u_sp * u_sp * (10.0 + u_sp * (-15.0 + 6.0 * u_sp))
-                out[vi, 0] = out[vi, 0] * (1.0 - w_sp) + psx * w_sp
-                out[vi, 1] = out[vi, 1] * (1.0 - w_sp) + psy * w_sp
-                out[vi, 2] = out[vi, 2] * (1.0 - w_sp) + psz * w_sp
+            if w_other > 0.02 or w_hd > 0.01 or s <= -d_sh or s > arm_end_s:
+                continue
 
-            # 2. Exact Bishop-frame shaft + inscribed circular-arc elbow diffeomorphism
-            if w_arm_tot > 0.68 and s <= arm_end_s:
-                rpx = rx0 - s * t0x
-                rpy = ry0 - s * t0y
-                rpz = rz0 - s * t0z
+            w_arm_tot = w_ua + w_la + w_tw
+            if w_arm_tot <= 0.005:
+                continue
 
-                w_wri_fade = 1.0
-                if s > wri_fade_s0:
-                    uf = (s - wri_fade_s0) / wri_fade_span
-                    if uf < 0.0:
-                        uf = 0.0
-                    elif uf > 1.0:
-                        uf = 1.0
-                    w_wri_fade = 1.0 - uf * uf * (3.0 - 2.0 * uf)
+            u_top = (w_arm_tot - 0.005) / 0.14
+            if u_top > 1.0:
+                u_top = 1.0
+            w_top = u_top * u_top * u_top * (10.0 + u_top * (-15.0 + 6.0 * u_top))
 
-                d = s - L1
-                p_out = rpx * o0x + rpy * o0y + rpz * o0z
-                p_lat = rpx * h0x + rpy * h0y + rpz * h0z
-                r_loc = math.sqrt(p_out * p_out + p_lat * p_lat)
+            w_wri_fade = 1.0
+            if s > wri_fade_s0:
+                uf = (s - wri_fade_s0) / wri_fade_span
+                if uf < 0.0:
+                    uf = 0.0
+                elif uf > 1.0:
+                    uf = 1.0
+                w_wri_fade = 1.0 - uf * uf * (3.0 - 2.0 * uf)
 
-                if theta < 0.03 or abs(d) >= d_bend:
-                    if d <= 0.0:
-                        s_sc = s * (L1p / L1)
-                        pax = Sx + s_sc * t1x + p_out * o1x + p_lat * hax
-                        pay = Sy + s_sc * t1y + p_out * o1y + p_lat * hay
-                        paz = Sz + s_sc * t1z + p_out * o1z + p_lat * haz
-                    else:
-                        f_frac = d / max(1e-5, L2)
-                        if f_frac < 0.0:
-                            f_frac = 0.0
-                        elif f_frac > 1.0:
-                            f_frac = 1.0
-                        tw_u = (f_frac - 0.12) / 0.68
-                        if tw_u < 0.0:
-                            tw_u = 0.0
-                        elif tw_u > 1.0:
-                            tw_u = 1.0
-                        tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
-                        ang_tw = fore_tw * tw_w
-                        ct = math.cos(ang_tw)
-                        st = math.sin(ang_tw)
-                        cb_lat = h_dot_eb2 * p_lat
-                        c_o2 = p_out * ct - cb_lat * st
-                        c_eb = p_out * st + cb_lat * ct
-                        d_sc = d * (L2p / L2)
-                        pax = Ex + d_sc * t2x + c_o2 * o2x + c_eb * eb2x
-                        pay = Ey + d_sc * t2y + c_o2 * o2y + c_eb * eb2y
-                        paz = Ez + d_sc * t2z + c_o2 * o2z + c_eb * eb2z
-                else:
-                    u_e = d / d_bend
-                    phi_arc = u_e * (0.5 * theta)
-                    cp = math.cos(phi_arc)
-                    sp = math.sin(phi_arc)
-                    nox = cp * box + sp * mbx
-                    noy = cp * boy + sp * mby
-                    noz = cp * boz + sp * mbz
-                    bell_o = 0.5 * (1.0 + math.cos(math.pi * u_e))
-                    if p_out >= 0.0:
-                        w_out_ang = math.pow(p_out / max(1e-5, r_loc), 1.5)
-                        olec_bump = olec_gain * r_loc * sin_h * math.pow(bell_o, 1.5) * w_out_ang
-                        r_eff_arc = R_c + p_out + olec_bump
-                    else:
-                        r_raw = R_c + p_out
-                        if r_raw < r_in_floor:
-                            r_tgt = r_in_floor + 0.12 * arm_r * (1.0 - bell_o)
-                            r_eff_arc = r_raw * (1.0 - bell_o) + r_tgt * bell_o
-                            if r_eff_arc < r_in_floor:
-                                r_eff_arc = r_in_floor
-                        else:
-                            r_eff_arc = r_raw
-                    pax = Cax + r_eff_arc * nox + p_lat * hax
-                    pay = Cay + r_eff_arc * noy + p_lat * hay
-                    paz = Caz + r_eff_arc * noz + p_lat * haz
+            w_tor_c = max(1e-5, w_sc + w_cl)
+            t_cl = w_cl / w_tor_c
+            qbc_w, qbc_x, qbc_y, qbc_z = _q_slerp_s(qsc_w, qsc_x, qsc_y, qsc_z, qcl_w, qcl_x, qcl_y, qcl_z, t_cl)
+            pax, pay, paz = _eval_single_side_arm_arc_scalar(
+                rx0, ry0, rz0, arm_params, base_r,
+                qbc_w, qbc_x, qbc_y, qbc_z, arm_r, 0, 1,
+            )
 
-                u_sh = (w_arm_tot - 0.68) / 0.28
-                if u_sh < 0.0:
-                    u_sh = 0.0
-                elif u_sh > 1.0:
-                    u_sh = 1.0
-                w_sh = u_sh * u_sh * u_sh * (10.0 + u_sh * (-15.0 + 6.0 * u_sh))
-                w_eff = w_sh * w_wri_fade
-                out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
-                out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
-                out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
+            w_eff = w_top * w_wri_fade
+            out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
+            out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
+            out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
 
     return out
-
 
 @jit_fast(cache=True)
 def project_bare_arms_outside_ribcage_numba(
@@ -1981,8 +2110,8 @@ def deform_bare_body_3d(
     t_pos = posed_arm_pts[8]
 
     ar = float(rp.arm_r)
-    arm_params = np.zeros((36, 3), dtype=np.float32)
-    arm_quats = np.zeros((5, 4), dtype=np.float32)
+    arm_params = np.zeros((56, 3), dtype=np.float32)
+    arm_quats = np.zeros((9, 4), dtype=np.float32)
     arm_quats[0] = sc_q
     chest_axes = np.vstack([chest_right, chest_up, chest_fwd]).astype(np.float32)
     bone_cfg = np.array([
@@ -2003,6 +2132,8 @@ def deform_bare_body_3d(
         c_b, u_b, l_b, tw_b, h_b = BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k], BONE_INDEX[h_k]
         arm_quats[1 + sd * 2] = posed_quats[c_b]
         arm_quats[2 + sd * 2] = posed_quats[u_b]
+        arm_quats[5 + sd * 2] = posed_quats[tw_b]
+        arm_quats[6 + sd * 2] = posed_quats[h_b]
 
         S0 = rp.bone_heads[u_b].astype(np.float64)
         E0 = rp.bone_heads[l_b].astype(np.float64)
@@ -2042,9 +2173,16 @@ def deform_bare_body_3d(
             if float(np.dot(o1, t1 - t2)) < 0.0:
                 h_ax, o1, o2 = -h_ax, -o1, -o2
         else:
-            h_ax = np.array([0.0, 0.0, 1.0], dtype=np.float64)
             o1 = _quat_rotate_vec(q_u.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
+            o1 -= t1 * float(np.dot(o1, t1))
+            o1_n = float(np.linalg.norm(o1))
+            if o1_n > 1e-6:
+                o1 /= o1_n
+            else:
+                ref_fb = np.array([0.0, 1.0, 0.0], dtype=np.float64) if abs(t1[1]) < 0.9 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+                o1 = np.cross(ref_fb, t1); o1 /= max(1e-8, float(np.linalg.norm(o1)))
             o2 = o1.copy()
+            h_ax = np.cross(t1, o1); h_ax /= max(1e-8, float(np.linalg.norm(h_ax)))
 
         q_u_inv = np.array([q_u[0], -q_u[1], -q_u[2], -q_u[3]], dtype=np.float32)
         o0_rest = _quat_rotate_vec(q_u_inv, o1.astype(np.float32)).astype(np.float64)
@@ -2055,20 +2193,85 @@ def deform_bare_body_3d(
             h0_rest = -h0_rest
         h0_rest /= max(1e-8, float(np.linalg.norm(h0_rest)))
 
-        u_l_ref = _quat_rotate_vec(q_l.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
-        u_tw_ref = _quat_rotate_vec(q_tw.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
-        u_l_ref -= t2 * float(np.dot(u_l_ref, t2)); u_l_ref /= max(1e-8, float(np.linalg.norm(u_l_ref)))
-        u_tw_ref -= t2 * float(np.dot(u_tw_ref, t2)); u_tw_ref /= max(1e-8, float(np.linalg.norm(u_tw_ref)))
-        fore_tw = math.atan2(
-            float(np.dot(np.cross(u_l_ref, u_tw_ref), t2)),
-            float(np.clip(np.dot(u_l_ref, u_tw_ref), -1.0, 1.0)),
+        eb2 = np.cross(t2, o2); eb2 /= max(1e-8, float(np.linalg.norm(eb2)))
+        o_tw_dist = _quat_rotate_vec(q_tw.astype(np.float32), o0_rest.astype(np.float32)).astype(np.float64)
+        o_tw_dist -= t2 * float(np.dot(o_tw_dist, t2))
+        o_tw_n = float(np.linalg.norm(o_tw_dist))
+        if o_tw_n > 1e-6:
+            o_tw_dist /= o_tw_n
+            fore_tw = math.atan2(float(np.dot(o_tw_dist, eb2)), float(np.clip(np.dot(o_tw_dist, o2), -1.0, 1.0)))
+        else:
+            fore_tw = 0.0
+
+        q_cl = posed_quats[c_b].astype(np.float32)
+        q_cl_inv = np.array([q_cl[0], -q_cl[1], -q_cl[2], -q_cl[3]], dtype=np.float32)
+        t_cl = _quat_rotate_vec(q_cl, t0.astype(np.float32)).astype(np.float64)
+        t_cl /= max(1e-8, float(np.linalg.norm(t_cl)))
+        cos_sh = float(np.clip(np.dot(t_cl, t1), -0.96, 1.0))
+        theta_sh = math.acos(cos_sh)
+        hv_sh = np.cross(t_cl, t1)
+        hn_sh = float(np.linalg.norm(hv_sh))
+        if hn_sh > 1e-4:
+            h_sh = hv_sh / hn_sh
+            o_sh_c = np.cross(h_sh, t_cl); o_sh_c /= max(1e-8, float(np.linalg.norm(o_sh_c)))
+            o_sh_u = np.cross(h_sh, t1); o_sh_u /= max(1e-8, float(np.linalg.norm(o_sh_u)))
+            if float(np.dot(o_sh_c, t_cl - t1)) < 0.0:
+                h_sh, o_sh_c, o_sh_u = -h_sh, -o_sh_c, -o_sh_u
+        else:
+            o_sh_c = _quat_rotate_vec(q_cl, u0.astype(np.float32)).astype(np.float64)
+            o_sh_c -= t_cl * float(np.dot(o_sh_c, t_cl))
+            o_sh_c /= max(1e-8, float(np.linalg.norm(o_sh_c)))
+            o_sh_u = o_sh_c - t1 * float(np.dot(o_sh_c, t1))
+            o_sh_u /= max(1e-8, float(np.linalg.norm(o_sh_u)))
+            h_sh = np.cross(t_cl, o_sh_c); h_sh /= max(1e-8, float(np.linalg.norm(h_sh)))
+
+        o_sh0 = _quat_rotate_vec(q_cl_inv, o_sh_c.astype(np.float32)).astype(np.float64)
+        o_sh0 -= t0 * float(np.dot(o_sh0, t0)); o_sh0 /= max(1e-8, float(np.linalg.norm(o_sh0)))
+        h_sh0 = _quat_rotate_vec(q_cl_inv, h_sh.astype(np.float32)).astype(np.float64)
+        h_sh0 -= t0 * float(np.dot(h_sh0, t0)); h_sh0 /= max(1e-8, float(np.linalg.norm(h_sh0)))
+
+        m_bis_sh = t_cl + t1; m_bis_sh /= max(1e-8, float(np.linalg.norm(m_bis_sh)))
+        b_out_sh = o_sh_c + o_sh_u; b_out_sh /= max(1e-8, float(np.linalg.norm(b_out_sh)))
+
+        ar_f = ar
+        sin_shh = max(1e-4, math.sin(0.5 * theta_sh))
+        tan_shh = math.tan(min(1.24, 0.5 * theta_sh))
+        d_sh = min(L1 * 0.34, max(ar_f * 0.92, ar_f * (0.90 + 0.16 * tan_shh)))
+        R_sh = d_sh / max(1e-4, tan_shh)
+        C_sh = S - (d_sh / sin_shh) * b_out_sh
+
+        o_cl = _quat_rotate_vec(q_cl, o0_rest.astype(np.float32)).astype(np.float64)
+        o_cl -= t_cl * float(np.dot(o_cl, t_cl)); o_cl /= max(1e-8, float(np.linalg.norm(o_cl)))
+        dot_ct = float(np.dot(t_cl, t1))
+        if dot_ct > -0.995:
+            o_cl_pt = o_cl - (float(np.dot(o_cl, t1)) / max(1e-6, 1.0 + dot_ct)) * (t_cl + t1)
+        else:
+            o_cl_pt = o_cl.copy()
+        o_cl_pt -= t1 * float(np.dot(o_cl_pt, t1))
+        o_cl_pt_n = float(np.linalg.norm(o_cl_pt))
+        if o_cl_pt_n > 1e-6:
+            o_cl_pt /= o_cl_pt_n
+            prox_tw = math.atan2(float(np.dot(o_cl_pt, h_ax)), float(np.clip(np.dot(o_cl_pt, o1), -1.0, 1.0)))
+        else:
+            prox_tw = 0.0
+
+        tw_span_ex = max(1e-4, 0.68 * L1 + d_sh)
+        tw_u_ex = max(0.0, min(1.0, (0.68 * L1 - d_sh) / tw_span_ex))
+        ang_ptw_ex = prox_tw * (tw_u_ex * tw_u_ex * (3.0 - 2.0 * tw_u_ex))
+        co0_s = float(np.dot(o_sh0, o0_rest))
+        ch0_s = float(np.dot(o_sh0, h0_rest))
+        ct_ex, st_ex = math.cos(ang_ptw_ex), math.sin(ang_ptw_ex)
+        o_shaft_ex = (co0_s * ct_ex - ch0_s * st_ex) * o1 + (co0_s * st_ex + ch0_s * ct_ex) * h_ax
+        o_shaft_ex /= max(1e-8, float(np.linalg.norm(o_shaft_ex)))
+        sh_tw_exit = math.atan2(
+            float(np.dot(o_shaft_ex, h_sh)),
+            float(np.clip(np.dot(o_shaft_ex, o_sh_u), -1.0, 1.0)),
         )
 
-        eb2 = np.cross(t2, o2); eb2 /= max(1e-8, float(np.linalg.norm(eb2)))
         m_bis = t1 + t2; m_bis /= max(1e-8, float(np.linalg.norm(m_bis)))
         b_out = o1 + o2; b_out /= max(1e-8, float(np.linalg.norm(b_out)))
 
-        b_r = sd * 18
+        b_r = sd * 28
         arm_params[b_r + 0] = S0
         arm_params[b_r + 1] = t0
         arm_params[b_r + 2] = o0_rest
@@ -2085,6 +2288,18 @@ def deform_bare_body_3d(
         arm_params[b_r + 13] = b_out
         arm_params[b_r + 14] = (L1, L2, L1p)
         arm_params[b_r + 15] = (L2p, theta, fore_tw)
+        arm_params[b_r + 16] = (prox_tw, theta_sh, sh_tw_exit)
+        arm_params[b_r + 17] = W
+        arm_params[b_r + 18] = o_sh_c
+        arm_params[b_r + 19] = o_sh_u
+        arm_params[b_r + 20] = h_sh
+        arm_params[b_r + 21] = o_sh0
+        arm_params[b_r + 22] = h_sh0
+        arm_params[b_r + 23] = m_bis_sh
+        arm_params[b_r + 24] = b_out_sh
+        arm_params[b_r + 25] = (d_sh, R_sh, 0.0)
+        arm_params[b_r + 26] = C_sh
+        arm_params[b_r + 27] = t_cl
 
     vidx_l, vidx_r = _get_cached_arm_vert_lists(body)
     s_verts = deform_bare_body_numba(

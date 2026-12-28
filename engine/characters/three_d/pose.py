@@ -446,8 +446,36 @@ def evaluate_skeleton_pose_3d_world(
 
     b_pelvis = BONE_INDEX["pelvis"]
 
+    clav_override: Dict[int, np.ndarray] = {}
+    uarm_comp: Dict[int, np.ndarray] = {}
+    if auto_twist:
+        for is_l_c, ck_c, uk_c in ((True, "clavicle_L", "upper_arm_L"), (False, "clavicle_R", "upper_arm_R")):
+            cb_c, ub_c = BONE_INDEX[ck_c], BONE_INDEX[uk_c]
+            if not _is_identity_quat(pose.local_quats[cb_c]):
+                continue
+            qu_l = normalize_quat(pose.local_quats[ub_c])
+            if _is_identity_quat(qu_l):
+                continue
+            d0_c = rest.bone_dirs[ub_c].astype(np.float64)
+            d0_c /= max(1e-8, float(np.linalg.norm(d0_c)))
+            d1_c = quat_rotate_vec(qu_l, d0_c.astype(np.float32)).astype(np.float64)
+            d1_c /= max(1e-8, float(np.linalg.norm(d1_c)))
+            el_rise = max(0.0, float(d1_c[1] - d0_c[1]))
+            pro_fwd = max(0.0, float(d1_c[2] - d0_c[2]))
+            el_deg = max(0.0, min(26.0, (el_rise - 0.18) * 28.0))
+            pro_deg = max(0.0, min(14.0, (pro_fwd - 0.16) * 18.0))
+            if el_deg > 0.2 or pro_deg > 0.2:
+                sx_c = -1.0 if is_l_c else 1.0
+                q_el = axis_angle_to_quat((0.0, 0.0, 1.0), sx_c * el_deg)
+                q_pr = axis_angle_to_quat((0.0, 1.0, 0.0), -sx_c * pro_deg)
+                q_cl_auto = normalize_quat(quat_mul(q_pr, q_el))
+                clav_override[cb_c] = q_cl_auto
+                uarm_comp[ub_c] = quat_conj(q_cl_auto)
+
     for bi in BONE_TOPO_ORDER:
-        q_loc = normalize_quat(pose.local_quats[bi])
+        q_loc = clav_override[bi] if bi in clav_override else normalize_quat(pose.local_quats[bi])
+        if bi in uarm_comp:
+            q_loc = normalize_quat(quat_mul(uarm_comp[bi], q_loc))
         pi = BONE_PARENT_IDS[bi]
         if pi < 0:
             posed_heads[bi] = rest.bone_heads[bi] + pose.root_pos
