@@ -228,6 +228,8 @@ def run_character_cli(args):
         ortho=args.ortho,
         shadows=args.shadows,
         turntable=args.spin,
+        pose=args.pose,
+        show_joints=args.joints,
         subdiv_levels=args.subdiv,
         watch=args.watch,
         include_garment=not args.no_garment,
@@ -351,6 +353,8 @@ def _add_motion_and_workflow_parsers(sub: argparse._SubParsersAction) -> None:
     p_char.add_argument("--ortho", action="store_true", help="Start in orthographic projection")
     p_char.add_argument("--shadows", action="store_true", help="Enable real-time shadow mapping")
     p_char.add_argument("--spin", action="store_true", help="Start with continuous 360-degree turntable spin")
+    p_char.add_argument("--pose", default="rest", help="Initial pose preset (rest, idle, walk_loop, walk_stride, run_loop, run_stride, sit, crouch, deep_crouch, turn_90, high_kick, abduct_split)")
+    p_char.add_argument("--joints", action="store_true", help="Open interactive Pose & Joint Bending Inspector panel on launch")
     p_char.add_argument("--watch", action="store_true", help="Hot-reload on save when inspecting a client or DNA JSON file")
     p_char.add_argument("--no-garment", action="store_true", help="Inspect bare anatomical 3D body without layered garments")
     p_char.add_argument("--no-hair", action="store_true", help="Hide 3D hair manifold")

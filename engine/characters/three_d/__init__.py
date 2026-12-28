@@ -21,6 +21,7 @@ from .cloth_solver import deform_layered_garment_3d
 from .garment import (
     GarmentShellData,
     build_garment_shell,
+    compute_body_occlusion_tri_mask,
 )
 from .hair import (
     Hair3DData,
@@ -148,6 +149,9 @@ from .studio_renderer import (
 from .viewer import (
     CharacterViewer3D,
     CharacterViewerConfig,
+    JointAxisSpec,
+    JointBendSpec,
+    JointInspectorState,
     OrbitCameraState,
     ResolvedCharacterTarget,
     preview_character_3d,
@@ -213,6 +217,7 @@ __all__ = [
     # 3D Layered Garments & Cloth
     "GarmentShellData",
     "build_garment_shell",
+    "compute_body_occlusion_tri_mask",
     "deform_layered_garment_3d",
     # 3D Legs & Shoes
     "ConnectedLegsData",
@@ -291,6 +296,9 @@ __all__ = [
     # Interactive 360-Degree Studio Viewer
     "CharacterViewer3D",
     "CharacterViewerConfig",
+    "JointAxisSpec",
+    "JointBendSpec",
+    "JointInspectorState",
     "OrbitCameraState",
     "ResolvedCharacterTarget",
     "preview_character_3d",

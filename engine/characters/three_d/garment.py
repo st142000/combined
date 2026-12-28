@@ -1758,8 +1758,88 @@ def build_garment_shell(
     )
 
 
+
+
+def compute_body_occlusion_tri_mask(
+    body: BareBodyData,
+    garment: Optional[GarmentShellData] = None,
+    *,
+    has_legs: bool = True,
+) -> np.ndarray:
+    """
+    Returns a boolean mask over `body.mesh.render_tris` identifying bare-body triangles
+    permanently enclosed inside opaque clothing (trousers and/or layered upper garment).
+
+    Keeps `body.mesh.sim_verts` 100% intact for XPBD cloth collision and bare-body toggling
+    while eliminating hidden skin poke-through (e.g. bare pelvis cap protruding behind seated
+    or crouched trousers, or torso/arm skin poking through shirts/jackets in extreme bends):
+      1. Trousers pelvis-cap occlusion (`has_legs=True`, active even when `garment=None`):
+         Masks lower-torso bare triangles (`body_region_id == 0`) strictly below the hip-arc
+         entry inside the trouser waistband (`max_v_y < max(hip_y + 0.90 * leg_r, -0.29 * torso_h)`).
+      2. Garment torso occlusion (`garment is not None`):
+         Masks covered torso triangles (`body_region_id == 0`) strictly below the garment's
+         inner neckline/armhole rim (`max_v_y < col_y_min - max(4.2, 0.08 * torso_h)`),
+         preserving neck, throat, and tank-top shoulder/armhole skin with a deep overlap margin.
+      3. Garment sleeve occlusion (`garment is not None and garment.has_sleeves`):
+         Masks covered arm triangles (`body_region_id in (1, 2)`) strictly inside the sleeve
+         tube (`max_s_arm < sleeve_end_dist - 1.15 * arm_r`), preserving wrists and short-sleeve
+         cuff openings cleanly.
+    """
+    m_data = body.mesh
+    r_tris = m_data.render_tris
+    n_t = len(r_tris)
+    occluded = np.zeros((n_t,), dtype=bool)
+    if n_t == 0 or not hasattr(body, "body_region_id"):
+        return occluded
+
+    rp = m_data.rest_pose
+    r_sim = m_data.render_sim_idx
+    rv = m_data.sim_verts[r_sim].astype(np.float64)
+    r_reg = body.body_region_id[r_sim]
+
+    t0_i, t1_i, t2_i = r_tris[:, 0], r_tris[:, 1], r_tris[:, 2]
+    all_torso = (r_reg[t0_i] == 0) & (r_reg[t1_i] == 0) & (r_reg[t2_i] == 0)
+    tri_ymax = np.maximum(np.maximum(rv[t0_i, 1], rv[t1_i, 1]), rv[t2_i, 1])
+
+    # 1. Trousers pelvis-cap occlusion (prevents rigid bare pelvis cap from protruding behind trousers!)
+    #    Stays cleanly ~8u below the trouser waistband (`-0.19 * torso_h`) while clearing the entire hip-bend zone!
+    if has_legs:
+        hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
+        y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.90, -float(rp.torso_h) * 0.29)
+        occluded |= all_torso & (tri_ymax < y_pelvis_cut)
+
+    # 2. Upper garment torso & sleeve occlusion
+    if garment is not None:
+        th = float(rp.torso_h)
+        gv = garment.mesh.sim_verts.astype(np.float64)
+        top_lin = (garment.region_tag == 0) & garment.is_lining & (gv[:, 1] > 0.0)
+        col_y_min = float(gv[top_lin, 1].min()) if np.any(top_lin) else float(body.neck_base_y)
+        y_torso_cut = min(col_y_min - max(4.2, th * 0.08), float(body.neck_base_y) - max(4.5, th * 0.08))
+        occluded |= all_torso & (tri_ymax < y_torso_cut)
+
+        if garment.has_sleeves and float(garment.sleeve_end_dist) > 1e-3:
+            s_cut = float(garment.sleeve_end_dist) - float(rp.arm_r) * 1.15
+            if s_cut > 0.5:
+                for reg_id, bk in ((1, "upper_arm_L"), (2, "upper_arm_R")):
+                    all_arm = (r_reg[t0_i] == reg_id) & (r_reg[t1_i] == reg_id) & (r_reg[t2_i] == reg_id)
+                    if not np.any(all_arm):
+                        continue
+                    sh = rp.bone_heads[BONE_INDEX[bk]].astype(np.float64)
+                    ax = rp.bone_dirs[BONE_INDEX[bk]].astype(np.float64)
+                    an = float(np.linalg.norm(ax))
+                    if an < 1e-6:
+                        continue
+                    ax /= an
+                    s_v = (rv - sh[None, :]) @ ax
+                    tri_smax = np.maximum(np.maximum(s_v[t0_i], s_v[t1_i]), s_v[t2_i])
+                    occluded |= all_arm & (tri_smax < s_cut)
+
+    return occluded
+
+
 __all__ = [
     "GarmentShellData",
     "UV_GARMENT_COLLAR",
     "build_garment_shell",
+    "compute_body_occlusion_tri_mask",
 ]

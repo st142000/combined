@@ -1359,7 +1359,7 @@ def apply_skirt_helper_bones_numba(
                 u_sb = 1.0
             hug_a = seat_hug_b * w_b * (u_sb * u_sb * (3.0 - 2.0 * u_sb))
             dz_b_tot = s_b * math.sin(hug_a) * 0.72
-            dy_b_tot = s_b * (1.0 - math.cos(hug_a)) * 0.35
+            dy_b_tot = s_b * ((1.0 - math.cos(hug_a)) * 0.35 + 0.22 * w_seat_b * w_b * u_sb)
 
         dx_tot = 0.0
         if s_f > 0.0 and abs(flr_lr) > 1e-4:

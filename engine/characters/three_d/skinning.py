@@ -3410,74 +3410,130 @@ def deform_analytical_arms_numba(
 
 
 @jit_fast(cache=True)
-def deform_analytical_legs_numba(
-    dqs_verts: np.ndarray,
-    rest_verts: np.ndarray,
-    bone_ids: np.ndarray,
-    bone_weights: np.ndarray,
-    side_vidx_l: np.ndarray,
-    side_vidx_r: np.ndarray,
+def _eval_single_side_leg_arc_scalar(
+    rx0: float,
+    ry0: float,
+    rz0: float,
     leg_params: np.ndarray,
-    leg_quats: np.ndarray,
-    bone_cfg: np.ndarray,
+    base_r: int,
+    qpel_w: float,
+    qpel_x: float,
+    qpel_y: float,
+    qpel_z: float,
     leg_r: float,
-) -> np.ndarray:
+) -> Tuple[float, float, float]:
     """
-    Exact differential-geometry hip, thigh, knee, and shin deformer (Numba-jitted).
-
-    Brings legs to 1:1 mathematical parity with `deform_bare_body_numba` / `deform_analytical_arms_numba`:
-    1. Pivot-centered spherical SLERP around the femoral head `H` across the hip/glute/upper-thigh socket
-       with a smooth C2 quintic ramp (`w_leg_prox in [0.16..0.72]`) so the crotch midline blends seamlessly
-       between both legs with zero DQS screw shear and zero midline discontinuity.
-    2. Rigid Bishop parallel-transported thigh & shin shafts with C2 proximal femoral roll unwinding
-       (`thigh_twist`) and C2 distal tibial twist alignment -> zero waviness, zero candy-wrapper collapse.
-    3. Inscribed circular-arc knee diffeomorphism (`C_arc`, `R_c = d_bend / tan(theta/2)`) with exact C1
-       entry/exit tangency, anterior patella volume cap (`p_out >= 0`), and guaranteed positive posterior
-       popliteal radius floor (`>= 0.28 * leg_r`) -> zero creases, zero inverted triangles from 0..145 deg.
-    4. Smooth C1 ankle handoff (`s in [L1 + 0.74*L2 .. L1 + 0.88*L2]`) into exact reverse-foot DQS so
-       cuffs, shoes, heel/ball/toe pivots, and floor-lock remain bit-exact.
+    Evaluates one side's exact C2-smooth anatomical leg diffeomorphism:
+      - `s <= -d_h`: exact rigid pelvis frame (`H + rot(q_pel, r0)`)
+      - `-d_h < s < +d_h`: inscribed circular-arc hip diffeomorphism (`C_h`, `R_h = d_h / tan(theta_h/2)`)
+        with smooth axial twist handoff, C2 anterior groin fillet (zero hard-clamp step at `s = +/-d_h`),
+        and exact analytical ischial/gluteal corner restoration (`d_h * tan(theta_h / 4)`).
+      - `s >= +d_h`: rigid Bishop thigh/shin shafts + inscribed circular-arc knee diffeomorphism.
+      - Unified C-inf seated seat-plane conservation across `s in [-d_h .. d_h + 0.24*L1]`:
+        gently saturates seated ischial depth onto the flat thigh underside while conserving soft-tissue
+        volume posteriorly (zero scooped rear butt, zero under-thigh droop, zero stitch seam!).
     """
-    out = dqs_verts.copy()
+    t0x, t0y, t0z = leg_params[base_r + 1, 0], leg_params[base_r + 1, 1], leg_params[base_r + 1, 2]
+    o0x, o0y, o0z = leg_params[base_r + 2, 0], leg_params[base_r + 2, 1], leg_params[base_r + 2, 2]
+    h0x, h0y, h0z = leg_params[base_r + 3, 0], leg_params[base_r + 3, 1], leg_params[base_r + 3, 2]
 
-    pel_b = bone_cfg[0]
-    qpel_w, qpel_x, qpel_y, qpel_z = leg_quats[0, 0], leg_quats[0, 1], leg_quats[0, 2], leg_quats[0, 3]
+    Hx, Hy, Hz = leg_params[base_r + 4, 0], leg_params[base_r + 4, 1], leg_params[base_r + 4, 2]
+    Kx, Ky, Kz = leg_params[base_r + 5, 0], leg_params[base_r + 5, 1], leg_params[base_r + 5, 2]
+    t1x, t1y, t1z = leg_params[base_r + 6, 0], leg_params[base_r + 6, 1], leg_params[base_r + 6, 2]
+    t2x, t2y, t2z = leg_params[base_r + 7, 0], leg_params[base_r + 7, 1], leg_params[base_r + 7, 2]
+    o1x, o1y, o1z = leg_params[base_r + 8, 0], leg_params[base_r + 8, 1], leg_params[base_r + 8, 2]
+    o2x, o2y, o2z = leg_params[base_r + 9, 0], leg_params[base_r + 9, 1], leg_params[base_r + 9, 2]
+    hax, hay, haz = leg_params[base_r + 10, 0], leg_params[base_r + 10, 1], leg_params[base_r + 10, 2]
+    eb2x, eb2y, eb2z = leg_params[base_r + 11, 0], leg_params[base_r + 11, 1], leg_params[base_r + 11, 2]
+    mbx, mby, mbz = leg_params[base_r + 12, 0], leg_params[base_r + 12, 1], leg_params[base_r + 12, 2]
+    box, boy, boz = leg_params[base_r + 13, 0], leg_params[base_r + 13, 1], leg_params[base_r + 13, 2]
 
-    for sd in range(2):
-        v_list = side_vidx_l if sd == 0 else side_vidx_r
-        m_v = v_list.shape[0]
-        t_b = bone_cfg[1 + sd * 4]
-        tw_b = bone_cfg[2 + sd * 4]
-        s_b = bone_cfg[3 + sd * 4]
-        f_b = bone_cfg[4 + sd * 4]
+    L1 = leg_params[base_r + 14, 0]
+    L2 = leg_params[base_r + 14, 1]
+    L1p = leg_params[base_r + 14, 2]
+    L2p = leg_params[base_r + 15, 0]
+    theta = leg_params[base_r + 15, 1]
+    shin_tw = leg_params[base_r + 15, 2]
+    prox_tw = leg_params[base_r + 16, 0]
 
-        base_r = sd * 17
-        H0x, H0y, H0z = leg_params[base_r + 0, 0], leg_params[base_r + 0, 1], leg_params[base_r + 0, 2]
-        t0x, t0y, t0z = leg_params[base_r + 1, 0], leg_params[base_r + 1, 1], leg_params[base_r + 1, 2]
-        o0x, o0y, o0z = leg_params[base_r + 2, 0], leg_params[base_r + 2, 1], leg_params[base_r + 2, 2]
-        h0x, h0y, h0z = leg_params[base_r + 3, 0], leg_params[base_r + 3, 1], leg_params[base_r + 3, 2]
+    o_hpx, o_hpy, o_hpz = leg_params[base_r + 18, 0], leg_params[base_r + 18, 1], leg_params[base_r + 18, 2]
+    o_htx, o_hty, o_htz = leg_params[base_r + 19, 0], leg_params[base_r + 19, 1], leg_params[base_r + 19, 2]
+    h_hx, h_hy, h_hz = leg_params[base_r + 20, 0], leg_params[base_r + 20, 1], leg_params[base_r + 20, 2]
+    o_h0x, o_h0y, o_h0z = leg_params[base_r + 21, 0], leg_params[base_r + 21, 1], leg_params[base_r + 21, 2]
+    h_h0x, h_h0y, h_h0z = leg_params[base_r + 22, 0], leg_params[base_r + 22, 1], leg_params[base_r + 22, 2]
+    mbhx, mbhy, mbhz = leg_params[base_r + 23, 0], leg_params[base_r + 23, 1], leg_params[base_r + 23, 2]
+    bohx, bohy, bohz = leg_params[base_r + 24, 0], leg_params[base_r + 24, 1], leg_params[base_r + 24, 2]
+    theta_h = leg_params[base_r + 25, 0]
+    hip_tw_exit = leg_params[base_r + 25, 1]
+    hip_flex_fwd = leg_params[base_r + 25, 2]
+    d_h = leg_params[base_r + 26, 1]
+    R_h = leg_params[base_r + 26, 2]
+    Chx, Chy, Chz = leg_params[base_r + 27, 0], leg_params[base_r + 27, 1], leg_params[base_r + 27, 2]
 
-        Hx, Hy, Hz = leg_params[base_r + 4, 0], leg_params[base_r + 4, 1], leg_params[base_r + 4, 2]
-        Kx, Ky, Kz = leg_params[base_r + 5, 0], leg_params[base_r + 5, 1], leg_params[base_r + 5, 2]
-        t1x, t1y, t1z = leg_params[base_r + 6, 0], leg_params[base_r + 6, 1], leg_params[base_r + 6, 2]
-        t2x, t2y, t2z = leg_params[base_r + 7, 0], leg_params[base_r + 7, 1], leg_params[base_r + 7, 2]
-        o1x, o1y, o1z = leg_params[base_r + 8, 0], leg_params[base_r + 8, 1], leg_params[base_r + 8, 2]
-        o2x, o2y, o2z = leg_params[base_r + 9, 0], leg_params[base_r + 9, 1], leg_params[base_r + 9, 2]
-        hax, hay, haz = leg_params[base_r + 10, 0], leg_params[base_r + 10, 1], leg_params[base_r + 10, 2]
-        eb2x, eb2y, eb2z = leg_params[base_r + 11, 0], leg_params[base_r + 11, 1], leg_params[base_r + 11, 2]
-        mbx, mby, mbz = leg_params[base_r + 12, 0], leg_params[base_r + 12, 1], leg_params[base_r + 12, 2]
-        box, boy, boz = leg_params[base_r + 13, 0], leg_params[base_r + 13, 1], leg_params[base_r + 13, 2]
+    s = rx0 * t0x + ry0 * t0y + rz0 * t0z
+    rpx = rx0 - s * t0x
+    rpy = ry0 - s * t0y
+    rpz = rz0 - s * t0z
 
-        L1 = leg_params[base_r + 14, 0]
-        L2 = leg_params[base_r + 14, 1]
-        L1p = leg_params[base_r + 14, 2]
-        L2p = leg_params[base_r + 15, 0]
-        theta = leg_params[base_r + 15, 1]
-        shin_tw = leg_params[base_r + 15, 2]
-        prox_tw = leg_params[base_r + 16, 0]
+    if s <= -d_h:
+        drx, dry, drz = _q_rot_s(qpel_w, qpel_x, qpel_y, qpel_z, rx0, ry0, rz0)
+        return Hx + drx, Hy + dry, Hz + drz
 
-        qt_w, qt_x, qt_y, qt_z = leg_quats[1 + sd * 2, 0], leg_quats[1 + sd * 2, 1], leg_quats[1 + sd * 2, 2], leg_quats[1 + sd * 2, 3]
-        qtw_w, qtw_x, qtw_y, qtw_z = leg_quats[2 + sd * 2, 0], leg_quats[2 + sd * 2, 1], leg_quats[2 + sd * 2, 2], leg_quats[2 + sd * 2, 3]
+    if s < d_h:
+        u_h = s / max(1e-5, d_h)
+        t_u = 0.5 * (u_h + 1.0)
+        w_tw_h = t_u * t_u * (3.0 - 2.0 * t_u)
+        ang_tw_h = hip_tw_exit * w_tw_h
+        ct_h = math.cos(ang_tw_h)
+        st_h = math.sin(ang_tw_h)
 
+        p_out_h = rpx * o_h0x + rpy * o_h0y + rpz * o_h0z
+        p_lat_h = rpx * h_h0x + rpy * h_h0y + rpz * h_h0z
+        p_out_tw = p_out_h * ct_h - p_lat_h * st_h
+        p_lat_tw = p_out_h * st_h + p_lat_h * ct_h
+
+        if theta_h < 0.03:
+            s_sc = s * (L1p / L1) if s > 0.0 else s
+            pax = Hx + s_sc * t1x + p_out_tw * o_htx + p_lat_tw * h_hx
+            pay = Hy + s_sc * t1y + p_out_tw * o_hty + p_lat_tw * h_hy
+            paz = Hz + s_sc * t1z + p_out_tw * o_htz + p_lat_tw * h_hz
+            return pax, pay, paz
+
+        phi_h = u_h * (0.5 * theta_h)
+        cph = math.cos(phi_h)
+        sph = math.sin(phi_h)
+        nhx = cph * bohx + sph * mbhx
+        nhy = cph * bohy + sph * mbhy
+        nhz = cph * bohz + sph * mbhz
+        bell_h = 0.5 * (1.0 + math.cos(math.pi * u_h))
+        bell_q = bell_h * bell_h
+
+        r_in_hip_floor = 0.58 * leg_r
+        if p_out_tw >= 0.0:
+            # Restore inscribed-arc corner chamfer (`d_h * tan(theta_h / 4)`) smoothly across the
+            # posterior gluteal/ischial shelf so the seated butt stays full directly under the pelvis!
+            p_eff = p_out_tw
+            if hip_flex_fwd > 0.10:
+                u_fl = (hip_flex_fwd - 0.10) / 0.85
+                w_fl = 1.0 if u_fl >= 1.0 else u_fl * u_fl * (3.0 - 2.0 * u_fl)
+                u_post = min(1.0, p_out_tw / max(1e-4, leg_r * 0.78))
+                w_post = u_post * u_post * (3.0 - 2.0 * u_post)
+                chamfer = d_h * math.tan(min(0.65, 0.25 * theta_h))
+                bell_p = bell_h * math.sqrt(max(0.0, bell_h))
+                p_eff = p_out_tw + chamfer * 0.96 * w_fl * w_post * bell_p
+            r_eff_h = R_h + p_eff
+        else:
+            # Strictly C2-continuous inner groin fillet (zero hard-clamp step at u_h = +/-1!)
+            r_raw_h = R_h + p_out_tw
+            if r_raw_h < r_in_hip_floor:
+                r_eff_h = r_raw_h + (r_in_hip_floor - r_raw_h) * bell_q
+            else:
+                r_eff_h = r_raw_h
+
+        pax = Chx + r_eff_h * nhx + p_lat_tw * h_hx
+        pay = Chy + r_eff_h * nhy + p_lat_tw * h_hy
+        paz = Chz + r_eff_h * nhz + p_lat_tw * h_hz
+    else:
         sin_h = max(1e-4, math.sin(0.5 * theta))
         tan_h = math.tan(min(1.26, 0.5 * theta))
         d_bend = max(leg_r * 0.95, leg_r * 1.12 * tan_h)
@@ -3491,173 +3547,232 @@ def deform_analytical_legs_numba(
         Caz = Kz - (d_bend / sin_h) * boz
 
         h_dot_eb2 = hax * eb2x + hay * eb2y + haz * eb2z
-        leg_end_s = L1 + L2 * 0.88
-        ank_fade_s0 = L1 + L2 * 0.74
-        ank_fade_span = max(1e-4, L2 * 0.14)
-        pat_gain = 0.09
-        r_in_floor = 0.28 * leg_r
+        d = s - L1
+        p_out = rpx * o0x + rpy * o0y + rpz * o0z
+        p_lat = rpx * h0x + rpy * h0y + rpz * h0z
+        r_loc = math.sqrt(p_out * p_out + p_lat * p_lat)
 
-        for ii in range(m_v):
-            vi = v_list[ii]
-            w_pel = 0.0
-            w_th = 0.0
-            w_tw = 0.0
-            w_sh = 0.0
-            w_ft = 0.0
-            w_other = 0.0
-            for k in range(4):
-                wk = bone_weights[vi, k]
-                if wk <= 1e-6:
-                    continue
-                bk = bone_ids[vi, k]
-                if bk == pel_b:
-                    w_pel += wk
-                elif bk == t_b:
-                    w_th += wk
-                elif bk == tw_b:
-                    w_tw += wk
-                elif bk == s_b:
-                    w_sh += wk
-                elif bk == f_b:
-                    w_ft += wk
+        if theta < 0.03 or abs(d) >= d_bend:
+            if d <= 0.0:
+                s_frac = s / max(1e-5, L1)
+                tw_u = 1.0 - s_frac / 0.52
+                if tw_u < 0.0:
+                    tw_u = 0.0
+                elif tw_u > 1.0:
+                    tw_u = 1.0
+                tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
+                ang_ptw = prox_tw * tw_w
+                ct_p = math.cos(ang_ptw)
+                st_p = math.sin(ang_ptw)
+                c_o1 = p_out * ct_p - p_lat * st_p
+                c_h1 = p_out * st_p + p_lat * ct_p
+                s_sc = s * (L1p / L1)
+                pax = Hx + s_sc * t1x + c_o1 * o1x + c_h1 * hax
+                pay = Hy + s_sc * t1y + c_o1 * o1y + c_h1 * hay
+                paz = Hz + s_sc * t1z + c_o1 * o1z + c_h1 * haz
+            else:
+                f_frac = d / max(1e-5, L2)
+                if f_frac < 0.0:
+                    f_frac = 0.0
+                elif f_frac > 1.0:
+                    f_frac = 1.0
+                tw_u = (f_frac - 0.14) / 0.64
+                if tw_u < 0.0:
+                    tw_u = 0.0
+                elif tw_u > 1.0:
+                    tw_u = 1.0
+                tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
+                ang_tw = shin_tw * tw_w
+                ct = math.cos(ang_tw)
+                st = math.sin(ang_tw)
+                cb_lat = h_dot_eb2 * p_lat
+                c_o2 = p_out * ct - cb_lat * st
+                c_eb = p_out * st + cb_lat * ct
+                d_sc = d * (L2p / L2)
+                pax = Kx + d_sc * t2x + c_o2 * o2x + c_eb * eb2x
+                pay = Ky + d_sc * t2y + c_o2 * o2y + c_eb * eb2y
+                paz = Kz + d_sc * t2z + c_o2 * o2z + c_eb * eb2z
+        else:
+            u_e = d / d_bend
+            phi_arc = u_e * (0.5 * theta)
+            cp = math.cos(phi_arc)
+            sp = math.sin(phi_arc)
+            nox = cp * box + sp * mbx
+            noy = cp * boy + sp * mby
+            noz = cp * boz + sp * mbz
+            bell_o = 0.5 * (1.0 + math.cos(math.pi * u_e))
+            pat_gain = 0.09
+            r_in_floor = 0.28 * leg_r
+            if p_out >= 0.0:
+                w_out_ang = math.pow(p_out / max(1e-5, r_loc), 1.5)
+                pat_bump = pat_gain * r_loc * sin_h * math.pow(bell_o, 1.5) * w_out_ang
+                r_eff_arc = R_c + p_out + pat_bump
+            else:
+                r_raw = R_c + p_out
+                if r_raw < r_in_floor:
+                    r_tgt = r_in_floor + 0.14 * leg_r * (1.0 - bell_o)
+                    r_eff_arc = r_raw * (1.0 - bell_o) + r_tgt * bell_o
+                    if r_eff_arc < r_in_floor:
+                        r_eff_arc = r_in_floor
                 else:
-                    w_other += wk
+                    r_eff_arc = r_raw
+            pax = Cax + r_eff_arc * nox + p_lat * hax
+            pay = Cay + r_eff_arc * noy + p_lat * hay
+            paz = Caz + r_eff_arc * noz + p_lat * haz
 
-            if w_other > 0.01 or w_ft > 0.06:
+    # Unified C-inf seated seat-plane soft saturation + incompressible posterior gluteal conservation
+    # Runs smoothly across BOTH hip arc (`-d_h..+d_h`) and proximal thigh (`+d_h..d_h+0.24*L1`) -> ZERO stitch seam!
+    s_seat_end = d_h + 0.24 * L1
+    if hip_flex_fwd > 0.14 and s < s_seat_end:
+        depth_seat = (pax - Hx) * o_htx + (pay - Hy) * o_hty + (paz - Hz) * o_htz
+        seat_cap = leg_r * 0.84
+        if depth_seat > seat_cap:
+            u_fl_s = (hip_flex_fwd - 0.14) / 0.80
+            w_fl_s = 1.0 if u_fl_s >= 1.0 else u_fl_s * u_fl_s * (3.0 - 2.0 * u_fl_s)
+            u_lo = max(0.0, min(1.0, (s + d_h) / max(1e-4, 0.75 * d_h)))
+            w_lo = u_lo * u_lo * (3.0 - 2.0 * u_lo)
+            u_hi = max(0.0, min(1.0, (s_seat_end - s) / max(1e-4, 0.20 * L1)))
+            w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
+            w_seat = w_fl_s * w_lo * w_hi
+            ex = depth_seat - seat_cap
+            k_soft = 0.20 * leg_r
+            soft_cap = seat_cap + k_soft * (ex / (ex + k_soft))
+            push_up = (depth_seat - soft_cap) * w_seat
+            pax -= push_up * o_htx
+            pay -= push_up * o_hty
+            paz -= push_up * o_htz
+            # Incompressible soft-tissue conservation: subtle backward gluteal fullness only on rear half (`s < 0.75 * d_h`)
+            if s < 0.75 * d_h:
+                u_bk = max(0.0, min(1.0, (0.75 * d_h - s) / max(1e-4, 0.95 * d_h)))
+                w_bk = u_bk * u_bk * (3.0 - 2.0 * u_bk)
+                bulge_b = push_up * 0.34 * w_bk
+                pax += bulge_b * o_hpx
+                pay += bulge_b * o_hpy
+                paz += bulge_b * o_hpz
+
+    return pax, pay, paz
+
+@jit_fast(cache=True)
+def deform_analytical_legs_numba(
+    dqs_verts: np.ndarray,
+    rest_verts: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    side_vidx_l: np.ndarray,
+    side_vidx_r: np.ndarray,
+    leg_params: np.ndarray,
+    leg_quats: np.ndarray,
+    bone_cfg: np.ndarray,
+    leg_r: float,
+) -> np.ndarray:
+    """Unified exact differential-geometry hip, thigh, knee, and shin deformer (Numba-jitted)."""
+    out = dqs_verts.copy()
+    n_v = out.shape[0]
+
+    pel_b = bone_cfg[0]
+    fl_b = bone_cfg[4]
+    fr_b = bone_cfg[8]
+    qpel_w, qpel_x, qpel_y, qpel_z = leg_quats[0, 0], leg_quats[0, 1], leg_quats[0, 2], leg_quats[0, 3]
+
+    H0lx, H0ly, H0lz = leg_params[0, 0], leg_params[0, 1], leg_params[0, 2]
+    H0rx, H0ry, H0rz = leg_params[28, 0], leg_params[28, 1], leg_params[28, 2]
+    L1 = leg_params[14, 0]
+    L2 = leg_params[14, 1]
+    hip_x_abs = max(1.0, leg_params[26, 0])
+    d_hl = leg_params[26, 1]
+    d_hr = leg_params[28 + 26, 1]
+    d_h_max = d_hl if d_hl > d_hr else d_hr
+
+    leg_end_s = L1 + L2 * 0.88
+    ank_fade_s0 = L1 + L2 * 0.74
+    ank_fade_span = max(1e-4, L2 * 0.14)
+    xb_pel = max(3.5, hip_x_abs * 0.62)
+    xb_leg = 0.80
+    split_s0 = 0.25 * L1
+    split_span = max(1e-4, 0.14 * L1)
+
+    for vi in range(n_v):
+        x0 = rest_verts[vi, 0]
+        y0 = rest_verts[vi, 1]
+        z0 = rest_verts[vi, 2]
+        s_y = H0ly - y0
+
+        if s_y <= -d_h_max or s_y > leg_end_s:
+            continue
+
+        w_ft = 0.0
+        w_sp = 0.0
+        for k in range(4):
+            wk = bone_weights[vi, k]
+            if wk <= 1e-6:
                 continue
+            bk = bone_ids[vi, k]
+            if bk == fl_b or bk == fr_b:
+                w_ft += wk
+            elif (
+                bk != pel_b and bk != bone_cfg[1] and bk != bone_cfg[2] and bk != bone_cfg[3]
+                and bk != bone_cfg[5] and bk != bone_cfg[6] and bk != bone_cfg[7]
+            ):
+                w_sp += wk
+        if w_ft > 0.06:
+            continue
 
-            w_leg_prox = w_th + w_tw
-            w_leg_tot = w_leg_prox + w_sh
-            rx0 = rest_verts[vi, 0] - H0x
-            ry0 = rest_verts[vi, 1] - H0y
-            rz0 = rest_verts[vi, 2] - H0z
-            s = rx0 * t0x + ry0 * t0y + rz0 * t0z
+        w_top = 1.0
+        if w_sp > 0.005:
+            u_sp = min(1.0, w_sp / 0.18)
+            w_top = 1.0 - u_sp * u_sp * u_sp * (10.0 + u_sp * (-15.0 + 6.0 * u_sp))
+        if w_top <= 1e-5:
+            continue
 
-            # 1. Pivot-centered spherical SLERP around femoral head `H` across the hip/glute/upper-thigh socket
-            #    with smooth C2 quintic ramp (`0.16..0.72`, matching `deform_bare_body_numba` deltoid SLERP!)
-            if w_leg_prox > 0.16 and w_sh < 0.02 and w_ft < 0.01 and s <= 0.48 * L1:
-                t_tw = w_tw / max(1e-5, w_leg_prox)
-                qth_w, qth_x, qth_y, qth_z = _q_slerp_s(qt_w, qt_x, qt_y, qt_z, qtw_w, qtw_x, qtw_y, qtw_z, t_tw)
-                qs_w, qs_x, qs_y, qs_z = _q_slerp_s(qpel_w, qpel_x, qpel_y, qpel_z, qth_w, qth_x, qth_y, qth_z, w_leg_prox)
-                drx, dry, drz = _q_rot_s(qs_w, qs_x, qs_y, qs_z, rx0, ry0, rz0)
-                psx = Hx + drx
-                psy = Hy + dry
-                psz = Hz + drz
+        w_ank_fade = 1.0
+        if s_y > ank_fade_s0:
+            uf = (s_y - ank_fade_s0) / ank_fade_span
+            if uf < 0.0:
+                uf = 0.0
+            elif uf > 1.0:
+                uf = 1.0
+            w_ank_fade = 1.0 - uf * uf * (3.0 - 2.0 * uf)
 
-                u_sp = (w_leg_prox - 0.16) / 0.56
-                if u_sp < 0.0:
-                    u_sp = 0.0
-                elif u_sp > 1.0:
-                    u_sp = 1.0
-                w_sp = u_sp * u_sp * u_sp * (10.0 + u_sp * (-15.0 + 6.0 * u_sp))
-                out[vi, 0] = out[vi, 0] * (1.0 - w_sp) + psx * w_sp
-                out[vi, 1] = out[vi, 1] * (1.0 - w_sp) + psy * w_sp
-                out[vi, 2] = out[vi, 2] * (1.0 - w_sp) + psz * w_sp
+        if s_y <= split_s0:
+            xb_cur = xb_pel
+        else:
+            u_sp_x = (s_y - split_s0) / split_span
+            if u_sp_x >= 1.0:
+                xb_cur = xb_leg
+            else:
+                w_sp_x = u_sp_x * u_sp_x * u_sp_x * (10.0 + u_sp_x * (-15.0 + 6.0 * u_sp_x))
+                xb_cur = xb_pel * (1.0 - w_sp_x) + xb_leg * w_sp_x
 
-            # 2. Exact Bishop-frame thigh/shin shafts + inscribed circular-arc knee diffeomorphism
-            #    Smoothly gated along `s in [0.32*L1 .. 0.38*L1]` AND `w_leg_tot in [0.80 .. 0.95]` so
-            #    inner-groin hip SLERP stays unpinched while mid-thigh (`s >= 0.38*L1`) is 100%-rigid Bishop!
-            if w_leg_tot > 0.80 and s >= 0.32 * L1 and s <= leg_end_s:
-                rpx = rx0 - s * t0x
-                rpy = ry0 - s * t0y
-                rpz = rz0 - s * t0z
+        ux = (x0 + xb_cur) / (2.0 * xb_cur)
+        if ux < 0.0:
+            ux = 0.0
+        elif ux > 1.0:
+            ux = 1.0
+        w_r_side = ux * ux * ux * (10.0 + ux * (-15.0 + 6.0 * ux))
+        w_l_side = 1.0 - w_r_side
 
-                w_ank_fade = 1.0
-                if s > ank_fade_s0:
-                    uf = (s - ank_fade_s0) / ank_fade_span
-                    if uf < 0.0:
-                        uf = 0.0
-                    elif uf > 1.0:
-                        uf = 1.0
-                    w_ank_fade = 1.0 - uf * uf * (3.0 - 2.0 * uf)
+        px_acc, py_acc, pz_acc = 0.0, 0.0, 0.0
+        if w_l_side > 1e-5:
+            plx, ply, plz = _eval_single_side_leg_arc_scalar(
+                x0 - H0lx, y0 - H0ly, z0 - H0lz,
+                leg_params, 0, qpel_w, qpel_x, qpel_y, qpel_z, leg_r,
+            )
+            px_acc += w_l_side * plx
+            py_acc += w_l_side * ply
+            pz_acc += w_l_side * plz
+        if w_r_side > 1e-5:
+            prx, pry, prz = _eval_single_side_leg_arc_scalar(
+                x0 - H0rx, y0 - H0ry, z0 - H0rz,
+                leg_params, 28, qpel_w, qpel_x, qpel_y, qpel_z, leg_r,
+            )
+            px_acc += w_r_side * prx
+            py_acc += w_r_side * pry
+            pz_acc += w_r_side * prz
 
-                d = s - L1
-                p_out = rpx * o0x + rpy * o0y + rpz * o0z
-                p_lat = rpx * h0x + rpy * h0y + rpz * h0z
-                r_loc = math.sqrt(p_out * p_out + p_lat * p_lat)
-
-                if theta < 0.03 or abs(d) >= d_bend:
-                    if d <= 0.0:
-                        s_frac = s / max(1e-5, L1)
-                        tw_u = 1.0 - s_frac / 0.52
-                        if tw_u < 0.0:
-                            tw_u = 0.0
-                        elif tw_u > 1.0:
-                            tw_u = 1.0
-                        tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
-                        ang_ptw = prox_tw * tw_w
-                        ct_p = math.cos(ang_ptw)
-                        st_p = math.sin(ang_ptw)
-                        c_o1 = p_out * ct_p - p_lat * st_p
-                        c_h1 = p_out * st_p + p_lat * ct_p
-                        s_sc = s * (L1p / L1)
-                        pax = Hx + s_sc * t1x + c_o1 * o1x + c_h1 * hax
-                        pay = Hy + s_sc * t1y + c_o1 * o1y + c_h1 * hay
-                        paz = Hz + s_sc * t1z + c_o1 * o1z + c_h1 * haz
-                    else:
-                        f_frac = d / max(1e-5, L2)
-                        if f_frac < 0.0:
-                            f_frac = 0.0
-                        elif f_frac > 1.0:
-                            f_frac = 1.0
-                        tw_u = (f_frac - 0.14) / 0.64
-                        if tw_u < 0.0:
-                            tw_u = 0.0
-                        elif tw_u > 1.0:
-                            tw_u = 1.0
-                        tw_w = tw_u * tw_u * (3.0 - 2.0 * tw_u)
-                        ang_tw = shin_tw * tw_w
-                        ct = math.cos(ang_tw)
-                        st = math.sin(ang_tw)
-                        cb_lat = h_dot_eb2 * p_lat
-                        c_o2 = p_out * ct - cb_lat * st
-                        c_eb = p_out * st + cb_lat * ct
-                        d_sc = d * (L2p / L2)
-                        pax = Kx + d_sc * t2x + c_o2 * o2x + c_eb * eb2x
-                        pay = Ky + d_sc * t2y + c_o2 * o2y + c_eb * eb2y
-                        paz = Kz + d_sc * t2z + c_o2 * o2z + c_eb * eb2z
-                else:
-                    u_e = d / d_bend
-                    phi_arc = u_e * (0.5 * theta)
-                    cp = math.cos(phi_arc)
-                    sp = math.sin(phi_arc)
-                    nox = cp * box + sp * mbx
-                    noy = cp * boy + sp * mby
-                    noz = cp * boz + sp * mbz
-                    bell_o = 0.5 * (1.0 + math.cos(math.pi * u_e))
-                    if p_out >= 0.0:
-                        w_out_ang = math.pow(p_out / max(1e-5, r_loc), 1.5)
-                        pat_bump = pat_gain * r_loc * sin_h * math.pow(bell_o, 1.5) * w_out_ang
-                        r_eff_arc = R_c + p_out + pat_bump
-                    else:
-                        r_raw = R_c + p_out
-                        if r_raw < r_in_floor:
-                            r_tgt = r_in_floor + 0.14 * leg_r * (1.0 - bell_o)
-                            r_eff_arc = r_raw * (1.0 - bell_o) + r_tgt * bell_o
-                            if r_eff_arc < r_in_floor:
-                                r_eff_arc = r_in_floor
-                        else:
-                            r_eff_arc = r_raw
-                    pax = Cax + r_eff_arc * nox + p_lat * hax
-                    pay = Cay + r_eff_arc * noy + p_lat * hay
-                    paz = Caz + r_eff_arc * noz + p_lat * haz
-
-                u_hp = (w_leg_tot - 0.80) / 0.15
-                if u_hp < 0.0:
-                    u_hp = 0.0
-                elif u_hp > 1.0:
-                    u_hp = 1.0
-                w_hp = u_hp * u_hp * u_hp * (10.0 + u_hp * (-15.0 + 6.0 * u_hp))
-                u_sr = (s - 0.32 * L1) / max(1e-4, 0.06 * L1)
-                if u_sr < 0.0:
-                    u_sr = 0.0
-                elif u_sr > 1.0:
-                    u_sr = 1.0
-                w_sr = u_sr * u_sr * u_sr * (10.0 + u_sr * (-15.0 + 6.0 * u_sr))
-                w_eff = w_hp * w_sr * w_ank_fade
-                out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + pax * w_eff
-                out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + pay * w_eff
-                out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + paz * w_eff
+        w_eff = w_top * w_ank_fade
+        out[vi, 0] = out[vi, 0] * (1.0 - w_eff) + px_acc * w_eff
+        out[vi, 1] = out[vi, 1] * (1.0 - w_eff) + py_acc * w_eff
+        out[vi, 2] = out[vi, 2] * (1.0 - w_eff) + pz_acc * w_eff
 
     return out
 

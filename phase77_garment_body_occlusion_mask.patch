@@ -1,0 +1,276 @@
+diff --git a/engine/characters/__init__.py b/engine/characters/__init__.py
+--- a/engine/characters/__init__.py
++++ b/engine/characters/__init__.py
+@@ -154,6 +154,7 @@
+ from .three_d.garment import (
+     GarmentShellData,
+     build_garment_shell,
++    compute_body_occlusion_tri_mask,
+ )
+ from .three_d.cloth_solver import (
+     deform_layered_garment_3d,
+@@ -328,6 +329,7 @@
+     "deform_bare_body_3d",
+     "GarmentShellData",
+     "build_garment_shell",
++    "compute_body_occlusion_tri_mask",
+     "deform_layered_garment_3d",
+     "two_d",
+     "three_d",
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -21,6 +21,7 @@
+ from .garment import (
+     GarmentShellData,
+     build_garment_shell,
++    compute_body_occlusion_tri_mask,
+ )
+ from .hair import (
+     Hair3DData,
+@@ -216,6 +217,7 @@
+     # 3D Layered Garments & Cloth
+     "GarmentShellData",
+     "build_garment_shell",
++    "compute_body_occlusion_tri_mask",
+     "deform_layered_garment_3d",
+     # 3D Legs & Shoes
+     "ConnectedLegsData",
+diff --git a/engine/characters/three_d/garment.py b/engine/characters/three_d/garment.py
+--- a/engine/characters/three_d/garment.py
++++ b/engine/characters/three_d/garment.py
+@@ -1758,8 +1758,88 @@
+     )
+ 
+ 
++
++
++def compute_body_occlusion_tri_mask(
++    body: BareBodyData,
++    garment: Optional[GarmentShellData] = None,
++    *,
++    has_legs: bool = True,
++) -> np.ndarray:
++    """
++    Returns a boolean mask over `body.mesh.render_tris` identifying bare-body triangles
++    permanently enclosed inside opaque clothing (trousers and/or layered upper garment).
++
++    Keeps `body.mesh.sim_verts` 100% intact for XPBD cloth collision and bare-body toggling
++    while eliminating hidden skin poke-through (e.g. bare pelvis cap protruding behind seated
++    or crouched trousers, or torso/arm skin poking through shirts/jackets in extreme bends):
++      1. Trousers pelvis-cap occlusion (`has_legs=True`, active even when `garment=None`):
++         Masks lower-torso bare triangles (`body_region_id == 0`) strictly below the hip-arc
++         entry inside the trouser waistband (`max_v_y < max(hip_y + 0.90 * leg_r, -0.29 * torso_h)`).
++      2. Garment torso occlusion (`garment is not None`):
++         Masks covered torso triangles (`body_region_id == 0`) strictly below the garment's
++         inner neckline/armhole rim (`max_v_y < col_y_min - max(4.2, 0.08 * torso_h)`),
++         preserving neck, throat, and tank-top shoulder/armhole skin with a deep overlap margin.
++      3. Garment sleeve occlusion (`garment is not None and garment.has_sleeves`):
++         Masks covered arm triangles (`body_region_id in (1, 2)`) strictly inside the sleeve
++         tube (`max_s_arm < sleeve_end_dist - 1.15 * arm_r`), preserving wrists and short-sleeve
++         cuff openings cleanly.
++    """
++    m_data = body.mesh
++    r_tris = m_data.render_tris
++    n_t = len(r_tris)
++    occluded = np.zeros((n_t,), dtype=bool)
++    if n_t == 0 or not hasattr(body, "body_region_id"):
++        return occluded
++
++    rp = m_data.rest_pose
++    r_sim = m_data.render_sim_idx
++    rv = m_data.sim_verts[r_sim].astype(np.float64)
++    r_reg = body.body_region_id[r_sim]
++
++    t0_i, t1_i, t2_i = r_tris[:, 0], r_tris[:, 1], r_tris[:, 2]
++    all_torso = (r_reg[t0_i] == 0) & (r_reg[t1_i] == 0) & (r_reg[t2_i] == 0)
++    tri_ymax = np.maximum(np.maximum(rv[t0_i, 1], rv[t1_i, 1]), rv[t2_i, 1])
++
++    # 1. Trousers pelvis-cap occlusion (prevents rigid bare pelvis cap from protruding behind trousers!)
++    #    Stays cleanly ~8u below the trouser waistband (`-0.19 * torso_h`) while clearing the entire hip-bend zone!
++    if has_legs:
++        hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
++        y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.90, -float(rp.torso_h) * 0.29)
++        occluded |= all_torso & (tri_ymax < y_pelvis_cut)
++
++    # 2. Upper garment torso & sleeve occlusion
++    if garment is not None:
++        th = float(rp.torso_h)
++        gv = garment.mesh.sim_verts.astype(np.float64)
++        top_lin = (garment.region_tag == 0) & garment.is_lining & (gv[:, 1] > 0.0)
++        col_y_min = float(gv[top_lin, 1].min()) if np.any(top_lin) else float(body.neck_base_y)
++        y_torso_cut = min(col_y_min - max(4.2, th * 0.08), float(body.neck_base_y) - max(4.5, th * 0.08))
++        occluded |= all_torso & (tri_ymax < y_torso_cut)
++
++        if garment.has_sleeves and float(garment.sleeve_end_dist) > 1e-3:
++            s_cut = float(garment.sleeve_end_dist) - float(rp.arm_r) * 1.15
++            if s_cut > 0.5:
++                for reg_id, bk in ((1, "upper_arm_L"), (2, "upper_arm_R")):
++                    all_arm = (r_reg[t0_i] == reg_id) & (r_reg[t1_i] == reg_id) & (r_reg[t2_i] == reg_id)
++                    if not np.any(all_arm):
++                        continue
++                    sh = rp.bone_heads[BONE_INDEX[bk]].astype(np.float64)
++                    ax = rp.bone_dirs[BONE_INDEX[bk]].astype(np.float64)
++                    an = float(np.linalg.norm(ax))
++                    if an < 1e-6:
++                        continue
++                    ax /= an
++                    s_v = (rv - sh[None, :]) @ ax
++                    tri_smax = np.maximum(np.maximum(s_v[t0_i], s_v[t1_i]), s_v[t2_i])
++                    occluded |= all_arm & (tri_smax < s_cut)
++
++    return occluded
++
++
+ __all__ = [
+     "GarmentShellData",
+     "UV_GARMENT_COLLAR",
+     "build_garment_shell",
++    "compute_body_occlusion_tri_mask",
+ ]
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -26,6 +26,7 @@
+     GarmentShellData,
+     UV_GARMENT_COLLAR,
+     build_garment_shell,
++    compute_body_occlusion_tri_mask,
+ )
+ from .head import (
+     Head3DData,
+@@ -2320,12 +2321,17 @@
+         )
+         return sub_mesh, v_idx
+ 
++    occ_body_tri = (
++        compute_body_occlusion_tri_mask(hyb, garment=garment, has_legs=True)
++        if bool(getattr(hyb, "is_bare_body", False))
++        else np.zeros((len(m_data.render_tris),), dtype=bool)
++    )
+     mesh_base_cloth, base_cloth_v_idx = _build_compacted_submesh(all_pass1_mask & (~skin_tri), mat)
+-    mesh_base_skin, base_skin_v_idx = _build_compacted_submesh(base_skin_mask, mat_skin)
++    mesh_base_skin, base_skin_v_idx = _build_compacted_submesh(base_skin_mask & (~occ_body_tri), mat_skin)
+     mesh_larm_cloth, larm_cloth_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & (~skin_tri), mat)
+-    mesh_larm_skin, larm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & skin_tri, mat_skin)
++    mesh_larm_skin, larm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & skin_tri & (~occ_body_tri), mat_skin)
+     mesh_rarm_cloth, rarm_cloth_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & (~skin_tri), mat)
+-    mesh_rarm_skin, rarm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & skin_tri, mat_skin)
++    mesh_rarm_skin, rarm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & skin_tri & (~occ_body_tri), mat_skin)
+ 
+     mesh_garment_cloth: Optional[GL3DMesh] = None
+     mesh_garment_larm_low: Optional[GL3DMesh] = None
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -33,6 +33,7 @@
+ 
+ from .._opts import rgb_luminance
+ from ..types import ShirtStyle
++from .garment import compute_body_occlusion_tri_mask
+ from .cloth_solver import (
+     compute_garment_dynamic_ao_numba,
+     compute_hem_cast_shadow_on_legs_numba,
+@@ -310,8 +311,8 @@
+         body = ch.body
+         head = ch.head
+         legs = ch.legs
+-        garment = ch.garment
+-        hair = ch.hair
++        garment = ch.garment if ch.include_garment else None
++        hair = ch.hair if ch.include_hair else None
+ 
+         body_atlas, garment_atlas = bake_character_3d_atlases(body, garment, cfg)
+ 
+@@ -339,7 +340,9 @@
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+         )
+-        body_tri_mask = body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low
++        body_tri_mask = (body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low) & (
++            ~compute_body_occlusion_tri_mask(body, garment=garment, has_legs=True)
++        )
+         mesh_body_skin, body_skin_v_idx = _build_compacted_submesh_data(
+             ren_v0, ren_n0, m_data.render_colors, m_data.render_uvs,
+             m_data.render_tris, body_tri_mask, mat_skin,
+@@ -709,7 +712,7 @@
+         d = deformed if deformed is not None else ch.deform(n_xpbd_iters=int(n_xpbd_iters))
+ 
+         body = ch.body
+-        garment = ch.garment
++        garment = ch.garment if ch.include_garment else None
+         legs = ch.legs
+         rp = body.mesh.rest_pose
+         pel_b = BONE_INDEX["pelvis"]
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -554,3 +554,68 @@
+         la = 0.5 * np.linalg.norm(np.cross(lvp[lt[:, 1]] - lvp[lt[:, 0]], lvp[lt[:, 2]] - lvp[lt[:, 0]]), axis=1)
+         r_min = float((la[l_hip_t] / np.maximum(1e-6, l_area_r[l_hip_t])).min())
+         assert r_min >= min_r, f"{lbl}: hip triangle area ratio {r_min:.3f} < {min_r}"
++
++
++def test_phase77_garment_body_occlusion_mask_zero_skin_leak() -> None:
++    """Locks Phase 77: zero bare-pelvis or covered torso/arm skin leakage across all shirt styles & seated/crouched poses."""
++    from engine.characters.three_d.garment import compute_body_occlusion_tri_mask
++
++    for nm, cfg in (
++        ("businessman",  CharacterPresets.businessman()),
++        ("casual",       CharacterPresets.casual()),
++        ("athlete",      CharacterPresets.athlete()),
++        ("woman_leader", CharacterPresets.woman_leader()),
++    ):
++        ch = Character3D(cfg, subdiv_levels=1, include_garment=True, include_hair=False)
++        body = ch.body
++        garm = ch.garment
++        rp = ch.rest_pose
++        r_tris = body.mesh.render_tris
++        r_sim = body.mesh.render_sim_idx
++        rv0 = body.mesh.sim_verts[r_sim].astype(np.float64)
++        r_reg = body.body_region_id[r_sim]
++        base_mask = body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low
++
++        # 1a. With garment active: zero visible bare-body torso triangles below waist, & zero head/hand masking!
++        occ_g = compute_body_occlusion_tri_mask(body, garment=garm, has_legs=True)
++        vis_g = base_mask & (~occ_g)
++        vis_v = np.unique(r_tris[vis_g])
++        vis_torso_y = rv0[vis_v[r_reg[vis_v] == 0], 1]
++        assert vis_torso_y.size > 0, f"{nm}: neck/throat skin completely vanished"
++        assert float(vis_torso_y.min()) > 5.0, f"{nm}: lower torso/pelvis skin still unmasked under garment ({vis_torso_y.min():+.1f}u)"
++
++        # Hands (region 3/4) & head (region 5) must NEVER be occluded
++        hand_or_head_t = np.isin(r_reg[r_tris[:, 0]], (3, 4, 5))
++        assert not np.any(occ_g & hand_or_head_t), f"{nm}: head or hand triangle erroneously occluded"
++
++        # Tank top keeps arms completely unmasked; long-sleeve suit masks covered arms cleanly
++        if not garm.has_sleeves:
++            assert not np.any(occ_g & np.isin(r_reg[r_tris[:, 0]], (1, 2))), f"{nm}: tank top must not occlude arms"
++        elif garm.is_long_sleeve:
++            arm_t = np.isin(r_reg[r_tris[:, 0]], (1, 2))
++            assert int(np.sum(occ_g & arm_t)) > int(0.60 * np.sum(arm_t)), f"{nm}: long sleeve did not mask covered arm"
++
++        # 1b. Bare torso + trousers (`garment=None, has_legs=True`): upper bare chest/waist stays visible,
++        #     while redundant pelvis cap inside hip-bend zone is masked -> ZERO peach protrusion behind seated/crouched butt!
++        occ_bare = compute_body_occlusion_tri_mask(body, garment=None, has_legs=True)
++        vis_bare = base_mask & (~occ_bare)
++        vis_bv = np.unique(r_tris[vis_bare])
++        vis_bt_y = rv0[vis_bv[r_reg[vis_bv] == 0], 1]
++        assert float(vis_bt_y.min()) > float(rp.bone_heads[BONE_INDEX["thigh_R"], 1]) + float(rp.leg_r) * 0.45
++
++        if nm == "businessman":
++            for lbl, fn in (
++                ("Sit 1.0",    lambda c: c.pose_sit(progress=1.0)),
++                ("Crouch",     lambda c: c.pose_crouch(depth=0.50)),
++                ("DeepCrouch", lambda c: c.pose_crouch(depth=0.78)),
++                ("PelvisTilt", lambda c: (c.set_bone_euler("pelvis", rx_deg=-20.0), c.set_bone_euler("thigh_L", rx_deg=-90.0), c.set_bone_euler("thigh_R", rx_deg=-90.0))),
++            ):
++                ch.reset_pose()
++                fn(ch)
++                d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
++                bv = d.body_verts.astype(np.float64)
++                gv = d.garment_verts.astype(np.float64)
++                g_bk = (garm.region_tag[garm.mesh.render_sim_idx] == 0) & (~garm.is_lining[garm.mesh.render_sim_idx]) & (garm.mesh.sim_verts[garm.mesh.render_sim_idx, 2] < -2.0)
++                hem_y = float(gv[g_bk, 1].min())
++                vis_t_idx = vis_v[r_reg[vis_v] == 0]
++                assert not np.any(bv[vis_t_idx, 1] < hem_y + 5.0), f"{lbl}: bare torso skin exposed near/below jacket hem"

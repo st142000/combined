@@ -33,6 +33,7 @@ from engine.geometry.three_d.gl_buffers import shared_gl_context
 
 from .._opts import rgb_luminance
 from ..types import ShirtStyle
+from .garment import compute_body_occlusion_tri_mask
 from .cloth_solver import (
     compute_garment_dynamic_ao_numba,
     compute_hem_cast_shadow_on_legs_numba,
@@ -310,8 +311,8 @@ class Character3DRenderer:
         body = ch.body
         head = ch.head
         legs = ch.legs
-        garment = ch.garment
-        hair = ch.hair
+        garment = ch.garment if ch.include_garment else None
+        hair = ch.hair if ch.include_hair else None
 
         body_atlas, garment_atlas = bake_character_3d_atlases(body, garment, cfg)
 
@@ -339,7 +340,9 @@ class Character3DRenderer:
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
         )
-        body_tri_mask = body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low
+        body_tri_mask = (body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low) & (
+            ~compute_body_occlusion_tri_mask(body, garment=garment, has_legs=True)
+        )
         mesh_body_skin, body_skin_v_idx = _build_compacted_submesh_data(
             ren_v0, ren_n0, m_data.render_colors, m_data.render_uvs,
             m_data.render_tris, body_tri_mask, mat_skin,
@@ -709,7 +712,7 @@ class Character3DRenderer:
         d = deformed if deformed is not None else ch.deform(n_xpbd_iters=int(n_xpbd_iters))
 
         body = ch.body
-        garment = ch.garment
+        garment = ch.garment if ch.include_garment else None
         legs = ch.legs
         rp = body.mesh.rest_pose
         pel_b = BONE_INDEX["pelvis"]

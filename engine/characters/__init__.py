@@ -154,6 +154,7 @@ from .three_d.body import (
 from .three_d.garment import (
     GarmentShellData,
     build_garment_shell,
+    compute_body_occlusion_tri_mask,
 )
 from .three_d.cloth_solver import (
     deform_layered_garment_3d,
@@ -193,6 +194,9 @@ from .three_d.studio_renderer import (
 from .three_d.viewer import (
     CharacterViewer3D,
     CharacterViewerConfig,
+    JointAxisSpec,
+    JointBendSpec,
+    JointInspectorState,
     OrbitCameraState,
     ResolvedCharacterTarget,
     preview_character_3d,
@@ -325,6 +329,7 @@ __all__ = [
     "deform_bare_body_3d",
     "GarmentShellData",
     "build_garment_shell",
+    "compute_body_occlusion_tri_mask",
     "deform_layered_garment_3d",
     "two_d",
     "three_d",
@@ -349,6 +354,9 @@ __all__ = [
     "render_character_3d",
     "CharacterViewer3D",
     "CharacterViewerConfig",
+    "JointAxisSpec",
+    "JointBendSpec",
+    "JointInspectorState",
     "OrbitCameraState",
     "ResolvedCharacterTarget",
     "preview_character_3d",

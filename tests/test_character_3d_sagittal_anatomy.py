@@ -462,3 +462,214 @@ def test_phase75_realistic_seated_butt_contour_and_clean_hip_shading() -> None:
     assert float(np.max(bc[m_lat_hip, 0] - dc[m_lat_hip, 0])) <= 0.17, "Dark stripe across seated lateral hip!"
     m_knee = np.linalg.norm(l_rest - rp.bone_heads[BONE_INDEX["shin_R"]][None, :], axis=1) < 15.0
     assert float(np.max(np.abs(dc[m_knee, :3] - bc[m_knee, :3]))) < 1e-3
+
+
+def test_phase76_unified_circular_arc_hip_zero_void_and_convex_seat() -> None:
+    """Locks Phase 76: zero seated side-view void under jacket hem, flush convex butt underside, & C2 hip ROM."""
+    from engine.characters.three_d.locomotion import WalkCycleConfig
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    l_rest = ch.legs.mesh.sim_verts[ch.legs.mesh.render_sim_idx].astype(np.float64)
+    lt = ch.legs.mesh.render_tris
+    l_ctr_r = (l_rest[lt[:, 0]] + l_rest[lt[:, 1]] + l_rest[lt[:, 2]]) / 3.0
+    l_area_r = 0.5 * np.linalg.norm(np.cross(l_rest[lt[:, 1]] - l_rest[lt[:, 0]], l_rest[lt[:, 2]] - l_rest[lt[:, 0]]), axis=1)
+    l_hip_t = (l_ctr_r[:, 1] > -65.0) & (l_ctr_r[:, 1] < -25.0)
+    gt = ch.garment.mesh.render_tris
+    g_lin = ch.garment.is_lining[ch.garment.mesh.render_sim_idx]
+    g_reg = ch.garment.region_tag[ch.garment.mesh.render_sim_idx]
+
+    # 1. Exact rest-pose identity (0.000u drift)
+    ch.reset_pose()
+    d_rest = ch.deform(include_garment=False, include_hair=False)
+    assert float(np.max(np.linalg.norm(d_rest.legs_verts.astype(np.float64) - l_rest, axis=1))) < 1e-3
+
+    # 2. Sit 1.0 solid side-view silhouette: ZERO enclosed empty voids under jacket hem + flush butt underside
+    ch.reset_pose().pose_sit(progress=1.0)
+    d_sit = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    lv = d_sit.legs_verts.astype(np.float64)
+    gv = d_sit.garment_verts.astype(np.float64)
+
+    w_g, h_g = 64, 34
+    z_min, z_max, y_min, y_max = -58.0, -10.0, -98.0, -68.0
+    zz = np.linspace(z_min + 0.5 * (z_max - z_min) / w_g, z_max - 0.5 * (z_max - z_min) / w_g, w_g)
+    yy = np.linspace(y_max - 0.5 * (y_max - y_min) / h_g, y_min + 0.5 * (y_max - y_min) / h_g, h_g)
+    zg, yg = np.meshgrid(zz, yy)
+
+    def _raster(verts: np.ndarray, tris: np.ndarray, mask_v=None) -> np.ndarray:
+        cov = np.zeros((h_g, w_g), dtype=bool)
+        v0, v1, v2 = verts[tris[:, 0]], verts[tris[:, 1]], verts[tris[:, 2]]
+        if mask_v is not None:
+            kp = mask_v[tris[:, 0]] | mask_v[tris[:, 1]] | mask_v[tris[:, 2]]
+            v0, v1, v2 = v0[kp], v1[kp], v2[kp]
+        kx = (v0[:, 0] > -1.0) | (v1[:, 0] > -1.0) | (v2[:, 0] > -1.0)
+        for a, b, c in zip(v0[kx], v1[kx], v2[kx]):
+            az, ay, bz, by, cz, cy = a[2], a[1], b[2], b[1], c[2], c[1]
+            z0, z1 = min(az, bz, cz), max(az, bz, cz)
+            y0, y1 = min(ay, by, cy), max(ay, by, cy)
+            if z1 < z_min or z0 > z_max or y1 < y_min or y0 > y_max:
+                continue
+            c0 = max(0, int((z0 - z_min) / (z_max - z_min) * w_g))
+            c1 = min(w_g - 1, int((z1 - z_min) / (z_max - z_min) * w_g) + 1)
+            r0 = max(0, int((y_max - y1) / (y_max - y_min) * h_g))
+            r1 = min(h_g - 1, int((y_max - y0) / (y_max - y_min) * h_g) + 1)
+            pz, py = zg[r0:r1 + 1, c0:c1 + 1], yg[r0:r1 + 1, c0:c1 + 1]
+            e0 = (bz - az) * (py - ay) - (by - ay) * (pz - az)
+            e1 = (cz - bz) * (py - by) - (cy - by) * (pz - bz)
+            e2 = (az - cz) * (py - cy) - (ay - cy) * (pz - cz)
+            cov[r0:r1 + 1, c0:c1 + 1] |= (
+                ((e0 >= -1e-6) & (e1 >= -1e-6) & (e2 >= -1e-6))
+                | ((e0 <= 1e-6) & (e1 <= 1e-6) & (e2 <= 1e-6))
+            )
+        return cov
+
+    comb = _raster(lv, lt) | _raster(gv, gt, (g_reg == 0) & (~g_lin))
+    voids = 0
+    for r in range(1, h_g - 1):
+        y_val = y_max - (r + 0.5) / h_g * (y_max - y_min)
+        if y_val <= -74.5:
+            xs = np.nonzero(comb[r])[0]
+            if xs.size >= 2:
+                voids += int(np.sum(~comb[r, xs[0]:xs[-1] + 1]))
+    assert voids == 0, f"Seated side-view silhouette has {voids} enclosed void pixels under jacket hem"
+
+    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
+    m_butt = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -52.0) & (l_rest[:, 1] < -34.0)
+    m_th_b = (np.abs(l_rest[:, 0] - hip_x) < 2.0) & (l_rest[:, 2] < -3.0) & (l_rest[:, 1] > -66.0) & (l_rest[:, 1] < -54.0)
+    butt_hang = float(lv[m_th_b, 1].min() - lv[m_butt, 1].min())
+    assert butt_hang <= 2.1, f"Seated butt hangs too far below thigh underside ({butt_hang:+.2f}u)"
+
+    # 3. C2 hip Jacobian quality across Walk, Run, Crouch, Sit, & 42-deg Split (zero collapsed hip triangles)
+    for lbl, min_r, fn in (
+        ("Walk 0.0", 0.50, lambda c: c.pose_walk(0.0, WalkCycleConfig(apply_root_motion=False))),
+        ("Run 0.15", 0.45, lambda c: c.pose_run(0.15, apply_root_motion=False)),
+        ("Crouch",   0.40, lambda c: c.pose_crouch(depth=0.42)),
+        ("Sit 1.0",  0.25, lambda c: c.pose_sit(progress=1.0)),
+        ("Split 42", 0.35, lambda c: (c.set_bone_euler("thigh_L", rz_deg=-42.0), c.set_bone_euler("thigh_R", rz_deg=42.0))),
+    ):
+        ch.reset_pose()
+        fn(ch)
+        dp = ch.deform(include_garment=False, include_hair=False)
+        lvp = dp.legs_verts.astype(np.float64)
+        la = 0.5 * np.linalg.norm(np.cross(lvp[lt[:, 1]] - lvp[lt[:, 0]], lvp[lt[:, 2]] - lvp[lt[:, 0]]), axis=1)
+        r_min = float((la[l_hip_t] / np.maximum(1e-6, l_area_r[l_hip_t])).min())
+        assert r_min >= min_r, f"{lbl}: hip triangle area ratio {r_min:.3f} < {min_r}"
+
+
+def test_phase77_garment_body_occlusion_mask_zero_skin_leak() -> None:
+    """Locks Phase 77: zero bare-pelvis or covered torso/arm skin leakage across all shirt styles & seated/crouched poses."""
+    from engine.characters.three_d.garment import compute_body_occlusion_tri_mask
+
+    for nm, cfg in (
+        ("businessman",  CharacterPresets.businessman()),
+        ("casual",       CharacterPresets.casual()),
+        ("athlete",      CharacterPresets.athlete()),
+        ("woman_leader", CharacterPresets.woman_leader()),
+    ):
+        ch = Character3D(cfg, subdiv_levels=1, include_garment=True, include_hair=False)
+        body = ch.body
+        garm = ch.garment
+        rp = ch.rest_pose
+        r_tris = body.mesh.render_tris
+        r_sim = body.mesh.render_sim_idx
+        rv0 = body.mesh.sim_verts[r_sim].astype(np.float64)
+        r_reg = body.body_region_id[r_sim]
+        base_mask = body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low
+
+        # 1a. With garment active: zero visible bare-body torso triangles below waist, & zero head/hand masking!
+        occ_g = compute_body_occlusion_tri_mask(body, garment=garm, has_legs=True)
+        vis_g = base_mask & (~occ_g)
+        vis_v = np.unique(r_tris[vis_g])
+        vis_torso_y = rv0[vis_v[r_reg[vis_v] == 0], 1]
+        assert vis_torso_y.size > 0, f"{nm}: neck/throat skin completely vanished"
+        assert float(vis_torso_y.min()) > 5.0, f"{nm}: lower torso/pelvis skin still unmasked under garment ({vis_torso_y.min():+.1f}u)"
+
+        # Hands (region 3/4) & head (region 5) must NEVER be occluded
+        hand_or_head_t = np.isin(r_reg[r_tris[:, 0]], (3, 4, 5))
+        assert not np.any(occ_g & hand_or_head_t), f"{nm}: head or hand triangle erroneously occluded"
+
+        # Tank top keeps arms completely unmasked; long-sleeve suit masks covered arms cleanly
+        if not garm.has_sleeves:
+            assert not np.any(occ_g & np.isin(r_reg[r_tris[:, 0]], (1, 2))), f"{nm}: tank top must not occlude arms"
+        elif garm.is_long_sleeve:
+            arm_t = np.isin(r_reg[r_tris[:, 0]], (1, 2))
+            assert int(np.sum(occ_g & arm_t)) > int(0.60 * np.sum(arm_t)), f"{nm}: long sleeve did not mask covered arm"
+
+        # 1b. Bare torso + trousers (`garment=None, has_legs=True`): upper bare chest/waist stays visible,
+        #     while redundant pelvis cap inside hip-bend zone is masked -> ZERO peach protrusion behind seated/crouched butt!
+        occ_bare = compute_body_occlusion_tri_mask(body, garment=None, has_legs=True)
+        vis_bare = base_mask & (~occ_bare)
+        vis_bv = np.unique(r_tris[vis_bare])
+        vis_bt_y = rv0[vis_bv[r_reg[vis_bv] == 0], 1]
+        assert float(vis_bt_y.min()) > float(rp.bone_heads[BONE_INDEX["thigh_R"], 1]) + float(rp.leg_r) * 0.45
+
+        if nm == "businessman":
+            for lbl, fn in (
+                ("Sit 1.0",    lambda c: c.pose_sit(progress=1.0)),
+                ("Crouch",     lambda c: c.pose_crouch(depth=0.50)),
+                ("DeepCrouch", lambda c: c.pose_crouch(depth=0.78)),
+                ("PelvisTilt", lambda c: (c.set_bone_euler("pelvis", rx_deg=-20.0), c.set_bone_euler("thigh_L", rx_deg=-90.0), c.set_bone_euler("thigh_R", rx_deg=-90.0))),
+            ):
+                ch.reset_pose()
+                fn(ch)
+                d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+                bv = d.body_verts.astype(np.float64)
+                gv = d.garment_verts.astype(np.float64)
+                g_bk = (garm.region_tag[garm.mesh.render_sim_idx] == 0) & (~garm.is_lining[garm.mesh.render_sim_idx]) & (garm.mesh.sim_verts[garm.mesh.render_sim_idx, 2] < -2.0)
+                hem_y = float(gv[g_bk, 1].min())
+                vis_t_idx = vis_v[r_reg[vis_v] == 0]
+                assert not np.any(bv[vis_t_idx, 1] < hem_y + 5.0), f"{lbl}: bare torso skin exposed near/below jacket hem"
+
+
+def test_phase78_anatomical_seated_glute_flat_support_and_smoothness() -> None:
+    """Locks Phase 78: flat seated butt-to-thigh support plane, full rear glute under jacket hem, & smooth glute shading."""
+    from collections import defaultdict
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    l_rest = ch.legs.mesh.sim_verts[ch.legs.mesh.render_sim_idx].astype(np.float64)
+    lt = ch.legs.mesh.render_tris
+    l_ctr_r = (l_rest[lt[:, 0]] + l_rest[lt[:, 1]] + l_rest[lt[:, 2]]) / 3.0
+
+    # 1. Rest pose exact identity (0.000u drift)
+    ch.reset_pose()
+    d_rest = ch.deform(include_garment=False, include_hair=False)
+    assert float(np.max(np.linalg.norm(d_rest.legs_verts.astype(np.float64) - l_rest, axis=1))) < 1e-3
+
+    # 2. Sit 1.0: flat seated butt-to-thigh support line (`|Y_butt - Y_thigh| <= 0.8u`, no rear scoop or under-thigh droop!)
+    ch.reset_pose().pose_sit(progress=1.0)
+    d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    lv = d.legs_verts.astype(np.float64)
+    m_l = l_rest[:, 0] < -0.5
+
+    y_rear_butt = float(lv[m_l & (lv[:, 2] >= -48.0) & (lv[:, 2] < -40.0), 1].min())
+    y_mid_seat = float(lv[m_l & (lv[:, 2] >= -40.0) & (lv[:, 2] < -30.0), 1].min())
+    y_thigh_bot = float(lv[m_l & (lv[:, 2] >= -28.0) & (lv[:, 2] < -20.0), 1].min())
+    assert abs(y_rear_butt - y_thigh_bot) <= 0.85, (
+        f"Seated rear butt scooped above thigh underside (rear={y_rear_butt:+.2f}, thigh={y_thigh_bot:+.2f})"
+    )
+    assert abs(y_mid_seat - y_thigh_bot) <= 0.85, (
+        f"Seated mid-butt/prox-thigh uneven (mid={y_mid_seat:+.2f}, thigh={y_thigh_bot:+.2f})"
+    )
+
+    # Full rear butt depth directly below rear jacket hem (Z in [-52..-48] must already reach within <= 1.4u of seat plane!)
+    y_back_corner = float(lv[m_l & (lv[:, 2] >= -52.0) & (lv[:, 2] < -48.0), 1].min())
+    assert y_back_corner - y_thigh_bot <= 1.45, (
+        f"Rear butt corner chamfered too high under jacket hem (Z[-52..-48] Y={y_back_corner:+.2f} vs seat {y_thigh_bot:+.2f})"
+    )
+
+    # 3. Smooth outer lateral/posterior seated glute shading (95th-percentile dihedral < 25 deg on L1)
+    e2t = defaultdict(list)
+    for ti, (a, b, c) in enumerate(lt):
+        for u, v in ((a, b), (b, c), (c, a)):
+            e2t[(min(u, v), max(u, v))].append(ti)
+    fn = np.cross(lv[lt[:, 1]] - lv[lt[:, 0]], lv[lt[:, 2]] - lv[lt[:, 0]])
+    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+    outer_dih = [
+        float(np.degrees(np.arccos(np.clip(np.dot(fn[ts[0]], fn[ts[1]]), -1.0, 1.0))))
+        for ts in e2t.values()
+        if len(ts) == 2 and l_ctr_r[ts[0], 0] < -4.0 and -56.0 < l_ctr_r[ts[0], 1] < -22.0 and l_ctr_r[ts[0], 2] < 2.0
+    ]
+    assert float(np.percentile(outer_dih, 95)) < 25.0, (
+        f"Seated outer butt shading too rough (p95 dihedral={np.percentile(outer_dih, 95):.1f} deg)"
+    )

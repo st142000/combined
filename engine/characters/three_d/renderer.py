@@ -26,6 +26,7 @@ from .garment import (
     GarmentShellData,
     UV_GARMENT_COLLAR,
     build_garment_shell,
+    compute_body_occlusion_tri_mask,
 )
 from .head import (
     Head3DData,
@@ -2320,12 +2321,17 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         )
         return sub_mesh, v_idx
 
+    occ_body_tri = (
+        compute_body_occlusion_tri_mask(hyb, garment=garment, has_legs=True)
+        if bool(getattr(hyb, "is_bare_body", False))
+        else np.zeros((len(m_data.render_tris),), dtype=bool)
+    )
     mesh_base_cloth, base_cloth_v_idx = _build_compacted_submesh(all_pass1_mask & (~skin_tri), mat)
-    mesh_base_skin, base_skin_v_idx = _build_compacted_submesh(base_skin_mask, mat_skin)
+    mesh_base_skin, base_skin_v_idx = _build_compacted_submesh(base_skin_mask & (~occ_body_tri), mat_skin)
     mesh_larm_cloth, larm_cloth_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & (~skin_tri), mat)
-    mesh_larm_skin, larm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & skin_tri, mat_skin)
+    mesh_larm_skin, larm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_larm_low & skin_tri & (~occ_body_tri), mat_skin)
     mesh_rarm_cloth, rarm_cloth_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & (~skin_tri), mat)
-    mesh_rarm_skin, rarm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & skin_tri, mat_skin)
+    mesh_rarm_skin, rarm_skin_v_idx = _build_compacted_submesh(hyb.tri_mask_rarm_low & skin_tri & (~occ_body_tri), mat_skin)
 
     mesh_garment_cloth: Optional[GL3DMesh] = None
     mesh_garment_larm_low: Optional[GL3DMesh] = None

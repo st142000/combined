@@ -219,3 +219,93 @@ def test_cli_character_subcommand_parser() -> None:
     assert args.watch is True
     assert args.spin is True
     assert args.shadows is True
+
+
+def test_joint_inspector_anatomical_bends_mirror_sweep_and_panel_ui() -> None:
+    """Verifies JointInspectorState anatomical axes, ROM clamps, L/R mirror, auto-sweep, and clickable panel UI."""
+    from engine.characters import JointInspectorState
+    from engine.characters.three_d.manifold import BONE_INDEX
+
+    ch = Character3D.from_preset("businessman", subdiv_levels=0, include_garment=False, include_hair=False)
+    rp = ch.rest_pose
+
+    ji = JointInspectorState(panel_visible=True)
+    ji.select_joint("thigh_L")
+    assert ji.set_angle("thigh_L", 0, 200.0) == 135.0
+    assert ji.set_angle("thigh_L", 0, 90.0) == 90.0
+    ji.select_joint("shin_L")
+    assert ji.set_angle("shin_L", 0, -25.0) == 0.0
+    assert ji.set_angle("shin_L", 0, 90.0) == 90.0
+
+    ch.reset_pose()
+    ji.apply_to_pose(ch.pose, rp)
+    d = ch.deform(include_garment=False, include_hair=False)
+    assert float(d.posed_heads[BONE_INDEX["shin_L"], 2] - d.posed_heads[BONE_INDEX["thigh_L"], 2]) > 35.0
+    assert float(d.posed_heads[BONE_INDEX["foot_L"], 1]) < float(d.posed_heads[BONE_INDEX["shin_L"], 1]) - 30.0
+
+    ji.reset_all()
+    ji.mirror_lr = True
+    ji.select_joint("lower_arm_L")
+    ji.set_angle("lower_arm_L", 0, 90.0)
+    ch.reset_pose()
+    ji.apply_to_pose(ch.pose, rp)
+    d_arm = ch.deform(include_garment=False, include_hair=False)
+    assert float(d_arm.posed_heads[BONE_INDEX["hand_L"], 2] - d_arm.posed_heads[BONE_INDEX["lower_arm_L"], 2]) > 20.0
+    assert float(d_arm.posed_heads[BONE_INDEX["hand_R"], 2] - d_arm.posed_heads[BONE_INDEX["lower_arm_R"], 2]) > 20.0
+
+    ji.reset_all()
+    ji.mirror_lr = True
+    ji.select_joint("thigh_L")
+    ji.set_angle("thigh_L", 0, 65.0)
+    assert abs(ji.get_angles("thigh_R")[0] - 65.0) < 1e-5
+    assert ji.has_bone_override("thigh_L") and ji.has_bone_override("thigh_R")
+
+    ji.auto_sweep = True
+    assert ji.step_sweep(0.25) is True
+    assert -32.0 <= ji.get_angles("thigh_L")[0] <= 135.0
+    ji.reset_all()
+    assert not ji.has_any_override() and ji.auto_sweep is False
+
+    viewer = CharacterViewer3D(
+        "businessman",
+        config=CharacterViewerConfig(subdiv_levels=0, n_xpbd_iters=1, pose="sit", show_joints=True),
+        include_garment=False,
+        include_hair=False,
+    )
+    assert viewer.joints.panel_visible is True
+    assert viewer._pose_idx == 6
+
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=ord("8"), mod=0, unicode="8"), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.pan_offset[1] < 0.0 and viewer.camera.distance_scale < 0.6
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=ord("9"), mod=0, unicode="9"), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.pan_offset[1] < -30.0
+
+    viewer._geometry_dirty = False
+    viewer.joints.select_joint("pelvis")
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=1073741906, mod=0, unicode=""), 960, 960, win_mod=_DummyWin)
+    assert viewer._geometry_dirty is True
+    assert abs(viewer.joints.get_angles("pelvis")[0] - 5.0) < 1e-4
+
+    viewer._rebuild_panel_hit_zones(960, 960)
+    sx0, sy0, sx1, sy1 = viewer._slider_rects[0]
+    click_x, click_y = sx0 + 0.75 * (sx1 - sx0), 0.5 * (sy0 + sy1)
+    az_before = viewer.camera.azimuth_deg
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEBUTTONDOWN, button=1, pos=(click_x, click_y)), 960, 960, win_mod=_DummyWin, mods_override=0)
+    assert viewer._dragging_orbit is False
+    assert viewer._dragging_slider_axis == 0
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEMOTION, rel=(20, 0), pos=(sx1, click_y)), 960, 960, win_mod=_DummyWin)
+    assert viewer.camera.azimuth_deg == az_before
+    assert abs(viewer.joints.get_angles("pelvis")[0] - 45.0) < 1e-3
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.MOUSEBUTTONUP, button=1, pos=(sx1, click_y)), 960, 960, win_mod=_DummyWin)
+    assert viewer._dragging_slider_axis is None
+
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=ord("f"), mod=0, unicode="f"), 960, 960, win_mod=_DummyWin)
+    assert viewer._anim_paused is True
+    ph0 = viewer._anim_phase
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=ord("."), mod=0, unicode="."), 960, 960, win_mod=_DummyWin)
+    assert abs(((viewer._anim_phase - ph0) % 1.0) - 0.04) < 1e-5
+
+    from engine.cli import build_parser
+
+    args = build_parser().parse_args(["character", "businessman", "--pose", "sit", "--joints"])
+    assert args.pose == "sit" and args.joints is True
