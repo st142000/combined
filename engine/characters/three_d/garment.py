@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .body import BareBodyData, _arm_ring_12_angles, _torso_ring_16_coords
+from .cor_skinning import precompute_cor_pivots
 from .manifold import (
     BONE_INDEX,
     UV_HYB_ARM_L,
@@ -72,6 +73,8 @@ class GarmentShellData:
     tri_mask_rarm_low: Optional[np.ndarray] = None
     sleeve_mode: str = "short"
     forearm_cuff_frac: float = 0.0
+    cor_pivots: Optional[np.ndarray] = None
+    has_cor: Optional[np.ndarray] = None
 
 
 def _closest_point_on_tri_vec(
@@ -1741,6 +1744,11 @@ def build_garment_shell(
         else:
             fair_weight[vi] = float(0.20 * top_fade)
 
+    cor_pivots, has_cor = precompute_cor_pivots(
+        mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights,
+        n_bones=len(rp.bone_heads), sigma=0.10,
+    )
+
     return GarmentShellData(
         mesh=mesh,
         shirt_style=shirt_style,
@@ -1766,6 +1774,8 @@ def build_garment_shell(
         tri_mask_rarm_low=tri_mask_rarm_low,
         sleeve_mode=sleeve_mode,
         forearm_cuff_frac=float(forearm_cuff_frac),
+        cor_pivots=cor_pivots,
+        has_cor=has_cor,
     )
 
 

@@ -26,6 +26,11 @@ from engine.utils.jit import jit_fast
 
 from .manifold import BONE_INDEX
 from .body import _eval_single_side_arm_arc_scalar
+from .cor_skinning import (
+    apply_elbow_bisector_contact_numba,
+    precompute_cor_pivots,
+    skin_cor_numba,
+)
 from .skinning import (
     _q_rot_s,
     _q_slerp_s,
@@ -1567,7 +1572,16 @@ def deform_layered_garment_3d(
     cm = garment.mesh
     rp = body.mesh.rest_pose
 
-    dqs_c = skin_dqs_numba(cm.sim_verts, cm.bone_ids, cm.bone_weights, dq_r, dq_d)
+    g_cor_pivots = getattr(garment, "cor_pivots", None)
+    g_has_cor = getattr(garment, "has_cor", None)
+    if g_cor_pivots is None or g_has_cor is None or len(g_cor_pivots) != len(cm.sim_verts):
+        g_cor_pivots, g_has_cor = precompute_cor_pivots(
+            cm.sim_verts, cm.sim_tris, cm.bone_ids, cm.bone_weights,
+            n_bones=len(rp.bone_heads), sigma=0.10,
+        )
+        garment.cor_pivots = g_cor_pivots
+        garment.has_cor = g_has_cor
+    dqs_c = skin_cor_numba(cm.sim_verts, cm.bone_ids, cm.bone_weights, dq_r, dq_d, g_cor_pivots, g_has_cor)
 
     sc_b = BONE_INDEX["spine_chest"]
     sc_q = posed_quats[sc_b]
@@ -1830,21 +1844,38 @@ def deform_layered_garment_3d(
     )
 
     has_slv = 1 if garment.has_sleeves else 0
-    kin_c = deform_cloth_kinematic_numba(
-        dqs_c,
-        cm.sim_verts,
-        cm.bone_ids,
-        cm.bone_weights,
-        garment.region_tag,
-        garment.gravity_w,
-        arm_params,
-        arm_quats,
-        bone_cfg,
-        chest_up,
-        float(rp.arm_r),
-        has_slv,
-        is_long_slv_i,
-    )
+    kin_c = dqs_c.copy()
+    if is_long_slv_i == 1:
+        arm_frames_c = np.zeros((2, 8, 3), dtype=np.float32)
+        for sd_c in range(2):
+            b_r_c = sd_c * 28
+            th_c = float(arm_params[b_r_c + 15, 1])
+            if th_c >= 0.48:
+                t1_c = arm_params[b_r_c + 6].astype(np.float64)
+                t2_c = arm_params[b_r_c + 7].astype(np.float64)
+                hv_c = np.cross(t1_c, t2_c)
+                hn_c = float(np.linalg.norm(hv_c))
+                if hn_c > 1e-4:
+                    h_ax_c = hv_c / hn_c
+                    bo_c = t1_c - t2_c
+                    bo_c /= max(1e-8, float(np.linalg.norm(bo_c)))
+                    nb_c = t1_c + t2_c
+                    nb_c /= max(1e-8, float(np.linalg.norm(nb_c)))
+                    arm_frames_c[sd_c, 0] = arm_params[b_r_c + 0]
+                    arm_frames_c[sd_c, 1] = arm_params[b_r_c + 1]
+                    arm_frames_c[sd_c, 2] = arm_params[b_r_c + 5]
+                    arm_frames_c[sd_c, 3] = bo_c
+                    arm_frames_c[sd_c, 4] = nb_c
+                    arm_frames_c[sd_c, 5] = h_ax_c
+                    arm_frames_c[sd_c, 6] = (arm_params[b_r_c + 14, 0], arm_params[b_r_c + 14, 1], th_c)
+                    arm_frames_c[sd_c, 7] = (1.0, 0.0, 0.0)
+        kin_c = apply_elbow_bisector_contact_numba(
+            kin_c, cm.sim_verts, garment.region_tag, arm_frames_c, float(rp.arm_r), 1,
+        )
+    g_amp_c = float(rp.arm_r) * 0.055
+    gw_m = garment.gravity_w > 1e-4
+    if np.any(gw_m):
+        kin_c[gw_m] -= (garment.gravity_w[gw_m, None] * g_amp_c) * chest_up[None, :]
 
     # Studio live-body surface tracking on sleeveless vests/tank tops (Phase 84):
     # Upper-chest, shoulder-strap, and open armhole-rim cloth smoothly tracks its exact
@@ -1932,8 +1963,8 @@ def deform_layered_garment_3d(
             arm_params[0], arm_params[1], arm_params[28], arm_params[29],
             (
                 float(rp.uarm_len),
-                1.52 * min(float(rp.uarm_len) * 0.52, float(rp.larm_len) * 0.46, max(float(rp.arm_r) * 0.98, float(rp.arm_r) * 1.16 * math.tan(min(1.24, 0.5 * float(arm_params[15, 1]))))) if float(arm_params[15, 1]) > 0.18 else 0.0,
-                1.52 * min(float(rp.uarm_len) * 0.52, float(rp.larm_len) * 0.46, max(float(rp.arm_r) * 0.98, float(rp.arm_r) * 1.16 * math.tan(min(1.24, 0.5 * float(arm_params[28 + 15, 1]))))) if float(arm_params[28 + 15, 1]) > 0.18 else 0.0,
+                (float(rp.arm_r) * 1.25) if float(arm_params[15, 1]) > 0.45 else 0.0,
+                (float(rp.arm_r) * 1.25) if float(arm_params[28 + 15, 1]) > 0.45 else 0.0,
             ),
         ], dtype=np.float32),
     )

@@ -44,6 +44,17 @@ from .manifold import (
     compute_torso_depth_base,
 )
 from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
+from .cor_skinning import (
+    apply_elbow_bisector_contact_numba,
+    precompute_cor_pivots,
+    skin_cor_numba,
+)
+from .delta_mush import (
+    DeltaMushData,
+    apply_delta_mush_numba,
+    build_body_delta_mush_weights,
+    precompute_delta_mush,
+)
 from .skinning import (
     compute_normals_numba,
     compute_rest_edge_avg_numba,
@@ -156,6 +167,9 @@ class BareBodyData:
     mouth_seam_ext_tris: Optional[np.ndarray] = None
     rest_edge_avg: Optional[np.ndarray] = None
     normal_protect_mask: Optional[np.ndarray] = None
+    cor_pivots: Optional[np.ndarray] = None
+    has_cor: Optional[np.ndarray] = None
+    delta_mush: Optional[DeltaMushData] = None
 
 
 def _torso_ring_16_coords(
@@ -1958,6 +1972,17 @@ def build_bare_anatomical_body(
         _r_e_p = np.sqrt(_dx_e * _dx_e + _dy_e * _dy_e + _dz_e * _dz_e)
         normal_protect_mask[(body_region_id == 5) & (_r_e_p < _er * 1.24)] = 1
 
+    cor_pivots, has_cor = precompute_cor_pivots(
+        mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights,
+        n_bones=len(mesh.rest_pose.bone_heads), sigma=0.10,
+    )
+    dm_weights = build_body_delta_mush_weights(
+        body_region_id, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, n_diffuse=3,
+    )
+    delta_mush = precompute_delta_mush(
+        mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_weights, n_iters=8, lam=0.50,
+    )
+
     return BareBodyData(
         mesh=mesh,
         torso_w_2d=tw_2d,
@@ -2042,6 +2067,9 @@ def build_bare_anatomical_body(
         mouth_seam_ext_tris=mouth_seam_ext_tris if use_welded_head else None,
         rest_edge_avg=rest_edge_avg,
         normal_protect_mask=normal_protect_mask,
+        cor_pivots=cor_pivots,
+        has_cor=has_cor,
+        delta_mush=delta_mush,
     )
 
 
@@ -2124,246 +2152,112 @@ def deform_bare_body_3d(
                 sim_tris=m_data.sim_tris,
             )
 
-    dqs_verts = skin_dqs_numba(
-        sim_v_in, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d,
+    # Lazy safety initialization if BareBodyData was constructed externally
+    cor_pivots = body.cor_pivots
+    has_cor = body.has_cor
+    if cor_pivots is None or has_cor is None or len(cor_pivots) != len(sim_v_in):
+        cor_pivots, has_cor = precompute_cor_pivots(
+            m_data.sim_verts, m_data.sim_tris, m_data.bone_ids, m_data.bone_weights,
+            n_bones=len(rp.bone_heads), sigma=0.10,
+        )
+        body.cor_pivots = cor_pivots
+        body.has_cor = has_cor
+    dm_data = body.delta_mush
+    if dm_data is None or len(dm_data.weights) != len(sim_v_in):
+        dm_w = build_body_delta_mush_weights(
+            body.body_region_id, m_data.bone_ids, m_data.bone_weights,
+            body.nbr_offsets, body.nbr_indices, n_diffuse=3,
+        )
+        dm_data = precompute_delta_mush(
+            m_data.sim_verts, m_data.sim_tris, body.nbr_offsets, body.nbr_indices, dm_w, n_iters=8, lam=0.50,
+        )
+        body.delta_mush = dm_data
+
+    # Stage 1 (Disney SIGGRAPH 2016): Unified Center-of-Rotation Skinning across all 60 bones
+    s_verts = skin_cor_numba(
+        sim_v_in, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d, cor_pivots, has_cor,
     )
     posed_arm_pts = skin_dqs_numba(arm_anchors, arm_bids, arm_bw, dq_r, dq_d)
     t_pos = posed_arm_pts[8]
-
     ar = float(rp.arm_r)
-    arm_params = np.zeros((56, 3), dtype=np.float32)
-    arm_quats = np.zeros((10, 4), dtype=np.float32)
-    arm_quats[0] = sc_q
-    arm_quats[9] = posed_quats[BONE_INDEX["spine_lower"]]
-    chest_axes = np.vstack([chest_right, chest_up, chest_fwd]).astype(np.float32)
-    bone_cfg = np.array([
-        sc_b,
-        BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["hand_L"],
-        BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["hand_R"],
-        BONE_INDEX["spine_lower"],
-    ], dtype=np.int32)
 
-    cr64 = chest_right.astype(np.float64)
-    cu64 = chest_up.astype(np.float64)
-    f0 = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    # Stage 2 (Pixar/Disney SIGGRAPH 2014): Tangent-Space Delta Mush across shoulders, axilla, elbows & wrists
+    # (strictly 0.0 on welded head/face and float32-exact identity at Rest!)
+    if len(dm_data.active_idx) > 0:
+        s_verts = apply_delta_mush_numba(
+            s_verts,
+            m_data.sim_tris,
+            body.nbr_offsets,
+            body.nbr_indices,
+            dm_data.active_idx,
+            dm_data.weights,
+            dm_data.ref_nbr,
+            dm_data.deltas,
+            dm_data.n_iters,
+            dm_data.lam,
+        )
 
-    for sd, is_l, c_k, u_k, l_k, tw_k, h_k, sh_i, el_i, wr_i, col_i in (
-        (0, True,  "clavicle_L", "upper_arm_L", "lower_arm_L", "forearm_twist_L", "hand_L", 0, 1, 6, 4),
-        (1, False, "clavicle_R", "upper_arm_R", "lower_arm_R", "forearm_twist_R", "hand_R", 2, 3, 7, 5),
+    # Stage 3: Anatomical Straight-Bone Elbow Bisector Flesh-on-Flesh Contact + Crisp Bony Olecranon
+    arm_frames = np.zeros((2, 8, 3), dtype=np.float32)
+    sh_deflect_max = 0.0
+    for sd, u_k, l_k, h_k, sh_i, el_i, wr_i in (
+        (0, "upper_arm_L", "lower_arm_L", "hand_L", 0, 1, 6),
+        (1, "upper_arm_R", "lower_arm_R", "hand_R", 2, 3, 7),
     ):
-        sx = -1.0 if is_l else 1.0
-        c_b, u_b, l_b, tw_b, h_b = BONE_INDEX[c_k], BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[tw_k], BONE_INDEX[h_k]
-        arm_quats[1 + sd * 2] = posed_quats[c_b]
-        arm_quats[2 + sd * 2] = posed_quats[u_b]
-        arm_quats[5 + sd * 2] = posed_quats[tw_b]
-        arm_quats[6 + sd * 2] = posed_quats[h_b]
-
+        u_b, l_b, h_b = BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[h_k]
         S0 = rp.bone_heads[u_b].astype(np.float64)
         E0 = rp.bone_heads[l_b].astype(np.float64)
         W0 = rp.bone_heads[h_b].astype(np.float64)
-        t0 = E0 - S0
-        L1 = max(1e-5, float(np.linalg.norm(t0)))
-        t0 /= L1
+        ax0 = E0 - S0
+        L1 = max(1e-5, float(np.linalg.norm(ax0)))
+        ax0 /= L1
         L2 = max(1e-5, float(np.linalg.norm(W0 - E0)))
-
-        u0 = np.cross(t0, f0) if is_l else np.cross(f0, t0)
-        u0 /= max(1e-8, float(np.linalg.norm(u0)))
-        if u0[1] < 0.0:
-            u0 = -u0
 
         S = posed_arm_pts[sh_i].astype(np.float64)
         E = posed_arm_pts[el_i].astype(np.float64)
         W = posed_arm_pts[wr_i].astype(np.float64)
         t1 = E - S
-        L1p = max(1e-5, float(np.linalg.norm(t1)))
-        t1 /= L1p
+        t1 /= max(1e-5, float(np.linalg.norm(t1)))
         t2 = W - E
-        L2p = max(1e-5, float(np.linalg.norm(t2)))
-        t2 /= L2p
+        t2 /= max(1e-5, float(np.linalg.norm(t2)))
 
-        q_u = posed_quats[u_b].astype(np.float64)
-        q_l = posed_quats[l_b].astype(np.float64)
-        q_tw = posed_quats[tw_b].astype(np.float64)
+        ax0_ch = _quat_rotate_vec(sc_q, ax0.astype(np.float32)).astype(np.float64)
+        ax0_ch /= max(1e-8, float(np.linalg.norm(ax0_ch)))
+        sh_ang = math.acos(float(np.clip(np.dot(t1, ax0_ch), -1.0, 1.0)))
+        if sh_ang > sh_deflect_max:
+            sh_deflect_max = sh_ang
 
-        cos_th = float(np.clip(np.dot(t1, t2), -0.96, 1.0))
-        theta = math.acos(cos_th)
-        h_vec = np.cross(t1, t2)
-        h_norm = float(np.linalg.norm(h_vec))
-        if h_norm > 1e-4:
-            h_ax = h_vec / h_norm
-            o1 = np.cross(h_ax, t1); o1 /= max(1e-8, float(np.linalg.norm(o1)))
-            o2 = np.cross(h_ax, t2); o2 /= max(1e-8, float(np.linalg.norm(o2)))
-            if float(np.dot(o1, t1 - t2)) < 0.0:
-                h_ax, o1, o2 = -h_ax, -o1, -o2
-        else:
-            o1 = _quat_rotate_vec(q_u.astype(np.float32), u0.astype(np.float32)).astype(np.float64)
-            o1 -= t1 * float(np.dot(o1, t1))
-            o1_n = float(np.linalg.norm(o1))
-            if o1_n > 1e-6:
-                o1 /= o1_n
-            else:
-                ref_fb = np.array([0.0, 1.0, 0.0], dtype=np.float64) if abs(t1[1]) < 0.9 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
-                o1 = np.cross(ref_fb, t1); o1 /= max(1e-8, float(np.linalg.norm(o1)))
-            o2 = o1.copy()
-            h_ax = np.cross(t1, o1); h_ax /= max(1e-8, float(np.linalg.norm(h_ax)))
+        theta = math.acos(float(np.clip(np.dot(t1, t2), -0.99, 1.0)))
+        hv = np.cross(t1, t2)
+        hn = float(np.linalg.norm(hv))
+        if hn > 1e-4 and theta >= 0.48:
+            h_ax = hv / hn
+            b_out = t1 - t2
+            b_out /= max(1e-8, float(np.linalg.norm(b_out)))
+            n_bis = t1 + t2
+            n_bis /= max(1e-8, float(np.linalg.norm(n_bis)))
+            arm_frames[sd, 0] = S0
+            arm_frames[sd, 1] = ax0
+            arm_frames[sd, 2] = E
+            arm_frames[sd, 3] = b_out
+            arm_frames[sd, 4] = n_bis
+            arm_frames[sd, 5] = h_ax
+            arm_frames[sd, 6] = (L1, L2, theta)
+            arm_frames[sd, 7] = (1.0, 0.0, 0.0)
 
-        q_u_inv = np.array([q_u[0], -q_u[1], -q_u[2], -q_u[3]], dtype=np.float32)
-        o0_rest = _quat_rotate_vec(q_u_inv, o1.astype(np.float32)).astype(np.float64)
-        o0_rest -= t0 * float(np.dot(o0_rest, t0))
-        o0_rest /= max(1e-8, float(np.linalg.norm(o0_rest)))
-        h0_rest = np.cross(t0, o0_rest)
-        if float(np.dot(_quat_rotate_vec(q_u.astype(np.float32), h0_rest.astype(np.float32)), h_ax)) < 0.0:
-            h0_rest = -h0_rest
-        h0_rest /= max(1e-8, float(np.linalg.norm(h0_rest)))
-
-        eb2 = np.cross(t2, o2); eb2 /= max(1e-8, float(np.linalg.norm(eb2)))
-        o_tw_dist = _quat_rotate_vec(q_tw.astype(np.float32), o0_rest.astype(np.float32)).astype(np.float64)
-        o_tw_dist -= t2 * float(np.dot(o_tw_dist, t2))
-        o_tw_n = float(np.linalg.norm(o_tw_dist))
-        if o_tw_n > 1e-6:
-            o_tw_dist /= o_tw_n
-            fore_tw = math.atan2(float(np.dot(o_tw_dist, eb2)), float(np.clip(np.dot(o_tw_dist, o2), -1.0, 1.0)))
-        else:
-            fore_tw = 0.0
-
-        q_cl = posed_quats[c_b].astype(np.float32)
-        q_cl_inv = np.array([q_cl[0], -q_cl[1], -q_cl[2], -q_cl[3]], dtype=np.float32)
-        t_cl = _quat_rotate_vec(q_cl, t0.astype(np.float32)).astype(np.float64)
-        t_cl /= max(1e-8, float(np.linalg.norm(t_cl)))
-        cos_sh = float(np.clip(np.dot(t_cl, t1), -0.96, 1.0))
-        theta_sh = math.acos(cos_sh)
-        hv_sh = np.cross(t_cl, t1)
-        hn_sh = float(np.linalg.norm(hv_sh))
-        if hn_sh > 1e-4:
-            h_sh = hv_sh / hn_sh
-            o_sh_c = np.cross(h_sh, t_cl); o_sh_c /= max(1e-8, float(np.linalg.norm(o_sh_c)))
-            o_sh_u = np.cross(h_sh, t1); o_sh_u /= max(1e-8, float(np.linalg.norm(o_sh_u)))
-            if float(np.dot(o_sh_c, t_cl - t1)) < 0.0:
-                h_sh, o_sh_c, o_sh_u = -h_sh, -o_sh_c, -o_sh_u
-        else:
-            o_sh_c = _quat_rotate_vec(q_cl, u0.astype(np.float32)).astype(np.float64)
-            o_sh_c -= t_cl * float(np.dot(o_sh_c, t_cl))
-            o_sh_c /= max(1e-8, float(np.linalg.norm(o_sh_c)))
-            o_sh_u = o_sh_c - t1 * float(np.dot(o_sh_c, t1))
-            o_sh_u /= max(1e-8, float(np.linalg.norm(o_sh_u)))
-            h_sh = np.cross(t_cl, o_sh_c); h_sh /= max(1e-8, float(np.linalg.norm(h_sh)))
-
-        o_sh0 = _quat_rotate_vec(q_cl_inv, o_sh_c.astype(np.float32)).astype(np.float64)
-        o_sh0 -= t0 * float(np.dot(o_sh0, t0)); o_sh0 /= max(1e-8, float(np.linalg.norm(o_sh0)))
-        h_sh0 = _quat_rotate_vec(q_cl_inv, h_sh.astype(np.float32)).astype(np.float64)
-        h_sh0 -= t0 * float(np.dot(h_sh0, t0)); h_sh0 /= max(1e-8, float(np.linalg.norm(h_sh0)))
-
-        m_bis_sh = t_cl + t1; m_bis_sh /= max(1e-8, float(np.linalg.norm(m_bis_sh)))
-        b_out_sh = o_sh_c + o_sh_u; b_out_sh /= max(1e-8, float(np.linalg.norm(b_out_sh)))
-
-        ar_f = ar
-        sin_shh = max(1e-4, math.sin(0.5 * theta_sh))
-        tan_shh = math.tan(min(1.24, 0.5 * theta_sh))
-        d_sh = min(L1 * 0.34, max(ar_f * 0.92, ar_f * (0.90 + 0.16 * tan_shh)))
-        R_sh = d_sh / max(1e-4, tan_shh)
-        C_sh = S - (d_sh / sin_shh) * b_out_sh
-
-        o_cl = _quat_rotate_vec(q_cl, o0_rest.astype(np.float32)).astype(np.float64)
-        o_cl -= t_cl * float(np.dot(o_cl, t_cl)); o_cl /= max(1e-8, float(np.linalg.norm(o_cl)))
-        dot_ct = float(np.dot(t_cl, t1))
-        if dot_ct > -0.995:
-            o_cl_pt = o_cl - (float(np.dot(o_cl, t1)) / max(1e-6, 1.0 + dot_ct)) * (t_cl + t1)
-        else:
-            o_cl_pt = o_cl.copy()
-        o_cl_pt -= t1 * float(np.dot(o_cl_pt, t1))
-        o_cl_pt_n = float(np.linalg.norm(o_cl_pt))
-        if o_cl_pt_n > 1e-6:
-            o_cl_pt /= o_cl_pt_n
-            prox_tw = math.atan2(float(np.dot(o_cl_pt, h_ax)), float(np.clip(np.dot(o_cl_pt, o1), -1.0, 1.0)))
-        else:
-            prox_tw = 0.0
-
-        tw_span_ex = max(1e-4, 0.68 * L1 + d_sh)
-        tw_u_ex = max(0.0, min(1.0, (0.68 * L1 - d_sh) / tw_span_ex))
-        ang_ptw_ex = prox_tw * (tw_u_ex * tw_u_ex * (3.0 - 2.0 * tw_u_ex))
-        co0_s = float(np.dot(o_sh0, o0_rest))
-        ch0_s = float(np.dot(o_sh0, h0_rest))
-        ct_ex, st_ex = math.cos(ang_ptw_ex), math.sin(ang_ptw_ex)
-        o_shaft_ex = (co0_s * ct_ex - ch0_s * st_ex) * o1 + (co0_s * st_ex + ch0_s * ct_ex) * h_ax
-        o_shaft_ex /= max(1e-8, float(np.linalg.norm(o_shaft_ex)))
-        sh_tw_exit = math.atan2(
-            float(np.dot(o_shaft_ex, h_sh)),
-            float(np.clip(np.dot(o_shaft_ex, o_sh_u), -1.0, 1.0)),
-        )
-
-        m_bis = t1 + t2; m_bis /= max(1e-8, float(np.linalg.norm(m_bis)))
-        b_out = o1 + o2; b_out /= max(1e-8, float(np.linalg.norm(b_out)))
-
-        b_r = sd * 28
-        arm_params[b_r + 0] = S0
-        arm_params[b_r + 1] = t0
-        arm_params[b_r + 2] = o0_rest
-        arm_params[b_r + 3] = h0_rest
-        arm_params[b_r + 4] = S
-        arm_params[b_r + 5] = E
-        arm_params[b_r + 6] = t1
-        arm_params[b_r + 7] = t2
-        arm_params[b_r + 8] = o1
-        arm_params[b_r + 9] = o2
-        arm_params[b_r + 10] = h_ax
-        arm_params[b_r + 11] = eb2
-        arm_params[b_r + 12] = m_bis
-        arm_params[b_r + 13] = b_out
-        arm_params[b_r + 14] = (L1, L2, L1p)
-        arm_params[b_r + 15] = (L2p, theta, fore_tw)
-        arm_params[b_r + 16] = (prox_tw, theta_sh, sh_tw_exit)
-        arm_params[b_r + 17] = W
-        arm_params[b_r + 18] = o_sh_c
-        arm_params[b_r + 19] = o_sh_u
-        arm_params[b_r + 20] = h_sh
-        arm_params[b_r + 21] = o_sh0
-        arm_params[b_r + 22] = h_sh0
-        arm_params[b_r + 23] = m_bis_sh
-        arm_params[b_r + 24] = b_out_sh
-        arm_params[b_r + 25] = (d_sh, R_sh, 0.0)
-        arm_params[b_r + 26] = C_sh
-        arm_params[b_r + 27] = t_cl
-
-    vidx_l, vidx_r = _get_cached_arm_vert_lists(body)
-    s_verts = deform_bare_body_numba(
-        dqs_verts,
-        m_data.sim_verts,
-        m_data.bone_ids,
-        m_data.bone_weights,
-        vidx_l,
-        vidx_r,
-        arm_params,
-        arm_quats,
-        chest_axes,
-        bone_cfg,
-        ar,
+    s_verts = apply_elbow_bisector_contact_numba(
+        s_verts, m_data.sim_verts, body.body_region_id, arm_frames, ar, 0,
     )
 
-    # Smooth volume-preserving fairing across the glenohumeral fold + tangent arches on raised arms
-    s_verts = taubin_smooth_numba(
-        s_verts, body.nbr_offsets, body.nbr_indices, body.smooth_weights, 3, 0.28, -0.292,
-    )
-    if len(body.sh_arch_idx) > 0:
-        s_verts = enforce_shoulder_arch_numba(
-            s_verts,
-            body.sh_arch_idx, body.sh_arch_side, body.sh_arch_t, body.sh_arch_w,
-            posed_arm_pts[4], posed_arm_pts[0], posed_arm_pts[1],
-            posed_arm_pts[5], posed_arm_pts[2], posed_arm_pts[3],
-            ar, chest_right, chest_up, chest_fwd,
-        )
-    if len(body.ax_arch_idx) > 0:
-        s_verts = enforce_axilla_arch_numba(
-            s_verts,
-            body.ax_arch_idx, body.ax_arch_side, body.ax_arch_t, body.ax_arch_w,
-            posed_arm_pts[0], posed_arm_pts[1], posed_arm_pts[2], posed_arm_pts[3],
-            ar, chest_right, chest_up, chest_fwd,
-        )
-    if len(body.armpit_fair_idx) > 0:
+    # Stage 4: Pose-gated adducted-armpit crease smoothing (strictly 0 at Rest!), ribcage anti-clip, & hand fairing
+    if sh_deflect_max > 0.08 and len(body.armpit_fair_idx) > 0:
+        u_pit = min(1.0, (sh_deflect_max - 0.08) / 0.25)
+        lam_pit = 0.44 * (u_pit * u_pit * (3.0 - 2.0 * u_pit))
         s_verts = enforce_armpit_smooth_numba(
             s_verts, body.nbr_offsets, body.nbr_indices,
             body.armpit_fair_idx, body.armpit_fair_side, body.armpit_fair_pit_w, body.armpit_fair_top_w,
             posed_arm_pts[0], posed_arm_pts[1], posed_arm_pts[2], posed_arm_pts[3],
-            chest_up, 14, 0.42,
+            chest_up, 14, lam_pit,
         )
 
     s_verts = project_bare_arms_outside_ribcage_numba(
@@ -2374,10 +2268,6 @@ def deform_bare_body_3d(
     if apply_hand_psd and len(body.hand_fair_weights) > 0:
         s_verts = taubin_smooth_numba(
             s_verts, body.nbr_offsets, body.nbr_indices, body.hand_fair_weights, 2, 0.20, -0.208,
-        )
-    if body.rest_edge_avg is not None and len(body.nbr_offsets) == len(s_verts) + 1:
-        s_verts = smooth_compressed_skin_numba(
-            s_verts, body.rest_edge_avg, body.nbr_offsets, body.nbr_indices, body.body_region_id, 2, 0.22, -0.226,
         )
 
     return s_verts, posed_arm_pts[:8], dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
