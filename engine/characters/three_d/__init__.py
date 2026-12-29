@@ -25,6 +25,7 @@ from .anatomy_tissue import (
 from .cor_skinning import (
     apply_csr_stencil_numba,
     apply_elbow_bisector_contact_numba,
+    apply_shoulder_ball_socket_numba,
     apply_leg_anatomy_numba,
     build_catmull_clark_stencil_csr,
     compute_joint_crease_contact_ao_numba,
@@ -212,6 +213,7 @@ __all__ = [
     "apply_csr_stencil_numba",
     "apply_delta_mush_numba",
     "apply_elbow_bisector_contact_numba",
+    "apply_shoulder_ball_socket_numba",
     "apply_leg_anatomy_numba",
     "apply_fascia_skin_slide_numba",
     "apply_ribcage_breathing_numba",

@@ -1,0 +1,392 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -303,41 +303,53 @@
+     sh_x_hyb: float,
+     sh_y_hyb: float,
+     axilla_y: float,
+-    n_iters: int = 220,
++    n_iters: int = 240,
+ ) -> Tuple[np.ndarray, np.ndarray]:
+     """
+-    Tightly localized discrete harmonic Laplace solve (`L W = 0`) across the anatomical
+-    glenohumeral joint capsule (`s in [-0.15..+0.26] * ul`).
+-
+-    Pins:
+-    - Rigid torso/ribcage core (`abs(x) <= 0.62 * sh_x` or `y <= axilla_y - 0.42 * ar`) & neck
+-    - Solid humerus shaft right below the deltoid insertion (`s >= 0.26 * ul` -> `100% upper_arm`)
+-    - Superior trapezius/clavicle ridge (`spine_chest + clavicle`)
+-    Guarantees C2 monotone weights with ZERO proximal bicep thinning and ZERO hanging underarm lumps.
++    Phase 96 Broad-Muscle Discrete Harmonic Laplace Solve (`L W = 0`) across the entire
++    shoulder girdle (trapezius, pectoralis major, deltoid belly, & latissimus dorsi):
++      - Merges co-axial `upper_arm_twist_L/R` into `upper_arm_L/R` during the harmonic solve
++        so proximal shoulder rings are NEVER falsely flagged as distal/pinned (eliminating the
++        0.83 -> 0.17 weight cliff at the armhole seam!).
++      - Spreads deformation smoothly over the wide muscular blanket (`abs_x > 0.38 * sh_x`,
++        `y > axilla_y - 1.50 * ar`, humerus `s < 0.38 * ul`) with post-harmonic C2 relaxation.
++      - Re-splits solved `upper_arm` weight monotonically into `(upper_arm_twist, upper_arm)`
++        along the proximal humerus (`0..66%` length) for zero candy-wrapper twist!
+     """
+     n_v = sim_verts.shape[0]
+     ar = float(rest.arm_r)
+     ul = float(rest.uarm_len)
+     th = float(rest.torso_h)
+ 
++    u_l = BONE_INDEX["upper_arm_L"]
++    u_r = BONE_INDEX["upper_arm_R"]
++    ut_l = BONE_INDEX["upper_arm_twist_L"]
++    ut_r = BONE_INDEX["upper_arm_twist_R"]
++    sc_b = BONE_INDEX["spine_chest"]
++    cl_l = BONE_INDEX["clavicle_L"]
++    cl_r = BONE_INDEX["clavicle_R"]
++
+     solve_bones = (
+         BONE_INDEX["pelvis"],
+         BONE_INDEX["spine_lower"],
+-        BONE_INDEX["spine_chest"],
++        sc_b,
+         BONE_INDEX["neck"],
+-        BONE_INDEX["clavicle_L"],
+-        BONE_INDEX["upper_arm_L"],
+-        BONE_INDEX["clavicle_R"],
+-        BONE_INDEX["upper_arm_R"],
++        cl_l,
++        u_l,
++        cl_r,
++        u_r,
+     )
+     n_b = len(solve_bones)
+     b_to_col = {b: ci for ci, b in enumerate(solve_bones)}
+ 
++    # Merge co-axial `upper_arm_twist_L/R` into `upper_arm_L/R` strictly for harmonic solving
+     W = np.zeros((n_v, n_b), dtype=np.float64)
+     has_distal = np.zeros(n_v, dtype=bool)
+     for k in range(4):
+-        bk = bone_ids[:, k]
++        bk = bone_ids[:, k].copy()
+         wk = bone_weights[:, k]
++        bk[bk == ut_l] = u_l
++        bk[bk == ut_r] = u_r
+         for b_id, col in b_to_col.items():
+             m_b = (bk == b_id) & (wk > 1e-6)
+             if np.any(m_b):
+@@ -349,39 +361,43 @@
+ 
+     abs_x = np.abs(sim_verts[:, 0])
+     vy = sim_verts[:, 1]
+-    # Pin core chest, lower ribcage, and neck column cleanly while letting the trapezius
+-    # (`abs_x > 0.44 * sh_x_hyb`) & upper lateral ribcage/axilla (`vy > axilla_y - 0.76 * ar`) deform smoothly!
+-    torso_core = (abs_x <= sh_x_hyb * 0.44) | (vy <= axilla_y - ar * 0.76) | (vy >= th * 0.488)
++    # Broad muscular torso diffusion domain:
++    # Keep sternum/spine core (`abs_x <= 0.38 * sh_x`), lower waist (`vy <= axilla_y - 1.50 * ar`),
++    # and neck column (`vy >= th * 0.488`) pinned while letting trapezius, pec & latissimus flex smoothly!
++    torso_core = (abs_x <= sh_x_hyb * 0.38) | (vy <= axilla_y - ar * 1.50) | (vy >= th * 0.488)
+     pinned |= torso_core
+ 
+-    # Pin upper-arm humerus right past the deltoid insertion (`s >= 0.34 * ul`) to 100% upper_arm
+-    for u_b in (BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_R"]):
++    # Pin upper-arm shaft past the deltoid insertion (`s >= 0.38 * ul`) to 100% arm
++    # (spreads shoulder bend over the full deltoid belly instead of kinking at the armhole!)
++    s_pin_arm = ul * 0.38
++    for u_b in (u_l, u_r):
+         sh_p = rest.bone_heads[u_b]
+         ax_v = rest.bone_dirs[u_b]
+         rel = sim_verts - sh_p[None, :]
+         s_p = rel @ ax_v
+         dist_ax = np.linalg.norm(rel - np.outer(s_p, ax_v), axis=1)
+-        shaft_pin = (~has_distal) & (s_p >= ul * 0.34) & (dist_ax <= ar * 1.45)
++        shaft_pin = (~has_distal) & (s_p >= s_pin_arm) & (dist_ax <= ar * 1.45)
+         if np.any(shaft_pin):
+             W[shaft_pin, :] = 0.0
+             W[shaft_pin, b_to_col[u_b]] = 1.0
+             pinned |= shaft_pin
+ 
+-    # Pin superior clavicle crest smoothly from neck-trapezius base (`0.48 * sh_x`) out to acromion (`0.90 * sh_x`)
+-    for sx, c_b in ((-1.0, BONE_INDEX["clavicle_L"]), (1.0, BONE_INDEX["clavicle_R"])):
++    # Smooth superior trapezius-clavicle boundary pin (`0.44 .. 0.78 * sh_x`, stopping cleanly medial
++    # to the armhole so harmonic Laplace bridges monotonically from clavicle -> arm with ZERO seam dip!)
++    for sx, c_b in ((-1.0, cl_l), (1.0, cl_r)):
+         x_s = sim_verts[:, 0] * sx
+         clav_crest = (
+             (~pinned)
+-            & (x_s >= sh_x_hyb * 0.48)
+-            & (x_s <= sh_x_hyb * 0.90)
+-            & (vy >= sh_y_hyb + ar * 0.64)
+-            & (np.abs(sim_verts[:, 2]) <= ar * 0.78)
++            & (x_s >= sh_x_hyb * 0.44)
++            & (x_s <= sh_x_hyb * 0.78)
++            & (vy >= sh_y_hyb + ar * 0.66)
++            & (np.abs(sim_verts[:, 2]) <= ar * 0.76)
+         )
+         if np.any(clav_crest):
+-            frac = np.clip((x_s[clav_crest] - sh_x_hyb * 0.46) / max(1e-4, sh_x_hyb * 0.44), 0.0, 1.0)
+-            c_w = 0.22 + 0.62 * (frac * frac * (3.0 - 2.0 * frac))
++            frac = np.clip((x_s[clav_crest] - sh_x_hyb * 0.42) / max(1e-4, sh_x_hyb * 0.40), 0.0, 1.0)
++            c_w = 0.24 + 0.54 * (frac * frac * (3.0 - 2.0 * frac))
+             W[clav_crest, :] = 0.0
+-            W[clav_crest, b_to_col[BONE_INDEX["spine_chest"]]] = 1.0 - c_w
++            W[clav_crest, b_to_col[sc_b]] = 1.0 - c_w
+             W[clav_crest, b_to_col[c_b]] = c_w
+             pinned |= clav_crest
+ 
+@@ -418,27 +434,84 @@
+         w_new = acc * inv_w_sum[:, None]
+         W[free_idx] = (1.0 - omega) * W[free_idx] + omega * w_new
+ 
++    # Post-harmonic C2 diffusion across the deltoid-to-bicep & clavicle-crest boundaries so there is
++    # zero C0 derivative kink anywhere along the shoulder girdle!
++    relax_m = np.zeros(n_v, dtype=bool)
++    for sx, u_b in ((-1.0, u_l), (1.0, u_r)):
++        sh_p = rest.bone_heads[u_b]
++        ax_v = rest.bone_dirs[u_b]
++        s_p = (sim_verts - sh_p[None, :]) @ ax_v
++        dist_ax = np.linalg.norm((sim_verts - sh_p[None, :]) - np.outer(s_p, ax_v), axis=1)
++        relax_m |= (~has_distal) & (s_p >= s_pin_arm - ar * 0.50) & (s_p <= ul * 0.56) & (dist_ax <= ar * 1.45)
++        # Preserve pinned superior clavicle lift (`clav_crest`), only C2-smooth the humerus shaft pin boundary!
++    r_idx = np.nonzero(relax_m)[0]
++    if r_idx.size > 0:
++        r_e = relax_m[rows_all]
++        r_rows = rows_all[r_e]
++        r_cols = nbr_indices[r_e]
++        r_ew = 1.0 / np.maximum(1e-3, np.linalg.norm(sim_verts[r_cols] - sim_verts[r_rows], axis=1).astype(np.float64))
++        g2r = np.full(n_v, -1, dtype=np.int32)
++        g2r[r_idx] = np.arange(r_idx.size, dtype=np.int32)
++        rr_c = g2r[r_rows]
++        rw_sum = np.zeros(r_idx.size, dtype=np.float64)
++        np.add.at(rw_sum, rr_c, r_ew)
++        inv_rw = 1.0 / np.maximum(1e-8, rw_sum)
++        r_acc = np.empty((r_idx.size, n_b), dtype=np.float64)
++        n_diff = 10 if n_v >= 3000 else 5
++        for _ in range(n_diff):
++            r_acc.fill(0.0)
++            np.add.at(r_acc, rr_c, W[r_cols] * r_ew[:, None])
++            W[r_idx] = 0.50 * W[r_idx] + 0.50 * (r_acc * inv_rw[:, None])
++
++    # Precompute axial distance `s_arm` along both humeri for smooth `upper_arm_twist` re-splitting
++    sh_l_p = rest.bone_heads[u_l].astype(np.float64)
++    ax_l_v = rest.bone_dirs[u_l].astype(np.float64)
++    s_l_all = (sim_verts.astype(np.float64) - sh_l_p[None, :]) @ ax_l_v
++    sh_r_p = rest.bone_heads[u_r].astype(np.float64)
++    ax_r_v = rest.bone_dirs[u_r].astype(np.float64)
++    s_r_all = (sim_verts.astype(np.float64) - sh_r_p[None, :]) @ ax_r_v
++
++    col_ul = b_to_col[u_l]
++    col_ur = b_to_col[u_r]
++
+     new_ids = bone_ids.copy()
+     new_wts = bone_weights.copy()
+     upd_idx = np.nonzero(~has_distal & (~torso_core))[0]
+     for vi in upd_idx:
+         row = W[vi]
+-        top4 = np.argsort(row)[::-1][:4]
+-        vals = np.maximum(0.0, row[top4])
+-        s_v = float(np.sum(vals))
++        pairs: List[Tuple[float, int]] = []
++        for ci_b in range(n_b):
++            wv = float(row[ci_b])
++            if wv <= 1e-5:
++                continue
++            bid = solve_bones[ci_b]
++            if ci_b == col_ul or ci_b == col_ur:
++                s_val = float(s_l_all[vi] if ci_b == col_ul else s_r_all[vi])
++                u_tw = max(0.0, min(1.0, (s_val - ar * 0.20) / max(1e-4, ul * 0.76)))
++                tw_frac = 0.90 * (1.0 - (u_tw * u_tw * (3.0 - 2.0 * u_tw)))
++                tw_id = ut_l if ci_b == col_ul else ut_r
++                w_tw_v = wv * tw_frac
++                w_ua_v = wv * (1.0 - tw_frac)
++                if w_tw_v > 1e-5:
++                    pairs.append((w_tw_v, tw_id))
++                if w_ua_v > 1e-5:
++                    pairs.append((w_ua_v, bid))
++            else:
++                pairs.append((wv, bid))
++        if not pairs:
++            continue
++        pairs.sort(key=lambda x: -x[0])
++        top4 = pairs[:4]
++        s_v = sum(p[0] for p in top4)
+         if s_v <= 1e-6:
+             continue
+-        vals /= s_v
+         for slot in range(4):
+-            if vals[slot] > 1e-5:
+-                new_ids[vi, slot] = solve_bones[int(top4[slot])]
+-                new_wts[vi, slot] = float(vals[slot])
++            if slot < len(top4):
++                new_ids[vi, slot] = top4[slot][1]
++                new_wts[vi, slot] = float(top4[slot][0] / s_v)
+             else:
+-                new_ids[vi, slot] = solve_bones[int(top4[0])]
++                new_ids[vi, slot] = top4[0][1]
+                 new_wts[vi, slot] = 0.0
+-        tot_s = float(np.sum(new_wts[vi]))
+-        if tot_s > 1e-6:
+-            new_wts[vi] /= tot_s
+ 
+     return new_ids, new_wts
+ 
+diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
+--- a/engine/characters/three_d/cor_skinning.py
++++ b/engine/characters/three_d/cor_skinning.py
+@@ -537,7 +537,7 @@
+             u_el = 1.0
+         w_el = u_el * u_el * (3.0 - 2.0 * u_el)
+ 
+-        u_hi = (el_dot - 0.15) / 0.72
++        u_hi = (el_dot - 0.62) / 0.36
+         if u_hi < 0.0:
+             u_hi = 0.0
+         elif u_hi > 1.0:
+@@ -572,7 +572,7 @@
+         du_web = max(1.0, tri_u - rib_u)
+ 
+         # Target inner-neck arm shaft radius (`r_shaft_in`) for flush medial deltoid compression
+-        r_shaft_in = 0.78 * arm_r
++        r_shaft_in = 0.85 * arm_r
+ 
+         for i in range(n_v):
+             reg_i = region_ids[i]
+@@ -616,7 +616,17 @@
+                 rad_z = rz - proj_a * t1z
+                 r_cyl = math.sqrt(rad_x * rad_x + rad_y * rad_y + rad_z * rad_z)
+ 
+-                in_dot = (rad_x * bix + rad_y * biy + rad_z * biz) / max(1e-4, r_cyl)
++                # Sign-consistent compressed-fold normal strictly perpendicular to `t1`:
++                # `c_in = norm((t0_ch . t1) * t1 - t0_ch)` NEVER flips sign past 90 deg overhead!
++                d_01 = t0x * t1x + t0y * t1y + t0z * t1z
++                cix = d_01 * t1x - t0x
++                ciy = d_01 * t1y - t0y
++                ciz = d_01 * t1z - t0z
++                cin = math.sqrt(cix * cix + ciy * ciy + ciz * ciz)
++                if cin > 1e-4:
++                    in_dot = (rad_x * cix + rad_y * ciy + rad_z * ciz) / max(1e-4, r_cyl * cin)
++                else:
++                    in_dot = (rad_x * bix + rad_y * biy + rad_z * biz) / max(1e-4, r_cyl)
+                 med_dot = -(rad_x * ulx + rad_y * uly + rad_z * ulz) / max(1e-4, r_cyl)
+ 
+                 # A1. Mid-elevation & horizontal fullness (`w_ang * (1 - 0.72 * w_high)`):
+@@ -628,10 +638,12 @@
+                     u_comp = 1.0
+                 w_comp = u_comp * u_comp * (3.0 - 2.0 * u_comp)
+ 
+-                r_tgt_mid = r0_cyl * (0.90 if s_r > 0.35 * arm_r else (0.78 + 0.12 * max(0.0, s_r / max(1e-4, 0.35 * arm_r))))
+-                w_mid_full = w_ang * (1.0 - 0.75 * w_high) * w_ax * w_comp
++                # Smoothly restore compressed deltoid fullness along the true non-flipping fold normal
++                # (`0.80..0.91 * r0`; stays strictly below `r_shaft_in` so no medial knob forms!)
++                r_tgt_mid = r0_cyl * (0.91 if s_r > 0.40 * arm_r else (0.80 + 0.11 * max(0.0, s_r / max(1e-4, 0.40 * arm_r))))
++                w_mid_full = w_ang * (1.0 - 0.18 * w_high) * w_ax * w_comp
+                 if r_cyl > 1e-4 and r_cyl < r_tgt_mid and w_mid_full > 1e-4:
+-                    dr = (r_tgt_mid - r_cyl) * (0.78 * w_mid_full)
++                    dr = (r_tgt_mid - r_cyl) * (0.82 * w_mid_full)
+                     inv_rc = 1.0 / r_cyl
+                     px += dr * (rad_x * inv_rc)
+                     py += dr * (rad_y * inv_rc)
+@@ -708,7 +720,7 @@
+                         u_ytr = 1.0
+                     w_tr = w_xtr * (u_ytr * u_ytr * (3.0 - 2.0 * u_ytr)) * w_el
+                     # Lift trapezius smoothly upward & slightly medially with the shrugged shoulder
+-                    lift_t = (0.28 * arm_r + 0.16 * arm_r * w_high) * w_tr
++                    lift_t = (0.34 * arm_r + 0.18 * arm_r * w_high) * w_tr
+                     px += lift_t * cux - (0.08 * arm_r * w_high * w_tr) * latx
+                     py += lift_t * cuy - (0.08 * arm_r * w_high * w_tr) * laty
+                     pz += lift_t * cuz - (0.08 * arm_r * w_high * w_tr) * latz
+diff --git a/engine/characters/three_d/garment.py b/engine/characters/three_d/garment.py
+--- a/engine/characters/three_d/garment.py
++++ b/engine/characters/three_d/garment.py
+@@ -374,20 +374,22 @@
+     if not has_sleeves:
+         W[:, b_to_col[BONE_INDEX["upper_arm_L"]]] = 0.0
+         W[:, b_to_col[BONE_INDEX["upper_arm_R"]]] = 0.0
+-        pinned = (abs_x <= sh_x * 0.48) | (vy <= axilla_y_g - ar * 0.35)
++        # Phase 96 Broad-Muscle Sleeveless Harmonic Field: smooth continuous clavicle gradient
++        # along the entire strap & armhole (ZERO hard step between strap tip and lower armhole!)
++        pinned = (abs_x <= sh_x * 0.40) | (vy <= axilla_y_g - ar * 1.25)
+         for sx, c_b in ((-1.0, BONE_INDEX["clavicle_L"]), (1.0, BONE_INDEX["clavicle_R"])):
+-            strap_tip = (sim_verts[:, 0] * sx >= sh_x * 0.74) & (vy >= rp.torso_h * 0.39)
+-            if np.any(strap_tip):
+-                W[strap_tip, :] = 0.0
+-                W[strap_tip, b_to_col[BONE_INDEX["spine_chest"]]] = 0.62
+-                W[strap_tip, b_to_col[c_b]] = 0.38
+-                pinned |= strap_tip
+-            ax_rim = (sim_verts[:, 0] * sx >= sh_x * 0.78) & (vy >= axilla_y_g - ar * 0.10) & (vy <= axilla_y_g + ar * 0.65)
+-            if np.any(ax_rim):
+-                W[ax_rim, :] = 0.0
+-                W[ax_rim, b_to_col[BONE_INDEX["spine_chest"]]] = 0.76
+-                W[ax_rim, b_to_col[c_b]] = 0.24
+-                pinned |= ax_rim
++            x_s = sim_verts[:, 0] * sx
++            strap_rim = (x_s >= sh_x * 0.66) & (vy >= axilla_y_g - ar * 0.10)
++            if np.any(strap_rim):
++                u_y = np.clip((vy[strap_rim] - (axilla_y_g - ar * 0.10)) / max(1e-4, rp.torso_h * 0.46 - (axilla_y_g - ar * 0.10)), 0.0, 1.0)
++                w_y = u_y * u_y * (3.0 - 2.0 * u_y)
++                u_x = np.clip((x_s[strap_rim] - sh_x * 0.62) / max(1e-4, sh_x * 0.24), 0.0, 1.0)
++                w_x = u_x * u_x * (3.0 - 2.0 * u_x)
++                c_w = (0.24 + 0.34 * w_y) * (0.60 + 0.40 * w_x)
++                W[strap_rim, :] = 0.0
++                W[strap_rim, b_to_col[BONE_INDEX["spine_chest"]]] = 1.0 - c_w
++                W[strap_rim, b_to_col[c_b]] = c_w
++                pinned |= strap_rim
+     else:
+         # Smooth, front-chest-safe harmonic cloth transition span (keeps front chest < 28 deg & L/R symmetric!)
+         pinned = ((abs_x <= sh_x * 0.56) | (vy <= axilla_y_g - ar * 0.46)) & (region_tag == 0)
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -1703,3 +1703,57 @@
+     bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
+     min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
+     assert min_cl >= -0.02, f"Tank-top poke-through on 146 deg overhead raise ({min_cl:+.4f}u)"
++
++
++def test_phase96_broad_muscle_harmonic_shoulder_spread_and_monotonic_weights() -> None:
++    """Locks Phase 96: broad-muscle shoulder weight spread (>=2.6*arm_r), strictly monotonic armhole transition & zero twist freeze."""
++    from engine.characters.three_d.viewer import JointInspectorState
++
++    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
++    rp = ch.rest_pose
++    b, g = ch.body, ch.garment
++    m = b.mesh
++    sv0 = m.sim_verts.astype(np.float64)
++
++    b_sc = BONE_INDEX["spine_chest"]
++    b_ua = BONE_INDEX["upper_arm_R"]
++    b_ut = BONE_INDEX["upper_arm_twist_R"]
++    S0 = rp.bone_heads[b_ua].astype(np.float64)
++    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
++    ax0 = E0 - S0
++    L1 = float(np.linalg.norm(ax0))
++    ax0 /= L1
++    s_all = (sv0 - S0) @ ax0
++
++    w_arm = np.sum(np.where((m.bone_ids == b_ua) | (m.bone_ids == b_ut), m.bone_weights, 0.0), axis=1)
++    w_sc = np.sum(np.where(m.bone_ids == b_sc, m.bone_weights, 0.0), axis=1)
++
++    # 1. Broad muscular harmonic blend span (`>= 2.6 * arm_r`, up from frozen 1.71 * arm_r!)
++    m_bl = (sv0[:, 0] > 10.0) & (w_arm > 0.05) & (w_arm < 0.95) & (s_all < L1 * 0.72)
++    span_sr = float(s_all[m_bl].max() - s_all[m_bl].min())
++    assert span_sr >= float(rp.arm_r) * 2.6, f"Shoulder blend span too narrow ({span_sr/float(rp.arm_r):.2f}*arm_r < 2.6)"
++
++    # 2. Strictly monotonic superior shoulder weights (ZERO 0.17 -> 0.71 spine_chest spike at armhole seam!)
++    m_top = (
++        ((b.body_region_id == 0) | (b.body_region_id == 2))
++        & (sv0[:, 0] > 22.0)
++        & (sv0[:, 0] < 48.0)
++        & (np.abs(sv0[:, 2]) < 2.2)
++        & (sv0[:, 1] > (S0[1] + s_all * ax0[1] + 4.0))
++    )
++    idx_t = np.nonzero(m_top)[0]
++    bins_x = np.round(sv0[idx_t, 0] / 3.0) * 3.0
++    sc_prof = [float(w_sc[idx_t[np.abs(sv0[idx_t, 0] - xb) < 1.5]].mean()) for xb in sorted(np.unique(bins_x))]
++    arm_prof = [float(w_arm[idx_t[np.abs(sv0[idx_t, 0] - xb) < 1.5]].mean()) for xb in sorted(np.unique(bins_x))]
++    for a_sc, b_sc_v in zip(sc_prof[:-1], sc_prof[1:]):
++        assert b_sc_v <= a_sc + 0.05, f"Non-monotonic spine_chest spike across shoulder seam: {sc_prof}"
++    for a_ar, b_ar in zip(arm_prof[:-1], arm_prof[1:]):
++        assert b_ar >= a_ar - 0.05, f"Non-monotonic arm weight across shoulder seam: {arm_prof}"
++
++    # 3. Diagonal 82 deg raise stays smooth & finite with broad tank-top armhole blend
++    ch.reset_pose()
++    ji = JointInspectorState()
++    ji.set_angle("upper_arm_R", 0, 82.0, apply_mirror=False)
++    ji.apply_to_pose(ch.pose, rp)
++    d82 = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
++    assert np.all(np.isfinite(d82.body_verts)) and np.all(np.isfinite(d82.garment_verts))

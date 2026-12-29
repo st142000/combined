@@ -374,20 +374,22 @@ def _solve_harmonic_cloth_weights(
     if not has_sleeves:
         W[:, b_to_col[BONE_INDEX["upper_arm_L"]]] = 0.0
         W[:, b_to_col[BONE_INDEX["upper_arm_R"]]] = 0.0
-        pinned = (abs_x <= sh_x * 0.48) | (vy <= axilla_y_g - ar * 0.35)
+        # Phase 96 Broad-Muscle Sleeveless Harmonic Field: smooth continuous clavicle gradient
+        # along the entire strap & armhole (ZERO hard step between strap tip and lower armhole!)
+        pinned = (abs_x <= sh_x * 0.40) | (vy <= axilla_y_g - ar * 1.25)
         for sx, c_b in ((-1.0, BONE_INDEX["clavicle_L"]), (1.0, BONE_INDEX["clavicle_R"])):
-            strap_tip = (sim_verts[:, 0] * sx >= sh_x * 0.74) & (vy >= rp.torso_h * 0.39)
-            if np.any(strap_tip):
-                W[strap_tip, :] = 0.0
-                W[strap_tip, b_to_col[BONE_INDEX["spine_chest"]]] = 0.62
-                W[strap_tip, b_to_col[c_b]] = 0.38
-                pinned |= strap_tip
-            ax_rim = (sim_verts[:, 0] * sx >= sh_x * 0.78) & (vy >= axilla_y_g - ar * 0.10) & (vy <= axilla_y_g + ar * 0.65)
-            if np.any(ax_rim):
-                W[ax_rim, :] = 0.0
-                W[ax_rim, b_to_col[BONE_INDEX["spine_chest"]]] = 0.76
-                W[ax_rim, b_to_col[c_b]] = 0.24
-                pinned |= ax_rim
+            x_s = sim_verts[:, 0] * sx
+            strap_rim = (x_s >= sh_x * 0.66) & (vy >= axilla_y_g - ar * 0.10)
+            if np.any(strap_rim):
+                u_y = np.clip((vy[strap_rim] - (axilla_y_g - ar * 0.10)) / max(1e-4, rp.torso_h * 0.46 - (axilla_y_g - ar * 0.10)), 0.0, 1.0)
+                w_y = u_y * u_y * (3.0 - 2.0 * u_y)
+                u_x = np.clip((x_s[strap_rim] - sh_x * 0.62) / max(1e-4, sh_x * 0.24), 0.0, 1.0)
+                w_x = u_x * u_x * (3.0 - 2.0 * u_x)
+                c_w = (0.24 + 0.34 * w_y) * (0.60 + 0.40 * w_x)
+                W[strap_rim, :] = 0.0
+                W[strap_rim, b_to_col[BONE_INDEX["spine_chest"]]] = 1.0 - c_w
+                W[strap_rim, b_to_col[c_b]] = c_w
+                pinned |= strap_rim
     else:
         # Smooth, front-chest-safe harmonic cloth transition span (keeps front chest < 28 deg & L/R symmetric!)
         pinned = ((abs_x <= sh_x * 0.56) | (vy <= axilla_y_g - ar * 0.46)) & (region_tag == 0)

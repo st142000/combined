@@ -455,6 +455,7 @@ def evaluate_skeleton_pose_3d_world(
 
     clav_override: Dict[int, np.ndarray] = {}
     uarm_comp: Dict[int, np.ndarray] = {}
+    uarm_shrug_scale: Dict[int, float] = {}
     if auto_twist:
         for is_l_c, ck_c, uk_c in ((True, "clavicle_L", "upper_arm_L"), (False, "clavicle_R", "upper_arm_R")):
             cb_c, ub_c = BONE_INDEX[ck_c], BONE_INDEX[uk_c]
@@ -469,10 +470,12 @@ def evaluate_skeleton_pose_3d_world(
             d1_c /= max(1e-8, float(np.linalg.norm(d1_c)))
             el_rise = max(0.0, float(d1_c[1] - d0_c[1]))
             pro_fwd = max(0.0, float(d1_c[2] - d0_c[2]))
-            el_deg = max(0.0, min(26.0, (el_rise - 0.18) * 28.0))
-            pro_deg = max(0.0, min(18.0, (pro_fwd - 0.14) * 22.0))
+            # Phase 94 Progressive 2:1 Scapulohumeral Rhythm: clavicle elevates smoothly up to 34 deg
+            # on full overhead raises (150-165 deg), sharing load with the glenohumeral ball socket!
+            el_deg = max(0.0, min(34.0, (el_rise - 0.14) * 32.0))
+            pro_deg = max(0.0, min(20.0, (pro_fwd - 0.12) * 24.0))
             breath_el = 1.35 * max(-1.0, min(1.0, float(getattr(pose, "breath", 0.0))))
-            el_tot = max(-1.5, min(26.5, el_deg + breath_el))
+            el_tot = max(-1.5, min(34.5, el_deg + breath_el))
             if abs(el_tot) > 0.08 or pro_deg > 0.2:
                 sx_c = -1.0 if is_l_c else 1.0
                 q_el = axis_angle_to_quat((0.0, 0.0, 1.0), sx_c * el_tot)
@@ -480,6 +483,11 @@ def evaluate_skeleton_pose_3d_world(
                 q_cl_auto = normalize_quat(quat_mul(q_pr, q_el))
                 clav_override[cb_c] = q_cl_auto
                 uarm_comp[ub_c] = quat_conj(q_cl_auto)
+                # Phase 95: Subtle medial clavicle shrug past ~105 deg overhead raise (`el_rise > 0.90`)
+                # aligns the raised humerus naturally closer to the head/ear like Pixar/real anatomy!
+                if el_rise > 0.90:
+                    u_shg = min(1.0, (el_rise - 0.90) / 0.65)
+                    uarm_shrug_scale[ub_c] = 1.0 - 0.11 * (u_shg * u_shg * (3.0 - 2.0 * u_shg))
 
     for bi in BONE_TOPO_ORDER:
         q_loc = clav_override[bi] if bi in clav_override else normalize_quat(pose.local_quats[bi])
@@ -494,6 +502,8 @@ def evaluate_skeleton_pose_3d_world(
             rest_off = rest.bone_heads[bi] - rest.bone_heads[pi]
             if bi == b_pelvis:
                 rest_off = rest_off + pose.pelvis_offset
+            elif bi in uarm_shrug_scale:
+                rest_off = rest_off * np.float32(uarm_shrug_scale[bi])
             posed_heads[bi] = posed_heads[pi] + quat_rotate_vec(q_par, rest_off)
             posed_quats[bi] = normalize_quat(quat_mul(q_par, q_loc))
 

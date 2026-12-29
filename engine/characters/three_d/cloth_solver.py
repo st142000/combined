@@ -2011,8 +2011,8 @@ def deform_layered_garment_3d(
         bn_live /= np.maximum(1e-6, np.linalg.norm(bn_live, axis=1, keepdims=True))
         p_hug = bp_live + bn_live * h0_clear
         th_f = max(1e-4, float(rp.torso_h))
-        u_hug = np.clip((cm.sim_verts[:, 1] - th_f * 0.08) / (th_f * 0.20), 0.0, 1.0)
-        w_hug = (u_hug * u_hug * (3.0 - 2.0 * u_hug) * 0.90)[:, None].astype(np.float32)
+        u_hug = np.clip((cm.sim_verts[:, 1] - th_f * 0.04) / (th_f * 0.18), 0.0, 1.0)
+        w_hug = (u_hug * u_hug * (3.0 - 2.0 * u_hug) * 0.95)[:, None].astype(np.float32)
         kin_c = (kin_c * (1.0 - w_hug) + p_hug * w_hug).astype(np.float32)
 
     teth_eff = cm.tether_stiffness

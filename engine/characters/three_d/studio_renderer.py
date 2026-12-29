@@ -445,6 +445,53 @@ def _build_joint_crease_ao_frames(
     return frames
 
 
+def _build_ball_socket_crease_ao_frames(
+    rp: Any,
+    posed_heads: np.ndarray,
+    posed_quats: np.ndarray,
+    is_hip: bool = False,
+) -> np.ndarray:
+    """Builds `(2, 7, 3)` joint-crease AO frames for flexed shoulders (`is_hip=False`) or hips (`is_hip=True`)."""
+    frames = np.zeros((2, 7, 3), dtype=np.float32)
+    par_b = BONE_INDEX["pelvis" if is_hip else "spine_chest"]
+    q_par = posed_quats[par_b].astype(np.float32)
+    pairs = (
+        ((0, "thigh_L", "shin_L"), (1, "thigh_R", "shin_R"))
+        if is_hip
+        else ((0, "upper_arm_L", "lower_arm_L"), (1, "upper_arm_R", "lower_arm_R"))
+    )
+    for sd, j_k, c_k in pairs:
+        jb, cb = BONE_INDEX[j_k], BONE_INDEX[c_k]
+        J0 = rp.bone_heads[jb].astype(np.float64)
+        C0 = rp.bone_heads[cb].astype(np.float64)
+        ax0 = C0 - J0
+        L1 = max(1e-5, float(np.linalg.norm(ax0)))
+        ax0 /= L1
+        t0_p = quat_rotate_vec(q_par, ax0.astype(np.float32)).astype(np.float64)
+        t0_p /= max(1e-8, float(np.linalg.norm(t0_p)))
+        J = posed_heads[jb].astype(np.float64)
+        C = posed_heads[cb].astype(np.float64)
+        t1 = C - J
+        t1 /= max(1e-5, float(np.linalg.norm(t1)))
+        theta = math.acos(float(np.clip(np.dot(t0_p, t1), -0.99, 1.0)))
+        hv = np.cross(t0_p, t1)
+        hn = float(np.linalg.norm(hv))
+        if hn > 1e-4 and theta > 0.72:
+            h_ax = hv / hn
+            b_out = t0_p - t1
+            b_out /= max(1e-8, float(np.linalg.norm(b_out)))
+            n_bis = t0_p + t1
+            n_bis /= max(1e-8, float(np.linalg.norm(n_bis)))
+            frames[sd, 0] = J0 - ax0 * L1
+            frames[sd, 1] = ax0
+            frames[sd, 2] = J
+            frames[sd, 3] = b_out
+            frames[sd, 4] = n_bis
+            frames[sd, 5] = h_ax
+            frames[sd, 6] = (L1, theta, 1.0)
+    return frames
+
+
 class Character3DRenderer:
     """
     Standalone studio PBR ModernGL renderer & GPU cache for a `Character3D` instance.
@@ -919,6 +966,31 @@ class Character3DRenderer:
                     0,
                     0.76, 0.76, 0.79,
                 )
+            if d.posed_quats is not None:
+                sh_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=False)
+                if sh_ao_f[0, 6, 2] > 0.5 or sh_ao_f[1, 6, 2] > 0.5:
+                    body_ren_cols = compute_joint_crease_contact_ao_numba(
+                        d.body_verts,
+                        body.mesh.sim_verts[body.mesh.render_sim_idx],
+                        body_ren_cols,
+                        sh_ao_f,
+                        float(rp.arm_r),
+                        body.body_region_id[body.mesh.render_sim_idx],
+                        1,
+                        0.89, 0.82, 0.78,
+                    )
+                hip_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=True)
+                if hip_ao_f[0, 6, 2] > 0.5 or hip_ao_f[1, 6, 2] > 0.5:
+                    dyn_leg_cols = compute_joint_crease_contact_ao_numba(
+                        d.legs_verts,
+                        legs.mesh.sim_verts[legs.mesh.render_sim_idx],
+                        dyn_leg_cols,
+                        hip_ao_f,
+                        float(rp.leg_r),
+                        np.zeros(len(d.legs_verts), dtype=np.int32),
+                        0,
+                        0.82, 0.82, 0.85,
+                    )
 
         with shared_gl_context():
             m_body = st["mesh_body_skin"]

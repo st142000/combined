@@ -1,0 +1,774 @@
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -25,6 +25,7 @@
+ from .cor_skinning import (
+     apply_csr_stencil_numba,
+     apply_elbow_bisector_contact_numba,
++    apply_shoulder_ball_socket_numba,
+     apply_leg_anatomy_numba,
+     build_catmull_clark_stencil_csr,
+     compute_joint_crease_contact_ao_numba,
+@@ -212,6 +213,7 @@
+     "apply_csr_stencil_numba",
+     "apply_delta_mush_numba",
+     "apply_elbow_bisector_contact_numba",
++    "apply_shoulder_ball_socket_numba",
+     "apply_leg_anatomy_numba",
+     "apply_fascia_skin_slide_numba",
+     "apply_ribcage_breathing_numba",
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -55,6 +55,7 @@
+ )
+ from .cor_skinning import (
+     apply_elbow_bisector_contact_numba,
++    apply_shoulder_ball_socket_numba,
+     precompute_cor_pivots,
+     skin_cor_numba,
+ )
+@@ -965,6 +966,34 @@
+     return out
+ 
+ 
++def _precompute_body_cor_pivots(
++    rest_verts: np.ndarray,
++    sim_tris: np.ndarray,
++    bone_ids: np.ndarray,
++    bone_weights: np.ndarray,
++    rest_pose: SkeletonRestPose,
++) -> Tuple[np.ndarray, np.ndarray]:
++    """
++    Phase 94: Precomputes Disney CoR pivots for `BareBodyData`, merging co-axial
++    `upper_arm_twist_L/R` into `upper_arm_L/R` for similarity grouping and anchoring
++    3-bone shoulder socket pivots toward the true humeral head (eliminating 6u pivot drift!).
++    """
++    bids_m = bone_ids.copy()
++    u_l, u_r = BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_R"]
++    bids_m[bids_m == BONE_INDEX["upper_arm_twist_L"]] = u_l
++    bids_m[bids_m == BONE_INDEX["upper_arm_twist_R"]] = u_r
++    sc_b = BONE_INDEX["spine_chest"]
++    socket_anchors = (
++        (u_l, (sc_b, BONE_INDEX["clavicle_L"]), rest_pose.bone_heads[u_l], 0.78),
++        (u_r, (sc_b, BONE_INDEX["clavicle_R"]), rest_pose.bone_heads[u_r], 0.78),
++    )
++    return precompute_cor_pivots(
++        rest_verts, sim_tris, bids_m, bone_weights,
++        n_bones=len(rest_pose.bone_heads), sigma=0.10,
++        socket_anchors=socket_anchors,
++    )
++
++
+ def build_bare_anatomical_body(
+     config: Any,
+     scale_factor: float = 100.0,
+@@ -1335,6 +1364,7 @@
+     for is_l, portal_ring in ((True, portal_l), (False, portal_r)):
+         clav_b = BONE_INDEX["clavicle_L" if is_l else "clavicle_R"]
+         uarm_b = BONE_INDEX["upper_arm_L" if is_l else "upper_arm_R"]
++        uarm_tw_b = BONE_INDEX["upper_arm_twist_L" if is_l else "upper_arm_twist_R"]
+         larm_b = BONE_INDEX["lower_arm_L" if is_l else "lower_arm_R"]
+         twist_b = BONE_INDEX["forearm_twist_L" if is_l else "forearm_twist_R"]
+         hand_b = BONE_INDEX["hand_L" if is_l else "hand_R"]
+@@ -1444,8 +1474,8 @@
+ 
+             p1 = _herm(0.36)
+             p2 = _herm(0.70)
+-            w_init1 = {BONE_INDEX["spine_chest"]: 0.42, clav_b: 0.34, uarm_b: 0.24}
+-            w_init2 = {BONE_INDEX["spine_chest"]: 0.14, clav_b: 0.24, uarm_b: 0.62}
++            w_init1 = {BONE_INDEX["spine_chest"]: 0.42, clav_b: 0.34, uarm_tw_b: 0.24}
++            w_init2 = {BONE_INDEX["spine_chest"]: 0.14, clav_b: 0.24, uarm_tw_b: 0.46, uarm_b: 0.16}
+             ring_sh1.append(builder.add_vert(p1, w_init1, tether=0.82, ao=1.0))
+             ring_sh2.append(builder.add_vert(p2, w_init2, tether=0.90, ao=1.0))
+ 
+@@ -1463,9 +1493,9 @@
+         d_b1 = min(ul * 0.52, max(d_delt + ul * 0.14, ul * 0.44))
+         d_b2 = min(ul * 0.72, max(d_b1 + ul * 0.14, ul * 0.64))
+         stations_12 = [
+-            (delt_c,                         rt_d,                         rb_d,                         rz_d,                         {uarm_b: 0.92, clav_b: 0.08}, 0.96, False),
+-            (sh_pos + ax * d_b1,             ar * (0.93 + 0.03 * m_arm),   ar * (0.86 + 0.015 * m_arm),  ar * (0.88 + 0.025 * m_arm),  {uarm_b: 1.00},               1.00, False),
+-            (sh_pos + ax * d_b2,             ar * (0.88 + 0.02 * m_arm),   ar * (0.82 + 0.012 * m_arm),  ar * (0.82 + 0.015 * m_arm),  {uarm_b: 1.00},               1.00, False),
++            (delt_c,                         rt_d,                         rb_d,                         rz_d,                         {uarm_tw_b: 0.62, uarm_b: 0.30, clav_b: 0.08}, 0.96, False),
++            (sh_pos + ax * d_b1,             ar * (0.93 + 0.03 * m_arm),   ar * (0.86 + 0.015 * m_arm),  ar * (0.88 + 0.025 * m_arm),  {uarm_tw_b: 0.36, uarm_b: 0.64},               1.00, False),
++            (sh_pos + ax * d_b2,             ar * (0.88 + 0.02 * m_arm),   ar * (0.82 + 0.012 * m_arm),  ar * (0.82 + 0.015 * m_arm),  {uarm_tw_b: 0.12, uarm_b: 0.88},               1.00, False),
+             (sh_pos + ax * (ul * 0.83),      ar * (0.840 + 0.015 * m_arm), ar * (0.792 + 0.010 * m_arm), ar * 0.775,                   {uarm_b: 0.94, larm_b: 0.06}, 1.00, False),
+             (sh_pos + ax * (ul * 0.92),      ar * (0.818 + 0.015 * m_arm), ar * (0.776 + 0.008 * m_arm), ar * 0.748,                   {uarm_b: 0.76, larm_b: 0.24}, 1.00, False),
+             (elb_pos,                        ar * (0.805 + 0.015 * m_arm), ar * (0.770 + 0.008 * m_arm), ar * 0.735,                   {uarm_b: 0.50, larm_b: 0.50}, 1.00, True),
+@@ -1790,8 +1820,8 @@
+     b0_arr = mesh.bone_ids[:, 0]
+     hand_l_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_L") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
+     hand_r_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_R") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
+-    arm_l_bones = {BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"]}
+-    arm_r_bones = {BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"]}
++    arm_l_bones = {BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_twist_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"]}
++    arm_r_bones = {BONE_INDEX["upper_arm_R"], BONE_INDEX["upper_arm_twist_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"]}
+     body_region_id = np.zeros(n_sv, dtype=np.int8)
+     body_region_id[np.isin(b0_arr, list(arm_l_bones))] = 1
+     body_region_id[np.isin(b0_arr, list(arm_r_bones))] = 2
+@@ -2012,9 +2042,8 @@
+         _r_e_p = np.sqrt(_dx_e * _dx_e + _dy_e * _dy_e + _dz_e * _dz_e)
+         normal_protect_mask[(body_region_id == 5) & (_r_e_p < _er * 1.24)] = 1
+ 
+-    cor_pivots, has_cor = precompute_cor_pivots(
+-        mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights,
+-        n_bones=len(mesh.rest_pose.bone_heads), sigma=0.10,
++    cor_pivots, has_cor = _precompute_body_cor_pivots(
++        mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights, mesh.rest_pose,
+     )
+     dm_weights = build_body_delta_mush_weights(
+         body_region_id, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, n_diffuse=3,
+@@ -2228,9 +2257,8 @@
+     cor_pivots = body.cor_pivots
+     has_cor = body.has_cor
+     if cor_pivots is None or has_cor is None or len(cor_pivots) != len(sim_v_in):
+-        cor_pivots, has_cor = precompute_cor_pivots(
+-            m_data.sim_verts, m_data.sim_tris, m_data.bone_ids, m_data.bone_weights,
+-            n_bones=len(rp.bone_heads), sigma=0.10,
++        cor_pivots, has_cor = _precompute_body_cor_pivots(
++            m_data.sim_verts, m_data.sim_tris, m_data.bone_ids, m_data.bone_weights, rp,
+         )
+         body.cor_pivots = cor_pivots
+         body.has_cor = has_cor
+@@ -2281,8 +2309,9 @@
+             dm_data.rest_edge_len,
+         )
+ 
+-    # Stage 3: Anatomical Straight-Bone Elbow Bisector Flesh-on-Flesh Contact + Crisp Bony Olecranon
++    # Stage 3: Omni-Directional Shoulder Ball-Socket Fullness (Phase 94) + Elbow Y-Fold Contact
+     arm_frames = np.zeros((2, 10, 3), dtype=np.float32)
++    shoulder_frames = np.zeros((2, 8, 3), dtype=np.float32)
+     sh_deflect_max = 0.0
+     for sd, u_k, l_k, h_k, sh_i, el_i, wr_i in (
+         (0, "upper_arm_L", "lower_arm_L", "hand_L", 0, 1, 6),
+@@ -2310,6 +2339,19 @@
+         sh_ang = math.acos(float(np.clip(np.dot(t1, ax0_ch), -1.0, 1.0)))
+         if sh_ang > sh_deflect_max:
+             sh_deflect_max = sh_ang
++        if sh_ang > 0.18:
++            b_in_sh = t1 - float(np.dot(t1, ax0_ch)) * ax0_ch
++            b_in_n = float(np.linalg.norm(b_in_sh))
++            if b_in_n > 1e-4:
++                b_in_sh /= b_in_n
++                shoulder_frames[sd, 0] = S0
++                shoulder_frames[sd, 1] = ax0
++                shoulder_frames[sd, 2] = S
++                shoulder_frames[sd, 3] = t1
++                shoulder_frames[sd, 4] = ax0_ch
++                shoulder_frames[sd, 5] = b_in_sh
++                shoulder_frames[sd, 6] = chest_up
++                shoulder_frames[sd, 7] = (L1, sh_ang, 1.0)
+ 
+         theta = math.acos(float(np.clip(np.dot(t1, t2), -0.99, 1.0)))
+         hv = np.cross(t1, t2)
+@@ -2331,6 +2373,10 @@
+             arm_frames[sd, 8] = S
+             arm_frames[sd, 9] = W
+ 
++    if shoulder_frames[0, 7, 2] > 0.5 or shoulder_frames[1, 7, 2] > 0.5:
++        s_verts = apply_shoulder_ball_socket_numba(
++            s_verts, m_data.sim_verts, body.body_region_id, shoulder_frames, ar,
++        )
+     s_verts = apply_elbow_bisector_contact_numba(
+         s_verts, m_data.sim_verts, body.body_region_id, arm_frames, ar, 0,
+     )
+diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
+--- a/engine/characters/three_d/cor_skinning.py
++++ b/engine/characters/three_d/cor_skinning.py
+@@ -17,7 +17,7 @@
+ 
+ from collections import defaultdict
+ import math
+-from typing import Dict, List, Sequence, Tuple
++from typing import Dict, List, Optional, Sequence, Tuple
+ 
+ import numpy as np
+ 
+@@ -31,6 +31,7 @@
+     bone_weights: np.ndarray,
+     n_bones: int,
+     sigma: float = 0.10,
++    socket_anchors: Optional[Sequence[Tuple[int, Sequence[int], np.ndarray, float]]] = None,
+ ) -> Tuple[np.ndarray, np.ndarray]:
+     """
+     Precomputes per-vertex optimal Centers of Rotation `p_i*` via the closed-form
+@@ -137,6 +138,28 @@
+         if np.any(ok):
+             cor_pivots[va_i[ok]] = ((sim[ok] @ t_ctr[ct]) / den[ok, None]).astype(np.float32)
+             has_cor[va_i[ok]] = 1
++
++    # Phase 94: Anchor ball-socket transition pivots (shoulders & hips) smoothly toward the true
++    # skeletal ball-joint center `anchor_xyz` so 3-bone sockets never drift 5-6u above the humeral
++    # or femoral head! Keeps exact 0.0000u Rest identity while eliminating deltoid/hip socket collapse.
++    if socket_anchors:
++        for child_b, parent_bs, anchor_xyz, max_blend in socket_anchors:
++            cb = int(child_b)
++            if cb < 0 or cb >= n_bones or max_blend <= 1e-4:
++                continue
++            anc = np.asarray(anchor_xyz, dtype=np.float64).reshape(3)
++            w_ch = w_v[:, cb].astype(np.float64)
++            w_pa = np.zeros(len(rest_verts), dtype=np.float64)
++            for pb in parent_bs:
++                pbi = int(pb)
++                if 0 <= pbi < n_bones:
++                    w_pa += w_v[:, pbi].astype(np.float64)
++            m_sock = (has_cor == 1) & (w_ch > 0.02) & (w_pa > 0.02)
++            if np.any(m_sock):
++                b_fac = np.clip(4.0 * w_ch[m_sock] * w_pa[m_sock], 0.0, 1.0)
++                b_fac = (b_fac * b_fac * (3.0 - 2.0 * b_fac)) * float(max_blend)
++                p_cur = cor_pivots[m_sock].astype(np.float64)
++                cor_pivots[m_sock] = ((1.0 - b_fac[:, None]) * p_cur + b_fac[:, None] * anc[None, :]).astype(np.float32)
+ 
+     return cor_pivots, has_cor
+ 
+@@ -437,6 +460,167 @@
+ 
+ 
+ @jit_fast(cache=True)
++def apply_shoulder_ball_socket_numba(
++    verts: np.ndarray,
++    rest_verts: np.ndarray,
++    region_ids: np.ndarray,
++    shoulder_frames: np.ndarray,
++    arm_r: float,
++) -> np.ndarray:
++    """
++    Phase 94 Pixar Omni-Directional Shoulder Ball-Socket Deformer:
++      Restores true rounded glenohumeral ball fullness & smooth deltoid-to-trapezius / pectoral
++      transitions for ANY 3-DOF arm pose (overhead raise 125-160 deg, cross-chest hug, backward
++      extension, diagonal reach) with exact `0.0000u` displacement at Rest Pose!
++
++    `shoulder_frames`: `(2, 8, 3)` float32 per side `(L=0, R=1)`:
++      - row 0: `S0` (rest humeral head)
++      - row 1: `ax0` (rest unit humerus axis)
++      - row 2: `S` (posed humeral head)
++      - row 3: `t1` (posed unit humerus axis)
++      - row 4: `t0_ch` (rest humerus axis rotated into live chest frame)
++      - row 5: `bend_in` (unit direction toward compressed side of shoulder fold)
++      - row 6: `chest_up` (live chest `+Y` axis)
++      - row 7: `(L1, sh_ang_rad, active_flag)`
++    """
++    out = verts.copy()
++    n_v = out.shape[0]
++    if arm_r <= 1e-4 or n_v <= 0:
++        return out
++
++    for sd in range(2):
++        if shoulder_frames[sd, 7, 2] < 0.5:
++            continue
++        sh_ang = shoulder_frames[sd, 7, 1]
++        if sh_ang <= 0.18:
++            continue
++
++        reg_arm = 1 if sd == 0 else 2
++        sx = -1.0 if sd == 0 else 1.0
++        S0x, S0y, S0z = shoulder_frames[sd, 0, 0], shoulder_frames[sd, 0, 1], shoulder_frames[sd, 0, 2]
++        ax0x, ax0y, ax0z = shoulder_frames[sd, 1, 0], shoulder_frames[sd, 1, 1], shoulder_frames[sd, 1, 2]
++        Sx, Sy, Sz = shoulder_frames[sd, 2, 0], shoulder_frames[sd, 2, 1], shoulder_frames[sd, 2, 2]
++        t1x, t1y, t1z = shoulder_frames[sd, 3, 0], shoulder_frames[sd, 3, 1], shoulder_frames[sd, 3, 2]
++        t0x, t0y, t0z = shoulder_frames[sd, 4, 0], shoulder_frames[sd, 4, 1], shoulder_frames[sd, 4, 2]
++        bix, biy, biz = shoulder_frames[sd, 5, 0], shoulder_frames[sd, 5, 1], shoulder_frames[sd, 5, 2]
++        cux, cuy, cuz = shoulder_frames[sd, 6, 0], shoulder_frames[sd, 6, 1], shoulder_frames[sd, 6, 2]
++        L1 = shoulder_frames[sd, 7, 0]
++
++        u_ang = (sh_ang - 0.18) / 1.15
++        if u_ang > 1.0:
++            u_ang = 1.0
++        w_ang = u_ang * u_ang * (3.0 - 2.0 * u_ang)
++
++        el_dot = t1x * cux + t1y * cuy + t1z * cuz
++        el0_dot = t0x * cux + t0y * cuy + t0z * cuz
++        u_el = (el_dot - el0_dot - 0.25) / 1.05
++        if u_el < 0.0:
++            u_el = 0.0
++        elif u_el > 1.0:
++            u_el = 1.0
++        w_el = u_el * u_el * (3.0 - 2.0 * u_el)
++
++        for i in range(n_v):
++            reg_i = region_ids[i]
++            if reg_i != reg_arm and reg_i != 0:
++                continue
++            x0, y0, z0 = rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2]
++            if reg_i == 0 and (sx * x0 < 0.35 * abs(S0x) or abs(y0 - S0y) > 1.9 * arm_r):
++                continue
++
++            vx0 = x0 - S0x
++            vy0 = y0 - S0y
++            vz0 = z0 - S0z
++            s_r = vx0 * ax0x + vy0 * ax0y + vz0 * ax0z
++            if s_r < -1.15 * arm_r or s_r > L1 * 0.68:
++                continue
++
++            r0_sph = math.sqrt(vx0 * vx0 + vy0 * vy0 + vz0 * vz0)
++            rx0 = vx0 - s_r * ax0x
++            ry0 = vy0 - s_r * ax0y
++            rz0 = vz0 - s_r * ax0z
++            r0_cyl = math.sqrt(rx0 * rx0 + ry0 * ry0 + rz0 * rz0)
++
++            px, py, pz = out[i, 0], out[i, 1], out[i, 2]
++            rx = px - Sx
++            ry = py - Sy
++            rz = pz - Sz
++
++            # 1. Proximal Deltoid Spherical & Cylindrical Fullness Restoration (Region == Arm)
++            if reg_i == reg_arm and s_r > -0.35 * arm_r and s_r < L1 * 0.64:
++                u_s_lo = (s_r + 0.35 * arm_r) / max(1e-4, 0.55 * arm_r)
++                if u_s_lo > 1.0:
++                    u_s_lo = 1.0
++                u_s_hi = (L1 * 0.64 - s_r) / max(1e-4, L1 * 0.24)
++                if u_s_hi > 1.0:
++                    u_s_hi = 1.0
++                w_ax = (u_s_lo * u_s_lo * (3.0 - 2.0 * u_s_lo)) * (u_s_hi * u_s_hi * (3.0 - 2.0 * u_s_hi))
++
++                proj_a = rx * t1x + ry * t1y + rz * t1z
++                rad_x = rx - proj_a * t1x
++                rad_y = ry - proj_a * t1y
++                rad_z = rz - proj_a * t1z
++                r_cyl = math.sqrt(rad_x * rad_x + rad_y * rad_y + rad_z * rad_z)
++
++                in_dot = (rad_x * bix + rad_y * biy + rad_z * biz) / max(1e-4, r_cyl)
++                u_comp = (in_dot + 0.35) / 1.15
++                if u_comp < 0.0:
++                    u_comp = 0.0
++                elif u_comp > 1.0:
++                    u_comp = 1.0
++                w_comp = u_comp * u_comp * (3.0 - 2.0 * u_comp)
++
++                r_tgt = r0_cyl * (0.94 if s_r > 0.35 * arm_r else (0.82 + 0.12 * max(0.0, s_r / max(1e-4, 0.35 * arm_r))))
++                if r_cyl > 1e-4 and r_cyl < r_tgt and w_comp > 1e-4:
++                    dr = (r_tgt - r_cyl) * (0.86 * w_ang * w_ax * w_comp)
++                    inv_rc = 1.0 / r_cyl
++                    px += dr * (rad_x * inv_rc)
++                    py += dr * (rad_y * inv_rc)
++                    pz += dr * (rad_z * inv_rc)
++
++                rx = px - Sx
++                ry = py - Sy
++                rz = pz - Sz
++                r_sph = math.sqrt(rx * rx + ry * ry + rz * rz)
++                r_sph_tgt = r0_sph * 0.86
++                if r_sph > 1e-4 and r_sph < r_sph_tgt and s_r < L1 * 0.38:
++                    u_cap = (L1 * 0.38 - s_r) / max(1e-4, L1 * 0.25)
++                    if u_cap > 1.0:
++                        u_cap = 1.0
++                    w_cap = u_cap * u_cap * (3.0 - 2.0 * u_cap) * w_ang * (0.35 + 0.65 * w_comp)
++                    ds = (r_sph_tgt - r_sph) * (0.72 * w_cap)
++                    inv_rs = 1.0 / r_sph
++                    px += ds * (rx * inv_rs)
++                    py += ds * (ry * inv_rs)
++                    pz += ds * (rz * inv_rs)
++
++                if w_el > 1e-4 and s_r > -0.20 * arm_r and s_r < 1.15 * arm_r and in_dot > 0.20:
++                    q_br = (s_r - 0.30 * arm_r) / max(1e-4, 0.42 * arm_r)
++                    w_br = math.exp(-0.5 * q_br * q_br) * w_el * w_comp
++                    lift_b = 0.14 * arm_r * w_br
++                    px += lift_b * (0.55 * bix + 0.45 * cux)
++                    py += lift_b * (0.55 * biy + 0.45 * cuy)
++                    pz += lift_b * (0.55 * biz + 0.45 * cuz)
++
++            # 2. Smooth Superior Shoulder-Strap / Trapezius Ramp on Torso Side (`reg_i == 0`, `w_el > 0`)
++            elif reg_i == 0 and w_el > 1e-4 and y0 > S0y + 0.25 * arm_r:
++                d_s0 = r0_sph
++                if d_s0 < 1.75 * arm_r:
++                    u_tr = (1.75 * arm_r - d_s0) / max(1e-4, 1.10 * arm_r)
++                    if u_tr > 1.0:
++                        u_tr = 1.0
++                    w_tr = u_tr * u_tr * (3.0 - 2.0 * u_tr) * w_el
++                    sh_up = 0.11 * arm_r * w_tr
++                    px += sh_up * cux
++                    py += sh_up * cuy
++                    pz += sh_up * cuz
++
++            out[i, 0], out[i, 1], out[i, 2] = px, py, pz
++
++    return out
++
++
++@jit_fast(cache=True)
+ def apply_elbow_bisector_contact_numba(
+     verts: np.ndarray,
+     rest_verts: np.ndarray,
+@@ -766,7 +950,26 @@
+         knee_act = leg_frames[sd, 9, 1] > 0.5
+         seat_act = leg_frames[sd, 9, 2] > 0.5
+ 
+-        if not knee_act and not seat_act:
++        t1kx = Kx - Hx
++        t1ky = Ky - Hy
++        t1kz = Kz - Hz
++        l1kn = max(1e-5, math.sqrt(t1kx * t1kx + t1ky * t1ky + t1kz * t1kz))
++        t1kx /= l1kn; t1ky /= l1kn; t1kz /= l1kn
++
++        plx = pel_down[1] * pel_back[2] - pel_down[2] * pel_back[1]
++        ply = pel_down[2] * pel_back[0] - pel_down[0] * pel_back[2]
++        plz = pel_down[0] * pel_back[1] - pel_down[1] * pel_back[0]
++        t1_lat = sx * (t1kx * plx + t1ky * ply + t1kz * plz)
++        hip_abd = max(0.0, t1_lat - 0.16)
++        abd_act = hip_abd > 0.06
++        w_abd = 0.0
++        if abd_act:
++            ua = (hip_abd - 0.06) / 0.65
++            if ua > 1.0:
++                ua = 1.0
++            w_abd = ua * ua * (3.0 - 2.0 * ua)
++
++        if not knee_act and not seat_act and not abd_act:
+             continue
+ 
+         sin_kh = math.sin(0.5 * theta_k) if knee_act else 0.0
+@@ -778,11 +981,6 @@
+             elif uk > 1.0:
+                 uk = 1.0
+             w_k = uk * uk * (3.0 - 2.0 * uk)
+-        t1kx = Kx - Hx
+-        t1ky = Ky - Hy
+-        t1kz = Kz - Hz
+-        l1kn = max(1e-5, math.sqrt(t1kx * t1kx + t1ky * t1ky + t1kz * t1kz))
+-        t1kx /= l1kn; t1ky /= l1kn; t1kz /= l1kn
+         if leg_frames.shape[1] >= 11:
+             t2kx = leg_frames[sd, 10, 0] - Kx
+             t2ky = leg_frames[sd, 10, 1] - Ky
+@@ -964,6 +1162,43 @@
+                             out[i, 1] += dy_s * ohy + bulge_back * pby
+                             out[i, 2] += dy_s * ohz + bulge_back * pbz
+ 
++                        # Phase 94 High-Kick / Deep-Sit Inguinal Groin Y-Fold Contact (`hip_flex_fwd > 0.85`):
++                        if hip_flex_fwd > 0.85 and z0 > 1.0 and s_r > 0.0 and s_r < L1 * 0.37:
++                            u_hk = (hip_flex_fwd - 0.85) / 0.80
++                            if u_hk > 1.0:
++                                u_hk = 1.0
++                            w_hk = u_hk * u_hk * (3.0 - 2.0 * u_hk) * w_sd * w_hi
++                            p_up_th = -(grx * ohx + gry * ohy + grz * ohz)
++                            r0_ant = max(0.35 * leg_r, z0 * 0.94)
++                            cap_ing = r0_ant * (1.0 - 0.16 * w_hk * math.exp(-0.5 * (s_r / max(1e-4, 0.85 * leg_r)) ** 2))
++                            if p_up_th > cap_ing:
++                                push_d = (p_up_th - cap_ing) * (0.75 * w_hk)
++                                out[i, 0] += push_d * ohx
++                                out[i, 1] += push_d * ohy
++                                out[i, 2] += push_d * ohz
++
++            # 3. Phase 94 Lateral Hip Abduction (Side Split) Outer-Trochanter Spherical Fullness
++            if abd_act and y0 < y_gl_hi and s_r < L1 * 0.375 and s_r > -leg_r * 1.10:
++                if sx * (x0 - H0x) > 0.10 * leg_r:
++                    u_a_hi = (L1 * 0.375 - s_r) / max(1e-4, L1 * 0.10)
++                    if u_a_hi > 1.0:
++                        u_a_hi = 1.0
++                    u_a_lo = (s_r + leg_r * 1.10) / max(1e-4, leg_r * 0.70)
++                    if u_a_lo > 1.0:
++                        u_a_lo = 1.0
++                    w_tr_a = (u_a_hi * u_a_hi * (3.0 - 2.0 * u_a_hi)) * (u_a_lo * u_a_lo * (3.0 - 2.0 * u_a_lo)) * w_abd
++                    dx0_h, dy0_h, dz0_h = x0 - H0x, y0 - H0y, z0 - H0z
++                    r0_h = math.sqrt(dx0_h * dx0_h + dy0_h * dy0_h + dz0_h * dz0_h)
++                    grx_a, gry_a, grz_a = out[i, 0] - Hx, out[i, 1] - Hy, out[i, 2] - Hz
++                    r_cur_h = math.sqrt(grx_a * grx_a + gry_a * gry_a + grz_a * grz_a)
++                    r_tgt_h = r0_h * 0.90
++                    if r_cur_h > 1e-4 and r_cur_h < r_tgt_h and w_tr_a > 1e-4:
++                        dr_h = (r_tgt_h - r_cur_h) * (0.72 * w_tr_a)
++                        inv_rh = 1.0 / r_cur_h
++                        out[i, 0] += dr_h * (grx_a * inv_rh)
++                        out[i, 1] += dr_h * (gry_a * inv_rh)
++                        out[i, 2] += dr_h * (grz_a * inv_rh)
++
+     return out
+ 
+ 
+@@ -1068,6 +1303,7 @@
+     "apply_csr_stencil_numba",
+     "compute_joint_crease_contact_ao_numba",
+     "apply_elbow_bisector_contact_numba",
++    "apply_shoulder_ball_socket_numba",
+     "apply_leg_anatomy_numba",
+     "build_catmull_clark_stencil_csr",
+     "precompute_cor_pivots",
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -527,9 +527,9 @@
+     # Smooth symmetric knee skinning ramp (0.92 -> 0.74 -> 0.50 -> 0.26 -> 0.07) across wider joint span
+     # (`+0.13*ul .. -0.14*ll`) so the knee folds smoothly without sharp popliteal creases at 90-115 deg!
+     trouser_stations = [
+-        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,   rz_f_top,    rz_b_top,    0.0,       0.0,                 "glute_tuck",   {t_b: 0.46, tw_b: 0.34, pel_b: 0.20}, 0.74, 0.96, False),
+-        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,   rz_f_mid,    rz_b_mid,    lr * 0.07, -m_lat * lr * 0.015, "",             {t_b: 0.84, tw_b: 0.16},              0.84, 0.99, False),
+-        (hp[1] - ul * 0.72,  rx_lat_low,       rx_med_low * cc_c,   rz_f_low,    rz_b_low,    lr * 0.03, -m_lat * lr * 0.024, "",             {t_b: 1.00},                          0.82, 1.00, False),
++        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,   rz_f_top,    rz_b_top,    0.0,       0.0,                 "glute_tuck",   {t_b: 0.24, tw_b: 0.56, pel_b: 0.20}, 0.74, 0.96, False),
++        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,   rz_f_mid,    rz_b_mid,    lr * 0.07, -m_lat * lr * 0.015, "",             {t_b: 0.68, tw_b: 0.32},              0.84, 0.99, False),
++        (hp[1] - ul * 0.72,  rx_lat_low,       rx_med_low * cc_c,   rz_f_low,    rz_b_low,    lr * 0.03, -m_lat * lr * 0.024, "",             {t_b: 0.92, tw_b: 0.08},              0.82, 1.00, False),
+         (kp_y + ul * 0.14,   rx_lat_ksup,      rx_med_ksup * cc_c,  rz_f_ksup,   rz_b_ksup,   lr * 0.02, -m_lat * lr * 0.025, "",             {t_b: 0.84, s_b: 0.16},               0.74, 1.00, False),
+         (kp_y + ul * 0.062,  0.52 * rx_lat_ksup + 0.48 * rx_lat_knee, (0.52 * rx_med_ksup + 0.48 * rx_med_knee) * cc_c, 0.50 * rz_f_ksup + 0.50 * rz_f_knee, 0.50 * rz_b_ksup + 0.50 * rz_b_knee, lr * 0.018, -m_lat * lr * 0.024, "", {t_b: 0.67, s_b: 0.33}, 0.64, 1.00, False),
+         (kp_y,               rx_lat_knee,      rx_med_knee * cc_c,  rz_f_knee,   rz_b_knee,   lr * 0.015, -m_lat * lr * 0.024, "knee_patella",{t_b: 0.50, s_b: 0.50},               0.58, 1.00, False),
+@@ -1457,6 +1457,7 @@
+     cor_pivots, has_cor = _precompute_legs_cor_pivots(
+         mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights,
+         n_bones=len(rest.bone_heads),
++        rest_pose=rest,
+     )
+     dm_w_lg = build_legs_delta_mush_weights(
+         mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest, n_diffuse=2,
+@@ -1502,17 +1503,27 @@
+     bone_ids: np.ndarray,
+     bone_weights: np.ndarray,
+     n_bones: int,
++    rest_pose: Optional[SkeletonRestPose] = None,
+ ) -> Tuple[np.ndarray, np.ndarray]:
+     """
+     Precomputes Le & Hodgins CoR pivots for `ConnectedLegsData`, merging co-axial
+-    `thigh_twist_L/R` weights into `thigh_L/R` solely for similarity grouping so every
+-    hip-socket vertex gets a smooth, jump-free femoral-head pivot (zero groin collapse!).
++    `thigh_twist_L/R` weights into `thigh_L/R` and anchoring hip-socket pivots smoothly
++    toward the true femoral head (`thigh_L/R`) for clean high kicks & side splits.
+     """
+     bids_m = bone_ids.copy()
+-    bids_m[bids_m == BONE_INDEX["thigh_twist_L"]] = BONE_INDEX["thigh_L"]
+-    bids_m[bids_m == BONE_INDEX["thigh_twist_R"]] = BONE_INDEX["thigh_R"]
++    t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
++    bids_m[bids_m == BONE_INDEX["thigh_twist_L"]] = t_l
++    bids_m[bids_m == BONE_INDEX["thigh_twist_R"]] = t_r
++    socket_anchors = None
++    if rest_pose is not None:
++        pel_b = BONE_INDEX["pelvis"]
++        socket_anchors = (
++            (t_l, (pel_b,), rest_pose.bone_heads[t_l], 0.72),
++            (t_r, (pel_b,), rest_pose.bone_heads[t_r], 0.72),
++        )
+     return precompute_cor_pivots(
+         rest_verts, sim_tris, bids_m, bone_weights, n_bones=n_bones, sigma=0.10,
++        socket_anchors=socket_anchors,
+     )
+ 
+ 
+@@ -1557,6 +1568,7 @@
+         cor_pivots, has_cor = _precompute_legs_cor_pivots(
+             v_rest_in, m_data.sim_tris, m_data.bone_ids, m_data.bone_weights,
+             n_bones=len(rp.bone_heads),
++            rest_pose=rp,
+         )
+         legs_data.cor_pivots = cor_pivots
+         legs_data.has_cor = has_cor
+diff --git a/engine/characters/three_d/pose.py b/engine/characters/three_d/pose.py
+--- a/engine/characters/three_d/pose.py
++++ b/engine/characters/three_d/pose.py
+@@ -469,10 +469,12 @@
+             d1_c /= max(1e-8, float(np.linalg.norm(d1_c)))
+             el_rise = max(0.0, float(d1_c[1] - d0_c[1]))
+             pro_fwd = max(0.0, float(d1_c[2] - d0_c[2]))
+-            el_deg = max(0.0, min(26.0, (el_rise - 0.18) * 28.0))
+-            pro_deg = max(0.0, min(18.0, (pro_fwd - 0.14) * 22.0))
++            # Phase 94 Progressive 2:1 Scapulohumeral Rhythm: clavicle elevates smoothly up to 34 deg
++            # on full overhead raises (150-165 deg), sharing load with the glenohumeral ball socket!
++            el_deg = max(0.0, min(34.0, (el_rise - 0.14) * 32.0))
++            pro_deg = max(0.0, min(20.0, (pro_fwd - 0.12) * 24.0))
+             breath_el = 1.35 * max(-1.0, min(1.0, float(getattr(pose, "breath", 0.0))))
+-            el_tot = max(-1.5, min(26.5, el_deg + breath_el))
++            el_tot = max(-1.5, min(34.5, el_deg + breath_el))
+             if abs(el_tot) > 0.08 or pro_deg > 0.2:
+                 sx_c = -1.0 if is_l_c else 1.0
+                 q_el = axis_angle_to_quat((0.0, 0.0, 1.0), sx_c * el_tot)
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -436,6 +436,53 @@
+             n_bis = t1 + t2
+             n_bis /= max(1e-8, float(np.linalg.norm(n_bis)))
+             frames[sd, 0] = P0
++            frames[sd, 1] = ax0
++            frames[sd, 2] = J
++            frames[sd, 3] = b_out
++            frames[sd, 4] = n_bis
++            frames[sd, 5] = h_ax
++            frames[sd, 6] = (L1, theta, 1.0)
++    return frames
++
++
++def _build_ball_socket_crease_ao_frames(
++    rp: Any,
++    posed_heads: np.ndarray,
++    posed_quats: np.ndarray,
++    is_hip: bool = False,
++) -> np.ndarray:
++    """Builds `(2, 7, 3)` joint-crease AO frames for flexed shoulders (`is_hip=False`) or hips (`is_hip=True`)."""
++    frames = np.zeros((2, 7, 3), dtype=np.float32)
++    par_b = BONE_INDEX["pelvis" if is_hip else "spine_chest"]
++    q_par = posed_quats[par_b].astype(np.float32)
++    pairs = (
++        ((0, "thigh_L", "shin_L"), (1, "thigh_R", "shin_R"))
++        if is_hip
++        else ((0, "upper_arm_L", "lower_arm_L"), (1, "upper_arm_R", "lower_arm_R"))
++    )
++    for sd, j_k, c_k in pairs:
++        jb, cb = BONE_INDEX[j_k], BONE_INDEX[c_k]
++        J0 = rp.bone_heads[jb].astype(np.float64)
++        C0 = rp.bone_heads[cb].astype(np.float64)
++        ax0 = C0 - J0
++        L1 = max(1e-5, float(np.linalg.norm(ax0)))
++        ax0 /= L1
++        t0_p = quat_rotate_vec(q_par, ax0.astype(np.float32)).astype(np.float64)
++        t0_p /= max(1e-8, float(np.linalg.norm(t0_p)))
++        J = posed_heads[jb].astype(np.float64)
++        C = posed_heads[cb].astype(np.float64)
++        t1 = C - J
++        t1 /= max(1e-5, float(np.linalg.norm(t1)))
++        theta = math.acos(float(np.clip(np.dot(t0_p, t1), -0.99, 1.0)))
++        hv = np.cross(t0_p, t1)
++        hn = float(np.linalg.norm(hv))
++        if hn > 1e-4 and theta > 0.72:
++            h_ax = hv / hn
++            b_out = t0_p - t1
++            b_out /= max(1e-8, float(np.linalg.norm(b_out)))
++            n_bis = t0_p + t1
++            n_bis /= max(1e-8, float(np.linalg.norm(n_bis)))
++            frames[sd, 0] = J0 - ax0 * L1
+             frames[sd, 1] = ax0
+             frames[sd, 2] = J
+             frames[sd, 3] = b_out
+@@ -919,6 +966,31 @@
+                     0,
+                     0.76, 0.76, 0.79,
+                 )
++            if d.posed_quats is not None:
++                sh_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=False)
++                if sh_ao_f[0, 6, 2] > 0.5 or sh_ao_f[1, 6, 2] > 0.5:
++                    body_ren_cols = compute_joint_crease_contact_ao_numba(
++                        d.body_verts,
++                        body.mesh.sim_verts[body.mesh.render_sim_idx],
++                        body_ren_cols,
++                        sh_ao_f,
++                        float(rp.arm_r),
++                        body.body_region_id[body.mesh.render_sim_idx],
++                        1,
++                        0.89, 0.82, 0.78,
++                    )
++                hip_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=True)
++                if hip_ao_f[0, 6, 2] > 0.5 or hip_ao_f[1, 6, 2] > 0.5:
++                    dyn_leg_cols = compute_joint_crease_contact_ao_numba(
++                        d.legs_verts,
++                        legs.mesh.sim_verts[legs.mesh.render_sim_idx],
++                        dyn_leg_cols,
++                        hip_ao_f,
++                        float(rp.leg_r),
++                        np.zeros(len(d.legs_verts), dtype=np.int32),
++                        0,
++                        0.82, 0.82, 0.85,
++                    )
+ 
+         with shared_gl_context():
+             m_body = st["mesh_body_skin"]
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -1524,3 +1524,115 @@
+     r_rat = float((ao_ce[m_r, 0] / np.maximum(1e-4, m.render_colors[m_r, 0])).min())
+     b_rat = float((ao_ce[m_r, 2] / np.maximum(1e-4, m.render_colors[m_r, 2])).min())
+     assert b_rat < 0.85 and r_rat > b_rat + 0.04, f"Elbow skin crease AO not warm ({r_rat:.3f} vs {b_rat:.3f})"
++
++
++def test_phase94_studio_ball_joints_shoulder_twist_and_hip() -> None:
++    """Locks Phase 94: bone-anchored CoR ball sockets, active upper_arm/thigh twist bones, smooth raised deltoid & hip."""
++    import math
++    from engine.characters.three_d.cor_skinning import compute_joint_crease_contact_ao_numba
++    from engine.characters.three_d.garment import _closest_point_on_tri_vec
++    from engine.characters.three_d.studio_renderer import _build_ball_socket_crease_ao_frames
++    from engine.characters.three_d.viewer import JointInspectorState
++
++    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
++    rp = ch.rest_pose
++    b, lg, g = ch.body, ch.legs, ch.garment
++    m, lm = b.mesh, lg.mesh
++    b_r0 = m.sim_verts[m.render_sim_idx].astype(np.float64)
++    b_reg = b.body_region_id[m.render_sim_idx]
++    l_r0 = lm.sim_verts[lm.render_sim_idx].astype(np.float64)
++
++    # 1. Active proximal twist bones (`upper_arm_twist_L/R` & expanded `thigh_twist_L/R`)
++    w_utw = np.sum(np.where(m.bone_ids == BONE_INDEX["upper_arm_twist_R"], m.bone_weights, 0.0), axis=1)
++    w_ttw = np.sum(np.where(lm.bone_ids == BONE_INDEX["thigh_twist_L"], lm.bone_weights, 0.0), axis=1)
++    assert int(np.sum(w_utw > 0.05)) >= 40 and float(w_utw.max()) >= 0.50, "upper_arm_twist_R missing active weights"
++    assert int(np.sum(w_ttw > 0.05)) >= 120 and float(w_ttw.max()) >= 0.36, "thigh_twist_L missing expanded weights"
++
++    # 2. Bone-anchored CoR shoulder pivots sit near the true humeral head (`avg dist < 2.2u`, down from ~6.8u!)
++    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
++    ax0 = E0 - S0
++    L1 = float(np.linalg.norm(ax0))
++    ax0 /= L1
++    s_all = (b_r0 - S0) @ ax0
++    m_sock = (b_reg == 2) & (s_all > -1.0) & (s_all < 7.0) & (b.has_cor[m.render_sim_idx] == 1)
++    piv_dist = float(np.linalg.norm(b.cor_pivots[m.render_sim_idx][m_sock] - S0[None, :], axis=1).mean())
++    assert piv_dist < 2.2, f"Shoulder CoR pivots drifted too far from humeral head ({piv_dist:.2f}u)"
++
++    # 3. Exact Rest Identity (< 1e-3u on torso/arms & legs)
++    ch.reset_pose()
++    d0 = ch.deform(include_garment=False, include_hair=False)
++    assert float(np.linalg.norm(d0.body_verts.astype(np.float64)[b_reg <= 2] - b_r0[b_reg <= 2], axis=1).max()) < 1e-3
++    assert float(np.linalg.norm(d0.legs_verts.astype(np.float64) - l_r0, axis=1).max()) < 1e-3
++
++    # 4. Raised Shoulder 125 deg: restored superior deltoid fullness (no 0.54x notch!), progressive clavicle (>28 deg),
++    #    warm shoulder crease AO, and ZERO sleeveless tank-top poke-through!
++    ji = JointInspectorState()
++    ji.set_angle("upper_arm_R", 0, 125.0, apply_mirror=False)
++    ji.apply_to_pose(ch.pose, rp)
++    d125 = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
++    bv = d125.body_verts.astype(np.float64)
++    S = d125.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    E = d125.posed_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
++    t1 = (E - S) / np.linalg.norm(E - S)
++
++    for s_bin, min_ratio in ((3.0, 0.66), (6.0, 0.78), (9.0, 0.86)):
++        sel = (b_reg == 2) & (np.abs(b_r0[:, 2]) < 2.5) & (np.abs(s_all - s_bin) < 2.0) & (b_r0[:, 1] > (S0[1] + s_all * ax0[1] + 4.0))
++        assert np.any(sel), f"Missing superior deltoid vertices at s={s_bin}u"
++        rel = bv[sel] - S
++        r_p = float(np.linalg.norm(rel - np.outer(rel @ t1, t1), axis=1).mean())
++        rel0 = b_r0[sel] - S0
++        r_0 = float(np.linalg.norm(rel0 - np.outer(rel0 @ ax0, ax0), axis=1).mean())
++        assert (r_p / r_0) >= min_ratio, f"Superior deltoid crushed at s={s_bin}u ({r_p/r_0:.2f}x < {min_ratio:.2f}x)"
++
++    ch.reset_pose()
++    ji2 = JointInspectorState()
++    ji2.set_angle("upper_arm_R", 0, 145.0, apply_mirror=False)
++    ji2.apply_to_pose(ch.pose, rp)
++    d145 = ch.deform(include_garment=False, include_hair=False)
++    cl_deg = 2.0 * math.degrees(math.acos(min(1.0, abs(float(np.dot(
++        d145.posed_quats[BONE_INDEX["spine_chest"]],
++        d145.posed_quats[BONE_INDEX["clavicle_R"]],
++    ))))))
++    assert cl_deg > 28.0, f"Progressive clavicle elevation did not engage ({cl_deg:.1f} deg <= 28.0)"
++
++    bt_sim = b.mesh.sim_tris
++    gv_s = np.empty((len(g.mesh.sim_verts), 3), dtype=np.float64)
++    gv_s[g.mesh.render_sim_idx] = d125.garment_verts
++    bv_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
++    bv_s[b.mesh.render_sim_idx] = d125.body_verts
++    bn_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
++    bn_s[b.mesh.render_sim_idx] = d125.body_norms
++    nbr_t = g.bind_nbr_tris
++    d2_n, bar_n = _closest_point_on_tri_vec(
++        gv_s[:, None, :], bv_s[bt_sim[nbr_t, 0]], bv_s[bt_sim[nbr_t, 1]], bv_s[bt_sim[nbr_t, 2]],
++    )
++    bj = np.argmin(d2_n, axis=1)
++    rr = np.arange(len(gv_s))
++    bt_b = nbr_t[rr, bj]
++    bb_b = bar_n[rr, bj]
++    va, vb, vc = bt_sim[bt_b, 0], bt_sim[bt_b, 1], bt_sim[bt_b, 2]
++    bp = bb_b[:, 0:1] * bv_s[va] + bb_b[:, 1:2] * bv_s[vb] + bb_b[:, 2:3] * bv_s[vc]
++    bn_i = bb_b[:, 0:1] * bn_s[va] + bb_b[:, 1:2] * bn_s[vb] + bb_b[:, 2:3] * bn_s[vc]
++    bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
++    min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
++    assert min_cl >= -0.02, f"Sleeveless tank-top poke-through on 125 deg raise ({min_cl:+.4f}u)"
++
++    # 5. Ball-socket shoulder & hip crease contact AO activates cleanly on overhead raise & high kick
++    sh_ao = _build_ball_socket_crease_ao_frames(rp, d125.posed_heads, d125.posed_quats, is_hip=False)
++    assert sh_ao[1, 6, 2] > 0.5
++    sh_col = compute_joint_crease_contact_ao_numba(
++        d125.body_verts, m.sim_verts[m.render_sim_idx], m.render_colors,
++        sh_ao, float(rp.arm_r), b_reg, 1, 0.89, 0.82, 0.78,
++    )
++    assert float((sh_col[b_reg == 2, 2] / np.maximum(1e-4, m.render_colors[b_reg == 2, 2])).min()) < 0.94
++
++    # 6. Hip High Kick 115 deg & Side Split 60 deg remain finite & well-conditioned with hip AO
++    ch.reset_pose().set_bone_euler("thigh_L", rx_deg=-115.0)
++    dk = ch.deform(include_garment=False, include_hair=False)
++    assert np.all(np.isfinite(dk.legs_verts))
++    hip_ao = _build_ball_socket_crease_ao_frames(rp, dk.posed_heads, dk.posed_quats, is_hip=True)
++    assert hip_ao[0, 6, 2] > 0.5
++    ch.reset_pose().set_bone_euler("thigh_L", rz_deg=-60.0)
++    ds = ch.deform(include_garment=False, include_hair=False)
++    assert np.all(np.isfinite(ds.legs_verts))

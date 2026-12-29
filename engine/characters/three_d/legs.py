@@ -527,9 +527,9 @@ def _build_single_leg_and_shoe(
     # Smooth symmetric knee skinning ramp (0.92 -> 0.74 -> 0.50 -> 0.26 -> 0.07) across wider joint span
     # (`+0.13*ul .. -0.14*ll`) so the knee folds smoothly without sharp popliteal creases at 90-115 deg!
     trouser_stations = [
-        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,   rz_f_top,    rz_b_top,    0.0,       0.0,                 "glute_tuck",   {t_b: 0.46, tw_b: 0.34, pel_b: 0.20}, 0.74, 0.96, False),
-        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,   rz_f_mid,    rz_b_mid,    lr * 0.07, -m_lat * lr * 0.015, "",             {t_b: 0.84, tw_b: 0.16},              0.84, 0.99, False),
-        (hp[1] - ul * 0.72,  rx_lat_low,       rx_med_low * cc_c,   rz_f_low,    rz_b_low,    lr * 0.03, -m_lat * lr * 0.024, "",             {t_b: 1.00},                          0.82, 1.00, False),
+        (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,   rz_f_top,    rz_b_top,    0.0,       0.0,                 "glute_tuck",   {t_b: 0.24, tw_b: 0.56, pel_b: 0.20}, 0.74, 0.96, False),
+        (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,   rz_f_mid,    rz_b_mid,    lr * 0.07, -m_lat * lr * 0.015, "",             {t_b: 0.68, tw_b: 0.32},              0.84, 0.99, False),
+        (hp[1] - ul * 0.72,  rx_lat_low,       rx_med_low * cc_c,   rz_f_low,    rz_b_low,    lr * 0.03, -m_lat * lr * 0.024, "",             {t_b: 0.92, tw_b: 0.08},              0.82, 1.00, False),
         (kp_y + ul * 0.14,   rx_lat_ksup,      rx_med_ksup * cc_c,  rz_f_ksup,   rz_b_ksup,   lr * 0.02, -m_lat * lr * 0.025, "",             {t_b: 0.84, s_b: 0.16},               0.74, 1.00, False),
         (kp_y + ul * 0.062,  0.52 * rx_lat_ksup + 0.48 * rx_lat_knee, (0.52 * rx_med_ksup + 0.48 * rx_med_knee) * cc_c, 0.50 * rz_f_ksup + 0.50 * rz_f_knee, 0.50 * rz_b_ksup + 0.50 * rz_b_knee, lr * 0.018, -m_lat * lr * 0.024, "", {t_b: 0.67, s_b: 0.33}, 0.64, 1.00, False),
         (kp_y,               rx_lat_knee,      rx_med_knee * cc_c,  rz_f_knee,   rz_b_knee,   lr * 0.015, -m_lat * lr * 0.024, "knee_patella",{t_b: 0.50, s_b: 0.50},               0.58, 1.00, False),
@@ -1457,6 +1457,7 @@ def build_connected_legs(
     cor_pivots, has_cor = _precompute_legs_cor_pivots(
         mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights,
         n_bones=len(rest.bone_heads),
+        rest_pose=rest,
     )
     dm_w_lg = build_legs_delta_mush_weights(
         mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest, n_diffuse=2,
@@ -1502,17 +1503,27 @@ def _precompute_legs_cor_pivots(
     bone_ids: np.ndarray,
     bone_weights: np.ndarray,
     n_bones: int,
+    rest_pose: Optional[SkeletonRestPose] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Precomputes Le & Hodgins CoR pivots for `ConnectedLegsData`, merging co-axial
-    `thigh_twist_L/R` weights into `thigh_L/R` solely for similarity grouping so every
-    hip-socket vertex gets a smooth, jump-free femoral-head pivot (zero groin collapse!).
+    `thigh_twist_L/R` weights into `thigh_L/R` and anchoring hip-socket pivots smoothly
+    toward the true femoral head (`thigh_L/R`) for clean high kicks & side splits.
     """
     bids_m = bone_ids.copy()
-    bids_m[bids_m == BONE_INDEX["thigh_twist_L"]] = BONE_INDEX["thigh_L"]
-    bids_m[bids_m == BONE_INDEX["thigh_twist_R"]] = BONE_INDEX["thigh_R"]
+    t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
+    bids_m[bids_m == BONE_INDEX["thigh_twist_L"]] = t_l
+    bids_m[bids_m == BONE_INDEX["thigh_twist_R"]] = t_r
+    socket_anchors = None
+    if rest_pose is not None:
+        pel_b = BONE_INDEX["pelvis"]
+        socket_anchors = (
+            (t_l, (pel_b,), rest_pose.bone_heads[t_l], 0.72),
+            (t_r, (pel_b,), rest_pose.bone_heads[t_r], 0.72),
+        )
     return precompute_cor_pivots(
         rest_verts, sim_tris, bids_m, bone_weights, n_bones=n_bones, sigma=0.10,
+        socket_anchors=socket_anchors,
     )
 
 
@@ -1557,6 +1568,7 @@ def deform_connected_legs(
         cor_pivots, has_cor = _precompute_legs_cor_pivots(
             v_rest_in, m_data.sim_tris, m_data.bone_ids, m_data.bone_weights,
             n_bones=len(rp.bone_heads),
+            rest_pose=rp,
         )
         legs_data.cor_pivots = cor_pivots
         legs_data.has_cor = has_cor

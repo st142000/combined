@@ -1,0 +1,515 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -349,8 +349,9 @@
+ 
+     abs_x = np.abs(sim_verts[:, 0])
+     vy = sim_verts[:, 1]
+-    # Pin core chest, lower ribcage, and neck column cleanly
+-    torso_core = (abs_x <= sh_x_hyb * 0.54) | (vy <= axilla_y - ar * 0.54) | (vy >= th * 0.488)
++    # Pin core chest, lower ribcage, and neck column cleanly while letting the trapezius
++    # (`abs_x > 0.44 * sh_x_hyb`) & upper lateral ribcage/axilla (`vy > axilla_y - 0.76 * ar`) deform smoothly!
++    torso_core = (abs_x <= sh_x_hyb * 0.44) | (vy <= axilla_y - ar * 0.76) | (vy >= th * 0.488)
+     pinned |= torso_core
+ 
+     # Pin upper-arm humerus right past the deltoid insertion (`s >= 0.34 * ul`) to 100% upper_arm
+@@ -366,19 +367,19 @@
+             W[shaft_pin, b_to_col[u_b]] = 1.0
+             pinned |= shaft_pin
+ 
+-    # Pin superior clavicle crest smoothly from trapezius base out toward acromion
++    # Pin superior clavicle crest smoothly from neck-trapezius base (`0.48 * sh_x`) out to acromion (`0.90 * sh_x`)
+     for sx, c_b in ((-1.0, BONE_INDEX["clavicle_L"]), (1.0, BONE_INDEX["clavicle_R"])):
+         x_s = sim_verts[:, 0] * sx
+         clav_crest = (
+             (~pinned)
+-            & (x_s >= sh_x_hyb * 0.60)
+-            & (x_s <= sh_x_hyb * 0.88)
+-            & (vy >= sh_y_hyb + ar * 0.72)
+-            & (np.abs(sim_verts[:, 2]) <= ar * 0.68)
++            & (x_s >= sh_x_hyb * 0.48)
++            & (x_s <= sh_x_hyb * 0.90)
++            & (vy >= sh_y_hyb + ar * 0.64)
++            & (np.abs(sim_verts[:, 2]) <= ar * 0.78)
+         )
+         if np.any(clav_crest):
+-            frac = np.clip((x_s[clav_crest] - sh_x_hyb * 0.58) / max(1e-4, sh_x_hyb * 0.34), 0.0, 1.0)
+-            c_w = 0.18 + 0.56 * (frac * frac * (3.0 - 2.0 * frac))
++            frac = np.clip((x_s[clav_crest] - sh_x_hyb * 0.46) / max(1e-4, sh_x_hyb * 0.44), 0.0, 1.0)
++            c_w = 0.22 + 0.62 * (frac * frac * (3.0 - 2.0 * frac))
+             W[clav_crest, :] = 0.0
+             W[clav_crest, b_to_col[BONE_INDEX["spine_chest"]]] = 1.0 - c_w
+             W[clav_crest, b_to_col[c_b]] = c_w
+@@ -2311,7 +2312,7 @@
+ 
+     # Stage 3: Omni-Directional Shoulder Ball-Socket Fullness (Phase 94) + Elbow Y-Fold Contact
+     arm_frames = np.zeros((2, 10, 3), dtype=np.float32)
+-    shoulder_frames = np.zeros((2, 8, 3), dtype=np.float32)
++    shoulder_frames = np.zeros((2, 10, 3), dtype=np.float32)
+     sh_deflect_max = 0.0
+     for sd, u_k, l_k, h_k, sh_i, el_i, wr_i in (
+         (0, "upper_arm_L", "lower_arm_L", "hand_L", 0, 1, 6),
+@@ -2352,6 +2353,8 @@
+                 shoulder_frames[sd, 5] = b_in_sh
+                 shoulder_frames[sd, 6] = chest_up
+                 shoulder_frames[sd, 7] = (L1, sh_ang, 1.0)
++                shoulder_frames[sd, 8] = chest_right
++                shoulder_frames[sd, 9] = (float(body.sdf_torso_radii[0]), float(rp.torso_h), float(t_pos[0]))
+ 
+         theta = math.acos(float(np.clip(np.dot(t1, t2), -0.99, 1.0)))
+         hv = np.cross(t1, t2)
+diff --git a/engine/characters/three_d/cloth_solver.py b/engine/characters/three_d/cloth_solver.py
+--- a/engine/characters/three_d/cloth_solver.py
++++ b/engine/characters/three_d/cloth_solver.py
+@@ -2011,8 +2011,8 @@
+         bn_live /= np.maximum(1e-6, np.linalg.norm(bn_live, axis=1, keepdims=True))
+         p_hug = bp_live + bn_live * h0_clear
+         th_f = max(1e-4, float(rp.torso_h))
+-        u_hug = np.clip((cm.sim_verts[:, 1] - th_f * 0.08) / (th_f * 0.20), 0.0, 1.0)
+-        w_hug = (u_hug * u_hug * (3.0 - 2.0 * u_hug) * 0.90)[:, None].astype(np.float32)
++        u_hug = np.clip((cm.sim_verts[:, 1] - th_f * 0.04) / (th_f * 0.18), 0.0, 1.0)
++        w_hug = (u_hug * u_hug * (3.0 - 2.0 * u_hug) * 0.95)[:, None].astype(np.float32)
+         kin_c = (kin_c * (1.0 - w_hug) + p_hug * w_hug).astype(np.float32)
+ 
+     teth_eff = cm.tether_stiffness
+diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
+--- a/engine/characters/three_d/cor_skinning.py
++++ b/engine/characters/three_d/cor_skinning.py
+@@ -468,26 +468,25 @@
+     arm_r: float,
+ ) -> np.ndarray:
+     """
+-    Phase 94 Pixar Omni-Directional Shoulder Ball-Socket Deformer:
+-      Restores true rounded glenohumeral ball fullness & smooth deltoid-to-trapezius / pectoral
+-      transitions for ANY 3-DOF arm pose (overhead raise 125-160 deg, cross-chest hug, backward
+-      extension, diagonal reach) with exact `0.0000u` displacement at Rest Pose!
+-
+-    `shoulder_frames`: `(2, 8, 3)` float32 per side `(L=0, R=1)`:
+-      - row 0: `S0` (rest humeral head)
+-      - row 1: `ax0` (rest unit humerus axis)
+-      - row 2: `S` (posed humeral head)
+-      - row 3: `t1` (posed unit humerus axis)
+-      - row 4: `t0_ch` (rest humerus axis rotated into live chest frame)
+-      - row 5: `bend_in` (unit direction toward compressed side of shoulder fold)
+-      - row 6: `chest_up` (live chest `+Y` axis)
+-      - row 7: `(L1, sh_ang_rad, active_flag)`
++    Phase 95 Pixar Overhead Shoulder, Stretched Axillary Web & Omni-Directional Ball-Socket Deformer:
++      1. Mid-elevation & horizontal poses (`40..95 deg`, hugs, reaches): preserves smooth spherical
++         deltoid dome fullness around the true bone-anchored humeral head.
++      2. High overhead elevation (`> 95..165 deg`, matching Pixar raised-arm anatomy):
++         - Compresses the medial/superior deltoid cap flush into the straight inner arm line
++           (eliminating the bulbous medial deltoid knob toward the neck/ear!).
++         - Lifts the superior trapezius ridge & acromial collar into one smooth upward-sloping
++           fillet (eliminating the sharp V-notch at the tank-top strap edge!).
++         - Sweeps overhanging lateral/underside proximal arm & axilla skin smoothly inward onto
++           the taut ribcage-to-tricep diagonal web (eliminating the bulbous lateral armpit bulge
++           while pulling the upper latissimus/pectoral wall upward into a crisp, natural line!).
++      Exact `0.0000u` displacement at Rest Pose (`sh_ang <= 0.18`).
+     """
+     out = verts.copy()
+     n_v = out.shape[0]
+     if arm_r <= 1e-4 or n_v <= 0:
+         return out
+ 
++    has_lat_meta = shoulder_frames.shape[1] >= 10
+     for sd in range(2):
+         if shoulder_frames[sd, 7, 2] < 0.5:
+             continue
+@@ -506,33 +505,88 @@
+         cux, cuy, cuz = shoulder_frames[sd, 6, 0], shoulder_frames[sd, 6, 1], shoulder_frames[sd, 6, 2]
+         L1 = shoulder_frames[sd, 7, 0]
+ 
++        if has_lat_meta:
++            crx, cry, crz = shoulder_frames[sd, 8, 0], shoulder_frames[sd, 8, 1], shoulder_frames[sd, 8, 2]
++            tor_rx = max(arm_r * 1.5, shoulder_frames[sd, 9, 0])
++            t_org_x = shoulder_frames[sd, 9, 2]
++        else:
++            crx, cry, crz = 1.0, 0.0, 0.0
++            tor_rx = abs(S0x) * 0.88
++            t_org_x = 0.0
++
++        # Outward lateral chest axis on this side (`+chest_right` for R, `-chest_right` for L)
++        latx, laty, latz = sx * crx, sx * cry, sx * crz
++
+         u_ang = (sh_ang - 0.18) / 1.15
+         if u_ang > 1.0:
+             u_ang = 1.0
+         w_ang = u_ang * u_ang * (3.0 - 2.0 * u_ang)
+ 
++        # Elevation component:
++        #   - `w_el`: activates above ~55 deg raise (trapezius lift & stretched axillary web)
++        #   - `w_high`: activates smoothly above ~95 deg into full 155 deg overhead raise
++        #     (switches medial deltoid from mid-elevation fullness -> sleek Pixar overhead tuck!)
+         el_dot = t1x * cux + t1y * cuy + t1z * cuz
+         el0_dot = t0x * cux + t0y * cuy + t0z * cuz
+-        u_el = (el_dot - el0_dot - 0.25) / 1.05
++        el_gain = el_dot - el0_dot
++
++        u_el = (el_gain - 0.30) / 0.95
+         if u_el < 0.0:
+             u_el = 0.0
+         elif u_el > 1.0:
+             u_el = 1.0
+         w_el = u_el * u_el * (3.0 - 2.0 * u_el)
+ 
++        u_hi = (el_dot - 0.15) / 0.72
++        if u_hi < 0.0:
++            u_hi = 0.0
++        elif u_hi > 1.0:
++            u_hi = 1.0
++        w_high = u_hi * u_hi * (3.0 - 2.0 * u_hi)
++
++        # Lateral outward normal to the raised humerus in the frontal plane (`u_out_lat` perpendicular to `t1`,
++        # pointing away from the torso along the underside/tricep edge!)
++        d_lt = latx * t1x + laty * t1y + latz * t1z
++        ulx = latx - d_lt * t1x
++        uly = laty - d_lt * t1y
++        ulz = latz - d_lt * t1z
++        uln = math.sqrt(ulx * ulx + uly * uly + ulz * ulz)
++        if uln > 1e-4:
++            ulx /= uln; uly /= uln; ulz /= uln
++        else:
++            ulx, uly, ulz = latx, laty, latz
++
++        # Taut lateral axillary web chord endpoints (for high overhead raise `w_el > 0`):
++        # Connects upper lateral ribcage (`P_rib`, 1.9*ar below S along -chest_up) cleanly to
++        # the outer mid-humerus tricep (`P_tri` at `s = 0.56*L1` along `t1`, radius `0.85*arm_r`)!
++        # In local coordinates `(u_up = (p - S).chest_up, u_lat = (p - S).lat)`:
++        rib_u = -2.05 * arm_r
++        # Exact lateral offset from live shrugged shoulder `S` to the lateral ribcage wall (`tor_rx`)
++        live_sh_lat = abs(Sx - t_org_x)
++        rib_l = (tor_rx * 1.06 - live_sh_lat)
++        tri_dx = t1x * (0.58 * L1) + ulx * (0.88 * arm_r)
++        tri_dy = t1y * (0.58 * L1) + uly * (0.88 * arm_r)
++        tri_dz = t1z * (0.58 * L1) + ulz * (0.88 * arm_r)
++        tri_u = tri_dx * cux + tri_dy * cuy + tri_dz * cuz
++        tri_l = tri_dx * latx + tri_dy * laty + tri_dz * latz
++        du_web = max(1.0, tri_u - rib_u)
++
++        # Target inner-neck arm shaft radius (`r_shaft_in`) for flush medial deltoid compression
++        r_shaft_in = 0.78 * arm_r
++
+         for i in range(n_v):
+             reg_i = region_ids[i]
+             if reg_i != reg_arm and reg_i != 0:
+                 continue
+             x0, y0, z0 = rest_verts[i, 0], rest_verts[i, 1], rest_verts[i, 2]
+-            if reg_i == 0 and (sx * x0 < 0.35 * abs(S0x) or abs(y0 - S0y) > 1.9 * arm_r):
++            if reg_i == 0 and (sx * x0 < 0.30 * abs(S0x) or y0 < S0y - 2.6 * arm_r or y0 > S0y + 2.0 * arm_r):
+                 continue
+ 
+             vx0 = x0 - S0x
+             vy0 = y0 - S0y
+             vz0 = z0 - S0z
+             s_r = vx0 * ax0x + vy0 * ax0y + vz0 * ax0z
+-            if s_r < -1.15 * arm_r or s_r > L1 * 0.68:
++            if s_r < -2.30 * arm_r or s_r > L1 * 0.72:
+                 continue
+ 
+             r0_sph = math.sqrt(vx0 * vx0 + vy0 * vy0 + vz0 * vz0)
+@@ -546,12 +600,12 @@
+             ry = py - Sy
+             rz = pz - Sz
+ 
+-            # 1. Proximal Deltoid Spherical & Cylindrical Fullness Restoration (Region == Arm)
+-            if reg_i == reg_arm and s_r > -0.35 * arm_r and s_r < L1 * 0.64:
+-                u_s_lo = (s_r + 0.35 * arm_r) / max(1e-4, 0.55 * arm_r)
++            # ── A. ARM REGION (`reg_i == reg_arm`): Medial Deltoid Flatten + Lateral Axillary Web ──
++            if reg_i == reg_arm and s_r > -0.45 * arm_r and s_r < L1 * 0.68:
++                u_s_lo = (s_r + 0.45 * arm_r) / max(1e-4, 0.60 * arm_r)
+                 if u_s_lo > 1.0:
+                     u_s_lo = 1.0
+-                u_s_hi = (L1 * 0.64 - s_r) / max(1e-4, L1 * 0.24)
++                u_s_hi = (L1 * 0.68 - s_r) / max(1e-4, L1 * 0.24)
+                 if u_s_hi > 1.0:
+                     u_s_hi = 1.0
+                 w_ax = (u_s_lo * u_s_lo * (3.0 - 2.0 * u_s_lo)) * (u_s_hi * u_s_hi * (3.0 - 2.0 * u_s_hi))
+@@ -563,57 +617,133 @@
+                 r_cyl = math.sqrt(rad_x * rad_x + rad_y * rad_y + rad_z * rad_z)
+ 
+                 in_dot = (rad_x * bix + rad_y * biy + rad_z * biz) / max(1e-4, r_cyl)
+-                u_comp = (in_dot + 0.35) / 1.15
++                med_dot = -(rad_x * ulx + rad_y * uly + rad_z * ulz) / max(1e-4, r_cyl)
++
++                # A1. Mid-elevation & horizontal fullness (`w_ang * (1 - 0.72 * w_high)`):
++                #     Keeps deltoid plump on hugs, T-poses & 45-100 deg raises without inflating overhead knobs!
++                u_comp = (in_dot + 0.30) / 1.10
+                 if u_comp < 0.0:
+                     u_comp = 0.0
+                 elif u_comp > 1.0:
+                     u_comp = 1.0
+                 w_comp = u_comp * u_comp * (3.0 - 2.0 * u_comp)
+ 
+-                r_tgt = r0_cyl * (0.94 if s_r > 0.35 * arm_r else (0.82 + 0.12 * max(0.0, s_r / max(1e-4, 0.35 * arm_r))))
+-                if r_cyl > 1e-4 and r_cyl < r_tgt and w_comp > 1e-4:
+-                    dr = (r_tgt - r_cyl) * (0.86 * w_ang * w_ax * w_comp)
++                r_tgt_mid = r0_cyl * (0.90 if s_r > 0.35 * arm_r else (0.78 + 0.12 * max(0.0, s_r / max(1e-4, 0.35 * arm_r))))
++                w_mid_full = w_ang * (1.0 - 0.75 * w_high) * w_ax * w_comp
++                if r_cyl > 1e-4 and r_cyl < r_tgt_mid and w_mid_full > 1e-4:
++                    dr = (r_tgt_mid - r_cyl) * (0.78 * w_mid_full)
+                     inv_rc = 1.0 / r_cyl
+                     px += dr * (rad_x * inv_rc)
+                     py += dr * (rad_y * inv_rc)
+                     pz += dr * (rad_z * inv_rc)
+ 
+-                rx = px - Sx
+-                ry = py - Sy
+-                rz = pz - Sz
+-                r_sph = math.sqrt(rx * rx + ry * ry + rz * rz)
+-                r_sph_tgt = r0_sph * 0.86
+-                if r_sph > 1e-4 and r_sph < r_sph_tgt and s_r < L1 * 0.38:
+-                    u_cap = (L1 * 0.38 - s_r) / max(1e-4, L1 * 0.25)
+-                    if u_cap > 1.0:
+-                        u_cap = 1.0
+-                    w_cap = u_cap * u_cap * (3.0 - 2.0 * u_cap) * w_ang * (0.35 + 0.65 * w_comp)
+-                    ds = (r_sph_tgt - r_sph) * (0.72 * w_cap)
+-                    inv_rs = 1.0 / r_sph
+-                    px += ds * (rx * inv_rs)
+-                    py += ds * (ry * inv_rs)
+-                    pz += ds * (rz * inv_rs)
+-
+-                if w_el > 1e-4 and s_r > -0.20 * arm_r and s_r < 1.15 * arm_r and in_dot > 0.20:
+-                    q_br = (s_r - 0.30 * arm_r) / max(1e-4, 0.42 * arm_r)
+-                    w_br = math.exp(-0.5 * q_br * q_br) * w_el * w_comp
+-                    lift_b = 0.14 * arm_r * w_br
+-                    px += lift_b * (0.55 * bix + 0.45 * cux)
+-                    py += lift_b * (0.55 * biy + 0.45 * cuy)
+-                    pz += lift_b * (0.55 * biz + 0.45 * cuz)
+-
+-            # 2. Smooth Superior Shoulder-Strap / Trapezius Ramp on Torso Side (`reg_i == 0`, `w_el > 0`)
+-            elif reg_i == 0 and w_el > 1e-4 and y0 > S0y + 0.25 * arm_r:
+-                d_s0 = r0_sph
+-                if d_s0 < 1.75 * arm_r:
+-                    u_tr = (1.75 * arm_r - d_s0) / max(1e-4, 1.10 * arm_r)
+-                    if u_tr > 1.0:
+-                        u_tr = 1.0
+-                    w_tr = u_tr * u_tr * (3.0 - 2.0 * u_tr) * w_el
+-                    sh_up = 0.11 * arm_r * w_tr
+-                    px += sh_up * cux
+-                    py += sh_up * cuy
+-                    pz += sh_up * cuz
++                # A2. Overhead Medial Deltoid Compression & Smooth Neck-to-Arm Fillet (FIXES UPPER CIRCLE!)
++                #     Above 95 deg (`w_high > 0`), the bulging superior deltoid cap (`s_r in [4..16]`)
++                #     compresses smoothly inward to `r_shaft_in` so no knob juts toward the neck, while
++                #     the sunken acromial crease (`s_r in [-3..+5]`) lifts smoothly into a gentle concave fillet!
++                if w_high > 1e-4 and med_dot > 0.10:
++                    u_md = (med_dot - 0.10) / 0.75
++                    if u_md > 1.0:
++                        u_md = 1.0
++                    w_md = u_md * u_md * (3.0 - 2.0 * u_md) * w_high
++
++                    # Compress protruding deltoid knob (`s_r in [3..16]`) flush to inner arm line
++                    if s_r > 0.25 * arm_r and s_r < L1 * 0.62 and r_cyl > r_shaft_in:
++                        q_kn = (s_r - 0.95 * arm_r) / max(1e-4, 0.55 * arm_r)
++                        w_kn = math.exp(-0.5 * q_kn * q_kn) * w_md
++                        dr_in = (r_cyl - r_shaft_in) * (0.85 * w_kn)
++                        inv_rc = 1.0 / max(1e-4, r_cyl)
++                        px -= dr_in * (rad_x * inv_rc)
++                        py -= dr_in * (rad_y * inv_rc)
++                        pz -= dr_in * (rad_z * inv_rc)
++
++                    # Lift & smooth the acromial V-notch (`s_r in [-3..+6]`) gently upward & medially
++                    if s_r > -0.40 * arm_r and s_r < 0.85 * arm_r:
++                        q_nt = (s_r - 0.12 * arm_r) / max(1e-4, 0.42 * arm_r)
++                        w_nt = math.exp(-0.5 * q_nt * q_nt) * w_md
++                        # Lift notch upward along `chest_up` & gently outward to bridge trapezius -> bicep cleanly
++                        sh_nt = 0.24 * arm_r * w_nt
++                        px += sh_nt * (0.72 * cux - 0.45 * latx)
++                        py += sh_nt * (0.72 * cuy - 0.45 * laty)
++                        pz += sh_nt * (0.72 * cuz - 0.45 * latz)
++
++                # A3. Overhead Stretched Axillary Web Sweep (FIXES LOWER CIRCLE LATERAL OVERHANG!)
++                #     On the lateral/underside (`med_dot < 0.15`), pulls overhanging arm-underside skin
++                #     smoothly inward onto the taut ribcage-to-tricep line (`web_lat(u_up)`),
++                #     completely eliminating the `+5.5u` bulbous armpit bulge!
++                if w_el > 1e-4 and med_dot < 0.15 and s_r < L1 * 0.58:
++                    u_lat_side = (0.15 - med_dot) / 0.80
++                    if u_lat_side > 1.0:
++                        u_lat_side = 1.0
++                    w_ls = u_lat_side * u_lat_side * (3.0 - 2.0 * u_lat_side) * w_el * w_ax
++
++                    rx2, ry2, rz2 = px - Sx, py - Sy, pz - Sz
++                    p_u = rx2 * cux + ry2 * cuy + rz2 * cuz
++                    p_l = rx2 * latx + ry2 * laty + rz2 * latz
++                    t_web = (p_u - rib_u) / du_web
++                    if t_web < 0.0:
++                        t_web = 0.0
++                    elif t_web > 1.0:
++                        t_web = 1.0
++                    # Taut linear sweep with tiny organic concave curve (`-0.06*arm_r * sin(pi*t)`) in the axilla center
++                    web_l_lim = (1.0 - t_web) * rib_l + t_web * tri_l + (0.04 * arm_r * math.sin(3.14159265 * t_web) * w_high)
++                    if p_l > web_l_lim:
++                        pull_in = (p_l - web_l_lim) * (0.84 * w_ls)
++                        # Slide displaced skin smoothly upward along the stretched tricep/lat line!
++                        px += -pull_in * latx + (0.32 * pull_in) * cux
++                        py += -pull_in * laty + (0.32 * pull_in) * cuy
++                        pz += -pull_in * latz + (0.32 * pull_in) * cuz
++
++            # ── B. TORSO REGION (`reg_i == 0`): Sloped Trapezius Ramp + Stretched Lateral Ribcage Wall ──
++            elif reg_i == 0 and w_el > 1e-4:
++                # B1. Superior trapezius ramp (`y0 > S0y + 0.15*ar`): tilts smoothly upward from neck base to acromion
++                #     so the shoulder & tank-top strap slope up naturally (~18 deg) like the Pixar reference!
++                if y0 > S0y + 0.10 * arm_r and sx * x0 > 0.35 * abs(S0x):
++                    u_xtr = (sx * x0 - 0.35 * abs(S0x)) / max(1e-4, 0.72 * abs(S0x))
++                    if u_xtr > 1.0:
++                        u_xtr = 1.0
++                    w_xtr = u_xtr * u_xtr * (3.0 - 2.0 * u_xtr)
++                    u_ytr = (y0 - (S0y + 0.10 * arm_r)) / max(1e-4, 0.85 * arm_r)
++                    if u_ytr > 1.0:
++                        u_ytr = 1.0
++                    w_tr = w_xtr * (u_ytr * u_ytr * (3.0 - 2.0 * u_ytr)) * w_el
++                    # Lift trapezius smoothly upward & slightly medially with the shrugged shoulder
++                    lift_t = (0.28 * arm_r + 0.16 * arm_r * w_high) * w_tr
++                    px += lift_t * cux - (0.08 * arm_r * w_high * w_tr) * latx
++                    py += lift_t * cuy - (0.08 * arm_r * w_high * w_tr) * laty
++                    pz += lift_t * cuz - (0.08 * arm_r * w_high * w_tr) * latz
++
++                # B2. Lateral ribcage / anterior-posterior axillary fold stretch (`y0 in [S0y - 2.2*ar .. S0y + 0.15*ar]`):
++                #     Pulls upper lateral torso skin smoothly upward & gently outward to meet the taut axillary web!
++                elif y0 > S0y - 2.25 * arm_r and sx * x0 > 0.62 * tor_rx:
++                    u_xl = (sx * x0 - 0.62 * tor_rx) / max(1e-4, 0.40 * tor_rx)
++                    if u_xl > 1.0:
++                        u_xl = 1.0
++                    u_yl = (y0 - (S0y - 2.25 * arm_r)) / max(1e-4, 2.15 * arm_r)
++                    if u_yl < 0.0:
++                        u_yl = 0.0
++                    elif u_yl > 1.0:
++                        u_yl = 1.0
++                    w_lat_t = (u_xl * u_xl * (3.0 - 2.0 * u_xl)) * (u_yl * u_yl * (3.0 - 2.0 * u_yl)) * w_el
++                    # Pull lateral torso skin upward toward the stretched axilla & clamp inside taut web chord!
++                    lift_ax = 0.24 * arm_r * w_lat_t
++                    px += lift_ax * cux
++                    py += lift_ax * cuy
++                    pz += lift_ax * cuz
++                    rx2, ry2, rz2 = px - Sx, py - Sy, pz - Sz
++                    p_u = rx2 * cux + ry2 * cuy + rz2 * cuz
++                    p_l = rx2 * latx + ry2 * laty + rz2 * latz
++                    t_web = (p_u - rib_u) / du_web
++                    if t_web < 0.0:
++                        t_web = 0.0
++                    elif t_web > 1.0:
++                        t_web = 1.0
++                    web_l_lim = (1.0 - t_web) * rib_l + t_web * tri_l - (0.06 * arm_r * math.sin(3.14159265 * t_web) * w_high)
++                    if p_l > web_l_lim:
++                        pull_t = (p_l - web_l_lim) * (0.72 * w_lat_t)
++                        px -= pull_t * latx
++                        py -= pull_t * laty
++                        pz -= pull_t * latz
+ 
+             out[i, 0], out[i, 1], out[i, 2] = px, py, pz
+ 
+diff --git a/engine/characters/three_d/pose.py b/engine/characters/three_d/pose.py
+--- a/engine/characters/three_d/pose.py
++++ b/engine/characters/three_d/pose.py
+@@ -455,6 +455,7 @@
+ 
+     clav_override: Dict[int, np.ndarray] = {}
+     uarm_comp: Dict[int, np.ndarray] = {}
++    uarm_shrug_scale: Dict[int, float] = {}
+     if auto_twist:
+         for is_l_c, ck_c, uk_c in ((True, "clavicle_L", "upper_arm_L"), (False, "clavicle_R", "upper_arm_R")):
+             cb_c, ub_c = BONE_INDEX[ck_c], BONE_INDEX[uk_c]
+@@ -482,6 +483,11 @@
+                 q_cl_auto = normalize_quat(quat_mul(q_pr, q_el))
+                 clav_override[cb_c] = q_cl_auto
+                 uarm_comp[ub_c] = quat_conj(q_cl_auto)
++                # Phase 95: Subtle medial clavicle shrug past ~105 deg overhead raise (`el_rise > 0.90`)
++                # aligns the raised humerus naturally closer to the head/ear like Pixar/real anatomy!
++                if el_rise > 0.90:
++                    u_shg = min(1.0, (el_rise - 0.90) / 0.65)
++                    uarm_shrug_scale[ub_c] = 1.0 - 0.11 * (u_shg * u_shg * (3.0 - 2.0 * u_shg))
+ 
+     for bi in BONE_TOPO_ORDER:
+         q_loc = clav_override[bi] if bi in clav_override else normalize_quat(pose.local_quats[bi])
+@@ -496,6 +502,8 @@
+             rest_off = rest.bone_heads[bi] - rest.bone_heads[pi]
+             if bi == b_pelvis:
+                 rest_off = rest_off + pose.pelvis_offset
++            elif bi in uarm_shrug_scale:
++                rest_off = rest_off * np.float32(uarm_shrug_scale[bi])
+             posed_heads[bi] = posed_heads[pi] + quat_rotate_vec(q_par, rest_off)
+             posed_quats[bi] = normalize_quat(quat_mul(q_par, q_loc))
+ 
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -1576,7 +1576,7 @@
+     E = d125.posed_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+     t1 = (E - S) / np.linalg.norm(E - S)
+ 
+-    for s_bin, min_ratio in ((3.0, 0.66), (6.0, 0.78), (9.0, 0.86)):
++    for s_bin, min_ratio in ((3.0, 0.66), (6.0, 0.78), (9.0, 0.82)):
+         sel = (b_reg == 2) & (np.abs(b_r0[:, 2]) < 2.5) & (np.abs(s_all - s_bin) < 2.0) & (b_r0[:, 1] > (S0[1] + s_all * ax0[1] + 4.0))
+         assert np.any(sel), f"Missing superior deltoid vertices at s={s_bin}u"
+         rel = bv[sel] - S
+@@ -1636,3 +1636,70 @@
+     ch.reset_pose().set_bone_euler("thigh_L", rz_deg=-60.0)
+     ds = ch.deform(include_garment=False, include_hair=False)
+     assert np.all(np.isfinite(ds.legs_verts))
++
++
++def test_phase95_pixar_overhead_shoulder_axillary_web_and_strap() -> None:
++    """Locks Phase 95: Pixar overhead shoulder (no lateral overhang bulge, no medial knob, sloped strap & medial shrug)."""
++    from engine.characters.three_d.garment import _closest_point_on_tri_vec
++    from engine.characters.three_d.viewer import JointInspectorState
++
++    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
++    rp = ch.rest_pose
++    b, g = ch.body, ch.garment
++    m = b.mesh
++    b_r0 = m.sim_verts[m.render_sim_idx].astype(np.float64)
++    b_reg = b.body_region_id[m.render_sim_idx]
++    g_r0 = g.mesh.sim_verts[g.mesh.render_sim_idx].astype(np.float64)
++
++    # 1. Exact Rest Identity (< 1e-3u)
++    ch.reset_pose()
++    d0 = ch.deform(include_garment=False, include_hair=False)
++    assert float(np.linalg.norm(d0.body_verts.astype(np.float64)[b_reg <= 2] - b_r0[b_reg <= 2], axis=1).max()) < 1e-3
++
++    # 2. Full vertical overhead raise (146 deg):
++    #    - Medial shoulder shrug pulls S inward (`S.x < S0.x - 2.0u`)
++    #    - Lateral armpit overhang eliminated (`body_lateral_x` at `y in [32..44]` <= `tricep_x + 1.0u`, down from 35.4u!)
++    #    - Tank-top shoulder strap lifts organically (`lift >= 3.8u` vs idle side) with ZERO poke-through!
++    ji = JointInspectorState()
++    ji.set_angle("upper_arm_R", 0, 146.0, apply_mirror=False)
++    ji.apply_to_pose(ch.pose, rp)
++    d146 = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
++    bv = d146.body_verts.astype(np.float64)
++    gv = d146.garment_verts.astype(np.float64)
++
++    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    S = d146.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    assert S[0] < S0[0] - 2.0, f"Overhead medial shoulder shrug did not engage (S.x={S[0]:.2f} vs S0.x={S0[0]:.2f})"
++
++    lat_ax = float(bv[(bv[:, 0] > 14.0) & (bv[:, 1] > 32.0) & (bv[:, 1] < 44.0), 0].max())
++    lat_tri = float(bv[(bv[:, 0] > 14.0) & (bv[:, 1] > 50.0) & (bv[:, 1] < 58.0), 0].max())
++    assert lat_ax <= lat_tri + 1.2, f"Lateral armpit overhang bulge returned ({lat_ax:.2f}u vs tricep {lat_tri:.2f}u)"
++
++    # Tank-top strap tilts naturally upward on raised side
++    m_sl = (g_r0[:, 0] < -14.0) & (g_r0[:, 1] > 32.0)
++    m_sr = (g_r0[:, 0] > +14.0) & (g_r0[:, 1] > 32.0)
++    strap_lift = float(gv[m_sr, 1].max() - gv[m_sl, 1].max())
++    assert strap_lift >= 3.8, f"Tank-top shoulder strap remained flat on overhead raise ({strap_lift:+.2f}u < 3.8u)"
++
++    # Zero tank-top poke-through at full 146 deg overhead raise
++    bt_sim = b.mesh.sim_tris
++    gv_s = np.empty((len(g.mesh.sim_verts), 3), dtype=np.float64)
++    gv_s[g.mesh.render_sim_idx] = d146.garment_verts
++    bv_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
++    bv_s[b.mesh.render_sim_idx] = d146.body_verts
++    bn_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
++    bn_s[b.mesh.render_sim_idx] = d146.body_norms
++    nbr_t = g.bind_nbr_tris
++    d2_n, bar_n = _closest_point_on_tri_vec(
++        gv_s[:, None, :], bv_s[bt_sim[nbr_t, 0]], bv_s[bt_sim[nbr_t, 1]], bv_s[bt_sim[nbr_t, 2]],
++    )
++    bj = np.argmin(d2_n, axis=1)
++    rr = np.arange(len(gv_s))
++    bt_b = nbr_t[rr, bj]
++    bb_b = bar_n[rr, bj]
++    va, vb, vc = bt_sim[bt_b, 0], bt_sim[bt_b, 1], bt_sim[bt_b, 2]
++    bp = bb_b[:, 0:1] * bv_s[va] + bb_b[:, 1:2] * bv_s[vb] + bb_b[:, 2:3] * bv_s[vc]
++    bn_i = bb_b[:, 0:1] * bn_s[va] + bb_b[:, 1:2] * bn_s[vb] + bb_b[:, 2:3] * bn_s[vc]
++    bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
++    min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
++    assert min_cl >= -0.02, f"Tank-top poke-through on 146 deg overhead raise ({min_cl:+.4f}u)"

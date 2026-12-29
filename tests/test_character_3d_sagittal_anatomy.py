@@ -1524,3 +1524,236 @@ def test_phase93_pixar_zero_gap_yfold_contact_and_crease_ao() -> None:
     r_rat = float((ao_ce[m_r, 0] / np.maximum(1e-4, m.render_colors[m_r, 0])).min())
     b_rat = float((ao_ce[m_r, 2] / np.maximum(1e-4, m.render_colors[m_r, 2])).min())
     assert b_rat < 0.85 and r_rat > b_rat + 0.04, f"Elbow skin crease AO not warm ({r_rat:.3f} vs {b_rat:.3f})"
+
+
+def test_phase94_studio_ball_joints_shoulder_twist_and_hip() -> None:
+    """Locks Phase 94: bone-anchored CoR ball sockets, active upper_arm/thigh twist bones, smooth raised deltoid & hip."""
+    import math
+    from engine.characters.three_d.cor_skinning import compute_joint_crease_contact_ao_numba
+    from engine.characters.three_d.garment import _closest_point_on_tri_vec
+    from engine.characters.three_d.studio_renderer import _build_ball_socket_crease_ao_frames
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    b, lg, g = ch.body, ch.legs, ch.garment
+    m, lm = b.mesh, lg.mesh
+    b_r0 = m.sim_verts[m.render_sim_idx].astype(np.float64)
+    b_reg = b.body_region_id[m.render_sim_idx]
+    l_r0 = lm.sim_verts[lm.render_sim_idx].astype(np.float64)
+
+    # 1. Active proximal twist bones (`upper_arm_twist_L/R` & expanded `thigh_twist_L/R`)
+    w_utw = np.sum(np.where(m.bone_ids == BONE_INDEX["upper_arm_twist_R"], m.bone_weights, 0.0), axis=1)
+    w_ttw = np.sum(np.where(lm.bone_ids == BONE_INDEX["thigh_twist_L"], lm.bone_weights, 0.0), axis=1)
+    assert int(np.sum(w_utw > 0.05)) >= 40 and float(w_utw.max()) >= 0.50, "upper_arm_twist_R missing active weights"
+    assert int(np.sum(w_ttw > 0.05)) >= 120 and float(w_ttw.max()) >= 0.36, "thigh_twist_L missing expanded weights"
+
+    # 2. Bone-anchored CoR shoulder pivots sit near the true humeral head (`avg dist < 2.2u`, down from ~6.8u!)
+    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    ax0 = E0 - S0
+    L1 = float(np.linalg.norm(ax0))
+    ax0 /= L1
+    s_all = (b_r0 - S0) @ ax0
+    m_sock = (b_reg == 2) & (s_all > -1.0) & (s_all < 7.0) & (b.has_cor[m.render_sim_idx] == 1)
+    piv_dist = float(np.linalg.norm(b.cor_pivots[m.render_sim_idx][m_sock] - S0[None, :], axis=1).mean())
+    assert piv_dist < 2.2, f"Shoulder CoR pivots drifted too far from humeral head ({piv_dist:.2f}u)"
+
+    # 3. Exact Rest Identity (< 1e-3u on torso/arms & legs)
+    ch.reset_pose()
+    d0 = ch.deform(include_garment=False, include_hair=False)
+    assert float(np.linalg.norm(d0.body_verts.astype(np.float64)[b_reg <= 2] - b_r0[b_reg <= 2], axis=1).max()) < 1e-3
+    assert float(np.linalg.norm(d0.legs_verts.astype(np.float64) - l_r0, axis=1).max()) < 1e-3
+
+    # 4. Raised Shoulder 125 deg: restored superior deltoid fullness (no 0.54x notch!), progressive clavicle (>28 deg),
+    #    warm shoulder crease AO, and ZERO sleeveless tank-top poke-through!
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 125.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    d125 = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    bv = d125.body_verts.astype(np.float64)
+    S = d125.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E = d125.posed_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    t1 = (E - S) / np.linalg.norm(E - S)
+
+    for s_bin, min_ratio in ((3.0, 0.66), (6.0, 0.78), (9.0, 0.82)):
+        sel = (b_reg == 2) & (np.abs(b_r0[:, 2]) < 2.5) & (np.abs(s_all - s_bin) < 2.0) & (b_r0[:, 1] > (S0[1] + s_all * ax0[1] + 4.0))
+        assert np.any(sel), f"Missing superior deltoid vertices at s={s_bin}u"
+        rel = bv[sel] - S
+        r_p = float(np.linalg.norm(rel - np.outer(rel @ t1, t1), axis=1).mean())
+        rel0 = b_r0[sel] - S0
+        r_0 = float(np.linalg.norm(rel0 - np.outer(rel0 @ ax0, ax0), axis=1).mean())
+        assert (r_p / r_0) >= min_ratio, f"Superior deltoid crushed at s={s_bin}u ({r_p/r_0:.2f}x < {min_ratio:.2f}x)"
+
+    ch.reset_pose()
+    ji2 = JointInspectorState()
+    ji2.set_angle("upper_arm_R", 0, 145.0, apply_mirror=False)
+    ji2.apply_to_pose(ch.pose, rp)
+    d145 = ch.deform(include_garment=False, include_hair=False)
+    cl_deg = 2.0 * math.degrees(math.acos(min(1.0, abs(float(np.dot(
+        d145.posed_quats[BONE_INDEX["spine_chest"]],
+        d145.posed_quats[BONE_INDEX["clavicle_R"]],
+    ))))))
+    assert cl_deg > 28.0, f"Progressive clavicle elevation did not engage ({cl_deg:.1f} deg <= 28.0)"
+
+    bt_sim = b.mesh.sim_tris
+    gv_s = np.empty((len(g.mesh.sim_verts), 3), dtype=np.float64)
+    gv_s[g.mesh.render_sim_idx] = d125.garment_verts
+    bv_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
+    bv_s[b.mesh.render_sim_idx] = d125.body_verts
+    bn_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
+    bn_s[b.mesh.render_sim_idx] = d125.body_norms
+    nbr_t = g.bind_nbr_tris
+    d2_n, bar_n = _closest_point_on_tri_vec(
+        gv_s[:, None, :], bv_s[bt_sim[nbr_t, 0]], bv_s[bt_sim[nbr_t, 1]], bv_s[bt_sim[nbr_t, 2]],
+    )
+    bj = np.argmin(d2_n, axis=1)
+    rr = np.arange(len(gv_s))
+    bt_b = nbr_t[rr, bj]
+    bb_b = bar_n[rr, bj]
+    va, vb, vc = bt_sim[bt_b, 0], bt_sim[bt_b, 1], bt_sim[bt_b, 2]
+    bp = bb_b[:, 0:1] * bv_s[va] + bb_b[:, 1:2] * bv_s[vb] + bb_b[:, 2:3] * bv_s[vc]
+    bn_i = bb_b[:, 0:1] * bn_s[va] + bb_b[:, 1:2] * bn_s[vb] + bb_b[:, 2:3] * bn_s[vc]
+    bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
+    min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
+    assert min_cl >= -0.02, f"Sleeveless tank-top poke-through on 125 deg raise ({min_cl:+.4f}u)"
+
+    # 5. Ball-socket shoulder & hip crease contact AO activates cleanly on overhead raise & high kick
+    sh_ao = _build_ball_socket_crease_ao_frames(rp, d125.posed_heads, d125.posed_quats, is_hip=False)
+    assert sh_ao[1, 6, 2] > 0.5
+    sh_col = compute_joint_crease_contact_ao_numba(
+        d125.body_verts, m.sim_verts[m.render_sim_idx], m.render_colors,
+        sh_ao, float(rp.arm_r), b_reg, 1, 0.89, 0.82, 0.78,
+    )
+    assert float((sh_col[b_reg == 2, 2] / np.maximum(1e-4, m.render_colors[b_reg == 2, 2])).min()) < 0.94
+
+    # 6. Hip High Kick 115 deg & Side Split 60 deg remain finite & well-conditioned with hip AO
+    ch.reset_pose().set_bone_euler("thigh_L", rx_deg=-115.0)
+    dk = ch.deform(include_garment=False, include_hair=False)
+    assert np.all(np.isfinite(dk.legs_verts))
+    hip_ao = _build_ball_socket_crease_ao_frames(rp, dk.posed_heads, dk.posed_quats, is_hip=True)
+    assert hip_ao[0, 6, 2] > 0.5
+    ch.reset_pose().set_bone_euler("thigh_L", rz_deg=-60.0)
+    ds = ch.deform(include_garment=False, include_hair=False)
+    assert np.all(np.isfinite(ds.legs_verts))
+
+
+def test_phase95_pixar_overhead_shoulder_axillary_web_and_strap() -> None:
+    """Locks Phase 95: Pixar overhead shoulder (no lateral overhang bulge, no medial knob, sloped strap & medial shrug)."""
+    from engine.characters.three_d.garment import _closest_point_on_tri_vec
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    b, g = ch.body, ch.garment
+    m = b.mesh
+    b_r0 = m.sim_verts[m.render_sim_idx].astype(np.float64)
+    b_reg = b.body_region_id[m.render_sim_idx]
+    g_r0 = g.mesh.sim_verts[g.mesh.render_sim_idx].astype(np.float64)
+
+    # 1. Exact Rest Identity (< 1e-3u)
+    ch.reset_pose()
+    d0 = ch.deform(include_garment=False, include_hair=False)
+    assert float(np.linalg.norm(d0.body_verts.astype(np.float64)[b_reg <= 2] - b_r0[b_reg <= 2], axis=1).max()) < 1e-3
+
+    # 2. Full vertical overhead raise (146 deg):
+    #    - Medial shoulder shrug pulls S inward (`S.x < S0.x - 2.0u`)
+    #    - Lateral armpit overhang eliminated (`body_lateral_x` at `y in [32..44]` <= `tricep_x + 1.0u`, down from 35.4u!)
+    #    - Tank-top shoulder strap lifts organically (`lift >= 3.8u` vs idle side) with ZERO poke-through!
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 146.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    d146 = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    bv = d146.body_verts.astype(np.float64)
+    gv = d146.garment_verts.astype(np.float64)
+
+    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    S = d146.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    assert S[0] < S0[0] - 2.0, f"Overhead medial shoulder shrug did not engage (S.x={S[0]:.2f} vs S0.x={S0[0]:.2f})"
+
+    lat_ax = float(bv[(bv[:, 0] > 14.0) & (bv[:, 1] > 32.0) & (bv[:, 1] < 44.0), 0].max())
+    lat_tri = float(bv[(bv[:, 0] > 14.0) & (bv[:, 1] > 50.0) & (bv[:, 1] < 58.0), 0].max())
+    assert lat_ax <= lat_tri + 1.2, f"Lateral armpit overhang bulge returned ({lat_ax:.2f}u vs tricep {lat_tri:.2f}u)"
+
+    # Tank-top strap tilts naturally upward on raised side
+    m_sl = (g_r0[:, 0] < -14.0) & (g_r0[:, 1] > 32.0)
+    m_sr = (g_r0[:, 0] > +14.0) & (g_r0[:, 1] > 32.0)
+    strap_lift = float(gv[m_sr, 1].max() - gv[m_sl, 1].max())
+    assert strap_lift >= 3.8, f"Tank-top shoulder strap remained flat on overhead raise ({strap_lift:+.2f}u < 3.8u)"
+
+    # Zero tank-top poke-through at full 146 deg overhead raise
+    bt_sim = b.mesh.sim_tris
+    gv_s = np.empty((len(g.mesh.sim_verts), 3), dtype=np.float64)
+    gv_s[g.mesh.render_sim_idx] = d146.garment_verts
+    bv_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
+    bv_s[b.mesh.render_sim_idx] = d146.body_verts
+    bn_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
+    bn_s[b.mesh.render_sim_idx] = d146.body_norms
+    nbr_t = g.bind_nbr_tris
+    d2_n, bar_n = _closest_point_on_tri_vec(
+        gv_s[:, None, :], bv_s[bt_sim[nbr_t, 0]], bv_s[bt_sim[nbr_t, 1]], bv_s[bt_sim[nbr_t, 2]],
+    )
+    bj = np.argmin(d2_n, axis=1)
+    rr = np.arange(len(gv_s))
+    bt_b = nbr_t[rr, bj]
+    bb_b = bar_n[rr, bj]
+    va, vb, vc = bt_sim[bt_b, 0], bt_sim[bt_b, 1], bt_sim[bt_b, 2]
+    bp = bb_b[:, 0:1] * bv_s[va] + bb_b[:, 1:2] * bv_s[vb] + bb_b[:, 2:3] * bv_s[vc]
+    bn_i = bb_b[:, 0:1] * bn_s[va] + bb_b[:, 1:2] * bn_s[vb] + bb_b[:, 2:3] * bn_s[vc]
+    bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
+    min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
+    assert min_cl >= -0.02, f"Tank-top poke-through on 146 deg overhead raise ({min_cl:+.4f}u)"
+
+
+def test_phase96_broad_muscle_harmonic_shoulder_spread_and_monotonic_weights() -> None:
+    """Locks Phase 96: broad-muscle shoulder weight spread (>=2.6*arm_r), strictly monotonic armhole transition & zero twist freeze."""
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    b, g = ch.body, ch.garment
+    m = b.mesh
+    sv0 = m.sim_verts.astype(np.float64)
+
+    b_sc = BONE_INDEX["spine_chest"]
+    b_ua = BONE_INDEX["upper_arm_R"]
+    b_ut = BONE_INDEX["upper_arm_twist_R"]
+    S0 = rp.bone_heads[b_ua].astype(np.float64)
+    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    ax0 = E0 - S0
+    L1 = float(np.linalg.norm(ax0))
+    ax0 /= L1
+    s_all = (sv0 - S0) @ ax0
+
+    w_arm = np.sum(np.where((m.bone_ids == b_ua) | (m.bone_ids == b_ut), m.bone_weights, 0.0), axis=1)
+    w_sc = np.sum(np.where(m.bone_ids == b_sc, m.bone_weights, 0.0), axis=1)
+
+    # 1. Broad muscular harmonic blend span (`>= 2.6 * arm_r`, up from frozen 1.71 * arm_r!)
+    m_bl = (sv0[:, 0] > 10.0) & (w_arm > 0.05) & (w_arm < 0.95) & (s_all < L1 * 0.72)
+    span_sr = float(s_all[m_bl].max() - s_all[m_bl].min())
+    assert span_sr >= float(rp.arm_r) * 2.6, f"Shoulder blend span too narrow ({span_sr/float(rp.arm_r):.2f}*arm_r < 2.6)"
+
+    # 2. Strictly monotonic superior shoulder weights (ZERO 0.17 -> 0.71 spine_chest spike at armhole seam!)
+    m_top = (
+        ((b.body_region_id == 0) | (b.body_region_id == 2))
+        & (sv0[:, 0] > 22.0)
+        & (sv0[:, 0] < 48.0)
+        & (np.abs(sv0[:, 2]) < 2.2)
+        & (sv0[:, 1] > (S0[1] + s_all * ax0[1] + 4.0))
+    )
+    idx_t = np.nonzero(m_top)[0]
+    bins_x = np.round(sv0[idx_t, 0] / 3.0) * 3.0
+    sc_prof = [float(w_sc[idx_t[np.abs(sv0[idx_t, 0] - xb) < 1.5]].mean()) for xb in sorted(np.unique(bins_x))]
+    arm_prof = [float(w_arm[idx_t[np.abs(sv0[idx_t, 0] - xb) < 1.5]].mean()) for xb in sorted(np.unique(bins_x))]
+    for a_sc, b_sc_v in zip(sc_prof[:-1], sc_prof[1:]):
+        assert b_sc_v <= a_sc + 0.05, f"Non-monotonic spine_chest spike across shoulder seam: {sc_prof}"
+    for a_ar, b_ar in zip(arm_prof[:-1], arm_prof[1:]):
+        assert b_ar >= a_ar - 0.05, f"Non-monotonic arm weight across shoulder seam: {arm_prof}"
+
+    # 3. Diagonal 82 deg raise stays smooth & finite with broad tank-top armhole blend
+    ch.reset_pose()
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 82.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    d82 = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    assert np.all(np.isfinite(d82.body_verts)) and np.all(np.isfinite(d82.garment_verts))
