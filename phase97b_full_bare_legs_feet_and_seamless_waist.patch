@@ -1,0 +1,520 @@
+diff --git a/engine/characters/three_d/garment.py b/engine/characters/three_d/garment.py
+--- a/engine/characters/three_d/garment.py
++++ b/engine/characters/three_d/garment.py
+@@ -1986,6 +1986,7 @@
+     garment: Optional[GarmentShellData] = None,
+     *,
+     has_legs: bool = True,
++    bare_legs: bool = False,
+ ) -> np.ndarray:
+     """
+     Returns a boolean mask over `body.mesh.render_tris` identifying bare-body triangles
+@@ -2021,10 +2022,14 @@
+     all_torso = (r_reg[t0_i] == 0) & (r_reg[t1_i] == 0) & (r_reg[t2_i] == 0)
+     tri_ymax = np.maximum(np.maximum(rv[t0_i, 1], rv[t1_i, 1]), rv[t2_i, 1])
+ 
+-    # 1. Trousers pelvis-cap occlusion (prevents rigid bare pelvis cap from protruding behind trousers!)
++    # 1. Pelvis-cap occlusion (prevents bare torso lower cap from protruding behind legs/trousers)
+     if has_legs:
+         hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
+-        y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.90, -float(rp.torso_h) * 0.29)
++        if bare_legs:
++            # In full bare-body mode keep the full lumbar/waist curve intact down into the iliac transition
++            y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.52, -float(rp.torso_h) * 0.36)
++        else:
++            y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.90, -float(rp.torso_h) * 0.29)
+         occluded |= all_torso & (tri_ymax < y_pelvis_cut)
+ 
+     # 2. Exact 5-ray cone Möller–Trumbore garment occlusion (Phase 83)
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -104,6 +104,7 @@
+     zone: str,
+     uvs_fn: Any,
+     upward: bool = True,
++    is_skin: bool = False,
+ ) -> None:
+     """Caps a 16-gon ring cleanly with 7 all-quad strips (`upward=+Y` or `downward=-Y` outward)."""
+     strips = (
+@@ -117,7 +118,7 @@
+     )
+     for a, b, c, d in strips:
+         qa = (ring[d], ring[c], ring[b], ring[a]) if upward else (ring[a], ring[b], ring[c], ring[d])
+-        builder.add_quad(*qa, zone=zone, uvs=[uvs_fn(v) for v in qa])
++        builder.add_quad(*qa, zone=zone, uvs=[uvs_fn(v) for v in qa], is_skin=is_skin)
+ 
+ 
+ def _cap_26gon_quads(
+@@ -126,6 +127,7 @@
+     zone: str,
+     uvs_fn: Any,
+     upward: bool = True,
++    is_skin: bool = False,
+ ) -> None:
+     """Caps a 26-gon ring cleanly with 12 all-quad strips (`upward=+Y` or `downward=-Y` outward)."""
+     strips = (
+@@ -144,7 +146,7 @@
+     )
+     for a, b, c, d in strips:
+         qa = (ring[d], ring[c], ring[b], ring[a]) if upward else (ring[a], ring[b], ring[c], ring[d])
+-        builder.add_quad(*qa, zone=zone, uvs=[uvs_fn(v) for v in qa])
++        builder.add_quad(*qa, zone=zone, uvs=[uvs_fn(v) for v in qa], is_skin=is_skin)
+ 
+ 
+ def _pants_uv_for_vert(
+@@ -191,6 +193,7 @@
+     tdb_waist_env: Optional[float] = None,
+     td_base: float = 28.0,
+     fit_contour: float = 0.65,
++    bare_mode: bool = False,
+ ) -> Tuple[List[int], List[int], List[Tuple[float, float]], List[Tuple[float, float]]]:
+     """
+     Builds a single closed 26-gon anatomical trouser waist -> iliac crest -> sculpted bilateral glutes
+@@ -270,13 +273,23 @@
+ 
+     # 5-station anatomical waist -> iliac crest -> upper pelvis -> trochanter -> sculpted bilateral gluteal peak
+     fc = max(0.35, min(1.10, float(fit_contour)))
+-    pel_stations = [
+-        (-th * 0.190, x_waist_top * 0.94,      zf_waist_top * 0.93,      zb_waist_top * 0.92,                   td_base * 0.036, 0.000,      0.000,      0.26, 0.00, 0.90, 0.93),
+-        (-th * 0.295, x_waist_top * 0.99,      zf_waist_top * 0.97,      zb_waist_top * 0.97,                   td_base * 0.008, 0.000,      0.000,      0.08, 0.00, 0.88, 0.94),
+-        (-th * 0.405, x_hip_straight * 0.960,  zf_hip_straight * 0.950,  zb_hip_straight * 0.960,               pel_z_shift,     0.000,      0.014 * fc, 0.00, 0.00, 0.86, 0.94),
+-        (-th * 0.485, x_hip_straight * 0.986,  zf_hip_straight * 0.970,  zb_hip_straight * 0.985,               pel_z_shift,     0.018 * fc, 0.042 * fc, 0.00, 0.08, 0.82, 0.95),
+-        (-th * 0.542, x_hip_straight * 1.002,  zf_hip_straight * 0.972,  zb_hip_straight * (1.055 + 0.048 * fc), pel_z_shift,    0.072 * fc, 0.088 * fc, 0.00, 0.25, 0.74, 0.96),
+-    ]
++    if bare_mode:
++        # Seamless anatomical waist-to-pelvis blend matching `body.py` lumbar S-curve & warm skin AO (1.00)
++        pel_stations = [
++            (-th * 0.215, x_waist_top * 0.90,      zf_waist_top * 0.88,      zb_waist_top * 0.87,                   td_base * 0.042, 0.000,      0.000,      0.24, 0.00, 0.90, 0.99),
++            (-th * 0.315, x_waist_top * 0.965,     zf_waist_top * 0.935,     zb_waist_top * 0.935,                  td_base * 0.004, 0.000,      0.000,      0.08, 0.00, 0.88, 0.99),
++            (-th * 0.405, x_hip_straight * 0.955,  zf_hip_straight * 0.945,  zb_hip_straight * 0.958,               pel_z_shift,     0.000,      0.016 * fc, 0.00, 0.00, 0.86, 0.99),
++            (-th * 0.485, x_hip_straight * 0.984,  zf_hip_straight * 0.968,  zb_hip_straight * 0.985,               pel_z_shift,     0.022 * fc, 0.048 * fc, 0.00, 0.08, 0.82, 0.99),
++            (-th * 0.542, x_hip_straight * 0.998,  zf_hip_straight * 0.970,  zb_hip_straight * (1.055 + 0.052 * fc), pel_z_shift,    0.078 * fc, 0.095 * fc, 0.00, 0.25, 0.74, 0.98),
++        ]
++    else:
++        pel_stations = [
++            (-th * 0.190, x_waist_top * 0.94,      zf_waist_top * 0.93,      zb_waist_top * 0.92,                   td_base * 0.036, 0.000,      0.000,      0.26, 0.00, 0.90, 0.93),
++            (-th * 0.295, x_waist_top * 0.99,      zf_waist_top * 0.97,      zb_waist_top * 0.97,                   td_base * 0.008, 0.000,      0.000,      0.08, 0.00, 0.88, 0.94),
++            (-th * 0.405, x_hip_straight * 0.960,  zf_hip_straight * 0.950,  zb_hip_straight * 0.960,               pel_z_shift,     0.000,      0.014 * fc, 0.00, 0.00, 0.86, 0.94),
++            (-th * 0.485, x_hip_straight * 0.986,  zf_hip_straight * 0.970,  zb_hip_straight * 0.985,               pel_z_shift,     0.018 * fc, 0.042 * fc, 0.00, 0.08, 0.82, 0.95),
++            (-th * 0.542, x_hip_straight * 1.002,  zf_hip_straight * 0.972,  zb_hip_straight * (1.055 + 0.048 * fc), pel_z_shift,    0.072 * fc, 0.088 * fc, 0.00, 0.25, 0.74, 0.96),
++        ]
+     pel_rings: List[List[int]] = []
+     for y_v, rx_o, rzf_v, rzb_v, z_sh_v, g_amp, c_amp, sp_mix, t_mix, teth_p, ao_p in pel_stations:
+         ring: List[int] = []
+@@ -296,7 +309,7 @@
+             ring.append(builder.add_vert((px, y_v, pz), w_m, tether=teth_p, ao=ao_p * ao_g))
+         pel_rings.append(ring)
+ 
+-    _cap_26gon_quads(builder, pel_rings[0], "pants_back", lambda vid: _p_uv(vid, False), upward=True)
++    _cap_26gon_quads(builder, pel_rings[0], "pants_back", lambda vid: _p_uv(vid, False), upward=True, is_skin=bare_mode)
+     for r_idx in range(len(pel_rings) - 1):
+         ra, rb = pel_rings[r_idx], pel_rings[r_idx + 1]
+         for i in range(26):
+@@ -307,6 +320,7 @@
+                 ra[i], ra[j], rb[j], rb[i],
+                 zone=zn,
+                 uvs=[_p_uv(ra[i], is_f), _p_uv(ra[j], is_f), _p_uv(rb[j], is_f), _p_uv(rb[i], is_f)],
++                is_skin=bare_mode,
+             )
+ 
+     # 4-Quad Crotch Saddle Strip bridging front edge (r_bot[25], r_bot[0]) to back edge (r_bot[12], r_bot[13]) below seat
+@@ -333,6 +347,7 @@
+             r0, l0, l1, r1,
+             zone=zn,
+             uvs=[_p_uv(r0, is_f), _p_uv(l0, is_f), _p_uv(l1, is_f), _p_uv(r1, is_f)],
++            is_skin=bare_mode,
+         )
+ 
+     # Exact CW-around-+Y 16-gon portals for Left (-X) & Right (+X) legs
+@@ -435,7 +450,7 @@
+                 _pants_uv(rb[j], is_f, in_recess),
+                 _pants_uv(rb[i], is_f, in_recess),
+             ]
+-            builder.add_quad(ra[i], ra[j], rb[j], rb[i], zone=zn, uvs=uvs)
++            builder.add_quad(ra[i], ra[j], rb[j], rb[i], zone=zn, uvs=uvs, is_skin=bare_mode)
+ 
+     def _bridge_shoe(ra: Sequence[int], rb: Sequence[int]) -> None:
+         for i in range(16):
+@@ -444,6 +459,7 @@
+                 ra[i], ra[j], rb[j], rb[i],
+                 zone="shoe_upper",
+                 uvs=[_shoe_uv(ra[i]), _shoe_uv(ra[j]), _shoe_uv(rb[j]), _shoe_uv(rb[i])],
++                is_skin=bare_mode,
+             )
+ 
+     def _bridge_sole(ra: Sequence[int], va: float, rb: Sequence[int], vb: float) -> None:
+@@ -453,6 +469,7 @@
+                 ra[i], ra[j], rb[j], rb[i],
+                 zone="shoe_sole",
+                 uvs=[_sole_uv(ra[i], va), _sole_uv(ra[j], va), _sole_uv(rb[j], vb), _sole_uv(rb[i], vb)],
++                is_skin=bare_mode,
+             )
+ 
+     # 1. Anatomically proportional Hip -> Thigh -> Knee -> Calf -> Ankle silhouette anchored directly to pelvis portal
+@@ -685,75 +702,182 @@
+             ring_out.append(vid)
+         return ring_out
+ 
+-    sole_top_y = sole_y + lr * (0.15 if bare_mode else (0.19 if is_dress else 0.23))
+-    # Proportion foot/shoe width cleanly to the tapered ankle with a true 3D anatomical last
+-    lr_sh = min(lr, max(r_leg_ref * (0.78 if bare_mode else 0.88), rx_lat_ank * (1.26 if bare_mode else 1.38)))
+-    collar_r = _shoe_ring(
+-        y_top_col=ap_y + lr * 0.08, y_toe=ap_y - lr * 0.04, y_heel=ap_y + lr * 0.12,
+-        z_f=max(lr_sh * 0.74, toe_z * 0.28), z_b=heel_z * 0.84,
+-        rx_lat=lr_sh * 0.59, rx_med=lr_sh * 0.56, toe_taper=0.92, heel_taper=0.90,
+-        w_mix=w_shoe_col, s_prof=0.00, ao_s=0.80,
+-    )
+-    instep_r = _shoe_ring(
+-        y_top_col=ap_y - lr * 0.20, y_toe=sole_top_y + lr * 0.46, y_heel=ap_y - lr * 0.18,
+-        z_f=toe_z * 0.54, z_b=heel_z * 0.97,
+-        rx_lat=lr_sh * 0.65, rx_med=lr_sh * 0.59, toe_taper=0.82, heel_taper=0.88,
+-        w_mix=w_shoe_mid, s_prof=0.32, ao_s=0.95,
+-    )
+-    vamp_hi_r = _shoe_ring(
+-        y_top_col=sole_top_y + lr * 0.44, y_toe=sole_top_y + lr * 0.34, y_heel=sole_top_y + lr * 0.46,
+-        z_f=toe_z * 0.84, z_b=heel_z * 1.00,
+-        rx_lat=lr_sh * 0.68, rx_med=lr_sh * 0.61, toe_taper=0.68 if is_dress else 0.75, heel_taper=0.86,
+-        w_mix=w_foot, s_prof=0.64, ao_s=0.99,
+-    )
+-    vamp_lo_r = _shoe_ring(
+-        y_top_col=sole_top_y + lr * 0.24, y_toe=sole_top_y + lr * 0.21, y_heel=sole_top_y + lr * 0.24,
+-        z_f=toe_z * 0.985, z_b=heel_z * 1.01,
+-        rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.58 if is_dress else 0.70, heel_taper=0.84,
+-        w_mix=w_foot, s_prof=0.86, ao_s=0.99,
+-    )
+-    upper_bot_r = _shoe_ring(
+-        y_top_col=sole_top_y, y_toe=sole_top_y, y_heel=sole_top_y,
+-        z_f=toe_z, z_b=heel_z,
+-        rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.52 if is_dress else 0.66, heel_taper=0.82,
+-        w_mix=w_foot, s_prof=1.00, ao_s=0.96,
+-    )
+-
+-    _bridge_shoe(leg_rings[-1][0], collar_r)
+-    _bridge_shoe(collar_r, instep_r)
+-    _bridge_shoe(instep_r, vamp_hi_r)
+-    _bridge_shoe(vamp_hi_r, vamp_lo_r)
+-    _bridge_shoe(vamp_lo_r, upper_bot_r)
+-
+-    # 3. Welded Contrast Sole / Welt & Flat Tread Outsole (flush anatomical plantar contour in bare_mode)
+-    welt_out = 0.0 if bare_mode else lr_sh * (0.036 if is_dress else 0.028)
+-    sole_rim_r = _shoe_ring(
+-        y_top_col=sole_top_y - lr * 0.02, y_toe=sole_top_y - lr * 0.02, y_heel=sole_top_y - lr * 0.02,
+-        z_f=toe_z + welt_out, z_b=heel_z - welt_out * 0.8,
+-        rx_lat=lr_sh * 0.69 + welt_out, rx_med=lr_sh * 0.62 + welt_out * 0.75,
+-        toe_taper=0.46 if is_dress else 0.64, heel_taper=0.82,
+-        w_mix=w_foot, s_prof=1.02, ao_s=0.94,
+-    )
+-    sole_mid_r = _shoe_ring(
+-        y_top_col=sole_y + lr * 0.06, y_toe=sole_y + lr * 0.06, y_heel=sole_y + lr * 0.05,
+-        z_f=toe_z + welt_out * 0.9, z_b=heel_z - welt_out * 0.8,
+-        rx_lat=lr_sh * 0.69 + welt_out * 0.9, rx_med=lr_sh * 0.62 + welt_out * 0.7,
+-        toe_taper=0.46 if is_dress else 0.64, heel_taper=0.82,
+-        w_mix=w_foot, s_prof=1.04, ao_s=0.90,
+-    )
+-    sole_bot_r = _shoe_ring(
+-        y_top_col=sole_y, y_toe=sole_y, y_heel=sole_y,
+-        z_f=toe_z + welt_out * 0.6, z_b=heel_z - welt_out * 0.6,
+-        rx_lat=lr_sh * 0.67, rx_med=lr_sh * 0.60,
+-        toe_taper=0.44 if is_dress else 0.62, heel_taper=0.80,
+-        w_mix=w_foot, s_prof=1.05, ao_s=0.84,
+-    )
+-
+-    _bridge_sole(upper_bot_r, 0.08, sole_rim_r, 0.24)
+-    _bridge_sole(sole_rim_r, 0.24, sole_mid_r, 0.56)
+-    _bridge_sole(sole_mid_r, 0.56, sole_bot_r, 0.90)
+-    sole_bot_rot = sole_bot_r[k_front:] + sole_bot_r[:k_front]
+-    _cap_16gon_quads(builder, sole_bot_rot, "shoe_sole", lambda vid: _sole_uv(vid, 0.90), upward=False)
++    if bare_mode:
++        # 2B. Sculpted Bare Anatomical Foot (malleoli -> sloped dorsal instep -> hallux-asymmetric forefoot -> plantar arch)
++        # Keeps heel & ball planted flush at exact `sole_y` so floor-locked IK stays 100% calibrated without any shoe bulk!
++        ft_toe_z = toe_z * 0.94
++        ft_heel_z = heel_z * 0.88
++        lr_ft = min(lr * 0.88, max(r_leg_ref * 0.74, rx_lat_ank * 1.24))
++
++        def _bare_foot_ring(
++            y_mid: float,
++            y_toe: float,
++            y_heel: float,
++            z_f: float,
++            z_b: float,
++            rx_lat: float,
++            rx_med: float,
++            toe_taper: float,
++            heel_taper: float,
++            w_mix: Dict[int, float],
++            s_prof: float,
++            arch_lift: float = 0.0,
++            ao_s: float = 0.99,
++        ) -> List[int]:
++            ring_out: List[int] = []
++            for ux, uz in uni_ang:
++                lat_ux = ux * m_lat  # +1 lateral (pinky side), -1 medial (big-toe/arch side)
++                t_lat = 0.5 * (1.0 + math.sin(0.5 * math.pi * max(-1.0, min(1.0, lat_ux))))
++                rx_base = rx_med + (rx_lat - rx_med) * t_lat
++                f_t = max(0.0, min(1.0, (uz - 0.05) / 0.95))
++                s_toe = f_t * f_t * (3.0 - 2.0 * f_t)
++                b_t = max(0.0, min(1.0, (-uz - 0.10) / 0.90))
++                s_heel = b_t * b_t * (3.0 - 2.0 * b_t)
++                w_taper = 1.0 - (1.0 - toe_taper) * (s_toe ** 1.18) - (1.0 - heel_taper) * (s_heel ** 1.12)
++                # Subtle medial arch narrowing + ball-of-foot fullness
++                mid_env = math.exp(-((uz - 0.08) / 0.38) ** 2)
++                ball_env = math.exp(-((uz - 0.62) / 0.28) ** 2)
++                w_mul = w_taper * (1.0 - 0.14 * mid_env * max(0.0, -lat_ux) + 0.06 * ball_env)
++                px = float(hp[0]) + ux * rx_base * w_mul
++                # Anatomical hallux-to-pinky toe sweep (big toe medial side reaches slightly farther than lateral 5th toe)
++                hallux_sweep = 1.0 + (0.045 * max(0.0, -lat_ux) - 0.105 * max(0.0, lat_ux)) * s_toe
++                pz = (uz * z_f * hallux_sweep) if uz >= 0.0 else (-uz) * z_b
++                yf_t = max(0.0, min(1.0, (uz + 0.08) / 1.08))
++                s_yf = yf_t * yf_t * (3.0 - 2.0 * yf_t)
++                yb_t = max(0.0, min(1.0, (-uz - 0.08) / 0.92))
++                s_yb = yb_t * yb_t * (3.0 - 2.0 * yb_t)
++                py = y_mid + (y_toe - y_mid) * s_yf + (y_heel - y_mid) * s_yb
++                if arch_lift > 1e-5:
++                    py += arch_lift * mid_env * (max(0.0, -lat_ux) ** 1.25)
++                w_eff = w_mix
++                if f_b in w_mix and w_mix.get(f_b, 0.0) >= 0.95:
++                    ball_z = ball_z_foot
++                    if pz > ball_z * 0.80:
++                        t_tb = max(0.0, min(1.0, (pz - ball_z * 0.80) / max(1e-4, ball_z * 1.16 - ball_z * 0.80)))
++                        w_toe = t_tb * t_tb * (3.0 - 2.0 * t_tb)
++                        if w_toe > 1e-4:
++                            w_eff = {f_b: 1.0 - w_toe, toe_b: w_toe}
++                vid = builder.add_vert((px, py, pz), w_eff, tether=0.95, ao=ao_s)
++                vert_shoe_meta[vid] = (lat_ux, uz, s_prof)
++                ring_out.append(vid)
++            return ring_out
++
++        # Ankle -> dorsal talus/instep -> sloped metatarsals -> low forefoot/toes -> plantar edge -> bare sole
++        ft_ank_r = _bare_foot_ring(
++            y_mid=ap_y - lr * 0.06, y_toe=ap_y - lr * 0.18, y_heel=ap_y - lr * 0.05,
++            z_f=max(lr_ft * 0.62, ft_toe_z * 0.24), z_b=ft_heel_z * 0.78,
++            rx_lat=lr_ft * 0.50, rx_med=lr_ft * 0.48, toe_taper=0.92, heel_taper=0.88,
++            w_mix=w_shoe_col, s_prof=0.04, ao_s=0.99,
++        )
++        ft_instep_r = _bare_foot_ring(
++            y_mid=sole_y + lr * 0.48, y_toe=sole_y + lr * 0.34, y_heel=sole_y + lr * 0.42,
++            z_f=ft_toe_z * 0.52, z_b=ft_heel_z * 0.94,
++            rx_lat=lr_ft * 0.54, rx_med=lr_ft * 0.50, toe_taper=0.84, heel_taper=0.82,
++            w_mix=w_shoe_mid, s_prof=0.34, arch_lift=lr * 0.05, ao_s=0.99,
++        )
++        ft_dorsum_r = _bare_foot_ring(
++            y_mid=sole_y + lr * 0.32, y_toe=sole_y + lr * 0.20, y_heel=sole_y + lr * 0.28,
++            z_f=ft_toe_z * 0.80, z_b=ft_heel_z * 0.98,
++            rx_lat=lr_ft * 0.59, rx_med=lr_ft * 0.54, toe_taper=0.76, heel_taper=0.76,
++            w_mix=w_foot, s_prof=0.62, arch_lift=lr * 0.08, ao_s=0.99,
++        )
++        ft_toes_r = _bare_foot_ring(
++            y_mid=sole_y + lr * 0.17, y_toe=sole_y + lr * 0.13, y_heel=sole_y + lr * 0.17,
++            z_f=ft_toe_z * 0.98, z_b=ft_heel_z * 0.99,
++            rx_lat=lr_ft * 0.61, rx_med=lr_ft * 0.56, toe_taper=0.70, heel_taper=0.72,
++            w_mix=w_foot, s_prof=0.86, arch_lift=lr * 0.11, ao_s=0.99,
++        )
++        ft_edge_r = _bare_foot_ring(
++            y_mid=sole_y + lr * 0.05, y_toe=sole_y + lr * 0.04, y_heel=sole_y + lr * 0.05,
++            z_f=ft_toe_z, z_b=ft_heel_z * 0.96,
++            rx_lat=lr_ft * 0.60, rx_med=lr_ft * 0.55, toe_taper=0.66, heel_taper=0.68,
++            w_mix=w_foot, s_prof=0.98, arch_lift=lr * 0.12, ao_s=0.97,
++        )
++        ft_sole_r = _bare_foot_ring(
++            y_mid=sole_y, y_toe=sole_y, y_heel=sole_y,
++            z_f=ft_toe_z * 0.96, z_b=ft_heel_z * 0.88,
++            rx_lat=lr_ft * 0.54, rx_med=lr_ft * 0.49, toe_taper=0.62, heel_taper=0.64,
++            w_mix=w_foot, s_prof=1.04, arch_lift=lr * 0.11, ao_s=0.93,
++        )
++
++        _bridge_shoe(leg_rings[-1][0], ft_ank_r)
++        _bridge_shoe(ft_ank_r, ft_instep_r)
++        _bridge_shoe(ft_instep_r, ft_dorsum_r)
++        _bridge_shoe(ft_dorsum_r, ft_toes_r)
++        _bridge_shoe(ft_toes_r, ft_edge_r)
++        _bridge_sole(ft_edge_r, 0.20, ft_sole_r, 0.85)
++        sole_bot_rot = ft_sole_r[k_front:] + ft_sole_r[:k_front]
++        _cap_16gon_quads(builder, sole_bot_rot, "shoe_sole", lambda vid: _sole_uv(vid, 0.90), upward=False, is_skin=True)
++    else:
++        sole_top_y = sole_y + lr * (0.19 if is_dress else 0.23)
++        # Proportion shoe width cleanly to the tapered ankle cuff with a true 3D anatomical shoe last
++        lr_sh = min(lr, max(r_leg_ref * 0.88, rx_lat_ank * 1.38))
++        collar_r = _shoe_ring(
++            y_top_col=ap_y + lr * 0.08, y_toe=ap_y - lr * 0.04, y_heel=ap_y + lr * 0.12,
++            z_f=max(lr_sh * 0.74, toe_z * 0.28), z_b=heel_z * 0.84,
++            rx_lat=lr_sh * 0.59, rx_med=lr_sh * 0.56, toe_taper=0.92, heel_taper=0.90,
++            w_mix=w_shoe_col, s_prof=0.00, ao_s=0.80,
++        )
++        instep_r = _shoe_ring(
++            y_top_col=ap_y - lr * 0.20, y_toe=sole_top_y + lr * 0.46, y_heel=ap_y - lr * 0.18,
++            z_f=toe_z * 0.54, z_b=heel_z * 0.97,
++            rx_lat=lr_sh * 0.65, rx_med=lr_sh * 0.59, toe_taper=0.82, heel_taper=0.88,
++            w_mix=w_shoe_mid, s_prof=0.32, ao_s=0.95,
++        )
++        vamp_hi_r = _shoe_ring(
++            y_top_col=sole_top_y + lr * 0.44, y_toe=sole_top_y + lr * 0.34, y_heel=sole_top_y + lr * 0.46,
++            z_f=toe_z * 0.84, z_b=heel_z * 1.00,
++            rx_lat=lr_sh * 0.68, rx_med=lr_sh * 0.61, toe_taper=0.68 if is_dress else 0.75, heel_taper=0.86,
++            w_mix=w_foot, s_prof=0.64, ao_s=0.99,
++        )
++        vamp_lo_r = _shoe_ring(
++            y_top_col=sole_top_y + lr * 0.24, y_toe=sole_top_y + lr * 0.21, y_heel=sole_top_y + lr * 0.24,
++            z_f=toe_z * 0.985, z_b=heel_z * 1.01,
++            rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.58 if is_dress else 0.70, heel_taper=0.84,
++            w_mix=w_foot, s_prof=0.86, ao_s=0.99,
++        )
++        upper_bot_r = _shoe_ring(
++            y_top_col=sole_top_y, y_toe=sole_top_y, y_heel=sole_top_y,
++            z_f=toe_z, z_b=heel_z,
++            rx_lat=lr_sh * 0.69, rx_med=lr_sh * 0.62, toe_taper=0.52 if is_dress else 0.66, heel_taper=0.82,
++            w_mix=w_foot, s_prof=1.00, ao_s=0.96,
++        )
++
++        _bridge_shoe(leg_rings[-1][0], collar_r)
++        _bridge_shoe(collar_r, instep_r)
++        _bridge_shoe(instep_r, vamp_hi_r)
++        _bridge_shoe(vamp_hi_r, vamp_lo_r)
++        _bridge_shoe(vamp_lo_r, upper_bot_r)
++
++        # 3. Welded Contrast Sole / Welt & Flat Tread Outsole
++        welt_out = lr_sh * (0.036 if is_dress else 0.028)
++        sole_rim_r = _shoe_ring(
++            y_top_col=sole_top_y - lr * 0.02, y_toe=sole_top_y - lr * 0.02, y_heel=sole_top_y - lr * 0.02,
++            z_f=toe_z + welt_out, z_b=heel_z - welt_out * 0.8,
++            rx_lat=lr_sh * 0.69 + welt_out, rx_med=lr_sh * 0.62 + welt_out * 0.75,
++            toe_taper=0.46 if is_dress else 0.64, heel_taper=0.82,
++            w_mix=w_foot, s_prof=1.02, ao_s=0.94,
++        )
++        sole_mid_r = _shoe_ring(
++            y_top_col=sole_y + lr * 0.06, y_toe=sole_y + lr * 0.06, y_heel=sole_y + lr * 0.05,
++            z_f=toe_z + welt_out * 0.9, z_b=heel_z - welt_out * 0.8,
++            rx_lat=lr_sh * 0.69 + welt_out * 0.9, rx_med=lr_sh * 0.62 + welt_out * 0.7,
++            toe_taper=0.46 if is_dress else 0.64, heel_taper=0.82,
++            w_mix=w_foot, s_prof=1.04, ao_s=0.90,
++        )
++        sole_bot_r = _shoe_ring(
++            y_top_col=sole_y, y_toe=sole_y, y_heel=sole_y,
++            z_f=toe_z + welt_out * 0.6, z_b=heel_z - welt_out * 0.6,
++            rx_lat=lr_sh * 0.67, rx_med=lr_sh * 0.60,
++            toe_taper=0.44 if is_dress else 0.62, heel_taper=0.80,
++            w_mix=w_foot, s_prof=1.05, ao_s=0.84,
++        )
++
++        _bridge_sole(upper_bot_r, 0.08, sole_rim_r, 0.24)
++        _bridge_sole(sole_rim_r, 0.24, sole_mid_r, 0.56)
++        _bridge_sole(sole_mid_r, 0.56, sole_bot_r, 0.90)
++        sole_bot_rot = sole_bot_r[k_front:] + sole_bot_r[:k_front]
++        _cap_16gon_quads(builder, sole_bot_rot, "shoe_sole", lambda vid: _sole_uv(vid, 0.90), upward=False, is_skin=False)
+ 
+ 
+ def draw_legs_3d_atlas(atlas: Surface, cfg: Any, *, bare_mode: bool = False) -> None:
+@@ -762,7 +886,7 @@
+     canvas.clear(skia.ColorSetARGB(0, 0, 0, 0))
+     if bare_mode:
+         limb_skin = cfg.get_limb_skin_color() if (cfg and hasattr(cfg, "get_limb_skin_color")) else (240, 204, 174)
+-        sole_skin = shade_rgb(limb_skin, 0.90)
++        sole_skin = shade_rgb(limb_skin, 0.94)
+         S = float(_LEGS_ATLAS_SIZE)
+         canvas.drawRect(skia.Rect(0.0, 0.0, S, S), skia.Paint(Color=skia.ColorSetARGB(255, *limb_skin)))
+         mu0, mv0, mu1, mv1 = UV_LEGS_SOLE
+@@ -1339,6 +1463,7 @@
+         tdb_waist_env=tdb_waist_e,
+         td_base=td_base,
+         fit_contour=fit_contour,
++        bare_mode=bare_mode,
+     )
+     _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l, fit_contour=fit_contour, bare_mode=bare_mode)
+     _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r, fit_contour=fit_contour, bare_mode=bare_mode)
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -626,8 +626,9 @@
+             rim_color=(1.0, 0.96, 0.92),
+             env_strength=0.04,
+         )
++        is_bare = bool(getattr(ch, "bare_body", False))
+         body_tri_mask = (body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low) & (
+-            ~compute_body_occlusion_tri_mask(body, garment=garment, has_legs=True)
++            ~compute_body_occlusion_tri_mask(body, garment=garment, has_legs=True, bare_legs=is_bare)
+         )
+         mesh_body_skin, body_skin_v_idx = _build_compacted_submesh_data(
+             ren_v0, ren_n0, m_data.render_colors, m_data.render_uvs,
+@@ -652,7 +653,6 @@
+             )
+ 
+         # Connected legs & sculpted 3D shoes (or bare anatomical skin legs/feet in bare_body mode)
+-        is_bare = bool(getattr(ch, "bare_body", False))
+         legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
+         draw_legs_3d_atlas(legs_atlas, cfg, bare_mode=is_bare)
+         lm = legs.mesh
+diff --git a/engine/characters/three_d/viewer.py b/engine/characters/three_d/viewer.py
+--- a/engine/characters/three_d/viewer.py
++++ b/engine/characters/three_d/viewer.py
+@@ -924,13 +924,13 @@
+         return _SHADING_AUDIT_CYCLE[self._shading_audit_idx]
+ 
+     def cycle_cloth_mode(self, delta: int = 1) -> str:
+-        """Cycles 3-state garment visibility: `Clothed -> No Shirt -> Full Bare Body`."""
++        """Cycles 3-state garment visibility: `Clothed -> Full Bare Body (no shirt/pants/shoes) -> No Shirt`."""
+         states = (
+             (True, False, "FULL", "Cloth: FULL (Clothed)"),
+-            (False, False, "NO-TOP", "Cloth: NO-TOP (Bare Torso)"),
+-            (False, True, "BARE", "Cloth: FULL BARE BODY"),
+-        )
+-        cur_idx = 2 if self.character.bare_body else (0 if self.character.include_garment else 1)
++            (False, True, "BARE", "Cloth: FULL BARE (No Cloth / No Shoes)"),
++            (False, False, "NO-TOP", "Cloth: NO-TOP (Bare Torso Only)"),
++        )
++        cur_idx = 1 if self.character.bare_body else (0 if self.character.include_garment else 2)
+         nxt_idx = (cur_idx + int(delta)) % len(states)
+         inc_grm, bare_b, tag, toast = states[nxt_idx]
+         if self.character.bare_body != bare_b:
+@@ -1327,7 +1327,7 @@
+                 "J: Joint Bend Panel (Click/Drag Sliders!)  |  Tab/N: Next Joint",
+                 "Up/Down: Bend Joint +/-5 deg (Shift: +/-15)  |  X/Y/Z: Select Axis",
+                 "M: Mirror L/R  |  A: Auto-Sweep ROM  |  U/Bksp: Reset Joint (Shift: All)",
+-                "G: Cloth (Full/No-Top/Bare) | F2: Audit (Skin/Clay/Wire/Silh)",
++                "G: Cloth (Full -> Full Bare -> No-Top) | F2: Audit (Skin/Clay/Wire/Silh)",
+                 "PgUp/PgDn: Cycle Roster (keeps pose) | E: Expr | V: Viseme | H: Hair | T: Shadows | Esc",
+             )
+             for idx, ln in enumerate(help_lines):
+diff --git a/engine/cli.py b/engine/cli.py
+--- a/engine/cli.py
++++ b/engine/cli.py
+@@ -234,7 +234,7 @@
+         watch=args.watch,
+         include_garment=not (args.no_garment or args.bare),
+         include_hair=not args.no_hair,
+-        bare_body=bool(args.bare),
++        bare_body=bool(args.bare or args.no_garment),
+         shading_audit=str(args.audit),
+     )
+ 
+@@ -358,8 +358,8 @@
+     p_char.add_argument("--pose", default="rest", help="Initial pose preset (rest, idle, walk_loop, walk_stride, run_loop, run_stride, sit, crouch, deep_crouch, turn_90, high_kick, abduct_split, rom_calisthenics)")
+     p_char.add_argument("--joints", action="store_true", help="Open interactive Pose & Joint Bending Inspector panel on launch")
+     p_char.add_argument("--watch", action="store_true", help="Hot-reload on save when inspecting a client or DNA JSON file")
+-    p_char.add_argument("--no-garment", action="store_true", help="Hide layered upper-body garment shell (keeps trousers/shoes)")
+-    p_char.add_argument("--bare", action="store_true", help="Inspect full bare anatomical 3D character without upper or lower clothing")
++    p_char.add_argument("--no-garment", action="store_true", help="Alias for --bare: inspect full bare anatomical 3D body (no shirt, trousers, or shoes)")
++    p_char.add_argument("--bare", action="store_true", help="Inspect full bare anatomical 3D character without upper/lower clothing or shoes")
+     p_char.add_argument("--audit", default="skin", choices=["skin", "clay", "clay_wire", "silhouette"], help="Initial lookdev deformation audit shading mode (default: skin)")
+     p_char.add_argument("--no-hair", action="store_true", help="Hide 3D hair manifold")
+     p_char.add_argument("--list", action="store_true", help="List all built-in character preset names and exit")
+diff --git a/tests/test_character_3d_viewer.py b/tests/test_character_3d_viewer.py
+--- a/tests/test_character_3d_viewer.py
++++ b/tests/test_character_3d_viewer.py
+@@ -429,11 +429,15 @@
+     assert viewer.cloth_mode_label == "FULL"
+     assert viewer.shading_audit_mode == "skin"
+ 
+-    # G cycles FULL -> NO-TOP -> BARE -> FULL
++    # G cycles FULL -> BARE (first press strips shirt, trousers & shoes!) -> NO-TOP -> FULL
++    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
++    assert viewer.cloth_mode_label == "BARE" and viewer.character.bare_body is True and viewer.character.legs.bare_mode is True
+     assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+     assert viewer.cloth_mode_label == "NO-TOP" and viewer.character.include_garment is False and viewer.character.bare_body is False
+     assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+-    assert viewer.cloth_mode_label == "BARE" and viewer.character.bare_body is True and viewer.character.legs.bare_mode is True
++    assert viewer.cloth_mode_label == "FULL"
++    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
++    assert viewer.cloth_mode_label == "BARE" and viewer.character.bare_body is True
+ 
+     # F2 cycles Skin -> Clay -> Clay+Wire -> Silhouette -> Skin
+     assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_F2, mod=0, unicode=""), 960, 960, win_mod=_DummyWin)

@@ -1757,3 +1757,139 @@ def test_phase96_broad_muscle_harmonic_shoulder_spread_and_monotonic_weights() -
     ji.apply_to_pose(ch.pose, rp)
     d82 = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
     assert np.all(np.isfinite(d82.body_verts)) and np.all(np.isfinite(d82.garment_verts))
+
+
+def test_phase98_pixar_anatomical_hip_inguinal_and_rounded_glute() -> None:
+    """Locks Phase 98: flush diagonal inguinal fold (no groin crater), rounded seated glute, zero under-thigh step, & >=0.30 hip tri ratio."""
+    from collections import defaultdict
+    from types import SimpleNamespace
+    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
+    from engine.characters.three_d.locomotion import evaluate_crouch_pose, evaluate_sit_pose
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = CharacterPresets.businessman()
+    for is_bare in (True, False):
+        legs = build_connected_legs(cfg, subdiv_levels=1, bare_mode=is_bare)
+        rp = legs.mesh.rest_pose
+        lr_v = legs.mesh.sim_verts[legs.mesh.render_sim_idx].astype(np.float64)
+        lt = legs.mesh.render_tris
+        l_ctr_r = (lr_v[lt[:, 0]] + lr_v[lt[:, 1]] + lr_v[lt[:, 2]]) / 3.0
+        l_hip_t = (l_ctr_r[:, 1] > -65.0) & (l_ctr_r[:, 1] < -25.0)
+        a_rest = 0.5 * np.linalg.norm(np.cross(lr_v[lt[:, 1]] - lr_v[lt[:, 0]], lr_v[lt[:, 2]] - lr_v[lt[:, 0]]), axis=1)
+
+        # 1. Exact Rest identity (0.000u drift)
+        lv_rest, _ = deform_connected_legs(legs, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))
+        assert float(np.max(np.linalg.norm(lv_rest.astype(np.float64) - lr_v, axis=1))) < 1e-3
+
+        # 2. Seated 90-deg hip flexion: no collapsed groin canyon, smooth under-thigh curve, and healthy triangle areas
+        p_sit = evaluate_sit_pose(rp, progress=1.0, is_dress=(not is_bare))
+        lv_sit, _ = deform_connected_legs(legs, SimpleNamespace(pose=p_sit, config=cfg, _is_character_3d=True))
+        lv = lv_sit.astype(np.float64)
+
+        a_cur = 0.5 * np.linalg.norm(np.cross(lv[lt[:, 1]] - lv[lt[:, 0]], lv[lt[:, 2]] - lv[lt[:, 0]]), axis=1)
+        min_r = float((a_cur[l_hip_t] / np.maximum(1e-6, a_rest[l_hip_t])).min())
+        assert min_r >= 0.30, f"bare={is_bare}: collapsed seated hip triangle (min_area_ratio={min_r:.3f} < 0.30)"
+
+        hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
+        H0 = rp.bone_heads[BONE_INDEX["thigh_R"]]
+        m_gr = (np.abs(lr_v[:, 0] - hip_x) < 2.2) & (lr_v[:, 2] > 4.0) & (lr_v[:, 1] > H0[1] - 12.0) & (lr_v[:, 1] < H0[1] + 2.0)
+        m_qt = (np.abs(lr_v[:, 0] - hip_x) < 2.2) & (lr_v[:, 2] > 4.0) & (lr_v[:, 1] > H0[1] - 26.0) & (lr_v[:, 1] < H0[1] - 16.0)
+        canyon_depth = float(lv[m_qt, 1].max() - lv[m_gr, 1].min())
+        assert canyon_depth <= 4.0, f"bare={is_bare}: seated anterior groin canyon too deep ({canyon_depth:.2f}u > 4.0u)"
+
+        # Smooth rear glute -> under-thigh continuity (flat chair on clothed, rounded free-space cheek on bare)
+        m_l = lr_v[:, 0] < -0.5
+        y_rear = float(lv[m_l & (lv[:, 2] >= -48.0) & (lv[:, 2] < -40.0), 1].min())
+        y_mid = float(lv[m_l & (lv[:, 2] >= -40.0) & (lv[:, 2] < -30.0), 1].min())
+        y_thigh = float(lv[m_l & (lv[:, 2] >= -28.0) & (lv[:, 2] < -20.0), 1].min())
+        tol_gl = 2.4 if is_bare else 0.85
+        assert abs(y_rear - y_thigh) <= tol_gl and abs(y_mid - y_thigh) <= tol_gl
+
+        # Outer glute shading smoothness (p95 dihedral < 25 deg)
+        e2t = defaultdict(list)
+        for ti, (a, b, c) in enumerate(lt):
+            for u, v in ((a, b), (b, c), (c, a)):
+                e2t[(min(u, v), max(u, v))].append(ti)
+        fn = np.cross(lv[lt[:, 1]] - lv[lt[:, 0]], lv[lt[:, 2]] - lv[lt[:, 0]])
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        outer_dih = [
+            float(np.degrees(np.arccos(np.clip(np.dot(fn[ts[0]], fn[ts[1]]), -1.0, 1.0))))
+            for ts in e2t.values()
+            if len(ts) == 2 and l_ctr_r[ts[0], 0] < -4.0 and -56.0 < l_ctr_r[ts[0], 1] < -22.0 and l_ctr_r[ts[0], 2] < 2.0
+        ]
+        assert float(np.percentile(outer_dih, 95)) < 25.0
+
+        # 3. Deep Crouch stays finite & non-collapsed
+        p_cr = evaluate_crouch_pose(rp, depth=0.78, is_dress=(not is_bare))
+        lv_cr, _ = deform_connected_legs(legs, SimpleNamespace(pose=p_cr, config=cfg, _is_character_3d=True))
+        assert np.all(np.isfinite(lv_cr))
+
+
+def test_phase99_unified_welded_bare_full_body_manifold() -> None:
+    """Locks Phase 99: single watertight welded bare body (head->torso->pelvis->legs->feet), rounded free-space glutes & seamless waist."""
+    from collections import defaultdict
+
+    # 1. Watertightness, positive signed volume, & full semantic regions across archetypes (subdiv=0)
+    for pname in ("businessman", "woman_leader", "athlete", "child"):
+        ch0 = Character3D.from_preset(pname, subdiv_levels=0, bare_body=True, include_hair=False)
+        ch0.build_assets()
+        b0 = ch0.body
+        assert b0.has_welded_legs is True
+        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0
+        v0 = b0.mesh.sim_verts.astype(np.float64)
+        t0_m = b0.mesh.sim_tris
+        vol = float(np.sum(np.einsum("ij,ij->i", v0[t0_m[:, 0]], np.cross(v0[t0_m[:, 1]], v0[t0_m[:, 2]]))) / 6.0)
+        assert vol > 0.0, f"{pname}: non-positive welded full-body volume ({vol})"
+        assert {0, 1, 2, 6, 7}.issubset(set(int(r) for r in np.unique(b0.body_region_id)))
+        d0 = ch0.deform(include_garment=False, include_hair=False)
+        assert len(d0.legs_verts) == 0 and np.all(np.isfinite(d0.body_verts))
+
+    # 2. Subdiv=1 deformation quality on seated businessman: exact rest identity, rounded free-space glute, smooth groin & shading
+    ch = Character3D.from_preset("businessman", subdiv_levels=1, bare_body=True, include_hair=False)
+    ch.build_assets()
+    b = ch.body
+    rp = b.mesh.rest_pose
+    rv = b.mesh.sim_verts[b.mesh.render_sim_idx].astype(np.float64)
+    reg_r = b.body_region_id[b.mesh.render_sim_idx]
+    rt = b.mesh.render_tris
+    assert b.mesh.boundary_edges == 0 and b.mesh.non_manifold_edges == 0
+
+    ch.reset_pose()
+    d_rest = ch.deform(include_garment=False, include_hair=False)
+    assert float(np.max(np.linalg.norm(d_rest.body_verts.astype(np.float64) - rv, axis=1))) < 5e-3
+
+    ch.reset_pose().pose_sit(progress=1.0)
+    d_sit = ch.deform(include_garment=False, include_hair=False)
+    sv = d_sit.body_verts.astype(np.float64)
+    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
+    H0 = rp.bone_heads[BONE_INDEX["thigh_R"]]
+
+    # Continuous rounded rear buttock -> hamstring curve (peaks ~1.0..2.2u below hamstring, never flat box & never 6u sag!)
+    m_r_side = (rv[:, 0] > 0.0) & (np.abs(rv[:, 0] - hip_x) < 2.8) & (rv[:, 2] < -2.5) & (reg_r != 5)
+    y_glute_peak = float(sv[m_r_side & (rv[:, 1] > -46.0) & (rv[:, 1] < -39.0), 1].min())
+    y_ham_mid = float(sv[m_r_side & (rv[:, 1] > -58.0) & (rv[:, 1] < -52.0), 1].min())
+    glute_roundness = y_ham_mid - y_glute_peak
+    assert 0.5 <= glute_roundness <= 2.6, f"Bare seated glute roundness out of anatomical bounds ({glute_roundness:.2f}u)"
+
+    # Smooth anterior inguinal fold (no 7u groin canyon!)
+    m_ant = (rv[:, 0] > 0.0) & (np.abs(rv[:, 0] - hip_x) < 2.8) & (rv[:, 2] > 2.5) & (reg_r != 5)
+    y_ing_min = float(sv[m_ant & (rv[:, 1] > H0[1] - 12.0) & (rv[:, 1] < H0[1] + 2.0), 1].min())
+    y_quad_top = float(sv[m_ant & (rv[:, 1] > H0[1] - 26.0) & (rv[:, 1] < H0[1] - 16.0), 1].max())
+    assert (y_quad_top - y_ing_min) <= 4.2, f"Bare seated inguinal crease dipped too deep ({y_quad_top - y_ing_min:.2f}u)"
+
+    # Smooth outer glute shading (p95 dihedral < 25 deg)
+    ctr_r = (rv[rt[:, 0]] + rv[rt[:, 1]] + rv[rt[:, 2]]) / 3.0
+    hip_t = ((reg_r[rt[:, 0]] == 0) | (reg_r[rt[:, 0]] == 6) | (reg_r[rt[:, 0]] == 7)) & (ctr_r[:, 1] > -65.0) & (ctr_r[:, 1] < -18.0)
+    e2t = defaultdict(list)
+    for ti, (a, b_v, c_v) in enumerate(rt):
+        if hip_t[ti]:
+            for u, v in ((a, b_v), (b_v, c_v), (c_v, a)):
+                e2t[(min(u, v), max(u, v))].append(ti)
+    fn = np.cross(sv[rt[:, 1]] - sv[rt[:, 0]], sv[rt[:, 2]] - sv[rt[:, 0]])
+    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+    outer_dih = [
+        float(np.degrees(np.arccos(np.clip(np.dot(fn[ts[0]], fn[ts[1]]), -1.0, 1.0))))
+        for ts in e2t.values()
+        if len(ts) == 2 and ctr_r[ts[0], 0] < -4.0 and -56.0 < ctr_r[ts[0], 1] < -22.0 and ctr_r[ts[0], 2] < 2.0
+    ]
+    assert float(np.percentile(outer_dih, 95)) < 25.0

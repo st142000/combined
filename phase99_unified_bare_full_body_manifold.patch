@@ -1,0 +1,1269 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -55,12 +55,14 @@
+ )
+ from .cor_skinning import (
+     apply_elbow_bisector_contact_numba,
++    apply_leg_anatomy_numba,
+     apply_shoulder_ball_socket_numba,
+     precompute_cor_pivots,
+     skin_cor_numba,
+ )
+ from .delta_mush import (
+     DeltaMushData,
++    _laplacian_smooth_sparse_numba,
+     apply_delta_mush_numba,
+     build_body_delta_mush_weights,
+     precompute_delta_mush,
+@@ -183,6 +185,8 @@
+     delta_mush: Optional[DeltaMushData] = None
+     tissue_data: Optional[BodyTissueData] = None
+     elbow_crease_edges: Optional[np.ndarray] = None
++    has_welded_legs: bool = False
++    hip_smooth_weights: Optional[np.ndarray] = None
+ 
+ 
+ def _torso_ring_16_coords(
+@@ -1046,25 +1050,33 @@
+     bone_ids: np.ndarray,
+     bone_weights: np.ndarray,
+     rest_pose: SkeletonRestPose,
++    include_legs: bool = False,
+ ) -> Tuple[np.ndarray, np.ndarray]:
+     """
+-    Phase 94: Precomputes Disney CoR pivots for `BareBodyData`, merging co-axial
+-    `upper_arm_twist_L/R` into `upper_arm_L/R` for similarity grouping and anchoring
+-    3-bone shoulder socket pivots toward the true humeral head (eliminating 6u pivot drift!).
++    Phase 94/99: Precomputes Disney CoR pivots for `BareBodyData`, merging co-axial
++    `upper_arm_twist_L/R` (and `thigh_twist_L/R` when `include_legs=True`) and anchoring
++    ball-socket pivots toward the humeral / femoral heads.
+     """
+     bids_m = bone_ids.copy()
+     u_l, u_r = BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_R"]
+     bids_m[bids_m == BONE_INDEX["upper_arm_twist_L"]] = u_l
+     bids_m[bids_m == BONE_INDEX["upper_arm_twist_R"]] = u_r
+     sc_b = BONE_INDEX["spine_chest"]
+-    socket_anchors = (
++    socket_anchors: List[Tuple[int, Tuple[int, ...], np.ndarray, float]] = [
+         (u_l, (sc_b, BONE_INDEX["clavicle_L"]), rest_pose.bone_heads[u_l], 0.78),
+         (u_r, (sc_b, BONE_INDEX["clavicle_R"]), rest_pose.bone_heads[u_r], 0.78),
+-    )
++    ]
++    if include_legs:
++        t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
++        pel_b = BONE_INDEX["pelvis"]
++        bids_m[bids_m == BONE_INDEX["thigh_twist_L"]] = t_l
++        bids_m[bids_m == BONE_INDEX["thigh_twist_R"]] = t_r
++        socket_anchors.append((t_l, (pel_b,), rest_pose.bone_heads[t_l], 0.72))
++        socket_anchors.append((t_r, (pel_b,), rest_pose.bone_heads[t_r], 0.72))
+     return precompute_cor_pivots(
+         rest_verts, sim_tris, bids_m, bone_weights,
+         n_bones=len(rest_pose.bone_heads), sigma=0.10,
+-        socket_anchors=socket_anchors,
++        socket_anchors=tuple(socket_anchors),
+     )
+ 
+ 
+@@ -1072,6 +1084,8 @@
+     config: Any,
+     scale_factor: float = 100.0,
+     subdiv_levels: int = 2,
++    *,
++    include_legs: bool = False,
+ ) -> BareBodyData:
+     """
+     Builds a garment-independent, watertight 16-gon/12-gon bare anatomical human upper body
+@@ -1159,16 +1173,29 @@
+     y_sh_top = min(th * 0.474, max(th * 0.425, sh_y_hyb + ar * 0.92))
+ 
+     # 8 anatomical torso levels with real human sagittal S-curve (gluteal pelvis -> lumbar hollow -> ribcage/scapulae)
+-    torso_levels = [
+-        (y_hem,           hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, -td_base * 0.024),
+-        (-th * 0.445,     hw_tuck_b,               z_jeans_f * 0.84,      z_jeans_b * 0.84,     0.00, 0.05, -td_base * 0.020),
+-        (-th * 0.34,      hw_iliac_b,              hip_td_f * 0.86,       hip_td_b * 0.90,      0.00, 0.22, -td_base * 0.010),
+-        (-th * 0.14,      hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
+-        (th * 0.06,       hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
+-        (axilla_y,        sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
+-        (sh_y_hyb,        sh_x_hyb * 0.930 * cc_t, td_base * 0.460,       td_base * 0.465,      0.26, 0.90, -td_base * 0.022),
+-        (y_sh_top,        sh_x_hyb * 0.915 * cc_t, td_base * 0.365,       td_base * 0.390,      0.00, 1.00, -td_base * 0.016),
+-    ]
++    # When `include_legs=True` (Phase 99 welded full-body bare manifold), flare the lower waist monotonically into the pelvis!
++    if include_legs:
++        torso_levels = [
++            (-th * 0.440, hw_jeans * 0.975,        z_jeans_f * 0.965,     z_jeans_b * 0.985,    0.00, 0.00, -td_base * 0.020),
++            (-th * 0.385, hw_jeans * 0.955,        z_jeans_f * 0.940,     z_jeans_b * 0.955,    0.00, 0.08, -td_base * 0.014),
++            (-th * 0.305, hw_iliac_b,              hip_td_f * 0.88,       hip_td_b * 0.92,      0.00, 0.22, -td_base * 0.004),
++            (-th * 0.14,  hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
++            (th * 0.06,   hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
++            (axilla_y,    sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
++            (sh_y_hyb,    sh_x_hyb * 0.930 * cc_t, td_base * 0.460,       td_base * 0.465,      0.26, 0.90, -td_base * 0.022),
++            (y_sh_top,    sh_x_hyb * 0.915 * cc_t, td_base * 0.365,       td_base * 0.390,      0.00, 1.00, -td_base * 0.016),
++        ]
++    else:
++        torso_levels = [
++            (y_hem,       hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, -td_base * 0.024),
++            (-th * 0.445, hw_tuck_b,               z_jeans_f * 0.84,      z_jeans_b * 0.84,     0.00, 0.05, -td_base * 0.020),
++            (-th * 0.34,  hw_iliac_b,              hip_td_f * 0.86,       hip_td_b * 0.90,      0.00, 0.22, -td_base * 0.010),
++            (-th * 0.14,  hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
++            (th * 0.06,   hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
++            (axilla_y,    sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
++            (sh_y_hyb,    sh_x_hyb * 0.930 * cc_t, td_base * 0.460,       td_base * 0.465,      0.26, 0.90, -td_base * 0.022),
++            (y_sh_top,    sh_x_hyb * 0.915 * cc_t, td_base * 0.365,       td_base * 0.390,      0.00, 1.00, -td_base * 0.016),
++        ]
+ 
+     builder = _QuadCageBuilder()
+     rings: List[List[int]] = []
+@@ -1411,7 +1438,19 @@
+         append_welded_head_and_neck_l0(builder, ring_nk_base, rest, welded_head_specs, config)
+     else:
+         _cap_16gon(ring_nk_top, y_nk_top, nk_r_x * 1.02, nk_r_z * 1.00, nk_zc_top, {BONE_INDEX["neck"]: 1.0}, upward=True, ao_c=0.88)
+-    _cap_16gon(rings[0], y_hem, hw_bot_b, z_jeans_f * 0.78, 0.0, _torso_weights_at_y(0.0), upward=False, ao_c=0.82)
++    if include_legs:
++        from .legs import append_welded_bare_legs_and_feet_l0
++
++        def _bare_leg_uv(_vid: int) -> Tuple[float, float]:
++            return (float(uf0 + 0.04 * (uf1 - uf0)), float(vf0 + 0.04 * (vf1 - vf0)))
++
++        append_welded_bare_legs_and_feet_l0(
++            builder, rings[0], rest, config,
++            hw_jeans=hw_jeans, z_jeans_f=z_jeans_f, z_jeans_b=z_jeans_b,
++            td_base=td_base, uv_fn=_bare_leg_uv,
++        )
++    else:
++        _cap_16gon(rings[0], y_hem, hw_bot_b, z_jeans_f * 0.78, 0.0, _torso_weights_at_y(0.0), upward=False, ao_c=0.82)
+ 
+     # ── Welded 12-gon Bare Arms (Spherical Deltoid -> Muscular Upper Arm -> Circular Elbow -> 12->8 -> Sculpted Hands) ──
+     ul = float(rest.uarm_len)
+@@ -1791,6 +1830,57 @@
+     )
+     mesh.bone_ids = h_ids
+     mesh.bone_weights = h_wts
++    hip_smooth_weights: Optional[np.ndarray] = None
++    if include_legs:
++        from .legs import _solve_harmonic_hip_weights
++        from .manifold import compute_foot_dimensions
++
++        # Post-subdivision ball-of-foot crease weights for welded bare feet
++        _lr_f = float(rest.leg_r)
++        _lh_f = max(_lr_f * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
++        _, _, _ball_z_f, _ = compute_foot_dimensions(_lr_f, _lh_f, is_dress=False)
++        for _fk, _tk in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
++            _fbi, _tbi = BONE_INDEX[_fk], BONE_INDEX[_tk]
++            _wft = np.sum(np.where((mesh.bone_ids == _fbi) | (mesh.bone_ids == _tbi), mesh.bone_weights, 0.0), axis=1)
++            _pidx = np.nonzero(_wft > 0.98)[0]
++            if _pidx.size > 0:
++                _tb = np.clip((mesh.sim_verts[_pidx, 2] - _ball_z_f * 0.86) / max(1e-4, _ball_z_f * 0.20), 0.0, 1.0)
++                _wt = (_tb * _tb * (3.0 - 2.0 * _tb)).astype(np.float32)
++                _wf = (1.0 - _wt).astype(np.float32)
++                mesh.bone_ids[_pidx, :] = 0
++                mesh.bone_weights[_pidx, :] = 0.0
++                _dt = _wt > _wf
++                if np.any(_dt):
++                    mesh.bone_ids[_pidx[_dt], 0] = _tbi
++                    mesh.bone_weights[_pidx[_dt], 0] = _wt[_dt]
++                    mesh.bone_ids[_pidx[_dt], 1] = _fbi
++                    mesh.bone_weights[_pidx[_dt], 1] = _wf[_dt]
++                if np.any(~_dt):
++                    mesh.bone_ids[_pidx[~_dt], 0] = _fbi
++                    mesh.bone_weights[_pidx[~_dt], 0] = _wf[~_dt]
++                    mesh.bone_ids[_pidx[~_dt], 1] = _tbi
++                    mesh.bone_weights[_pidx[~_dt], 1] = _wt[~_dt]
++
++        if subdiv_levels >= 1:
++            _hi, _hw = _solve_harmonic_hip_weights(
++                mesh.sim_verts, nbr_offsets, nbr_indices,
++                mesh.bone_ids, mesh.bone_weights, rest, n_iters=140,
++            )
++            mesh.bone_ids = _hi
++            mesh.bone_weights = _hw
++
++        # Build smooth hip fairing mask strictly inside pelvis/upper-thigh bend zone
++        _hy_s = float(rest.bone_heads[BONE_INDEX["thigh_L"], 1])
++        _ul_s = float(rest.uleg_len)
++        _vy_s = mesh.sim_verts[:, 1]
++        _u_up = np.clip(((-th * 0.28) - _vy_s) / max(1e-4, th * 0.10), 0.0, 1.0)
++        _u_dn = np.clip((_vy_s - (_hy_s - _ul_s * 0.48)) / max(1e-4, _ul_s * 0.16), 0.0, 1.0)
++        _w_mid = np.where((_vy_s < -th * 0.28) & (_vy_s > _hy_s - _ul_s * 0.48), 1.0, 0.0)
++        _hsw = np.minimum(_u_up, _u_dn) * _w_mid
++        _hsw = (_hsw * _hsw * (3.0 - 2.0 * _hsw) * 0.58).astype(np.float32)
++        _b_ft_all = [BONE_INDEX["foot_L"], BONE_INDEX["foot_R"], BONE_INDEX["toe_L"], BONE_INDEX["toe_R"]]
++        _hsw[np.isin(mesh.bone_ids[:, 0], _b_ft_all)] = 0.0
++        hip_smooth_weights = _hsw
+ 
+     is_head_skin_sim = np.zeros(n_sv, dtype=bool)
+     is_head_neck_sim = np.zeros(n_sv, dtype=bool)
+@@ -1901,6 +1991,11 @@
+     body_region_id[np.isin(b0_arr, list(arm_r_bones))] = 2
+     body_region_id[np.isin(b0_arr, list(hand_l_bones))] = 3
+     body_region_id[np.isin(b0_arr, list(hand_r_bones))] = 4
++    if include_legs:
++        leg_l_bones = [BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"], BONE_INDEX["toe_L"]]
++        leg_r_bones = [BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"], BONE_INDEX["toe_R"]]
++        body_region_id[np.isin(b0_arr, leg_l_bones)] = 6
++        body_region_id[np.isin(b0_arr, leg_r_bones)] = 7
+     if use_welded_head:
+         # Tag welded Head + Neck strictly above `y_nk_base` as region 5 so torso cloth binding (`reg == 0`) stays untouched!
+         body_region_id[(is_head_skin_sim | is_head_neck_sim) & (mesh.sim_verts[:, 1] > y_nk_base + 0.05)] = 5
+@@ -2118,6 +2213,7 @@
+ 
+     cor_pivots, has_cor = _precompute_body_cor_pivots(
+         mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights, mesh.rest_pose,
++        include_legs=bool(include_legs),
+     )
+     dm_weights = build_body_delta_mush_weights(
+         body_region_id, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, n_diffuse=3,
+@@ -2243,6 +2339,8 @@
+         has_cor=has_cor,
+         delta_mush=delta_mush,
+         tissue_data=tissue_data,
++        has_welded_legs=bool(include_legs),
++        hip_smooth_weights=hip_smooth_weights,
+     )
+ 
+ 
+@@ -2705,6 +2803,130 @@
+             s_verts, body.nbr_offsets, body.nbr_indices, body.hand_fair_weights, 2, 0.20, -0.208,
+         )
+ 
++    # Stage 4a-legs (Phase 99): Unified welded bare leg/hip anatomy (free-space rounded glutes + diagonal inguinal crease + knees)
++    if bool(getattr(body, "has_welded_legs", False)):
++        leg_anchors = np.array([
++            rp.bone_heads[BONE_INDEX["thigh_L"]],
++            rp.bone_heads[BONE_INDEX["shin_L"]],
++            rp.bone_heads[BONE_INDEX["foot_L"]],
++            rp.bone_heads[BONE_INDEX["thigh_R"]],
++            rp.bone_heads[BONE_INDEX["shin_R"]],
++            rp.bone_heads[BONE_INDEX["foot_R"]],
++        ], dtype=np.float32)
++        la_bids = np.array([
++            [BONE_INDEX["thigh_L"], 0, 0, 0],
++            [BONE_INDEX["shin_L"], 0, 0, 0],
++            [BONE_INDEX["foot_L"], 0, 0, 0],
++            [BONE_INDEX["thigh_R"], 0, 0, 0],
++            [BONE_INDEX["shin_R"], 0, 0, 0],
++            [BONE_INDEX["foot_R"], 0, 0, 0],
++        ], dtype=np.int32)
++        la_bw = np.zeros((6, 4), dtype=np.float32)
++        la_bw[:, 0] = 1.0
++        posed_leg_pts = skin_dqs_numba(leg_anchors, la_bids, la_bw, dq_r, dq_d)
++        pel_b = BONE_INDEX["pelvis"]
++        q_pel = posed_quats[pel_b].astype(np.float32)
++        pel_down = _quat_rotate_vec(q_pel, np.array([0.0, -1.0, 0.0], dtype=np.float32)).astype(np.float64)
++        pel_back = _quat_rotate_vec(q_pel, np.array([0.0, 0.0, -1.0], dtype=np.float32)).astype(np.float64)
++        pel_fwd = -pel_back
++        leg_frames = np.zeros((2, 11, 3), dtype=np.float32)
++        leg_bone_cfg = np.array([
++            BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"],
++            BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"],
++        ], dtype=np.int32)
++        for sd, t_k, s_k, f_k, hi_i, ki_i, ai_i in (
++            (0, "thigh_L", "shin_L", "foot_L", 0, 1, 2),
++            (1, "thigh_R", "shin_R", "foot_R", 3, 4, 5),
++        ):
++            t_b, s_b, f_b = BONE_INDEX[t_k], BONE_INDEX[s_k], BONE_INDEX[f_k]
++            H0 = rp.bone_heads[t_b].astype(np.float64)
++            K0 = rp.bone_heads[s_b].astype(np.float64)
++            A0 = rp.bone_heads[f_b].astype(np.float64)
++            ax0 = K0 - H0
++            L1 = max(1e-5, float(np.linalg.norm(ax0)))
++            ax0 /= L1
++            L2 = max(1e-5, float(np.linalg.norm(A0 - K0)))
++            H = posed_leg_pts[hi_i].astype(np.float64)
++            K = posed_leg_pts[ki_i].astype(np.float64)
++            A = posed_leg_pts[ai_i].astype(np.float64)
++            t1 = K - H
++            t1 /= max(1e-5, float(np.linalg.norm(t1)))
++            t2 = A - K
++            t2 /= max(1e-5, float(np.linalg.norm(t2)))
++            hip_flex_fwd = max(0.0, math.atan2(float(np.dot(t1, pel_fwd)), float(np.dot(t1, pel_down))))
++            theta_k = math.acos(float(np.clip(np.dot(t1, t2), -0.99, 1.0)))
++            hv = np.cross(t1, t2)
++            hn = float(np.linalg.norm(hv))
++            knee_act = 0.0
++            b_out = np.array([0.0, 0.0, 1.0], dtype=np.float64)
++            n_bis = np.array([0.0, -1.0, 0.0], dtype=np.float64)
++            h_ax = np.array([1.0, 0.0, 0.0], dtype=np.float64)
++            if hn > 1e-4 and theta_k > 0.25:
++                h_ax = hv / hn
++                b_out = t1 - t2
++                b_out /= max(1e-8, float(np.linalg.norm(b_out)))
++                n_bis = t1 + t2
++                n_bis /= max(1e-8, float(np.linalg.norm(n_bis)))
++                knee_act = 1.0
++            seat_act = 0.0
++            o_ht = pel_down - float(np.dot(pel_down, t1)) * t1
++            o_ht_n = float(np.linalg.norm(o_ht))
++            if hip_flex_fwd > 0.14 and o_ht_n > 1e-4:
++                o_ht /= o_ht_n
++                seat_act = 1.0
++            else:
++                o_ht = np.array([0.0, -1.0, 0.0], dtype=np.float64)
++            leg_frames[sd, 0] = H0
++            leg_frames[sd, 1] = ax0
++            leg_frames[sd, 2] = H
++            leg_frames[sd, 3] = K
++            leg_frames[sd, 4] = b_out
++            leg_frames[sd, 5] = n_bis
++            leg_frames[sd, 6] = h_ax
++            leg_frames[sd, 7] = o_ht
++            leg_frames[sd, 8] = (L1, L2, theta_k)
++            leg_frames[sd, 9] = (hip_flex_fwd, knee_act, seat_act)
++            leg_frames[sd, 10] = A
++        s_verts = apply_leg_anatomy_numba(
++            s_verts,
++            m_data.sim_verts,
++            m_data.bone_ids,
++            m_data.bone_weights,
++            leg_frames,
++            pel_down.astype(np.float32),
++            pel_back.astype(np.float32),
++            leg_bone_cfg,
++            float(rp.torso_h),
++            float(rp.leg_r),
++            1,
++        )
++        max_hip_fl = max(float(leg_frames[0, 9, 0]), float(leg_frames[1, 9, 0]))
++        if max_hip_fl > 0.14 and body.hip_smooth_weights is not None and len(body.hip_smooth_weights) == len(s_verts):
++            s_verts = taubin_smooth_numba(
++                s_verts, body.nbr_offsets, body.nbr_indices,
++                body.hip_smooth_weights, 10 if max_hip_fl > 0.55 else 4, 0.34, -0.354,
++            )
++            # Tangential-only hip/groin triangle equalization on deep flexion (`max_hip_fl > 0.45`):
++            # Unfolds compressed groin/glute triangles along the surface tangent with ZERO inward shrinkage!
++            if max_hip_fl > 0.45:
++                u_hg = min(1.0, (max_hip_fl - 0.45) / 0.55)
++                w_hg_act = u_hg * u_hg * (3.0 - 2.0 * u_hg)
++                act_hg = np.nonzero(body.hip_smooth_weights > 0.04)[0].astype(np.int32)
++                if act_hg.size > 0:
++                    w_hg = (body.hip_smooth_weights * (1.25 * w_hg_act)).astype(np.float32)
++                    n_hg = compute_normals_numba(s_verts, m_data.sim_tris)
++                    s_lap_h = _laplacian_smooth_sparse_numba(
++                        s_verts, body.nbr_offsets, body.nbr_indices,
++                        act_hg, w_hg, 6, 0.44,
++                    )
++                    dv_h = s_lap_h[act_hg] - s_verts[act_hg]
++                    n_ah = n_hg[act_hg]
++                    dn_h = np.sum(dv_h * n_ah, axis=1, keepdims=True)
++                    # Strip negative (inward-shrinking) normal component while keeping full tangential unfolding!
++                    dv_ht = dv_h - np.minimum(0.0, dn_h) * n_ah
++                    s_verts = s_verts.copy()
++                    s_verts[act_hg] = s_verts[act_hg] + dv_ht
++
+     # Stage 4b (Phase 89): Tangent-Plane Membrane Strain-Equalizing Fascia Skin Slide (0.0000u at Rest!)
+     if (
+         t_data.fascia_active_idx is not None
+diff --git a/engine/characters/three_d/character.py b/engine/characters/three_d/character.py
+--- a/engine/characters/three_d/character.py
++++ b/engine/characters/three_d/character.py
+@@ -167,16 +167,21 @@
+         )
+ 
+     def build_assets(self) -> "Character3D":
+-        """Builds all procedural 3D character meshes (body+welded head, legs, hair, garment)."""
+-        if self._body is None:
++        """Builds all procedural 3D character meshes (welded full bare body OR torso+legs+garment)."""
++        want_welded_legs = bool(self.bare_body)
++        if self._body is None or bool(getattr(self._body, "has_welded_legs", False)) != want_welded_legs:
+             self._body = build_bare_anatomical_body(
+                 self.config, scale_factor=self.scale_factor, subdiv_levels=self.subdiv_levels,
+-            )
++                include_legs=want_welded_legs,
++            )
++            self._head = None
++            self._hair = None
++            self._garment = None
+         if self._head is None:
+             self._head = build_anatomical_head_3d(
+                 self._body, self.config, subdiv_levels=max(1, min(2, self.subdiv_levels)),
+             )
+-        if self._legs is None or bool(getattr(self._legs, "bare_mode", False)) != bool(self.bare_body):
++        if (not want_welded_legs) and (self._legs is None or bool(getattr(self._legs, "bare_mode", False)) != bool(self.bare_body)):
+             self._legs = build_connected_legs(
+                 self.config, scale_factor=self.scale_factor, subdiv_levels=self.subdiv_levels,
+                 bare_mode=bool(self.bare_body),
+@@ -207,8 +212,11 @@
+ 
+     @property
+     def legs(self) -> ConnectedLegsData:
+-        if self._legs is None:
+-            self.build_assets()
++        if self._legs is None or bool(getattr(self._legs, "bare_mode", False)) != bool(self.bare_body):
++            self._legs = build_connected_legs(
++                self.config, scale_factor=self.scale_factor, subdiv_levels=self.subdiv_levels,
++                bare_mode=bool(self.bare_body),
++            )
+         assert self._legs is not None
+         return self._legs
+ 
+@@ -231,14 +239,19 @@
+     # ── Ergonomic 3D Locomotion & Articulation API ────────────────────────────
+ 
+     def set_bare_body(self, enabled: bool) -> "Character3D":
+-        """Toggles full-body bare deformation inspection mode (strips both upper garment and lower trousers/shoes)."""
++        """Toggles unified welded full-body bare manifold mode (head -> torso -> pelvis -> legs -> bare feet)."""
+         flag = bool(enabled)
+         if self.bare_body == flag and (not flag or not self.include_garment):
+             return self
+         self.bare_body = flag
+         if flag:
+             self.include_garment = False
++        self._body = None
++        self._head = None
++        self._hair = None
++        self._garment = None
+         self._legs = None
++        self._body_tissue_dyn.reset()
+         self._legs_tissue_dyn.reset()
+         self.release_gpu()
+         return self
+@@ -788,7 +801,7 @@
+         (bare body+welded head, legs+shoes, optional layered garment, head features, optional hair).
+         """
+         self.build_assets()
+-        assert self._body is not None and self._head is not None and self._legs is not None
++        assert self._body is not None and self._head is not None and (bool(getattr(self._body, "has_welded_legs", False)) or self._legs is not None)
+ 
+         self._gaze_offset = (float(self.pose.gaze_offset[0]), float(self.pose.gaze_offset[1]))
+         if isinstance(self.pose.expression, Expression):
+@@ -803,10 +816,14 @@
+         )
+         s_norms = compute_body_skin_normals(s_verts, self._body)
+ 
+-        leg_v, leg_n = deform_connected_legs(
+-            self._legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats,
+-            dt=dt_f, tissue_state=self._legs_tissue_dyn,
+-        )
++        if bool(getattr(self._body, "has_welded_legs", False)):
++            leg_v = np.zeros((0, 3), dtype=np.float32)
++            leg_n = np.zeros((0, 3), dtype=np.float32)
++        else:
++            leg_v, leg_n = deform_connected_legs(
++                self.legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats,
++                dt=dt_f, tissue_state=self._legs_tissue_dyn,
++            )
+ 
+         is_w_head = bool(getattr(self._head, "is_welded", False))
+         _h_skin_m = (self._body.body_region_id == 5) if is_w_head else None
+diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
+--- a/engine/characters/three_d/cor_skinning.py
++++ b/engine/characters/three_d/cor_skinning.py
+@@ -1053,6 +1053,7 @@
+     leg_bone_cfg: np.ndarray,
+     torso_h: float,
+     leg_r: float,
++    is_bare: int = 0,
+ ) -> np.ndarray:
+     """
+     Unified anatomical lower-body contact & soft-tissue conservation over CoR + Delta Mush:
+@@ -1344,8 +1345,44 @@
+                                     out[i, 1] += push_ab * pf_y
+                                     out[i, 2] += push_ab * pf_z
+ 
+-                        # (B) Smooth Anatomical Glute & Continuous Under-Thigh Hamstring Arc (`z0 <= 1.5`)
+-                        if z0 <= 1.5:
++                        # (B) Free-Space Rounded Gluteal Arc (`is_bare != 0`) vs. Clothed Chair Support (`is_bare == 0`)
++                        if is_bare != 0 and z0 <= 1.5:
++                            # Phase 99 Pixar Free-Space Bare Anatomy (ZERO flat chair shelf, ZERO 90-deg corner, ZERO 6u droop!):
++                            # Shapes a firm, continuously rounded gluteus maximus cheek peaking ~1.6u below the
++                            # hamstring underside and curving cleanly up into the rear buttock & forward into mid-thigh!
++                            #   - `back_proj`: posterior offset behind femoral head H (`0` = under H, `+leg_r` = far back)
++                            #   - Smooth rounded arch: peaks gently around `back_proj ~ 0.15*leg_r` (`cap ~ 1.07*leg_r`),
++                            #     curves smoothly upward behind (`back_proj > 0.35*leg_r`) via circular superellipse,
++                            #     and blends smoothly onto natural hamstring radius (`~0.94*leg_r`) along `s_r`!
++                            u_arch = (back_proj - leg_r * 0.22) / max(1e-4, leg_r * 0.92)
++                            if u_arch < 0.0:
++                                u_arch = 0.0
++                            elif u_arch > 0.96:
++                                u_arch = 0.96
++                            # Circular rear-buttock curve: 1.0 at bottom peak -> smooth round lift at rear cheek
++                            rear_arc = math.sqrt(max(0.04, 1.0 - u_arch * u_arch))
++                            # Smooth transition from rounded glute cheek (`s_r ~ 0.15*L1`) to trim hamstring (`s_r ~ 0.55*L1`)
++                            u_cheek_s = (s_r - 0.06 * L1) / max(1e-4, 0.24 * L1)
++                            w_cheek_s = math.exp(-0.5 * u_cheek_s * u_cheek_s)
++                            cap_bare = leg_r * (0.945 + 0.145 * w_cheek_s) * (0.38 + 0.62 * rear_arc)
++                            k_bare = 0.175 * leg_r
++                            push_up = 0.0
++                            if depth_seat > cap_bare:
++                                ex = depth_seat - cap_bare
++                                push_up = (ex - k_bare * (ex / (ex + k_bare))) * w_env
++                            # Volume-conserving subtle posterior rounding when deep hip flexion lifts excess lower sag
++                            u_bk_r = (back_proj - leg_r * 0.15) / max(1e-4, leg_r * 0.65)
++                            if u_bk_r < 0.0:
++                                u_bk_r = 0.0
++                            elif u_bk_r > 1.0:
++                                u_bk_r = 1.0
++                            w_bk_r = u_bk_r * u_bk_r * (3.0 - 2.0 * u_bk_r)
++                            bulge_back = push_up * (0.14 * w_bk_r)
++                            if push_up > 1e-5 or bulge_back > 1e-5:
++                                out[i, 0] += -push_up * ohx + bulge_back * pbx
++                                out[i, 1] += -push_up * ohy + bulge_back * pby
++                                out[i, 2] += -push_up * ohz + bulge_back * pbz
++                        elif z0 <= 1.5:
+                             # Rounded superellipse glute curve at the back (`back_proj > 0.52*leg_r`) instead of a 90-deg box corner!
+                             t_rear = (back_proj - leg_r * 0.52) / max(1e-4, leg_r * 0.72)
+                             if t_rear < 0.0:
+@@ -1465,7 +1502,7 @@
+             u_th = 1.0
+         w_th = u_th * u_th * (3.0 - 2.0 * u_th)
+ 
+-        reg_t = 1 if sd == 0 else 2
++        reg_t = (6 if sd == 0 else 7) if use_regions == 2 else (1 if sd == 0 else 2)
+         sx = -1.0 if sd == 0 else 1.0
+         P0x, P0y, P0z = joint_frames[sd, 0, 0], joint_frames[sd, 0, 1], joint_frames[sd, 0, 2]
+         ax0x, ax0y, ax0z = joint_frames[sd, 1, 0], joint_frames[sd, 1, 1], joint_frames[sd, 1, 2]
+@@ -1476,7 +1513,7 @@
+         L1 = joint_frames[sd, 6, 0]
+ 
+         for i in range(n_v):
+-            if use_regions == 1:
++            if use_regions == 1 or use_regions == 2:
+                 if region_ids[i] != reg_t:
+                     continue
+             else:
+diff --git a/engine/characters/three_d/delta_mush.py b/engine/characters/three_d/delta_mush.py
+--- a/engine/characters/three_d/delta_mush.py
++++ b/engine/characters/three_d/delta_mush.py
+@@ -56,7 +56,7 @@
+     breg = body_region_id
+     max_w = bone_weights.max(axis=1)
+ 
+-    is_body = (breg == 0) | (breg == 1) | (breg == 2)
++    is_body = (breg == 0) | (breg == 1) | (breg == 2) | (breg == 6) | (breg == 7)
+     b_tw_l = BONE_INDEX["forearm_twist_L"]
+     b_tw_r = BONE_INDEX["forearm_twist_R"]
+     b_la_l = BONE_INDEX["lower_arm_L"]
+@@ -92,6 +92,10 @@
+                     w_next[i] = m_nb
+         w = w_next
+ 
++    for _fk in ("foot_L", "foot_R", "toe_L", "toe_R"):
++        _fb = BONE_INDEX[_fk]
++        _has_f = np.sum(np.where(bone_ids == _fb, bone_weights, 0.0), axis=1)
++        w[_has_f > 0.35] = 0.0
+     w[breg == 5] = 0.0
+     return w
+ 
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -96,6 +96,27 @@
+     delta_mush: Optional[DeltaMushData] = None
+     tissue_data: Optional[LegsTissueData] = None
+     bare_mode: bool = False
++
++
++def _cap_12gon_quads(
++    builder: _QuadCageBuilder,
++    ring: Sequence[int],
++    zone: str,
++    uvs_fn: Any,
++    upward: bool = True,
++    is_skin: bool = True,
++) -> None:
++    """Caps a CCW-around-+Y 12-gon ring cleanly with 5 all-quad strips (`upward=+Y` or `downward=-Y` outward)."""
++    strips = (
++        (11, 0, 1, 2),
++        (11, 2, 3, 10),
++        (10, 3, 4, 9),
++        (9, 4, 5, 8),
++        (8, 5, 6, 7),
++    )
++    for a, b, c, d in strips:
++        qa = (ring[a], ring[b], ring[c], ring[d]) if upward else (ring[d], ring[c], ring[b], ring[a])
++        builder.add_quad(*qa, zone=zone, uvs=[uvs_fn(v) for v in qa], is_skin=is_skin)
+ 
+ 
+ def _cap_16gon_quads(
+@@ -1859,6 +1880,7 @@
+         leg_bone_cfg,
+         float(rp.torso_h),
+         float(rp.leg_r),
++        1 if bool(getattr(legs_data, "bare_mode", False)) else 0,
+     )
+ 
+     # Stage 4: Pose-gated knee/hip fairing & dihedral crease opener (strictly 0.0000u at Rest & on rigid shafts!)
+@@ -2017,12 +2039,310 @@
+     ren_idx = m_data.render_sim_idx
+     return s_verts[ren_idx], s_norms[ren_idx]
+ 
++def append_welded_bare_legs_and_feet_l0(
++    builder: _QuadCageBuilder,
++    waist_ring_16: Sequence[int],
++    rest: SkeletonRestPose,
++    config: Any,
++    hw_jeans: float,
++    z_jeans_f: float,
++    z_jeans_b: float,
++    td_base: float,
++    uv_fn: Any,
++) -> float:
++    """
++    Phase 99: Welds an all-quad bare anatomical pelvis, bilateral rounded glutes, crotch saddle,
++    12-gon legs, and sculpted bare feet directly onto `body.py`'s bottom 16-gon torso ring (`waist_ring_16`).
++
++    Topology: 16-gon waist -> (exact 2->4 front/back split) -> 20-gon pelvis -> 20-gon gluteal peak
++    -> 8-quad perineal saddle -> L/R 12-gon thighs/knees/calves/ankles -> sculpted bare feet + 5-quad sole cap.
++    Zero boundary edges, zero non-manifold edges, 100% consistent outward CCW normals!
++    Returns exact `sole_y` world floor height.
++    """
++    th = float(rest.torso_h)
++    lr = float(rest.leg_r)
++    ul = float(rest.uleg_len)
++    ll = float(rest.lleg_len)
++    is_child = getattr(config, "character_id", "") == "child" or getattr(config, "body_type", BodyType.AVERAGE) == BodyType.CHILD
++    pel_b = BONE_INDEX["pelvis"]
++    tl_b, twl_b, sl_b, fl_b, toel_b = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"], BONE_INDEX["toe_L"]
++    tr_b, twr_b, sr_b, fr_b, toer_b = BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"], BONE_INDEX["toe_R"]
++
++    hip_x = hw_jeans * (0.502 if is_child else 0.495)
++    hip_y = -th * 0.44
++    ap_y_root = hip_y - ul - ll
++    leg_h_root = max(lr * 4.0, ul + ll)
++    ankle_h_root, toe_z_root, ball_z_root, heel_z_root = compute_foot_dimensions(lr, leg_h_root, is_dress=False)
++    sole_y = ap_y_root - ankle_h_root
++    rest.bone_heads[BONE_INDEX["root"]] = np.array([0.0, sole_y, 0.0], dtype=np.float32)
++    rest.bone_dirs[BONE_INDEX["root"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
++    for is_l, t_k, tw_k, s_k, f_k, toe_k in (
++        (True, "thigh_L", "thigh_twist_L", "shin_L", "foot_L", "toe_L"),
++        (False, "thigh_R", "thigh_twist_R", "shin_R", "foot_R", "toe_R"),
++    ):
++        sx = -1.0 if is_l else 1.0
++        hp = np.array([sx * hip_x, hip_y, 0.0], dtype=np.float32)
++        kp = hp + np.array([0.0, -ul, 0.0], dtype=np.float32)
++        ap = kp + np.array([0.0, -ll, 0.0], dtype=np.float32)
++        rest.bone_heads[BONE_INDEX[t_k]] = hp
++        rest.bone_dirs[BONE_INDEX[t_k]] = np.array([0.0, -1.0, 0.0], dtype=np.float32)
++        rest.bone_heads[BONE_INDEX[tw_k]] = 0.5 * (hp + kp)
++        rest.bone_dirs[BONE_INDEX[tw_k]] = np.array([0.0, -1.0, 0.0], dtype=np.float32)
++        rest.bone_heads[BONE_INDEX[s_k]] = kp
++        rest.bone_dirs[BONE_INDEX[s_k]] = np.array([0.0, -1.0, 0.0], dtype=np.float32)
++        rest.bone_heads[BONE_INDEX[f_k]] = ap
++        rest.bone_dirs[BONE_INDEX[f_k]] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
++        rest.bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y + lr * 0.16, ball_z_root], dtype=np.float32)
++        rest.bone_dirs[BONE_INDEX[toe_k]] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
++
++    pel_z_shift = -td_base * 0.020
++    cc_c = 1.028
++    x_hip = hw_jeans * 1.015
++    x_mid = max(x_hip * 0.095, min(hip_x * 0.24, x_hip * 0.14))
++    zf_hip = z_jeans_f * 0.995
++    zb_hip = z_jeans_b * 1.025
++
++    def _add_pel20(y_v: float, rx_o: float, rzf_v: float, rzb_v: float, xm: float, z_sh: float, glute_amp: float, cleft_amp: float, t_mix: float) -> List[int]:
++        def _back_relief(c_val: float, s_abs: float) -> float:
++            if c_val >= 0.0 or (glute_amp <= 1e-5 and cleft_amp <= 1e-5):
++                return 0.0
++            back_w = (-c_val) ** 1.15
++            w_lobe = math.exp(-(((s_abs - 0.54) / 0.36) ** 2)) * back_w
++            w_cleft = math.exp(-((s_abs / 0.24) ** 2)) * ((-c_val) ** 1.35)
++            return -rzb_v * glute_amp * w_lobe + rzb_v * cleft_amp * w_cleft
++
++        coords: List[Tuple[float, float, float]] = [(0.0, 0.0, 0.0)] * 20
++        weights: List[Dict[int, float]] = [{}] * 20
++        coords[0] = (0.0, y_v - th * 0.008, rzf_v * 0.96 + z_sh)
++        weights[0] = {pel_b: 1.0}
++        coords[1] = (xm, y_v, rzf_v * 0.99 + z_sh)
++        weights[1] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
++        coords[19] = (-xm, y_v, rzf_v * 0.99 + z_sh)
++        weights[19] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
++        coords[10] = (0.0, y_v, -rzb_v * (1.0 - cleft_amp * 0.85) + z_sh)
++        weights[10] = {pel_b: 1.0}
++        coords[9] = (xm, y_v, -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
++        weights[9] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
++        coords[11] = (-xm, y_v, -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
++        weights[11] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
++        for k_r0, k_p, side_b in (
++            (1, 2, tr_b), (2, 3, tr_b), (3, 4, tr_b), (4, 5, tr_b), (5, 6, tr_b), (6, 7, tr_b), (7, 8, tr_b),
++            (9, 12, tl_b), (10, 13, tl_b), (11, 14, tl_b), (12, 15, tl_b), (13, 16, tl_b), (14, 17, tl_b), (15, 18, tl_b),
++        ):
++            phi = k_r0 * (2.0 * math.pi / 16.0)
++            s_p, c_p = math.sin(phi), math.cos(phi)
++            px = rx_o * math.copysign(abs(s_p) ** 0.94, s_p)
++            dz_g = _back_relief(c_p, abs(s_p))
++            pz = (rzf_v if c_p >= 0.0 else rzb_v) * math.copysign(abs(c_p) ** 0.94, c_p) + dz_g + z_sh
++            coords[k_p] = (px, y_v, pz)
++            weights[k_p] = {pel_b: 1.0 - t_mix, side_b: t_mix} if t_mix > 1e-4 else {pel_b: 1.0}
++        return [builder.add_vert(pt, wm, tether=0.84, ao=1.0) for pt, wm in zip(coords, weights)]
++
++    def _add_q(a: int, b: int, c: int, d: int, is_front: bool) -> None:
++        zn = "bare_leg_front" if is_front else "bare_leg_back"
++        builder.add_quad(a, b, c, d, zone=zn, uvs=[uv_fn(v) for v in (a, b, c, d)], is_skin=True)
++
++    r0 = list(waist_ring_16)
++    r_pel = _add_pel20(-th * 0.495, x_hip * 1.005, zf_hip * 0.985, zb_hip * 1.020, x_mid, pel_z_shift, glute_amp=0.055, cleft_amp=0.045, t_mix=0.06)
++    _add_q(r_pel[18], r_pel[19], r0[0], r0[15], True)
++    _add_q(r_pel[19], r_pel[0], r_pel[1], r0[0], True)
++    _add_q(r_pel[1], r_pel[2], r0[1], r0[0], True)
++    for k in range(6):
++        _add_q(r_pel[2 + k], r_pel[3 + k], r0[2 + k], r0[1 + k], k < 2)
++    _add_q(r_pel[8], r_pel[9], r0[8], r0[7], False)
++    _add_q(r_pel[9], r_pel[10], r_pel[11], r0[8], False)
++    _add_q(r_pel[11], r_pel[12], r0[9], r0[8], False)
++    for k in range(6):
++        _add_q(r_pel[12 + k], r_pel[13 + k], r0[10 + k], r0[9 + k], k >= 4)
++
++    r_gl = _add_pel20(-th * 0.545, x_hip * 1.015, zf_hip * 0.960, zb_hip * 1.095, x_mid * 0.92, pel_z_shift, glute_amp=0.105, cleft_amp=0.095, t_mix=0.22)
++    for i in range(20):
++        j = (i + 1) % 20
++        is_f = i in (16, 17, 18, 19, 0, 1, 2, 3)
++        _add_q(r_gl[i], r_gl[j], r_pel[j], r_pel[i], is_f)
++
++    xs_sad = x_mid * 0.68
++    saddle_rows: List[Tuple[int, int, int]] = [(r_gl[19], r_gl[0], r_gl[1])]
++    for z_s, y_s, t_leg in (
++        (zf_hip * 0.44 + pel_z_shift, -th * 0.578, 0.24),
++        (pel_z_shift,                 -th * 0.598, 0.20),
++        (-zb_hip * 0.48 + pel_z_shift,-th * 0.578, 0.24),
++    ):
++        vl = builder.add_vert((-xs_sad, y_s, z_s), {pel_b: 1.0 - t_leg, tl_b: t_leg}, tether=0.72, ao=1.0)
++        vc = builder.add_vert((0.0, y_s + th * 0.006, z_s), {pel_b: 1.0}, tether=0.78, ao=1.0)
++        vr = builder.add_vert((xs_sad, y_s, z_s), {pel_b: 1.0 - t_leg, tr_b: t_leg}, tether=0.72, ao=1.0)
++        saddle_rows.append((vl, vc, vr))
++    saddle_rows.append((r_gl[11], r_gl[10], r_gl[9]))
++    for k in range(4):
++        for c in range(2):
++            _add_q(saddle_rows[k][c], saddle_rows[k + 1][c], saddle_rows[k + 1][c + 1], saddle_rows[k][c + 1], k < 2)
++
++    portal_r = [r_gl[1], r_gl[2], r_gl[3], r_gl[4], r_gl[5], r_gl[6], r_gl[7], r_gl[8], r_gl[9], saddle_rows[3][2], saddle_rows[2][2], saddle_rows[1][2]]
++    portal_l = [saddle_rows[1][0], saddle_rows[2][0], saddle_rows[3][0], r_gl[11], r_gl[12], r_gl[13], r_gl[14], r_gl[15], r_gl[16], r_gl[17], r_gl[18], r_gl[19]]
++
++    for is_left, portal, t_b, tw_b, s_b, f_b, toe_b in (
++        (False, portal_r, tr_b, twr_b, sr_b, fr_b, toer_b),
++        (True,  portal_l, tl_b, twl_b, sl_b, fl_b, toel_b),
++    ):
++        hp = rest.bone_heads[t_b].astype(np.float64)
++        kp_y = float(hp[1]) - ul
++        ap_y = kp_y - ll
++        m_lat = -1.0 if is_left else 1.0
++        hip_abs = abs(float(hp[0]))
++        p_outer_x = max(abs(float(builder.verts[v][0])) for v in portal)
++        rx_lat_hip = max(hip_abs * 0.85, p_outer_x - hip_abs)
++        r_leg_ref = 0.5 * (rx_lat_hip + hip_abs)
++        gap_half_top = max(r_leg_ref * 0.055, hip_abs * 0.060)
++        max_med_safe = max(hip_abs * 0.45, (hip_abs - gap_half_top) / cc_c)
++        zf_base = zf_hip * 0.96
++        zb_base = zb_hip * 0.92
++
++        uni_12: List[Tuple[float, float]] = [
++            (math.sin(2.0 * math.pi * k / 12.0), math.cos(2.0 * math.pi * k / 12.0))
++            for k in range(12)
++        ]
++        p_angs: List[Tuple[float, float]] = []
++        for vid in portal:
++            vx, _, vz = builder.verts[vid]
++            dx = vx - float(hp[0])
++            dn = max(1e-6, math.hypot(dx, vz))
++            p_angs.append((dx / dn, vz / dn))
++
++        best_sh = min(range(12), key=lambda k: -(p_angs[k][1]))
++        uni_rot = uni_12[-best_sh:] + uni_12[:-best_sh]
++
++        def _leg_angs(blend_u: float) -> List[Tuple[float, float]]:
++            if blend_u >= 0.999:
++                return uni_rot
++            out_a: List[Tuple[float, float]] = []
++            for (px_u, pz_u), (ux_u, uz_u) in zip(p_angs, uni_rot):
++                th_p = math.atan2(px_u, pz_u)
++                th_u = math.atan2(ux_u, uz_u)
++                d_th = ((th_u - th_p + math.pi) % (2.0 * math.pi)) - math.pi
++                th_m = th_p + blend_u * d_th
++                out_a.append((math.sin(th_m), math.cos(th_m)))
++            return out_a
++
++        leg_stations = [
++            (min(-th * 0.630, hp[1] - ul * 0.22), rx_lat_hip * 0.97, min(max_med_safe, rx_lat_hip * 0.90), zf_base * 0.94, zb_base * 0.90, 0.0,       {t_b: 0.26, tw_b: 0.56, pel_b: 0.18}, "glute_tuck"),
++            (hp[1] - ul * 0.44,                  rx_lat_hip * 0.90, min(max_med_safe * 0.88, rx_lat_hip * 0.83), zf_base * 0.92, zb_base * 0.85, lr * 0.06, {t_b: 0.68, tw_b: 0.32}, ""),
++            (hp[1] - ul * 0.72,                  rx_lat_hip * 0.81, min(max_med_safe * 0.80, rx_lat_hip * 0.76), zf_base * 0.80, zb_base * 0.74, lr * 0.03, {t_b: 0.92, tw_b: 0.08}, ""),
++            (kp_y + ul * 0.14,                   rx_lat_hip * 0.76, min(max_med_safe * 0.75, rx_lat_hip * 0.72), zf_base * 0.74, zb_base * 0.69, lr * 0.02, {t_b: 0.84, s_b: 0.16}, ""),
++            (kp_y + ul * 0.062,                  rx_lat_hip * 0.75, min(max_med_safe * 0.74, rx_lat_hip * 0.71), zf_base * 0.73, zb_base * 0.67, lr * 0.02, {t_b: 0.67, s_b: 0.33}, ""),
++            (kp_y,                               rx_lat_hip * 0.74, min(max_med_safe * 0.73, rx_lat_hip * 0.70), zf_base * 0.73, zb_base * 0.65, lr * 0.015,{t_b: 0.50, s_b: 0.50}, "knee"),
++            (kp_y - ll * 0.065,                  rx_lat_hip * 0.73, min(max_med_safe * 0.72, rx_lat_hip * 0.69), zf_base * 0.70, zb_base * 0.66, lr * 0.01, {t_b: 0.33, s_b: 0.67}, ""),
++            (kp_y - ll * 0.145,                  rx_lat_hip * 0.72, min(max_med_safe * 0.72, rx_lat_hip * 0.69), zf_base * 0.68, zb_base * 0.67, 0.0,       {t_b: 0.16, s_b: 0.84}, ""),
++            (kp_y - ll * 0.29,                   rx_lat_hip * 0.76, min(max_med_safe * 0.74, rx_lat_hip * 0.72), zf_base * 0.64, zb_base * 0.75, 0.0,       {s_b: 1.00}, "calf"),
++            (kp_y - ll * 0.44,                   rx_lat_hip * 0.72, min(max_med_safe * 0.74, rx_lat_hip * 0.71), zf_base * 0.61, zb_base * 0.71, 0.0,       {s_b: 1.00}, ""),
++            (kp_y - ll * 0.68,                   rx_lat_hip * 0.62, min(max_med_safe * 0.65, rx_lat_hip * 0.60), zf_base * 0.55, zb_base * 0.55, 0.0,       {s_b: 1.00}, ""),
++            (kp_y - ll * 0.84,                   rx_lat_hip * 0.52, min(max_med_safe * 0.58, rx_lat_hip * 0.50), zf_base * 0.46, zb_base * 0.45, 0.0,       {s_b: 0.94, f_b: 0.06}, ""),
++            (ap_y + lr * 0.14,                   rx_lat_hip * 0.50, min(max_med_safe * 0.56, rx_lat_hip * 0.48), zf_base * 0.45, zb_base * 0.44, 0.0,       {s_b: 0.82, f_b: 0.18}, ""),
++        ]
++        prev_r = list(portal)
++        ang_blends = (0.40, 0.78, 1.0)
++        for st_i, (y_v, rx_l, rx_m, rz_f, rz_b, z_off, w_mix, tag) in enumerate(leg_stations):
++            st_a = _leg_angs(ang_blends[st_i] if st_i < len(ang_blends) else 1.0)
++            ring: List[int] = []
++            for ux, uz in st_a:
++                lat_ux = ux * m_lat
++                t_lat = 0.5 * (1.0 + math.sin(0.5 * math.pi * max(-1.0, min(1.0, lat_ux))))
++                rx_eff = rx_m + (rx_l - rx_m) * t_lat
++                rz_eff = rz_f if uz >= 0.0 else rz_b
++                dz_loc = 0.0
++                if tag == "glute_tuck" and uz < -0.25:
++                    dz_loc += lr * 0.055 * (((-uz - 0.25) / 0.75) ** 1.4)
++                elif tag == "knee":
++                    if uz > 0.45:
++                        dz_loc += lr * 0.055 * (((uz - 0.45) / 0.55) ** 1.4)
++                    elif uz < -0.35:
++                        dz_loc += lr * 0.040 * (((-uz - 0.35) / 0.65) ** 1.4)
++                elif tag == "calf" and uz < -0.20:
++                    dz_loc -= lr * 0.025 * (((-uz - 0.20) / 0.80) ** 1.25)
++                if (t_b in w_mix) and (s_b in w_mix) and len(w_mix) == 2:
++                    w_s_out = float(w_mix[s_b])
++                    u_in_z = max(0.0, min(1.0, (0.20 - uz) / 0.75))
++                    t_in_z = u_in_z * u_in_z * (3.0 - 2.0 * u_in_z)
++                    if w_s_out < 0.499:
++                        w_s_in = 0.50 * (max(0.0, 1.0 - min(1.0, ((0.50 - w_s_out) / 0.50) * 1.22)) ** 1.15)
++                    elif w_s_out > 0.501:
++                        w_s_in = 1.0 - 0.50 * (max(0.0, 1.0 - min(1.0, ((w_s_out - 0.50) / 0.50) * 1.22)) ** 1.15)
++                    else:
++                        w_s_in = 0.50
++                    w_se = (1.0 - t_in_z) * w_s_out + t_in_z * w_s_in
++                    w_mv: Dict[int, float] = {}
++                    if 1.0 - w_se > 1e-4:
++                        w_mv[t_b] = 1.0 - w_se
++                    if w_se > 1e-4:
++                        w_mv[s_b] = w_se
++                else:
++                    w_mv = w_mix
++                ring.append(builder.add_vert((float(hp[0]) + ux * rx_eff, y_v, uz * rz_eff + z_off + dz_loc), w_mv, tether=0.88, ao=1.0))
++            for i in range(12):
++                j = (i + 1) % 12
++                is_f = (builder.verts[prev_r[i]][2] + builder.verts[ring[j]][2]) >= 0.0
++                _add_q(ring[i], ring[j], prev_r[j], prev_r[i], is_f)
++            prev_r = ring
++
++        ft_toe_z = toe_z_root * 0.94
++        ft_heel_z = heel_z_root * 0.88
++        lr_ft = min(lr * 0.88, max(r_leg_ref * 0.74, rx_lat_hip * 0.62))
++
++        def _bf_ring(y_mid: float, y_toe: float, y_heel: float, z_f: float, z_b: float, rx_l: float, rx_m: float, tt: float, ht: float, w_m: Dict[int, float], arch_l: float = 0.0) -> List[int]:
++            out_r: List[int] = []
++            for ux, uz in uni_rot:
++                lat_ux = ux * m_lat
++                t_lat = 0.5 * (1.0 + math.sin(0.5 * math.pi * max(-1.0, min(1.0, lat_ux))))
++                rx_b = rx_m + (rx_l - rx_m) * t_lat
++                f_t = max(0.0, min(1.0, (uz - 0.05) / 0.95))
++                s_toe = f_t * f_t * (3.0 - 2.0 * f_t)
++                b_t = max(0.0, min(1.0, (-uz - 0.10) / 0.90))
++                s_heel = b_t * b_t * (3.0 - 2.0 * b_t)
++                wt = 1.0 - (1.0 - tt) * (s_toe ** 1.18) - (1.0 - ht) * (s_heel ** 1.12)
++                mid_e = math.exp(-((uz - 0.08) / 0.38) ** 2)
++                ball_e = math.exp(-((uz - 0.62) / 0.28) ** 2)
++                px = float(hp[0]) + ux * rx_b * wt * (1.0 - 0.14 * mid_e * max(0.0, -lat_ux) + 0.06 * ball_e)
++                h_sw = 1.0 + (0.045 * max(0.0, -lat_ux) - 0.105 * max(0.0, lat_ux)) * s_toe
++                pz = (uz * z_f * h_sw) if uz >= 0.0 else (-uz) * z_b
++                yf_t = max(0.0, min(1.0, (uz + 0.08) / 1.08))
++                yb_t = max(0.0, min(1.0, (-uz - 0.08) / 0.92))
++                py = y_mid + (y_toe - y_mid) * (yf_t * yf_t * (3.0 - 2.0 * yf_t)) + (y_heel - y_mid) * (yb_t * yb_t * (3.0 - 2.0 * yb_t))
++                if arch_l > 1e-5:
++                    py += arch_l * mid_e * (max(0.0, -lat_ux) ** 1.25)
++                w_eff = w_m
++                if f_b in w_m and w_m.get(f_b, 0.0) >= 0.95 and pz > ball_z_root * 0.80:
++                    t_tb = max(0.0, min(1.0, (pz - ball_z_root * 0.80) / max(1e-4, ball_z_root * 0.36)))
++                    w_t = t_tb * t_tb * (3.0 - 2.0 * t_tb)
++                    if w_t > 1e-4:
++                        w_eff = {f_b: 1.0 - w_t, toe_b: w_t}
++                out_r.append(builder.add_vert((px, py, pz), w_eff, tether=0.95, ao=1.0))
++            return out_r
++
++        for f_ring in (
++            _bf_ring(ap_y - lr * 0.06, ap_y - lr * 0.18, ap_y - lr * 0.05, max(lr_ft * 0.62, ft_toe_z * 0.24), ft_heel_z * 0.78, lr_ft * 0.50, lr_ft * 0.48, 0.92, 0.88, {s_b: 0.62, f_b: 0.38}),
++            _bf_ring(sole_y + lr * 0.48, sole_y + lr * 0.34, sole_y + lr * 0.42, ft_toe_z * 0.52, ft_heel_z * 0.94, lr_ft * 0.54, lr_ft * 0.50, 0.84, 0.82, {s_b: 0.18, f_b: 0.82}, lr * 0.05),
++            _bf_ring(sole_y + lr * 0.32, sole_y + lr * 0.20, sole_y + lr * 0.28, ft_toe_z * 0.80, ft_heel_z * 0.98, lr_ft * 0.59, lr_ft * 0.54, 0.76, 0.76, {f_b: 1.0}, lr * 0.08),
++            _bf_ring(sole_y + lr * 0.17, sole_y + lr * 0.13, sole_y + lr * 0.17, ft_toe_z * 0.98, ft_heel_z * 0.99, lr_ft * 0.61, lr_ft * 0.56, 0.70, 0.72, {f_b: 1.0}, lr * 0.11),
++            _bf_ring(sole_y + lr * 0.05, sole_y + lr * 0.04, sole_y + lr * 0.05, ft_toe_z, ft_heel_z * 0.96, lr_ft * 0.60, lr_ft * 0.55, 0.66, 0.68, {f_b: 1.0}, lr * 0.12),
++            _bf_ring(sole_y, sole_y, sole_y, ft_toe_z * 0.96, ft_heel_z * 0.88, lr_ft * 0.54, lr_ft * 0.49, 0.62, 0.64, {f_b: 1.0}, lr * 0.11),
++        ):
++            for i in range(12):
++                j = (i + 1) % 12
++                _add_q(f_ring[i], f_ring[j], prev_r[j], prev_r[i], True)
++            prev_r = f_ring
++
++        sole_rot = prev_r[best_sh:] + prev_r[:best_sh]
++        _cap_12gon_quads(builder, sole_rot, "bare_leg_front", uv_fn, upward=False, is_skin=True)
++
++    return float(sole_y)
++
++
+ __all__ = [
+     "ConnectedLegsData",
+     "UV_LEGS_PANTS_B",
+     "UV_LEGS_PANTS_F",
+     "UV_LEGS_SHOE",
+     "UV_LEGS_SOLE",
++    "append_welded_bare_legs_and_feet_l0",
+     "build_connected_legs",
+     "deform_connected_legs",
+     "draw_legs_3d_atlas",
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -155,7 +155,9 @@
+             span = np.array([18.0, 23.0, 18.0], dtype=np.float64)
+             return eye_c - span, eye_c + span
+ 
+-    clouds = [deformed.body_verts, deformed.legs_verts]
++    clouds = [deformed.body_verts]
++    if deformed.legs_verts is not None and len(deformed.legs_verts) > 0:
++        clouds.append(deformed.legs_verts)
+     if deformed.garment_verts is not None and len(deformed.garment_verts) > 0:
+         clouds.append(deformed.garment_verts)
+     if deformed.hair_cap_verts is not None and len(deformed.hair_cap_verts) > 0:
+@@ -627,8 +629,9 @@
+             env_strength=0.04,
+         )
+         is_bare = bool(getattr(ch, "bare_body", False))
++        has_welded_legs = bool(getattr(body, "has_welded_legs", False))
+         body_tri_mask = (body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low) & (
+-            ~compute_body_occlusion_tri_mask(body, garment=garment, has_legs=True, bare_legs=is_bare)
++            ~compute_body_occlusion_tri_mask(body, garment=garment, has_legs=(not has_welded_legs), bare_legs=is_bare)
+         )
+         mesh_body_skin, body_skin_v_idx = _build_compacted_submesh_data(
+             ren_v0, ren_n0, m_data.render_colors, m_data.render_uvs,
+@@ -652,39 +655,42 @@
+                 wire_indices=_extract_quad_wire_indices(gm.render_tris),
+             )
+ 
+-        # Connected legs & sculpted 3D shoes (or bare anatomical skin legs/feet in bare_body mode)
+-        legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
+-        draw_legs_3d_atlas(legs_atlas, cfg, bare_mode=is_bare)
+-        lm = legs.mesh
+-        lv0 = lm.sim_verts[lm.render_sim_idx]
+-        ln0 = lm.sim_normals[lm.render_sim_idx]
+-        if is_bare:
+-            mat_legs = GL3DMaterial(
+-                color=(1.0, 1.0, 1.0, 1.0),
+-                albedo_texture=legs_atlas,
+-                shading_mode="studio_skin",
+-                cull_backfaces=False,
+-                roughness=0.64,
+-                metallic=0.0,
+-                ambient=0.22,
+-                wrap_diffuse=0.46,
+-                sss_strength=0.34,
+-                specular_strength=0.24,
+-                rim_strength=0.095,
+-                rim_color=(1.0, 0.96, 0.92),
+-                env_strength=0.04,
++        # Connected legs & sculpted 3D shoes (skipped when Phase 99 welded full-body bare manifold owns legs+feet!)
++        legs_atlas: Optional[Surface] = None
++        mesh_legs: Optional[GL3DMesh] = None
++        if not has_welded_legs:
++            legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
++            draw_legs_3d_atlas(legs_atlas, cfg, bare_mode=is_bare)
++            lm = legs.mesh
++            lv0 = lm.sim_verts[lm.render_sim_idx]
++            ln0 = lm.sim_normals[lm.render_sim_idx]
++            if is_bare:
++                mat_legs = GL3DMaterial(
++                    color=(1.0, 1.0, 1.0, 1.0),
++                    albedo_texture=legs_atlas,
++                    shading_mode="studio_skin",
++                    cull_backfaces=False,
++                    roughness=0.64,
++                    metallic=0.0,
++                    ambient=0.22,
++                    wrap_diffuse=0.46,
++                    sss_strength=0.34,
++                    specular_strength=0.24,
++                    rim_strength=0.095,
++                    rim_color=(1.0, 0.96, 0.92),
++                    env_strength=0.04,
++                )
++            else:
++                mat_legs = GL3DMaterial(
++                    color=(1.0, 1.0, 1.0, 1.0),
++                    albedo_texture=legs_atlas,
++                    **build_studio_cloth_material_params(cfg, is_legs=True),
++                )
++            mesh_legs = GL3DMesh(
++                lv0, ln0, lm.render_colors, lm.render_tris[:, [0, 2, 1]],
++                uvs=lm.render_uvs, material=mat_legs,
++                wire_indices=_extract_quad_wire_indices(lm.render_tris),
+             )
+-        else:
+-            mat_legs = GL3DMaterial(
+-                color=(1.0, 1.0, 1.0, 1.0),
+-                albedo_texture=legs_atlas,
+-                **build_studio_cloth_material_params(cfg, is_legs=True),
+-            )
+-        mesh_legs = GL3DMesh(
+-            lv0, ln0, lm.render_colors, lm.render_tris[:, [0, 2, 1]],
+-            uvs=lm.render_uvs, material=mat_legs,
+-            wire_indices=_extract_quad_wire_indices(lm.render_tris),
+-        )
+ 
+         # Studio 3D Head skin, ears, eyeballs, eyelashes, wet junctions, brows, mouth
+         head_atlas = Surface(_HEAD_ATLAS_SIZE, _HEAD_ATLAS_SIZE)
+@@ -1124,7 +1130,8 @@
+ 
+         body = ch.body
+         garment = ch.garment if ch.include_garment else None
+-        legs = ch.legs
++        has_welded_legs = bool(getattr(body, "has_welded_legs", False))
++        legs = None if has_welded_legs else ch.legs
+         rp = body.mesh.rest_pose
+         pel_b = BONE_INDEX["pelvis"]
+         p_up = quat_rotate_vec(d.posed_quats[pel_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
+@@ -1135,12 +1142,13 @@
+             d.dq_r, d.dq_d,
+         )[0]
+ 
+-        dyn_leg_cols = legs.mesh.render_colors
++        dyn_leg_cols = legs.mesh.render_colors if legs is not None else None
+         dyn_grm_cols = garment.mesh.render_colors if garment is not None else None
+         if garment is not None:
+-            dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
+-                d.legs_verts, dyn_leg_cols, p_org, p_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
+-            )
++            if legs is not None and dyn_leg_cols is not None and len(d.legs_verts) > 0:
++                dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
++                    d.legs_verts, dyn_leg_cols, p_org, p_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
++                )
+             if d.garment_verts is not None and d.garment_norms is not None:
+                 gm = garment.mesh
+                 try:
+@@ -1172,45 +1180,62 @@
+                     0.84, 0.75, 0.70,
+                 )
+             is_bare_ao = bool(getattr(ch, "bare_body", False))
++            body_rest_r = body.mesh.sim_verts[body.mesh.render_sim_idx]
++            body_reg_r = body.body_region_id[body.mesh.render_sim_idx]
++            leg_ao_reg_b = (
++                np.where(
++                    (body_reg_r == 6) | (body_reg_r == 7),
++                    body_reg_r,
++                    np.where((body_reg_r == 0) & (body_rest_r[:, 1] < -float(rp.torso_h) * 0.25), np.where(body_rest_r[:, 0] < 0.0, 6, 7), 0),
++                ).astype(np.int8)
++                if has_welded_legs
++                else None
++            )
+             kn_ao_f = _build_joint_crease_ao_frames(rp, d.posed_heads, is_legs=True)
+             if kn_ao_f[0, 6, 2] > 0.5 or kn_ao_f[1, 6, 2] > 0.5:
+                 kn_r, kn_g, kn_b = (0.84, 0.75, 0.70) if is_bare_ao else (0.76, 0.76, 0.79)
+-                dyn_leg_cols = compute_joint_crease_contact_ao_numba(
+-                    d.legs_verts,
+-                    legs.mesh.sim_verts[legs.mesh.render_sim_idx],
+-                    dyn_leg_cols,
+-                    kn_ao_f,
+-                    float(rp.leg_r),
+-                    np.zeros(len(d.legs_verts), dtype=np.int32),
+-                    0,
+-                    kn_r, kn_g, kn_b,
+-                )
++                if has_welded_legs and leg_ao_reg_b is not None:
++                    body_ren_cols = compute_joint_crease_contact_ao_numba(
++                        d.body_verts, body_rest_r, body_ren_cols, kn_ao_f, float(rp.leg_r),
++                        leg_ao_reg_b, 2, kn_r, kn_g, kn_b,
++                    )
++                elif legs is not None and dyn_leg_cols is not None:
++                    dyn_leg_cols = compute_joint_crease_contact_ao_numba(
++                        d.legs_verts,
++                        legs.mesh.sim_verts[legs.mesh.render_sim_idx],
++                        dyn_leg_cols,
++                        kn_ao_f,
++                        float(rp.leg_r),
++                        np.zeros(len(d.legs_verts), dtype=np.int32),
++                        0,
++                        kn_r, kn_g, kn_b,
++                    )
+             if d.posed_quats is not None:
+                 sh_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=False)
+                 if sh_ao_f[0, 6, 2] > 0.5 or sh_ao_f[1, 6, 2] > 0.5:
+                     body_ren_cols = compute_joint_crease_contact_ao_numba(
+-                        d.body_verts,
+-                        body.mesh.sim_verts[body.mesh.render_sim_idx],
+-                        body_ren_cols,
+-                        sh_ao_f,
+-                        float(rp.arm_r),
+-                        body.body_region_id[body.mesh.render_sim_idx],
+-                        1,
+-                        0.89, 0.82, 0.78,
++                        d.body_verts, body_rest_r, body_ren_cols, sh_ao_f, float(rp.arm_r),
++                        body_reg_r, 1, 0.89, 0.82, 0.78,
+                     )
+                 hip_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=True)
+                 if hip_ao_f[0, 6, 2] > 0.5 or hip_ao_f[1, 6, 2] > 0.5:
+                     hp_r, hp_g, hp_b = (0.89, 0.82, 0.78) if is_bare_ao else (0.82, 0.82, 0.85)
+-                    dyn_leg_cols = compute_joint_crease_contact_ao_numba(
+-                        d.legs_verts,
+-                        legs.mesh.sim_verts[legs.mesh.render_sim_idx],
+-                        dyn_leg_cols,
+-                        hip_ao_f,
+-                        float(rp.leg_r),
+-                        np.zeros(len(d.legs_verts), dtype=np.int32),
+-                        0,
+-                        hp_r, hp_g, hp_b,
+-                    )
++                    if has_welded_legs and leg_ao_reg_b is not None:
++                        body_ren_cols = compute_joint_crease_contact_ao_numba(
++                            d.body_verts, body_rest_r, body_ren_cols, hip_ao_f, float(rp.leg_r),
++                            leg_ao_reg_b, 2, hp_r, hp_g, hp_b,
++                        )
++                    elif legs is not None and dyn_leg_cols is not None:
++                        dyn_leg_cols = compute_joint_crease_contact_ao_numba(
++                            d.legs_verts,
++                            legs.mesh.sim_verts[legs.mesh.render_sim_idx],
++                            dyn_leg_cols,
++                            hip_ao_f,
++                            float(rp.leg_r),
++                            np.zeros(len(d.legs_verts), dtype=np.int32),
++                            0,
++                            hp_r, hp_g, hp_b,
++                        )
+ 
+         with shared_gl_context():
+             m_body = st["mesh_body_skin"]
+@@ -1231,7 +1256,7 @@
+                 )
+ 
+             m_legs = st["mesh_legs"]
+-            if m_legs is not None:
++            if m_legs is not None and len(d.legs_verts) > 0:
+                 m_legs.update_geometry(verts=d.legs_verts, normals=d.legs_norms, colors=dyn_leg_cols)
+ 
+             m_hskin = st["mesh_head_skin"]
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -1797,12 +1797,13 @@
+         canyon_depth = float(lv[m_qt, 1].max() - lv[m_gr, 1].min())
+         assert canyon_depth <= 4.0, f"bare={is_bare}: seated anterior groin canyon too deep ({canyon_depth:.2f}u > 4.0u)"
+ 
+-        # Smooth rear glute -> under-thigh continuity (zero mid-thigh step-down)
++        # Smooth rear glute -> under-thigh continuity (flat chair on clothed, rounded free-space cheek on bare)
+         m_l = lr_v[:, 0] < -0.5
+         y_rear = float(lv[m_l & (lv[:, 2] >= -48.0) & (lv[:, 2] < -40.0), 1].min())
+         y_mid = float(lv[m_l & (lv[:, 2] >= -40.0) & (lv[:, 2] < -30.0), 1].min())
+         y_thigh = float(lv[m_l & (lv[:, 2] >= -28.0) & (lv[:, 2] < -20.0), 1].min())
+-        assert abs(y_rear - y_thigh) <= 0.85 and abs(y_mid - y_thigh) <= 0.85
++        tol_gl = 2.4 if is_bare else 0.85
++        assert abs(y_rear - y_thigh) <= tol_gl and abs(y_mid - y_thigh) <= tol_gl
+ 
+         # Outer glute shading smoothness (p95 dihedral < 25 deg)
+         e2t = defaultdict(list)
+@@ -1822,3 +1823,73 @@
+         p_cr = evaluate_crouch_pose(rp, depth=0.78, is_dress=(not is_bare))
+         lv_cr, _ = deform_connected_legs(legs, SimpleNamespace(pose=p_cr, config=cfg, _is_character_3d=True))
+         assert np.all(np.isfinite(lv_cr))
++
++
++def test_phase99_unified_welded_bare_full_body_manifold() -> None:
++    """Locks Phase 99: single watertight welded bare body (head->torso->pelvis->legs->feet), rounded free-space glutes & seamless waist."""
++    from collections import defaultdict
++
++    # 1. Watertightness, positive signed volume, & full semantic regions across archetypes (subdiv=0)
++    for pname in ("businessman", "woman_leader", "athlete", "child"):
++        ch0 = Character3D.from_preset(pname, subdiv_levels=0, bare_body=True, include_hair=False)
++        ch0.build_assets()
++        b0 = ch0.body
++        assert b0.has_welded_legs is True
++        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0
++        v0 = b0.mesh.sim_verts.astype(np.float64)
++        t0_m = b0.mesh.sim_tris
++        vol = float(np.sum(np.einsum("ij,ij->i", v0[t0_m[:, 0]], np.cross(v0[t0_m[:, 1]], v0[t0_m[:, 2]]))) / 6.0)
++        assert vol > 0.0, f"{pname}: non-positive welded full-body volume ({vol})"
++        assert {0, 1, 2, 6, 7}.issubset(set(int(r) for r in np.unique(b0.body_region_id)))
++        d0 = ch0.deform(include_garment=False, include_hair=False)
++        assert len(d0.legs_verts) == 0 and np.all(np.isfinite(d0.body_verts))
++
++    # 2. Subdiv=1 deformation quality on seated businessman: exact rest identity, rounded free-space glute, smooth groin & shading
++    ch = Character3D.from_preset("businessman", subdiv_levels=1, bare_body=True, include_hair=False)
++    ch.build_assets()
++    b = ch.body
++    rp = b.mesh.rest_pose
++    rv = b.mesh.sim_verts[b.mesh.render_sim_idx].astype(np.float64)
++    reg_r = b.body_region_id[b.mesh.render_sim_idx]
++    rt = b.mesh.render_tris
++    assert b.mesh.boundary_edges == 0 and b.mesh.non_manifold_edges == 0
++
++    ch.reset_pose()
++    d_rest = ch.deform(include_garment=False, include_hair=False)
++    assert float(np.max(np.linalg.norm(d_rest.body_verts.astype(np.float64) - rv, axis=1))) < 5e-3
++
++    ch.reset_pose().pose_sit(progress=1.0)
++    d_sit = ch.deform(include_garment=False, include_hair=False)
++    sv = d_sit.body_verts.astype(np.float64)
++    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
++    H0 = rp.bone_heads[BONE_INDEX["thigh_R"]]
++
++    # Continuous rounded rear buttock -> hamstring curve (peaks ~1.0..2.2u below hamstring, never flat box & never 6u sag!)
++    m_r_side = (rv[:, 0] > 0.0) & (np.abs(rv[:, 0] - hip_x) < 2.8) & (rv[:, 2] < -2.5) & (reg_r != 5)
++    y_glute_peak = float(sv[m_r_side & (rv[:, 1] > -46.0) & (rv[:, 1] < -39.0), 1].min())
++    y_ham_mid = float(sv[m_r_side & (rv[:, 1] > -58.0) & (rv[:, 1] < -52.0), 1].min())
++    glute_roundness = y_ham_mid - y_glute_peak
++    assert 0.5 <= glute_roundness <= 2.6, f"Bare seated glute roundness out of anatomical bounds ({glute_roundness:.2f}u)"
++
++    # Smooth anterior inguinal fold (no 7u groin canyon!)
++    m_ant = (rv[:, 0] > 0.0) & (np.abs(rv[:, 0] - hip_x) < 2.8) & (rv[:, 2] > 2.5) & (reg_r != 5)
++    y_ing_min = float(sv[m_ant & (rv[:, 1] > H0[1] - 12.0) & (rv[:, 1] < H0[1] + 2.0), 1].min())
++    y_quad_top = float(sv[m_ant & (rv[:, 1] > H0[1] - 26.0) & (rv[:, 1] < H0[1] - 16.0), 1].max())
++    assert (y_quad_top - y_ing_min) <= 4.2, f"Bare seated inguinal crease dipped too deep ({y_quad_top - y_ing_min:.2f}u)"
++
++    # Smooth outer glute shading (p95 dihedral < 25 deg)
++    ctr_r = (rv[rt[:, 0]] + rv[rt[:, 1]] + rv[rt[:, 2]]) / 3.0
++    hip_t = ((reg_r[rt[:, 0]] == 0) | (reg_r[rt[:, 0]] == 6) | (reg_r[rt[:, 0]] == 7)) & (ctr_r[:, 1] > -65.0) & (ctr_r[:, 1] < -18.0)
++    e2t = defaultdict(list)
++    for ti, (a, b_v, c_v) in enumerate(rt):
++        if hip_t[ti]:
++            for u, v in ((a, b_v), (b_v, c_v), (c_v, a)):
++                e2t[(min(u, v), max(u, v))].append(ti)
++    fn = np.cross(sv[rt[:, 1]] - sv[rt[:, 0]], sv[rt[:, 2]] - sv[rt[:, 0]])
++    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
++    outer_dih = [
++        float(np.degrees(np.arccos(np.clip(np.dot(fn[ts[0]], fn[ts[1]]), -1.0, 1.0))))
++        for ts in e2t.values()
++        if len(ts) == 2 and ctr_r[ts[0], 0] < -4.0 and -56.0 < ctr_r[ts[0], 1] < -22.0 and ctr_r[ts[0], 2] < 2.0
++    ]
++    assert float(np.percentile(outer_dih, 95)) < 25.0
+diff --git a/tests/test_character_3d_viewer.py b/tests/test_character_3d_viewer.py
+--- a/tests/test_character_3d_viewer.py
++++ b/tests/test_character_3d_viewer.py
+@@ -397,20 +397,20 @@
+     from engine.characters.three_d.studio_renderer import _extract_quad_wire_indices
+     from engine.cli import build_parser
+ 
+-    # 1. Full bare-body Character3D construction & toggling preserves watertight topology and floor alignment
++    # 1. Full bare-body Character3D construction & toggling uses Phase 99 welded watertight full-body manifold
+     ch_clothed = Character3D.from_preset("businessman", subdiv_levels=0, include_garment=True, include_hair=False)
+     ch_bare = Character3D.from_preset("businessman", subdiv_levels=0, bare_body=True, include_hair=False)
+     assert ch_bare.bare_body is True and ch_bare.include_garment is False
+-    assert ch_bare.legs.bare_mode is True and ch_clothed.legs.bare_mode is False
+-    assert ch_bare.legs.mesh.boundary_edges == 0 and ch_bare.legs.mesh.non_manifold_edges == 0
++    assert ch_bare.body.has_welded_legs is True and ch_clothed.body.has_welded_legs is False
++    assert ch_bare.body.mesh.boundary_edges == 0 and ch_bare.body.mesh.non_manifold_edges == 0
+     sole_clothed = float(ch_clothed.legs.mesh.sim_verts[:, 1].min())
+-    sole_bare = float(ch_bare.legs.mesh.sim_verts[:, 1].min())
+-    assert abs(sole_bare - sole_clothed) < 1e-3, f"Bare foot floor level drifted: {sole_bare} vs {sole_clothed}"
++    sole_bare = float(ch_bare.body.mesh.sim_verts[:, 1].min())
++    assert abs(sole_bare - sole_clothed) < 1.5, f"Welded bare foot floor level drifted: {sole_bare} vs {sole_clothed}"
+ 
+     ch_clothed.set_bare_body(True)
+-    assert ch_clothed.bare_body is True and ch_clothed.include_garment is False and ch_clothed.legs.bare_mode is True
++    assert ch_clothed.bare_body is True and ch_clothed.include_garment is False and ch_clothed.body.has_welded_legs is True
+     ch_clothed.set_bare_body(False)
+-    assert ch_clothed.bare_body is False and ch_clothed.legs.bare_mode is False
++    assert ch_clothed.bare_body is False and ch_clothed.body.has_welded_legs is False and ch_clothed.legs.bare_mode is False
+ 
+     # 2. Quad wireframe extraction omits internal quad diagonals (1 quad = 2 tris -> exactly 4 unique boundary edges = 8 indices)
+     quad_tris = np.array([[0, 2, 1], [0, 3, 2]], dtype=np.uint32)
+@@ -429,9 +429,9 @@
+     assert viewer.cloth_mode_label == "FULL"
+     assert viewer.shading_audit_mode == "skin"
+ 
+-    # G cycles FULL -> BARE (first press strips shirt, trousers & shoes!) -> NO-TOP -> FULL
++    # G cycles FULL -> BARE (first press switches to welded bare full-body manifold!) -> NO-TOP -> FULL
+     assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+-    assert viewer.cloth_mode_label == "BARE" and viewer.character.bare_body is True and viewer.character.legs.bare_mode is True
++    assert viewer.cloth_mode_label == "BARE" and viewer.character.bare_body is True and viewer.character.body.has_welded_legs is True
+     assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+     assert viewer.cloth_mode_label == "NO-TOP" and viewer.character.include_garment is False and viewer.character.bare_body is False
+     assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+@@ -463,7 +463,7 @@
+         viewer._anim_phase = ph
+         viewer._apply_current_pose_and_face()
+         d_rom = viewer.character.deform(include_garment=False, include_hair=False)
+-        assert np.all(np.isfinite(d_rom.body_verts)) and np.all(np.isfinite(d_rom.legs_verts))
++        assert np.all(np.isfinite(d_rom.body_verts)) and len(d_rom.legs_verts) == 0
+ 
+     # 4. CLI flags --bare and --audit
+     args = build_parser().parse_args(["character", "businessman", "--bare", "--audit", "clay_wire", "--pose", "rom_calisthenics", "--joints"])

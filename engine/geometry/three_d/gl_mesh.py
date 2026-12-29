@@ -313,6 +313,20 @@ class GL3DMesh(_GL3DPrimitiveMixin):
                     raw_bytes = self._build_interleaved_solid().tobytes()
                     if len(raw_bytes) == self._vbo_solid_bytes:
                         self._vbo_solid.write(raw_bytes)
+                        if (
+                            verts is not None
+                            and self._vbo_wire is not None
+                            and self.wire_verts is None
+                            and self.wire_indices is not None
+                            and (self.wire_colors is None or len(self.wire_indices) != len(self.wire_colors))
+                        ):
+                            interleaved_w = np.empty((len(self.verts), 13), dtype=np.float32)
+                            interleaved_w[:, 0:3] = self.verts
+                            interleaved_w[:, 3:7] = 1.0
+                            interleaved_w[:, 7:13] = 0.0
+                            raw_w = interleaved_w.tobytes()
+                            if len(raw_w) == self._vbo_wire.size:
+                                self._vbo_wire.write(raw_w)
                     else:
                         self._release_geometry_buffers()
                         return self

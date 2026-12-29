@@ -1,0 +1,1359 @@
+diff --git a/character.py b/character.py
+--- a/character.py
++++ b/character.py
+@@ -209,6 +209,8 @@
+     parser.add_argument("--test", action="store_true", help="Run headless validation only (no image/PDF export).")
+     parser.add_argument("--view", nargs="?", const="", default=None, help="Open interactive 360-degree 3D studio viewer for default or named client character.")
+     parser.add_argument("--watch", action="store_true", help="Auto-reload character on save when used with --view.")
++    parser.add_argument("--bare", action="store_true", help="Inspect full bare anatomical 3D body without clothing when used with --view.")
++    parser.add_argument("--audit", default="skin", choices=["skin", "clay", "clay_wire", "silhouette"], help="Lookdev audit shader when used with --view.")
+     parser.add_argument("--pdf", action="store_true", help="Export check sheet as PDF instead of PNG.")
+     parser.add_argument("--poses", nargs="?", const="", default=None, help="Export 5-pose expression/turn sheet for default or named character.")
+     parser.add_argument("-o", "--output", default=None, help="Custom output path (.png or .pdf).")
+@@ -218,7 +220,7 @@
+         from engine.characters.three_d.viewer import preview_character_3d
+ 
+         target = f"{client_name}:{args.view}" if args.view else client_name
+-        preview_character_3d(target, watch=bool(args.watch))
++        preview_character_3d(target, watch=bool(args.watch), bare_body=bool(args.bare), shading_audit=str(args.audit))
+         return
+ 
+     validated = validate_client_characters(client_name, render_smoke=True)
+@@ -237,6 +239,8 @@
+     parser = argparse.ArgumentParser(description="Export all 13 characters (or a client's roster) to a static PNG or PDF, or inspect in 360-degree 3D.")
+     parser.add_argument("--view", nargs="?", const="businessman", default=None, help="Launch interactive 360-degree 3D viewer for a preset, client:name, or DNA JSON.")
+     parser.add_argument("--watch", action="store_true", help="Hot-reload watched character file on save when using --view.")
++    parser.add_argument("--bare", action="store_true", help="Inspect full bare anatomical 3D body without clothing when used with --view.")
++    parser.add_argument("--audit", default="skin", choices=["skin", "clay", "clay_wire", "silhouette"], help="Lookdev audit shader when used with --view.")
+     parser.add_argument("--pdf", action="store_true", help="Export showcase as a PDF instead of PNG.")
+     parser.add_argument("--client", default=None, help="Client slug under clients/<client>/_brand/characters.py.")
+     parser.add_argument("--poses", nargs="?", const="", default=None, help="Export 5-pose check sheet for default or named character.")
+@@ -250,7 +254,7 @@
+         target = args.view
+         if args.client and ":" not in str(target):
+             target = f"{args.client}:{target}" if target != "businessman" else args.client
+-        preview_character_3d(target, watch=bool(args.watch))
++        preview_character_3d(target, watch=bool(args.watch), bare_body=bool(args.bare), shading_audit=str(args.audit))
+         sys.exit(0)
+ 
+     if args.poses is not None:
+diff --git a/engine/characters/three_d/character.py b/engine/characters/three_d/character.py
+--- a/engine/characters/three_d/character.py
++++ b/engine/characters/three_d/character.py
+@@ -111,13 +111,15 @@
+         subdiv_levels: int = 2,
+         include_garment: bool = True,
+         include_hair: bool = True,
++        bare_body: bool = False,
+         pose: Optional[SkeletonPose3D] = None,
+     ) -> None:
+         base_cfg = config if config is not None else CharacterPresets.businessman()
+         self.config: CharacterConfig = replace(base_cfg, head_3d=True)
+         self.scale_factor: float = float(scale_factor)
+         self.subdiv_levels: int = int(subdiv_levels)
+-        self.include_garment: bool = bool(include_garment)
++        self.bare_body: bool = bool(bare_body)
++        self.include_garment: bool = False if self.bare_body else bool(include_garment)
+         self.include_hair: bool = bool(include_hair)
+ 
+         self.pose: SkeletonPose3D = pose.copy() if pose is not None else SkeletonPose3D.identity()
+@@ -149,6 +151,7 @@
+         subdiv_levels: int = 2,
+         include_garment: bool = True,
+         include_hair: bool = True,
++        bare_body: bool = False,
+     ) -> "Character3D":
+         """Constructs a `Character3D` directly from any `CharacterPresets` factory name."""
+         factory = getattr(CharacterPresets, str(preset_name), None)
+@@ -160,6 +163,7 @@
+             subdiv_levels=subdiv_levels,
+             include_garment=include_garment,
+             include_hair=include_hair,
++            bare_body=bare_body,
+         )
+ 
+     def build_assets(self) -> "Character3D":
+@@ -172,9 +176,10 @@
+             self._head = build_anatomical_head_3d(
+                 self._body, self.config, subdiv_levels=max(1, min(2, self.subdiv_levels)),
+             )
+-        if self._legs is None:
++        if self._legs is None or bool(getattr(self._legs, "bare_mode", False)) != bool(self.bare_body):
+             self._legs = build_connected_legs(
+                 self.config, scale_factor=self.scale_factor, subdiv_levels=self.subdiv_levels,
++                bare_mode=bool(self.bare_body),
+             )
+         if self.include_hair and self._hair is None:
+             self._hair = build_anatomical_hair_3d(
+@@ -224,6 +229,19 @@
+         return self.body.mesh.rest_pose
+ 
+     # ── Ergonomic 3D Locomotion & Articulation API ────────────────────────────
++
++    def set_bare_body(self, enabled: bool) -> "Character3D":
++        """Toggles full-body bare deformation inspection mode (strips both upper garment and lower trousers/shoes)."""
++        flag = bool(enabled)
++        if self.bare_body == flag and (not flag or not self.include_garment):
++            return self
++        self.bare_body = flag
++        if flag:
++            self.include_garment = False
++        self._legs = None
++        self._legs_tissue_dyn.reset()
++        self.release_gpu()
++        return self
+ 
+     def reset_dynamics(self) -> "Character3D":
+         """Clears stateful soft-tissue inertia & velocity buffers cleanly."""
+@@ -895,6 +913,7 @@
+         target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+         distance_scale: float = 1.0,
+         light_azimuth_deg: float = 0.0,
++        shading_audit: Optional[str] = None,
+         out_surface: Optional[Any] = None,
+     ) -> Optional[Any]:
+         """Renders this standalone 3D character directly to an offscreen `Surface`."""
+@@ -917,6 +936,7 @@
+             target_offset=target_offset,
+             distance_scale=distance_scale,
+             light_azimuth_deg=light_azimuth_deg,
++            shading_audit=shading_audit,
+             out_surface=out_surface,
+         )
+ 
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -95,6 +95,7 @@
+     has_cor: Optional[np.ndarray] = None
+     delta_mush: Optional[DeltaMushData] = None
+     tissue_data: Optional[LegsTissueData] = None
++    bare_mode: bool = False
+ 
+ 
+ def _cap_16gon_quads(
+@@ -363,6 +364,7 @@
+     portal_ring: Sequence[int],
+     ang_16: Sequence[Tuple[float, float]],
+     fit_contour: float = 0.65,
++    bare_mode: bool = False,
+ ) -> None:
+     """Extends a shared 16-gon pelvis leg portal into trouser thigh/knee/calf, cuff, sculpted shoe, and flat outsole."""
+     t_b = BONE_INDEX["thigh_L" if is_left else "thigh_R"]
+@@ -476,8 +478,8 @@
+     rx_med_calfu = min(max_med_safe * 0.75, rx_lat_hip * 0.722)
+     rx_med_calfl = min(max_med_safe * 0.76, rx_lat_hip * (0.728 + 0.012 * fc))
+     rx_med_shin = min(max_med_safe * 0.67, rx_lat_hip * 0.635)
+-    rx_med_ank_n = min(max_med_safe * 0.64, rx_lat_hip * (0.615 if is_dress else 0.590))
+-    rx_med_ank = min(max_med_safe * 0.66, rx_lat_hip * (0.635 if is_dress else 0.602))
++    rx_med_ank_n = min(max_med_safe * 0.64, rx_lat_hip * (0.505 if bare_mode else (0.615 if is_dress else 0.590)))
++    rx_med_ank = min(max_med_safe * 0.66, rx_lat_hip * (0.495 if bare_mode else (0.635 if is_dress else 0.602)))
+ 
+     upper_thigh_y = min(-th * 0.625, hp[1] - ul * 0.22)
+     rx_lat_top = rx_lat_hip * 0.985
+@@ -488,9 +490,9 @@
+     rx_lat_kinf = rx_lat_hip * 0.732
+     rx_lat_calfu = rx_lat_hip * (0.750 + 0.018 * fc)
+     rx_lat_calfl = rx_lat_hip * 0.730
+-    rx_lat_shin = rx_lat_hip * 0.660
+-    rx_lat_ank_n = rx_lat_hip * (0.635 if is_dress else 0.610)
+-    rx_lat_ank = rx_lat_hip * (0.660 if is_dress else 0.622)
++    rx_lat_shin = rx_lat_hip * (0.625 if bare_mode else 0.660)
++    rx_lat_ank_n = rx_lat_hip * (0.525 if bare_mode else (0.635 if is_dress else 0.610))
++    rx_lat_ank = rx_lat_hip * (0.515 if bare_mode else (0.660 if is_dress else 0.622))
+ 
+     zb_base = p_outer_zb / (1.055 + 0.095 * fc)
+     zf_base = p_outer_zf
+@@ -515,14 +517,14 @@
+     rz_b_calfl = zb_base * (0.688 + 0.038 * fc)
+     rz_f_shin = zf_base * 0.558
+     rz_b_shin = zb_base * (0.555 - 0.018 * fc)
+-    rz_f_ank_n = zf_base * (0.532 if is_dress else 0.495)
+-    rz_b_ank_n = zb_base * (0.522 if is_dress else 0.485)
+-    rz_f_ank = zf_base * (0.552 if is_dress else 0.510)
+-    rz_b_ank = zb_base * (0.552 if is_dress else 0.510)
+-    r_cuff_in = min(rx_lat_ank, rx_med_ank) * 0.78
+-
+-    break_dy_f = lr * (0.045 if is_dress else 0.020)
+-    break_dy_b = -lr * (0.125 if is_dress else 0.045)
++    rz_f_ank_n = zf_base * (0.445 if bare_mode else (0.532 if is_dress else 0.495))
++    rz_b_ank_n = zb_base * (0.440 if bare_mode else (0.522 if is_dress else 0.485))
++    rz_f_ank = zf_base * (0.455 if bare_mode else (0.552 if is_dress else 0.510))
++    rz_b_ank = zb_base * (0.455 if bare_mode else (0.552 if is_dress else 0.510))
++    r_cuff_in = min(rx_lat_ank, rx_med_ank) * (0.96 if bare_mode else 0.78)
++
++    break_dy_f = 0.0 if bare_mode else lr * (0.045 if is_dress else 0.020)
++    break_dy_b = 0.0 if bare_mode else -lr * (0.125 if is_dress else 0.045)
+ 
+     # Smooth symmetric knee skinning ramp (0.92 -> 0.74 -> 0.50 -> 0.26 -> 0.07) across wider joint span
+     # (`+0.13*ul .. -0.14*ll`) so the knee folds smoothly without sharp popliteal creases at 90-115 deg!
+@@ -539,9 +541,9 @@
+         (kp_y - ll * 0.44,   rx_lat_calfl,     rx_med_calfl * cc_c, rz_f_calfl,  rz_b_calfl,  0.0,       -m_lat * lr * 0.008, "",             {s_b: 1.00},                          0.86, 1.00, False),
+         (kp_y - ll * 0.68,   rx_lat_shin,      rx_med_shin * cc_c,  rz_f_shin,   rz_b_shin,   0.0,       -m_lat * lr * 0.004, "",             {s_b: 1.00},                          0.88, 1.00, False),
+         (kp_y - ll * 0.84,   rx_lat_ank_n,     rx_med_ank_n * cc_c, rz_f_ank_n,  rz_b_ank_n,  0.0,       0.0,                 "",             {s_b: 0.95, f_b: 0.05},               0.90, 0.99, False),
+-        (hem_y,              rx_lat_ank,       rx_med_ank * cc_c,   rz_f_ank,    rz_b_ank,    0.0,       0.0,                 "cuff",         {s_b: 0.92, f_b: 0.08},               0.92, 0.98, False),
+-        (hem_y - lr * 0.028, rx_lat_ank * 0.98, rx_med_ank * 0.98 * cc_c, rz_f_ank * 0.98, rz_b_ank * 0.98, 0.0, 0.0,         "cuff",         {s_b: 0.90, f_b: 0.10},               0.92, 0.94, False),
+-        (hem_y + lr * 0.02,  r_cuff_in,        r_cuff_in,           rz_f_ank * 0.78, rz_b_ank * 0.78, 0.0, 0.0,               "cuff",         {s_b: 0.82, f_b: 0.18},               0.92, 0.72, True),
++        (hem_y,              rx_lat_ank,       rx_med_ank * cc_c,   rz_f_ank,    rz_b_ank,    0.0,       0.0,                 "" if bare_mode else "cuff", {s_b: 0.92, f_b: 0.08}, 0.92, 0.99 if bare_mode else 0.98, False),
++        (ap_y + lr * 0.16 if bare_mode else (hem_y - lr * 0.028), rx_lat_ank * (0.96 if bare_mode else 0.98), rx_med_ank * (0.96 if bare_mode else 0.98) * cc_c, rz_f_ank * (0.96 if bare_mode else 0.98), rz_b_ank * (0.96 if bare_mode else 0.98), 0.0, 0.0, "" if bare_mode else "cuff", {s_b: 0.86 if bare_mode else 0.90, f_b: 0.14 if bare_mode else 0.10}, 0.92, 0.98 if bare_mode else 0.94, False),
++        (ap_y + lr * 0.04 if bare_mode else (hem_y + lr * 0.02), r_cuff_in, r_cuff_in, rz_f_ank * (0.96 if bare_mode else 0.78), rz_b_ank * (0.96 if bare_mode else 0.78), 0.0, 0.0, "" if bare_mode else "cuff", {s_b: 0.76 if bare_mode else 0.82, f_b: 0.24 if bare_mode else 0.18}, 0.92, 0.97 if bare_mode else 0.72, False if bare_mode else True),
+     ]
+ 
+     leg_rings: List[Tuple[List[int], bool]] = [(list(portal_ring), False)]
+@@ -683,10 +685,9 @@
+             ring_out.append(vid)
+         return ring_out
+ 
+-    sole_top_y = sole_y + lr * (0.19 if is_dress else 0.23)
+-    # Proportion shoe width cleanly to the tapered ankle cuff with a true 3D anatomical shoe last
+-    # (structured heel counter -> curved instep -> full rounded toe box -> solid welt/outsole, ZERO knife-edge wedge!)
+-    lr_sh = min(lr, max(r_leg_ref * 0.88, rx_lat_ank * 1.38))
++    sole_top_y = sole_y + lr * (0.15 if bare_mode else (0.19 if is_dress else 0.23))
++    # Proportion foot/shoe width cleanly to the tapered ankle with a true 3D anatomical last
++    lr_sh = min(lr, max(r_leg_ref * (0.78 if bare_mode else 0.88), rx_lat_ank * (1.26 if bare_mode else 1.38)))
+     collar_r = _shoe_ring(
+         y_top_col=ap_y + lr * 0.08, y_toe=ap_y - lr * 0.04, y_heel=ap_y + lr * 0.12,
+         z_f=max(lr_sh * 0.74, toe_z * 0.28), z_b=heel_z * 0.84,
+@@ -724,8 +725,8 @@
+     _bridge_shoe(vamp_hi_r, vamp_lo_r)
+     _bridge_shoe(vamp_lo_r, upper_bot_r)
+ 
+-    # 3. Welded Contrast Sole / Welt & Flat Tread Outsole
+-    welt_out = lr_sh * (0.036 if is_dress else 0.028)
++    # 3. Welded Contrast Sole / Welt & Flat Tread Outsole (flush anatomical plantar contour in bare_mode)
++    welt_out = 0.0 if bare_mode else lr_sh * (0.036 if is_dress else 0.028)
+     sole_rim_r = _shoe_ring(
+         y_top_col=sole_top_y - lr * 0.02, y_toe=sole_top_y - lr * 0.02, y_heel=sole_top_y - lr * 0.02,
+         z_f=toe_z + welt_out, z_b=heel_z - welt_out * 0.8,
+@@ -755,10 +756,19 @@
+     _cap_16gon_quads(builder, sole_bot_rot, "shoe_sole", lambda vid: _sole_uv(vid, 0.90), upward=False)
+ 
+ 
+-def draw_legs_3d_atlas(atlas: Surface, cfg: Any) -> None:
+-    """Bakes tailored trousers, cuff recess shadows, sculpted shoes, and soles onto 1024x1024 UV quadrants."""
++def draw_legs_3d_atlas(atlas: Surface, cfg: Any, *, bare_mode: bool = False) -> None:
++    """Bakes tailored trousers+shoes (or continuous bare anatomical skin when `bare_mode=True`) onto 1024x1024 UV quadrants."""
+     canvas = atlas.canvas
+     canvas.clear(skia.ColorSetARGB(0, 0, 0, 0))
++    if bare_mode:
++        limb_skin = cfg.get_limb_skin_color() if (cfg and hasattr(cfg, "get_limb_skin_color")) else (240, 204, 174)
++        sole_skin = shade_rgb(limb_skin, 0.90)
++        S = float(_LEGS_ATLAS_SIZE)
++        canvas.drawRect(skia.Rect(0.0, 0.0, S, S), skia.Paint(Color=skia.ColorSetARGB(255, *limb_skin)))
++        mu0, mv0, mu1, mv1 = UV_LEGS_SOLE
++        m_rect = skia.Rect(max(0.0, mu0 * S - 32.0), max(0.0, mv0 * S - 32.0), min(S, mu1 * S + 32.0), min(S, mv1 * S + 32.0))
++        canvas.drawRect(m_rect, skia.Paint(Color=skia.ColorSetARGB(255, *sole_skin)))
++        return
+ 
+     shirt_style = (cfg.effective_shirt_style() if hasattr(cfg, "effective_shirt_style") else getattr(cfg, "shirt_style", ShirtStyle.T_SHIRT)) if cfg else ShirtStyle.T_SHIRT
+     bottom_style = str(getattr(cfg, "bottom_style", "trousers") or "trousers").strip().lower() if cfg else "trousers"
+@@ -1259,9 +1269,9 @@
+ 
+ 
+ def build_connected_legs(
+-    config: Any, scale_factor: float = 100.0, subdiv_levels: int = 2,
++    config: Any, scale_factor: float = 100.0, subdiv_levels: int = 2, *, bare_mode: bool = False,
+ ) -> ConnectedLegsData:
+-    """Builds closed watertight 3D legs + sculpted shoes aligned to 2.5D rig hip & ankle coords."""
++    """Builds closed watertight 3D legs + sculpted shoes (or bare anatomical legs/feet when `bare_mode=True`)."""
+     rest = _compute_rest_skeleton(scale_factor, config, a_pose_deg=42.0)
+     bp = config.get_body_params() if hasattr(config, "get_body_params") else {
+         "torso_w": 1.0, "torso_h": 1.0, "head_scale": 1.0, "arm_len": 1.0, "leg_len": 1.0, "limb_thick": 1.0,
+@@ -1270,14 +1280,14 @@
+     th = float(rest.torso_h)
+     is_child = getattr(config, "character_id", "") == "child" or getattr(config, "body_type", BodyType.AVERAGE) == BodyType.CHILD
+     shirt_style = getattr(config, "shirt_style", ShirtStyle.T_SHIRT)
+-    is_dress = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
++    is_dress = False if bare_mode else (shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT))
+     _, _, sh_x_2d, _, _, _, _, _ = _get_shoulder_specs(tw_2d, th, 0.0, config)
+     td_base = compute_torso_depth_base(tw_2d, sh_x_2d, th, config)
+     _, hw_waist_e, _, hw_hem_e, hem_turn_e, tdf_waist_e, tdb_waist_e, _, _, tdf_hem_e, tdb_hem_e, _ = _compute_torso_profile_envelope(
+         config, sh_x_2d, td_base, cc_t=1.055,
+     )
+     is_hoodie = (shirt_style == ShirtStyle.HOODIE)
+-    fit_contour = 0.60 if is_dress else (0.78 if is_hoodie else 0.96)
++    fit_contour = 1.00 if bare_mode else (0.60 if is_dress else (0.78 if is_hoodie else 0.96))
+     # Mathematically couple femur hip spacing `hip_x` directly to shoulder-matched pelvis width so
+     # legs always align realistically underneath the hips with a natural V-inseam (never splayed stovepipes!)
+     hw_hem_eff = hw_hem_e * hem_turn_e
+@@ -1330,8 +1340,8 @@
+         td_base=td_base,
+         fit_contour=fit_contour,
+     )
+-    _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l, fit_contour=fit_contour)
+-    _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r, fit_contour=fit_contour)
++    _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l, fit_contour=fit_contour, bare_mode=bare_mode)
++    _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r, fit_contour=fit_contour, bare_mode=bare_mode)
+     mesh = _compile_quad_manifold_data(builder, rest, subdiv_levels=subdiv_levels, smooth_interior_uvs=True)
+ 
+     # Exact post-subdivision ball-of-foot crease weights (`[0.86*ball_z .. 1.06*ball_z]`) so coarse
+@@ -1494,6 +1504,7 @@
+         has_cor=has_cor,
+         delta_mush=delta_mush_lg,
+         tissue_data=legs_tissue,
++        bare_mode=bool(bare_mode),
+     )
+ 
+ 
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -375,6 +375,64 @@
+     )
+ 
+ 
++_SHADING_AUDIT_MODES: Tuple[str, ...] = ("skin", "clay", "clay_wire", "silhouette")
++
++
++def _extract_quad_wire_indices(
++    render_tris: np.ndarray,
++    tri_mask: Optional[np.ndarray] = None,
++    orig_to_compact: Optional[np.ndarray] = None,
++) -> Optional[np.ndarray]:
++    """Extracts deduplicated quad-boundary line indices (skipping internal quad diagonals) for wireframe audit."""
++    tris = np.asarray(render_tris, dtype=np.int64)
++    n_t = len(tris)
++    if n_t == 0:
++        return None
++    edges: List[Tuple[int, int]] = []
++    seen = set()
++
++    def _add_edge(a: int, b: int) -> None:
++        if orig_to_compact is not None:
++            a = int(orig_to_compact[a])
++            b = int(orig_to_compact[b])
++            if a < 0 or b < 0:
++                return
++        if a == b:
++            return
++        ek = (a, b) if a < b else (b, a)
++        if ek not in seen:
++            seen.add(ek)
++            edges.append(ek)
++
++    i = 0
++    while i < n_t:
++        m0 = True if tri_mask is None else bool(tri_mask[i])
++        if (
++            i + 1 < n_t
++            and m0
++            and (True if tri_mask is None else bool(tri_mask[i + 1]))
++            and int(tris[i, 0]) == int(tris[i + 1, 0])
++            and int(tris[i, 1]) == int(tris[i + 1, 2])
++        ):
++            r0, r2, r1 = int(tris[i, 0]), int(tris[i, 1]), int(tris[i, 2])
++            r3 = int(tris[i + 1, 1])
++            _add_edge(r0, r1)
++            _add_edge(r1, r2)
++            _add_edge(r2, r3)
++            _add_edge(r3, r0)
++            i += 2
++            continue
++        if m0:
++            a, b, c = int(tris[i, 0]), int(tris[i, 1]), int(tris[i, 2])
++            _add_edge(a, b)
++            _add_edge(b, c)
++            _add_edge(c, a)
++        i += 1
++    if not edges:
++        return None
++    return np.asarray(edges, dtype=np.uint32).reshape(-1)
++
++
+ def _build_compacted_submesh_data(
+     ren_v: np.ndarray,
+     ren_n: np.ndarray,
+@@ -393,9 +451,12 @@
+     v_idx, inv = np.unique(sub_tris, return_inverse=True)
+     v_idx = v_idx.astype(np.int32)
+     remapped = inv.reshape(sub_tris.shape).astype(np.uint32)
++    orig_to_compact = np.full(len(ren_v), -1, dtype=np.int32)
++    orig_to_compact[v_idx] = np.arange(len(v_idx), dtype=np.int32)
++    wire_idx = _extract_quad_wire_indices(render_tris, tri_mask=tri_mask, orig_to_compact=orig_to_compact)
+     mesh = GL3DMesh(
+         ren_v[v_idx], ren_n[v_idx], ren_c[v_idx], remapped,
+-        uvs=ren_uv[v_idx], material=material,
++        uvs=ren_uv[v_idx], material=material, wire_indices=wire_idx,
+     )
+     return mesh, v_idx
+ 
+@@ -507,6 +568,18 @@
+         self._cached_meshes: Optional[List[GL3DMesh]] = None
+         self._cached_deformed: Optional[Any] = None
+         self._cached_deformed_id: Optional[int] = None
++        self._shading_audit: str = "skin"
++
++    @property
++    def shading_audit(self) -> str:
++        return self._shading_audit
++
++    def set_shading_audit(self, mode: str) -> str:
++        norm = str(mode or "skin").strip().lower()
++        if norm not in _SHADING_AUDIT_MODES:
++            norm = "skin"
++        self._shading_audit = norm
++        return norm
+ 
+     def invalidate_geometry_cache(self) -> None:
+         """Marks cached GPU vertex buffers stale so the next render re-deforms & re-uploads."""
+@@ -575,24 +648,42 @@
+             mesh_garment = GL3DMesh(
+                 gv0, gn0, gm.render_colors, gm.render_tris[:, [0, 2, 1]],
+                 uvs=gm.render_uvs, material=mat_garment,
++                wire_indices=_extract_quad_wire_indices(gm.render_tris),
+             )
+ 
+-        # Connected legs & sculpted 3D shoes
++        # Connected legs & sculpted 3D shoes (or bare anatomical skin legs/feet in bare_body mode)
++        is_bare = bool(getattr(ch, "bare_body", False))
+         legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
+-        draw_legs_3d_atlas(legs_atlas, cfg)
++        draw_legs_3d_atlas(legs_atlas, cfg, bare_mode=is_bare)
+         lm = legs.mesh
+         lv0 = lm.sim_verts[lm.render_sim_idx]
+         ln0 = lm.sim_normals[lm.render_sim_idx]
+-        pants_rgb = tuple(int(c) for c in getattr(cfg, "pants_color", (28, 32, 44))[:3])
+-        dark_pants = rgb_luminance(pants_rgb) < 85.0
+-        mat_legs = GL3DMaterial(
+-            color=(1.0, 1.0, 1.0, 1.0),
+-            albedo_texture=legs_atlas,
+-            **build_studio_cloth_material_params(cfg, is_legs=True),
+-        )
++        if is_bare:
++            mat_legs = GL3DMaterial(
++                color=(1.0, 1.0, 1.0, 1.0),
++                albedo_texture=legs_atlas,
++                shading_mode="studio_skin",
++                cull_backfaces=False,
++                roughness=0.64,
++                metallic=0.0,
++                ambient=0.22,
++                wrap_diffuse=0.46,
++                sss_strength=0.34,
++                specular_strength=0.24,
++                rim_strength=0.095,
++                rim_color=(1.0, 0.96, 0.92),
++                env_strength=0.04,
++            )
++        else:
++            mat_legs = GL3DMaterial(
++                color=(1.0, 1.0, 1.0, 1.0),
++                albedo_texture=legs_atlas,
++                **build_studio_cloth_material_params(cfg, is_legs=True),
++            )
+         mesh_legs = GL3DMesh(
+             lv0, ln0, lm.render_colors, lm.render_tris[:, [0, 2, 1]],
+             uvs=lm.render_uvs, material=mat_legs,
++            wire_indices=_extract_quad_wire_indices(lm.render_tris),
+         )
+ 
+         # Studio 3D Head skin, ears, eyeballs, eyelashes, wet junctions, brows, mouth
+@@ -640,6 +731,7 @@
+                     em.sim_verts[em.render_sim_idx], em.sim_normals[em.render_sim_idx],
+                     em.render_colors, em.render_tris[:, [0, 2, 1]],
+                     uvs=em.render_uvs, material=mat_head_skin,
++                    wire_indices=_extract_quad_wire_indices(em.render_tris),
+                 )
+         else:
+             hm = head.skin_mesh
+@@ -647,6 +739,7 @@
+                 hm.sim_verts[hm.render_sim_idx], hm.sim_normals[hm.render_sim_idx],
+                 hm.render_colors, hm.render_tris[:, [0, 2, 1]],
+                 uvs=hm.render_uvs, material=mat_head_skin,
++                wire_indices=_extract_quad_wire_indices(hm.render_tris),
+             )
+ 
+         n_el = len(head.eye_verts_l)
+@@ -848,6 +941,80 @@
+                     hair.card_tris[:, [0, 2, 1]], uvs=hair.card_uvs, material=mat_hair_cards,
+                 )
+ 
++        clay_tex = np.full((4, 4, 4), (172, 178, 188, 255), dtype=np.uint8)
++        silh_tex = np.full((4, 4, 4), (0, 0, 0, 255), dtype=np.uint8)
++        mat_audit_clay = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            albedo_texture=clay_tex,
++            shading_mode="pbr",
++            cull_backfaces=False,
++            roughness=0.72,
++            metallic=0.0,
++            ambient=0.18,
++            wrap_diffuse=0.30,
++            sss_strength=0.0,
++            specular_strength=0.14,
++            rim_strength=0.16,
++            rim_color=(0.94, 0.96, 1.0),
++            env_strength=0.08,
++            show_wireframe=False,
++        )
++        mat_audit_clay_wire = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            albedo_texture=clay_tex,
++            shading_mode="pbr",
++            cull_backfaces=False,
++            roughness=0.72,
++            metallic=0.0,
++            ambient=0.18,
++            wrap_diffuse=0.30,
++            sss_strength=0.0,
++            specular_strength=0.14,
++            rim_strength=0.16,
++            rim_color=(0.94, 0.96, 1.0),
++            env_strength=0.08,
++            show_wireframe=True,
++            show_back_wireframe=False,
++            wire_color=(0.08, 0.12, 0.20, 0.62),
++            wire_width=1.0,
++            corner_caps=False,
++        )
++        mat_audit_silhouette = GL3DMaterial(
++            color=(1.0, 1.0, 1.0, 1.0),
++            albedo_texture=silh_tex,
++            shading_mode="pbr",
++            cull_backfaces=False,
++            roughness=1.0,
++            metallic=0.0,
++            ambient=0.0,
++            wrap_diffuse=0.0,
++            sss_strength=0.0,
++            specular_strength=0.0,
++            rim_strength=0.0,
++            env_strength=0.0,
++            show_wireframe=False,
++            cast_shadows=False,
++            receive_shadows=False,
++        )
++        orig_materials: Dict[str, GL3DMaterial] = {}
++        for _mk, _mobj in (
++            ("mesh_body_skin", mesh_body_skin),
++            ("mesh_garment", mesh_garment),
++            ("mesh_legs", mesh_legs),
++            ("mesh_head_skin", mesh_head_skin),
++            ("mesh_head_ears", mesh_head_ears),
++            ("mesh_head_eyes", mesh_head_eyes),
++            ("mesh_head_eyelids", mesh_head_eyelids),
++            ("mesh_head_eyelashes", mesh_head_eyelashes),
++            ("mesh_head_eye_wet", mesh_head_eye_wet),
++            ("mesh_head_brows", mesh_head_brows),
++            ("mesh_head_mouth", mesh_head_mouth),
++            ("mesh_hair_cap", mesh_hair_cap),
++            ("mesh_hair_cards", mesh_hair_cards),
++        ):
++            if _mobj is not None:
++                orig_materials[_mk] = _mobj.material
++
+         self._state = {
+             "body_atlas": body_atlas,
+             "garment_atlas": garment_atlas,
+@@ -877,8 +1044,58 @@
+             "mesh_head_mouth": mesh_head_mouth,
+             "mesh_hair_cap": mesh_hair_cap,
+             "mesh_hair_cards": mesh_hair_cards,
++            "orig_materials": orig_materials,
++            "mat_audit_clay": mat_audit_clay,
++            "mat_audit_clay_wire": mat_audit_clay_wire,
++            "mat_audit_silhouette": mat_audit_silhouette,
+         }
+         return self._state
++
++    def _apply_shading_audit_to_meshes(self, st: Dict[str, Any], audit_mode: str) -> List[GL3DMesh]:
++        """Applies the active lookdev audit shading (`skin`, `clay`, `clay_wire`, `silhouette`) cleanly."""
++        mode = str(audit_mode or "skin").strip().lower()
++        if mode not in _SHADING_AUDIT_MODES:
++            mode = "skin"
++        orig_mats: Dict[str, GL3DMaterial] = st["orig_materials"]
++        all_keys = (
++            "mesh_body_skin",
++            "mesh_garment",
++            "mesh_legs",
++            "mesh_head_skin",
++            "mesh_head_ears",
++            "mesh_head_eyes",
++            "mesh_head_eyelids",
++            "mesh_head_eyelashes",
++            "mesh_head_eye_wet",
++            "mesh_head_brows",
++            "mesh_head_mouth",
++            "mesh_hair_cap",
++            "mesh_hair_cards",
++        )
++        alpha_card_keys = ("mesh_head_eyelashes", "mesh_head_eye_wet", "mesh_head_brows", "mesh_hair_cards")
++        audit_mat: Optional[GL3DMaterial] = None
++        if mode == "clay":
++            audit_mat = st["mat_audit_clay"]
++        elif mode == "clay_wire":
++            audit_mat = st["mat_audit_clay_wire"]
++        elif mode == "silhouette":
++            audit_mat = st["mat_audit_silhouette"]
++
++        out_meshes: List[GL3DMesh] = []
++        for k in all_keys:
++            m = st.get(k)
++            if m is None:
++                continue
++            if audit_mat is None:
++                if k in orig_mats:
++                    m.material = orig_mats[k]
++                out_meshes.append(m)
++            else:
++                if k in alpha_card_keys:
++                    continue
++                m.material = audit_mat
++                out_meshes.append(m)
++        return out_meshes
+ 
+     def sync_meshes(
+         self,
+@@ -954,8 +1171,10 @@
+                     1,
+                     0.84, 0.75, 0.70,
+                 )
++            is_bare_ao = bool(getattr(ch, "bare_body", False))
+             kn_ao_f = _build_joint_crease_ao_frames(rp, d.posed_heads, is_legs=True)
+             if kn_ao_f[0, 6, 2] > 0.5 or kn_ao_f[1, 6, 2] > 0.5:
++                kn_r, kn_g, kn_b = (0.84, 0.75, 0.70) if is_bare_ao else (0.76, 0.76, 0.79)
+                 dyn_leg_cols = compute_joint_crease_contact_ao_numba(
+                     d.legs_verts,
+                     legs.mesh.sim_verts[legs.mesh.render_sim_idx],
+@@ -964,7 +1183,7 @@
+                     float(rp.leg_r),
+                     np.zeros(len(d.legs_verts), dtype=np.int32),
+                     0,
+-                    0.76, 0.76, 0.79,
++                    kn_r, kn_g, kn_b,
+                 )
+             if d.posed_quats is not None:
+                 sh_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=False)
+@@ -981,6 +1200,7 @@
+                     )
+                 hip_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=True)
+                 if hip_ao_f[0, 6, 2] > 0.5 or hip_ao_f[1, 6, 2] > 0.5:
++                    hp_r, hp_g, hp_b = (0.89, 0.82, 0.78) if is_bare_ao else (0.82, 0.82, 0.85)
+                     dyn_leg_cols = compute_joint_crease_contact_ao_numba(
+                         d.legs_verts,
+                         legs.mesh.sim_verts[legs.mesh.render_sim_idx],
+@@ -989,7 +1209,7 @@
+                         float(rp.leg_r),
+                         np.zeros(len(d.legs_verts), dtype=np.int32),
+                         0,
+-                        0.82, 0.82, 0.85,
++                        hp_r, hp_g, hp_b,
+                     )
+ 
+         with shared_gl_context():
+@@ -1058,23 +1278,7 @@
+             if st["mesh_hair_cards"] is not None and d.hair_cards_verts is not None:
+                 st["mesh_hair_cards"].update_geometry(verts=d.hair_cards_verts, normals=d.hair_cards_norms)
+ 
+-        meshes: List[GL3DMesh] = [
+-            m for m in (
+-                st["mesh_body_skin"],
+-                st["mesh_garment"],
+-                st["mesh_legs"],
+-                st["mesh_head_skin"],
+-                st["mesh_head_ears"],
+-                st["mesh_head_eyes"],
+-                st["mesh_head_eyelids"],
+-                st["mesh_head_eyelashes"],
+-                st["mesh_head_eye_wet"],
+-                st["mesh_head_brows"],
+-                st["mesh_head_mouth"],
+-                st["mesh_hair_cap"],
+-                st["mesh_hair_cards"],
+-            ) if m is not None
+-        ]
++        meshes = self._apply_shading_audit_to_meshes(st, self._shading_audit)
+         self._cached_meshes = meshes
+         self._cached_deformed = d
+         self._cached_deformed_id = id(d)
+@@ -1102,17 +1306,25 @@
+         target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+         distance_scale: float = 1.0,
+         light_azimuth_deg: float = 0.0,
++        shading_audit: Optional[str] = None,
+         out_surface: Optional[Surface] = None,
+     ) -> Optional[Surface]:
+         """Renders the character cleanly to an offscreen `Surface` `(width, height)`."""
+         w = max(64, int(width))
+         h = max(64, int(height))
++        audit_changed = False
++        if shading_audit is not None:
++            self.set_shading_audit(shading_audit)
++            audit_changed = True
+         meshes, d = self.sync_meshes(
+             deformed=deformed,
+             n_xpbd_iters=n_xpbd_iters,
+             force=bool(sync_geometry),
+             dt=float(dt),
+         )
++        if audit_changed and self._state is not None:
++            meshes = self._apply_shading_audit_to_meshes(self._state, self._shading_audit)
++            self._cached_meshes = meshes
+         if not meshes:
+             return None
+ 
+@@ -1175,9 +1387,15 @@
+         if self._state is None:
+             return
+         for key, val in self._state.items():
+-            if key.startswith("mesh_") and val is not None and hasattr(val, "release"):
++            if (key.startswith("mesh_") or key.startswith("mat_audit_")) and val is not None and hasattr(val, "release"):
+                 try:
+                     val.release()
++                except Exception:
++                    pass
++        for orig_mat in self._state.get("orig_materials", {}).values():
++            if orig_mat is not None and hasattr(orig_mat, "release"):
++                try:
++                    orig_mat.release()
+                 except Exception:
+                     pass
+         self._state = None
+diff --git a/engine/characters/three_d/viewer.py b/engine/characters/three_d/viewer.py
+--- a/engine/characters/three_d/viewer.py
++++ b/engine/characters/three_d/viewer.py
+@@ -29,7 +29,7 @@
+ from ..config import CharacterConfig
+ from ..dna import CharacterDNA
+ from ..presets import CharacterPresets
+-from ..registry import resolve_character_config
++from ..registry import list_client_characters, resolve_character_config
+ from .character import Character3D
+ from .facial import EXPRESSION_PRESETS_3D, VISEME_BLENDSHAPES
+ from .locomotion import WalkCycleConfig
+@@ -54,6 +54,14 @@
+     "eyes": ("eyes", 0.0, 0.0, 1.0, (0.0, 0.0, 0.0)),
+     "waist": ("three_quarter", 42.0, 4.0, 0.48, (0.0, -14.0, 0.0)),
+     "legs": ("three_quarter", 42.0, 2.0, 0.62, (0.0, -52.0, 0.0)),
++}
++
++_SHADING_AUDIT_CYCLE: Tuple[str, ...] = ("skin", "clay", "clay_wire", "silhouette")
++_SHADING_AUDIT_LABELS: Dict[str, str] = {
++    "skin": "Skin",
++    "clay": "Clay",
++    "clay_wire": "Clay+Wire",
++    "silhouette": "Silhouette",
+ }
+ 
+ _POSE_CYCLE: Tuple[str, ...] = (
+@@ -69,6 +77,7 @@
+     "turn_90",
+     "high_kick",
+     "abduct_split",
++    "rom_calisthenics",
+ )
+ 
+ _QUICK_POSE_CHIPS: Tuple[Tuple[str, str], ...] = (
+@@ -79,7 +88,7 @@
+     ("Sit", "sit"),
+     ("Crouch", "crouch"),
+     ("Kick", "high_kick"),
+-    ("Split", "abduct_split"),
++    ("ROM", "rom_calisthenics"),
+ )
+ 
+ 
+@@ -378,6 +387,8 @@
+     watch: bool = False
+     watch_interval_s: float = 0.30
+     snapshot_dir: str = "."
++    bare_body: bool = False
++    shading_audit: str = "skin"
+ 
+ 
+ @dataclass
+@@ -490,6 +501,8 @@
+     label: str
+     watch_path: Optional[str] = None
+     reloader: Optional[Callable[[], CharacterConfig]] = None
++    roster_targets: Tuple[str, ...] = ()
++    roster_index: int = 0
+ 
+ 
+ def _client_characters_file(client_name: str) -> Optional[str]:
+@@ -516,6 +529,19 @@
+     return resolve_character_config(client_name, char_name)
+ 
+ 
++def _build_client_roster_targets(client_slug: str, active_key: Optional[str]) -> Tuple[Tuple[str, ...], int]:
++    """Builds `(roster_targets, active_idx)` for client character cycling in `CharacterViewer3D`."""
++    try:
++        names = list(list_client_characters(client_slug).keys())
++    except Exception:
++        names = []
++    if not names:
++        return (), 0
++    targets = tuple(f"{client_slug}:{n}" for n in names)
++    idx = names.index(active_key) if (active_key and active_key in names) else 0
++    return targets, idx
++
++
+ def resolve_character_target(
+     target: Union[str, Character3D, CharacterConfig, CharacterDNA, Any],
+     *,
+@@ -524,6 +550,7 @@
+     subdiv_levels: int = 2,
+     include_garment: bool = True,
+     include_hair: bool = True,
++    bare_body: bool = False,
+ ) -> ResolvedCharacterTarget:
+     """
+     Resolves any character source into a standalone `Character3D` + optional hot-reload metadata.
+@@ -537,6 +564,8 @@
+       - Built-in `CharacterPresets` name (e.g. `"businessman"`, `"woman_leader"`)
+     """
+     if isinstance(target, Character3D):
++        if bare_body and not target.bare_body:
++            target.set_bare_body(True)
+         return ResolvedCharacterTarget(
+             character=target,
+             label=getattr(target.config, "name", None) or "Character3D",
+@@ -550,6 +579,7 @@
+             subdiv_levels=subdiv_levels,
+             include_garment=include_garment,
+             include_hair=include_hair,
++            bare_body=bare_body,
+         )
+         return ResolvedCharacterTarget(
+             character=ch,
+@@ -563,6 +593,7 @@
+             subdiv_levels=subdiv_levels,
+             include_garment=include_garment,
+             include_hair=include_hair,
++            bare_body=bare_body,
+         )
+         return ResolvedCharacterTarget(character=ch, label="CharacterConfig")
+ 
+@@ -574,6 +605,7 @@
+             subdiv_levels=subdiv_levels,
+             include_garment=include_garment,
+             include_hair=include_hair,
++            bare_body=bare_body,
+         )
+         ch.copy_pose_from_rig(target)
+         return ResolvedCharacterTarget(character=ch, label=type(target).__name__)
+@@ -592,6 +624,7 @@
+             subdiv_levels=subdiv_levels,
+             include_garment=include_garment,
+             include_hair=include_hair,
++            bare_body=bare_body,
+         )
+         return ResolvedCharacterTarget(
+             character=ch,
+@@ -614,23 +647,28 @@
+         cfg = resolve_character_config(client_slug, char_key)
+         watch_f = _client_characters_file(client_slug)
+         lbl = f"{client_slug}:{char_key}" if char_key else f"{client_slug} (default)"
++        roster_targets, roster_idx = _build_client_roster_targets(client_slug, char_key)
+         ch = Character3D(
+             cfg,
+             scale_factor=scale_factor,
+             subdiv_levels=subdiv_levels,
+             include_garment=include_garment,
+             include_hair=include_hair,
++            bare_body=bare_body,
+         )
+         return ResolvedCharacterTarget(
+             character=ch,
+             label=lbl,
+             watch_path=watch_f,
+             reloader=lambda c=client_slug, n=char_key: _reload_client_config(c, n),
++            roster_targets=roster_targets,
++            roster_index=roster_idx,
+         )
+ 
+     # 3. Built-in CharacterPresets name
++    all_presets = tuple(CharacterPresets.list_names())
+     norm_key = spec.lower().replace("-", "_").replace(" ", "_")
+-    if norm_key in set(CharacterPresets.list_names()):
++    if norm_key in set(all_presets):
+         cfg = CharacterPresets.get(norm_key)
+         ch = Character3D(
+             cfg,
+@@ -638,25 +676,35 @@
+             subdiv_levels=subdiv_levels,
+             include_garment=include_garment,
+             include_hair=include_hair,
+-        )
+-        return ResolvedCharacterTarget(character=ch, label=norm_key)
++            bare_body=bare_body,
++        )
++        return ResolvedCharacterTarget(
++            character=ch,
++            label=norm_key,
++            roster_targets=all_presets,
++            roster_index=all_presets.index(norm_key),
++        )
+ 
+     # 4. Bare client directory slug (e.g. "flavia", "gridnum")
+     watch_f = _client_characters_file(spec)
+     if watch_f is not None:
+         cfg = resolve_character_config(spec, None)
++        roster_targets, roster_idx = _build_client_roster_targets(spec, None)
+         ch = Character3D(
+             cfg,
+             scale_factor=scale_factor,
+             subdiv_levels=subdiv_levels,
+             include_garment=include_garment,
+             include_hair=include_hair,
++            bare_body=bare_body,
+         )
+         return ResolvedCharacterTarget(
+             character=ch,
+             label=f"{spec} (default)",
+             watch_path=watch_f,
+             reloader=lambda c=spec: _reload_client_config(c, None),
++            roster_targets=roster_targets,
++            roster_index=roster_idx,
+         )
+ 
+     # 5. Let CharacterPresets.get raise a clear list of supported presets
+@@ -667,6 +715,7 @@
+         subdiv_levels=subdiv_levels,
+         include_garment=include_garment,
+         include_hair=include_hair,
++        bare_body=bare_body,
+     )
+     return ResolvedCharacterTarget(character=ch, label=spec)
+ 
+@@ -683,18 +732,28 @@
+         scale_factor: float = 100.0,
+         include_garment: bool = True,
+         include_hair: bool = True,
++        bare_body: Optional[bool] = None,
+     ) -> None:
+         self.cfg = config if config is not None else CharacterViewerConfig()
+         self.scale_factor = float(scale_factor)
++        eff_bare = bool(self.cfg.bare_body) if bare_body is None else bool(bare_body)
++        eff_garment = False if eff_bare else bool(include_garment)
+         self._resolved = resolve_character_target(
+             target,
+             client=client,
+             scale_factor=self.scale_factor,
+             subdiv_levels=int(self.cfg.subdiv_levels),
+-            include_garment=include_garment,
++            include_garment=eff_garment,
+             include_hair=include_hair,
++            bare_body=eff_bare,
+         )
+         self.character: Character3D = self._resolved.character
++        self._roster_targets: Tuple[str, ...] = tuple(self._resolved.roster_targets)
++        self._roster_idx: int = int(self._resolved.roster_index)
++        init_audit = str(self.cfg.shading_audit or "skin").strip().lower()
++        self._shading_audit_idx: int = (
++            _SHADING_AUDIT_CYCLE.index(init_audit) if init_audit in _SHADING_AUDIT_CYCLE else 0
++        )
+         self.camera = OrbitCameraState(
+             mode=self.cfg.mode,
+             azimuth_deg=self.cfg.azimuth_deg % 360.0,
+@@ -786,6 +845,8 @@
+             self.character.set_bone_euler("thigh_R", rz_deg=42.0)
+             self.character.set_bone_euler("shin_L", rx_deg=18.0)
+             self.character.set_bone_euler("shin_R", rx_deg=18.0)
++        elif pose_name == "rom_calisthenics":
++            self._apply_rom_calisthenics_pose(self._anim_phase)
+ 
+         if self.joints.has_any_override():
+             self.joints.apply_to_pose(self.character.pose, self.character.rest_pose)
+@@ -798,6 +859,125 @@
+             self.character.set_viseme(viseme, 1.0)
+         self._geometry_dirty = True
+         self._frame_dirty = True
++
++    def _apply_rom_calisthenics_pose(self, phase: float) -> None:
++        """Evaluates a smooth 5-stage Pixar-style deformation ROM loop across `[0.0, 1.0)`."""
++        p = float(phase) % 1.0
++
++        def _bell(t0: float, t1: float) -> float:
++            if p <= t0 or p >= t1:
++                return 0.0
++            u = (p - t0) / max(1e-5, t1 - t0)
++            return math.sin(math.pi * u) ** 2
++
++        # Stage 1 (0.00..0.22): Overhead 155 deg shoulder abduction + clavicle elevation
++        w_oh = _bell(0.00, 0.22)
++        if w_oh > 1e-4:
++            self.character.set_bone_euler("clavicle_L", rz_deg=-18.0 * w_oh)
++            self.character.set_bone_euler("clavicle_R", rz_deg=18.0 * w_oh)
++            self.character.set_bone_euler("upper_arm_L", rz_deg=-112.0 * w_oh, rx_deg=-10.0 * w_oh)
++            self.character.set_bone_euler("upper_arm_R", rz_deg=112.0 * w_oh, rx_deg=-10.0 * w_oh)
++            self.character.set_bone_euler("lower_arm_L", rx_deg=-20.0 * w_oh)
++            self.character.set_bone_euler("lower_arm_R", rx_deg=-20.0 * w_oh)
++            return
++
++        # Stage 2 (0.22..0.42): Cross-chest arm reach + 120 deg elbow flexion
++        w_el = _bell(0.22, 0.42)
++        if w_el > 1e-4:
++            self.character.set_bone_euler("clavicle_L", ry_deg=10.0 * w_el)
++            self.character.set_bone_euler("clavicle_R", ry_deg=-10.0 * w_el)
++            self.character.set_bone_euler("upper_arm_L", rx_deg=-68.0 * w_el, rz_deg=26.0 * w_el)
++            self.character.set_bone_euler("upper_arm_R", rx_deg=-68.0 * w_el, rz_deg=-26.0 * w_el)
++            self.character.set_bone_euler("lower_arm_L", rx_deg=-120.0 * w_el)
++            self.character.set_bone_euler("lower_arm_R", rx_deg=-120.0 * w_el)
++            return
++
++        # Stage 3 (0.42..0.60): Lumbar & thoracic axial twist (+/-34 deg) + gentle lateral bend
++        if 0.42 <= p < 0.60:
++            u = (p - 0.42) / 0.18
++            tw = math.sin(2.0 * math.pi * u)
++            self.character.set_bone_euler("spine_lower", ry_deg=14.0 * tw, rz_deg=6.0 * tw)
++            self.character.set_bone_euler("spine_chest", ry_deg=20.0 * tw, rz_deg=8.0 * tw)
++            self.character.set_bone_euler("neck", ry_deg=-10.0 * tw)
++            return
++
++        # Stage 4 (0.60..0.80): 90 deg seated hip/glute/knee flexion
++        w_sit = _bell(0.60, 0.80)
++        if w_sit > 1e-4:
++            self.character.pose_sit(progress=w_sit)
++            return
++
++        # Stage 5 (0.80..1.00): Deep anatomical crouch (115 deg knee/hip flexion)
++        w_cr = _bell(0.80, 1.00)
++        if w_cr > 1e-4:
++            self.character.pose_crouch(depth=0.78 * w_cr)
++
++    @property
++    def cloth_mode_label(self) -> str:
++        """Returns compact 3-state clothing inspection label: `FULL`, `NO-TOP`, or `BARE`."""
++        if self.character.bare_body:
++            return "BARE"
++        return "FULL" if self.character.include_garment else "NO-TOP"
++
++    @property
++    def shading_audit_mode(self) -> str:
++        return _SHADING_AUDIT_CYCLE[self._shading_audit_idx]
++
++    def cycle_cloth_mode(self, delta: int = 1) -> str:
++        """Cycles 3-state garment visibility: `Clothed -> No Shirt -> Full Bare Body`."""
++        states = (
++            (True, False, "FULL", "Cloth: FULL (Clothed)"),
++            (False, False, "NO-TOP", "Cloth: NO-TOP (Bare Torso)"),
++            (False, True, "BARE", "Cloth: FULL BARE BODY"),
++        )
++        cur_idx = 2 if self.character.bare_body else (0 if self.character.include_garment else 1)
++        nxt_idx = (cur_idx + int(delta)) % len(states)
++        inc_grm, bare_b, tag, toast = states[nxt_idx]
++        if self.character.bare_body != bare_b:
++            self.character.set_bare_body(bare_b)
++        self.character.include_garment = inc_grm
++        self.character.release_gpu()
++        self._geometry_dirty = True
++        self._frame_dirty = True
++        self._set_toast(toast)
++        return tag
++
++    def cycle_shading_audit(self, delta: int = 1) -> str:
++        """Cycles lookdev deformation audit shaders (`Skin -> Clay -> Clay+Wire -> Silhouette`)."""
++        self._shading_audit_idx = (self._shading_audit_idx + int(delta)) % len(_SHADING_AUDIT_CYCLE)
++        mode = _SHADING_AUDIT_CYCLE[self._shading_audit_idx]
++        self._frame_dirty = True
++        self._set_toast(f"Audit Shader: {_SHADING_AUDIT_LABELS.get(mode, mode)}")
++        return mode
++
++    def step_roster(self, delta: int = 1) -> bool:
++        """Cycles to the next/previous character in the active preset/client roster, preserving pose & bends."""
++        if len(self._roster_targets) <= 1:
++            self._set_toast("No roster available for this target")
++            return False
++        nxt_idx = (self._roster_idx + int(delta)) % len(self._roster_targets)
++        nxt_spec = self._roster_targets[nxt_idx]
++        old_char = self.character
++        try:
++            resolved = resolve_character_target(
++                nxt_spec,
++                scale_factor=self.scale_factor,
++                subdiv_levels=int(self.cfg.subdiv_levels),
++                include_garment=old_char.include_garment,
++                include_hair=old_char.include_hair,
++                bare_body=old_char.bare_body,
++            )
++            old_char.release_gpu()
++            self._resolved = resolved
++            self.character = resolved.character
++            self._roster_idx = nxt_idx
++            self._watch_mtime = self._read_watch_mtime()
++            self._apply_current_pose_and_face()
++            self._set_toast(f"Character [{nxt_idx + 1}/{len(self._roster_targets)}]: {resolved.label}")
++            return True
++        except Exception as exc:
++            self._set_toast(f"Roster switch error: {exc}", duration_s=3.5)
++            return False
+ 
+     def _compute_panel_layout(self, width: int, height: int) -> Tuple[float, float, float, float]:
+         pw = min(286.0, max(230.0, width * 0.29))
+@@ -934,6 +1114,8 @@
+             ("slide_down", "v", 24.0),
+             ("slide_right", ">", 24.0),
+             ("reset_pan", "Center (0)", 76.0),
++            ("cycle_cloth", f"Cloth:{self.cloth_mode_label}", 88.0),
++            ("cycle_audit", f"{_SHADING_AUDIT_LABELS.get(self.shading_audit_mode, 'Skin')} (F2)", 92.0),
+         )
+         for act, lbl, bw in items:
+             self._toolbar_hit_zones.append(((x_cur, y0, x_cur + bw, y0 + h_btn), act, lbl))
+@@ -968,6 +1150,10 @@
+                 elif act == "reset_pan":
+                     self.camera.reset_pan()
+                     self._set_toast("Character Centered")
++                elif act == "cycle_cloth":
++                    self.cycle_cloth_mode(1)
++                elif act == "cycle_audit":
++                    self.cycle_shading_audit(1)
+                 self._frame_dirty = True
+                 return True
+         return False
+@@ -986,6 +1172,7 @@
+                 subdiv_levels=int(self.cfg.subdiv_levels),
+                 include_garment=old_char.include_garment,
+                 include_hair=old_char.include_hair,
++                bare_body=old_char.bare_body,
+             )
+             old_char.release_gpu()
+             self.character = new_char
+@@ -1103,12 +1290,12 @@
+         sp_cur = self.joints.current_spec
+         ax_cur = sp_cur.axes[min(self.joints.active_axis, len(sp_cur.axes) - 1)]
+         ang_cur = self.joints.get_angles(sp_cur.bone)[min(self.joints.active_axis, len(sp_cur.axes) - 1)]
+-        p_tag = _POSE_CYCLE[self._pose_idx] + (" [PAUSED]" if self._anim_paused and _POSE_CYCLE[self._pose_idx] in ("walk_loop", "run_loop", "idle") else "")
++        p_tag = _POSE_CYCLE[self._pose_idx] + (" [PAUSED]" if self._anim_paused and _POSE_CYCLE[self._pose_idx] in ("walk_loop", "run_loop", "idle", "rom_calisthenics") else "")
++        audit_lbl = _SHADING_AUDIT_LABELS.get(self.shading_audit_mode, self.shading_audit_mode)
+         status = (
+             f"Pose: {p_tag}   Joint(J): {sp_cur.label}.{ax_cur.label} {ang_cur:+.0f} deg   "
+-            f"Expr: {_EXPR_CYCLE[self._expr_idx]}   "
+-            f"Garment: {'ON' if self.character.include_garment else 'OFF'}   "
+-            f"Hair: {'ON' if self.character.include_hair else 'OFF'}"
++            f"Cloth(G): {self.cloth_mode_label}   Audit(F2): {audit_lbl}   "
++            f"Hair(H): {'ON' if self.character.include_hair else 'OFF'}"
+         )
+         c.drawString(status, 24.0, float(h - 25), self._hud_font.skia_font, txt_dim)
+ 
+@@ -1122,7 +1309,7 @@
+             c.drawString(self._status_toast, float(w - 298), 35.0, self._hud_font.skia_font, txt_accent)
+ 
+         if self.camera.show_help:
+-            hw, hh = min(620.0, w - 40.0), 410.0
++            hw, hh = min(640.0, w - 40.0), 440.0
+             hx, hy = (w - hw) * 0.5, (h - hh) * 0.5
+             hr = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(hx, hy, hw, hh), 12.0, 12.0)
+             c.drawRRect(hr, skia.Paint(Color=skia.ColorSetARGB(232, 12, 16, 24), AntiAlias=True))
+@@ -1140,7 +1327,8 @@
+                 "J: Joint Bend Panel (Click/Drag Sliders!)  |  Tab/N: Next Joint",
+                 "Up/Down: Bend Joint +/-5 deg (Shift: +/-15)  |  X/Y/Z: Select Axis",
+                 "M: Mirror L/R  |  A: Auto-Sweep ROM  |  U/Bksp: Reset Joint (Shift: All)",
+-                "E: Expr | V: Viseme | G: Garment | H: Hair | T: Shadows | R: Reset | Esc",
++                "G: Cloth (Full/No-Top/Bare) | F2: Audit (Skin/Clay/Wire/Silh)",
++                "PgUp/PgDn: Cycle Roster (keeps pose) | E: Expr | V: Viseme | H: Hair | T: Shadows | Esc",
+             )
+             for idx, ln in enumerate(help_lines):
+                 paint = txt_accent if idx == 0 else txt_main
+@@ -1255,6 +1443,7 @@
+             target_offset=self.camera.pan_offset,
+             distance_scale=self.camera.distance_scale,
+             light_azimuth_deg=self.camera.effective_light_azimuth_deg(),
++            shading_audit=self.shading_audit_mode,
+             out_surface=self._reuse_surface if with_hud else None,
+         )
+         if out is None:
+@@ -1448,10 +1637,13 @@
+                 self.camera.reset()
+                 self._frame_dirty = True
+             elif key == win_mod.K_g:
+-                self.character.include_garment = not self.character.include_garment
+-                self.character.release_gpu()
+-                self._geometry_dirty = True
+-                self._frame_dirty = True
++                self.cycle_cloth_mode(-1 if shift else 1)
++            elif key == getattr(win_mod, "K_F2", 1073741883):
++                self.cycle_shading_audit(-1 if shift else 1)
++            elif key == getattr(win_mod, "K_PAGEUP", 1073741899):
++                self.step_roster(-1)
++            elif key == getattr(win_mod, "K_PAGEDOWN", 1073741902):
++                self.step_roster(1)
+             elif key == win_mod.K_h:
+                 self.character.include_hair = not self.character.include_hair
+                 self.character.release_gpu()
+@@ -1599,8 +1791,11 @@
+ 
+                 pose_anim_tick = False
+                 cur_pose_nm = _POSE_CYCLE[self._pose_idx]
+-                if (not self._anim_paused) and cur_pose_nm in ("walk_loop", "run_loop", "idle"):
+-                    rate = 1.25 if cur_pose_nm == "run_loop" else (0.95 if cur_pose_nm == "walk_loop" else 0.35)
++                if (not self._anim_paused) and cur_pose_nm in ("walk_loop", "run_loop", "idle", "rom_calisthenics"):
++                    rate = (
++                        0.10 if cur_pose_nm == "rom_calisthenics"
++                        else (1.25 if cur_pose_nm == "run_loop" else (0.95 if cur_pose_nm == "walk_loop" else 0.35))
++                    )
+                     self._anim_phase = (self._anim_phase + dt * rate) % 1.0
+                     pose_anim_tick = True
+                 if self.joints.step_sweep(dt):
+@@ -1640,6 +1835,8 @@
+     watch: bool = False,
+     include_garment: bool = True,
+     include_hair: bool = True,
++    bare_body: bool = False,
++    shading_audit: str = "skin",
+     scale_factor: float = 100.0,
+ ) -> None:
+     """One-call launcher for the interactive 360-degree 3D character studio viewer."""
+@@ -1656,6 +1853,8 @@
+         show_joints=show_joints,
+         subdiv_levels=subdiv_levels,
+         watch=watch,
++        bare_body=bare_body,
++        shading_audit=shading_audit,
+     )
+     viewer = CharacterViewer3D(
+         target,
+@@ -1664,6 +1863,7 @@
+         scale_factor=scale_factor,
+         include_garment=include_garment,
+         include_hair=include_hair,
++        bare_body=bare_body,
+     )
+     viewer.run()
+ 
+diff --git a/engine/cli.py b/engine/cli.py
+--- a/engine/cli.py
++++ b/engine/cli.py
+@@ -232,8 +232,10 @@
+         show_joints=args.joints,
+         subdiv_levels=args.subdiv,
+         watch=args.watch,
+-        include_garment=not args.no_garment,
++        include_garment=not (args.no_garment or args.bare),
+         include_hair=not args.no_hair,
++        bare_body=bool(args.bare),
++        shading_audit=str(args.audit),
+     )
+ 
+ 
+@@ -353,10 +355,12 @@
+     p_char.add_argument("--ortho", action="store_true", help="Start in orthographic projection")
+     p_char.add_argument("--shadows", action="store_true", help="Enable real-time shadow mapping")
+     p_char.add_argument("--spin", action="store_true", help="Start with continuous 360-degree turntable spin")
+-    p_char.add_argument("--pose", default="rest", help="Initial pose preset (rest, idle, walk_loop, walk_stride, run_loop, run_stride, sit, crouch, deep_crouch, turn_90, high_kick, abduct_split)")
++    p_char.add_argument("--pose", default="rest", help="Initial pose preset (rest, idle, walk_loop, walk_stride, run_loop, run_stride, sit, crouch, deep_crouch, turn_90, high_kick, abduct_split, rom_calisthenics)")
+     p_char.add_argument("--joints", action="store_true", help="Open interactive Pose & Joint Bending Inspector panel on launch")
+     p_char.add_argument("--watch", action="store_true", help="Hot-reload on save when inspecting a client or DNA JSON file")
+-    p_char.add_argument("--no-garment", action="store_true", help="Inspect bare anatomical 3D body without layered garments")
++    p_char.add_argument("--no-garment", action="store_true", help="Hide layered upper-body garment shell (keeps trousers/shoes)")
++    p_char.add_argument("--bare", action="store_true", help="Inspect full bare anatomical 3D character without upper or lower clothing")
++    p_char.add_argument("--audit", default="skin", choices=["skin", "clay", "clay_wire", "silhouette"], help="Initial lookdev deformation audit shading mode (default: skin)")
+     p_char.add_argument("--no-hair", action="store_true", help="Hide 3D hair manifold")
+     p_char.add_argument("--list", action="store_true", help="List all built-in character preset names and exit")
+ 
+diff --git a/engine/geometry/three_d/gl_mesh.py b/engine/geometry/three_d/gl_mesh.py
+--- a/engine/geometry/three_d/gl_mesh.py
++++ b/engine/geometry/three_d/gl_mesh.py
+@@ -313,6 +313,20 @@
+                     raw_bytes = self._build_interleaved_solid().tobytes()
+                     if len(raw_bytes) == self._vbo_solid_bytes:
+                         self._vbo_solid.write(raw_bytes)
++                        if (
++                            verts is not None
++                            and self._vbo_wire is not None
++                            and self.wire_verts is None
++                            and self.wire_indices is not None
++                            and (self.wire_colors is None or len(self.wire_indices) != len(self.wire_colors))
++                        ):
++                            interleaved_w = np.empty((len(self.verts), 13), dtype=np.float32)
++                            interleaved_w[:, 0:3] = self.verts
++                            interleaved_w[:, 3:7] = 1.0
++                            interleaved_w[:, 7:13] = 0.0
++                            raw_w = interleaved_w.tobytes()
++                            if len(raw_w) == self._vbo_wire.size:
++                                self._vbo_wire.write(raw_w)
+                     else:
+                         self._release_geometry_buffers()
+                         return self
+diff --git a/tests/test_character_3d_viewer.py b/tests/test_character_3d_viewer.py
+--- a/tests/test_character_3d_viewer.py
++++ b/tests/test_character_3d_viewer.py
+@@ -52,7 +52,10 @@
+     K_RIGHT = 1073741903
+     K_LEFTBRACKET = 91
+     K_RIGHTBRACKET = 93
++    K_F2 = 1073741883
+     K_F5 = 1073741886
++    K_PAGEUP = 1073741899
++    K_PAGEDOWN = 1073741902
+     K_1, K_2, K_3, K_4, K_5, K_6, K_7 = ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6"), ord("7")
+     K_b, K_c, K_e, K_g, K_h, K_i, K_k, K_l = ord("b"), ord("c"), ord("e"), ord("g"), ord("h"), ord("i"), ord("k"), ord("l")
+     K_o, K_p, K_q, K_r, K_s, K_t, K_v, K_w = ord("o"), ord("p"), ord("q"), ord("r"), ord("s"), ord("t"), ord("v"), ord("w")
+@@ -387,3 +390,77 @@
+             assert viewer.camera.pan_offset == (0.0, 0.0, 0.0)
+         elif act_name == "mode_orbit":
+             assert viewer.camera.drag_mode == "orbit"
++
++
++def test_bare_body_mode_studio_audit_roster_cycling_and_rom_calisthenics() -> None:
++    """Verifies Phase 97 bare_body geometry, quad wireframe extraction, 3-state G cloth cycle, F2 audit, PgUp/PgDn roster, & ROM loop."""
++    from engine.characters.three_d.studio_renderer import _extract_quad_wire_indices
++    from engine.cli import build_parser
++
++    # 1. Full bare-body Character3D construction & toggling preserves watertight topology and floor alignment
++    ch_clothed = Character3D.from_preset("businessman", subdiv_levels=0, include_garment=True, include_hair=False)
++    ch_bare = Character3D.from_preset("businessman", subdiv_levels=0, bare_body=True, include_hair=False)
++    assert ch_bare.bare_body is True and ch_bare.include_garment is False
++    assert ch_bare.legs.bare_mode is True and ch_clothed.legs.bare_mode is False
++    assert ch_bare.legs.mesh.boundary_edges == 0 and ch_bare.legs.mesh.non_manifold_edges == 0
++    sole_clothed = float(ch_clothed.legs.mesh.sim_verts[:, 1].min())
++    sole_bare = float(ch_bare.legs.mesh.sim_verts[:, 1].min())
++    assert abs(sole_bare - sole_clothed) < 1e-3, f"Bare foot floor level drifted: {sole_bare} vs {sole_clothed}"
++
++    ch_clothed.set_bare_body(True)
++    assert ch_clothed.bare_body is True and ch_clothed.include_garment is False and ch_clothed.legs.bare_mode is True
++    ch_clothed.set_bare_body(False)
++    assert ch_clothed.bare_body is False and ch_clothed.legs.bare_mode is False
++
++    # 2. Quad wireframe extraction omits internal quad diagonals (1 quad = 2 tris -> exactly 4 unique boundary edges = 8 indices)
++    quad_tris = np.array([[0, 2, 1], [0, 3, 2]], dtype=np.uint32)
++    w_idx = _extract_quad_wire_indices(quad_tris)
++    assert w_idx is not None and len(w_idx) == 8
++    edge_set = {(min(int(w_idx[k]), int(w_idx[k + 1])), max(int(w_idx[k]), int(w_idx[k + 1]))) for k in range(0, len(w_idx), 2)}
++    assert edge_set == {(0, 1), (1, 2), (2, 3), (0, 3)}
++
++    # 3. Interactive viewer: 3-state G cloth toggle, F2 audit shader cycle, PgUp/PgDn roster switch preserving state, & ROM calisthenics
++    viewer = CharacterViewer3D(
++        "businessman",
++        config=CharacterViewerConfig(subdiv_levels=0, n_xpbd_iters=1, pose="rom_calisthenics"),
++        include_garment=True,
++        include_hair=False,
++    )
++    assert viewer.cloth_mode_label == "FULL"
++    assert viewer.shading_audit_mode == "skin"
++
++    # G cycles FULL -> NO-TOP -> BARE -> FULL
++    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
++    assert viewer.cloth_mode_label == "NO-TOP" and viewer.character.include_garment is False and viewer.character.bare_body is False
++    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
++    assert viewer.cloth_mode_label == "BARE" and viewer.character.bare_body is True and viewer.character.legs.bare_mode is True
++
++    # F2 cycles Skin -> Clay -> Clay+Wire -> Silhouette -> Skin
++    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_F2, mod=0, unicode=""), 960, 960, win_mod=_DummyWin)
++    assert viewer.shading_audit_mode == "clay"
++    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_F2, mod=0, unicode=""), 960, 960, win_mod=_DummyWin)
++    assert viewer.shading_audit_mode == "clay_wire"
++
++    # Set custom orbit + joint bend, then PgDn to next preset and verify all inspection state persists
++    viewer.camera.azimuth_deg = 125.0
++    viewer.joints.select_joint("lower_arm_L")
++    viewer.joints.set_angle("lower_arm_L", 0, 95.0)
++    lbl_before = viewer._resolved.label
++    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_PAGEDOWN, mod=0, unicode=""), 960, 960, win_mod=_DummyWin)
++    assert viewer._resolved.label != lbl_before
++    assert viewer.character.bare_body is True
++    assert viewer.shading_audit_mode == "clay_wire"
++    assert abs(viewer.camera.azimuth_deg - 125.0) < 1e-6
++    assert abs(viewer.joints.get_angles("lower_arm_L")[0] - 95.0) < 1e-5
++
++    # Verify ROM calisthenics evaluates cleanly across all 5 stages
++    viewer.joints.reset_all()
++    for ph in (0.11, 0.32, 0.46, 0.70, 0.90):
++        viewer._anim_phase = ph
++        viewer._apply_current_pose_and_face()
++        d_rom = viewer.character.deform(include_garment=False, include_hair=False)
++        assert np.all(np.isfinite(d_rom.body_verts)) and np.all(np.isfinite(d_rom.legs_verts))
++
++    # 4. CLI flags --bare and --audit
++    args = build_parser().parse_args(["character", "businessman", "--bare", "--audit", "clay_wire", "--pose", "rom_calisthenics", "--joints"])
++    assert args.bare is True and args.audit == "clay_wire" and args.pose == "rom_calisthenics" and args.joints is True

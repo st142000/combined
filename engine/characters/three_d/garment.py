@@ -1986,6 +1986,7 @@ def compute_body_occlusion_tri_mask(
     garment: Optional[GarmentShellData] = None,
     *,
     has_legs: bool = True,
+    bare_legs: bool = False,
 ) -> np.ndarray:
     """
     Returns a boolean mask over `body.mesh.render_tris` identifying bare-body triangles
@@ -2021,10 +2022,14 @@ def compute_body_occlusion_tri_mask(
     all_torso = (r_reg[t0_i] == 0) & (r_reg[t1_i] == 0) & (r_reg[t2_i] == 0)
     tri_ymax = np.maximum(np.maximum(rv[t0_i, 1], rv[t1_i, 1]), rv[t2_i, 1])
 
-    # 1. Trousers pelvis-cap occlusion (prevents rigid bare pelvis cap from protruding behind trousers!)
+    # 1. Pelvis-cap occlusion (prevents bare torso lower cap from protruding behind legs/trousers)
     if has_legs:
         hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
-        y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.90, -float(rp.torso_h) * 0.29)
+        if bare_legs:
+            # In full bare-body mode keep the full lumbar/waist curve intact down into the iliac transition
+            y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.52, -float(rp.torso_h) * 0.36)
+        else:
+            y_pelvis_cut = max(hip_y + float(rp.leg_r) * 0.90, -float(rp.torso_h) * 0.29)
         occluded |= all_torso & (tri_ymax < y_pelvis_cut)
 
     # 2. Exact 5-ray cone Möller–Trumbore garment occlusion (Phase 83)

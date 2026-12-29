@@ -209,6 +209,8 @@ def run_client_check_cli(client_name: str, out_dir: Optional[str] = None) -> Non
     parser.add_argument("--test", action="store_true", help="Run headless validation only (no image/PDF export).")
     parser.add_argument("--view", nargs="?", const="", default=None, help="Open interactive 360-degree 3D studio viewer for default or named client character.")
     parser.add_argument("--watch", action="store_true", help="Auto-reload character on save when used with --view.")
+    parser.add_argument("--bare", action="store_true", help="Inspect full bare anatomical 3D body without clothing when used with --view.")
+    parser.add_argument("--audit", default="skin", choices=["skin", "clay", "clay_wire", "silhouette"], help="Lookdev audit shader when used with --view.")
     parser.add_argument("--pdf", action="store_true", help="Export check sheet as PDF instead of PNG.")
     parser.add_argument("--poses", nargs="?", const="", default=None, help="Export 5-pose expression/turn sheet for default or named character.")
     parser.add_argument("-o", "--output", default=None, help="Custom output path (.png or .pdf).")
@@ -218,7 +220,7 @@ def run_client_check_cli(client_name: str, out_dir: Optional[str] = None) -> Non
         from engine.characters.three_d.viewer import preview_character_3d
 
         target = f"{client_name}:{args.view}" if args.view else client_name
-        preview_character_3d(target, watch=bool(args.watch))
+        preview_character_3d(target, watch=bool(args.watch), bare_body=bool(args.bare), shading_audit=str(args.audit))
         return
 
     validated = validate_client_characters(client_name, render_smoke=True)
@@ -237,6 +239,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Export all 13 characters (or a client's roster) to a static PNG or PDF, or inspect in 360-degree 3D.")
     parser.add_argument("--view", nargs="?", const="businessman", default=None, help="Launch interactive 360-degree 3D viewer for a preset, client:name, or DNA JSON.")
     parser.add_argument("--watch", action="store_true", help="Hot-reload watched character file on save when using --view.")
+    parser.add_argument("--bare", action="store_true", help="Inspect full bare anatomical 3D body without clothing when used with --view.")
+    parser.add_argument("--audit", default="skin", choices=["skin", "clay", "clay_wire", "silhouette"], help="Lookdev audit shader when used with --view.")
     parser.add_argument("--pdf", action="store_true", help="Export showcase as a PDF instead of PNG.")
     parser.add_argument("--client", default=None, help="Client slug under clients/<client>/_brand/characters.py.")
     parser.add_argument("--poses", nargs="?", const="", default=None, help="Export 5-pose check sheet for default or named character.")
@@ -250,7 +254,7 @@ if __name__ == "__main__":
         target = args.view
         if args.client and ":" not in str(target):
             target = f"{args.client}:{target}" if target != "businessman" else args.client
-        preview_character_3d(target, watch=bool(args.watch))
+        preview_character_3d(target, watch=bool(args.watch), bare_body=bool(args.bare), shading_audit=str(args.audit))
         sys.exit(0)
 
     if args.poses is not None:

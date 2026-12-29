@@ -111,13 +111,15 @@ class Character3D:
         subdiv_levels: int = 2,
         include_garment: bool = True,
         include_hair: bool = True,
+        bare_body: bool = False,
         pose: Optional[SkeletonPose3D] = None,
     ) -> None:
         base_cfg = config if config is not None else CharacterPresets.businessman()
         self.config: CharacterConfig = replace(base_cfg, head_3d=True)
         self.scale_factor: float = float(scale_factor)
         self.subdiv_levels: int = int(subdiv_levels)
-        self.include_garment: bool = bool(include_garment)
+        self.bare_body: bool = bool(bare_body)
+        self.include_garment: bool = False if self.bare_body else bool(include_garment)
         self.include_hair: bool = bool(include_hair)
 
         self.pose: SkeletonPose3D = pose.copy() if pose is not None else SkeletonPose3D.identity()
@@ -149,6 +151,7 @@ class Character3D:
         subdiv_levels: int = 2,
         include_garment: bool = True,
         include_hair: bool = True,
+        bare_body: bool = False,
     ) -> "Character3D":
         """Constructs a `Character3D` directly from any `CharacterPresets` factory name."""
         factory = getattr(CharacterPresets, str(preset_name), None)
@@ -160,21 +163,28 @@ class Character3D:
             subdiv_levels=subdiv_levels,
             include_garment=include_garment,
             include_hair=include_hair,
+            bare_body=bare_body,
         )
 
     def build_assets(self) -> "Character3D":
-        """Builds all procedural 3D character meshes (body+welded head, legs, hair, garment)."""
-        if self._body is None:
+        """Builds all procedural 3D character meshes (welded full bare body OR torso+legs+garment)."""
+        want_welded_legs = bool(self.bare_body)
+        if self._body is None or bool(getattr(self._body, "has_welded_legs", False)) != want_welded_legs:
             self._body = build_bare_anatomical_body(
                 self.config, scale_factor=self.scale_factor, subdiv_levels=self.subdiv_levels,
+                include_legs=want_welded_legs,
             )
+            self._head = None
+            self._hair = None
+            self._garment = None
         if self._head is None:
             self._head = build_anatomical_head_3d(
                 self._body, self.config, subdiv_levels=max(1, min(2, self.subdiv_levels)),
             )
-        if self._legs is None:
+        if (not want_welded_legs) and (self._legs is None or bool(getattr(self._legs, "bare_mode", False)) != bool(self.bare_body)):
             self._legs = build_connected_legs(
                 self.config, scale_factor=self.scale_factor, subdiv_levels=self.subdiv_levels,
+                bare_mode=bool(self.bare_body),
             )
         if self.include_hair and self._hair is None:
             self._hair = build_anatomical_hair_3d(
@@ -202,8 +212,11 @@ class Character3D:
 
     @property
     def legs(self) -> ConnectedLegsData:
-        if self._legs is None:
-            self.build_assets()
+        if self._legs is None or bool(getattr(self._legs, "bare_mode", False)) != bool(self.bare_body):
+            self._legs = build_connected_legs(
+                self.config, scale_factor=self.scale_factor, subdiv_levels=self.subdiv_levels,
+                bare_mode=bool(self.bare_body),
+            )
         assert self._legs is not None
         return self._legs
 
@@ -224,6 +237,24 @@ class Character3D:
         return self.body.mesh.rest_pose
 
     # ── Ergonomic 3D Locomotion & Articulation API ────────────────────────────
+
+    def set_bare_body(self, enabled: bool) -> "Character3D":
+        """Toggles unified welded full-body bare manifold mode (head -> torso -> pelvis -> legs -> bare feet)."""
+        flag = bool(enabled)
+        if self.bare_body == flag and (not flag or not self.include_garment):
+            return self
+        self.bare_body = flag
+        if flag:
+            self.include_garment = False
+        self._body = None
+        self._head = None
+        self._hair = None
+        self._garment = None
+        self._legs = None
+        self._body_tissue_dyn.reset()
+        self._legs_tissue_dyn.reset()
+        self.release_gpu()
+        return self
 
     def reset_dynamics(self) -> "Character3D":
         """Clears stateful soft-tissue inertia & velocity buffers cleanly."""
@@ -770,7 +801,7 @@ class Character3D:
         (bare body+welded head, legs+shoes, optional layered garment, head features, optional hair).
         """
         self.build_assets()
-        assert self._body is not None and self._head is not None and self._legs is not None
+        assert self._body is not None and self._head is not None and (bool(getattr(self._body, "has_welded_legs", False)) or self._legs is not None)
 
         self._gaze_offset = (float(self.pose.gaze_offset[0]), float(self.pose.gaze_offset[1]))
         if isinstance(self.pose.expression, Expression):
@@ -785,10 +816,14 @@ class Character3D:
         )
         s_norms = compute_body_skin_normals(s_verts, self._body)
 
-        leg_v, leg_n = deform_connected_legs(
-            self._legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats,
-            dt=dt_f, tissue_state=self._legs_tissue_dyn,
-        )
+        if bool(getattr(self._body, "has_welded_legs", False)):
+            leg_v = np.zeros((0, 3), dtype=np.float32)
+            leg_n = np.zeros((0, 3), dtype=np.float32)
+        else:
+            leg_v, leg_n = deform_connected_legs(
+                self.legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats,
+                dt=dt_f, tissue_state=self._legs_tissue_dyn,
+            )
 
         is_w_head = bool(getattr(self._head, "is_welded", False))
         _h_skin_m = (self._body.body_region_id == 5) if is_w_head else None
@@ -895,6 +930,7 @@ class Character3D:
         target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
         distance_scale: float = 1.0,
         light_azimuth_deg: float = 0.0,
+        shading_audit: Optional[str] = None,
         out_surface: Optional[Any] = None,
     ) -> Optional[Any]:
         """Renders this standalone 3D character directly to an offscreen `Surface`."""
@@ -917,6 +953,7 @@ class Character3D:
             target_offset=target_offset,
             distance_scale=distance_scale,
             light_azimuth_deg=light_azimuth_deg,
+            shading_audit=shading_audit,
             out_surface=out_surface,
         )
 

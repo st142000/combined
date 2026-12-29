@@ -52,7 +52,10 @@ class _DummyWin:
     K_RIGHT = 1073741903
     K_LEFTBRACKET = 91
     K_RIGHTBRACKET = 93
+    K_F2 = 1073741883
     K_F5 = 1073741886
+    K_PAGEUP = 1073741899
+    K_PAGEDOWN = 1073741902
     K_1, K_2, K_3, K_4, K_5, K_6, K_7 = ord("1"), ord("2"), ord("3"), ord("4"), ord("5"), ord("6"), ord("7")
     K_b, K_c, K_e, K_g, K_h, K_i, K_k, K_l = ord("b"), ord("c"), ord("e"), ord("g"), ord("h"), ord("i"), ord("k"), ord("l")
     K_o, K_p, K_q, K_r, K_s, K_t, K_v, K_w = ord("o"), ord("p"), ord("q"), ord("r"), ord("s"), ord("t"), ord("v"), ord("w")
@@ -387,3 +390,81 @@ def test_viewer_slide_pan_modes_toolbar_keyboard_and_wheel() -> None:
             assert viewer.camera.pan_offset == (0.0, 0.0, 0.0)
         elif act_name == "mode_orbit":
             assert viewer.camera.drag_mode == "orbit"
+
+
+def test_bare_body_mode_studio_audit_roster_cycling_and_rom_calisthenics() -> None:
+    """Verifies Phase 97 bare_body geometry, quad wireframe extraction, 3-state G cloth cycle, F2 audit, PgUp/PgDn roster, & ROM loop."""
+    from engine.characters.three_d.studio_renderer import _extract_quad_wire_indices
+    from engine.cli import build_parser
+
+    # 1. Full bare-body Character3D construction & toggling uses Phase 99 welded watertight full-body manifold
+    ch_clothed = Character3D.from_preset("businessman", subdiv_levels=0, include_garment=True, include_hair=False)
+    ch_bare = Character3D.from_preset("businessman", subdiv_levels=0, bare_body=True, include_hair=False)
+    assert ch_bare.bare_body is True and ch_bare.include_garment is False
+    assert ch_bare.body.has_welded_legs is True and ch_clothed.body.has_welded_legs is False
+    assert ch_bare.body.mesh.boundary_edges == 0 and ch_bare.body.mesh.non_manifold_edges == 0
+    sole_clothed = float(ch_clothed.legs.mesh.sim_verts[:, 1].min())
+    sole_bare = float(ch_bare.body.mesh.sim_verts[:, 1].min())
+    assert abs(sole_bare - sole_clothed) < 1.5, f"Welded bare foot floor level drifted: {sole_bare} vs {sole_clothed}"
+
+    ch_clothed.set_bare_body(True)
+    assert ch_clothed.bare_body is True and ch_clothed.include_garment is False and ch_clothed.body.has_welded_legs is True
+    ch_clothed.set_bare_body(False)
+    assert ch_clothed.bare_body is False and ch_clothed.body.has_welded_legs is False and ch_clothed.legs.bare_mode is False
+
+    # 2. Quad wireframe extraction omits internal quad diagonals (1 quad = 2 tris -> exactly 4 unique boundary edges = 8 indices)
+    quad_tris = np.array([[0, 2, 1], [0, 3, 2]], dtype=np.uint32)
+    w_idx = _extract_quad_wire_indices(quad_tris)
+    assert w_idx is not None and len(w_idx) == 8
+    edge_set = {(min(int(w_idx[k]), int(w_idx[k + 1])), max(int(w_idx[k]), int(w_idx[k + 1]))) for k in range(0, len(w_idx), 2)}
+    assert edge_set == {(0, 1), (1, 2), (2, 3), (0, 3)}
+
+    # 3. Interactive viewer: 3-state G cloth toggle, F2 audit shader cycle, PgUp/PgDn roster switch preserving state, & ROM calisthenics
+    viewer = CharacterViewer3D(
+        "businessman",
+        config=CharacterViewerConfig(subdiv_levels=0, n_xpbd_iters=1, pose="rom_calisthenics"),
+        include_garment=True,
+        include_hair=False,
+    )
+    assert viewer.cloth_mode_label == "FULL"
+    assert viewer.shading_audit_mode == "skin"
+
+    # G cycles FULL -> BARE (first press switches to welded bare full-body manifold!) -> NO-TOP -> FULL
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+    assert viewer.cloth_mode_label == "BARE" and viewer.character.bare_body is True and viewer.character.body.has_welded_legs is True
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+    assert viewer.cloth_mode_label == "NO-TOP" and viewer.character.include_garment is False and viewer.character.bare_body is False
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+    assert viewer.cloth_mode_label == "FULL"
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_g, mod=0, unicode="g"), 960, 960, win_mod=_DummyWin)
+    assert viewer.cloth_mode_label == "BARE" and viewer.character.bare_body is True
+
+    # F2 cycles Skin -> Clay -> Clay+Wire -> Silhouette -> Skin
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_F2, mod=0, unicode=""), 960, 960, win_mod=_DummyWin)
+    assert viewer.shading_audit_mode == "clay"
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_F2, mod=0, unicode=""), 960, 960, win_mod=_DummyWin)
+    assert viewer.shading_audit_mode == "clay_wire"
+
+    # Set custom orbit + joint bend, then PgDn to next preset and verify all inspection state persists
+    viewer.camera.azimuth_deg = 125.0
+    viewer.joints.select_joint("lower_arm_L")
+    viewer.joints.set_angle("lower_arm_L", 0, 95.0)
+    lbl_before = viewer._resolved.label
+    assert viewer.handle_event(SimpleNamespace(type=_DummyWin.KEYDOWN, key=_DummyWin.K_PAGEDOWN, mod=0, unicode=""), 960, 960, win_mod=_DummyWin)
+    assert viewer._resolved.label != lbl_before
+    assert viewer.character.bare_body is True
+    assert viewer.shading_audit_mode == "clay_wire"
+    assert abs(viewer.camera.azimuth_deg - 125.0) < 1e-6
+    assert abs(viewer.joints.get_angles("lower_arm_L")[0] - 95.0) < 1e-5
+
+    # Verify ROM calisthenics evaluates cleanly across all 5 stages
+    viewer.joints.reset_all()
+    for ph in (0.11, 0.32, 0.46, 0.70, 0.90):
+        viewer._anim_phase = ph
+        viewer._apply_current_pose_and_face()
+        d_rom = viewer.character.deform(include_garment=False, include_hair=False)
+        assert np.all(np.isfinite(d_rom.body_verts)) and len(d_rom.legs_verts) == 0
+
+    # 4. CLI flags --bare and --audit
+    args = build_parser().parse_args(["character", "businessman", "--bare", "--audit", "clay_wire", "--pose", "rom_calisthenics", "--joints"])
+    assert args.bare is True and args.audit == "clay_wire" and args.pose == "rom_calisthenics" and args.joints is True

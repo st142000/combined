@@ -232,8 +232,10 @@ def run_character_cli(args):
         show_joints=args.joints,
         subdiv_levels=args.subdiv,
         watch=args.watch,
-        include_garment=not args.no_garment,
+        include_garment=not (args.no_garment or args.bare),
         include_hair=not args.no_hair,
+        bare_body=bool(args.bare or args.no_garment),
+        shading_audit=str(args.audit),
     )
 
 
@@ -353,10 +355,12 @@ def _add_motion_and_workflow_parsers(sub: argparse._SubParsersAction) -> None:
     p_char.add_argument("--ortho", action="store_true", help="Start in orthographic projection")
     p_char.add_argument("--shadows", action="store_true", help="Enable real-time shadow mapping")
     p_char.add_argument("--spin", action="store_true", help="Start with continuous 360-degree turntable spin")
-    p_char.add_argument("--pose", default="rest", help="Initial pose preset (rest, idle, walk_loop, walk_stride, run_loop, run_stride, sit, crouch, deep_crouch, turn_90, high_kick, abduct_split)")
+    p_char.add_argument("--pose", default="rest", help="Initial pose preset (rest, idle, walk_loop, walk_stride, run_loop, run_stride, sit, crouch, deep_crouch, turn_90, high_kick, abduct_split, rom_calisthenics)")
     p_char.add_argument("--joints", action="store_true", help="Open interactive Pose & Joint Bending Inspector panel on launch")
     p_char.add_argument("--watch", action="store_true", help="Hot-reload on save when inspecting a client or DNA JSON file")
-    p_char.add_argument("--no-garment", action="store_true", help="Inspect bare anatomical 3D body without layered garments")
+    p_char.add_argument("--no-garment", action="store_true", help="Alias for --bare: inspect full bare anatomical 3D body (no shirt, trousers, or shoes)")
+    p_char.add_argument("--bare", action="store_true", help="Inspect full bare anatomical 3D character without upper/lower clothing or shoes")
+    p_char.add_argument("--audit", default="skin", choices=["skin", "clay", "clay_wire", "silhouette"], help="Initial lookdev deformation audit shading mode (default: skin)")
     p_char.add_argument("--no-hair", action="store_true", help="Hide 3D hair manifold")
     p_char.add_argument("--list", action="store_true", help="List all built-in character preset names and exit")
 

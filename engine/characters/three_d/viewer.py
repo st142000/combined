@@ -29,7 +29,7 @@ except (ImportError, OSError):
 from ..config import CharacterConfig
 from ..dna import CharacterDNA
 from ..presets import CharacterPresets
-from ..registry import resolve_character_config
+from ..registry import list_client_characters, resolve_character_config
 from .character import Character3D
 from .facial import EXPRESSION_PRESETS_3D, VISEME_BLENDSHAPES
 from .locomotion import WalkCycleConfig
@@ -56,6 +56,14 @@ _VIEW_PRESETS: Dict[str, Tuple[str, float, float, float, Tuple[float, float, flo
     "legs": ("three_quarter", 42.0, 2.0, 0.62, (0.0, -52.0, 0.0)),
 }
 
+_SHADING_AUDIT_CYCLE: Tuple[str, ...] = ("skin", "clay", "clay_wire", "silhouette")
+_SHADING_AUDIT_LABELS: Dict[str, str] = {
+    "skin": "Skin",
+    "clay": "Clay",
+    "clay_wire": "Clay+Wire",
+    "silhouette": "Silhouette",
+}
+
 _POSE_CYCLE: Tuple[str, ...] = (
     "rest",
     "idle",
@@ -69,6 +77,7 @@ _POSE_CYCLE: Tuple[str, ...] = (
     "turn_90",
     "high_kick",
     "abduct_split",
+    "rom_calisthenics",
 )
 
 _QUICK_POSE_CHIPS: Tuple[Tuple[str, str], ...] = (
@@ -79,7 +88,7 @@ _QUICK_POSE_CHIPS: Tuple[Tuple[str, str], ...] = (
     ("Sit", "sit"),
     ("Crouch", "crouch"),
     ("Kick", "high_kick"),
-    ("Split", "abduct_split"),
+    ("ROM", "rom_calisthenics"),
 )
 
 
@@ -378,6 +387,8 @@ class CharacterViewerConfig:
     watch: bool = False
     watch_interval_s: float = 0.30
     snapshot_dir: str = "."
+    bare_body: bool = False
+    shading_audit: str = "skin"
 
 
 @dataclass
@@ -490,6 +501,8 @@ class ResolvedCharacterTarget:
     label: str
     watch_path: Optional[str] = None
     reloader: Optional[Callable[[], CharacterConfig]] = None
+    roster_targets: Tuple[str, ...] = ()
+    roster_index: int = 0
 
 
 def _client_characters_file(client_name: str) -> Optional[str]:
@@ -516,6 +529,19 @@ def _reload_client_config(client_name: str, char_name: Optional[str]) -> Charact
     return resolve_character_config(client_name, char_name)
 
 
+def _build_client_roster_targets(client_slug: str, active_key: Optional[str]) -> Tuple[Tuple[str, ...], int]:
+    """Builds `(roster_targets, active_idx)` for client character cycling in `CharacterViewer3D`."""
+    try:
+        names = list(list_client_characters(client_slug).keys())
+    except Exception:
+        names = []
+    if not names:
+        return (), 0
+    targets = tuple(f"{client_slug}:{n}" for n in names)
+    idx = names.index(active_key) if (active_key and active_key in names) else 0
+    return targets, idx
+
+
 def resolve_character_target(
     target: Union[str, Character3D, CharacterConfig, CharacterDNA, Any],
     *,
@@ -524,6 +550,7 @@ def resolve_character_target(
     subdiv_levels: int = 2,
     include_garment: bool = True,
     include_hair: bool = True,
+    bare_body: bool = False,
 ) -> ResolvedCharacterTarget:
     """
     Resolves any character source into a standalone `Character3D` + optional hot-reload metadata.
@@ -537,6 +564,8 @@ def resolve_character_target(
       - Built-in `CharacterPresets` name (e.g. `"businessman"`, `"woman_leader"`)
     """
     if isinstance(target, Character3D):
+        if bare_body and not target.bare_body:
+            target.set_bare_body(True)
         return ResolvedCharacterTarget(
             character=target,
             label=getattr(target.config, "name", None) or "Character3D",
@@ -550,6 +579,7 @@ def resolve_character_target(
             subdiv_levels=subdiv_levels,
             include_garment=include_garment,
             include_hair=include_hair,
+            bare_body=bare_body,
         )
         return ResolvedCharacterTarget(
             character=ch,
@@ -563,6 +593,7 @@ def resolve_character_target(
             subdiv_levels=subdiv_levels,
             include_garment=include_garment,
             include_hair=include_hair,
+            bare_body=bare_body,
         )
         return ResolvedCharacterTarget(character=ch, label="CharacterConfig")
 
@@ -574,6 +605,7 @@ def resolve_character_target(
             subdiv_levels=subdiv_levels,
             include_garment=include_garment,
             include_hair=include_hair,
+            bare_body=bare_body,
         )
         ch.copy_pose_from_rig(target)
         return ResolvedCharacterTarget(character=ch, label=type(target).__name__)
@@ -592,6 +624,7 @@ def resolve_character_target(
             subdiv_levels=subdiv_levels,
             include_garment=include_garment,
             include_hair=include_hair,
+            bare_body=bare_body,
         )
         return ResolvedCharacterTarget(
             character=ch,
@@ -614,23 +647,28 @@ def resolve_character_target(
         cfg = resolve_character_config(client_slug, char_key)
         watch_f = _client_characters_file(client_slug)
         lbl = f"{client_slug}:{char_key}" if char_key else f"{client_slug} (default)"
+        roster_targets, roster_idx = _build_client_roster_targets(client_slug, char_key)
         ch = Character3D(
             cfg,
             scale_factor=scale_factor,
             subdiv_levels=subdiv_levels,
             include_garment=include_garment,
             include_hair=include_hair,
+            bare_body=bare_body,
         )
         return ResolvedCharacterTarget(
             character=ch,
             label=lbl,
             watch_path=watch_f,
             reloader=lambda c=client_slug, n=char_key: _reload_client_config(c, n),
+            roster_targets=roster_targets,
+            roster_index=roster_idx,
         )
 
     # 3. Built-in CharacterPresets name
+    all_presets = tuple(CharacterPresets.list_names())
     norm_key = spec.lower().replace("-", "_").replace(" ", "_")
-    if norm_key in set(CharacterPresets.list_names()):
+    if norm_key in set(all_presets):
         cfg = CharacterPresets.get(norm_key)
         ch = Character3D(
             cfg,
@@ -638,25 +676,35 @@ def resolve_character_target(
             subdiv_levels=subdiv_levels,
             include_garment=include_garment,
             include_hair=include_hair,
+            bare_body=bare_body,
         )
-        return ResolvedCharacterTarget(character=ch, label=norm_key)
+        return ResolvedCharacterTarget(
+            character=ch,
+            label=norm_key,
+            roster_targets=all_presets,
+            roster_index=all_presets.index(norm_key),
+        )
 
     # 4. Bare client directory slug (e.g. "flavia", "gridnum")
     watch_f = _client_characters_file(spec)
     if watch_f is not None:
         cfg = resolve_character_config(spec, None)
+        roster_targets, roster_idx = _build_client_roster_targets(spec, None)
         ch = Character3D(
             cfg,
             scale_factor=scale_factor,
             subdiv_levels=subdiv_levels,
             include_garment=include_garment,
             include_hair=include_hair,
+            bare_body=bare_body,
         )
         return ResolvedCharacterTarget(
             character=ch,
             label=f"{spec} (default)",
             watch_path=watch_f,
             reloader=lambda c=spec: _reload_client_config(c, None),
+            roster_targets=roster_targets,
+            roster_index=roster_idx,
         )
 
     # 5. Let CharacterPresets.get raise a clear list of supported presets
@@ -667,6 +715,7 @@ def resolve_character_target(
         subdiv_levels=subdiv_levels,
         include_garment=include_garment,
         include_hair=include_hair,
+        bare_body=bare_body,
     )
     return ResolvedCharacterTarget(character=ch, label=spec)
 
@@ -683,18 +732,28 @@ class CharacterViewer3D:
         scale_factor: float = 100.0,
         include_garment: bool = True,
         include_hair: bool = True,
+        bare_body: Optional[bool] = None,
     ) -> None:
         self.cfg = config if config is not None else CharacterViewerConfig()
         self.scale_factor = float(scale_factor)
+        eff_bare = bool(self.cfg.bare_body) if bare_body is None else bool(bare_body)
+        eff_garment = False if eff_bare else bool(include_garment)
         self._resolved = resolve_character_target(
             target,
             client=client,
             scale_factor=self.scale_factor,
             subdiv_levels=int(self.cfg.subdiv_levels),
-            include_garment=include_garment,
+            include_garment=eff_garment,
             include_hair=include_hair,
+            bare_body=eff_bare,
         )
         self.character: Character3D = self._resolved.character
+        self._roster_targets: Tuple[str, ...] = tuple(self._resolved.roster_targets)
+        self._roster_idx: int = int(self._resolved.roster_index)
+        init_audit = str(self.cfg.shading_audit or "skin").strip().lower()
+        self._shading_audit_idx: int = (
+            _SHADING_AUDIT_CYCLE.index(init_audit) if init_audit in _SHADING_AUDIT_CYCLE else 0
+        )
         self.camera = OrbitCameraState(
             mode=self.cfg.mode,
             azimuth_deg=self.cfg.azimuth_deg % 360.0,
@@ -786,6 +845,8 @@ class CharacterViewer3D:
             self.character.set_bone_euler("thigh_R", rz_deg=42.0)
             self.character.set_bone_euler("shin_L", rx_deg=18.0)
             self.character.set_bone_euler("shin_R", rx_deg=18.0)
+        elif pose_name == "rom_calisthenics":
+            self._apply_rom_calisthenics_pose(self._anim_phase)
 
         if self.joints.has_any_override():
             self.joints.apply_to_pose(self.character.pose, self.character.rest_pose)
@@ -798,6 +859,125 @@ class CharacterViewer3D:
             self.character.set_viseme(viseme, 1.0)
         self._geometry_dirty = True
         self._frame_dirty = True
+
+    def _apply_rom_calisthenics_pose(self, phase: float) -> None:
+        """Evaluates a smooth 5-stage Pixar-style deformation ROM loop across `[0.0, 1.0)`."""
+        p = float(phase) % 1.0
+
+        def _bell(t0: float, t1: float) -> float:
+            if p <= t0 or p >= t1:
+                return 0.0
+            u = (p - t0) / max(1e-5, t1 - t0)
+            return math.sin(math.pi * u) ** 2
+
+        # Stage 1 (0.00..0.22): Overhead 155 deg shoulder abduction + clavicle elevation
+        w_oh = _bell(0.00, 0.22)
+        if w_oh > 1e-4:
+            self.character.set_bone_euler("clavicle_L", rz_deg=-18.0 * w_oh)
+            self.character.set_bone_euler("clavicle_R", rz_deg=18.0 * w_oh)
+            self.character.set_bone_euler("upper_arm_L", rz_deg=-112.0 * w_oh, rx_deg=-10.0 * w_oh)
+            self.character.set_bone_euler("upper_arm_R", rz_deg=112.0 * w_oh, rx_deg=-10.0 * w_oh)
+            self.character.set_bone_euler("lower_arm_L", rx_deg=-20.0 * w_oh)
+            self.character.set_bone_euler("lower_arm_R", rx_deg=-20.0 * w_oh)
+            return
+
+        # Stage 2 (0.22..0.42): Cross-chest arm reach + 120 deg elbow flexion
+        w_el = _bell(0.22, 0.42)
+        if w_el > 1e-4:
+            self.character.set_bone_euler("clavicle_L", ry_deg=10.0 * w_el)
+            self.character.set_bone_euler("clavicle_R", ry_deg=-10.0 * w_el)
+            self.character.set_bone_euler("upper_arm_L", rx_deg=-68.0 * w_el, rz_deg=26.0 * w_el)
+            self.character.set_bone_euler("upper_arm_R", rx_deg=-68.0 * w_el, rz_deg=-26.0 * w_el)
+            self.character.set_bone_euler("lower_arm_L", rx_deg=-120.0 * w_el)
+            self.character.set_bone_euler("lower_arm_R", rx_deg=-120.0 * w_el)
+            return
+
+        # Stage 3 (0.42..0.60): Lumbar & thoracic axial twist (+/-34 deg) + gentle lateral bend
+        if 0.42 <= p < 0.60:
+            u = (p - 0.42) / 0.18
+            tw = math.sin(2.0 * math.pi * u)
+            self.character.set_bone_euler("spine_lower", ry_deg=14.0 * tw, rz_deg=6.0 * tw)
+            self.character.set_bone_euler("spine_chest", ry_deg=20.0 * tw, rz_deg=8.0 * tw)
+            self.character.set_bone_euler("neck", ry_deg=-10.0 * tw)
+            return
+
+        # Stage 4 (0.60..0.80): 90 deg seated hip/glute/knee flexion
+        w_sit = _bell(0.60, 0.80)
+        if w_sit > 1e-4:
+            self.character.pose_sit(progress=w_sit)
+            return
+
+        # Stage 5 (0.80..1.00): Deep anatomical crouch (115 deg knee/hip flexion)
+        w_cr = _bell(0.80, 1.00)
+        if w_cr > 1e-4:
+            self.character.pose_crouch(depth=0.78 * w_cr)
+
+    @property
+    def cloth_mode_label(self) -> str:
+        """Returns compact 3-state clothing inspection label: `FULL`, `NO-TOP`, or `BARE`."""
+        if self.character.bare_body:
+            return "BARE"
+        return "FULL" if self.character.include_garment else "NO-TOP"
+
+    @property
+    def shading_audit_mode(self) -> str:
+        return _SHADING_AUDIT_CYCLE[self._shading_audit_idx]
+
+    def cycle_cloth_mode(self, delta: int = 1) -> str:
+        """Cycles 3-state garment visibility: `Clothed -> Full Bare Body (no shirt/pants/shoes) -> No Shirt`."""
+        states = (
+            (True, False, "FULL", "Cloth: FULL (Clothed)"),
+            (False, True, "BARE", "Cloth: FULL BARE (No Cloth / No Shoes)"),
+            (False, False, "NO-TOP", "Cloth: NO-TOP (Bare Torso Only)"),
+        )
+        cur_idx = 1 if self.character.bare_body else (0 if self.character.include_garment else 2)
+        nxt_idx = (cur_idx + int(delta)) % len(states)
+        inc_grm, bare_b, tag, toast = states[nxt_idx]
+        if self.character.bare_body != bare_b:
+            self.character.set_bare_body(bare_b)
+        self.character.include_garment = inc_grm
+        self.character.release_gpu()
+        self._geometry_dirty = True
+        self._frame_dirty = True
+        self._set_toast(toast)
+        return tag
+
+    def cycle_shading_audit(self, delta: int = 1) -> str:
+        """Cycles lookdev deformation audit shaders (`Skin -> Clay -> Clay+Wire -> Silhouette`)."""
+        self._shading_audit_idx = (self._shading_audit_idx + int(delta)) % len(_SHADING_AUDIT_CYCLE)
+        mode = _SHADING_AUDIT_CYCLE[self._shading_audit_idx]
+        self._frame_dirty = True
+        self._set_toast(f"Audit Shader: {_SHADING_AUDIT_LABELS.get(mode, mode)}")
+        return mode
+
+    def step_roster(self, delta: int = 1) -> bool:
+        """Cycles to the next/previous character in the active preset/client roster, preserving pose & bends."""
+        if len(self._roster_targets) <= 1:
+            self._set_toast("No roster available for this target")
+            return False
+        nxt_idx = (self._roster_idx + int(delta)) % len(self._roster_targets)
+        nxt_spec = self._roster_targets[nxt_idx]
+        old_char = self.character
+        try:
+            resolved = resolve_character_target(
+                nxt_spec,
+                scale_factor=self.scale_factor,
+                subdiv_levels=int(self.cfg.subdiv_levels),
+                include_garment=old_char.include_garment,
+                include_hair=old_char.include_hair,
+                bare_body=old_char.bare_body,
+            )
+            old_char.release_gpu()
+            self._resolved = resolved
+            self.character = resolved.character
+            self._roster_idx = nxt_idx
+            self._watch_mtime = self._read_watch_mtime()
+            self._apply_current_pose_and_face()
+            self._set_toast(f"Character [{nxt_idx + 1}/{len(self._roster_targets)}]: {resolved.label}")
+            return True
+        except Exception as exc:
+            self._set_toast(f"Roster switch error: {exc}", duration_s=3.5)
+            return False
 
     def _compute_panel_layout(self, width: int, height: int) -> Tuple[float, float, float, float]:
         pw = min(286.0, max(230.0, width * 0.29))
@@ -934,6 +1114,8 @@ class CharacterViewer3D:
             ("slide_down", "v", 24.0),
             ("slide_right", ">", 24.0),
             ("reset_pan", "Center (0)", 76.0),
+            ("cycle_cloth", f"Cloth:{self.cloth_mode_label}", 88.0),
+            ("cycle_audit", f"{_SHADING_AUDIT_LABELS.get(self.shading_audit_mode, 'Skin')} (F2)", 92.0),
         )
         for act, lbl, bw in items:
             self._toolbar_hit_zones.append(((x_cur, y0, x_cur + bw, y0 + h_btn), act, lbl))
@@ -968,6 +1150,10 @@ class CharacterViewer3D:
                 elif act == "reset_pan":
                     self.camera.reset_pan()
                     self._set_toast("Character Centered")
+                elif act == "cycle_cloth":
+                    self.cycle_cloth_mode(1)
+                elif act == "cycle_audit":
+                    self.cycle_shading_audit(1)
                 self._frame_dirty = True
                 return True
         return False
@@ -986,6 +1172,7 @@ class CharacterViewer3D:
                 subdiv_levels=int(self.cfg.subdiv_levels),
                 include_garment=old_char.include_garment,
                 include_hair=old_char.include_hair,
+                bare_body=old_char.bare_body,
             )
             old_char.release_gpu()
             self.character = new_char
@@ -1103,12 +1290,12 @@ class CharacterViewer3D:
         sp_cur = self.joints.current_spec
         ax_cur = sp_cur.axes[min(self.joints.active_axis, len(sp_cur.axes) - 1)]
         ang_cur = self.joints.get_angles(sp_cur.bone)[min(self.joints.active_axis, len(sp_cur.axes) - 1)]
-        p_tag = _POSE_CYCLE[self._pose_idx] + (" [PAUSED]" if self._anim_paused and _POSE_CYCLE[self._pose_idx] in ("walk_loop", "run_loop", "idle") else "")
+        p_tag = _POSE_CYCLE[self._pose_idx] + (" [PAUSED]" if self._anim_paused and _POSE_CYCLE[self._pose_idx] in ("walk_loop", "run_loop", "idle", "rom_calisthenics") else "")
+        audit_lbl = _SHADING_AUDIT_LABELS.get(self.shading_audit_mode, self.shading_audit_mode)
         status = (
             f"Pose: {p_tag}   Joint(J): {sp_cur.label}.{ax_cur.label} {ang_cur:+.0f} deg   "
-            f"Expr: {_EXPR_CYCLE[self._expr_idx]}   "
-            f"Garment: {'ON' if self.character.include_garment else 'OFF'}   "
-            f"Hair: {'ON' if self.character.include_hair else 'OFF'}"
+            f"Cloth(G): {self.cloth_mode_label}   Audit(F2): {audit_lbl}   "
+            f"Hair(H): {'ON' if self.character.include_hair else 'OFF'}"
         )
         c.drawString(status, 24.0, float(h - 25), self._hud_font.skia_font, txt_dim)
 
@@ -1122,7 +1309,7 @@ class CharacterViewer3D:
             c.drawString(self._status_toast, float(w - 298), 35.0, self._hud_font.skia_font, txt_accent)
 
         if self.camera.show_help:
-            hw, hh = min(620.0, w - 40.0), 410.0
+            hw, hh = min(640.0, w - 40.0), 440.0
             hx, hy = (w - hw) * 0.5, (h - hh) * 0.5
             hr = skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(hx, hy, hw, hh), 12.0, 12.0)
             c.drawRRect(hr, skia.Paint(Color=skia.ColorSetARGB(232, 12, 16, 24), AntiAlias=True))
@@ -1140,7 +1327,8 @@ class CharacterViewer3D:
                 "J: Joint Bend Panel (Click/Drag Sliders!)  |  Tab/N: Next Joint",
                 "Up/Down: Bend Joint +/-5 deg (Shift: +/-15)  |  X/Y/Z: Select Axis",
                 "M: Mirror L/R  |  A: Auto-Sweep ROM  |  U/Bksp: Reset Joint (Shift: All)",
-                "E: Expr | V: Viseme | G: Garment | H: Hair | T: Shadows | R: Reset | Esc",
+                "G: Cloth (Full -> Full Bare -> No-Top) | F2: Audit (Skin/Clay/Wire/Silh)",
+                "PgUp/PgDn: Cycle Roster (keeps pose) | E: Expr | V: Viseme | H: Hair | T: Shadows | Esc",
             )
             for idx, ln in enumerate(help_lines):
                 paint = txt_accent if idx == 0 else txt_main
@@ -1255,6 +1443,7 @@ class CharacterViewer3D:
             target_offset=self.camera.pan_offset,
             distance_scale=self.camera.distance_scale,
             light_azimuth_deg=self.camera.effective_light_azimuth_deg(),
+            shading_audit=self.shading_audit_mode,
             out_surface=self._reuse_surface if with_hud else None,
         )
         if out is None:
@@ -1448,10 +1637,13 @@ class CharacterViewer3D:
                 self.camera.reset()
                 self._frame_dirty = True
             elif key == win_mod.K_g:
-                self.character.include_garment = not self.character.include_garment
-                self.character.release_gpu()
-                self._geometry_dirty = True
-                self._frame_dirty = True
+                self.cycle_cloth_mode(-1 if shift else 1)
+            elif key == getattr(win_mod, "K_F2", 1073741883):
+                self.cycle_shading_audit(-1 if shift else 1)
+            elif key == getattr(win_mod, "K_PAGEUP", 1073741899):
+                self.step_roster(-1)
+            elif key == getattr(win_mod, "K_PAGEDOWN", 1073741902):
+                self.step_roster(1)
             elif key == win_mod.K_h:
                 self.character.include_hair = not self.character.include_hair
                 self.character.release_gpu()
@@ -1599,8 +1791,11 @@ class CharacterViewer3D:
 
                 pose_anim_tick = False
                 cur_pose_nm = _POSE_CYCLE[self._pose_idx]
-                if (not self._anim_paused) and cur_pose_nm in ("walk_loop", "run_loop", "idle"):
-                    rate = 1.25 if cur_pose_nm == "run_loop" else (0.95 if cur_pose_nm == "walk_loop" else 0.35)
+                if (not self._anim_paused) and cur_pose_nm in ("walk_loop", "run_loop", "idle", "rom_calisthenics"):
+                    rate = (
+                        0.10 if cur_pose_nm == "rom_calisthenics"
+                        else (1.25 if cur_pose_nm == "run_loop" else (0.95 if cur_pose_nm == "walk_loop" else 0.35))
+                    )
                     self._anim_phase = (self._anim_phase + dt * rate) % 1.0
                     pose_anim_tick = True
                 if self.joints.step_sweep(dt):
@@ -1640,6 +1835,8 @@ def preview_character_3d(
     watch: bool = False,
     include_garment: bool = True,
     include_hair: bool = True,
+    bare_body: bool = False,
+    shading_audit: str = "skin",
     scale_factor: float = 100.0,
 ) -> None:
     """One-call launcher for the interactive 360-degree 3D character studio viewer."""
@@ -1656,6 +1853,8 @@ def preview_character_3d(
         show_joints=show_joints,
         subdiv_levels=subdiv_levels,
         watch=watch,
+        bare_body=bare_body,
+        shading_audit=shading_audit,
     )
     viewer = CharacterViewer3D(
         target,
@@ -1664,6 +1863,7 @@ def preview_character_3d(
         scale_factor=scale_factor,
         include_garment=include_garment,
         include_hair=include_hair,
+        bare_body=bare_body,
     )
     viewer.run()
 

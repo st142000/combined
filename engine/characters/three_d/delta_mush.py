@@ -56,7 +56,7 @@ def build_body_delta_mush_weights(
     breg = body_region_id
     max_w = bone_weights.max(axis=1)
 
-    is_body = (breg == 0) | (breg == 1) | (breg == 2)
+    is_body = (breg == 0) | (breg == 1) | (breg == 2) | (breg == 6) | (breg == 7)
     b_tw_l = BONE_INDEX["forearm_twist_L"]
     b_tw_r = BONE_INDEX["forearm_twist_R"]
     b_la_l = BONE_INDEX["lower_arm_L"]
@@ -92,6 +92,10 @@ def build_body_delta_mush_weights(
                     w_next[i] = m_nb
         w = w_next
 
+    for _fk in ("foot_L", "foot_R", "toe_L", "toe_R"):
+        _fb = BONE_INDEX[_fk]
+        _has_f = np.sum(np.where(bone_ids == _fb, bone_weights, 0.0), axis=1)
+        w[_has_f > 0.35] = 0.0
     w[breg == 5] = 0.0
     return w
 

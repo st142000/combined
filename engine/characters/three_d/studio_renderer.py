@@ -155,7 +155,9 @@ def _deformed_bounds_for_mode(
             span = np.array([18.0, 23.0, 18.0], dtype=np.float64)
             return eye_c - span, eye_c + span
 
-    clouds = [deformed.body_verts, deformed.legs_verts]
+    clouds = [deformed.body_verts]
+    if deformed.legs_verts is not None and len(deformed.legs_verts) > 0:
+        clouds.append(deformed.legs_verts)
     if deformed.garment_verts is not None and len(deformed.garment_verts) > 0:
         clouds.append(deformed.garment_verts)
     if deformed.hair_cap_verts is not None and len(deformed.hair_cap_verts) > 0:
@@ -375,6 +377,64 @@ def build_studio_cloth_material_params(
     )
 
 
+_SHADING_AUDIT_MODES: Tuple[str, ...] = ("skin", "clay", "clay_wire", "silhouette")
+
+
+def _extract_quad_wire_indices(
+    render_tris: np.ndarray,
+    tri_mask: Optional[np.ndarray] = None,
+    orig_to_compact: Optional[np.ndarray] = None,
+) -> Optional[np.ndarray]:
+    """Extracts deduplicated quad-boundary line indices (skipping internal quad diagonals) for wireframe audit."""
+    tris = np.asarray(render_tris, dtype=np.int64)
+    n_t = len(tris)
+    if n_t == 0:
+        return None
+    edges: List[Tuple[int, int]] = []
+    seen = set()
+
+    def _add_edge(a: int, b: int) -> None:
+        if orig_to_compact is not None:
+            a = int(orig_to_compact[a])
+            b = int(orig_to_compact[b])
+            if a < 0 or b < 0:
+                return
+        if a == b:
+            return
+        ek = (a, b) if a < b else (b, a)
+        if ek not in seen:
+            seen.add(ek)
+            edges.append(ek)
+
+    i = 0
+    while i < n_t:
+        m0 = True if tri_mask is None else bool(tri_mask[i])
+        if (
+            i + 1 < n_t
+            and m0
+            and (True if tri_mask is None else bool(tri_mask[i + 1]))
+            and int(tris[i, 0]) == int(tris[i + 1, 0])
+            and int(tris[i, 1]) == int(tris[i + 1, 2])
+        ):
+            r0, r2, r1 = int(tris[i, 0]), int(tris[i, 1]), int(tris[i, 2])
+            r3 = int(tris[i + 1, 1])
+            _add_edge(r0, r1)
+            _add_edge(r1, r2)
+            _add_edge(r2, r3)
+            _add_edge(r3, r0)
+            i += 2
+            continue
+        if m0:
+            a, b, c = int(tris[i, 0]), int(tris[i, 1]), int(tris[i, 2])
+            _add_edge(a, b)
+            _add_edge(b, c)
+            _add_edge(c, a)
+        i += 1
+    if not edges:
+        return None
+    return np.asarray(edges, dtype=np.uint32).reshape(-1)
+
+
 def _build_compacted_submesh_data(
     ren_v: np.ndarray,
     ren_n: np.ndarray,
@@ -393,9 +453,12 @@ def _build_compacted_submesh_data(
     v_idx, inv = np.unique(sub_tris, return_inverse=True)
     v_idx = v_idx.astype(np.int32)
     remapped = inv.reshape(sub_tris.shape).astype(np.uint32)
+    orig_to_compact = np.full(len(ren_v), -1, dtype=np.int32)
+    orig_to_compact[v_idx] = np.arange(len(v_idx), dtype=np.int32)
+    wire_idx = _extract_quad_wire_indices(render_tris, tri_mask=tri_mask, orig_to_compact=orig_to_compact)
     mesh = GL3DMesh(
         ren_v[v_idx], ren_n[v_idx], ren_c[v_idx], remapped,
-        uvs=ren_uv[v_idx], material=material,
+        uvs=ren_uv[v_idx], material=material, wire_indices=wire_idx,
     )
     return mesh, v_idx
 
@@ -507,6 +570,18 @@ class Character3DRenderer:
         self._cached_meshes: Optional[List[GL3DMesh]] = None
         self._cached_deformed: Optional[Any] = None
         self._cached_deformed_id: Optional[int] = None
+        self._shading_audit: str = "skin"
+
+    @property
+    def shading_audit(self) -> str:
+        return self._shading_audit
+
+    def set_shading_audit(self, mode: str) -> str:
+        norm = str(mode or "skin").strip().lower()
+        if norm not in _SHADING_AUDIT_MODES:
+            norm = "skin"
+        self._shading_audit = norm
+        return norm
 
     def invalidate_geometry_cache(self) -> None:
         """Marks cached GPU vertex buffers stale so the next render re-deforms & re-uploads."""
@@ -553,8 +628,10 @@ class Character3DRenderer:
             rim_color=(1.0, 0.96, 0.92),
             env_strength=0.04,
         )
+        is_bare = bool(getattr(ch, "bare_body", False))
+        has_welded_legs = bool(getattr(body, "has_welded_legs", False))
         body_tri_mask = (body.tri_mask_base | body.tri_mask_larm_low | body.tri_mask_rarm_low) & (
-            ~compute_body_occlusion_tri_mask(body, garment=garment, has_legs=True)
+            ~compute_body_occlusion_tri_mask(body, garment=garment, has_legs=(not has_welded_legs), bare_legs=is_bare)
         )
         mesh_body_skin, body_skin_v_idx = _build_compacted_submesh_data(
             ren_v0, ren_n0, m_data.render_colors, m_data.render_uvs,
@@ -575,25 +652,45 @@ class Character3DRenderer:
             mesh_garment = GL3DMesh(
                 gv0, gn0, gm.render_colors, gm.render_tris[:, [0, 2, 1]],
                 uvs=gm.render_uvs, material=mat_garment,
+                wire_indices=_extract_quad_wire_indices(gm.render_tris),
             )
 
-        # Connected legs & sculpted 3D shoes
-        legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
-        draw_legs_3d_atlas(legs_atlas, cfg)
-        lm = legs.mesh
-        lv0 = lm.sim_verts[lm.render_sim_idx]
-        ln0 = lm.sim_normals[lm.render_sim_idx]
-        pants_rgb = tuple(int(c) for c in getattr(cfg, "pants_color", (28, 32, 44))[:3])
-        dark_pants = rgb_luminance(pants_rgb) < 85.0
-        mat_legs = GL3DMaterial(
-            color=(1.0, 1.0, 1.0, 1.0),
-            albedo_texture=legs_atlas,
-            **build_studio_cloth_material_params(cfg, is_legs=True),
-        )
-        mesh_legs = GL3DMesh(
-            lv0, ln0, lm.render_colors, lm.render_tris[:, [0, 2, 1]],
-            uvs=lm.render_uvs, material=mat_legs,
-        )
+        # Connected legs & sculpted 3D shoes (skipped when Phase 99 welded full-body bare manifold owns legs+feet!)
+        legs_atlas: Optional[Surface] = None
+        mesh_legs: Optional[GL3DMesh] = None
+        if not has_welded_legs:
+            legs_atlas = Surface(_LEGS_ATLAS_SIZE, _LEGS_ATLAS_SIZE)
+            draw_legs_3d_atlas(legs_atlas, cfg, bare_mode=is_bare)
+            lm = legs.mesh
+            lv0 = lm.sim_verts[lm.render_sim_idx]
+            ln0 = lm.sim_normals[lm.render_sim_idx]
+            if is_bare:
+                mat_legs = GL3DMaterial(
+                    color=(1.0, 1.0, 1.0, 1.0),
+                    albedo_texture=legs_atlas,
+                    shading_mode="studio_skin",
+                    cull_backfaces=False,
+                    roughness=0.64,
+                    metallic=0.0,
+                    ambient=0.22,
+                    wrap_diffuse=0.46,
+                    sss_strength=0.34,
+                    specular_strength=0.24,
+                    rim_strength=0.095,
+                    rim_color=(1.0, 0.96, 0.92),
+                    env_strength=0.04,
+                )
+            else:
+                mat_legs = GL3DMaterial(
+                    color=(1.0, 1.0, 1.0, 1.0),
+                    albedo_texture=legs_atlas,
+                    **build_studio_cloth_material_params(cfg, is_legs=True),
+                )
+            mesh_legs = GL3DMesh(
+                lv0, ln0, lm.render_colors, lm.render_tris[:, [0, 2, 1]],
+                uvs=lm.render_uvs, material=mat_legs,
+                wire_indices=_extract_quad_wire_indices(lm.render_tris),
+            )
 
         # Studio 3D Head skin, ears, eyeballs, eyelashes, wet junctions, brows, mouth
         head_atlas = Surface(_HEAD_ATLAS_SIZE, _HEAD_ATLAS_SIZE)
@@ -640,6 +737,7 @@ class Character3DRenderer:
                     em.sim_verts[em.render_sim_idx], em.sim_normals[em.render_sim_idx],
                     em.render_colors, em.render_tris[:, [0, 2, 1]],
                     uvs=em.render_uvs, material=mat_head_skin,
+                    wire_indices=_extract_quad_wire_indices(em.render_tris),
                 )
         else:
             hm = head.skin_mesh
@@ -647,6 +745,7 @@ class Character3DRenderer:
                 hm.sim_verts[hm.render_sim_idx], hm.sim_normals[hm.render_sim_idx],
                 hm.render_colors, hm.render_tris[:, [0, 2, 1]],
                 uvs=hm.render_uvs, material=mat_head_skin,
+                wire_indices=_extract_quad_wire_indices(hm.render_tris),
             )
 
         n_el = len(head.eye_verts_l)
@@ -848,6 +947,80 @@ class Character3DRenderer:
                     hair.card_tris[:, [0, 2, 1]], uvs=hair.card_uvs, material=mat_hair_cards,
                 )
 
+        clay_tex = np.full((4, 4, 4), (172, 178, 188, 255), dtype=np.uint8)
+        silh_tex = np.full((4, 4, 4), (0, 0, 0, 255), dtype=np.uint8)
+        mat_audit_clay = GL3DMaterial(
+            color=(1.0, 1.0, 1.0, 1.0),
+            albedo_texture=clay_tex,
+            shading_mode="pbr",
+            cull_backfaces=False,
+            roughness=0.72,
+            metallic=0.0,
+            ambient=0.18,
+            wrap_diffuse=0.30,
+            sss_strength=0.0,
+            specular_strength=0.14,
+            rim_strength=0.16,
+            rim_color=(0.94, 0.96, 1.0),
+            env_strength=0.08,
+            show_wireframe=False,
+        )
+        mat_audit_clay_wire = GL3DMaterial(
+            color=(1.0, 1.0, 1.0, 1.0),
+            albedo_texture=clay_tex,
+            shading_mode="pbr",
+            cull_backfaces=False,
+            roughness=0.72,
+            metallic=0.0,
+            ambient=0.18,
+            wrap_diffuse=0.30,
+            sss_strength=0.0,
+            specular_strength=0.14,
+            rim_strength=0.16,
+            rim_color=(0.94, 0.96, 1.0),
+            env_strength=0.08,
+            show_wireframe=True,
+            show_back_wireframe=False,
+            wire_color=(0.08, 0.12, 0.20, 0.62),
+            wire_width=1.0,
+            corner_caps=False,
+        )
+        mat_audit_silhouette = GL3DMaterial(
+            color=(1.0, 1.0, 1.0, 1.0),
+            albedo_texture=silh_tex,
+            shading_mode="pbr",
+            cull_backfaces=False,
+            roughness=1.0,
+            metallic=0.0,
+            ambient=0.0,
+            wrap_diffuse=0.0,
+            sss_strength=0.0,
+            specular_strength=0.0,
+            rim_strength=0.0,
+            env_strength=0.0,
+            show_wireframe=False,
+            cast_shadows=False,
+            receive_shadows=False,
+        )
+        orig_materials: Dict[str, GL3DMaterial] = {}
+        for _mk, _mobj in (
+            ("mesh_body_skin", mesh_body_skin),
+            ("mesh_garment", mesh_garment),
+            ("mesh_legs", mesh_legs),
+            ("mesh_head_skin", mesh_head_skin),
+            ("mesh_head_ears", mesh_head_ears),
+            ("mesh_head_eyes", mesh_head_eyes),
+            ("mesh_head_eyelids", mesh_head_eyelids),
+            ("mesh_head_eyelashes", mesh_head_eyelashes),
+            ("mesh_head_eye_wet", mesh_head_eye_wet),
+            ("mesh_head_brows", mesh_head_brows),
+            ("mesh_head_mouth", mesh_head_mouth),
+            ("mesh_hair_cap", mesh_hair_cap),
+            ("mesh_hair_cards", mesh_hair_cards),
+        ):
+            if _mobj is not None:
+                orig_materials[_mk] = _mobj.material
+
         self._state = {
             "body_atlas": body_atlas,
             "garment_atlas": garment_atlas,
@@ -877,8 +1050,58 @@ class Character3DRenderer:
             "mesh_head_mouth": mesh_head_mouth,
             "mesh_hair_cap": mesh_hair_cap,
             "mesh_hair_cards": mesh_hair_cards,
+            "orig_materials": orig_materials,
+            "mat_audit_clay": mat_audit_clay,
+            "mat_audit_clay_wire": mat_audit_clay_wire,
+            "mat_audit_silhouette": mat_audit_silhouette,
         }
         return self._state
+
+    def _apply_shading_audit_to_meshes(self, st: Dict[str, Any], audit_mode: str) -> List[GL3DMesh]:
+        """Applies the active lookdev audit shading (`skin`, `clay`, `clay_wire`, `silhouette`) cleanly."""
+        mode = str(audit_mode or "skin").strip().lower()
+        if mode not in _SHADING_AUDIT_MODES:
+            mode = "skin"
+        orig_mats: Dict[str, GL3DMaterial] = st["orig_materials"]
+        all_keys = (
+            "mesh_body_skin",
+            "mesh_garment",
+            "mesh_legs",
+            "mesh_head_skin",
+            "mesh_head_ears",
+            "mesh_head_eyes",
+            "mesh_head_eyelids",
+            "mesh_head_eyelashes",
+            "mesh_head_eye_wet",
+            "mesh_head_brows",
+            "mesh_head_mouth",
+            "mesh_hair_cap",
+            "mesh_hair_cards",
+        )
+        alpha_card_keys = ("mesh_head_eyelashes", "mesh_head_eye_wet", "mesh_head_brows", "mesh_hair_cards")
+        audit_mat: Optional[GL3DMaterial] = None
+        if mode == "clay":
+            audit_mat = st["mat_audit_clay"]
+        elif mode == "clay_wire":
+            audit_mat = st["mat_audit_clay_wire"]
+        elif mode == "silhouette":
+            audit_mat = st["mat_audit_silhouette"]
+
+        out_meshes: List[GL3DMesh] = []
+        for k in all_keys:
+            m = st.get(k)
+            if m is None:
+                continue
+            if audit_mat is None:
+                if k in orig_mats:
+                    m.material = orig_mats[k]
+                out_meshes.append(m)
+            else:
+                if k in alpha_card_keys:
+                    continue
+                m.material = audit_mat
+                out_meshes.append(m)
+        return out_meshes
 
     def sync_meshes(
         self,
@@ -907,7 +1130,8 @@ class Character3DRenderer:
 
         body = ch.body
         garment = ch.garment if ch.include_garment else None
-        legs = ch.legs
+        has_welded_legs = bool(getattr(body, "has_welded_legs", False))
+        legs = None if has_welded_legs else ch.legs
         rp = body.mesh.rest_pose
         pel_b = BONE_INDEX["pelvis"]
         p_up = quat_rotate_vec(d.posed_quats[pel_b], np.array([0.0, 1.0, 0.0], dtype=np.float32))
@@ -918,12 +1142,13 @@ class Character3DRenderer:
             d.dq_r, d.dq_d,
         )[0]
 
-        dyn_leg_cols = legs.mesh.render_colors
+        dyn_leg_cols = legs.mesh.render_colors if legs is not None else None
         dyn_grm_cols = garment.mesh.render_colors if garment is not None else None
         if garment is not None:
-            dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
-                d.legs_verts, dyn_leg_cols, p_org, p_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
-            )
+            if legs is not None and dyn_leg_cols is not None and len(d.legs_verts) > 0:
+                dyn_leg_cols = compute_hem_cast_shadow_on_legs_numba(
+                    d.legs_verts, dyn_leg_cols, p_org, p_up, float(rp.torso_h), float(rp.arm_r), float(rp.torso_w),
+                )
             if d.garment_verts is not None and d.garment_norms is not None:
                 gm = garment.mesh
                 try:
@@ -954,43 +1179,63 @@ class Character3DRenderer:
                     1,
                     0.84, 0.75, 0.70,
                 )
+            is_bare_ao = bool(getattr(ch, "bare_body", False))
+            body_rest_r = body.mesh.sim_verts[body.mesh.render_sim_idx]
+            body_reg_r = body.body_region_id[body.mesh.render_sim_idx]
+            leg_ao_reg_b = (
+                np.where(
+                    (body_reg_r == 6) | (body_reg_r == 7),
+                    body_reg_r,
+                    np.where((body_reg_r == 0) & (body_rest_r[:, 1] < -float(rp.torso_h) * 0.25), np.where(body_rest_r[:, 0] < 0.0, 6, 7), 0),
+                ).astype(np.int8)
+                if has_welded_legs
+                else None
+            )
             kn_ao_f = _build_joint_crease_ao_frames(rp, d.posed_heads, is_legs=True)
             if kn_ao_f[0, 6, 2] > 0.5 or kn_ao_f[1, 6, 2] > 0.5:
-                dyn_leg_cols = compute_joint_crease_contact_ao_numba(
-                    d.legs_verts,
-                    legs.mesh.sim_verts[legs.mesh.render_sim_idx],
-                    dyn_leg_cols,
-                    kn_ao_f,
-                    float(rp.leg_r),
-                    np.zeros(len(d.legs_verts), dtype=np.int32),
-                    0,
-                    0.76, 0.76, 0.79,
-                )
-            if d.posed_quats is not None:
-                sh_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=False)
-                if sh_ao_f[0, 6, 2] > 0.5 or sh_ao_f[1, 6, 2] > 0.5:
+                kn_r, kn_g, kn_b = (0.84, 0.75, 0.70) if is_bare_ao else (0.76, 0.76, 0.79)
+                if has_welded_legs and leg_ao_reg_b is not None:
                     body_ren_cols = compute_joint_crease_contact_ao_numba(
-                        d.body_verts,
-                        body.mesh.sim_verts[body.mesh.render_sim_idx],
-                        body_ren_cols,
-                        sh_ao_f,
-                        float(rp.arm_r),
-                        body.body_region_id[body.mesh.render_sim_idx],
-                        1,
-                        0.89, 0.82, 0.78,
+                        d.body_verts, body_rest_r, body_ren_cols, kn_ao_f, float(rp.leg_r),
+                        leg_ao_reg_b, 2, kn_r, kn_g, kn_b,
                     )
-                hip_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=True)
-                if hip_ao_f[0, 6, 2] > 0.5 or hip_ao_f[1, 6, 2] > 0.5:
+                elif legs is not None and dyn_leg_cols is not None:
                     dyn_leg_cols = compute_joint_crease_contact_ao_numba(
                         d.legs_verts,
                         legs.mesh.sim_verts[legs.mesh.render_sim_idx],
                         dyn_leg_cols,
-                        hip_ao_f,
+                        kn_ao_f,
                         float(rp.leg_r),
                         np.zeros(len(d.legs_verts), dtype=np.int32),
                         0,
-                        0.82, 0.82, 0.85,
+                        kn_r, kn_g, kn_b,
                     )
+            if d.posed_quats is not None:
+                sh_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=False)
+                if sh_ao_f[0, 6, 2] > 0.5 or sh_ao_f[1, 6, 2] > 0.5:
+                    body_ren_cols = compute_joint_crease_contact_ao_numba(
+                        d.body_verts, body_rest_r, body_ren_cols, sh_ao_f, float(rp.arm_r),
+                        body_reg_r, 1, 0.89, 0.82, 0.78,
+                    )
+                hip_ao_f = _build_ball_socket_crease_ao_frames(rp, d.posed_heads, d.posed_quats, is_hip=True)
+                if hip_ao_f[0, 6, 2] > 0.5 or hip_ao_f[1, 6, 2] > 0.5:
+                    hp_r, hp_g, hp_b = (0.89, 0.82, 0.78) if is_bare_ao else (0.82, 0.82, 0.85)
+                    if has_welded_legs and leg_ao_reg_b is not None:
+                        body_ren_cols = compute_joint_crease_contact_ao_numba(
+                            d.body_verts, body_rest_r, body_ren_cols, hip_ao_f, float(rp.leg_r),
+                            leg_ao_reg_b, 2, hp_r, hp_g, hp_b,
+                        )
+                    elif legs is not None and dyn_leg_cols is not None:
+                        dyn_leg_cols = compute_joint_crease_contact_ao_numba(
+                            d.legs_verts,
+                            legs.mesh.sim_verts[legs.mesh.render_sim_idx],
+                            dyn_leg_cols,
+                            hip_ao_f,
+                            float(rp.leg_r),
+                            np.zeros(len(d.legs_verts), dtype=np.int32),
+                            0,
+                            hp_r, hp_g, hp_b,
+                        )
 
         with shared_gl_context():
             m_body = st["mesh_body_skin"]
@@ -1011,7 +1256,7 @@ class Character3DRenderer:
                 )
 
             m_legs = st["mesh_legs"]
-            if m_legs is not None:
+            if m_legs is not None and len(d.legs_verts) > 0:
                 m_legs.update_geometry(verts=d.legs_verts, normals=d.legs_norms, colors=dyn_leg_cols)
 
             m_hskin = st["mesh_head_skin"]
@@ -1058,23 +1303,7 @@ class Character3DRenderer:
             if st["mesh_hair_cards"] is not None and d.hair_cards_verts is not None:
                 st["mesh_hair_cards"].update_geometry(verts=d.hair_cards_verts, normals=d.hair_cards_norms)
 
-        meshes: List[GL3DMesh] = [
-            m for m in (
-                st["mesh_body_skin"],
-                st["mesh_garment"],
-                st["mesh_legs"],
-                st["mesh_head_skin"],
-                st["mesh_head_ears"],
-                st["mesh_head_eyes"],
-                st["mesh_head_eyelids"],
-                st["mesh_head_eyelashes"],
-                st["mesh_head_eye_wet"],
-                st["mesh_head_brows"],
-                st["mesh_head_mouth"],
-                st["mesh_hair_cap"],
-                st["mesh_hair_cards"],
-            ) if m is not None
-        ]
+        meshes = self._apply_shading_audit_to_meshes(st, self._shading_audit)
         self._cached_meshes = meshes
         self._cached_deformed = d
         self._cached_deformed_id = id(d)
@@ -1102,17 +1331,25 @@ class Character3DRenderer:
         target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
         distance_scale: float = 1.0,
         light_azimuth_deg: float = 0.0,
+        shading_audit: Optional[str] = None,
         out_surface: Optional[Surface] = None,
     ) -> Optional[Surface]:
         """Renders the character cleanly to an offscreen `Surface` `(width, height)`."""
         w = max(64, int(width))
         h = max(64, int(height))
+        audit_changed = False
+        if shading_audit is not None:
+            self.set_shading_audit(shading_audit)
+            audit_changed = True
         meshes, d = self.sync_meshes(
             deformed=deformed,
             n_xpbd_iters=n_xpbd_iters,
             force=bool(sync_geometry),
             dt=float(dt),
         )
+        if audit_changed and self._state is not None:
+            meshes = self._apply_shading_audit_to_meshes(self._state, self._shading_audit)
+            self._cached_meshes = meshes
         if not meshes:
             return None
 
@@ -1175,9 +1412,15 @@ class Character3DRenderer:
         if self._state is None:
             return
         for key, val in self._state.items():
-            if key.startswith("mesh_") and val is not None and hasattr(val, "release"):
+            if (key.startswith("mesh_") or key.startswith("mat_audit_")) and val is not None and hasattr(val, "release"):
                 try:
                     val.release()
+                except Exception:
+                    pass
+        for orig_mat in self._state.get("orig_materials", {}).values():
+            if orig_mat is not None and hasattr(orig_mat, "release"):
+                try:
+                    orig_mat.release()
                 except Exception:
                     pass
         self._state = None

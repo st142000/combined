@@ -1053,6 +1053,7 @@ def apply_leg_anatomy_numba(
     leg_bone_cfg: np.ndarray,
     torso_h: float,
     leg_r: float,
+    is_bare: int = 0,
 ) -> np.ndarray:
     """
     Unified anatomical lower-body contact & soft-tissue conservation over CoR + Delta Mush:
@@ -1145,9 +1146,18 @@ def apply_leg_anatomy_numba(
             w_fl = ufl * ufl * (3.0 - 2.0 * ufl)
 
         y_gl_hi = -torso_h * 0.24
-        y_gl_lo = H0y - L1 * 0.380
-        seat_cap = leg_r * 0.835
-        k_soft = 0.068 * leg_r
+        y_gl_lo = H0y - L1 * 0.620
+        seat_cap = leg_r * 0.905
+        k_soft = 0.145 * leg_r
+
+        # Anterior pelvis forward unit vector (orthogonal to `pel_down`, pointing toward front belly)
+        pf_x, pf_y, pf_z = -pbx, -pby, -pbz
+        # Inguinal crease 45-deg bisector pointing upward & forward out of the inner hip fold
+        bi_x = t1kx - pel_down[0]
+        bi_y = t1ky - pel_down[1]
+        bi_z = t1kz - pel_down[2]
+        bi_n = max(1e-5, math.sqrt(bi_x * bi_x + bi_y * bi_y + bi_z * bi_z))
+        bi_x /= bi_n; bi_y /= bi_n; bi_z /= bi_n
 
         for i in range(n_v):
             x0 = rest_verts[i, 0]
@@ -1221,7 +1231,9 @@ def apply_leg_anatomy_numba(
                         out[i, 1] += sh_p * boy
                         out[i, 2] += sh_p * boz
 
-            # 2. Seated weight-bearing flat glute support, posterior fullness, & anterior groin fillet
+            # 2. Phase 98 Pixar Anatomical Hip Flexion:
+            #    (A) Flush Diagonal Inguinal Crease & Continuous Upper Quadriceps Volume (ZERO groin canyon!)
+            #    (B) Smooth Rounded Glute-to-Hamstring Curve Over Wide C2 Span (ZERO 90-deg box corner or mid-thigh step!)
             if seat_act and y0 < y_gl_hi and y0 > y_gl_lo:
                 ux_g = (sx * x0 + leg_r * 0.35) / (leg_r * 0.70)
                 if ux_g > 0.0:
@@ -1234,7 +1246,8 @@ def apply_leg_anatomy_numba(
                     elif u_lo > 1.0:
                         u_lo = 1.0
                     w_lo = u_lo * u_lo * (3.0 - 2.0 * u_lo)
-                    u_hi = (L1 * 0.380 - s_r) / (L1 * 0.036)
+                    # Wide C2 longitudinal fade (`0.38*L1 .. 0.62*L1`, 12u span) eliminates the abrupt under-thigh bulge!
+                    u_hi = (L1 * 0.620 - s_r) / max(1e-4, L1 * 0.240)
                     if u_hi < 0.0:
                         u_hi = 0.0
                     elif u_hi > 1.0:
@@ -1248,76 +1261,175 @@ def apply_leg_anatomy_numba(
                         depth_seat = grx * ohx + gry * ohy + grz * ohz
                         back_proj = grx * pbx + gry * pby + grz * pbz
 
-                        # Anterior proximal quadriceps volume conservation (`z0 > 2.5`, `s_r > 0.24*L1`):
-                        # Prevents CoR hip blending from pinching the top of the seated thigh (`-o_ht`)
-                        # inward beneath the jacket lap (keeps seated thigh top flush & void-free!).
-                        if z0 > 2.5 and s_r > L1 * 0.24:
+                        # (A) Anterior Inguinal Crease & Proximal Quadriceps Volume Restoration (`z0 > 1.2`)
+                        #     Partition-of-unity across the front-fly midline (`w_sd_ant = 0.5` at `x0 = 0`, `1.0` on leg)
+                        #     prevents midline double-application & triangle shear while lifting the groin canyon flush!
+                        if z0 > 1.2 and s_r > -1.05 * leg_r and s_r < L1 * 0.58:
+                            u_xa = (sx * x0 + leg_r * 0.45) / max(1e-4, leg_r * 0.90)
+                            if u_xa < 0.0:
+                                u_xa = 0.0
+                            elif u_xa > 1.0:
+                                u_xa = 1.0
+                            w_sd_ant = u_xa * u_xa * (3.0 - 2.0 * u_xa)
+                            u_zq = (z0 - 1.2) / max(1e-4, leg_r * 0.42)
+                            if u_zq > 1.0:
+                                u_zq = 1.0
+                            w_zq = u_zq * u_zq * (3.0 - 2.0 * u_zq)
+                            lat_h = (sx * x0 - abs(H0x)) / max(1e-4, leg_r)
+                            if lat_h < -1.0:
+                                lat_h = -1.0
+                            elif lat_h > 1.0:
+                                lat_h = 1.0
+                            # Diagonal inguinal crease: higher laterally (ASIS), lower medially (pubic crease)
+                            s_crease = (0.22 - 0.24 * lat_h) * leg_r
+                            ds_ing = s_r - s_crease
+
                             h_top = -depth_seat
-                            h_req_q = z0 * 0.96
-                            if h_top < h_req_q:
-                                u_q1 = (s_r - L1 * 0.24) / max(1e-4, L1 * 0.08)
-                                if u_q1 > 1.0:
-                                    u_q1 = 1.0
-                                w_q1 = u_q1 * u_q1 * (3.0 - 2.0 * u_q1)
-                                u_zq = (z0 - 2.5) / max(1e-4, leg_r * 0.45)
-                                if u_zq > 1.0:
-                                    u_zq = 1.0
-                                w_zq = u_zq * u_zq * (3.0 - 2.0 * u_zq)
-                                lift_q = (h_req_q - h_top) * w_fl * w_sd * w_q1 * w_hi * w_zq
+                            u_q_in = (ds_ing + 0.60 * leg_r) / max(1e-4, 1.25 * leg_r)
+                            if u_q_in < 0.0:
+                                u_q_in = 0.0
+                            elif u_q_in > 1.0:
+                                u_q_in = 1.0
+                            w_q_in = u_q_in * u_q_in * (3.0 - 2.0 * u_q_in)
+                            q_crease = ds_ing / max(1e-4, 0.70 * leg_r)
+                            crease_dip = 0.12 * math.exp(-0.5 * q_crease * q_crease)
+                            h_req = z0 * (0.985 - crease_dip)
+
+                            if h_top < h_req and w_q_in > 1e-4:
+                                lift_q = (h_req - h_top) * (0.94 * w_fl * w_sd_ant * w_hi * w_zq * w_q_in)
                                 out[i, 0] -= lift_q * ohx
                                 out[i, 1] -= lift_q * ohy
                                 out[i, 2] -= lift_q * ohz
 
-                        # Flush flat chair-plane saturation & rear glute fullness (`z0 <= 1.5`)
-                        if z0 <= 1.5:
+                            # Tangential crease unfolding: keeps abdomen & upper-thigh rings well-spaced around the bend
+                            if abs(ds_ing) < 1.15 * leg_r:
+                                u_bi = 1.0 - abs(ds_ing) / (1.15 * leg_r)
+                                w_bi = u_bi * u_bi * (3.0 - 2.0 * u_bi) * w_fl * w_sd_ant * w_zq
+                                grx2 = out[i, 0] - Hx
+                                gry2 = out[i, 1] - Hy
+                                grz2 = out[i, 2] - Hz
+                                p_bi = grx2 * bi_x + gry2 * bi_y + grz2 * bi_z
+                                bi_min = z0 * (1.24 + 0.04 * (1.0 - min(1.0, hip_flex_fwd / 1.57)))
+                                if p_bi < bi_min and w_bi > 1e-4:
+                                    push_bi = (bi_min - p_bi) * (0.82 * w_bi)
+                                    out[i, 0] += push_bi * bi_x
+                                    out[i, 1] += push_bi * bi_y
+                                    out[i, 2] += push_bi * bi_z
+
+                                spread_s = math.tanh(ds_ing / max(1e-4, 0.45 * leg_r))
+                                if ds_ing < 0.0:
+                                    sh_up = (-spread_s) * (0.22 * leg_r) * w_bi
+                                    out[i, 0] -= sh_up * pel_down[0]
+                                    out[i, 1] -= sh_up * pel_down[1]
+                                    out[i, 2] -= sh_up * pel_down[2]
+                                else:
+                                    sh_fw = spread_s * (0.22 * leg_r) * w_bi
+                                    out[i, 0] += sh_fw * t1kx
+                                    out[i, 1] += sh_fw * t1ky
+                                    out[i, 2] += sh_fw * t1kz
+
+                            # Keep lower abdomen anterior wall flush above the crease
+                            if ds_ing < 0.15 * leg_r:
+                                grx3 = out[i, 0] - Hx
+                                gry3 = out[i, 1] - Hy
+                                grz3 = out[i, 2] - Hz
+                                fwd_p = grx3 * pf_x + gry3 * pf_y + grz3 * pf_z
+                                u_ab = (0.15 * leg_r - ds_ing) / max(1e-4, 0.90 * leg_r)
+                                if u_ab > 1.0:
+                                    u_ab = 1.0
+                                w_ab = u_ab * u_ab * (3.0 - 2.0 * u_ab) * w_fl * w_sd_ant * w_lo * w_zq
+                                ab_min = z0 * (0.94 - 0.05 * math.exp(-0.5 * q_crease * q_crease))
+                                if fwd_p < ab_min and w_ab > 1e-4:
+                                    push_ab = (ab_min - fwd_p) * (0.76 * w_ab)
+                                    out[i, 0] += push_ab * pf_x
+                                    out[i, 1] += push_ab * pf_y
+                                    out[i, 2] += push_ab * pf_z
+
+                        # (B) Free-Space Rounded Gluteal Arc (`is_bare != 0`) vs. Clothed Chair Support (`is_bare == 0`)
+                        if is_bare != 0 and z0 <= 1.5:
+                            # Phase 99 Pixar Free-Space Bare Anatomy (ZERO flat chair shelf, ZERO 90-deg corner, ZERO 6u droop!):
+                            # Shapes a firm, continuously rounded gluteus maximus cheek peaking ~1.6u below the
+                            # hamstring underside and curving cleanly up into the rear buttock & forward into mid-thigh!
+                            #   - `back_proj`: posterior offset behind femoral head H (`0` = under H, `+leg_r` = far back)
+                            #   - Smooth rounded arch: peaks gently around `back_proj ~ 0.15*leg_r` (`cap ~ 1.07*leg_r`),
+                            #     curves smoothly upward behind (`back_proj > 0.35*leg_r`) via circular superellipse,
+                            #     and blends smoothly onto natural hamstring radius (`~0.94*leg_r`) along `s_r`!
+                            u_arch = (back_proj - leg_r * 0.22) / max(1e-4, leg_r * 0.92)
+                            if u_arch < 0.0:
+                                u_arch = 0.0
+                            elif u_arch > 0.96:
+                                u_arch = 0.96
+                            # Circular rear-buttock curve: 1.0 at bottom peak -> smooth round lift at rear cheek
+                            rear_arc = math.sqrt(max(0.04, 1.0 - u_arch * u_arch))
+                            # Smooth transition from rounded glute cheek (`s_r ~ 0.15*L1`) to trim hamstring (`s_r ~ 0.55*L1`)
+                            u_cheek_s = (s_r - 0.06 * L1) / max(1e-4, 0.24 * L1)
+                            w_cheek_s = math.exp(-0.5 * u_cheek_s * u_cheek_s)
+                            cap_bare = leg_r * (0.945 + 0.145 * w_cheek_s) * (0.38 + 0.62 * rear_arc)
+                            k_bare = 0.175 * leg_r
                             push_up = 0.0
-                            if depth_seat > seat_cap:
-                                ex = depth_seat - seat_cap
+                            if depth_seat > cap_bare:
+                                ex = depth_seat - cap_bare
+                                push_up = (ex - k_bare * (ex / (ex + k_bare))) * w_env
+                            # Volume-conserving subtle posterior rounding when deep hip flexion lifts excess lower sag
+                            u_bk_r = (back_proj - leg_r * 0.15) / max(1e-4, leg_r * 0.65)
+                            if u_bk_r < 0.0:
+                                u_bk_r = 0.0
+                            elif u_bk_r > 1.0:
+                                u_bk_r = 1.0
+                            w_bk_r = u_bk_r * u_bk_r * (3.0 - 2.0 * u_bk_r)
+                            bulge_back = push_up * (0.14 * w_bk_r)
+                            if push_up > 1e-5 or bulge_back > 1e-5:
+                                out[i, 0] += -push_up * ohx + bulge_back * pbx
+                                out[i, 1] += -push_up * ohy + bulge_back * pby
+                                out[i, 2] += -push_up * ohz + bulge_back * pbz
+                        elif z0 <= 1.5:
+                            # Rounded superellipse glute curve at the back (`back_proj > 0.52*leg_r`) instead of a 90-deg box corner!
+                            t_rear = (back_proj - leg_r * 0.52) / max(1e-4, leg_r * 0.72)
+                            if t_rear < 0.0:
+                                t_rear = 0.0
+                            elif t_rear > 1.0:
+                                t_rear = 1.0
+                            s_rear = t_rear * t_rear * (3.0 - 2.0 * t_rear)
+                            seat_cap_loc = seat_cap * (1.0 - 0.16 * s_rear)
+
+                            push_up = 0.0
+                            if depth_seat > seat_cap_loc:
+                                ex = depth_seat - seat_cap_loc
                                 push_up = (ex - k_soft * (ex / (ex + k_soft))) * w_env
 
-                            u_bk = (back_proj - leg_r * 0.35) / (leg_r * 0.65)
-                            if u_bk < 0.0:
-                                u_bk = 0.0
-                            elif u_bk > 1.0:
-                                u_bk = 1.0
-                            w_bk = u_bk * u_bk * (3.0 - 2.0 * u_bk)
+                            u_bk_in = (back_proj - leg_r * 0.22) / max(1e-4, leg_r * 0.42)
+                            if u_bk_in < 0.0:
+                                u_bk_in = 0.0
+                            elif u_bk_in > 1.0:
+                                u_bk_in = 1.0
+                            u_bk_out = (leg_r * 0.98 - back_proj) / max(1e-4, leg_r * 0.34)
+                            if u_bk_out < 0.0:
+                                u_bk_out = 0.0
+                            elif u_bk_out > 1.0:
+                                u_bk_out = 1.0
+                            w_bk = (u_bk_in * u_bk_in * (3.0 - 2.0 * u_bk_in)) * (u_bk_out * u_bk_out * (3.0 - 2.0 * u_bk_out))
 
-                            u_sg = (leg_r * 0.90 - s_r) / (leg_r * 0.90)
+                            u_sg = (leg_r * 0.95 - s_r) / max(1e-4, leg_r * 0.95)
                             if u_sg < 0.0:
                                 u_sg = 0.0
                             elif u_sg > 1.0:
                                 u_sg = 1.0
                             w_sg = u_sg * u_sg * (3.0 - 2.0 * u_sg)
 
-                            u_bot = (depth_seat - leg_r * 0.10) / (leg_r * 0.45)
+                            u_bot = (depth_seat - leg_r * 0.25) / max(1e-4, leg_r * 0.45)
                             if u_bot < 0.0:
                                 u_bot = 0.0
                             elif u_bot > 1.0:
                                 u_bot = 1.0
                             w_bot = u_bot * u_bot * (3.0 - 2.0 * u_bot)
 
-                            gap_down = max(0.0, seat_cap - depth_seat)
-                            pull_down = min(gap_down * 0.86, leg_r * 0.56) * w_env * w_bk * w_sg * w_bot
-                            bulge_back = push_up * 0.34 + leg_r * 0.20 * w_env * w_bk * w_sg
+                            gap_down = max(0.0, seat_cap_loc - depth_seat)
+                            pull_down = min(gap_down * 0.42, leg_r * 0.24) * w_env * w_bk * w_sg * w_bot
+                            bulge_back = push_up * 0.20 + leg_r * 0.075 * w_env * w_bk * w_sg
                             dy_s = -push_up + pull_down
                             out[i, 0] += dy_s * ohx + bulge_back * pbx
                             out[i, 1] += dy_s * ohy + bulge_back * pby
                             out[i, 2] += dy_s * ohz + bulge_back * pbz
-
-                        # Phase 94 High-Kick / Deep-Sit Inguinal Groin Y-Fold Contact (`hip_flex_fwd > 0.85`):
-                        if hip_flex_fwd > 0.85 and z0 > 1.0 and s_r > 0.0 and s_r < L1 * 0.37:
-                            u_hk = (hip_flex_fwd - 0.85) / 0.80
-                            if u_hk > 1.0:
-                                u_hk = 1.0
-                            w_hk = u_hk * u_hk * (3.0 - 2.0 * u_hk) * w_sd * w_hi
-                            p_up_th = -(grx * ohx + gry * ohy + grz * ohz)
-                            r0_ant = max(0.35 * leg_r, z0 * 0.94)
-                            cap_ing = r0_ant * (1.0 - 0.16 * w_hk * math.exp(-0.5 * (s_r / max(1e-4, 0.85 * leg_r)) ** 2))
-                            if p_up_th > cap_ing:
-                                push_d = (p_up_th - cap_ing) * (0.75 * w_hk)
-                                out[i, 0] += push_d * ohx
-                                out[i, 1] += push_d * ohy
-                                out[i, 2] += push_d * ohz
 
             # 3. Phase 94 Lateral Hip Abduction (Side Split) Outer-Trochanter Spherical Fullness
             if abd_act and y0 < y_gl_hi and s_r < L1 * 0.375 and s_r > -leg_r * 1.10:
@@ -1390,7 +1502,7 @@ def compute_joint_crease_contact_ao_numba(
             u_th = 1.0
         w_th = u_th * u_th * (3.0 - 2.0 * u_th)
 
-        reg_t = 1 if sd == 0 else 2
+        reg_t = (6 if sd == 0 else 7) if use_regions == 2 else (1 if sd == 0 else 2)
         sx = -1.0 if sd == 0 else 1.0
         P0x, P0y, P0z = joint_frames[sd, 0, 0], joint_frames[sd, 0, 1], joint_frames[sd, 0, 2]
         ax0x, ax0y, ax0z = joint_frames[sd, 1, 0], joint_frames[sd, 1, 1], joint_frames[sd, 1, 2]
@@ -1401,7 +1513,7 @@ def compute_joint_crease_contact_ao_numba(
         L1 = joint_frames[sd, 6, 0]
 
         for i in range(n_v):
-            if use_regions == 1:
+            if use_regions == 1 or use_regions == 2:
                 if region_ids[i] != reg_t:
                     continue
             else:
