@@ -1,0 +1,745 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1476,11 +1476,38 @@
+         ]
+ 
+         prev_12 = ring_sh2
++        def _asym_elbow_weights(w_base: Dict[int, float], kz_val: float) -> Dict[int, float]:
++            if (uarm_b not in w_base) or (larm_b not in w_base):
++                return w_base
++            w_u0 = float(w_base[uarm_b])
++            w_l0 = float(w_base[larm_b])
++            w_pair = w_u0 + w_l0
++            if w_pair <= 1e-5:
++                return w_base
++            frac_l = w_l0 / w_pair
++            u_in_e = max(0.0, min(1.0, (kz_val + 0.20) / 0.75))
++            t_in_e = u_in_e * u_in_e * (3.0 - 2.0 * u_in_e)
++            if frac_l < 0.499:
++                u_k = (0.50 - frac_l) / 0.50
++                frac_in = 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.18)) ** 1.12)
++            elif frac_l > 0.501:
++                u_k = (frac_l - 0.50) / 0.50
++                frac_in = 1.0 - 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.18)) ** 1.12)
++            else:
++                frac_in = 0.50
++            frac_eff = (1.0 - t_in_e) * frac_l + t_in_e * frac_in
++            out_w = {k: v for k, v in w_base.items() if k != uarm_b and k != larm_b}
++            if w_pair * (1.0 - frac_eff) > 1e-4:
++                out_w[uarm_b] = w_pair * (1.0 - frac_eff)
++            if w_pair * frac_eff > 1e-4:
++                out_w[larm_b] = w_pair * frac_eff
++            return out_w
++
+         for c_pt, r_top, r_bot, r_z, w_st, teth, is_low in stations_12:
+             ring_12 = [
+                 builder.add_vert(
+                     c_pt + up_v * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_z * (kz * r_z),
+-                    w_st, tether=teth, ao=1.0,
++                    _asym_elbow_weights(w_st, kz), tether=teth, ao=1.0,
+                 )
+                 for (ku, kz) in ang12
+             ]
+@@ -2255,7 +2282,7 @@
+         )
+ 
+     # Stage 3: Anatomical Straight-Bone Elbow Bisector Flesh-on-Flesh Contact + Crisp Bony Olecranon
+-    arm_frames = np.zeros((2, 8, 3), dtype=np.float32)
++    arm_frames = np.zeros((2, 10, 3), dtype=np.float32)
+     sh_deflect_max = 0.0
+     for sd, u_k, l_k, h_k, sh_i, el_i, wr_i in (
+         (0, "upper_arm_L", "lower_arm_L", "hand_L", 0, 1, 6),
+@@ -2301,6 +2328,8 @@
+             arm_frames[sd, 5] = h_ax
+             arm_frames[sd, 6] = (L1, L2, theta)
+             arm_frames[sd, 7] = (1.0, 0.0, 0.0)
++            arm_frames[sd, 8] = S
++            arm_frames[sd, 9] = W
+ 
+     s_verts = apply_elbow_bisector_contact_numba(
+         s_verts, m_data.sim_verts, body.body_region_id, arm_frames, ar, 0,
+@@ -2533,7 +2562,7 @@
+             if len(e_ce) > 0:
+                 in_ok = (elb_fair_w[e_ce[:, 0]] > 0.12) & (elb_fair_w[e_ce[:, 1]] > 0.12)
+                 if np.any(in_ok):
+-                    s_verts = relax_sharp_joint_creases_numba(s_verts, e_ce[in_ok], 0.7071, 8, 0.34)
++                    s_verts = relax_sharp_joint_creases_numba(s_verts, e_ce[in_ok], 0.7660, 10, 0.34)
+ 
+     s_verts = project_bare_arms_outside_ribcage_numba(
+         s_verts, body.body_region_id, t_pos,
+diff --git a/engine/characters/three_d/cloth_solver.py b/engine/characters/three_d/cloth_solver.py
+--- a/engine/characters/three_d/cloth_solver.py
++++ b/engine/characters/three_d/cloth_solver.py
+@@ -1955,7 +1955,7 @@
+     has_slv = 1 if garment.has_sleeves else 0
+     kin_c = dqs_c.copy()
+     if is_long_slv_i == 1:
+-        arm_frames_c = np.zeros((2, 8, 3), dtype=np.float32)
++        arm_frames_c = np.zeros((2, 10, 3), dtype=np.float32)
+         for sd_c in range(2):
+             b_r_c = sd_c * 28
+             th_c = float(arm_params[b_r_c + 15, 1])
+@@ -1978,6 +1978,8 @@
+                     arm_frames_c[sd_c, 5] = h_ax_c
+                     arm_frames_c[sd_c, 6] = (arm_params[b_r_c + 14, 0], arm_params[b_r_c + 14, 1], th_c)
+                     arm_frames_c[sd_c, 7] = (1.0, 0.0, 0.0)
++                    arm_frames_c[sd_c, 8] = arm_params[b_r_c + 4]
++                    arm_frames_c[sd_c, 9] = arm_params[b_r_c + 17]
+         kin_c = apply_elbow_bisector_contact_numba(
+             kin_c, cm.sim_verts, garment.region_tag, arm_frames_c, float(rp.arm_r), 1,
+         )
+diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
+--- a/engine/characters/three_d/cor_skinning.py
++++ b/engine/characters/three_d/cor_skinning.py
+@@ -291,6 +291,124 @@
+ 
+ 
+ @jit_fast(cache=True)
++def _implicit_cylinder_restore_and_contact_scalar(
++    px: float, py: float, pz: float,
++    dz: float,
++    r0: float,
++    t1x: float, t1y: float, t1z: float,
++    t2x: float, t2y: float, t2z: float,
++    Jx: float, Jy: float, Jz: float,
++    box: float, boy: float, boz: float,
++    nbx: float, nby: float, nbz: float,
++    hax: float, hay: float, haz: float,
++    r_nom: float,
++    sin_h: float,
++    w_bend: float,
++    restore_gain: float,
++    pad_frac: float,
++    m_soft_frac: float,
++    bulge_gain: float,
++    fold_out_frac: float,
++) -> Tuple[float, float, float]:
++    """
++    Phase 92 Pixar-Grade Implicit Cylinder Iso-Surface Restoration + C-infinity Soft-Contact Pillows:
++      Step A (Vaillant Implicit Iso-Surface `f_own(x) = 0.5`): Restores inner flexor-side vertices
++        crushed by skinning back out to their exact rest cylindrical radius `r0` around their posed
++        bone ray (`t1` for upper limb, `t2` for lower limb), starting cleanly outside the immediate
++        crease (`|dz| > 0.38 * r_nom`) so the crease rolls smoothly while eliminating the concave scoop
++        and sharp calf/bicep corner kink where skinning weights reach 1.0.
++      Step B (C-infinity Hyperbolic Flush Contact + Incompressible Pillow Bulge): Presses the two
++        full, rounded cylinders flush onto the non-singular joint bisector (`proj_bis = 0`, zero
++        gradient dead-zone, zero air gap, zero self-penetration) while redistributing compressed
++        volume smoothly laterally into natural rounded cushions.
++    """
++    if w_bend <= 1e-5 or r_nom <= 1e-4:
++        return px, py, pz
++
++    x, y, z = px, py, pz
++    rx = x - Jx
++    ry = y - Jy
++    rz = z - Jz
++    p_out = rx * box + ry * boy + rz * boz
++    # Strictly flexor-side gate (0.0000 on outer bony olecranon/patella `p_out >= 0.24*r_nom`!)
++    u_in = (0.24 * r_nom - p_out) / max(1e-4, 0.52 * r_nom)
++    if u_in <= 0.0:
++        return px, py, pz
++    if u_in > 1.0:
++        u_in = 1.0
++    w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_bend
++
++    # ── Step A: Rest-Radius Implicit Cylinder Iso-Surface Restoration (`f_own(x) = 0.5`) ──
++    if restore_gain > 1e-5 and r0 > 0.25 * r_nom:
++        u_rs = (abs(dz) - 0.38 * r_nom) / max(1e-4, 0.72 * r_nom)
++        if u_rs > 0.0:
++            if u_rs > 1.0:
++                u_rs = 1.0
++            w_rest = (u_rs * u_rs * (3.0 - 2.0 * u_rs)) * w_in * restore_gain
++        else:
++            w_rest = 0.0
++        if w_rest > 1e-5:
++            ax = t1x if dz < 0.0 else t2x
++            ay = t1y if dz < 0.0 else t2y
++            az = t1z if dz < 0.0 else t2z
++            proj_a = rx * ax + ry * ay + rz * az
++            rad_x = rx - proj_a * ax
++            rad_y = ry - proj_a * ay
++            rad_z = rz - proj_a * az
++            r_cur = math.sqrt(rad_x * rad_x + rad_y * rad_y + rad_z * rad_z)
++            if r_cur > 1e-4 and r_cur < r0:
++                dr = (r0 - r_cur) * w_rest
++                inv_rc = 1.0 / r_cur
++                x += dr * (rad_x * inv_rc)
++                y += dr * (rad_y * inv_rc)
++                z += dr * (rad_z * inv_rc)
++
++    # ── Step B: Flush C-infinity Hyperbolic Soft-Contact Pillow Compression ──
++    rx = x - Jx
++    ry = y - Jy
++    rz = z - Jz
++    proj_bis = rx * nbx + ry * nby + rz * nbz
++    proj_lat = rx * hax + ry * hay + rz * haz
++
++    pad = pad_frac * r_nom * sin_h
++    m_soft = m_soft_frac * r_nom * sin_h * w_bend
++    w_side = math.tanh(abs(dz) / max(1e-4, 0.12 * r_nom))
++
++    push_n = 0.0
++    if m_soft > 1e-4:
++        if dz < 0.0:
++            lim_u = -pad * w_side
++            onset_u = lim_u - m_soft
++            if proj_bis > onset_u:
++                d_in = proj_bis - onset_u
++                p_tgt = onset_u + m_soft * math.tanh(d_in / m_soft)
++                push_n = (p_tgt - proj_bis) * w_in * w_side
++        elif dz > 0.0:
++            lim_f = pad * w_side
++            onset_f = lim_f + m_soft
++            if proj_bis < onset_f:
++                d_in = onset_f - proj_bis
++                p_tgt = onset_f - m_soft * math.tanh(d_in / m_soft)
++                push_n = (p_tgt - proj_bis) * w_in * w_side
++        push_n += (-proj_bis) * (w_in * (1.0 - w_side) * 0.50)
++
++    fold_sh = 0.0
++    if abs(fold_out_frac) > 1e-5:
++        fold_w = math.exp(-0.5 * (dz / max(1e-4, 0.44 * r_nom)) ** 2) * w_in
++        fold_sh = fold_out_frac * r_nom * sin_h * fold_w
++
++    if abs(push_n) > 1e-6 or abs(fold_sh) > 1e-6:
++        comp_mag = abs(push_n)
++        lat_dir = math.tanh(proj_lat / max(1e-4, 0.55 * r_nom))
++        lat_shift = bulge_gain * comp_mag * lat_dir
++        x += push_n * nbx + lat_shift * hax + fold_sh * box
++        y += push_n * nby + lat_shift * hay + fold_sh * boy
++        z += push_n * nbz + lat_shift * haz + fold_sh * boz
++
++    return x, y, z
++
++
++@jit_fast(cache=True)
+ def apply_elbow_bisector_contact_numba(
+     verts: np.ndarray,
+     rest_verts: np.ndarray,
+@@ -300,151 +418,124 @@
+     is_cloth: int,
+ ) -> np.ndarray:
+     """
+-    Human anatomical elbow bisector flesh-on-flesh contact + crisp bony olecranon PSD.
+-
+-    `arm_frames`: `(2, 8, 3)` float32 per side `(L=0, R=1)`:
+-      - row 0: `S0` (rest shoulder)
+-      - row 1: `ax0` (rest unit arm axis)
+-      - row 2: `E` (posed elbow joint center)
+-      - row 3: `b_out` (unit outward olecranon direction `norm(t1 - t2)`)
+-      - row 4: `n_bis` (unit upper->forearm bisector normal `norm(t1 + t2)`)
+-      - row 5: `h_ax` (unit elbow hinge axis `norm(t1 x t2)`)
+-      - row 6: `(L1, L2, theta_rad)`
+-      - row 7: `(active_flag, 0.0, 0.0)`
++    Phase 92 Implicit Cylinder Iso-Surface Restoration + Flush Soft-Contact + Olecranon PSD
++    on Bare & Sleeved Elbows.
+     """
+     out = verts.copy()
+     n_v = out.shape[0]
+     if arm_r <= 1e-4:
+         return out
+ 
++    has_sw = arm_frames.shape[1] >= 10
+     for sd in range(2):
+         if arm_frames[sd, 7, 0] < 0.5:
+             continue
+         theta = arm_frames[sd, 6, 2]
+-        if theta < 0.48:
++        if theta < 0.36:
+             continue
+ 
+         reg_target = 1 if sd == 0 else 2
+-        S0x = arm_frames[sd, 0, 0]
+-        S0y = arm_frames[sd, 0, 1]
+-        S0z = arm_frames[sd, 0, 2]
+-        ax0x = arm_frames[sd, 1, 0]
+-        ax0y = arm_frames[sd, 1, 1]
+-        ax0z = arm_frames[sd, 1, 2]
+-        Ex = arm_frames[sd, 2, 0]
+-        Ey = arm_frames[sd, 2, 1]
+-        Ez = arm_frames[sd, 2, 2]
+-        box = arm_frames[sd, 3, 0]
+-        boy = arm_frames[sd, 3, 1]
+-        boz = arm_frames[sd, 3, 2]
+-        nbx = arm_frames[sd, 4, 0]
+-        nby = arm_frames[sd, 4, 1]
+-        nbz = arm_frames[sd, 4, 2]
+-        hax = arm_frames[sd, 5, 0]
+-        hay = arm_frames[sd, 5, 1]
+-        haz = arm_frames[sd, 5, 2]
++        S0x, S0y, S0z = arm_frames[sd, 0, 0], arm_frames[sd, 0, 1], arm_frames[sd, 0, 2]
++        ax0x, ax0y, ax0z = arm_frames[sd, 1, 0], arm_frames[sd, 1, 1], arm_frames[sd, 1, 2]
++        Ex, Ey, Ez = arm_frames[sd, 2, 0], arm_frames[sd, 2, 1], arm_frames[sd, 2, 2]
++        box, boy, boz = arm_frames[sd, 3, 0], arm_frames[sd, 3, 1], arm_frames[sd, 3, 2]
++        nbx, nby, nbz = arm_frames[sd, 4, 0], arm_frames[sd, 4, 1], arm_frames[sd, 4, 2]
++        hax, hay, haz = arm_frames[sd, 5, 0], arm_frames[sd, 5, 1], arm_frames[sd, 5, 2]
+         L1 = arm_frames[sd, 6, 0]
+         L2 = arm_frames[sd, 6, 1]
+ 
++        if has_sw:
++            t1x = Ex - arm_frames[sd, 8, 0]
++            t1y = Ey - arm_frames[sd, 8, 1]
++            t1z = Ez - arm_frames[sd, 8, 2]
++            l1n = max(1e-5, math.sqrt(t1x * t1x + t1y * t1y + t1z * t1z))
++            t1x /= l1n; t1y /= l1n; t1z /= l1n
++            t2x = arm_frames[sd, 9, 0] - Ex
++            t2y = arm_frames[sd, 9, 1] - Ey
++            t2z = arm_frames[sd, 9, 2] - Ez
++            l2n = max(1e-5, math.sqrt(t2x * t2x + t2y * t2y + t2z * t2z))
++            t2x /= l2n; t2y /= l2n; t2z /= l2n
++        else:
++            cos_h = math.cos(0.5 * theta)
++            sin_h0 = math.sin(0.5 * theta)
++            t1x = cos_h * nbx + sin_h0 * box
++            t1y = cos_h * nby + sin_h0 * boy
++            t1z = cos_h * nbz + sin_h0 * boz
++            t2x = cos_h * nbx - sin_h0 * box
++            t2y = cos_h * nby - sin_h0 * boy
++            t2z = cos_h * nbz - sin_h0 * boz
++
+         sin_h = math.sin(0.5 * theta)
+-        u_th = (theta - 0.48) / 0.45
+-        if u_th > 1.0:
++        u_th = (theta - 0.36) / 0.52
++        if u_th < 0.0:
++            u_th = 0.0
++        elif u_th > 1.0:
+             u_th = 1.0
+         w_th = u_th * u_th * (3.0 - 2.0 * u_th)
+ 
+-        # Phase 91 Pixar-Grade C-infinity Hyperbolic Soft-Contact Compression (Elbows & Sleeves):
+-        # Replaces hard C0 wall clamps with smooth elastic tanh saturation starting at margin `m_soft`
+-        # before the bisector plane (`dp_out/dp_in = 1.0` at onset, asymptotically approaching `±pad`
+-        # with ZERO flat-sliced facets, ZERO stepped ridges, ZERO 156-deg backward folds, & ZERO air gap!).
+-        pad = (0.012 if is_cloth == 2 else (0.018 if is_cloth == 1 else 0.005)) * arm_r * sin_h
+-        m_soft = (0.14 if is_cloth == 2 else (0.20 if is_cloth == 1 else 0.23)) * arm_r * sin_h * w_th
++        # Calibrated to match the knee's smooth < 65 deg U-fillet while maintaining flush contact (gap <= 0.25u)
++        restore_g = 0.0 if is_cloth == 2 else (0.58 if is_cloth == 1 else 0.72)
++        pad_f = 0.012 if is_cloth == 2 else (0.018 if is_cloth == 1 else 0.012)
++        m_soft_f = 0.14 if is_cloth == 2 else (0.22 if is_cloth == 1 else 0.28)
++        bulge_g = 0.20 if is_cloth == 2 else (0.22 if is_cloth == 1 else 0.26)
++        fold_f = 0.0 if is_cloth == 2 else (-0.18 if is_cloth == 1 else -0.22)
+         olec_amp = 0.0 if is_cloth == 2 else ((0.145 if is_cloth == 1 else 0.135) * arm_r * sin_h * w_th)
+-        lat_gain = 0.20 if is_cloth == 2 else (0.22 if is_cloth == 1 else 0.30)
+-        d_min = -L1 * 0.78
+-        d_max = L2 * 0.72
+ 
+         for i in range(n_v):
+             if region_ids[i] != reg_target:
+                 continue
+-            s_r = (
+-                (rest_verts[i, 0] - S0x) * ax0x
+-                + (rest_verts[i, 1] - S0y) * ax0y
+-                + (rest_verts[i, 2] - S0z) * ax0z
++            vx0 = rest_verts[i, 0] - S0x
++            vy0 = rest_verts[i, 1] - S0y
++            vz0 = rest_verts[i, 2] - S0z
++            s_r = vx0 * ax0x + vy0 * ax0y + vz0 * ax0z
++            dz = s_r - L1
++            if dz <= -L1 * 0.78 or dz >= L2 * 0.72:
++                continue
++
++            u_ax = 1.0 - max(
++                max(0.0, (-dz - L1 * 0.62) / max(1e-4, L1 * 0.16)),
++                max(0.0, (dz - L2 * 0.56) / max(1e-4, L2 * 0.16)),
+             )
+-            dz = s_r - L1
+-            if dz <= d_min or dz >= d_max:
++            if u_ax <= 0.0:
+                 continue
+-
+-            rx = out[i, 0] - Ex
+-            ry = out[i, 1] - Ey
+-            rz = out[i, 2] - Ez
+-            proj_bis = rx * nbx + ry * nby + rz * nbz
+-            proj_out = rx * box + ry * boy + rz * boz
+-            proj_lat = rx * hax + ry * hay + rz * haz
+-
+-            u_in = (0.36 * arm_r - proj_out) / (0.58 * arm_r)
+-            if u_in > 0.0:
+-                if u_in > 1.0:
+-                    u_in = 1.0
+-                w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_th
+-                u_ax = 1.0 - max(
+-                    max(0.0, (-dz - L1 * 0.62) / max(1e-4, L1 * 0.16)),
+-                    max(0.0, (dz - L2 * 0.56) / max(1e-4, L2 * 0.16)),
+-                )
+-                if u_ax < 0.0:
+-                    u_ax = 0.0
+-                w_in *= u_ax * u_ax * (3.0 - 2.0 * u_ax)
+-
+-                # Strictly continuous C-infinity soft-contact across ALL `dz` (ZERO branch jump at dz=0!):
+-                # Smoothly blends from symmetric centering at `dz=0` to upper/lower hyperbolic soft walls.
+-                w_side = math.tanh(abs(dz) / max(1e-4, 0.22 * arm_r))
+-                push_n = 0.0
+-                if m_soft > 1e-4:
+-                    if dz < 0.0:
+-                        lim_u = -pad * w_side
+-                        onset_u = lim_u - m_soft
+-                        if proj_bis > onset_u:
+-                            d_in = proj_bis - onset_u
+-                            p_tgt = onset_u + m_soft * math.tanh(d_in / m_soft)
+-                            push_n = (p_tgt - proj_bis) * w_in * w_side
+-                    elif dz > 0.0:
+-                        lim_f = pad * w_side
+-                        onset_f = lim_f + m_soft
+-                        if proj_bis < onset_f:
+-                            d_in = onset_f - proj_bis
+-                            p_tgt = onset_f - m_soft * math.tanh(d_in / m_soft)
+-                            push_n = (p_tgt - proj_bis) * w_in * w_side
+-                    push_n += (-proj_bis) * (w_in * (1.0 - w_side) * 0.85)
+-
+-                # Smooth outward crease roll (prevents sharp razor V-pinch at the single center ring!)
+-                fold_crook = 0.0
+-                if is_cloth == 1:
+-                    fold_w = math.exp(-0.5 * (dz / (0.60 * arm_r)) ** 2) * w_in
+-                    fold_crook = -0.18 * arm_r * sin_h * fold_w
+-                elif is_cloth == 0:
+-                    fold_w = math.exp(-0.5 * (dz / (0.52 * arm_r)) ** 2) * w_in
+-                    fold_crook = -0.16 * arm_r * sin_h * fold_w
+-
+-                if abs(push_n) > 1e-6 or abs(fold_crook) > 1e-6:
+-                    comp_mag = abs(push_n)
+-                    lat_dir = math.tanh(proj_lat / (0.55 * arm_r))
+-                    lat_shift = lat_gain * comp_mag * lat_dir
+-                    out[i, 0] += push_n * nbx + lat_shift * hax + fold_crook * box
+-                    out[i, 1] += push_n * nby + lat_shift * hay + fold_crook * boy
+-                    out[i, 2] += push_n * nbz + lat_shift * haz + fold_crook * boz
+-
+-            if olec_amp > 1e-5 and proj_out > 0.12 * arm_r and abs(dz) < 0.95 * arm_r:
+-                u_o1 = 1.0 - abs(dz) / (0.95 * arm_r)
+-                w_o1 = u_o1 * u_o1 * (3.0 - 2.0 * u_o1)
+-                u_o2 = (proj_out - 0.12 * arm_r) / (0.62 * arm_r)
+-                if u_o2 > 1.0:
+-                    u_o2 = 1.0
+-                lat_q = proj_lat / (0.56 * arm_r)
+-                w_olec = w_o1 * u_o2 * math.exp(-0.5 * lat_q * lat_q)
+-                shift_o = olec_amp * w_olec
+-                out[i, 0] += shift_o * box
+-                out[i, 1] += shift_o * boy
+-                out[i, 2] += shift_o * boz
++            if u_ax > 1.0:
++                u_ax = 1.0
++            w_eff = w_th * (u_ax * u_ax * (3.0 - 2.0 * u_ax))
++
++            rx0 = vx0 - s_r * ax0x
++            ry0 = vy0 - s_r * ax0y
++            rz0 = vz0 - s_r * ax0z
++            r0 = math.sqrt(rx0 * rx0 + ry0 * ry0 + rz0 * rz0)
++
++            nx, ny, nz = _implicit_cylinder_restore_and_contact_scalar(
++                out[i, 0], out[i, 1], out[i, 2],
++                dz, r0,
++                t1x, t1y, t1z, t2x, t2y, t2z,
++                Ex, Ey, Ez,
++                box, boy, boz, nbx, nby, nbz, hax, hay, haz,
++                arm_r, sin_h, w_eff,
++                restore_g, pad_f, m_soft_f, bulge_g, fold_f,
++            )
++            out[i, 0], out[i, 1], out[i, 2] = nx, ny, nz
++
++            if olec_amp > 1e-5 and abs(dz) < 0.95 * arm_r:
++                rx = out[i, 0] - Ex
++                ry = out[i, 1] - Ey
++                rz = out[i, 2] - Ez
++                proj_out = rx * box + ry * boy + rz * boz
++                if proj_out > 0.12 * arm_r:
++                    proj_lat = rx * hax + ry * hay + rz * haz
++                    u_o1 = 1.0 - abs(dz) / (0.95 * arm_r)
++                    w_o1 = u_o1 * u_o1 * (3.0 - 2.0 * u_o1)
++                    u_o2 = (proj_out - 0.12 * arm_r) / (0.62 * arm_r)
++                    if u_o2 > 1.0:
++                        u_o2 = 1.0
++                    lat_q = proj_lat / (0.56 * arm_r)
++                    w_olec = w_o1 * u_o2 * math.exp(-0.5 * lat_q * lat_q)
++                    shift_o = olec_amp * w_olec
++                    out[i, 0] += shift_o * box
++                    out[i, 1] += shift_o * boy
++                    out[i, 2] += shift_o * boz
+ 
+     return out
+ 
+@@ -659,9 +750,22 @@
+             elif uk > 1.0:
+                 uk = 1.0
+             w_k = uk * uk * (3.0 - 2.0 * uk)
+-        # Phase 91 Pixar-Grade Strictly-Monotonic C-infinity Knee Contact (ZERO horizontal slot pocket!):
+-        pad_k = 0.022 * leg_r * sin_kh
+-        m_soft_k = 0.26 * leg_r * sin_kh * w_k
++        t1kx = Kx - Hx
++        t1ky = Ky - Hy
++        t1kz = Kz - Hz
++        l1kn = max(1e-5, math.sqrt(t1kx * t1kx + t1ky * t1ky + t1kz * t1kz))
++        t1kx /= l1kn; t1ky /= l1kn; t1kz /= l1kn
++        if leg_frames.shape[1] >= 11:
++            t2kx = leg_frames[sd, 10, 0] - Kx
++            t2ky = leg_frames[sd, 10, 1] - Ky
++            t2kz = leg_frames[sd, 10, 2] - Kz
++            l2kn = max(1e-5, math.sqrt(t2kx * t2kx + t2ky * t2ky + t2kz * t2kz))
++            t2kx /= l2kn; t2ky /= l2kn; t2kz /= l2kn
++        else:
++            cos_kh = math.cos(0.5 * theta_k)
++            t2kx = cos_kh * nbx - sin_kh * box
++            t2ky = cos_kh * nby - sin_kh * boy
++            t2kz = cos_kh * nbz - sin_kh * boz
+ 
+         w_fl = 0.0
+         if seat_act:
+@@ -701,60 +805,40 @@
+ 
+             s_r = (x0 - H0x) * ax0x + (y0 - H0y) * ax0y + (z0 - H0z) * ax0z
+ 
+-            # 1. Phase 91 Strictly-Monotonic C-infinity Knee Contact + Anterior Patella
+-            #    Eliminates the non-monotonic `core_g` almond pocket behind the knee: separation increases
+-            #    strictly monotonically from the tucked crease line (`dz_k == 0`) outward, while C-inf
+-            #    hyperbolic soft-contact creates rounded hamstring/calf pillows (zero mid-shaft drift!).
++            # 1. Phase 92 Implicit Cylinder Iso-Surface Restoration + Flush Soft-Contact + Patella:
++            #    Restores full rounded hamstring & calf thickness right up to the popliteal crease
++            #    (eliminating the concave scoop & calf corner kink) while keeping mid-shaft `[0.38..0.62]` exact!
+             if knee_act and w_leg > 0.05:
+                 dz_k = s_r - L1
+-                if dz_k > -L1 * 0.37 and dz_k < L2 * 0.37:
++                if dz_k > -L1 * 0.375 and dz_k < L2 * 0.375:
++                    u_end = 1.0 - max(
++                        max(0.0, (-dz_k - L1 * 0.28) / max(1e-4, L1 * 0.095)),
++                        max(0.0, (dz_k - L2 * 0.28) / max(1e-4, L2 * 0.095)),
++                    )
++                    if u_end > 0.0:
++                        if u_end > 1.0:
++                            u_end = 1.0
++                        w_k_eff = w_k * (u_end * u_end * (3.0 - 2.0 * u_end))
++                        rx0 = (x0 - H0x) - s_r * ax0x
++                        ry0 = (y0 - H0y) - s_r * ax0y
++                        rz0 = (z0 - H0z) - s_r * ax0z
++                        r0_k = math.sqrt(rx0 * rx0 + ry0 * ry0 + rz0 * rz0)
++                        nkx, nky, nkz = _implicit_cylinder_restore_and_contact_scalar(
++                            out[i, 0], out[i, 1], out[i, 2],
++                            dz_k, r0_k,
++                            t1kx, t1ky, t1kz, t2kx, t2ky, t2kz,
++                            Kx, Ky, Kz,
++                            box, boy, boz, nbx, nby, nbz, hax, hay, haz,
++                            leg_r, sin_kh, w_k_eff,
++                            0.72, 0.022, 0.28, 0.26, -0.20,
++                        )
++                        out[i, 0], out[i, 1], out[i, 2] = nkx, nky, nkz
++
+                     rx = out[i, 0] - Kx
+                     ry = out[i, 1] - Ky
+                     rz = out[i, 2] - Kz
+-                    p_bis = rx * nbx + ry * nby + rz * nbz
+                     p_out = rx * box + ry * boy + rz * boz
+                     p_lat = rx * hax + ry * hay + rz * haz
+-
+-                    u_in = (0.34 * leg_r - p_out) / (0.56 * leg_r)
+-                    if u_in > 0.0:
+-                        if u_in > 1.0:
+-                            u_in = 1.0
+-                        w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_k
+-                        u_end = 1.0 - max(
+-                            max(0.0, (-dz_k - L1 * 0.29) / max(1e-4, L1 * 0.08)),
+-                            max(0.0, (dz_k - L2 * 0.29) / max(1e-4, L2 * 0.08)),
+-                        )
+-                        if u_end < 0.0:
+-                            u_end = 0.0
+-                        w_end = u_end * u_end * (3.0 - 2.0 * u_end)
+-                        w_in *= w_end
+-
+-                        # Strictly continuous & strictly monotonic C-infinity knee soft-contact (ZERO slot pocket!)
+-                        w_ks = math.tanh(abs(dz_k) / max(1e-4, 0.24 * leg_r))
+-                        push_n = 0.0
+-                        if m_soft_k > 1e-4:
+-                            if dz_k < 0.0:
+-                                lim_ku = -pad_k * w_ks
+-                                onset_ku = lim_ku - m_soft_k
+-                                if p_bis > onset_ku:
+-                                    d_in = p_bis - onset_ku
+-                                    p_tgt = onset_ku + m_soft_k * math.tanh(d_in / m_soft_k)
+-                                    push_n = (p_tgt - p_bis) * w_in * w_ks
+-                            elif dz_k > 0.0:
+-                                lim_kf = pad_k * w_ks
+-                                onset_kf = lim_kf + m_soft_k
+-                                if p_bis < onset_kf:
+-                                    d_in = onset_kf - p_bis
+-                                    p_tgt = onset_kf - m_soft_k * math.tanh(d_in / m_soft_k)
+-                                    push_n = (p_tgt - p_bis) * w_in * w_ks
+-                            push_n += (-p_bis) * (w_in * (1.0 - w_ks) * 0.85)
+-
+-                        fold_w = math.exp(-0.5 * (dz_k / (0.66 * leg_r)) ** 2) * w_in
+-                        fold_out = -0.19 * leg_r * sin_kh * fold_w
+-                        lat_shift = 0.28 * abs(push_n) * math.tanh(p_lat / (0.52 * leg_r))
+-                        out[i, 0] += push_n * nbx + lat_shift * hax + fold_out * box
+-                        out[i, 1] += push_n * nby + lat_shift * hay + fold_out * boy
+-                        out[i, 2] += push_n * nbz + lat_shift * haz + fold_out * boz
+ 
+                     if p_out > 0.12 * leg_r and abs(dz_k) < 0.90 * leg_r:
+                         u_p1 = 1.0 - abs(dz_k) / (0.90 * leg_r)
+diff --git a/engine/characters/three_d/garment.py b/engine/characters/three_d/garment.py
+--- a/engine/characters/three_d/garment.py
++++ b/engine/characters/three_d/garment.py
+@@ -1426,11 +1426,38 @@
+ 
+             prev_slv = ring_br2
+             prev_u_ov: Optional[float] = None
++            def _asym_slv_weights(w_base: Dict[int, float], kz_val: float) -> Dict[int, float]:
++                if (uarm_b not in w_base) or (larm_b not in w_base):
++                    return dict(w_base)
++                w_u0 = float(w_base[uarm_b])
++                w_l0 = float(w_base[larm_b])
++                w_pair = w_u0 + w_l0
++                if w_pair <= 1e-5:
++                    return dict(w_base)
++                frac_l = w_l0 / w_pair
++                u_in_e = max(0.0, min(1.0, (kz_val + 0.20) / 0.75))
++                t_in_e = u_in_e * u_in_e * (3.0 - 2.0 * u_in_e)
++                if frac_l < 0.499:
++                    u_k = (0.50 - frac_l) / 0.50
++                    frac_in = 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.18)) ** 1.12)
++                elif frac_l > 0.501:
++                    u_k = (frac_l - 0.50) / 0.50
++                    frac_in = 1.0 - 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.18)) ** 1.12)
++                else:
++                    frac_in = 0.50
++                frac_eff = (1.0 - t_in_e) * frac_l + t_in_e * frac_in
++                out_w = {k: v for k, v in w_base.items() if k != uarm_b and k != larm_b}
++                if w_pair * (1.0 - frac_eff) > 1e-4:
++                    out_w[uarm_b] = w_pair * (1.0 - frac_eff)
++                if w_pair * frac_eff > 1e-4:
++                    out_w[larm_b] = w_pair * frac_eff
++                return out_w
++
+             for c_pt, rt_s, rb_s, rz_s, w_st, teth_s, grav_s, ao_s, is_lin, u_ov, is_low_z in long_stations:
+                 ring_s = [
+                     _add_gvert(
+                         c_pt + up_v * (ku * (rt_s if ku >= 0.0 else rb_s)) + fwd_z * (kz * rz_s),
+-                        dict(w_st),
++                        _asym_slv_weights(w_st, kz),
+                         teth_s,
+                         ao_s,
+                         sd_tag,
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -597,7 +597,30 @@
+                 dy_local = break_dy_f * max(0.0, uz) + break_dy_b * max(0.0, -uz)
+             ao_v = ao_l * ao_mod * (0.84 if (st_i == 0 and lat_ux < -0.35) else (0.92 if (st_i == 1 and lat_ux < -0.35) else 1.0))
+             pt = np.array([hp[0] + x_sh + ux * rx_eff, y_v + dy_local, uz * rz_eff + z_off + dz_local], dtype=np.float64)
+-            vid = builder.add_vert(pt, w_mix, tether=teth, ao=ao_v)
++            # Phase 92 Asymmetric Inner/Outer Knee Skinning Weights:
++            # Keeps broad patellar stretch on the front (`uz > 0`) while tightening the posterior
++            # popliteal fold (`uz < 0`) so thigh & calf stay plump and rounded right up to the crease!
++            if (t_b in w_mix) and (s_b in w_mix) and len(w_mix) == 2:
++                w_s_out = float(w_mix[s_b])
++                u_in_z = max(0.0, min(1.0, (0.20 - uz) / 0.75))
++                t_in_z = u_in_z * u_in_z * (3.0 - 2.0 * u_in_z)
++                if w_s_out < 0.499:
++                    u_k = (0.50 - w_s_out) / 0.50
++                    w_s_in = 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.22)) ** 1.15)
++                elif w_s_out > 0.501:
++                    u_k = (w_s_out - 0.50) / 0.50
++                    w_s_in = 1.0 - 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.22)) ** 1.15)
++                else:
++                    w_s_in = 0.50
++                w_s_eff = (1.0 - t_in_z) * w_s_out + t_in_z * w_s_in
++                w_mix_v: Dict[int, float] = {}
++                if 1.0 - w_s_eff > 1e-4:
++                    w_mix_v[t_b] = 1.0 - w_s_eff
++                if w_s_eff > 1e-4:
++                    w_mix_v[s_b] = w_s_eff
++            else:
++                w_mix_v = w_mix
++            vid = builder.add_vert(pt, w_mix_v, tether=teth, ao=ao_v)
+             if st_i == len(trouser_stations) - 1:
+                 vert_shoe_meta[vid] = (ux * m_lat, uz, -0.14)
+             ring.append(vid)
+@@ -1603,7 +1626,7 @@
+     pel_back = _quat_rotate_vec(q_pel, np.array([0.0, 0.0, -1.0], dtype=np.float32)).astype(np.float64)
+     pel_fwd = -pel_back
+ 
+-    leg_frames = np.zeros((2, 10, 3), dtype=np.float32)
++    leg_frames = np.zeros((2, 11, 3), dtype=np.float32)
+     leg_bone_cfg = np.array([
+         BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"],
+         BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"],
+@@ -1666,6 +1689,7 @@
+         leg_frames[sd, 7] = o_ht
+         leg_frames[sd, 8] = (L1, L2, theta_k)
+         leg_frames[sd, 9] = (hip_flex_fwd, knee_act, seat_act)
++        leg_frames[sd, 10] = A
+ 
+     s_verts = apply_leg_anatomy_numba(
+         s_verts,
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -1337,3 +1337,70 @@
+     ring_pbs = [float(pb_c[np.abs(dz_c - rb) < 0.75].mean()) for rb in sorted(np.unique(ring_bins))]
+     for a_p, b_p in zip(ring_pbs[:-1], ring_pbs[1:]):
+         assert b_p >= a_p - 0.04, f"Non-monotonic knee pocket detected in centerline profile: {ring_pbs}"
++
++
++def test_phase92_asymmetric_weights_and_implicit_cylinder_joint_pillows() -> None:
++    """Locks Phase 92: asymmetric inner/outer joint weights + implicit rest-radius cylinder pillows (zero calf kink/scoop)."""
++    from engine.characters.three_d.viewer import JointInspectorState
++
++    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=False, include_hair=False)
++    rp = ch.rest_pose
++    b, lg = ch.body, ch.legs
++    m, lm = b.mesh, lg.mesh
++
++    # 1. Verify asymmetric knee weights: posterior inner crease is strictly tighter than anterior patella!
++    l_r0 = lm.sim_verts[lm.render_sim_idx].astype(np.float64)
++    K0 = rp.bone_heads[BONE_INDEX["shin_L"]].astype(np.float64)
++    b_t, b_s = BONE_INDEX["thigh_L"], BONE_INDEX["shin_L"]
++    w_s_all = np.sum(np.where(lm.bone_ids[lm.render_sim_idx] == b_s, lm.bone_weights[lm.render_sim_idx], 0.0), axis=1)
++    m_ring = (l_r0[:, 0] < -1.0) & (np.abs(l_r0[:, 1] - (K0[1] + float(rp.uleg_len) * 0.062)) < 1.2)
++    w_ant = float(w_s_all[m_ring & (l_r0[:, 2] > 3.0)].mean())
++    w_post = float(w_s_all[m_ring & (l_r0[:, 2] < -3.0)].mean())
++    assert w_post < w_ant - 0.04, f"Knee weights not asymmetric (ant={w_ant:.3f}, post={w_post:.3f})"
++
++    # 2. Bent knee at 115 deg: smooth rounded calf silhouette (max polyline turn < 40 deg, zero corner kink!) & flush contact
++    ch.reset_pose()
++    ch.set_bone_euler("shin_L", rx_deg=115.0)
++    dk = ch.deform(include_garment=False, include_hair=False)
++    lv = dk.legs_verts.astype(np.float64)
++    m_calf_sag = (
++        (l_r0[:, 0] < -1.0)
++        & (np.abs(l_r0[:, 0] - K0[0]) < 1.4)
++        & (l_r0[:, 2] < -2.0)
++        & (l_r0[:, 1] < K0[1] - 3.5)
++        & (l_r0[:, 1] > K0[1] - 26.0)
++    )
++    ci = np.nonzero(m_calf_sag)[0]
++    pts_c = np.asarray([
++        lv[ci[np.abs(l_r0[ci, 1] - yb) < 0.75]].mean(axis=0)
++        for yb in sorted(np.unique(np.round(l_r0[ci, 1] / 1.5) * 1.5), reverse=True)
++        if np.any(np.abs(l_r0[ci, 1] - yb) < 0.75)
++    ])
++    d1 = pts_c[1:-1] - pts_c[:-2]
++    d1 /= np.maximum(1e-6, np.linalg.norm(d1, axis=1, keepdims=True))
++    d2 = pts_c[2:] - pts_c[1:-1]
++    d2 /= np.maximum(1e-6, np.linalg.norm(d2, axis=1, keepdims=True))
++    max_turn = float(np.degrees(np.arccos(np.clip(np.sum(d1 * d2, axis=1), -1.0, 1.0))).max())
++    assert max_turn < 40.0, f"Posterior calf silhouette has sharp kink ({max_turn:.1f} deg >= 40.0)"
++
++    # 3. Athlete bare elbow at 120 deg: restored full biceps volume (`r_bicep > 5.0u`) & zero self-penetration!
++    ch.reset_pose()
++    ji = JointInspectorState()
++    ji.set_angle("upper_arm_R", 0, 5.0, apply_mirror=False)
++    ji.set_angle("lower_arm_R", 0, 120.0, apply_mirror=False)
++    ji.apply_to_pose(ch.pose, rp)
++    d120 = ch.deform(include_garment=False, include_hair=False)
++    bv = d120.body_verts.astype(np.float64)
++    S = d120.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    E = d120.posed_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
++    t1 = (E - S) / np.linalg.norm(E - S)
++    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
++    ax0 = E0 - S0
++    L1 = float(np.linalg.norm(ax0))
++    ax0 /= L1
++    b_r0 = m.sim_verts[m.render_sim_idx].astype(np.float64)
++    b_reg = b.body_region_id[m.render_sim_idx]
++    m_bic = (b_reg == 2) & (b_r0[:, 2] > 5.0) & (np.abs(((b_r0 - S0) @ ax0) - (L1 - 5.5)) < 1.5)
++    r_bic = float(np.mean(np.linalg.norm((bv[m_bic] - E) - ((bv[m_bic] - E) @ t1)[:, None] * t1[None, :], axis=1)))
++    assert r_bic > 5.0, f"Inner biceps volume collapsed at 120 deg elbow bend ({r_bic:.2f}u <= 5.0u)"

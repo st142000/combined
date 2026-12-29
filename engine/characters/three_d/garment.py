@@ -1426,11 +1426,38 @@ def build_garment_shell(
 
             prev_slv = ring_br2
             prev_u_ov: Optional[float] = None
+            def _asym_slv_weights(w_base: Dict[int, float], kz_val: float) -> Dict[int, float]:
+                if (uarm_b not in w_base) or (larm_b not in w_base):
+                    return dict(w_base)
+                w_u0 = float(w_base[uarm_b])
+                w_l0 = float(w_base[larm_b])
+                w_pair = w_u0 + w_l0
+                if w_pair <= 1e-5:
+                    return dict(w_base)
+                frac_l = w_l0 / w_pair
+                u_in_e = max(0.0, min(1.0, (kz_val + 0.20) / 0.75))
+                t_in_e = u_in_e * u_in_e * (3.0 - 2.0 * u_in_e)
+                if frac_l < 0.499:
+                    u_k = (0.50 - frac_l) / 0.50
+                    frac_in = 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.18)) ** 1.12)
+                elif frac_l > 0.501:
+                    u_k = (frac_l - 0.50) / 0.50
+                    frac_in = 1.0 - 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.18)) ** 1.12)
+                else:
+                    frac_in = 0.50
+                frac_eff = (1.0 - t_in_e) * frac_l + t_in_e * frac_in
+                out_w = {k: v for k, v in w_base.items() if k != uarm_b and k != larm_b}
+                if w_pair * (1.0 - frac_eff) > 1e-4:
+                    out_w[uarm_b] = w_pair * (1.0 - frac_eff)
+                if w_pair * frac_eff > 1e-4:
+                    out_w[larm_b] = w_pair * frac_eff
+                return out_w
+
             for c_pt, rt_s, rb_s, rz_s, w_st, teth_s, grav_s, ao_s, is_lin, u_ov, is_low_z in long_stations:
                 ring_s = [
                     _add_gvert(
                         c_pt + up_v * (ku * (rt_s if ku >= 0.0 else rb_s)) + fwd_z * (kz * rz_s),
-                        dict(w_st),
+                        _asym_slv_weights(w_st, kz),
                         teth_s,
                         ao_s,
                         sd_tag,

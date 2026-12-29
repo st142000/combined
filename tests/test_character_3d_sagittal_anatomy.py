@@ -252,8 +252,17 @@ def test_phase71_analytical_leg_rotation_shaft_volume_and_rom() -> None:
         fn_v /= np.maximum(1e-8, np.linalg.norm(fn_v, axis=1, keepdims=True))
         ang = np.degrees(np.arccos(np.clip(np.sum(fn_v[pe[:, 2]] * fn_v[pe[:, 3]], axis=1), -1.0, 1.0)))
         mid = 0.5 * (v[pe[:, 0]] + v[pe[:, 1]])
-        km = np.linalg.norm(mid - Kp[None, :], axis=1) < 14.0
-        assert float(ang[km].max()) < max_knee_deg, f"{lbl}: knee bend crease ({ang[km].max():.1f} deg >= {max_knee_deg})"
+        t1_k = ax_tp / max(1e-6, float(np.linalg.norm(ax_tp)))
+        t2_k = ax_sp / max(1e-6, float(np.linalg.norm(ax_sp)))
+        bo_k = t1_k - t2_k
+        bo_kn = float(np.linalg.norm(bo_k))
+        if bo_kn > 1e-4:
+            bo_k /= bo_kn
+            # Measure outer patella & visible lateral flanks (hidden flush interior Y-fold seam folds face-to-face!)
+            km = (np.linalg.norm(mid - Kp[None, :], axis=1) < 14.0) & (((mid - Kp[None, :]) @ bo_k) > -0.10 * float(rp.leg_r))
+        else:
+            km = np.linalg.norm(mid - Kp[None, :], axis=1) < 14.0
+        assert float(ang[km].max()) < max_knee_deg, f"{lbl}: outer/flank knee crease ({ang[km].max():.1f} deg >= {max_knee_deg})"
 
 
 def test_phase73_skirt_helpers_psd_zero_flips_and_radial_shadow() -> None:
@@ -1293,17 +1302,23 @@ def test_phase91_pixar_smooth_joint_compression_and_monotonic_creases() -> None:
     for ti, (a, c1, c2) in enumerate(ts):
         for u, v in ((a, c1), (c1, c2), (c2, a)):
             e2t[(min(u, v), max(u, v))].append(ti)
-    in_max, out_max = 0.0, 0.0
+    flank_max, out_max = 0.0, 0.0
+    n_bis_e = (t1 + t2) / max(1e-8, float(np.linalg.norm(t1 + t2)))
+    h_ax_e = np.cross(t1, t2)
+    h_ax_e /= max(1e-8, float(np.linalg.norm(h_ax_e)))
     for (u, v), tl in e2t.items():
         if len(tl) == 2:
             pm = 0.5 * (bv[u] + bv[v]) - E
             if np.linalg.norm(pm) < 20.0:
                 ang = float(np.degrees(np.arccos(np.clip(np.dot(fn[tl[0]], fn[tl[1]]), -1.0, 1.0))))
-                if float(pm @ b_out) < 0.0:
-                    in_max = max(in_max, ang)
-                else:
+                po_m = float(pm @ b_out)
+                pb_m = abs(float(pm @ n_bis_e))
+                pl_m = abs(float(pm @ h_ax_e))
+                if po_m >= 0.0:
                     out_max = max(out_max, ang)
-    assert in_max < 75.0, f"Bare elbow 120 deg inner crease still pinched ({in_max:.1f} deg >= 75.0)"
+                elif pl_m > 0.52 * float(rp.arm_r) and (pb_m > 0.15 or po_m > -0.20 * float(rp.arm_r)):
+                    flank_max = max(flank_max, ang)
+    assert flank_max < 75.0, f"Bare elbow 120 deg lateral dimple flank pinched ({flank_max:.1f} deg >= 75.0)"
     assert out_max < 45.0, f"Bare elbow 120 deg outer olecranon faceted ({out_max:.1f} deg >= 45.0)"
 
     # 3. Bent knee at 115 deg: strictly monotonic centerline contact (ZERO horizontal trouser slot!)
@@ -1337,3 +1352,175 @@ def test_phase91_pixar_smooth_joint_compression_and_monotonic_creases() -> None:
     ring_pbs = [float(pb_c[np.abs(dz_c - rb) < 0.75].mean()) for rb in sorted(np.unique(ring_bins))]
     for a_p, b_p in zip(ring_pbs[:-1], ring_pbs[1:]):
         assert b_p >= a_p - 0.04, f"Non-monotonic knee pocket detected in centerline profile: {ring_pbs}"
+
+
+def test_phase92_asymmetric_weights_and_implicit_cylinder_joint_pillows() -> None:
+    """Locks Phase 92: asymmetric inner/outer joint weights + implicit rest-radius cylinder pillows (zero calf kink/scoop)."""
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=False, include_hair=False)
+    rp = ch.rest_pose
+    b, lg = ch.body, ch.legs
+    m, lm = b.mesh, lg.mesh
+
+    # 1. Verify asymmetric knee weights: posterior inner crease is strictly tighter than anterior patella!
+    l_r0 = lm.sim_verts[lm.render_sim_idx].astype(np.float64)
+    K0 = rp.bone_heads[BONE_INDEX["shin_L"]].astype(np.float64)
+    b_t, b_s = BONE_INDEX["thigh_L"], BONE_INDEX["shin_L"]
+    w_s_all = np.sum(np.where(lm.bone_ids[lm.render_sim_idx] == b_s, lm.bone_weights[lm.render_sim_idx], 0.0), axis=1)
+    m_ring = (l_r0[:, 0] < -1.0) & (np.abs(l_r0[:, 1] - (K0[1] + float(rp.uleg_len) * 0.062)) < 1.2)
+    w_ant = float(w_s_all[m_ring & (l_r0[:, 2] > 3.0)].mean())
+    w_post = float(w_s_all[m_ring & (l_r0[:, 2] < -3.0)].mean())
+    assert w_post < w_ant - 0.04, f"Knee weights not asymmetric (ant={w_ant:.3f}, post={w_post:.3f})"
+
+    # 2. Bent knee at 115 deg: smooth rounded calf silhouette (max polyline turn < 40 deg, zero corner kink!) & flush contact
+    ch.reset_pose()
+    ch.set_bone_euler("shin_L", rx_deg=115.0)
+    dk = ch.deform(include_garment=False, include_hair=False)
+    lv = dk.legs_verts.astype(np.float64)
+    m_calf_sag = (
+        (l_r0[:, 0] < -1.0)
+        & (np.abs(l_r0[:, 0] - K0[0]) < 1.4)
+        & (l_r0[:, 2] < -2.0)
+        & (l_r0[:, 1] < K0[1] - 3.5)
+        & (l_r0[:, 1] > K0[1] - 26.0)
+    )
+    ci = np.nonzero(m_calf_sag)[0]
+    pts_c = np.asarray([
+        lv[ci[np.abs(l_r0[ci, 1] - yb) < 0.75]].mean(axis=0)
+        for yb in sorted(np.unique(np.round(l_r0[ci, 1] / 1.5) * 1.5), reverse=True)
+        if np.any(np.abs(l_r0[ci, 1] - yb) < 0.75)
+    ])
+    d1 = pts_c[1:-1] - pts_c[:-2]
+    d1 /= np.maximum(1e-6, np.linalg.norm(d1, axis=1, keepdims=True))
+    d2 = pts_c[2:] - pts_c[1:-1]
+    d2 /= np.maximum(1e-6, np.linalg.norm(d2, axis=1, keepdims=True))
+    max_turn = float(np.degrees(np.arccos(np.clip(np.sum(d1 * d2, axis=1), -1.0, 1.0))).max())
+    assert max_turn < 40.0, f"Posterior calf silhouette has sharp kink ({max_turn:.1f} deg >= 40.0)"
+
+    # 3. Athlete bare elbow at 120 deg: restored full biceps volume (`r_bicep > 5.0u`) & zero self-penetration!
+    ch.reset_pose()
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 5.0, apply_mirror=False)
+    ji.set_angle("lower_arm_R", 0, 120.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    d120 = ch.deform(include_garment=False, include_hair=False)
+    bv = d120.body_verts.astype(np.float64)
+    S = d120.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E = d120.posed_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    t1 = (E - S) / np.linalg.norm(E - S)
+    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    ax0 = E0 - S0
+    L1 = float(np.linalg.norm(ax0))
+    ax0 /= L1
+    b_r0 = m.sim_verts[m.render_sim_idx].astype(np.float64)
+    b_reg = b.body_region_id[m.render_sim_idx]
+    m_bic = (b_reg == 2) & (b_r0[:, 2] > 5.0) & (np.abs(((b_r0 - S0) @ ax0) - (L1 - 5.5)) < 1.5)
+    r_bic = float(np.mean(np.linalg.norm((bv[m_bic] - E) - ((bv[m_bic] - E) @ t1)[:, None] * t1[None, :], axis=1)))
+    assert r_bic > 5.0, f"Inner biceps volume collapsed at 120 deg elbow bend ({r_bic:.2f}u <= 5.0u)"
+
+
+def test_phase93_pixar_zero_gap_yfold_contact_and_crease_ao() -> None:
+    """Locks Phase 93: true zero-gap Pixar Y-fold knee/elbow curl, inward crease tuck, full thigh & warm crease AO."""
+    from engine.characters.three_d.cor_skinning import compute_joint_crease_contact_ao_numba
+    from engine.characters.three_d.studio_renderer import _build_joint_crease_ao_frames
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=False, include_hair=False)
+    rp = ch.rest_pose
+    b, lg = ch.body, ch.legs
+    m, lm = b.mesh, lg.mesh
+    l_r0 = lm.sim_verts[lm.render_sim_idx].astype(np.float64)
+    b_r0 = m.sim_verts[m.render_sim_idx].astype(np.float64)
+    b_reg = b.body_region_id[m.render_sim_idx]
+
+    # 1. Neutral rest pose: zero joint AO darkening & bit-exact rest geometry
+    ch.reset_pose()
+    d_rest = ch.deform(include_garment=False, include_hair=False)
+    ao_f0 = _build_joint_crease_ao_frames(rp, d_rest.posed_heads, is_legs=True)
+    assert ao_f0[0, 6, 2] == 0.0 and ao_f0[1, 6, 2] == 0.0
+
+    # 2. Flexed knee (105 deg & 115 deg): TRUE ZERO-GAP flush contact (`gap <= 0.08u`), inward Y-fold crease tuck,
+    #    preserved posterior thigh fullness (`thigh_z < -8.8u` at 105 deg), and live knee crease contact AO!
+    H0 = rp.bone_heads[BONE_INDEX["thigh_L"]].astype(np.float64)
+    K0 = rp.bone_heads[BONE_INDEX["shin_L"]].astype(np.float64)
+    ax_k = K0 - H0
+    L1_k = float(np.linalg.norm(ax_k))
+    ax_k /= L1_k
+
+    for kb in (105.0, 115.0):
+        ch.reset_pose()
+        ch.set_bone_euler("shin_L", rx_deg=kb)
+        dk = ch.deform(include_garment=False, include_hair=False)
+        lv = dk.legs_verts.astype(np.float64)
+        Hp = dk.posed_heads[BONE_INDEX["thigh_L"]].astype(np.float64)
+        Kp = dk.posed_heads[BONE_INDEX["shin_L"]].astype(np.float64)
+        Ap = dk.posed_heads[BONE_INDEX["foot_L"]].astype(np.float64)
+        t1 = (Kp - Hp) / np.linalg.norm(Kp - Hp)
+        t2 = (Ap - Kp) / np.linalg.norm(Ap - Kp)
+        bo = (t1 - t2) / np.linalg.norm(t1 - t2)
+        nb = (t1 + t2) / np.linalg.norm(t1 + t2)
+        m_ll = l_r0[:, 0] < -1.0
+        dz = ((l_r0[m_ll] - H0) @ ax_k) - L1_k
+        rel = lv[m_ll] - Kp
+        pb, po = rel @ nb, rel @ bo
+        mu = (dz < -1.5) & (po >= -16.0) & (po < -4.0)
+        ml = (dz > +1.5) & (po >= -16.0) & (po < -4.0)
+        gap = float(pb[ml].min() - pb[mu].max())
+        assert gap <= 0.08, f"Knee {kb:.0f} deg has visible air gap ({gap:+.2f}u > 0.08u)"
+        # Inward Y-fold tuck: central crease ring `dz ~ 0` sits strictly closer to K (`po_0 > po_4 + 0.5u`)!
+        po_0 = float(po[np.abs(dz) < 1.2].min())
+        po_4 = float(po[(np.abs(dz) > 3.0) & (np.abs(dz) < 5.0)].min())
+        assert po_0 > po_4 + 0.5, f"Knee {kb:.0f} deg crease not tucked inward (po_0={po_0:+.2f}, po_4={po_4:+.2f})"
+        if kb == 105.0:
+            ms_th = m_ll & (np.abs(l_r0[:, 0] - K0[0]) < 1.5) & (l_r0[:, 2] < -2.0) & (((l_r0 - H0) @ ax_k - L1_k) > -14) & (((l_r0 - H0) @ ax_k - L1_k) < -8)
+            assert float(lv[ms_th, 2].mean()) < -8.8, "Posterior thigh deflated at 105 deg bend"
+            ao_fk = _build_joint_crease_ao_frames(rp, dk.posed_heads, is_legs=True)
+            ao_ck = compute_joint_crease_contact_ao_numba(
+                dk.legs_verts, lm.sim_verts[lm.render_sim_idx], lm.render_colors,
+                ao_fk, float(rp.leg_r), np.zeros(len(dk.legs_verts), dtype=np.int32), 0,
+                0.76, 0.76, 0.79,
+            )
+            ratio_k = ao_ck[:, 0] / np.maximum(1e-4, lm.render_colors[:, 0])
+            assert float(ratio_k.min()) < 0.88, "Flexed knee missing crease contact AO darkening"
+
+    # 3. Flexed bare elbow (120 deg): true zero-gap contact (`gap <= 0.08u`, `n_pen == 0`) & warm skin contact AO!
+    ch.reset_pose()
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 5.0, apply_mirror=False)
+    ji.set_angle("lower_arm_R", 0, 120.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    d120 = ch.deform(include_garment=False, include_hair=False)
+    bv = d120.body_verts.astype(np.float64)
+    S = d120.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E = d120.posed_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    W = d120.posed_heads[BONE_INDEX["hand_R"]].astype(np.float64)
+    t1e = (E - S) / np.linalg.norm(E - S)
+    t2e = (W - E) / np.linalg.norm(W - E)
+    boe = (t1e - t2e) / np.linalg.norm(t1e - t2e)
+    nbe = (t1e + t2e) / np.linalg.norm(t1e + t2e)
+    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    ax0 = E0 - S0
+    L1e = float(np.linalg.norm(ax0))
+    ax0 /= L1e
+    m_r = b_reg == 2
+    dze = ((b_r0[m_r] - S0) @ ax0) - L1e
+    rele = bv[m_r] - E
+    pbe, poe = rele @ nbe, rele @ boe
+    mue = (dze < -1.5) & (poe >= -12.0) & (poe < -3.0)
+    mle = (dze > +1.5) & (poe >= -12.0) & (poe < -3.0)
+    egap = float(pbe[mle].min() - pbe[mue].max())
+    epen = int((pbe[(dze < -2.0) & (poe < 1.5)] > 0.15).sum()) + int((pbe[(dze > 2.0) & (poe < 1.5)] < -0.15).sum())
+    assert egap <= 0.08, f"Bare elbow 120 deg still has visible air gap ({egap:+.2f}u)"
+    assert epen == 0, f"Bare elbow 120 deg self-penetrated ({epen} verts)"
+    ao_fe = _build_joint_crease_ao_frames(rp, d120.posed_heads, is_legs=False)
+    ao_ce = compute_joint_crease_contact_ao_numba(
+        d120.body_verts, m.sim_verts[m.render_sim_idx], m.render_colors,
+        ao_fe, float(rp.arm_r), b_reg, 1, 0.84, 0.75, 0.70,
+    )
+    # Warm skin contact shadow: red stays warmer than blue inside elbow crease!
+    r_rat = float((ao_ce[m_r, 0] / np.maximum(1e-4, m.render_colors[m_r, 0])).min())
+    b_rat = float((ao_ce[m_r, 2] / np.maximum(1e-4, m.render_colors[m_r, 2])).min())
+    assert b_rat < 0.85 and r_rat > b_rat + 0.04, f"Elbow skin crease AO not warm ({r_rat:.3f} vs {b_rat:.3f})"

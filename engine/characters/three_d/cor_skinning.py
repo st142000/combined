@@ -291,6 +291,152 @@ def skin_cor_numba(
 
 
 @jit_fast(cache=True)
+def _implicit_cylinder_restore_and_contact_scalar(
+    px: float, py: float, pz: float,
+    dz: float,
+    r0: float,
+    t1x: float, t1y: float, t1z: float,
+    t2x: float, t2y: float, t2z: float,
+    Jx: float, Jy: float, Jz: float,
+    box: float, boy: float, boz: float,
+    nbx: float, nby: float, nbz: float,
+    hax: float, hay: float, haz: float,
+    r_nom: float,
+    sin_h: float,
+    w_bend: float,
+    restore_gain: float,
+    pad_frac: float,
+    m_soft_frac: float,
+    bulge_gain: float,
+    tuck_in_frac: float,
+) -> Tuple[float, float, float]:
+    """
+    Phase 93 Pixar Zero-Gap Y-Fold Contact + Full-Cylinder Restoration + Inward Crease Tuck:
+      Step A (Implicit Rest-Radius Cylinder Fullness): Restores flexor-side skin crushed by
+        skinning back to its full rest cylindrical radius `r0` around the posed bone ray (`t1`/`t2`),
+        preserving full plump thigh/calf & biceps/forearm silhouettes all the way to the crease.
+      Step B (True Zero-Gap One-Sided Flush Contact): Eliminates pre-contact air repulsion!
+        Upper and lower limb surfaces travel unimpeded until they press flush onto `proj_bis = 0`
+        (`pad_frac ~ 0.002`, zero background air gap, zero self-penetration). Compressed volume
+        flows smoothly into rounded lateral pillows (`±h_ax`) and subtle convex contact lips (`-b_out`).
+      Step C (Inward Y-Fold Crease Tuck): Gently tucks ONLY the central hinge ring (`dz ~ 0`)
+        inward toward the joint bone (`+b_out`) so the plump flanking limb lips roll convexly
+        over the hidden crease seam into one crisp, gapless Pixar fold terminating in a lateral dimple.
+    """
+    if w_bend <= 1e-5 or r_nom <= 1e-4:
+        return px, py, pz
+
+    x, y, z = px, py, pz
+    rx = x - Jx
+    ry = y - Jy
+    rz = z - Jz
+    p_out = rx * box + ry * boy + rz * boz
+    # Strictly flexor-side gate (0.0000 on outer bony olecranon/patella `p_out >= 0.26*r_nom`!)
+    # When `restore_gain <= 0` and `tuck_in_frac == 0` (post-XPBD cloth clamp `is_cloth == 2`),
+    # tighten the flexor gate (`p_out < 0.14 * r_nom`) so side-of-sleeve vertices stay untouched!
+    in_lim = 0.14 * r_nom if (restore_gain <= 1e-5 and abs(tuck_in_frac) <= 1e-5) else 0.38 * r_nom
+    u_in = (in_lim - p_out) / max(1e-4, 0.34 * r_nom)
+    if u_in <= 0.0:
+        return px, py, pz
+    if u_in > 1.0:
+        u_in = 1.0
+    w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_bend
+
+    # ── Step A: Full-Radius Implicit Cylinder Restoration (`f_own(x) = 0.5`) ──
+    # Starts right beside the central crease (`|dz| > 0.16 * r_nom`) so the flanking lips stay
+    # completely plump and convex with ZERO concave scoop!
+    if restore_gain > 1e-5 and r0 > 0.25 * r_nom:
+        u_rs = (abs(dz) - 0.16 * r_nom) / max(1e-4, 0.48 * r_nom)
+        if u_rs > 0.0:
+            if u_rs > 1.0:
+                u_rs = 1.0
+            w_rest = (u_rs * u_rs * (3.0 - 2.0 * u_rs)) * w_in * restore_gain
+        else:
+            w_rest = 0.0
+        if w_rest > 1e-5:
+            ax = t1x if dz < 0.0 else t2x
+            ay = t1y if dz < 0.0 else t2y
+            az = t1z if dz < 0.0 else t2z
+            proj_a = rx * ax + ry * ay + rz * az
+            rad_x = rx - proj_a * ax
+            rad_y = ry - proj_a * ay
+            rad_z = rz - proj_a * az
+            r_cur = math.sqrt(rad_x * rad_x + rad_y * rad_y + rad_z * rad_z)
+            if r_cur > 1e-4 and r_cur < r0:
+                dr = (r0 - r_cur) * w_rest
+                inv_rc = 1.0 / r_cur
+                x += dr * (rad_x * inv_rc)
+                y += dr * (rad_y * inv_rc)
+                z += dr * (rad_z * inv_rc)
+
+    # ── Step B: True Zero-Gap One-Sided Flush Contact (`proj_bis = 0`, ZERO pre-contact gap!) ──
+    rx = x - Jx
+    ry = y - Jy
+    rz = z - Jz
+    proj_bis = rx * nbx + ry * nby + rz * nbz
+    proj_lat = rx * hax + ry * hay + rz * haz
+
+    pad = pad_frac * r_nom * sin_h
+    w_side = math.tanh(abs(dz) / max(1e-4, 0.08 * r_nom))
+    m_soft = m_soft_frac * r_nom * sin_h * w_bend
+
+    push_n = 0.0
+    if dz < 0.0:
+        lim_u = -pad * w_side
+        if m_soft > 1e-4:
+            onset_u = lim_u - m_soft
+            if proj_bis > onset_u:
+                d_in = proj_bis - onset_u
+                p_tgt = onset_u + m_soft * math.tanh(d_in / m_soft)
+                # Full `w_in` stop once vertex actually crosses past `lim_u` (guarantees 0 self-penetration!)
+                push_n = (p_tgt - proj_bis) * w_in
+        elif proj_bis > lim_u:
+            push_n = (lim_u - proj_bis) * w_in
+    elif dz > 0.0:
+        lim_f = pad * w_side
+        if m_soft > 1e-4:
+            onset_f = lim_f + m_soft
+            if proj_bis < onset_f:
+                d_in = onset_f - proj_bis
+                p_tgt = onset_f - m_soft * math.tanh(d_in / m_soft)
+                push_n = (p_tgt - proj_bis) * w_in
+        elif proj_bis < lim_f:
+            push_n = (lim_f - proj_bis) * w_in
+
+    # Smoothly center ONLY the exact crease line (`dz ~ 0`) onto `proj_bis = 0`
+    if abs(dz) < 0.14 * r_nom and (restore_gain > 1e-5 or abs(tuck_in_frac) > 1e-5):
+        push_n = push_n * w_side + (-proj_bis) * (w_in * (1.0 - w_side) * 0.78)
+
+    # ── Step C: Pixar Inward Y-Fold Crease Tuck (`+b_out` into joint hinge) + Convex Pillow Bulge ──
+    tuck_sh = 0.0
+    if abs(tuck_in_frac) > 1e-5:
+        tuck_w = math.exp(-0.5 * (dz / max(1e-4, 0.28 * r_nom)) ** 2) * w_in
+        # Fade tuck out gently on lateral flanks (`|proj_lat|`) so crease terminates in a soft dimple!
+        lat_dimp = math.exp(-0.5 * (proj_lat / max(1e-4, 0.78 * r_nom)) ** 2)
+        tuck_sh = tuck_in_frac * r_nom * sin_h * tuck_w * lat_dimp
+
+    if abs(push_n) > 1e-6 or abs(tuck_sh) > 1e-6:
+        comp_mag = abs(push_n)
+        # Smooth lateral incompressible soft-tissue pillow expansion
+        lat_dir = math.tanh(proj_lat / max(1e-4, 0.50 * r_nom))
+        lat_shift = bulge_gain * comp_mag * lat_dir
+        # Outward crook relief (`-b_out`):
+        # - On bare skin (`restore_gain > 0`), gentle convex lip puff away from the tucked crease line.
+        # - On post-XPBD sleeve contact (`restore_gain <= 0, tuck == 0`), fabric slides cleanly outward into the
+        #   open elbow crook (`-b_out`) so it clears the tucked bare skin (`cl >= 0`) while staying flush at `proj_bis = 0`!
+        if restore_gain <= 1e-5 and abs(tuck_in_frac) <= 1e-5:
+            lip_puff = -2.45 * comp_mag * math.exp(-0.5 * (proj_lat / max(1e-4, 0.95 * r_nom)) ** 2)
+        else:
+            lip_w = math.tanh(abs(dz) / max(1e-4, 0.35 * r_nom))
+            lip_puff = -0.14 * bulge_gain * comp_mag * lip_w * math.exp(-0.5 * (proj_lat / max(1e-4, 0.72 * r_nom)) ** 2)
+        x += push_n * nbx + lat_shift * hax + (tuck_sh + lip_puff) * box
+        y += push_n * nby + lat_shift * hay + (tuck_sh + lip_puff) * boy
+        z += push_n * nbz + lat_shift * haz + (tuck_sh + lip_puff) * boz
+
+    return x, y, z
+
+
+@jit_fast(cache=True)
 def apply_elbow_bisector_contact_numba(
     verts: np.ndarray,
     rest_verts: np.ndarray,
@@ -300,151 +446,124 @@ def apply_elbow_bisector_contact_numba(
     is_cloth: int,
 ) -> np.ndarray:
     """
-    Human anatomical elbow bisector flesh-on-flesh contact + crisp bony olecranon PSD.
-
-    `arm_frames`: `(2, 8, 3)` float32 per side `(L=0, R=1)`:
-      - row 0: `S0` (rest shoulder)
-      - row 1: `ax0` (rest unit arm axis)
-      - row 2: `E` (posed elbow joint center)
-      - row 3: `b_out` (unit outward olecranon direction `norm(t1 - t2)`)
-      - row 4: `n_bis` (unit upper->forearm bisector normal `norm(t1 + t2)`)
-      - row 5: `h_ax` (unit elbow hinge axis `norm(t1 x t2)`)
-      - row 6: `(L1, L2, theta_rad)`
-      - row 7: `(active_flag, 0.0, 0.0)`
+    Phase 92 Implicit Cylinder Iso-Surface Restoration + Flush Soft-Contact + Olecranon PSD
+    on Bare & Sleeved Elbows.
     """
     out = verts.copy()
     n_v = out.shape[0]
     if arm_r <= 1e-4:
         return out
 
+    has_sw = arm_frames.shape[1] >= 10
     for sd in range(2):
         if arm_frames[sd, 7, 0] < 0.5:
             continue
         theta = arm_frames[sd, 6, 2]
-        if theta < 0.48:
+        if theta < 0.36:
             continue
 
         reg_target = 1 if sd == 0 else 2
-        S0x = arm_frames[sd, 0, 0]
-        S0y = arm_frames[sd, 0, 1]
-        S0z = arm_frames[sd, 0, 2]
-        ax0x = arm_frames[sd, 1, 0]
-        ax0y = arm_frames[sd, 1, 1]
-        ax0z = arm_frames[sd, 1, 2]
-        Ex = arm_frames[sd, 2, 0]
-        Ey = arm_frames[sd, 2, 1]
-        Ez = arm_frames[sd, 2, 2]
-        box = arm_frames[sd, 3, 0]
-        boy = arm_frames[sd, 3, 1]
-        boz = arm_frames[sd, 3, 2]
-        nbx = arm_frames[sd, 4, 0]
-        nby = arm_frames[sd, 4, 1]
-        nbz = arm_frames[sd, 4, 2]
-        hax = arm_frames[sd, 5, 0]
-        hay = arm_frames[sd, 5, 1]
-        haz = arm_frames[sd, 5, 2]
+        S0x, S0y, S0z = arm_frames[sd, 0, 0], arm_frames[sd, 0, 1], arm_frames[sd, 0, 2]
+        ax0x, ax0y, ax0z = arm_frames[sd, 1, 0], arm_frames[sd, 1, 1], arm_frames[sd, 1, 2]
+        Ex, Ey, Ez = arm_frames[sd, 2, 0], arm_frames[sd, 2, 1], arm_frames[sd, 2, 2]
+        box, boy, boz = arm_frames[sd, 3, 0], arm_frames[sd, 3, 1], arm_frames[sd, 3, 2]
+        nbx, nby, nbz = arm_frames[sd, 4, 0], arm_frames[sd, 4, 1], arm_frames[sd, 4, 2]
+        hax, hay, haz = arm_frames[sd, 5, 0], arm_frames[sd, 5, 1], arm_frames[sd, 5, 2]
         L1 = arm_frames[sd, 6, 0]
         L2 = arm_frames[sd, 6, 1]
 
+        if has_sw:
+            t1x = Ex - arm_frames[sd, 8, 0]
+            t1y = Ey - arm_frames[sd, 8, 1]
+            t1z = Ez - arm_frames[sd, 8, 2]
+            l1n = max(1e-5, math.sqrt(t1x * t1x + t1y * t1y + t1z * t1z))
+            t1x /= l1n; t1y /= l1n; t1z /= l1n
+            t2x = arm_frames[sd, 9, 0] - Ex
+            t2y = arm_frames[sd, 9, 1] - Ey
+            t2z = arm_frames[sd, 9, 2] - Ez
+            l2n = max(1e-5, math.sqrt(t2x * t2x + t2y * t2y + t2z * t2z))
+            t2x /= l2n; t2y /= l2n; t2z /= l2n
+        else:
+            cos_h = math.cos(0.5 * theta)
+            sin_h0 = math.sin(0.5 * theta)
+            t1x = cos_h * nbx + sin_h0 * box
+            t1y = cos_h * nby + sin_h0 * boy
+            t1z = cos_h * nbz + sin_h0 * boz
+            t2x = cos_h * nbx - sin_h0 * box
+            t2y = cos_h * nby - sin_h0 * boy
+            t2z = cos_h * nbz - sin_h0 * boz
+
         sin_h = math.sin(0.5 * theta)
-        u_th = (theta - 0.48) / 0.45
-        if u_th > 1.0:
+        u_th = (theta - 0.36) / 0.52
+        if u_th < 0.0:
+            u_th = 0.0
+        elif u_th > 1.0:
             u_th = 1.0
         w_th = u_th * u_th * (3.0 - 2.0 * u_th)
 
-        # Phase 91 Pixar-Grade C-infinity Hyperbolic Soft-Contact Compression (Elbows & Sleeves):
-        # Replaces hard C0 wall clamps with smooth elastic tanh saturation starting at margin `m_soft`
-        # before the bisector plane (`dp_out/dp_in = 1.0` at onset, asymptotically approaching `±pad`
-        # with ZERO flat-sliced facets, ZERO stepped ridges, ZERO 156-deg backward folds, & ZERO air gap!).
-        pad = (0.012 if is_cloth == 2 else (0.018 if is_cloth == 1 else 0.005)) * arm_r * sin_h
-        m_soft = (0.14 if is_cloth == 2 else (0.20 if is_cloth == 1 else 0.23)) * arm_r * sin_h * w_th
+        # Phase 93 True Zero-Gap Y-Fold Contact (0.00u flush contact + full biceps/forearm + inward crease tuck!)
+        restore_g = 0.0 if is_cloth == 2 else (0.68 if is_cloth == 1 else 0.86)
+        pad_f = 0.000 if is_cloth == 2 else (0.012 if is_cloth == 1 else 0.004)
+        m_soft_f = 0.00 if is_cloth == 2 else (0.03 if is_cloth == 1 else 0.015)
+        bulge_g = 0.22 if is_cloth == 2 else (0.24 if is_cloth == 1 else 0.34)
+        fold_f = 0.0 if is_cloth == 2 else (0.05 if is_cloth == 1 else 0.13)
         olec_amp = 0.0 if is_cloth == 2 else ((0.145 if is_cloth == 1 else 0.135) * arm_r * sin_h * w_th)
-        lat_gain = 0.20 if is_cloth == 2 else (0.22 if is_cloth == 1 else 0.30)
-        d_min = -L1 * 0.78
-        d_max = L2 * 0.72
 
         for i in range(n_v):
             if region_ids[i] != reg_target:
                 continue
-            s_r = (
-                (rest_verts[i, 0] - S0x) * ax0x
-                + (rest_verts[i, 1] - S0y) * ax0y
-                + (rest_verts[i, 2] - S0z) * ax0z
-            )
+            vx0 = rest_verts[i, 0] - S0x
+            vy0 = rest_verts[i, 1] - S0y
+            vz0 = rest_verts[i, 2] - S0z
+            s_r = vx0 * ax0x + vy0 * ax0y + vz0 * ax0z
             dz = s_r - L1
-            if dz <= d_min or dz >= d_max:
+            if dz <= -L1 * 0.78 or dz >= L2 * 0.72:
                 continue
 
-            rx = out[i, 0] - Ex
-            ry = out[i, 1] - Ey
-            rz = out[i, 2] - Ez
-            proj_bis = rx * nbx + ry * nby + rz * nbz
-            proj_out = rx * box + ry * boy + rz * boz
-            proj_lat = rx * hax + ry * hay + rz * haz
+            u_ax = 1.0 - max(
+                max(0.0, (-dz - L1 * 0.62) / max(1e-4, L1 * 0.16)),
+                max(0.0, (dz - L2 * 0.56) / max(1e-4, L2 * 0.16)),
+            )
+            if u_ax <= 0.0:
+                continue
+            if u_ax > 1.0:
+                u_ax = 1.0
+            w_eff = w_th * (u_ax * u_ax * (3.0 - 2.0 * u_ax))
 
-            u_in = (0.36 * arm_r - proj_out) / (0.58 * arm_r)
-            if u_in > 0.0:
-                if u_in > 1.0:
-                    u_in = 1.0
-                w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_th
-                u_ax = 1.0 - max(
-                    max(0.0, (-dz - L1 * 0.62) / max(1e-4, L1 * 0.16)),
-                    max(0.0, (dz - L2 * 0.56) / max(1e-4, L2 * 0.16)),
-                )
-                if u_ax < 0.0:
-                    u_ax = 0.0
-                w_in *= u_ax * u_ax * (3.0 - 2.0 * u_ax)
+            rx0 = vx0 - s_r * ax0x
+            ry0 = vy0 - s_r * ax0y
+            rz0 = vz0 - s_r * ax0z
+            r0 = math.sqrt(rx0 * rx0 + ry0 * ry0 + rz0 * rz0)
 
-                # Strictly continuous C-infinity soft-contact across ALL `dz` (ZERO branch jump at dz=0!):
-                # Smoothly blends from symmetric centering at `dz=0` to upper/lower hyperbolic soft walls.
-                w_side = math.tanh(abs(dz) / max(1e-4, 0.22 * arm_r))
-                push_n = 0.0
-                if m_soft > 1e-4:
-                    if dz < 0.0:
-                        lim_u = -pad * w_side
-                        onset_u = lim_u - m_soft
-                        if proj_bis > onset_u:
-                            d_in = proj_bis - onset_u
-                            p_tgt = onset_u + m_soft * math.tanh(d_in / m_soft)
-                            push_n = (p_tgt - proj_bis) * w_in * w_side
-                    elif dz > 0.0:
-                        lim_f = pad * w_side
-                        onset_f = lim_f + m_soft
-                        if proj_bis < onset_f:
-                            d_in = onset_f - proj_bis
-                            p_tgt = onset_f - m_soft * math.tanh(d_in / m_soft)
-                            push_n = (p_tgt - proj_bis) * w_in * w_side
-                    push_n += (-proj_bis) * (w_in * (1.0 - w_side) * 0.85)
+            nx, ny, nz = _implicit_cylinder_restore_and_contact_scalar(
+                out[i, 0], out[i, 1], out[i, 2],
+                dz, r0,
+                t1x, t1y, t1z, t2x, t2y, t2z,
+                Ex, Ey, Ez,
+                box, boy, boz, nbx, nby, nbz, hax, hay, haz,
+                arm_r, sin_h, w_eff,
+                restore_g, pad_f, m_soft_f, bulge_g, fold_f,
+            )
+            out[i, 0], out[i, 1], out[i, 2] = nx, ny, nz
 
-                # Smooth outward crease roll (prevents sharp razor V-pinch at the single center ring!)
-                fold_crook = 0.0
-                if is_cloth == 1:
-                    fold_w = math.exp(-0.5 * (dz / (0.60 * arm_r)) ** 2) * w_in
-                    fold_crook = -0.18 * arm_r * sin_h * fold_w
-                elif is_cloth == 0:
-                    fold_w = math.exp(-0.5 * (dz / (0.52 * arm_r)) ** 2) * w_in
-                    fold_crook = -0.16 * arm_r * sin_h * fold_w
-
-                if abs(push_n) > 1e-6 or abs(fold_crook) > 1e-6:
-                    comp_mag = abs(push_n)
-                    lat_dir = math.tanh(proj_lat / (0.55 * arm_r))
-                    lat_shift = lat_gain * comp_mag * lat_dir
-                    out[i, 0] += push_n * nbx + lat_shift * hax + fold_crook * box
-                    out[i, 1] += push_n * nby + lat_shift * hay + fold_crook * boy
-                    out[i, 2] += push_n * nbz + lat_shift * haz + fold_crook * boz
-
-            if olec_amp > 1e-5 and proj_out > 0.12 * arm_r and abs(dz) < 0.95 * arm_r:
-                u_o1 = 1.0 - abs(dz) / (0.95 * arm_r)
-                w_o1 = u_o1 * u_o1 * (3.0 - 2.0 * u_o1)
-                u_o2 = (proj_out - 0.12 * arm_r) / (0.62 * arm_r)
-                if u_o2 > 1.0:
-                    u_o2 = 1.0
-                lat_q = proj_lat / (0.56 * arm_r)
-                w_olec = w_o1 * u_o2 * math.exp(-0.5 * lat_q * lat_q)
-                shift_o = olec_amp * w_olec
-                out[i, 0] += shift_o * box
-                out[i, 1] += shift_o * boy
-                out[i, 2] += shift_o * boz
+            if olec_amp > 1e-5 and abs(dz) < 0.95 * arm_r:
+                rx = out[i, 0] - Ex
+                ry = out[i, 1] - Ey
+                rz = out[i, 2] - Ez
+                proj_out = rx * box + ry * boy + rz * boz
+                if proj_out > 0.12 * arm_r:
+                    proj_lat = rx * hax + ry * hay + rz * haz
+                    u_o1 = 1.0 - abs(dz) / (0.95 * arm_r)
+                    w_o1 = u_o1 * u_o1 * (3.0 - 2.0 * u_o1)
+                    u_o2 = (proj_out - 0.12 * arm_r) / (0.62 * arm_r)
+                    if u_o2 > 1.0:
+                        u_o2 = 1.0
+                    lat_q = proj_lat / (0.56 * arm_r)
+                    w_olec = w_o1 * u_o2 * math.exp(-0.5 * lat_q * lat_q)
+                    shift_o = olec_amp * w_olec
+                    out[i, 0] += shift_o * box
+                    out[i, 1] += shift_o * boy
+                    out[i, 2] += shift_o * boz
 
     return out
 
@@ -659,9 +778,22 @@ def apply_leg_anatomy_numba(
             elif uk > 1.0:
                 uk = 1.0
             w_k = uk * uk * (3.0 - 2.0 * uk)
-        # Phase 91 Pixar-Grade Strictly-Monotonic C-infinity Knee Contact (ZERO horizontal slot pocket!):
-        pad_k = 0.022 * leg_r * sin_kh
-        m_soft_k = 0.26 * leg_r * sin_kh * w_k
+        t1kx = Kx - Hx
+        t1ky = Ky - Hy
+        t1kz = Kz - Hz
+        l1kn = max(1e-5, math.sqrt(t1kx * t1kx + t1ky * t1ky + t1kz * t1kz))
+        t1kx /= l1kn; t1ky /= l1kn; t1kz /= l1kn
+        if leg_frames.shape[1] >= 11:
+            t2kx = leg_frames[sd, 10, 0] - Kx
+            t2ky = leg_frames[sd, 10, 1] - Ky
+            t2kz = leg_frames[sd, 10, 2] - Kz
+            l2kn = max(1e-5, math.sqrt(t2kx * t2kx + t2ky * t2ky + t2kz * t2kz))
+            t2kx /= l2kn; t2ky /= l2kn; t2kz /= l2kn
+        else:
+            cos_kh = math.cos(0.5 * theta_k)
+            t2kx = cos_kh * nbx - sin_kh * box
+            t2ky = cos_kh * nby - sin_kh * boy
+            t2kz = cos_kh * nbz - sin_kh * boz
 
         w_fl = 0.0
         if seat_act:
@@ -701,60 +833,40 @@ def apply_leg_anatomy_numba(
 
             s_r = (x0 - H0x) * ax0x + (y0 - H0y) * ax0y + (z0 - H0z) * ax0z
 
-            # 1. Phase 91 Strictly-Monotonic C-infinity Knee Contact + Anterior Patella
-            #    Eliminates the non-monotonic `core_g` almond pocket behind the knee: separation increases
-            #    strictly monotonically from the tucked crease line (`dz_k == 0`) outward, while C-inf
-            #    hyperbolic soft-contact creates rounded hamstring/calf pillows (zero mid-shaft drift!).
+            # 1. Phase 92 Implicit Cylinder Iso-Surface Restoration + Flush Soft-Contact + Patella:
+            #    Restores full rounded hamstring & calf thickness right up to the popliteal crease
+            #    (eliminating the concave scoop & calf corner kink) while keeping mid-shaft `[0.38..0.62]` exact!
             if knee_act and w_leg > 0.05:
                 dz_k = s_r - L1
-                if dz_k > -L1 * 0.37 and dz_k < L2 * 0.37:
+                if dz_k > -L1 * 0.378 and dz_k < L2 * 0.378:
+                    u_end = 1.0 - max(
+                        max(0.0, (-dz_k - L1 * 0.335) / max(1e-4, L1 * 0.043)),
+                        max(0.0, (dz_k - L2 * 0.335) / max(1e-4, L2 * 0.043)),
+                    )
+                    if u_end > 0.0:
+                        if u_end > 1.0:
+                            u_end = 1.0
+                        w_k_eff = w_k * (u_end * u_end * (3.0 - 2.0 * u_end))
+                        rx0 = (x0 - H0x) - s_r * ax0x
+                        ry0 = (y0 - H0y) - s_r * ax0y
+                        rz0 = (z0 - H0z) - s_r * ax0z
+                        r0_k = math.sqrt(rx0 * rx0 + ry0 * ry0 + rz0 * rz0)
+                        nkx, nky, nkz = _implicit_cylinder_restore_and_contact_scalar(
+                            out[i, 0], out[i, 1], out[i, 2],
+                            dz_k, r0_k,
+                            t1kx, t1ky, t1kz, t2kx, t2ky, t2kz,
+                            Kx, Ky, Kz,
+                            box, boy, boz, nbx, nby, nbz, hax, hay, haz,
+                            leg_r, sin_kh, w_k_eff,
+                            0.88, 0.002, 0.015, 0.32, 0.14,
+                        )
+                        out[i, 0], out[i, 1], out[i, 2] = nkx, nky, nkz
+
                     rx = out[i, 0] - Kx
                     ry = out[i, 1] - Ky
                     rz = out[i, 2] - Kz
-                    p_bis = rx * nbx + ry * nby + rz * nbz
                     p_out = rx * box + ry * boy + rz * boz
                     p_lat = rx * hax + ry * hay + rz * haz
-
-                    u_in = (0.34 * leg_r - p_out) / (0.56 * leg_r)
-                    if u_in > 0.0:
-                        if u_in > 1.0:
-                            u_in = 1.0
-                        w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_k
-                        u_end = 1.0 - max(
-                            max(0.0, (-dz_k - L1 * 0.29) / max(1e-4, L1 * 0.08)),
-                            max(0.0, (dz_k - L2 * 0.29) / max(1e-4, L2 * 0.08)),
-                        )
-                        if u_end < 0.0:
-                            u_end = 0.0
-                        w_end = u_end * u_end * (3.0 - 2.0 * u_end)
-                        w_in *= w_end
-
-                        # Strictly continuous & strictly monotonic C-infinity knee soft-contact (ZERO slot pocket!)
-                        w_ks = math.tanh(abs(dz_k) / max(1e-4, 0.24 * leg_r))
-                        push_n = 0.0
-                        if m_soft_k > 1e-4:
-                            if dz_k < 0.0:
-                                lim_ku = -pad_k * w_ks
-                                onset_ku = lim_ku - m_soft_k
-                                if p_bis > onset_ku:
-                                    d_in = p_bis - onset_ku
-                                    p_tgt = onset_ku + m_soft_k * math.tanh(d_in / m_soft_k)
-                                    push_n = (p_tgt - p_bis) * w_in * w_ks
-                            elif dz_k > 0.0:
-                                lim_kf = pad_k * w_ks
-                                onset_kf = lim_kf + m_soft_k
-                                if p_bis < onset_kf:
-                                    d_in = onset_kf - p_bis
-                                    p_tgt = onset_kf - m_soft_k * math.tanh(d_in / m_soft_k)
-                                    push_n = (p_tgt - p_bis) * w_in * w_ks
-                            push_n += (-p_bis) * (w_in * (1.0 - w_ks) * 0.85)
-
-                        fold_w = math.exp(-0.5 * (dz_k / (0.66 * leg_r)) ** 2) * w_in
-                        fold_out = -0.19 * leg_r * sin_kh * fold_w
-                        lat_shift = 0.28 * abs(push_n) * math.tanh(p_lat / (0.52 * leg_r))
-                        out[i, 0] += push_n * nbx + lat_shift * hax + fold_out * box
-                        out[i, 1] += push_n * nby + lat_shift * hay + fold_out * boy
-                        out[i, 2] += push_n * nbz + lat_shift * haz + fold_out * boz
 
                     if p_out > 0.12 * leg_r and abs(dz_k) < 0.90 * leg_r:
                         u_p1 = 1.0 - abs(dz_k) / (0.90 * leg_r)
@@ -855,8 +967,106 @@ def apply_leg_anatomy_numba(
     return out
 
 
+
+
+@jit_fast(cache=True)
+def compute_joint_crease_contact_ao_numba(
+    verts: np.ndarray,
+    rest_verts: np.ndarray,
+    base_colors: np.ndarray,
+    joint_frames: np.ndarray,
+    r_nom: float,
+    region_ids: np.ndarray,
+    use_regions: int,
+    ao_r: float,
+    ao_g: float,
+    ao_b: float,
+) -> np.ndarray:
+    """
+    Phase 93 Pixar Joint-Crease Contact Ambient Occlusion (Elbows & Knees):
+      Subtly darkens vertices pressed into a flexed inner Y-fold contact seam (`theta > 0.65`)
+      with warm subsurface contact shading on bare skin or neutral depth on trousers.
+      `joint_frames`: `(2, 7, 3)` float32 per side `(L=0, R=1)`:
+        row 0: `P0` (rest parent head), row 1: `ax0` (rest unit parent axis),
+        row 2: `J` (posed joint center), row 3: `b_out`, row 4: `n_bis`, row 5: `h_ax`,
+        row 6: `(L1, theta_rad, active_flag)`.
+      Exact `base_colors` copy (0.0000 change) at Rest Pose or straight limbs!
+    """
+    n_v = verts.shape[0]
+    if n_v <= 0 or r_nom <= 1e-4:
+        return base_colors.copy()
+    any_act = (joint_frames[0, 6, 2] > 0.5 and joint_frames[0, 6, 1] > 0.65) or (
+        joint_frames[1, 6, 2] > 0.5 and joint_frames[1, 6, 1] > 0.65
+    )
+    if not any_act:
+        return base_colors.copy()
+
+    out = base_colors.copy()
+    for sd in range(2):
+        if joint_frames[sd, 6, 2] < 0.5:
+            continue
+        theta = joint_frames[sd, 6, 1]
+        if theta <= 0.65:
+            continue
+        u_th = (theta - 0.65) / 0.85
+        if u_th > 1.0:
+            u_th = 1.0
+        w_th = u_th * u_th * (3.0 - 2.0 * u_th)
+
+        reg_t = 1 if sd == 0 else 2
+        sx = -1.0 if sd == 0 else 1.0
+        P0x, P0y, P0z = joint_frames[sd, 0, 0], joint_frames[sd, 0, 1], joint_frames[sd, 0, 2]
+        ax0x, ax0y, ax0z = joint_frames[sd, 1, 0], joint_frames[sd, 1, 1], joint_frames[sd, 1, 2]
+        Jx, Jy, Jz = joint_frames[sd, 2, 0], joint_frames[sd, 2, 1], joint_frames[sd, 2, 2]
+        box, boy, boz = joint_frames[sd, 3, 0], joint_frames[sd, 3, 1], joint_frames[sd, 3, 2]
+        nbx, nby, nbz = joint_frames[sd, 4, 0], joint_frames[sd, 4, 1], joint_frames[sd, 4, 2]
+        hax, hay, haz = joint_frames[sd, 5, 0], joint_frames[sd, 5, 1], joint_frames[sd, 5, 2]
+        L1 = joint_frames[sd, 6, 0]
+
+        for i in range(n_v):
+            if use_regions == 1:
+                if region_ids[i] != reg_t:
+                    continue
+            else:
+                if sx * rest_verts[i, 0] <= -r_nom * 0.25:
+                    continue
+            dz = (
+                (rest_verts[i, 0] - P0x) * ax0x
+                + (rest_verts[i, 1] - P0y) * ax0y
+                + (rest_verts[i, 2] - P0z) * ax0z
+            ) - L1
+            if abs(dz) > 1.85 * r_nom:
+                continue
+            rx = verts[i, 0] - Jx
+            ry = verts[i, 1] - Jy
+            rz = verts[i, 2] - Jz
+            p_out = rx * box + ry * boy + rz * boz
+            if p_out > 0.12 * r_nom:
+                continue
+            p_bis = rx * nbx + ry * nby + rz * nbz
+            if abs(p_bis) > 0.42 * r_nom:
+                continue
+            p_lat = rx * hax + ry * hay + rz * haz
+
+            u_o = (0.12 * r_nom - p_out) / max(1e-4, 0.36 * r_nom)
+            if u_o > 1.0:
+                u_o = 1.0
+            w_o = u_o * u_o * (3.0 - 2.0 * u_o)
+            w_b = math.exp(-0.5 * (p_bis / max(1e-4, 0.16 * r_nom)) ** 2)
+            w_z = math.exp(-0.5 * (dz / max(1e-4, 0.95 * r_nom)) ** 2)
+            w_l = math.exp(-0.5 * (p_lat / max(1e-4, 0.88 * r_nom)) ** 2)
+            ao_w = w_th * w_o * w_b * (0.45 + 0.55 * w_z) * w_l
+            if ao_w > 1e-4:
+                out[i, 0] *= 1.0 - ao_w * (1.0 - ao_r)
+                out[i, 1] *= 1.0 - ao_w * (1.0 - ao_g)
+                out[i, 2] *= 1.0 - ao_w * (1.0 - ao_b)
+
+    return out
+
+
 __all__ = [
     "apply_csr_stencil_numba",
+    "compute_joint_crease_contact_ao_numba",
     "apply_elbow_bisector_contact_numba",
     "apply_leg_anatomy_numba",
     "build_catmull_clark_stencil_csr",

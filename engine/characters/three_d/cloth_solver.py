@@ -1955,7 +1955,7 @@ def deform_layered_garment_3d(
     has_slv = 1 if garment.has_sleeves else 0
     kin_c = dqs_c.copy()
     if is_long_slv_i == 1:
-        arm_frames_c = np.zeros((2, 8, 3), dtype=np.float32)
+        arm_frames_c = np.zeros((2, 10, 3), dtype=np.float32)
         for sd_c in range(2):
             b_r_c = sd_c * 28
             th_c = float(arm_params[b_r_c + 15, 1])
@@ -1978,6 +1978,8 @@ def deform_layered_garment_3d(
                     arm_frames_c[sd_c, 5] = h_ax_c
                     arm_frames_c[sd_c, 6] = (arm_params[b_r_c + 14, 0], arm_params[b_r_c + 14, 1], th_c)
                     arm_frames_c[sd_c, 7] = (1.0, 0.0, 0.0)
+                    arm_frames_c[sd_c, 8] = arm_params[b_r_c + 4]
+                    arm_frames_c[sd_c, 9] = arm_params[b_r_c + 17]
         kin_c = apply_elbow_bisector_contact_numba(
             kin_c, cm.sim_verts, garment.region_tag, arm_frames_c, float(rp.arm_r), 1,
         )
@@ -2077,7 +2079,7 @@ def deform_layered_garment_3d(
             ),
         ], dtype=np.float32),
     )
-    if has_slv == 1:
+    if has_slv == 1 and is_long_slv_i == 1:
         solved_c = apply_elbow_bisector_contact_numba(
             solved_c, cm.sim_verts, garment.region_tag, arm_frames_c, float(rp.arm_r), 2,
         )

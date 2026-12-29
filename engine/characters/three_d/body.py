@@ -1476,11 +1476,38 @@ def build_bare_anatomical_body(
         ]
 
         prev_12 = ring_sh2
+        def _asym_elbow_weights(w_base: Dict[int, float], kz_val: float) -> Dict[int, float]:
+            if (uarm_b not in w_base) or (larm_b not in w_base):
+                return w_base
+            w_u0 = float(w_base[uarm_b])
+            w_l0 = float(w_base[larm_b])
+            w_pair = w_u0 + w_l0
+            if w_pair <= 1e-5:
+                return w_base
+            frac_l = w_l0 / w_pair
+            u_in_e = max(0.0, min(1.0, (kz_val + 0.20) / 0.75))
+            t_in_e = u_in_e * u_in_e * (3.0 - 2.0 * u_in_e)
+            if frac_l < 0.499:
+                u_k = (0.50 - frac_l) / 0.50
+                frac_in = 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.18)) ** 1.12)
+            elif frac_l > 0.501:
+                u_k = (frac_l - 0.50) / 0.50
+                frac_in = 1.0 - 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.18)) ** 1.12)
+            else:
+                frac_in = 0.50
+            frac_eff = (1.0 - t_in_e) * frac_l + t_in_e * frac_in
+            out_w = {k: v for k, v in w_base.items() if k != uarm_b and k != larm_b}
+            if w_pair * (1.0 - frac_eff) > 1e-4:
+                out_w[uarm_b] = w_pair * (1.0 - frac_eff)
+            if w_pair * frac_eff > 1e-4:
+                out_w[larm_b] = w_pair * frac_eff
+            return out_w
+
         for c_pt, r_top, r_bot, r_z, w_st, teth, is_low in stations_12:
             ring_12 = [
                 builder.add_vert(
                     c_pt + up_v * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_z * (kz * r_z),
-                    w_st, tether=teth, ao=1.0,
+                    _asym_elbow_weights(w_st, kz), tether=teth, ao=1.0,
                 )
                 for (ku, kz) in ang12
             ]
@@ -2255,7 +2282,7 @@ def deform_bare_body_3d(
         )
 
     # Stage 3: Anatomical Straight-Bone Elbow Bisector Flesh-on-Flesh Contact + Crisp Bony Olecranon
-    arm_frames = np.zeros((2, 8, 3), dtype=np.float32)
+    arm_frames = np.zeros((2, 10, 3), dtype=np.float32)
     sh_deflect_max = 0.0
     for sd, u_k, l_k, h_k, sh_i, el_i, wr_i in (
         (0, "upper_arm_L", "lower_arm_L", "hand_L", 0, 1, 6),
@@ -2301,6 +2328,8 @@ def deform_bare_body_3d(
             arm_frames[sd, 5] = h_ax
             arm_frames[sd, 6] = (L1, L2, theta)
             arm_frames[sd, 7] = (1.0, 0.0, 0.0)
+            arm_frames[sd, 8] = S
+            arm_frames[sd, 9] = W
 
     s_verts = apply_elbow_bisector_contact_numba(
         s_verts, m_data.sim_verts, body.body_region_id, arm_frames, ar, 0,
@@ -2478,21 +2507,30 @@ def deform_bare_body_3d(
             ax0_e = arm_frames[sd_e, 1].astype(np.float64)
             E_e = arm_frames[sd_e, 2].astype(np.float64)
             bo_e = arm_frames[sd_e, 3].astype(np.float64)
+            ha_e = arm_frames[sd_e, 5].astype(np.float64)
             L1_e = float(arm_frames[sd_e, 6, 0])
             idx_e = np.nonzero(m_re)[0]
             dz_e = ((m_data.sim_verts[idx_e].astype(np.float64) - S0_e[None, :]) @ ax0_e) - L1_e
-            po_e = (s_verts[idx_e].astype(np.float64) - E_e[None, :]) @ bo_e
-            u_dz = np.clip(1.0 - np.abs(dz_e) / max(1e-4, ar * 1.45), 0.0, 1.0)
+            rel_e = s_verts[idx_e].astype(np.float64) - E_e[None, :]
+            po_e = rel_e @ bo_e
+            pl_e = rel_e @ ha_e
+            u_dz = np.clip(1.0 - np.abs(dz_e) / max(1e-4, ar * 1.35), 0.0, 1.0)
             w_dz = u_dz * u_dz * (3.0 - 2.0 * u_dz)
-            u_po = np.clip((0.12 * ar - po_e) / max(1e-4, 0.45 * ar), 0.0, 1.0)
-            w_po = u_po * u_po * (3.0 - 2.0 * u_po)
+            # Phase 93: Smooth ONLY the lateral dimple flanks & transition band (NEVER pry open the inner Y-fold!)
+            u_out_e = np.clip((po_e + 0.08 * ar) / max(1e-4, 0.36 * ar), 0.0, 1.0)
+            w_out_e = u_out_e * u_out_e * (3.0 - 2.0 * u_out_e)
+            u_lat_e = np.clip((np.abs(pl_e) - 0.38 * ar) / max(1e-4, 0.32 * ar), 0.0, 1.0)
+            w_lat_e = u_lat_e * u_lat_e * (3.0 - 2.0 * u_lat_e)
+            w_flank = np.maximum(w_out_e, w_lat_e)
+            # Keep outer bony olecranon crest crisp (`po_e < 0.45 * ar`)
+            u_olec_cut = np.clip((0.55 * ar - po_e) / max(1e-4, 0.30 * ar), 0.0, 1.0)
+            w_flank *= u_olec_cut * u_olec_cut * (3.0 - 2.0 * u_olec_cut)
             u_th_e = min(1.0, (th_e - 0.55) / 0.85)
             w_th_e = u_th_e * u_th_e * (3.0 - 2.0 * u_th_e)
-            elb_fair_w[idx_e] = (0.78 * w_th_e * w_dz * w_po).astype(np.float32)
+            elb_fair_w[idx_e] = (0.58 * w_th_e * w_dz * w_flank).astype(np.float32)
         if float(elb_fair_w.max()) > 1e-3:
-            n_ef = 14 if max_elb_th > 1.55 else 8
             s_verts = taubin_smooth_numba(
-                s_verts, body.nbr_offsets, body.nbr_indices, elb_fair_w, n_ef, 0.42, -0.30,
+                s_verts, body.nbr_offsets, body.nbr_indices, elb_fair_w, 4, 0.36, -0.34,
             )
             e_ce = body.elbow_crease_edges
             if e_ce is None:
@@ -2533,7 +2571,7 @@ def deform_bare_body_3d(
             if len(e_ce) > 0:
                 in_ok = (elb_fair_w[e_ce[:, 0]] > 0.12) & (elb_fair_w[e_ce[:, 1]] > 0.12)
                 if np.any(in_ok):
-                    s_verts = relax_sharp_joint_creases_numba(s_verts, e_ce[in_ok], 0.7071, 8, 0.34)
+                    s_verts = relax_sharp_joint_creases_numba(s_verts, e_ce[in_ok], 0.7660, 10, 0.34)
 
     s_verts = project_bare_arms_outside_ribcage_numba(
         s_verts, body.body_region_id, t_pos,

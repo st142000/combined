@@ -34,6 +34,7 @@ from engine.geometry.three_d.gl_buffers import shared_gl_context
 from .._opts import rgb_luminance
 from ..types import ShirtStyle
 from .garment import compute_body_occlusion_tri_mask
+from .cor_skinning import compute_joint_crease_contact_ao_numba
 from .cloth_solver import (
     compute_garment_dynamic_ao_numba,
     compute_hem_cast_shadow_on_legs_numba,
@@ -397,6 +398,51 @@ def _build_compacted_submesh_data(
         uvs=ren_uv[v_idx], material=material,
     )
     return mesh, v_idx
+
+
+def _build_joint_crease_ao_frames(
+    rp: Any,
+    posed_heads: np.ndarray,
+    is_legs: bool = False,
+) -> np.ndarray:
+    """Builds `(2, 7, 3)` joint-crease AO frames for both elbows (`is_legs=False`) or knees (`is_legs=True`)."""
+    frames = np.zeros((2, 7, 3), dtype=np.float32)
+    pairs = (
+        ((0, "thigh_L", "shin_L", "foot_L"), (1, "thigh_R", "shin_R", "foot_R"))
+        if is_legs
+        else ((0, "upper_arm_L", "lower_arm_L", "hand_L"), (1, "upper_arm_R", "lower_arm_R", "hand_R"))
+    )
+    for sd, p_k, j_k, c_k in pairs:
+        pb, jb, cb = BONE_INDEX[p_k], BONE_INDEX[j_k], BONE_INDEX[c_k]
+        P0 = rp.bone_heads[pb].astype(np.float64)
+        J0 = rp.bone_heads[jb].astype(np.float64)
+        ax0 = J0 - P0
+        L1 = max(1e-5, float(np.linalg.norm(ax0)))
+        ax0 /= L1
+        P = posed_heads[pb].astype(np.float64)
+        J = posed_heads[jb].astype(np.float64)
+        C = posed_heads[cb].astype(np.float64)
+        t1 = J - P
+        t1 /= max(1e-5, float(np.linalg.norm(t1)))
+        t2 = C - J
+        t2 /= max(1e-5, float(np.linalg.norm(t2)))
+        theta = math.acos(float(np.clip(np.dot(t1, t2), -0.99, 1.0)))
+        hv = np.cross(t1, t2)
+        hn = float(np.linalg.norm(hv))
+        if hn > 1e-4 and theta > 0.65:
+            h_ax = hv / hn
+            b_out = t1 - t2
+            b_out /= max(1e-8, float(np.linalg.norm(b_out)))
+            n_bis = t1 + t2
+            n_bis /= max(1e-8, float(np.linalg.norm(n_bis)))
+            frames[sd, 0] = P0
+            frames[sd, 1] = ax0
+            frames[sd, 2] = J
+            frames[sd, 3] = b_out
+            frames[sd, 4] = n_bis
+            frames[sd, 5] = h_ax
+            frames[sd, 6] = (L1, theta, 1.0)
+    return frames
 
 
 class Character3DRenderer:
@@ -847,6 +893,32 @@ class Character3DRenderer:
 
         f_state = resolve_facial_state_3d(ch)
         body_ren_cols = body.mesh.render_colors
+        # Phase 93: Warm Pixar skin-on-skin contact shadow in flexed elbow creases & neutral AO in flexed knees
+        if d.posed_heads is not None:
+            elb_ao_f = _build_joint_crease_ao_frames(rp, d.posed_heads, is_legs=False)
+            if elb_ao_f[0, 6, 2] > 0.5 or elb_ao_f[1, 6, 2] > 0.5:
+                body_ren_cols = compute_joint_crease_contact_ao_numba(
+                    d.body_verts,
+                    body.mesh.sim_verts[body.mesh.render_sim_idx],
+                    body_ren_cols,
+                    elb_ao_f,
+                    float(rp.arm_r),
+                    body.body_region_id[body.mesh.render_sim_idx],
+                    1,
+                    0.84, 0.75, 0.70,
+                )
+            kn_ao_f = _build_joint_crease_ao_frames(rp, d.posed_heads, is_legs=True)
+            if kn_ao_f[0, 6, 2] > 0.5 or kn_ao_f[1, 6, 2] > 0.5:
+                dyn_leg_cols = compute_joint_crease_contact_ao_numba(
+                    d.legs_verts,
+                    legs.mesh.sim_verts[legs.mesh.render_sim_idx],
+                    dyn_leg_cols,
+                    kn_ao_f,
+                    float(rp.leg_r),
+                    np.zeros(len(d.legs_verts), dtype=np.int32),
+                    0,
+                    0.76, 0.76, 0.79,
+                )
 
         with shared_gl_context():
             m_body = st["mesh_body_skin"]

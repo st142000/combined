@@ -27,6 +27,7 @@ from .cor_skinning import (
     apply_elbow_bisector_contact_numba,
     apply_leg_anatomy_numba,
     build_catmull_clark_stencil_csr,
+    compute_joint_crease_contact_ao_numba,
     precompute_cor_pivots,
     skin_cor_numba,
 )
@@ -218,6 +219,7 @@ __all__ = [
     "build_body_delta_mush_weights",
     "build_legs_delta_mush_weights",
     "build_catmull_clark_stencil_csr",
+    "compute_joint_crease_contact_ao_numba",
     "precompute_body_tissue_data",
     "precompute_legs_tissue_data",
     "precompute_cor_pivots",

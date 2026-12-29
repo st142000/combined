@@ -597,7 +597,30 @@ def _build_single_leg_and_shoe(
                 dy_local = break_dy_f * max(0.0, uz) + break_dy_b * max(0.0, -uz)
             ao_v = ao_l * ao_mod * (0.84 if (st_i == 0 and lat_ux < -0.35) else (0.92 if (st_i == 1 and lat_ux < -0.35) else 1.0))
             pt = np.array([hp[0] + x_sh + ux * rx_eff, y_v + dy_local, uz * rz_eff + z_off + dz_local], dtype=np.float64)
-            vid = builder.add_vert(pt, w_mix, tether=teth, ao=ao_v)
+            # Phase 92 Asymmetric Inner/Outer Knee Skinning Weights:
+            # Keeps broad patellar stretch on the front (`uz > 0`) while tightening the posterior
+            # popliteal fold (`uz < 0`) so thigh & calf stay plump and rounded right up to the crease!
+            if (t_b in w_mix) and (s_b in w_mix) and len(w_mix) == 2:
+                w_s_out = float(w_mix[s_b])
+                u_in_z = max(0.0, min(1.0, (0.20 - uz) / 0.75))
+                t_in_z = u_in_z * u_in_z * (3.0 - 2.0 * u_in_z)
+                if w_s_out < 0.499:
+                    u_k = (0.50 - w_s_out) / 0.50
+                    w_s_in = 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.22)) ** 1.15)
+                elif w_s_out > 0.501:
+                    u_k = (w_s_out - 0.50) / 0.50
+                    w_s_in = 1.0 - 0.50 * (max(0.0, 1.0 - min(1.0, u_k * 1.22)) ** 1.15)
+                else:
+                    w_s_in = 0.50
+                w_s_eff = (1.0 - t_in_z) * w_s_out + t_in_z * w_s_in
+                w_mix_v: Dict[int, float] = {}
+                if 1.0 - w_s_eff > 1e-4:
+                    w_mix_v[t_b] = 1.0 - w_s_eff
+                if w_s_eff > 1e-4:
+                    w_mix_v[s_b] = w_s_eff
+            else:
+                w_mix_v = w_mix
+            vid = builder.add_vert(pt, w_mix_v, tether=teth, ao=ao_v)
             if st_i == len(trouser_stations) - 1:
                 vert_shoe_meta[vid] = (ux * m_lat, uz, -0.14)
             ring.append(vid)
@@ -1603,7 +1626,7 @@ def deform_connected_legs(
     pel_back = _quat_rotate_vec(q_pel, np.array([0.0, 0.0, -1.0], dtype=np.float32)).astype(np.float64)
     pel_fwd = -pel_back
 
-    leg_frames = np.zeros((2, 10, 3), dtype=np.float32)
+    leg_frames = np.zeros((2, 11, 3), dtype=np.float32)
     leg_bone_cfg = np.array([
         BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"],
         BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"],
@@ -1666,6 +1689,7 @@ def deform_connected_legs(
         leg_frames[sd, 7] = o_ht
         leg_frames[sd, 8] = (L1, L2, theta_k)
         leg_frames[sd, 9] = (hip_flex_fwd, knee_act, seat_act)
+        leg_frames[sd, 10] = A
 
     s_verts = apply_leg_anatomy_numba(
         s_verts,
@@ -1683,20 +1707,38 @@ def deform_connected_legs(
     # Stage 4: Pose-gated knee/hip fairing & dihedral crease opener (strictly 0.0000u at Rest & on rigid shafts!)
     max_kn_th = max(float(leg_frames[0, 8, 2]), float(leg_frames[1, 8, 2]))
     max_hip_fl = max(float(leg_frames[0, 9, 0]), float(leg_frames[1, 9, 0]))
+    # Phase 93: Fair ONLY the outer patella & lateral dimple flanks (`p_out > -0.05 * lr`),
+    # NEVER smoothing or prying open the closed inner popliteal Y-fold contact seam!
+    kn_outer_w = np.zeros(len(s_verts), dtype=np.float32)
     if (
         max_kn_th > 0.35
         and legs_data.nbr_offsets is not None
         and legs_data.nbr_indices is not None
     ):
+        lr_k = max(1.0, float(rp.leg_r))
         kp_y_f = float(rp.bone_heads[BONE_INDEX["shin_L"], 1])
-        kn_span = float(rp.uleg_len) * 0.24
+        kn_span = float(rp.uleg_len) * 0.22
         dy_k = np.abs(v_rest_in[:, 1] - kp_y_f)
         u_kn = np.clip(1.0 - dy_k / max(1e-4, kn_span), 0.0, 1.0)
-        kn_w = (u_kn * u_kn * (3.0 - 2.0 * u_kn)).astype(np.float32)
-        n_kn_it = 10 if max_kn_th > 1.35 else 6
-        s_verts = taubin_smooth_numba(
-            s_verts, legs_data.nbr_offsets, legs_data.nbr_indices, kn_w, n_kn_it, 0.42, -0.36,
-        )
+        w_dy_k = u_kn * u_kn * (3.0 - 2.0 * u_kn)
+        for sd_k in range(2):
+            if leg_frames[sd_k, 9, 1] < 0.5 or float(leg_frames[sd_k, 8, 2]) <= 0.35:
+                continue
+            sx_k = -1.0 if sd_k == 0 else 1.0
+            m_sd = (sx_k * v_rest_in[:, 0] > -lr_k * 0.25) & (w_dy_k > 1e-3)
+            if not np.any(m_sd):
+                continue
+            idx_k = np.nonzero(m_sd)[0]
+            K_sd = leg_frames[sd_k, 3].astype(np.float64)
+            bo_sd = leg_frames[sd_k, 4].astype(np.float64)
+            po_sd = (s_verts[idx_k].astype(np.float64) - K_sd[None, :]) @ bo_sd
+            u_out_k = np.clip((po_sd + 0.08 * lr_k) / max(1e-4, 0.40 * lr_k), 0.0, 1.0)
+            w_out_k = u_out_k * u_out_k * (3.0 - 2.0 * u_out_k)
+            kn_outer_w[idx_k] = np.maximum(kn_outer_w[idx_k], (0.65 * w_dy_k[idx_k] * w_out_k).astype(np.float32))
+        if float(kn_outer_w.max()) > 1e-3:
+            s_verts = taubin_smooth_numba(
+                s_verts, legs_data.nbr_offsets, legs_data.nbr_indices, kn_outer_w, 4, 0.36, -0.34,
+            )
 
     if (
         max_hip_fl > 0.14
@@ -1731,8 +1773,11 @@ def deform_connected_legs(
                             act_fg, w_fg, 6, 0.45,
                         )
 
-    if dm_data is not None and len(dm_data.crease_edges) > 0 and max_kn_th > 0.25:
-        s_verts = relax_sharp_joint_creases_numba(s_verts, dm_data.crease_edges, 0.7660, 8, 0.34)
+    if dm_data is not None and len(dm_data.crease_edges) > 0 and max_kn_th > 0.35 and float(kn_outer_w.max()) > 1e-3:
+        ce_k = dm_data.crease_edges
+        out_ce_m = (kn_outer_w[ce_k[:, 0]] > 0.15) & (kn_outer_w[ce_k[:, 1]] > 0.15)
+        if np.any(out_ce_m):
+            s_verts = relax_sharp_joint_creases_numba(s_verts, ce_k[out_ce_m], 0.7660, 6, 0.30)
 
     # Stage 4b (Phase 89): Hip/Glute Tangent-Plane Fascia Skin Slide (0.0 on shoes & rigid shafts, 0.0000u at Rest!)
     lt_data = legs_data.tissue_data
