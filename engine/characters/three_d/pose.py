@@ -420,16 +420,198 @@ class SkeletonPose3D:
 # Auto-twist distribution pairs (Rigify B-Bone style):
 #   - `thigh_twist_L/R` & `upper_arm_twist_L/R` unwind 50% of parent axial roll at the proximal socket
 #   - `forearm_twist_L/R` follows 50% of distal `hand_L/R` axial pronation/supination twist
+# Phase 101: 3-segment studio limb twist ramps (20% / 50% / 80%) eliminating candy-wrapper collapse!
 _PROXIMAL_TWIST_PAIRS: Tuple[Tuple[int, int, float], ...] = (
+    (BONE_INDEX["thigh_twist_prox_L"], BONE_INDEX["thigh_L"], 0.20),
     (BONE_INDEX["thigh_twist_L"], BONE_INDEX["thigh_L"], 0.50),
+    (BONE_INDEX["thigh_twist_dist_L"], BONE_INDEX["thigh_L"], 0.80),
+    (BONE_INDEX["thigh_twist_prox_R"], BONE_INDEX["thigh_R"], 0.20),
     (BONE_INDEX["thigh_twist_R"], BONE_INDEX["thigh_R"], 0.50),
+    (BONE_INDEX["thigh_twist_dist_R"], BONE_INDEX["thigh_R"], 0.80),
+    (BONE_INDEX["upper_arm_twist_prox_L"], BONE_INDEX["upper_arm_L"], 0.20),
     (BONE_INDEX["upper_arm_twist_L"], BONE_INDEX["upper_arm_L"], 0.50),
+    (BONE_INDEX["upper_arm_twist_dist_L"], BONE_INDEX["upper_arm_L"], 0.80),
+    (BONE_INDEX["upper_arm_twist_prox_R"], BONE_INDEX["upper_arm_R"], 0.20),
     (BONE_INDEX["upper_arm_twist_R"], BONE_INDEX["upper_arm_R"], 0.50),
+    (BONE_INDEX["upper_arm_twist_dist_R"], BONE_INDEX["upper_arm_R"], 0.80),
 )
 _DISTAL_TWIST_PAIRS: Tuple[Tuple[int, int, int, float], ...] = (
+    (BONE_INDEX["forearm_twist_prox_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["hand_L"], 0.20),
     (BONE_INDEX["forearm_twist_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["hand_L"], 0.50),
+    (BONE_INDEX["forearm_twist_dist_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["hand_L"], 0.80),
+    (BONE_INDEX["forearm_twist_prox_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["hand_R"], 0.20),
     (BONE_INDEX["forearm_twist_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["hand_R"], 0.50),
+    (BONE_INDEX["forearm_twist_dist_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["hand_R"], 0.80),
 )
+
+
+def evaluate_spline_and_helper_bones(
+    posed_heads: np.ndarray,
+    posed_quats: np.ndarray,
+    rest: SkeletonRestPose,
+    local_quats: Optional[np.ndarray] = None,
+) -> None:
+    """
+    Phase 101: Evaluates smooth cubic-Hermite spline spine/neck stations and automatic
+    half-angle volume helper joints (`deltoid`, `pec`, `elbow`, `glute`, `hip_flesh`, `knee`)
+    strictly from the primary posed skeleton (`0.000000u` exact identity at Rest!).
+    """
+    def _is_auto(bi: int) -> bool:
+        return True if local_quats is None else _is_identity_quat(local_quats[bi])
+
+    def _hermite_spline_bone(b_out: int, b_a: int, b_b: int, t: float) -> None:
+        if not _is_auto(b_out):
+            return
+        pa = posed_heads[b_a].astype(np.float64)
+        pb = posed_heads[b_b].astype(np.float64)
+        qa = posed_quats[b_a]
+        qb = posed_quats[b_b]
+        # Rest chord vector gives exact 0.000000u identity at Rest pose!
+        rest_ab = (rest.bone_heads[b_b] - rest.bone_heads[b_a]).astype(np.float32)
+        m0 = quat_rotate_vec(qa, rest_ab).astype(np.float64)
+        m1 = quat_rotate_vec(qb, rest_ab).astype(np.float64)
+        t2 = t * t
+        t3 = t2 * t
+        h00 = 2.0 * t3 - 3.0 * t2 + 1.0
+        h10 = t3 - 2.0 * t2 + t
+        h01 = -2.0 * t3 + 3.0 * t2
+        h11 = t3 - t2
+        p_h = h00 * pa + h10 * m0 + h01 * pb + h11 * m1
+        # Add exact rest offset deviation if rest bone isn't linearly collinear
+        rest_lin = rest.bone_heads[b_a] * (1.0 - t) + rest.bone_heads[b_b] * t
+        rest_dev = (rest.bone_heads[b_out] - rest_lin).astype(np.float32)
+        q_mid = slerp_quat(qa, qb, t)
+        if float(np.dot(rest_dev, rest_dev)) > 1e-10:
+            p_h = p_h + quat_rotate_vec(q_mid, rest_dev).astype(np.float64)
+        posed_heads[b_out] = p_h.astype(np.float32)
+        posed_quats[b_out] = q_mid
+
+    # 1. 5-Station Cubic Hermite Spine + 4-Station Cervical Neck Spline
+    _hermite_spline_bone(BONE_INDEX["spine_lumbar_low"], BONE_INDEX["pelvis"], BONE_INDEX["spine_lower"], 0.50)
+    _hermite_spline_bone(BONE_INDEX["spine_thoracic_mid"], BONE_INDEX["spine_lower"], BONE_INDEX["spine_chest"], 0.50)
+    _hermite_spline_bone(BONE_INDEX["neck_lower"], BONE_INDEX["spine_chest"], BONE_INDEX["neck"], 0.38)
+    _hermite_spline_bone(BONE_INDEX["neck_upper"], BONE_INDEX["neck"], BONE_INDEX["head"], 0.52)
+
+    ar = float(rest.arm_r)
+    lr = float(rest.leg_r)
+    ident_q = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+
+    # 2. Upper-body Half-Angle Volume Helpers (Deltoid, Pectoral, Olecranon Elbow)
+    b_sc = BONE_INDEX["spine_chest"]
+    q_sc = posed_quats[b_sc]
+    p_sc = posed_heads[b_sc]
+    for is_l, sfx in ((True, "L"), (False, "R")):
+        sx = -1.0 if is_l else 1.0
+        b_cl = BONE_INDEX[f"clavicle_{sfx}"]
+        b_ua = BONE_INDEX[f"upper_arm_{sfx}"]
+        b_la = BONE_INDEX[f"lower_arm_{sfx}"]
+        q_cl, p_cl = posed_quats[b_cl], posed_heads[b_cl]
+        q_ua, p_ua = posed_quats[b_ua], posed_heads[b_ua]
+        q_la, p_la = posed_quats[b_la], posed_heads[b_la]
+
+        # Pure swing of upper_arm relative to clavicle/chest (prevents helper joints from twisting into candy-wrapper!)
+        q_ua_rel_cl = normalize_quat(quat_mul(quat_conj(q_cl), q_ua))
+        q_ua_sw_cl, _ = swing_twist_decompose(q_ua_rel_cl, rest.bone_dirs[b_ua])
+        q_ua_nosw_cl = normalize_quat(quat_mul(q_cl, q_ua_sw_cl))
+
+        # (a) Deltoid cap helper: 50% swing SLERP + gentle overhead dome lift
+        b_dh = BONE_INDEX[f"deltoid_helper_{sfx}"]
+        if _is_auto(b_dh):
+            q_dh = slerp_quat(q_cl, q_ua_nosw_cl, 0.50)
+            p_dh = p_ua + quat_rotate_vec(q_dh, rest.bone_heads[b_dh] - rest.bone_heads[b_ua])
+            # Gentle superior-medial acromion dome lift when arm elevates above A-pose
+            d0_u = rest.bone_dirs[b_ua].astype(np.float64)
+            d1_u = quat_rotate_vec(q_ua_sw_cl, rest.bone_dirs[b_ua]).astype(np.float64)
+            el_d = max(0.0, float(d1_u[1] - d0_u[1]))
+            if el_d > 0.15:
+                u_el = min(1.0, (el_d - 0.15) / 1.15)
+                w_el = u_el * u_el * (3.0 - 2.0 * u_el)
+                lift_loc = np.array([-sx * 0.10 * ar * w_el, 0.18 * ar * w_el, 0.0], dtype=np.float32)
+                p_dh = p_dh + quat_rotate_vec(q_cl, lift_loc)
+            posed_heads[b_dh] = p_dh.astype(np.float32)
+            posed_quats[b_dh] = q_dh
+
+        # (b) Pectoral sweep helper: 32% swing SLERP relative to spine_chest
+        b_ph = BONE_INDEX[f"pec_helper_{sfx}"]
+        if _is_auto(b_ph):
+            q_ua_rel_sc = normalize_quat(quat_mul(quat_conj(q_sc), q_ua))
+            q_ua_sw_sc, _ = swing_twist_decompose(q_ua_rel_sc, rest.bone_dirs[b_ua])
+            q_ph = normalize_quat(quat_mul(q_sc, slerp_quat(ident_q, q_ua_sw_sc, 0.32)))
+            p_ph = p_sc + quat_rotate_vec(q_ph, rest.bone_heads[b_ph] - rest.bone_heads[b_sc])
+            posed_heads[b_ph] = p_ph.astype(np.float32)
+            posed_quats[b_ph] = q_ph
+
+        # (c) Elbow olecranon helper: 50% SLERP(upper_arm, lower_arm) + outer bisector prominence
+        b_eh = BONE_INDEX[f"elbow_helper_{sfx}"]
+        if _is_auto(b_eh):
+            q_eh = slerp_quat(q_ua, q_la, 0.50)
+            p_eh = p_la + quat_rotate_vec(q_eh, rest.bone_heads[b_eh] - rest.bone_heads[b_la])
+            t1_e = quat_rotate_vec(q_ua, rest.bone_dirs[b_ua]).astype(np.float64)
+            t2_e = quat_rotate_vec(q_la, rest.bone_dirs[b_la]).astype(np.float64)
+            dot_e = float(np.clip(np.dot(t1_e, t2_e), -0.999, 1.0))
+            th_e = math.acos(dot_e)
+            if th_e > 0.12:
+                b_out_e = t1_e - t2_e
+                bn_e = float(np.linalg.norm(b_out_e))
+                if bn_e > 1e-5:
+                    b_out_e /= bn_e
+                    s_half = math.sin(0.5 * th_e)
+                    p_eh = p_eh + (b_out_e * (0.16 * ar * s_half * s_half)).astype(np.float32)
+            posed_heads[b_eh] = p_eh.astype(np.float32)
+            posed_quats[b_eh] = q_eh
+
+    # 3. Lower-body Half-Angle Volume Helpers (Glute, Hip-Flesh Bridge, Patella Knee)
+    b_pel = BONE_INDEX["pelvis"]
+    q_pel, p_pel = posed_quats[b_pel], posed_heads[b_pel]
+    for is_l, sfx in ((True, "L"), (False, "R")):
+        b_th = BONE_INDEX[f"thigh_{sfx}"]
+        b_sh = BONE_INDEX[f"shin_{sfx}"]
+        q_th, p_th = posed_quats[b_th], posed_heads[b_th]
+        q_sh, p_sh = posed_quats[b_sh], posed_heads[b_sh]
+
+        q_th_rel = normalize_quat(quat_mul(quat_conj(q_pel), q_th))
+        q_th_sw, _ = swing_twist_decompose(q_th_rel, rest.bone_dirs[b_th])
+        d_th_loc = quat_rotate_vec(q_th_sw, np.array([0.0, -1.0, 0.0], dtype=np.float32))
+        hip_flex_fwd = max(0.0, math.atan2(float(d_th_loc[2]), float(-d_th_loc[1])))
+
+        # (a) Glute helper: 42% swing SLERP + subtle posterior fullness on sitting/squatting
+        b_gh = BONE_INDEX[f"glute_helper_{sfx}"]
+        if _is_auto(b_gh):
+            q_gh = normalize_quat(quat_mul(q_pel, slerp_quat(ident_q, q_th_sw, 0.42)))
+            p_gh = p_th + quat_rotate_vec(q_gh, rest.bone_heads[b_gh] - rest.bone_heads[b_th])
+            if hip_flex_fwd > 0.12:
+                s_hf = math.sin(0.5 * min(2.2, hip_flex_fwd))
+                gl_shift = quat_rotate_vec(q_pel, np.array([0.0, -0.06 * lr * s_hf, -0.18 * lr * s_hf], dtype=np.float32))
+                p_gh = p_gh + gl_shift
+            posed_heads[b_gh] = p_gh.astype(np.float32)
+            posed_quats[b_gh] = q_gh
+
+        # (b) Hip-flesh trochanter/inguinal bridge helper: 50% swing SLERP
+        b_hf = BONE_INDEX[f"hip_flesh_helper_{sfx}"]
+        if _is_auto(b_hf):
+            q_hf = normalize_quat(quat_mul(q_pel, slerp_quat(ident_q, q_th_sw, 0.50)))
+            p_hf = p_th + quat_rotate_vec(q_hf, rest.bone_heads[b_hf] - rest.bone_heads[b_th])
+            posed_heads[b_hf] = p_hf.astype(np.float32)
+            posed_quats[b_hf] = q_hf
+
+        # (c) Knee patella helper: 50% SLERP(thigh, shin) + outer anterior bisector tracking
+        b_kh = BONE_INDEX[f"knee_helper_{sfx}"]
+        if _is_auto(b_kh):
+            q_kh = slerp_quat(q_th, q_sh, 0.50)
+            p_kh = p_sh + quat_rotate_vec(q_kh, rest.bone_heads[b_kh] - rest.bone_heads[b_sh])
+            t1_k = quat_rotate_vec(q_th, rest.bone_dirs[b_th]).astype(np.float64)
+            t2_k = quat_rotate_vec(q_sh, rest.bone_dirs[b_sh]).astype(np.float64)
+            dot_k = float(np.clip(np.dot(t1_k, t2_k), -0.999, 1.0))
+            th_k = math.acos(dot_k)
+            if th_k > 0.12:
+                b_out_k = t1_k - t2_k
+                bn_k = float(np.linalg.norm(b_out_k))
+                if bn_k > 1e-5:
+                    b_out_k /= bn_k
+                    s_hk = math.sin(0.5 * th_k)
+                    p_kh = p_kh + (b_out_k * (0.14 * lr * s_hk * s_hk)).astype(np.float32)
+            posed_heads[b_kh] = p_kh.astype(np.float32)
+            posed_quats[b_kh] = q_kh
 
 
 def evaluate_skeleton_pose_3d_world(
@@ -528,6 +710,8 @@ def evaluate_skeleton_pose_3d_world(
             _, q_tw = swing_twist_decompose(q_ch_loc, rest.bone_dirs[par_b])
             q_half = slerp_quat(ident_q, q_tw, frac)
             posed_quats[tw_b] = normalize_quat(quat_mul(posed_quats[par_b], q_half))
+
+        evaluate_spline_and_helper_bones(posed_heads, posed_quats, rest, local_quats=pose.local_quats)
 
     dq_r = np.zeros((NUM_BONES, 4), dtype=np.float32)
     dq_d = np.zeros((NUM_BONES, 4), dtype=np.float32)

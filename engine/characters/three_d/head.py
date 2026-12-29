@@ -3070,7 +3070,11 @@ def apply_welded_head_detail_and_harmonic_neck(
                     W_next[vi] = 0.45 * W[vi] + 0.55 * W[nbr_indices[s0:s1]].mean(axis=0)
             W = W_next
 
-    # Write converged top-3 harmonic cervical weights back strictly onto free & rigid-skull vertices (leaving arms/torso untouched!)
+    # Phase 101: Re-map converged harmonic cervical parameter `t_c in [0..1]` onto 5-station cervical spline
+    # (`spine_chest -> neck_lower -> neck -> neck_upper -> head`) while preserving 100% rigid `head` on skull/face!
+    b_nk_lo = BONE_INDEX["neck_lower"]
+    b_nk_hi = BONE_INDEX["neck_upper"]
+    cerv_chain = (b_chest, b_nk_lo, b_neck, b_nk_hi, b_head)
     upd_v = np.nonzero((~has_other) & (is_head_neck_sim | is_head_skin_sim | ((vy > y_pin_lo) & (vy <= y_pin_hi + 2.0))))[0]
     for vi in upd_v:
         row = W[vi]
@@ -3078,18 +3082,37 @@ def apply_welded_head_detail_and_harmonic_neck(
         if tot <= 1e-8:
             continue
         row = row / tot
-        order_c = np.argsort(-row)
+        t_c = max(0.0, min(1.0, 0.5 * float(row[1]) + float(row[2])))
         mesh.bone_ids[vi, :] = 0
         mesh.bone_weights[vi, :] = 0.0
-        slot = 0
-        for ci in order_c:
-            if row[ci] > 1e-5 and slot < 4:
-                mesh.bone_ids[vi, slot] = c_bones[int(ci)]
-                mesh.bone_weights[vi, slot] = np.float32(row[ci])
-                slot += 1
-        wsum = float(mesh.bone_weights[vi].sum())
-        if wsum > 1e-6:
-            mesh.bone_weights[vi] /= np.float32(wsum)
+        if t_c <= 1e-5:
+            mesh.bone_ids[vi, 0] = b_chest
+            mesh.bone_weights[vi, 0] = np.float32(1.0)
+        elif t_c >= 1.0 - 1e-5:
+            mesh.bone_ids[vi, 0] = b_head
+            mesh.bone_weights[vi, 0] = np.float32(1.0)
+        else:
+            seg_f = t_c * 4.0
+            seg_i = min(3, int(seg_f))
+            u_s = seg_f - float(seg_i)
+            s_u = u_s * u_s * (3.0 - 2.0 * u_s)
+            w_a = 1.0 - s_u
+            w_b = s_u
+            if w_b > w_a:
+                mesh.bone_ids[vi, 0] = cerv_chain[seg_i + 1]
+                mesh.bone_weights[vi, 0] = np.float32(w_b)
+                if w_a > 1e-5:
+                    mesh.bone_ids[vi, 1] = cerv_chain[seg_i]
+                    mesh.bone_weights[vi, 1] = np.float32(w_a)
+            else:
+                mesh.bone_ids[vi, 0] = cerv_chain[seg_i]
+                mesh.bone_weights[vi, 0] = np.float32(w_a)
+                if w_b > 1e-5:
+                    mesh.bone_ids[vi, 1] = cerv_chain[seg_i + 1]
+                    mesh.bone_weights[vi, 1] = np.float32(w_b)
+            wsum = float(mesh.bone_weights[vi].sum())
+            if wsum > 1e-6:
+                mesh.bone_weights[vi] /= np.float32(wsum)
 
 
 def _sample_body_neck_rim_polar(

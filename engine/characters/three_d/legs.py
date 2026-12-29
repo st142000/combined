@@ -21,7 +21,11 @@ from .anatomy_tissue import (
     step_soft_tissue_dynamics_numba,
 )
 from .cor_skinning import (
+    apply_csr_stencil_numba,
     apply_leg_anatomy_numba,
+    build_catmull_clark_limit_stencil_csr,
+    build_manifold_cc_stencil_csr,
+    compose_csr_stencils,
     precompute_cor_pivots,
     skin_cor_numba,
 )
@@ -40,9 +44,11 @@ from .manifold import (
     _QuadCageBuilder,
     _compile_quad_manifold_data,
     _compute_torso_profile_envelope,
+    _subdivide_catmull_clark,
     _compute_rest_skeleton,
     compute_foot_dimensions,
     compute_torso_depth_base,
+    sync_auxiliary_rest_bones,
 )
 from .._opts import clamp_u8, rgb_luminance, shade_rgb
 from .._anatomy_specs import _get_shoulder_specs
@@ -96,6 +102,11 @@ class ConnectedLegsData:
     delta_mush: Optional[DeltaMushData] = None
     tissue_data: Optional[LegsTissueData] = None
     bare_mode: bool = False
+    osd_cage: Optional["ConnectedLegsData"] = None
+    osd_cage_rest: Optional[np.ndarray] = None
+    osd_indptr: Optional[np.ndarray] = None
+    osd_indices: Optional[np.ndarray] = None
+    osd_data: Optional[np.ndarray] = None
 
 
 def _cap_12gon_quads(
@@ -1223,14 +1234,22 @@ def _solve_harmonic_hip_weights(
     ul = float(rest.uleg_len)
     pel_b = BONE_INDEX["pelvis"]
     tl_b, twl_b = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"]
+    twpl_b, twdl_b = BONE_INDEX["thigh_twist_prox_L"], BONE_INDEX["thigh_twist_dist_L"]
     tr_b, twr_b = BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"]
+    twpr_b, twdr_b = BONE_INDEX["thigh_twist_prox_R"], BONE_INDEX["thigh_twist_dist_R"]
     hip_y = float(rest.bone_heads[tl_b, 1])
 
     w_pel = np.sum(np.where(bone_ids == pel_b, bone_weights, 0.0), axis=1).astype(np.float64)
     w_l_th = np.sum(np.where(bone_ids == tl_b, bone_weights, 0.0), axis=1).astype(np.float64)
-    w_l_tw = np.sum(np.where(bone_ids == twl_b, bone_weights, 0.0), axis=1).astype(np.float64)
+    w_l_tw = np.sum(
+        np.where((bone_ids == twl_b) | (bone_ids == twpl_b) | (bone_ids == twdl_b), bone_weights, 0.0),
+        axis=1,
+    ).astype(np.float64)
     w_r_th = np.sum(np.where(bone_ids == tr_b, bone_weights, 0.0), axis=1).astype(np.float64)
-    w_r_tw = np.sum(np.where(bone_ids == twr_b, bone_weights, 0.0), axis=1).astype(np.float64)
+    w_r_tw = np.sum(
+        np.where((bone_ids == twr_b) | (bone_ids == twpr_b) | (bone_ids == twdr_b), bone_weights, 0.0),
+        axis=1,
+    ).astype(np.float64)
     w_l = w_l_th + w_l_tw
     w_r = w_r_th + w_r_tw
     w_other = np.maximum(0.0, 1.0 - (w_pel + w_l + w_r))
@@ -1297,16 +1316,35 @@ def _solve_harmonic_hip_weights(
             if wr > 1e-5:
                 entries.append((tr_b, wr))
         else:
-            if wl > 1e-5:
-                tf = float(np.clip(tw_frac_l[vi], 0.15, 0.45)) * min(1.0, wl / 0.55)
-                entries.append((tl_b, wl * (1.0 - tf)))
-                if wl * tf > 1e-5:
-                    entries.append((twl_b, wl * tf))
-            if wr > 1e-5:
-                tf = float(np.clip(tw_frac_r[vi], 0.15, 0.45)) * min(1.0, wr / 0.55)
-                entries.append((tr_b, wr * (1.0 - tf)))
-                if wr * tf > 1e-5:
-                    entries.append((twr_b, wr * tf))
+            # Phase 101: Smooth 3-segment femoral twist ramp (prox 20% -> mid 50% -> dist 80% -> thigh 100%)
+            u_th = max(0.0, min(1.0, (hip_y - float(verts[vi, 1])) / max(1e-4, ul * 0.86)))
+            for w_side, b_th, b_px, b_md, b_ds in (
+                (wl, tl_b, twpl_b, twl_b, twdl_b),
+                (wr, tr_b, twpr_b, twr_b, twdr_b),
+            ):
+                if w_side <= 1e-5:
+                    continue
+                if u_th <= 0.30:
+                    s_t = u_th / 0.30
+                    w_px, w_md = w_side * (1.0 - s_t), w_side * s_t
+                    if w_px > 1e-5:
+                        entries.append((b_px, w_px))
+                    if w_md > 1e-5:
+                        entries.append((b_md, w_md))
+                elif u_th <= 0.64:
+                    s_t = (u_th - 0.30) / 0.34
+                    w_md, w_ds = w_side * (1.0 - s_t), w_side * s_t
+                    if w_md > 1e-5:
+                        entries.append((b_md, w_md))
+                    if w_ds > 1e-5:
+                        entries.append((b_ds, w_ds))
+                else:
+                    s_t = (u_th - 0.64) / 0.36
+                    w_ds, w_th = w_side * (1.0 - s_t), w_side * s_t
+                    if w_ds > 1e-5:
+                        entries.append((b_ds, w_ds))
+                    if w_th > 1e-5:
+                        entries.append((b_th, w_th))
         entries.sort(key=lambda kv: kv[1], reverse=True)
         entries = entries[:4]
         s_e = sum(v for _, v in entries) or 1.0
@@ -1315,7 +1353,168 @@ def _solve_harmonic_hip_weights(
         for slot, (bid, bw) in enumerate(entries):
             new_ids[vi, slot] = bid
             new_wts[vi, slot] = bw / s_e
+
+    # Also apply smooth 3-segment femoral twist ramp across the mid-thigh shaft below `free_idx`
+    # so there is zero twist discontinuity from hip to knee!
+    non_free = ~free
+    for is_l_s, b_th, b_px, b_md, b_ds in (
+        (True, tl_b, twpl_b, twl_b, twdl_b),
+        (False, tr_b, twpr_b, twr_b, twdr_b),
+    ):
+        w_th_tot = np.sum(
+            np.where((new_ids == b_th) | (new_ids == b_md) | (new_ids == b_px) | (new_ids == b_ds), new_wts, 0.0),
+            axis=1,
+        )
+        shaft_idx = np.nonzero(non_free & (w_th_tot > 0.25) & (vy < hip_y - ul * 0.10) & (vy > hip_y - ul * 0.88))[0]
+        for vi in shaft_idx:
+            u_th = max(0.0, min(1.0, (hip_y - float(verts[vi, 1])) / max(1e-4, ul * 0.86)))
+            if u_th >= 0.995:
+                continue
+            rem_entries: List[Tuple[int, float]] = []
+            w_side = 0.0
+            for slot in range(4):
+                bid_s = int(new_ids[vi, slot])
+                bw_s = float(new_wts[vi, slot])
+                if bw_s <= 1e-6:
+                    continue
+                if bid_s in (b_th, b_px, b_md, b_ds):
+                    w_side += bw_s
+                else:
+                    rem_entries.append((bid_s, bw_s))
+            if w_side <= 1e-5:
+                continue
+            if u_th <= 0.30:
+                s_t = u_th / 0.30
+                rem_entries.append((b_px, w_side * (1.0 - s_t)))
+                rem_entries.append((b_md, w_side * s_t))
+            elif u_th <= 0.64:
+                s_t = (u_th - 0.30) / 0.34
+                rem_entries.append((b_md, w_side * (1.0 - s_t)))
+                rem_entries.append((b_ds, w_side * s_t))
+            else:
+                s_t = (u_th - 0.64) / 0.36
+                rem_entries.append((b_ds, w_side * (1.0 - s_t)))
+                rem_entries.append((b_th, w_side * s_t))
+            rem_entries = [(b, w) for b, w in rem_entries if w > 1e-5]
+            rem_entries.sort(key=lambda kv: kv[1], reverse=True)
+            rem_entries = rem_entries[:4]
+            s_e = sum(w for _, w in rem_entries) or 1.0
+            new_ids[vi, :] = 0
+            new_wts[vi, :] = 0.0
+            for slot, (bid, bw) in enumerate(rem_entries):
+                new_ids[vi, slot] = bid
+                new_wts[vi, slot] = bw / s_e
+
     return new_ids, new_wts
+
+
+def apply_lower_body_helper_weights(
+    verts: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    rest: SkeletonRestPose,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Phase 101: Smoothly blends half-angle volume helper joints (`glute_helper_L/R`,
+    `hip_flesh_helper_L/R`, `knee_helper_L/R`) into lower-body skinning weights with
+    exact top-4 partition-of-unity normalization (0.000000u drift at Rest!).
+    """
+    out_ids = bone_ids.copy()
+    out_wts = bone_weights.copy()
+    lr = max(1.0, float(rest.leg_r))
+    ul = max(1.0, float(rest.uleg_len))
+    b_pel = BONE_INDEX["pelvis"]
+
+    def _blend_in(vi: int, helper_b: int, w_add: float) -> None:
+        if w_add <= 1e-4:
+            return
+        w_add = min(0.42, w_add)
+        scale_rem = 1.0 - w_add
+        entries: Dict[int, float] = {helper_b: w_add}
+        for slot in range(4):
+            bw = float(out_wts[vi, slot])
+            if bw > 1e-6:
+                bid = int(out_ids[vi, slot])
+                entries[bid] = entries.get(bid, 0.0) + bw * scale_rem
+        top = sorted(entries.items(), key=lambda kv: kv[1], reverse=True)[:4]
+        s_t = sum(w for _, w in top) or 1.0
+        out_ids[vi, :] = 0
+        out_wts[vi, :] = 0.0
+        for slot, (bid, bw) in enumerate(top):
+            out_ids[vi, slot] = bid
+            out_wts[vi, slot] = np.float32(bw / s_t)
+
+    for is_l, sfx in ((True, "L"), (False, "R")):
+        sx = -1.0 if is_l else 1.0
+        b_th = BONE_INDEX[f"thigh_{sfx}"]
+        b_tw = BONE_INDEX[f"thigh_twist_{sfx}"]
+        b_twp = BONE_INDEX[f"thigh_twist_prox_{sfx}"]
+        b_twd = BONE_INDEX[f"thigh_twist_dist_{sfx}"]
+        b_sh = BONE_INDEX[f"shin_{sfx}"]
+        b_gh = BONE_INDEX[f"glute_helper_{sfx}"]
+        b_hf = BONE_INDEX[f"hip_flesh_helper_{sfx}"]
+        b_kh = BONE_INDEX[f"knee_helper_{sfx}"]
+
+        hp = rest.bone_heads[b_th].astype(np.float64)
+        kp = rest.bone_heads[b_sh].astype(np.float64)
+
+        w_hip_pair = np.sum(
+            np.where((out_ids == b_pel) | (out_ids == b_th) | (out_ids == b_tw) | (out_ids == b_twp), out_wts, 0.0),
+            axis=1,
+        )
+        w_kn_pair = np.sum(
+            np.where((out_ids == b_th) | (out_ids == b_twd) | (out_ids == b_sh), out_wts, 0.0),
+            axis=1,
+        )
+
+        # 1. Glute cheek helper (`glute_helper`): posterior buttock dome around femoral head
+        cand_gl = np.nonzero(
+            (w_hip_pair > 0.75)
+            & (sx * verts[:, 0] > 0.25)
+            & (verts[:, 2] < -lr * 0.25)
+            & (verts[:, 1] > hp[1] - ul * 0.34)
+            & (verts[:, 1] < hp[1] + lr * 0.95)
+        )[0]
+        for vi in cand_gl:
+            vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
+            dy_g = (vy - (hp[1] - 0.18 * lr)) / max(1e-4, 0.92 * lr)
+            dx_g = (vx - (hp[0] + sx * 0.08 * lr)) / max(1e-4, 0.95 * lr)
+            u_z = max(0.0, min(1.0, (-vz - 0.25 * lr) / max(1e-4, 0.70 * lr)))
+            w_g = 0.34 * math.exp(-0.5 * (dy_g * dy_g + dx_g * dx_g)) * (u_z * u_z * (3.0 - 2.0 * u_z))
+            _blend_in(int(vi), b_gh, w_g)
+
+        # 2. Hip-flesh trochanter/inguinal bridge helper (`hip_flesh_helper`)
+        cand_hf = np.nonzero(
+            (w_hip_pair > 0.75)
+            & (sx * verts[:, 0] > lr * 0.40)
+            & (verts[:, 2] > -lr * 0.20)
+            & (verts[:, 1] > hp[1] - ul * 0.28)
+            & (verts[:, 1] < hp[1] + lr * 0.85)
+        )[0]
+        for vi in cand_hf:
+            vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
+            dy_f = (vy - (hp[1] + 0.05 * lr)) / max(1e-4, 0.75 * lr)
+            dx_f = (sx * (vx - hp[0]) - 0.48 * lr) / max(1e-4, 0.75 * lr)
+            dz_f = (vz - 0.40 * lr) / max(1e-4, 0.85 * lr)
+            w_f = 0.28 * math.exp(-0.5 * (dy_f * dy_f + 0.55 * dx_f * dx_f + 0.55 * dz_f * dz_f))
+            _blend_in(int(vi), b_hf, w_f)
+
+        # 3. Patella knee helper (`knee_helper`): anterior kneecap strictly over flexed knee joint
+        cand_kn = np.nonzero(
+            (w_kn_pair > 0.85)
+            & (sx * verts[:, 0] > 0.25)
+            & (verts[:, 2] > lr * 0.22)
+            & (np.abs(verts[:, 1] - kp[1]) < lr * 0.95)
+        )[0]
+        for vi in cand_kn:
+            vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
+            dy_k = (vy - kp[1]) / max(1e-4, 0.48 * lr)
+            dx_k = (vx - kp[0]) / max(1e-4, 0.65 * lr)
+            u_zk = max(0.0, min(1.0, (vz - 0.22 * lr) / max(1e-4, 0.48 * lr)))
+            w_k = 0.36 * math.exp(-0.5 * (dy_k * dy_k + dx_k * dx_k)) * (u_zk * u_zk * (3.0 - 2.0 * u_zk))
+            _blend_in(int(vi), b_kh, w_k)
+
+    return out_ids, out_wts
 
 
 def _build_hip_flex_psd_deltas(
@@ -1475,6 +1674,7 @@ def build_connected_legs(
         rest.bone_dirs[BONE_INDEX[f_k]] = (0.0, 0.0, 1.0)
         rest.bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_root + float(rest.leg_r) * 0.18, ball_z_root], dtype=np.float32)
         rest.bone_dirs[BONE_INDEX[toe_k]] = (0.0, 0.0, 1.0)
+    sync_auxiliary_rest_bones(rest)
 
     builder = _QuadCageBuilder()
     hem_raise = min(float(rest.lleg_len) * 0.15, float(rest.leg_r) * 0.38)
@@ -1497,170 +1697,260 @@ def build_connected_legs(
     )
     _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l, fit_contour=fit_contour, bare_mode=bare_mode)
     _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r, fit_contour=fit_contour, bare_mode=bare_mode)
-    mesh = _compile_quad_manifold_data(builder, rest, subdiv_levels=subdiv_levels, smooth_interior_uvs=True)
+    def _finalize_legs_level(
+        sub_b: _QuadCageBuilder,
+        lvl_i: int,
+        *,
+        compute_deform_state: bool = True,
+        apply_limit_proj: bool = False,
+    ) -> ConnectedLegsData:
+        mesh = _compile_quad_manifold_data(sub_b, rest, subdiv_levels=0, smooth_interior_uvs=False)
 
-    # Exact post-subdivision ball-of-foot crease weights (`[0.86*ball_z .. 1.06*ball_z]`) so coarse
-    # outsole cap quads never bleed `foot_L/R` weight ahead of the MTP hinge at subdiv 1/2!
-    sv_lg = mesh.sim_verts
-    for f_k, toe_k in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
-        fb_i, toeb_i = BONE_INDEX[f_k], BONE_INDEX[toe_k]
-        w_f_tot = np.sum(np.where((mesh.bone_ids == fb_i) | (mesh.bone_ids == toeb_i), mesh.bone_weights, 0.0), axis=1)
-        pure_ft = w_f_tot > 0.98
-        if not np.any(pure_ft):
-            continue
-        p_idx = np.nonzero(pure_ft)[0]
-        pz_v = sv_lg[p_idx, 2]
-        z0_b = ball_z_root * 0.86
-        z1_b = ball_z_root * 1.06
-        t_b = np.clip((pz_v - z0_b) / max(1e-4, z1_b - z0_b), 0.0, 1.0)
-        w_t = (t_b * t_b * (3.0 - 2.0 * t_b)).astype(np.float32)
-        w_f = (1.0 - w_t).astype(np.float32)
-        mesh.bone_ids[p_idx, :] = 0
-        mesh.bone_weights[p_idx, :] = 0.0
-        dom_toe = w_t > w_f
-        p_toe = p_idx[dom_toe]
-        p_foot = p_idx[~dom_toe]
-        if p_toe.size > 0:
-            mesh.bone_ids[p_toe, 0] = toeb_i
-            mesh.bone_weights[p_toe, 0] = w_t[dom_toe]
-            mesh.bone_ids[p_toe, 1] = fb_i
-            mesh.bone_weights[p_toe, 1] = w_f[dom_toe]
-        if p_foot.size > 0:
-            mesh.bone_ids[p_foot, 0] = fb_i
-            mesh.bone_weights[p_foot, 0] = w_f[~dom_toe]
-            mesh.bone_ids[p_foot, 1] = toeb_i
-            mesh.bone_weights[p_foot, 1] = w_t[~dom_toe]
+        sv_lg = mesh.sim_verts
+        for f_k, toe_k in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
+            fb_i, toeb_i = BONE_INDEX[f_k], BONE_INDEX[toe_k]
+            w_f_tot = np.sum(np.where((mesh.bone_ids == fb_i) | (mesh.bone_ids == toeb_i), mesh.bone_weights, 0.0), axis=1)
+            pure_ft = w_f_tot > 0.98
+            if not np.any(pure_ft):
+                continue
+            p_idx = np.nonzero(pure_ft)[0]
+            pz_v = sv_lg[p_idx, 2]
+            z0_b = ball_z_root * 0.86
+            z1_b = ball_z_root * 1.06
+            t_b = np.clip((pz_v - z0_b) / max(1e-4, z1_b - z0_b), 0.0, 1.0)
+            w_t = (t_b * t_b * (3.0 - 2.0 * t_b)).astype(np.float32)
+            w_f = (1.0 - w_t).astype(np.float32)
+            mesh.bone_ids[p_idx, :] = 0
+            mesh.bone_weights[p_idx, :] = 0.0
+            dom_toe = w_t > w_f
+            p_toe = p_idx[dom_toe]
+            p_foot = p_idx[~dom_toe]
+            if p_toe.size > 0:
+                mesh.bone_ids[p_toe, 0] = toeb_i
+                mesh.bone_weights[p_toe, 0] = w_t[dom_toe]
+                mesh.bone_ids[p_toe, 1] = fb_i
+                mesh.bone_weights[p_toe, 1] = w_f[dom_toe]
+            if p_foot.size > 0:
+                mesh.bone_ids[p_foot, 0] = fb_i
+                mesh.bone_weights[p_foot, 0] = w_f[~dom_toe]
+                mesh.bone_ids[p_foot, 1] = toeb_i
+                mesh.bone_weights[p_foot, 1] = w_t[~dom_toe]
 
-    # Precompute thigh & shin rest radii along bone axes for DQS cylindrical volume protection
-    b0_arr = mesh.bone_ids[:, 0]
-    t_idx_l, t_side_l, t_r_l = [], [], []
-    s_idx_l, s_side_l, s_r_l = [], [], []
-    for s_id, (t_b, s_b, f_b) in (
-        (0, (BONE_INDEX["thigh_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"])),
-        (1, (BONE_INDEX["thigh_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"])),
-    ):
-        hp_s = rest.bone_heads[t_b]
-        kp_s = rest.bone_heads[s_b]
-        ap_s = rest.bone_heads[f_b]
+        empty_i32 = np.zeros(0, dtype=np.int32)
+        empty_f32 = np.zeros(0, dtype=np.float32)
+        if not compute_deform_state:
+            return ConnectedLegsData(
+                mesh=mesh,
+                hip_x=float(hip_x),
+                hip_y=float(hip_y),
+                hem_raise=float(hem_raise),
+                is_dress_shoe=bool(is_dress),
+                thigh_vol_idx=empty_i32,
+                thigh_vol_side=empty_i32,
+                thigh_vol_r=empty_f32,
+                shin_vol_idx=empty_i32,
+                shin_vol_side=empty_i32,
+                shin_vol_r=empty_f32,
+                bare_mode=bool(bare_mode),
+            )
 
-        ax_t = kp_s - hp_s
-        l2_t = max(1e-5, float(np.dot(ax_t, ax_t)))
-        cand_t = np.nonzero(b0_arr == t_b)[0]
-        if cand_t.size > 0:
-            vecs = mesh.sim_verts[cand_t] - hp_s
-            ts = (vecs @ ax_t) / l2_t
-            keep = (ts >= 0.15) & (ts <= 0.90)
-            sel = cand_t[keep].astype(np.int32)
-            if sel.size > 0:
-                proj = hp_s + np.outer(ts[keep], ax_t)
-                rads = np.linalg.norm(mesh.sim_verts[sel] - proj, axis=1).astype(np.float32)
-                t_idx_l.append(sel)
-                t_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
-                t_r_l.append(rads)
+        b0_arr = mesh.bone_ids[:, 0]
+        t_idx_l, t_side_l, t_r_l = [], [], []
+        s_idx_l, s_side_l, s_r_l = [], [], []
+        for s_id, (t_b, s_b, f_b) in (
+            (0, (BONE_INDEX["thigh_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"])),
+            (1, (BONE_INDEX["thigh_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"])),
+        ):
+            hp_s = rest.bone_heads[t_b]
+            kp_s = rest.bone_heads[s_b]
+            ap_s = rest.bone_heads[f_b]
 
-        ax_s = ap_s - kp_s
-        l2_s = max(1e-5, float(np.dot(ax_s, ax_s)))
-        max_ts = max(0.2, 1.0 - hem_raise / max(1e-4, float(rest.lleg_len)) - 0.04)
-        cand_s = np.nonzero(b0_arr == s_b)[0]
-        if cand_s.size > 0:
-            vecs = mesh.sim_verts[cand_s] - kp_s
-            ts = (vecs @ ax_s) / l2_s
-            keep = (ts >= 0.08) & (ts <= max_ts)
-            sel = cand_s[keep].astype(np.int32)
-            if sel.size > 0:
-                proj = kp_s + np.outer(ts[keep], ax_s)
-                rads = np.linalg.norm(mesh.sim_verts[sel] - proj, axis=1).astype(np.float32)
-                s_idx_l.append(sel)
-                s_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
-                s_r_l.append(rads)
+            ax_t = kp_s - hp_s
+            l2_t = max(1e-5, float(np.dot(ax_t, ax_t)))
+            cand_t = np.nonzero(b0_arr == t_b)[0]
+            if cand_t.size > 0:
+                vecs = mesh.sim_verts[cand_t] - hp_s
+                ts = (vecs @ ax_t) / l2_t
+                keep = (ts >= 0.15) & (ts <= 0.90)
+                sel = cand_t[keep].astype(np.int32)
+                if sel.size > 0:
+                    proj = hp_s + np.outer(ts[keep], ax_t)
+                    rads = np.linalg.norm(mesh.sim_verts[sel] - proj, axis=1).astype(np.float32)
+                    t_idx_l.append(sel)
+                    t_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
+                    t_r_l.append(rads)
 
-    # Build neighbor table, solve harmonic hip-socket weights, then precompute L/R vertex & fairing lists
-    n_sv = len(mesh.sim_verts)
-    adj_sets: List[set] = [set() for _ in range(n_sv)]
-    for a, b, c, d in mesh.sim_quads:
-        ai, bi, ci, di = int(a), int(b), int(c), int(d)
-        adj_sets[ai].add(bi); adj_sets[ai].add(di)
-        adj_sets[bi].add(ai); adj_sets[bi].add(ci)
-        adj_sets[ci].add(bi); adj_sets[ci].add(di)
-        adj_sets[di].add(ci); adj_sets[di].add(ai)
-    nbr_offsets = np.zeros(n_sv + 1, dtype=np.int32)
-    nbr_flat: List[int] = []
-    for vi, s_nb in enumerate(adj_sets):
-        nbr_offsets[vi] = len(nbr_flat)
-        nbr_flat.extend(sorted(s_nb))
-    nbr_offsets[n_sv] = len(nbr_flat)
-    nbr_indices = np.asarray(nbr_flat, dtype=np.int32)
+            ax_s = ap_s - kp_s
+            l2_s = max(1e-5, float(np.dot(ax_s, ax_s)))
+            max_ts = max(0.2, 1.0 - hem_raise / max(1e-4, float(rest.lleg_len)) - 0.04)
+            cand_s = np.nonzero(b0_arr == s_b)[0]
+            if cand_s.size > 0:
+                vecs = mesh.sim_verts[cand_s] - kp_s
+                ts = (vecs @ ax_s) / l2_s
+                keep = (ts >= 0.08) & (ts <= max_ts)
+                sel = cand_s[keep].astype(np.int32)
+                if sel.size > 0:
+                    proj = kp_s + np.outer(ts[keep], ax_s)
+                    rads = np.linalg.norm(mesh.sim_verts[sel] - proj, axis=1).astype(np.float32)
+                    s_idx_l.append(sel)
+                    s_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
+                    s_r_l.append(rads)
 
-    if subdiv_levels >= 1:
-        h_ids, h_wts = _solve_harmonic_hip_weights(
-            mesh.sim_verts, nbr_offsets, nbr_indices,
-            mesh.bone_ids, mesh.bone_weights, rest, n_iters=120,
+        n_sv = len(mesh.sim_verts)
+        adj_sets: List[set] = [set() for _ in range(n_sv)]
+        for a, b, c, d in mesh.sim_quads:
+            ai, bi, ci, di = int(a), int(b), int(c), int(d)
+            adj_sets[ai].add(bi); adj_sets[ai].add(di)
+            adj_sets[bi].add(ai); adj_sets[bi].add(ci)
+            adj_sets[ci].add(bi); adj_sets[ci].add(di)
+            adj_sets[di].add(ci); adj_sets[di].add(ai)
+        nbr_offsets = np.zeros(n_sv + 1, dtype=np.int32)
+        nbr_flat: List[int] = []
+        for vi, s_nb in enumerate(adj_sets):
+            nbr_offsets[vi] = len(nbr_flat)
+            nbr_flat.extend(sorted(s_nb))
+        nbr_offsets[n_sv] = len(nbr_flat)
+        nbr_indices = np.asarray(nbr_flat, dtype=np.int32)
+
+        if lvl_i >= 1:
+            h_ids, h_wts = _solve_harmonic_hip_weights(
+                mesh.sim_verts, nbr_offsets, nbr_indices,
+                mesh.bone_ids, mesh.bone_weights, rest, n_iters=120,
+            )
+            h_ids, h_wts = apply_lower_body_helper_weights(mesh.sim_verts, h_ids, h_wts, rest)
+            mesh.bone_ids = h_ids
+            mesh.bone_weights = h_wts
+
+        b_ids_lg = mesh.bone_ids
+        b_wts_lg = mesh.bone_weights
+        side_vidx_pair: List[np.ndarray] = []
+        hip_sm_w = np.zeros(n_sv, dtype=np.float32)
+        for sfx, t_k, tw_k, s_k in (
+            ("L", "thigh_L", "thigh_twist_L", "shin_L"),
+            ("R", "thigh_R", "thigh_twist_R", "shin_R"),
+        ):
+            tb_i, twb_i, sb_i = BONE_INDEX[t_k], BONE_INDEX[tw_k], BONE_INDEX[s_k]
+            twp_i = BONE_INDEX[f"thigh_twist_prox_{sfx}"]
+            twd_i = BONE_INDEX[f"thigh_twist_dist_{sfx}"]
+            kh_i = BONE_INDEX[f"knee_helper_{sfx}"]
+            w_prox = np.sum(
+                np.where(
+                    (b_ids_lg == tb_i) | (b_ids_lg == twb_i) | (b_ids_lg == twp_i) | (b_ids_lg == twd_i) | (b_ids_lg == kh_i),
+                    b_wts_lg, 0.0,
+                ),
+                axis=1,
+            )
+            w_sh = np.sum(np.where(b_ids_lg == sb_i, b_wts_lg, 0.0), axis=1)
+            w_tot = w_prox + w_sh
+            side_vidx_pair.append(np.nonzero(w_tot > 0.14)[0].astype(np.int32))
+            vy_v = mesh.sim_verts[:, 1]
+            band = (w_sh < 0.02) & (vy_v < -th * 0.28) & (vy_v > hip_y - float(rest.uleg_len) * 0.375) & ((np.abs(mesh.sim_verts[:, 0]) > 0.35) | (mesh.sim_verts[:, 2] > 2.0))
+            if np.any(band):
+                u_b = np.clip(((-th * 0.28) - vy_v[band]) / max(1e-4, (-th * 0.28) - (hip_y - float(rest.uleg_len) * 0.44)), 0.0, 1.0)
+                w_bell = np.sin(math.pi * u_b)
+                hip_sm_w[band] = np.maximum(hip_sm_w[band], (0.72 * w_bell).astype(np.float32))
+
+        cor_pivots, has_cor = _precompute_legs_cor_pivots(
+            mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights,
+            n_bones=len(rest.bone_heads),
+            rest_pose=rest,
         )
-        mesh.bone_ids = h_ids
-        mesh.bone_weights = h_wts
+        dm_w_lg = build_legs_delta_mush_weights(
+            mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest, n_diffuse=2,
+        )
+        delta_mush_lg = precompute_delta_mush(
+            mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_w_lg,
+            n_iters=6, lam=0.45, crease_vert_mask=(dm_w_lg > 0.08) & (np.abs(mesh.sim_verts[:, 1] - float(rest.bone_heads[BONE_INDEX['shin_L'], 1])) < float(rest.uleg_len) * 0.28),
+        )
+        legs_tissue = precompute_legs_tissue_data(
+            mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest,
+            body_type=getattr(config, "body_type", None) if config is not None else None,
+        )
 
-    b_ids_lg = mesh.bone_ids
-    b_wts_lg = mesh.bone_weights
-    side_vidx_pair: List[np.ndarray] = []
-    hip_sm_w = np.zeros(n_sv, dtype=np.float32)
-    for t_k, tw_k, s_k in (
-        ("thigh_L", "thigh_twist_L", "shin_L"),
-        ("thigh_R", "thigh_twist_R", "shin_R"),
-    ):
-        tb_i, twb_i, sb_i = BONE_INDEX[t_k], BONE_INDEX[tw_k], BONE_INDEX[s_k]
-        w_prox = np.sum(np.where((b_ids_lg == tb_i) | (b_ids_lg == twb_i), b_wts_lg, 0.0), axis=1)
-        w_sh = np.sum(np.where(b_ids_lg == sb_i, b_wts_lg, 0.0), axis=1)
-        w_tot = w_prox + w_sh
-        side_vidx_pair.append(np.nonzero(w_tot > 0.14)[0].astype(np.int32))
-        vy_v = mesh.sim_verts[:, 1]
-        band = (w_sh < 0.02) & (vy_v < -th * 0.28) & (vy_v > hip_y - float(rest.uleg_len) * 0.375) & ((np.abs(mesh.sim_verts[:, 0]) > 0.35) | (mesh.sim_verts[:, 2] > 2.0))
-        if np.any(band):
-            u_b = np.clip(((-th * 0.28) - vy_v[band]) / max(1e-4, (-th * 0.28) - (hip_y - float(rest.uleg_len) * 0.44)), 0.0, 1.0)
-            w_bell = np.sin(math.pi * u_b)
-            hip_sm_w[band] = np.maximum(hip_sm_w[band], (0.72 * w_bell).astype(np.float32))
+        osd_cage_rest_l: Optional[np.ndarray] = None
+        osd_ip_l: Optional[np.ndarray] = None
+        osd_ix_l: Optional[np.ndarray] = None
+        osd_dt_l: Optional[np.ndarray] = None
+        if apply_limit_proj and lvl_i >= 1:
+            from .skinning import compute_normals_numba as _cn_lim
 
-    cor_pivots, has_cor = _precompute_legs_cor_pivots(
-        mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights,
-        n_bones=len(rest.bone_heads),
-        rest_pose=rest,
-    )
-    dm_w_lg = build_legs_delta_mush_weights(
-        mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest, n_diffuse=2,
-    )
-    delta_mush_lg = precompute_delta_mush(
-        mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_w_lg,
-        n_iters=6, lam=0.45, crease_vert_mask=(dm_w_lg > 0.08) & (np.abs(mesh.sim_verts[:, 1] - float(rest.bone_heads[BONE_INDEX['shin_L'], 1])) < float(rest.uleg_len) * 0.28),
-    )
-    legs_tissue = precompute_legs_tissue_data(
-        mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest,
-        body_type=getattr(config, "body_type", None) if config is not None else None,
-    )
+            osd_cage_rest_l = mesh.sim_verts.copy()
+            sole_lock = osd_cage_rest_l[:, 1] <= (sole_y_root + 0.08)
+            osd_ip_l, osd_ix_l, osd_dt_l = build_catmull_clark_limit_stencil_csr(
+                len(osd_cage_rest_l), mesh.sim_quads, lock_mask=sole_lock,
+            )
+            mesh.sim_verts = apply_csr_stencil_numba(osd_ip_l, osd_ix_l, osd_dt_l, osd_cage_rest_l)
+            mesh.sim_normals = _cn_lim(mesh.sim_verts, mesh.sim_tris)
 
-    return ConnectedLegsData(
-        mesh=mesh,
-        hip_x=float(hip_x),
-        hip_y=float(hip_y),
-        hem_raise=float(hem_raise),
-        is_dress_shoe=bool(is_dress),
-        thigh_vol_idx=np.concatenate(t_idx_l) if t_idx_l else np.zeros(0, dtype=np.int32),
-        thigh_vol_side=np.concatenate(t_side_l) if t_side_l else np.zeros(0, dtype=np.int32),
-        thigh_vol_r=np.concatenate(t_r_l) if t_r_l else np.zeros(0, dtype=np.float32),
-        shin_vol_idx=np.concatenate(s_idx_l) if s_idx_l else np.zeros(0, dtype=np.int32),
-        shin_vol_side=np.concatenate(s_side_l) if s_side_l else np.zeros(0, dtype=np.int32),
-        shin_vol_r=np.concatenate(s_r_l) if s_r_l else np.zeros(0, dtype=np.float32),
-        side_vidx_l=side_vidx_pair[0],
-        side_vidx_r=side_vidx_pair[1],
-        nbr_offsets=nbr_offsets,
-        nbr_indices=nbr_indices,
-        hip_smooth_weights=hip_sm_w,
-        psd_hip_flex_l=_build_hip_flex_psd_deltas(mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, rest, True),
-        psd_hip_flex_r=_build_hip_flex_psd_deltas(mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, rest, False),
-        cor_pivots=cor_pivots,
-        has_cor=has_cor,
-        delta_mush=delta_mush_lg,
-        tissue_data=legs_tissue,
-        bare_mode=bool(bare_mode),
+        return ConnectedLegsData(
+            mesh=mesh,
+            hip_x=float(hip_x),
+            hip_y=float(hip_y),
+            hem_raise=float(hem_raise),
+            is_dress_shoe=bool(is_dress),
+            thigh_vol_idx=np.concatenate(t_idx_l) if t_idx_l else empty_i32,
+            thigh_vol_side=np.concatenate(t_side_l) if t_side_l else empty_i32,
+            thigh_vol_r=np.concatenate(t_r_l) if t_r_l else empty_f32,
+            shin_vol_idx=np.concatenate(s_idx_l) if s_idx_l else empty_i32,
+            shin_vol_side=np.concatenate(s_side_l) if s_side_l else empty_i32,
+            shin_vol_r=np.concatenate(s_r_l) if s_r_l else empty_f32,
+            side_vidx_l=side_vidx_pair[0],
+            side_vidx_r=side_vidx_pair[1],
+            nbr_offsets=nbr_offsets,
+            nbr_indices=nbr_indices,
+            hip_smooth_weights=hip_sm_w,
+            psd_hip_flex_l=_build_hip_flex_psd_deltas(mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, rest, True),
+            psd_hip_flex_r=_build_hip_flex_psd_deltas(mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, rest, False),
+            cor_pivots=cor_pivots,
+            has_cor=has_cor,
+            delta_mush=delta_mush_lg,
+            tissue_data=legs_tissue,
+            bare_mode=bool(bare_mode),
+            osd_cage_rest=osd_cage_rest_l,
+            osd_indptr=osd_ip_l,
+            osd_indices=osd_ix_l,
+            osd_data=osd_dt_l,
+        )
+
+    eff_lvl = max(0, min(3, int(subdiv_levels)))
+    if eff_lvl <= 1:
+        sub_c = _subdivide_catmull_clark(builder, smooth_interior_uvs=True) if eff_lvl == 1 else builder
+        return _finalize_legs_level(sub_c, eff_lvl, compute_deform_state=True, apply_limit_proj=(eff_lvl == 1))
+
+    # Phase 100: Pixar Cage-Deform (L1) + OpenSubdiv CSR Limit Surface (L2+)
+    sub_cage = _subdivide_catmull_clark(builder, smooth_interior_uvs=True)
+    sub_fine = sub_cage
+    s_ip, s_ix, s_dt = None, None, None
+    for _ in range(eff_lvl - 1):
+        st_ip, st_ix, st_dt = build_manifold_cc_stencil_csr(len(sub_fine.verts), sub_fine.quads)
+        if s_ip is None:
+            s_ip, s_ix, s_dt = st_ip, st_ix, st_dt
+        else:
+            s_ip, s_ix, s_dt = compose_csr_stencils(st_ip, st_ix, st_dt, s_ip, s_ix, s_dt)
+        sub_fine = _subdivide_catmull_clark(sub_fine, smooth_interior_uvs=True)
+
+    osd_cage_lg = _finalize_legs_level(sub_cage, 1, compute_deform_state=True, apply_limit_proj=False)
+    fine_lg = _finalize_legs_level(sub_fine, eff_lvl, compute_deform_state=False, apply_limit_proj=False)
+
+    assert s_ip is not None and s_ix is not None and s_dt is not None
+    sole_lock_f = fine_lg.mesh.sim_verts[:, 1] <= (sole_y_root + 0.08)
+    l_ip, l_ix, l_dt = build_catmull_clark_limit_stencil_csr(
+        len(fine_lg.mesh.sim_verts), fine_lg.mesh.sim_quads, lock_mask=sole_lock_f,
     )
+    osd_ip, osd_ix, osd_dt = compose_csr_stencils(l_ip, l_ix, l_dt, s_ip, s_ix, s_dt)
+    from .skinning import compute_normals_numba as _cn_lim_f
+
+    fine_lg.mesh.sim_verts = apply_csr_stencil_numba(osd_ip, osd_ix, osd_dt, osd_cage_lg.mesh.sim_verts)
+    fine_lg.mesh.sim_normals = _cn_lim_f(fine_lg.mesh.sim_verts, fine_lg.mesh.sim_tris)
+    fine_lg.osd_cage = osd_cage_lg
+    fine_lg.osd_indptr = osd_ip
+    fine_lg.osd_indices = osd_ix
+    fine_lg.osd_data = osd_dt
+    fine_lg.cor_pivots = osd_cage_lg.cor_pivots
+    fine_lg.has_cor = osd_cage_lg.has_cor
+    fine_lg.delta_mush = osd_cage_lg.delta_mush
+    fine_lg.tissue_data = osd_cage_lg.tissue_data
+    return fine_lg
 
 
 def _precompute_legs_cor_pivots(
@@ -1678,8 +1968,13 @@ def _precompute_legs_cor_pivots(
     """
     bids_m = bone_ids.copy()
     t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
-    bids_m[bids_m == BONE_INDEX["thigh_twist_L"]] = t_l
-    bids_m[bids_m == BONE_INDEX["thigh_twist_R"]] = t_r
+    pel_m = BONE_INDEX["pelvis"]
+    for _bk in ("thigh_twist_L", "thigh_twist_prox_L", "thigh_twist_dist_L", "knee_helper_L"):
+        bids_m[bids_m == BONE_INDEX[_bk]] = t_l
+    for _bk in ("thigh_twist_R", "thigh_twist_prox_R", "thigh_twist_dist_R", "knee_helper_R"):
+        bids_m[bids_m == BONE_INDEX[_bk]] = t_r
+    for _bk in ("glute_helper_L", "glute_helper_R", "hip_flesh_helper_L", "hip_flesh_helper_R"):
+        bids_m[bids_m == BONE_INDEX[_bk]] = pel_m
     socket_anchors = None
     if rest_pose is not None:
         pel_b = BONE_INDEX["pelvis"]
@@ -1726,7 +2021,23 @@ def deform_connected_legs(
     elif posed_quats is None:
         posed_quats = dq_r
 
-    v_rest_in = m_data.sim_verts
+    # Phase 100 Fast Path: Deform L1 Control Cage -> Single OpenSubdiv CSR Limit Surface Evaluation (L2+)
+    if legs_data.osd_cage is not None and legs_data.osd_indptr is not None:
+        cage = legs_data.osd_cage
+        cage_ren_v, _ = deform_connected_legs(
+            cage, rig, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats,
+            dt=dt, tissue_state=tissue_state,
+        )
+        cage_sim_v = np.empty_like(cage.mesh.sim_verts)
+        cage_sim_v[cage.mesh.render_sim_idx] = cage_ren_v
+        s_verts = apply_csr_stencil_numba(
+            legs_data.osd_indptr, legs_data.osd_indices, legs_data.osd_data, cage_sim_v,
+        )
+        s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
+        ren_idx = m_data.render_sim_idx
+        return s_verts[ren_idx], s_norms[ren_idx]
+
+    v_rest_in = legs_data.osd_cage_rest if legs_data.osd_cage_rest is not None else m_data.sim_verts
 
     cor_pivots = legs_data.cor_pivots
     has_cor = legs_data.has_cor
@@ -2035,6 +2346,12 @@ def deform_connected_legs(
             )
             tissue_state.prev_kin_verts = kin_lsnap
 
+    # Phase 100: Exact C2 Catmull-Clark Limit Surface projection at L1 (exact 0.000u identity at Rest!)
+    if legs_data.osd_indptr is not None and legs_data.osd_cage is None:
+        s_verts = apply_csr_stencil_numba(
+            legs_data.osd_indptr, legs_data.osd_indices, legs_data.osd_data, s_verts,
+        )
+
     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
     ren_idx = m_data.render_sim_idx
     return s_verts[ren_idx], s_norms[ren_idx]
@@ -2094,6 +2411,7 @@ def append_welded_bare_legs_and_feet_l0(
         rest.bone_dirs[BONE_INDEX[f_k]] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
         rest.bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y + lr * 0.16, ball_z_root], dtype=np.float32)
         rest.bone_dirs[BONE_INDEX[toe_k]] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+    sync_auxiliary_rest_bones(rest)
 
     pel_z_shift = -td_base * 0.020
     cc_c = 1.028
@@ -2343,6 +2661,7 @@ __all__ = [
     "UV_LEGS_SHOE",
     "UV_LEGS_SOLE",
     "append_welded_bare_legs_and_feet_l0",
+    "apply_lower_body_helper_weights",
     "build_connected_legs",
     "deform_connected_legs",
     "draw_legs_3d_atlas",

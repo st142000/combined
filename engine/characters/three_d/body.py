@@ -42,6 +42,7 @@ from .manifold import (
     _torso_weights_at_y,
     compute_neck_z_center,
     compute_torso_depth_base,
+    sync_auxiliary_rest_bones,
 )
 from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
 from .anatomy_tissue import (
@@ -54,9 +55,14 @@ from .anatomy_tissue import (
     step_soft_tissue_dynamics_numba,
 )
 from .cor_skinning import (
+    apply_csr_stencil_numba,
     apply_elbow_bisector_contact_numba,
+    apply_fine_detail_residual_numba,
     apply_leg_anatomy_numba,
     apply_shoulder_ball_socket_numba,
+    build_catmull_clark_limit_stencil_csr,
+    build_manifold_cc_stencil_csr,
+    compose_csr_stencils,
     precompute_cor_pivots,
     skin_cor_numba,
 )
@@ -187,6 +193,13 @@ class BareBodyData:
     elbow_crease_edges: Optional[np.ndarray] = None
     has_welded_legs: bool = False
     hip_smooth_weights: Optional[np.ndarray] = None
+    osd_cage: Optional["BareBodyData"] = None
+    osd_cage_rest: Optional[np.ndarray] = None
+    osd_indptr: Optional[np.ndarray] = None
+    osd_indices: Optional[np.ndarray] = None
+    osd_data: Optional[np.ndarray] = None
+    osd_detail_idx: Optional[np.ndarray] = None
+    osd_detail_rest_offsets: Optional[np.ndarray] = None
 
 
 def _torso_ring_16_coords(
@@ -329,14 +342,21 @@ def _solve_harmonic_shoulder_weights(
     u_r = BONE_INDEX["upper_arm_R"]
     ut_l = BONE_INDEX["upper_arm_twist_L"]
     ut_r = BONE_INDEX["upper_arm_twist_R"]
+    utp_l = BONE_INDEX["upper_arm_twist_prox_L"]
+    utd_l = BONE_INDEX["upper_arm_twist_dist_L"]
+    utp_r = BONE_INDEX["upper_arm_twist_prox_R"]
+    utd_r = BONE_INDEX["upper_arm_twist_dist_R"]
     sc_b = BONE_INDEX["spine_chest"]
     cl_l = BONE_INDEX["clavicle_L"]
     cl_r = BONE_INDEX["clavicle_R"]
 
     solve_bones = (
         BONE_INDEX["pelvis"],
+        BONE_INDEX["spine_lumbar_low"],
         BONE_INDEX["spine_lower"],
+        BONE_INDEX["spine_thoracic_mid"],
         sc_b,
+        BONE_INDEX["neck_lower"],
         BONE_INDEX["neck"],
         cl_l,
         u_l,
@@ -346,14 +366,14 @@ def _solve_harmonic_shoulder_weights(
     n_b = len(solve_bones)
     b_to_col = {b: ci for ci, b in enumerate(solve_bones)}
 
-    # Merge co-axial `upper_arm_twist_L/R` into `upper_arm_L/R` strictly for harmonic solving
+    # Merge co-axial 3-segment `upper_arm_twist_{prox,mid,dist}_L/R` into `upper_arm_L/R` strictly for harmonic solving
     W = np.zeros((n_v, n_b), dtype=np.float64)
     has_distal = np.zeros(n_v, dtype=bool)
     for k in range(4):
         bk = bone_ids[:, k].copy()
         wk = bone_weights[:, k]
-        bk[bk == ut_l] = u_l
-        bk[bk == ut_r] = u_r
+        bk[(bk == ut_l) | (bk == utp_l) | (bk == utd_l)] = u_l
+        bk[(bk == ut_r) | (bk == utp_r) | (bk == utd_r)] = u_r
         for b_id, col in b_to_col.items():
             m_b = (bk == b_id) & (wk > 1e-6)
             if np.any(m_b):
@@ -490,16 +510,30 @@ def _solve_harmonic_shoulder_weights(
                 continue
             bid = solve_bones[ci_b]
             if ci_b == col_ul or ci_b == col_ur:
+                # Phase 101: Smooth 3-segment humerus twist ramp (`prox 20% -> mid 50% -> dist 80% -> upper_arm 100%`)
                 s_val = float(s_l_all[vi] if ci_b == col_ul else s_r_all[vi])
-                u_tw = max(0.0, min(1.0, (s_val - ar * 0.20) / max(1e-4, ul * 0.76)))
-                tw_frac = 0.90 * (1.0 - (u_tw * u_tw * (3.0 - 2.0 * u_tw)))
-                tw_id = ut_l if ci_b == col_ul else ut_r
-                w_tw_v = wv * tw_frac
-                w_ua_v = wv * (1.0 - tw_frac)
-                if w_tw_v > 1e-5:
-                    pairs.append((w_tw_v, tw_id))
-                if w_ua_v > 1e-5:
-                    pairs.append((w_ua_v, bid))
+                u_tw = max(0.0, min(1.0, (s_val - ar * 0.15) / max(1e-4, ul * 0.78)))
+                b_px = utp_l if ci_b == col_ul else utp_r
+                b_md = ut_l if ci_b == col_ul else ut_r
+                b_ds = utd_l if ci_b == col_ul else utd_r
+                if u_tw <= 0.30:
+                    s_t = u_tw / 0.30
+                    if wv * (1.0 - s_t) > 1e-5:
+                        pairs.append((wv * (1.0 - s_t), b_px))
+                    if wv * s_t > 1e-5:
+                        pairs.append((wv * s_t, b_md))
+                elif u_tw <= 0.64:
+                    s_t = (u_tw - 0.30) / 0.34
+                    if wv * (1.0 - s_t) > 1e-5:
+                        pairs.append((wv * (1.0 - s_t), b_md))
+                    if wv * s_t > 1e-5:
+                        pairs.append((wv * s_t, b_ds))
+                else:
+                    s_t = (u_tw - 0.64) / 0.36
+                    if wv * (1.0 - s_t) > 1e-5:
+                        pairs.append((wv * (1.0 - s_t), b_ds))
+                    if wv * s_t > 1e-5:
+                        pairs.append((wv * s_t, bid))
             else:
                 pairs.append((wv, bid))
         if not pairs:
@@ -518,6 +552,119 @@ def _solve_harmonic_shoulder_weights(
                 new_wts[vi, slot] = 0.0
 
     return new_ids, new_wts
+
+
+def _apply_upper_body_helper_weights(
+    sim_verts: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    rest: SkeletonRestPose,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Phase 101: Smoothly blends half-angle volume helper joints (`deltoid_helper_L/R`,
+    `pec_helper_L/R`, `elbow_helper_L/R`) into upper-body skinning weights with exact
+    top-4 partition-of-unity normalization (0.000000u drift at Rest!).
+    """
+    out_ids = bone_ids.copy()
+    out_wts = bone_weights.copy()
+    ar = max(1.0, float(rest.arm_r))
+    ul = max(1.0, float(rest.uarm_len))
+    b_sc = BONE_INDEX["spine_chest"]
+
+    def _blend_in(vi: int, helper_b: int, w_add: float) -> None:
+        if w_add <= 1e-4:
+            return
+        w_add = min(0.38, w_add)
+        scale_rem = 1.0 - w_add
+        entries: Dict[int, float] = {helper_b: w_add}
+        for slot in range(4):
+            bw = float(out_wts[vi, slot])
+            if bw > 1e-6:
+                bid = int(out_ids[vi, slot])
+                entries[bid] = entries.get(bid, 0.0) + bw * scale_rem
+        top = sorted(entries.items(), key=lambda kv: kv[1], reverse=True)[:4]
+        s_t = sum(w for _, w in top) or 1.0
+        out_ids[vi, :] = 0
+        out_wts[vi, :] = 0.0
+        for slot, (bid, bw) in enumerate(top):
+            out_ids[vi, slot] = bid
+            out_wts[vi, slot] = np.float32(bw / s_t)
+
+    for is_l, sfx in ((True, "L"), (False, "R")):
+        sx = -1.0 if is_l else 1.0
+        b_cl = BONE_INDEX[f"clavicle_{sfx}"]
+        b_ua = BONE_INDEX[f"upper_arm_{sfx}"]
+        b_utp = BONE_INDEX[f"upper_arm_twist_prox_{sfx}"]
+        b_ut = BONE_INDEX[f"upper_arm_twist_{sfx}"]
+        b_la = BONE_INDEX[f"lower_arm_{sfx}"]
+        b_dh = BONE_INDEX[f"deltoid_helper_{sfx}"]
+        b_ph = BONE_INDEX[f"pec_helper_{sfx}"]
+        b_eh = BONE_INDEX[f"elbow_helper_{sfx}"]
+
+        sh_p = rest.bone_heads[b_ua].astype(np.float64)
+        el_p = rest.bone_heads[b_la].astype(np.float64)
+        ax_u, up_u, fwd_u = _arm_ring_frame(rest.bone_dirs[b_ua], is_l)
+
+        w_sh_grp = np.sum(
+            np.where((out_ids == b_sc) | (out_ids == b_cl) | (out_ids == b_ua) | (out_ids == b_utp) | (out_ids == b_ut), out_wts, 0.0),
+            axis=1,
+        )
+        w_el_grp = np.sum(
+            np.where((out_ids == b_ua) | (out_ids == b_la), out_wts, 0.0),
+            axis=1,
+        )
+
+        # 1. Deltoid cap helper (`deltoid_helper`): supero-lateral shoulder dome
+        rel_s = sim_verts.astype(np.float64) - sh_p[None, :]
+        s_u = rel_s @ ax_u
+        u_u = rel_s @ up_u
+        z_u = rel_s @ fwd_u
+        cand_dh = np.nonzero(
+            (w_sh_grp > 0.85)
+            & (s_u > -ar * 0.85) & (s_u < ul * 0.34)
+            & (u_u > ar * 0.15)
+            & (np.abs(z_u) < ar * 1.15)
+        )[0]
+        for vi in cand_dh:
+            ds = (float(s_u[vi]) - 0.12 * ul) / max(1e-4, 0.24 * ul)
+            du = max(0.0, min(1.0, (float(u_u[vi]) - 0.15 * ar) / max(1e-4, 0.55 * ar)))
+            dz = float(z_u[vi]) / max(1e-4, 0.85 * ar)
+            w_d = 0.32 * math.exp(-0.5 * (ds * ds + dz * dz)) * (du * du * (3.0 - 2.0 * du))
+            _blend_in(int(vi), b_dh, w_d)
+
+        # 2. Pectoral fold helper (`pec_helper`): anterior chest-to-deltoid sweep
+        p_ph = rest.bone_heads[b_ph].astype(np.float64)
+        cand_ph = np.nonzero(
+            (w_sh_grp > 0.85)
+            & (sx * sim_verts[:, 0] > abs(float(p_ph[0])) * 0.45)
+            & (sim_verts[:, 2] > ar * 0.35)
+            & (np.abs(sim_verts[:, 1] - p_ph[1]) < ar * 1.35)
+        )[0]
+        for vi in cand_ph:
+            dx_p = (float(sim_verts[vi, 0]) - p_ph[0]) / max(1e-4, 0.95 * ar)
+            dy_p = (float(sim_verts[vi, 1]) - p_ph[1]) / max(1e-4, 0.85 * ar)
+            u_zp = max(0.0, min(1.0, (float(sim_verts[vi, 2]) - 0.35 * ar) / max(1e-4, 0.65 * ar)))
+            w_p = 0.28 * math.exp(-0.5 * (dx_p * dx_p + dy_p * dy_p)) * (u_zp * u_zp * (3.0 - 2.0 * u_zp))
+            _blend_in(int(vi), b_ph, w_p)
+
+        # 3. Elbow olecranon helper (`elbow_helper`): posterior elbow cap strictly around `elb_pos`
+        rel_e = sim_verts.astype(np.float64) - el_p[None, :]
+        s_e = rel_e @ ax_u
+        u_e = rel_e @ up_u
+        z_e = rel_e @ fwd_u
+        cand_eh = np.nonzero(
+            (w_el_grp > 0.88)
+            & (np.abs(s_e) < ar * 0.95)
+            & (z_e < -ar * 0.20)
+        )[0]
+        for vi in cand_eh:
+            ds_e = float(s_e[vi]) / max(1e-4, 0.46 * ar)
+            du_e = float(u_e[vi]) / max(1e-4, 0.72 * ar)
+            u_ze = max(0.0, min(1.0, (-float(z_e[vi]) - 0.20 * ar) / max(1e-4, 0.46 * ar)))
+            w_e = 0.36 * math.exp(-0.5 * (ds_e * ds_e + du_e * du_e)) * (u_ze * u_ze * (3.0 - 2.0 * u_ze))
+            _blend_in(int(vi), b_eh, w_e)
+
+    return out_ids, out_wts
 
 
 @jit_fast(cache=True)
@@ -1059,9 +1206,20 @@ def _precompute_body_cor_pivots(
     """
     bids_m = bone_ids.copy()
     u_l, u_r = BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_R"]
-    bids_m[bids_m == BONE_INDEX["upper_arm_twist_L"]] = u_l
-    bids_m[bids_m == BONE_INDEX["upper_arm_twist_R"]] = u_r
+    la_l, la_r = BONE_INDEX["lower_arm_L"], BONE_INDEX["lower_arm_R"]
     sc_b = BONE_INDEX["spine_chest"]
+    for _bk in ("upper_arm_twist_L", "upper_arm_twist_prox_L", "upper_arm_twist_dist_L", "elbow_helper_L"):
+        bids_m[bids_m == BONE_INDEX[_bk]] = u_l
+    for _bk in ("upper_arm_twist_R", "upper_arm_twist_prox_R", "upper_arm_twist_dist_R", "elbow_helper_R"):
+        bids_m[bids_m == BONE_INDEX[_bk]] = u_r
+    for _bk in ("forearm_twist_prox_L", "forearm_twist_dist_L"):
+        bids_m[bids_m == BONE_INDEX[_bk]] = la_l
+    for _bk in ("forearm_twist_prox_R", "forearm_twist_dist_R"):
+        bids_m[bids_m == BONE_INDEX[_bk]] = la_r
+    bids_m[bids_m == BONE_INDEX["deltoid_helper_L"]] = BONE_INDEX["clavicle_L"]
+    bids_m[bids_m == BONE_INDEX["deltoid_helper_R"]] = BONE_INDEX["clavicle_R"]
+    bids_m[bids_m == BONE_INDEX["pec_helper_L"]] = sc_b
+    bids_m[bids_m == BONE_INDEX["pec_helper_R"]] = sc_b
     socket_anchors: List[Tuple[int, Tuple[int, ...], np.ndarray, float]] = [
         (u_l, (sc_b, BONE_INDEX["clavicle_L"]), rest_pose.bone_heads[u_l], 0.78),
         (u_r, (sc_b, BONE_INDEX["clavicle_R"]), rest_pose.bone_heads[u_r], 0.78),
@@ -1069,8 +1227,12 @@ def _precompute_body_cor_pivots(
     if include_legs:
         t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
         pel_b = BONE_INDEX["pelvis"]
-        bids_m[bids_m == BONE_INDEX["thigh_twist_L"]] = t_l
-        bids_m[bids_m == BONE_INDEX["thigh_twist_R"]] = t_r
+        for _bk in ("thigh_twist_L", "thigh_twist_prox_L", "thigh_twist_dist_L", "knee_helper_L"):
+            bids_m[bids_m == BONE_INDEX[_bk]] = t_l
+        for _bk in ("thigh_twist_R", "thigh_twist_prox_R", "thigh_twist_dist_R", "knee_helper_R"):
+            bids_m[bids_m == BONE_INDEX[_bk]] = t_r
+        for _bk in ("glute_helper_L", "glute_helper_R", "hip_flesh_helper_L", "hip_flesh_helper_R"):
+            bids_m[bids_m == BONE_INDEX[_bk]] = pel_b
         socket_anchors.append((t_l, (pel_b,), rest_pose.bone_heads[t_l], 0.72))
         socket_anchors.append((t_r, (pel_b,), rest_pose.bone_heads[t_r], 0.72))
     return precompute_cor_pivots(
@@ -1438,13 +1600,14 @@ def build_bare_anatomical_body(
         append_welded_head_and_neck_l0(builder, ring_nk_base, rest, welded_head_specs, config)
     else:
         _cap_16gon(ring_nk_top, y_nk_top, nk_r_x * 1.02, nk_r_z * 1.00, nk_zc_top, {BONE_INDEX["neck"]: 1.0}, upward=True, ao_c=0.88)
+    sole_y_welded: Optional[float] = None
     if include_legs:
         from .legs import append_welded_bare_legs_and_feet_l0
 
         def _bare_leg_uv(_vid: int) -> Tuple[float, float]:
             return (float(uf0 + 0.04 * (uf1 - uf0)), float(vf0 + 0.04 * (vf1 - vf0)))
 
-        append_welded_bare_legs_and_feet_l0(
+        sole_y_welded = append_welded_bare_legs_and_feet_l0(
             builder, rings[0], rest, config,
             hw_jeans=hw_jeans, z_jeans_f=z_jeans_f, z_jeans_b=z_jeans_b,
             td_base=td_base, uv_fn=_bare_leg_uv,
@@ -1483,10 +1646,20 @@ def build_bare_anatomical_body(
         hand_b = BONE_INDEX["hand_L" if is_l else "hand_R"]
         arm_low_zone = "arm_L_lower" if is_l else "arm_R_lower"
 
+        ftw_px_b = BONE_INDEX["forearm_twist_prox_L" if is_l else "forearm_twist_prox_R"]
+        ftw_ds_b = BONE_INDEX["forearm_twist_dist_L" if is_l else "forearm_twist_dist_R"]
+
         def _fore_mix(s_f: float) -> Dict[int, float]:
+            # Phase 101: Smooth 3-segment forearm pronation/supination ramp (0% -> 20% -> 50% -> 80%)
             sc = max(0.0, min(1.0, float(s_f)))
-            wt = 0.45 * sc + 0.55 * (sc * sc * (3.0 - 2.0 * sc))
-            return {larm_b: 1.0 - wt, twist_b: wt}
+            if sc <= 0.30:
+                u = sc / 0.30
+                return {larm_b: 1.0 - u, ftw_px_b: u}
+            if sc <= 0.62:
+                u = (sc - 0.30) / 0.32
+                return {ftw_px_b: 1.0 - u, twist_b: u}
+            u = (sc - 0.62) / 0.38
+            return {twist_b: 1.0 - u, ftw_ds_b: u}
 
         sh_pos = rest.bone_heads[uarm_b].astype(np.float64)
         ax, up_v, fwd_z = _arm_ring_frame(rest.bone_dirs[uarm_b], is_l)
@@ -1676,8 +1849,8 @@ def build_bare_anatomical_body(
 
         stations_8 = [
             (elb_pos + ax * (ll_eff * 0.785), max(ar * 0.585, wri_ru * 1.015), max(ar * 0.580, wri_ru * 1.010), ar * 0.455, _fore_mix(0.84)),
-            (elb_pos + ax * (ll_eff * 0.885), wri_ru, wri_ru, wri_rz, {twist_b: 0.80, hand_b: 0.20}),
-            (end_pos,                         heel_ru, heel_ru, heel_rz, {twist_b: 0.50, hand_b: 0.50}),
+            (elb_pos + ax * (ll_eff * 0.885), wri_ru, wri_ru, wri_rz, {ftw_ds_b: 0.80, hand_b: 0.20}),
+            (end_pos,                         heel_ru, heel_ru, heel_rz, {ftw_ds_b: 0.50, hand_b: 0.50}),
         ]
         prev_8 = ring_8_0
         for c_pt, r_top, r_bot, r_z, w_st in stations_8:
@@ -1716,632 +1889,747 @@ def build_bare_anatomical_body(
             is_skin=True,
         )
 
-    sub = builder
-    for _ in range(max(0, min(3, int(subdiv_levels)))):
-        sub = _subdivide_catmull_clark(sub)
-    mesh = _compile_quad_manifold_data(sub, rest, subdiv_levels=0)
+    sync_auxiliary_rest_bones(rest)
 
-    n_q = len(sub.quad_zones)
-    is_l_low = np.zeros(n_q * 2, dtype=bool)
-    is_r_low = np.zeros(n_q * 2, dtype=bool)
-    is_head_skin_tri = np.zeros(n_q * 2, dtype=bool)
-    is_head_neck_tri = np.zeros(n_q * 2, dtype=bool)
-    is_eyelid_outer_tri = np.zeros(n_q * 2, dtype=bool)
-    is_eyelid_inner_tri = np.zeros(n_q * 2, dtype=bool)
-    is_eyelid_rim_tri = np.zeros(n_q * 2, dtype=bool)
-    is_eyelid_socket_tri = np.zeros(n_q * 2, dtype=bool)
-    is_ear_tri = np.zeros(n_q * 2, dtype=bool)
-    is_ear_front_tri = np.zeros(n_q * 2, dtype=bool)
-    is_mouth_outer_tri = np.zeros(n_q * 2, dtype=bool)
-    is_mouth_lip_up_tri = np.zeros(n_q * 2, dtype=bool)
-    is_mouth_lip_lo_tri = np.zeros(n_q * 2, dtype=bool)
-    is_mouth_cav_up_tri = np.zeros(n_q * 2, dtype=bool)
-    is_mouth_cav_lo_tri = np.zeros(n_q * 2, dtype=bool)
-    is_mouth_cav_bk_tri = np.zeros(n_q * 2, dtype=bool)
-    is_nostril_rim_tri = np.zeros(n_q * 2, dtype=bool)
-    is_nostril_cav_tri = np.zeros(n_q * 2, dtype=bool)
-    for fi, zn in enumerate(sub.quad_zones):
-        if zn == "arm_L_lower":
-            is_l_low[fi * 2] = True
-            is_l_low[fi * 2 + 1] = True
-        elif zn == "arm_R_lower":
-            is_r_low[fi * 2] = True
-            is_r_low[fi * 2 + 1] = True
-        elif zn in (
-            "head_skin",
-            "head_eyelid_outer", "head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket",
-            "head_ear_back", "head_ear_rim", "head_ear_front",
-            "head_mouth_outer", "head_mouth_lip_up", "head_mouth_lip_lo",
-            "head_mouth_cavity_up", "head_mouth_cavity_lo", "head_mouth_cavity_back",
-            "head_nostril_outer", "head_nostril_rim", "head_nostril_cavity",
-        ):
-            is_head_skin_tri[fi * 2] = True
-            is_head_skin_tri[fi * 2 + 1] = True
-            if zn in ("head_ear_back", "head_ear_rim", "head_ear_front"):
-                is_ear_tri[fi * 2] = True
-                is_ear_tri[fi * 2 + 1] = True
-                if zn == "head_ear_front":
-                    is_ear_front_tri[fi * 2] = True
-                    is_ear_front_tri[fi * 2 + 1] = True
-            if zn == "head_eyelid_outer":
-                is_eyelid_outer_tri[fi * 2] = True
-                is_eyelid_outer_tri[fi * 2 + 1] = True
-            if zn in ("head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket"):
-                is_eyelid_inner_tri[fi * 2] = True
-                is_eyelid_inner_tri[fi * 2 + 1] = True
-            if zn == "head_eyelid_rim":
-                is_eyelid_rim_tri[fi * 2] = True
-                is_eyelid_rim_tri[fi * 2 + 1] = True
-            elif zn == "head_eyelid_socket":
-                is_eyelid_socket_tri[fi * 2] = True
-                is_eyelid_socket_tri[fi * 2 + 1] = True
-            elif zn == "head_mouth_outer":
-                is_mouth_outer_tri[fi * 2] = True
-                is_mouth_outer_tri[fi * 2 + 1] = True
-            elif zn == "head_mouth_lip_up":
-                is_mouth_lip_up_tri[fi * 2] = True
-                is_mouth_lip_up_tri[fi * 2 + 1] = True
-            elif zn == "head_mouth_lip_lo":
-                is_mouth_lip_lo_tri[fi * 2] = True
-                is_mouth_lip_lo_tri[fi * 2 + 1] = True
-            elif zn == "head_mouth_cavity_up":
-                is_mouth_cav_up_tri[fi * 2] = True
-                is_mouth_cav_up_tri[fi * 2 + 1] = True
-            elif zn == "head_mouth_cavity_lo":
-                is_mouth_cav_lo_tri[fi * 2] = True
-                is_mouth_cav_lo_tri[fi * 2 + 1] = True
-            elif zn == "head_mouth_cavity_back":
-                is_mouth_cav_bk_tri[fi * 2] = True
-                is_mouth_cav_bk_tri[fi * 2 + 1] = True
-            elif zn == "head_nostril_rim":
-                is_nostril_rim_tri[fi * 2] = True
-                is_nostril_rim_tri[fi * 2 + 1] = True
-            elif zn == "head_nostril_cavity":
-                is_nostril_cav_tri[fi * 2] = True
-                is_nostril_cav_tri[fi * 2 + 1] = True
-        elif zn == "head_neck":
-            is_head_neck_tri[fi * 2] = True
-            is_head_neck_tri[fi * 2 + 1] = True
-    is_head_tri = is_head_skin_tri | is_head_neck_tri
-    is_base = ~(is_l_low | is_r_low | is_head_tri)
-    is_skin_tri = np.ones(n_q * 2, dtype=bool)
+    def _finalize_body_level(
+        sub: _QuadCageBuilder,
+        lvl_i: int,
+        *,
+        compute_deform_state: bool = True,
+        apply_limit_proj: bool = False,
+        skip_head_snap: bool = False,
+    ) -> BareBodyData:
+        mesh = _compile_quad_manifold_data(sub, rest, subdiv_levels=0)
 
-    n_sv = len(mesh.sim_verts)
-    adj_sets: List[set] = [set() for _ in range(n_sv)]
-    for a, b, c, d in mesh.sim_quads:
-        ai, bi, ci, di = int(a), int(b), int(c), int(d)
-        adj_sets[ai].add(bi); adj_sets[ai].add(di)
-        adj_sets[bi].add(ai); adj_sets[bi].add(ci)
-        adj_sets[ci].add(bi); adj_sets[ci].add(di)
-        adj_sets[di].add(ci); adj_sets[di].add(ai)
-    nbr_offsets = np.zeros(n_sv + 1, dtype=np.int32)
-    nbr_flat: List[int] = []
-    for vi, s_nb in enumerate(adj_sets):
-        nbr_offsets[vi] = len(nbr_flat)
-        nbr_flat.extend(sorted(s_nb))
-    nbr_offsets[n_sv] = len(nbr_flat)
-    nbr_indices = np.asarray(nbr_flat, dtype=np.int32)
+        n_q = len(sub.quad_zones)
+        is_l_low = np.zeros(n_q * 2, dtype=bool)
+        is_r_low = np.zeros(n_q * 2, dtype=bool)
+        is_head_skin_tri = np.zeros(n_q * 2, dtype=bool)
+        is_head_neck_tri = np.zeros(n_q * 2, dtype=bool)
+        is_eyelid_outer_tri = np.zeros(n_q * 2, dtype=bool)
+        is_eyelid_inner_tri = np.zeros(n_q * 2, dtype=bool)
+        is_eyelid_rim_tri = np.zeros(n_q * 2, dtype=bool)
+        is_eyelid_socket_tri = np.zeros(n_q * 2, dtype=bool)
+        is_ear_tri = np.zeros(n_q * 2, dtype=bool)
+        is_ear_front_tri = np.zeros(n_q * 2, dtype=bool)
+        is_mouth_outer_tri = np.zeros(n_q * 2, dtype=bool)
+        is_mouth_lip_up_tri = np.zeros(n_q * 2, dtype=bool)
+        is_mouth_lip_lo_tri = np.zeros(n_q * 2, dtype=bool)
+        is_mouth_cav_up_tri = np.zeros(n_q * 2, dtype=bool)
+        is_mouth_cav_lo_tri = np.zeros(n_q * 2, dtype=bool)
+        is_mouth_cav_bk_tri = np.zeros(n_q * 2, dtype=bool)
+        is_nostril_rim_tri = np.zeros(n_q * 2, dtype=bool)
+        is_nostril_cav_tri = np.zeros(n_q * 2, dtype=bool)
+        for fi, zn in enumerate(sub.quad_zones):
+            if zn == "arm_L_lower":
+                is_l_low[fi * 2] = True
+                is_l_low[fi * 2 + 1] = True
+            elif zn == "arm_R_lower":
+                is_r_low[fi * 2] = True
+                is_r_low[fi * 2 + 1] = True
+            elif zn in (
+                "head_skin",
+                "head_eyelid_outer", "head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket",
+                "head_ear_back", "head_ear_rim", "head_ear_front",
+                "head_mouth_outer", "head_mouth_lip_up", "head_mouth_lip_lo",
+                "head_mouth_cavity_up", "head_mouth_cavity_lo", "head_mouth_cavity_back",
+                "head_nostril_outer", "head_nostril_rim", "head_nostril_cavity",
+            ):
+                is_head_skin_tri[fi * 2] = True
+                is_head_skin_tri[fi * 2 + 1] = True
+                if zn in ("head_ear_back", "head_ear_rim", "head_ear_front"):
+                    is_ear_tri[fi * 2] = True
+                    is_ear_tri[fi * 2 + 1] = True
+                    if zn == "head_ear_front":
+                        is_ear_front_tri[fi * 2] = True
+                        is_ear_front_tri[fi * 2 + 1] = True
+                if zn == "head_eyelid_outer":
+                    is_eyelid_outer_tri[fi * 2] = True
+                    is_eyelid_outer_tri[fi * 2 + 1] = True
+                if zn in ("head_eyelid_fold", "head_eyelid_rim", "head_eyelid_socket"):
+                    is_eyelid_inner_tri[fi * 2] = True
+                    is_eyelid_inner_tri[fi * 2 + 1] = True
+                if zn == "head_eyelid_rim":
+                    is_eyelid_rim_tri[fi * 2] = True
+                    is_eyelid_rim_tri[fi * 2 + 1] = True
+                elif zn == "head_eyelid_socket":
+                    is_eyelid_socket_tri[fi * 2] = True
+                    is_eyelid_socket_tri[fi * 2 + 1] = True
+                elif zn == "head_mouth_outer":
+                    is_mouth_outer_tri[fi * 2] = True
+                    is_mouth_outer_tri[fi * 2 + 1] = True
+                elif zn == "head_mouth_lip_up":
+                    is_mouth_lip_up_tri[fi * 2] = True
+                    is_mouth_lip_up_tri[fi * 2 + 1] = True
+                elif zn == "head_mouth_lip_lo":
+                    is_mouth_lip_lo_tri[fi * 2] = True
+                    is_mouth_lip_lo_tri[fi * 2 + 1] = True
+                elif zn == "head_mouth_cavity_up":
+                    is_mouth_cav_up_tri[fi * 2] = True
+                    is_mouth_cav_up_tri[fi * 2 + 1] = True
+                elif zn == "head_mouth_cavity_lo":
+                    is_mouth_cav_lo_tri[fi * 2] = True
+                    is_mouth_cav_lo_tri[fi * 2 + 1] = True
+                elif zn == "head_mouth_cavity_back":
+                    is_mouth_cav_bk_tri[fi * 2] = True
+                    is_mouth_cav_bk_tri[fi * 2 + 1] = True
+                elif zn == "head_nostril_rim":
+                    is_nostril_rim_tri[fi * 2] = True
+                    is_nostril_rim_tri[fi * 2 + 1] = True
+                elif zn == "head_nostril_cavity":
+                    is_nostril_cav_tri[fi * 2] = True
+                    is_nostril_cav_tri[fi * 2 + 1] = True
+            elif zn == "head_neck":
+                is_head_neck_tri[fi * 2] = True
+                is_head_neck_tri[fi * 2 + 1] = True
+        is_head_tri = is_head_skin_tri | is_head_neck_tri
+        is_base = ~(is_l_low | is_r_low | is_head_tri)
+        is_skin_tri = np.ones(n_q * 2, dtype=bool)
 
-    h_ids, h_wts = _solve_harmonic_shoulder_weights(
-        mesh.sim_verts, nbr_offsets, nbr_indices,
-        mesh.bone_ids, mesh.bone_weights,
-        rest, sh_x_hyb, sh_y_hyb, axilla_y,
-        n_iters=220,
-    )
-    mesh.bone_ids = h_ids
-    mesh.bone_weights = h_wts
-    hip_smooth_weights: Optional[np.ndarray] = None
-    if include_legs:
-        from .legs import _solve_harmonic_hip_weights
-        from .manifold import compute_foot_dimensions
+        n_sv = len(mesh.sim_verts)
+        adj_sets: List[set] = [set() for _ in range(n_sv)]
+        for a, b, c, d in mesh.sim_quads:
+            ai, bi, ci, di = int(a), int(b), int(c), int(d)
+            adj_sets[ai].add(bi); adj_sets[ai].add(di)
+            adj_sets[bi].add(ai); adj_sets[bi].add(ci)
+            adj_sets[ci].add(bi); adj_sets[ci].add(di)
+            adj_sets[di].add(ci); adj_sets[di].add(ai)
+        nbr_offsets = np.zeros(n_sv + 1, dtype=np.int32)
+        nbr_flat: List[int] = []
+        for vi, s_nb in enumerate(adj_sets):
+            nbr_offsets[vi] = len(nbr_flat)
+            nbr_flat.extend(sorted(s_nb))
+        nbr_offsets[n_sv] = len(nbr_flat)
+        nbr_indices = np.asarray(nbr_flat, dtype=np.int32)
 
-        # Post-subdivision ball-of-foot crease weights for welded bare feet
-        _lr_f = float(rest.leg_r)
-        _lh_f = max(_lr_f * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
-        _, _, _ball_z_f, _ = compute_foot_dimensions(_lr_f, _lh_f, is_dress=False)
-        for _fk, _tk in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
-            _fbi, _tbi = BONE_INDEX[_fk], BONE_INDEX[_tk]
-            _wft = np.sum(np.where((mesh.bone_ids == _fbi) | (mesh.bone_ids == _tbi), mesh.bone_weights, 0.0), axis=1)
-            _pidx = np.nonzero(_wft > 0.98)[0]
-            if _pidx.size > 0:
-                _tb = np.clip((mesh.sim_verts[_pidx, 2] - _ball_z_f * 0.86) / max(1e-4, _ball_z_f * 0.20), 0.0, 1.0)
-                _wt = (_tb * _tb * (3.0 - 2.0 * _tb)).astype(np.float32)
-                _wf = (1.0 - _wt).astype(np.float32)
-                mesh.bone_ids[_pidx, :] = 0
-                mesh.bone_weights[_pidx, :] = 0.0
-                _dt = _wt > _wf
-                if np.any(_dt):
-                    mesh.bone_ids[_pidx[_dt], 0] = _tbi
-                    mesh.bone_weights[_pidx[_dt], 0] = _wt[_dt]
-                    mesh.bone_ids[_pidx[_dt], 1] = _fbi
-                    mesh.bone_weights[_pidx[_dt], 1] = _wf[_dt]
-                if np.any(~_dt):
-                    mesh.bone_ids[_pidx[~_dt], 0] = _fbi
-                    mesh.bone_weights[_pidx[~_dt], 0] = _wf[~_dt]
-                    mesh.bone_ids[_pidx[~_dt], 1] = _tbi
-                    mesh.bone_weights[_pidx[~_dt], 1] = _wt[~_dt]
-
-        if subdiv_levels >= 1:
-            _hi, _hw = _solve_harmonic_hip_weights(
+        if compute_deform_state:
+            h_ids, h_wts = _solve_harmonic_shoulder_weights(
                 mesh.sim_verts, nbr_offsets, nbr_indices,
-                mesh.bone_ids, mesh.bone_weights, rest, n_iters=140,
+                mesh.bone_ids, mesh.bone_weights,
+                rest, sh_x_hyb, sh_y_hyb, axilla_y,
+                n_iters=220,
             )
-            mesh.bone_ids = _hi
-            mesh.bone_weights = _hw
+            h_ids, h_wts = _apply_upper_body_helper_weights(mesh.sim_verts, h_ids, h_wts, rest)
+            mesh.bone_ids = h_ids
+            mesh.bone_weights = h_wts
+        hip_smooth_weights: Optional[np.ndarray] = None
+        if include_legs:
+            from .legs import _solve_harmonic_hip_weights
+            from .manifold import compute_foot_dimensions
 
-        # Build smooth hip fairing mask strictly inside pelvis/upper-thigh bend zone
-        _hy_s = float(rest.bone_heads[BONE_INDEX["thigh_L"], 1])
-        _ul_s = float(rest.uleg_len)
-        _vy_s = mesh.sim_verts[:, 1]
-        _u_up = np.clip(((-th * 0.28) - _vy_s) / max(1e-4, th * 0.10), 0.0, 1.0)
-        _u_dn = np.clip((_vy_s - (_hy_s - _ul_s * 0.48)) / max(1e-4, _ul_s * 0.16), 0.0, 1.0)
-        _w_mid = np.where((_vy_s < -th * 0.28) & (_vy_s > _hy_s - _ul_s * 0.48), 1.0, 0.0)
-        _hsw = np.minimum(_u_up, _u_dn) * _w_mid
-        _hsw = (_hsw * _hsw * (3.0 - 2.0 * _hsw) * 0.58).astype(np.float32)
-        _b_ft_all = [BONE_INDEX["foot_L"], BONE_INDEX["foot_R"], BONE_INDEX["toe_L"], BONE_INDEX["toe_R"]]
-        _hsw[np.isin(mesh.bone_ids[:, 0], _b_ft_all)] = 0.0
-        hip_smooth_weights = _hsw
+            # Post-subdivision ball-of-foot crease weights for welded bare feet
+            _lr_f = float(rest.leg_r)
+            _lh_f = max(_lr_f * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
+            _, _, _ball_z_f, _ = compute_foot_dimensions(_lr_f, _lh_f, is_dress=False)
+            for _fk, _tk in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
+                _fbi, _tbi = BONE_INDEX[_fk], BONE_INDEX[_tk]
+                _wft = np.sum(np.where((mesh.bone_ids == _fbi) | (mesh.bone_ids == _tbi), mesh.bone_weights, 0.0), axis=1)
+                _pidx = np.nonzero(_wft > 0.98)[0]
+                if _pidx.size > 0:
+                    _tb = np.clip((mesh.sim_verts[_pidx, 2] - _ball_z_f * 0.86) / max(1e-4, _ball_z_f * 0.20), 0.0, 1.0)
+                    _wt = (_tb * _tb * (3.0 - 2.0 * _tb)).astype(np.float32)
+                    _wf = (1.0 - _wt).astype(np.float32)
+                    mesh.bone_ids[_pidx, :] = 0
+                    mesh.bone_weights[_pidx, :] = 0.0
+                    _dt = _wt > _wf
+                    if np.any(_dt):
+                        mesh.bone_ids[_pidx[_dt], 0] = _tbi
+                        mesh.bone_weights[_pidx[_dt], 0] = _wt[_dt]
+                        mesh.bone_ids[_pidx[_dt], 1] = _fbi
+                        mesh.bone_weights[_pidx[_dt], 1] = _wf[_dt]
+                    if np.any(~_dt):
+                        mesh.bone_ids[_pidx[~_dt], 0] = _fbi
+                        mesh.bone_weights[_pidx[~_dt], 0] = _wf[~_dt]
+                        mesh.bone_ids[_pidx[~_dt], 1] = _tbi
+                        mesh.bone_weights[_pidx[~_dt], 1] = _wt[~_dt]
 
-    is_head_skin_sim = np.zeros(n_sv, dtype=bool)
-    is_head_neck_sim = np.zeros(n_sv, dtype=bool)
-    mouth_vert_role: Optional[np.ndarray] = None
-    mouth_seam_vert_idx: Optional[np.ndarray] = None
-    mouth_seam_ext_tris: Optional[np.ndarray] = None
-    if use_welded_head and welded_head_specs is not None:
-        if np.any(is_head_skin_tri):
-            is_head_skin_sim[np.unique(mesh.sim_tris[is_head_skin_tri])] = True
-        if np.any(is_head_neck_tri):
-            is_head_neck_sim[np.unique(mesh.sim_tris[is_head_neck_tri])] = True
-        # Portal rim vertices belong to neck-to-head transition; exclude `head_neck` from front-face snap
-        is_head_skin_pure = is_head_skin_sim & (~is_head_neck_sim)
-        is_eyelid_outer_sim = np.zeros(n_sv, dtype=bool)
-        is_eyelid_inner_sim = np.zeros(n_sv, dtype=bool)
-        is_eyelid_rim_sim = np.zeros(n_sv, dtype=bool)
-        is_eyelid_socket_sim = np.zeros(n_sv, dtype=bool)
-        is_ear_sim = np.zeros(n_sv, dtype=bool)
-        is_ear_front_sim = np.zeros(n_sv, dtype=bool)
-        is_nostril_rim_sim = np.zeros(n_sv, dtype=bool)
-        is_nostril_cav_sim = np.zeros(n_sv, dtype=bool)
-        if np.any(is_eyelid_outer_tri):
-            is_eyelid_outer_sim[np.unique(mesh.sim_tris[is_eyelid_outer_tri])] = True
-        if np.any(is_eyelid_inner_tri):
-            is_eyelid_inner_sim[np.unique(mesh.sim_tris[is_eyelid_inner_tri])] = True
-        if np.any(is_eyelid_rim_tri):
-            is_eyelid_rim_sim[np.unique(mesh.sim_tris[is_eyelid_rim_tri])] = True
-        if np.any(is_eyelid_socket_tri):
-            is_eyelid_socket_sim[np.unique(mesh.sim_tris[is_eyelid_socket_tri])] = True
-        if np.any(is_ear_tri):
-            is_ear_sim[np.unique(mesh.sim_tris[is_ear_tri])] = True
-        if np.any(is_ear_front_tri):
-            is_ear_front_sim[np.unique(mesh.sim_tris[is_ear_front_tri])] = True
-        if np.any(is_nostril_rim_tri):
-            is_nostril_rim_sim[np.unique(mesh.sim_tris[is_nostril_rim_tri])] = True
-        if np.any(is_nostril_cav_tri):
-            is_nostril_cav_sim[np.unique(mesh.sim_tris[is_nostril_cav_tri])] = True
-        m_out_s = np.zeros(n_sv, dtype=bool)
-        m_lu_s = np.zeros(n_sv, dtype=bool)
-        m_ll_s = np.zeros(n_sv, dtype=bool)
-        m_cu_s = np.zeros(n_sv, dtype=bool)
-        m_cl_s = np.zeros(n_sv, dtype=bool)
-        m_cb_s = np.zeros(n_sv, dtype=bool)
-        if np.any(is_mouth_outer_tri):
-            m_out_s[np.unique(mesh.sim_tris[is_mouth_outer_tri])] = True
-        if np.any(is_mouth_lip_up_tri):
-            m_lu_s[np.unique(mesh.sim_tris[is_mouth_lip_up_tri])] = True
-        if np.any(is_mouth_lip_lo_tri):
-            m_ll_s[np.unique(mesh.sim_tris[is_mouth_lip_lo_tri])] = True
-        if np.any(is_mouth_cav_up_tri):
-            m_cu_s[np.unique(mesh.sim_tris[is_mouth_cav_up_tri])] = True
-        if np.any(is_mouth_cav_lo_tri):
-            m_cl_s[np.unique(mesh.sim_tris[is_mouth_cav_lo_tri])] = True
-        if np.any(is_mouth_cav_bk_tri):
-            m_cb_s[np.unique(mesh.sim_tris[is_mouth_cav_bk_tri])] = True
-        mouth_vert_role = np.zeros(n_sv, dtype=np.int8)
-        mouth_vert_role[m_out_s] = 7
-        mouth_vert_role[m_cu_s] = 4
-        mouth_vert_role[m_cl_s] = 5
-        mouth_vert_role[m_cb_s] = 6
-        mouth_vert_role[m_lu_s] = 1
-        mouth_vert_role[m_ll_s] = 2
-        # Exterior commissure seam (`m_ring_2..m_ring_4`) strictly excludes recessed cavity corners (`m_ring_5..m_ring_6`)!
-        m_comm_s = m_lu_s & m_ll_s & (~m_cb_s)
-        mouth_vert_role[m_comm_s] = 3
-        # Exact subdivided topological wet-line seam loops (shared vertices between lip and cavity = exact image of `m_ring_4`!)
-        m_seam_up_s = m_lu_s & m_cu_s & (~m_comm_s)
-        m_seam_lo_s = m_ll_s & m_cl_s & (~m_comm_s)
-        m_seam_all_s = m_seam_up_s | m_seam_lo_s | m_comm_s
-        mouth_seam_vert_idx = np.nonzero(m_seam_all_s)[0].astype(np.int32)
-        is_mouth_cav_tri = is_mouth_cav_up_tri | is_mouth_cav_lo_tri | is_mouth_cav_bk_tri
-        if len(mouth_seam_vert_idx) > 0:
-            _t_touches_seam = (
-                m_seam_all_s[mesh.sim_tris[:, 0]]
-                | m_seam_all_s[mesh.sim_tris[:, 1]]
-                | m_seam_all_s[mesh.sim_tris[:, 2]]
+            if compute_deform_state and lvl_i >= 1:
+                from .legs import apply_lower_body_helper_weights
+
+                _hi, _hw = _solve_harmonic_hip_weights(
+                    mesh.sim_verts, nbr_offsets, nbr_indices,
+                    mesh.bone_ids, mesh.bone_weights, rest, n_iters=140,
+                )
+                _hi, _hw = apply_lower_body_helper_weights(mesh.sim_verts, _hi, _hw, rest)
+                mesh.bone_ids = _hi
+                mesh.bone_weights = _hw
+
+            # Build smooth hip fairing mask strictly inside pelvis/upper-thigh bend zone
+            _hy_s = float(rest.bone_heads[BONE_INDEX["thigh_L"], 1])
+            _ul_s = float(rest.uleg_len)
+            _vy_s = mesh.sim_verts[:, 1]
+            _u_up = np.clip(((-th * 0.28) - _vy_s) / max(1e-4, th * 0.10), 0.0, 1.0)
+            _u_dn = np.clip((_vy_s - (_hy_s - _ul_s * 0.48)) / max(1e-4, _ul_s * 0.16), 0.0, 1.0)
+            _w_mid = np.where((_vy_s < -th * 0.28) & (_vy_s > _hy_s - _ul_s * 0.48), 1.0, 0.0)
+            _hsw = np.minimum(_u_up, _u_dn) * _w_mid
+            _hsw = (_hsw * _hsw * (3.0 - 2.0 * _hsw) * 0.58).astype(np.float32)
+            _b_ft_all = [BONE_INDEX["foot_L"], BONE_INDEX["foot_R"], BONE_INDEX["toe_L"], BONE_INDEX["toe_R"]]
+            _hsw[np.isin(mesh.bone_ids[:, 0], _b_ft_all)] = 0.0
+            hip_smooth_weights = _hsw
+
+        is_head_skin_sim = np.zeros(n_sv, dtype=bool)
+        is_head_neck_sim = np.zeros(n_sv, dtype=bool)
+        mouth_vert_role: Optional[np.ndarray] = None
+        mouth_seam_vert_idx: Optional[np.ndarray] = None
+        mouth_seam_ext_tris: Optional[np.ndarray] = None
+        if use_welded_head and welded_head_specs is not None:
+            if np.any(is_head_skin_tri):
+                is_head_skin_sim[np.unique(mesh.sim_tris[is_head_skin_tri])] = True
+            if np.any(is_head_neck_tri):
+                is_head_neck_sim[np.unique(mesh.sim_tris[is_head_neck_tri])] = True
+            # Portal rim vertices belong to neck-to-head transition; exclude `head_neck` from front-face snap
+            is_head_skin_pure = is_head_skin_sim & (~is_head_neck_sim)
+            is_eyelid_outer_sim = np.zeros(n_sv, dtype=bool)
+            is_eyelid_inner_sim = np.zeros(n_sv, dtype=bool)
+            is_eyelid_rim_sim = np.zeros(n_sv, dtype=bool)
+            is_eyelid_socket_sim = np.zeros(n_sv, dtype=bool)
+            is_ear_sim = np.zeros(n_sv, dtype=bool)
+            is_ear_front_sim = np.zeros(n_sv, dtype=bool)
+            is_nostril_rim_sim = np.zeros(n_sv, dtype=bool)
+            is_nostril_cav_sim = np.zeros(n_sv, dtype=bool)
+            if np.any(is_eyelid_outer_tri):
+                is_eyelid_outer_sim[np.unique(mesh.sim_tris[is_eyelid_outer_tri])] = True
+            if np.any(is_eyelid_inner_tri):
+                is_eyelid_inner_sim[np.unique(mesh.sim_tris[is_eyelid_inner_tri])] = True
+            if np.any(is_eyelid_rim_tri):
+                is_eyelid_rim_sim[np.unique(mesh.sim_tris[is_eyelid_rim_tri])] = True
+            if np.any(is_eyelid_socket_tri):
+                is_eyelid_socket_sim[np.unique(mesh.sim_tris[is_eyelid_socket_tri])] = True
+            if np.any(is_ear_tri):
+                is_ear_sim[np.unique(mesh.sim_tris[is_ear_tri])] = True
+            if np.any(is_ear_front_tri):
+                is_ear_front_sim[np.unique(mesh.sim_tris[is_ear_front_tri])] = True
+            if np.any(is_nostril_rim_tri):
+                is_nostril_rim_sim[np.unique(mesh.sim_tris[is_nostril_rim_tri])] = True
+            if np.any(is_nostril_cav_tri):
+                is_nostril_cav_sim[np.unique(mesh.sim_tris[is_nostril_cav_tri])] = True
+            m_out_s = np.zeros(n_sv, dtype=bool)
+            m_lu_s = np.zeros(n_sv, dtype=bool)
+            m_ll_s = np.zeros(n_sv, dtype=bool)
+            m_cu_s = np.zeros(n_sv, dtype=bool)
+            m_cl_s = np.zeros(n_sv, dtype=bool)
+            m_cb_s = np.zeros(n_sv, dtype=bool)
+            if np.any(is_mouth_outer_tri):
+                m_out_s[np.unique(mesh.sim_tris[is_mouth_outer_tri])] = True
+            if np.any(is_mouth_lip_up_tri):
+                m_lu_s[np.unique(mesh.sim_tris[is_mouth_lip_up_tri])] = True
+            if np.any(is_mouth_lip_lo_tri):
+                m_ll_s[np.unique(mesh.sim_tris[is_mouth_lip_lo_tri])] = True
+            if np.any(is_mouth_cav_up_tri):
+                m_cu_s[np.unique(mesh.sim_tris[is_mouth_cav_up_tri])] = True
+            if np.any(is_mouth_cav_lo_tri):
+                m_cl_s[np.unique(mesh.sim_tris[is_mouth_cav_lo_tri])] = True
+            if np.any(is_mouth_cav_bk_tri):
+                m_cb_s[np.unique(mesh.sim_tris[is_mouth_cav_bk_tri])] = True
+            mouth_vert_role = np.zeros(n_sv, dtype=np.int8)
+            mouth_vert_role[m_out_s] = 7
+            mouth_vert_role[m_cu_s] = 4
+            mouth_vert_role[m_cl_s] = 5
+            mouth_vert_role[m_cb_s] = 6
+            mouth_vert_role[m_lu_s] = 1
+            mouth_vert_role[m_ll_s] = 2
+            # Exterior commissure seam (`m_ring_2..m_ring_4`) strictly excludes recessed cavity corners (`m_ring_5..m_ring_6`)!
+            m_comm_s = m_lu_s & m_ll_s & (~m_cb_s)
+            mouth_vert_role[m_comm_s] = 3
+            # Exact subdivided topological wet-line seam loops (shared vertices between lip and cavity = exact image of `m_ring_4`!)
+            m_seam_up_s = m_lu_s & m_cu_s & (~m_comm_s)
+            m_seam_lo_s = m_ll_s & m_cl_s & (~m_comm_s)
+            m_seam_all_s = m_seam_up_s | m_seam_lo_s | m_comm_s
+            mouth_seam_vert_idx = np.nonzero(m_seam_all_s)[0].astype(np.int32)
+            is_mouth_cav_tri = is_mouth_cav_up_tri | is_mouth_cav_lo_tri | is_mouth_cav_bk_tri
+            if len(mouth_seam_vert_idx) > 0:
+                _t_touches_seam = (
+                    m_seam_all_s[mesh.sim_tris[:, 0]]
+                    | m_seam_all_s[mesh.sim_tris[:, 1]]
+                    | m_seam_all_s[mesh.sim_tris[:, 2]]
+                )
+                mouth_seam_ext_tris = mesh.sim_tris[_t_touches_seam & (~is_mouth_cav_tri)].astype(np.int32)
+            else:
+                mouth_seam_ext_tris = np.zeros((0, 3), dtype=np.int32)
+
+            from .head import apply_welded_head_detail_and_harmonic_neck
+            apply_welded_head_detail_and_harmonic_neck(
+                mesh, is_head_skin_pure, is_head_neck_sim, is_head_skin_tri,
+                nbr_offsets, nbr_indices, welded_head_specs, config, 0 if skip_head_snap else lvl_i, th,
+                is_eyelid_inner_sim=is_eyelid_inner_sim,
+                is_eyelid_rim_sim=is_eyelid_rim_sim,
+                is_eyelid_socket_sim=is_eyelid_socket_sim,
+                is_eyelid_outer_sim=is_eyelid_outer_sim,
+                is_ear_sim=is_ear_sim,
+                is_ear_front_sim=is_ear_front_sim,
+                mouth_vert_role=mouth_vert_role,
+                mouth_seam_up_sim=m_seam_up_s,
+                mouth_seam_lo_sim=m_seam_lo_s,
+                mouth_seam_ext_tris=mouth_seam_ext_tris,
+                mouth_seam_vert_idx=mouth_seam_vert_idx,
+                is_nostril_rim_sim=is_nostril_rim_sim,
+                is_nostril_cav_sim=is_nostril_cav_sim,
             )
-            mouth_seam_ext_tris = mesh.sim_tris[_t_touches_seam & (~is_mouth_cav_tri)].astype(np.int32)
+
+        b0_arr = mesh.bone_ids[:, 0]
+        hand_l_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_L") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
+        hand_r_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_R") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
+        arm_l_bones = {
+            BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_twist_L"],
+            BONE_INDEX["upper_arm_twist_prox_L"], BONE_INDEX["upper_arm_twist_dist_L"],
+            BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"],
+            BONE_INDEX["forearm_twist_prox_L"], BONE_INDEX["forearm_twist_dist_L"],
+            BONE_INDEX["elbow_helper_L"],
+        }
+        arm_r_bones = {
+            BONE_INDEX["upper_arm_R"], BONE_INDEX["upper_arm_twist_R"],
+            BONE_INDEX["upper_arm_twist_prox_R"], BONE_INDEX["upper_arm_twist_dist_R"],
+            BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"],
+            BONE_INDEX["forearm_twist_prox_R"], BONE_INDEX["forearm_twist_dist_R"],
+            BONE_INDEX["elbow_helper_R"],
+        }
+        body_region_id = np.zeros(n_sv, dtype=np.int8)
+        body_region_id[np.isin(b0_arr, list(arm_l_bones))] = 1
+        body_region_id[np.isin(b0_arr, list(arm_r_bones))] = 2
+        body_region_id[np.isin(b0_arr, list(hand_l_bones))] = 3
+        body_region_id[np.isin(b0_arr, list(hand_r_bones))] = 4
+        if include_legs:
+            leg_l_bones = [
+                BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"],
+                BONE_INDEX["thigh_twist_prox_L"], BONE_INDEX["thigh_twist_dist_L"],
+                BONE_INDEX["shin_L"], BONE_INDEX["foot_L"], BONE_INDEX["toe_L"],
+                BONE_INDEX["knee_helper_L"],
+            ]
+            leg_r_bones = [
+                BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"],
+                BONE_INDEX["thigh_twist_prox_R"], BONE_INDEX["thigh_twist_dist_R"],
+                BONE_INDEX["shin_R"], BONE_INDEX["foot_R"], BONE_INDEX["toe_R"],
+                BONE_INDEX["knee_helper_R"],
+            ]
+            body_region_id[np.isin(b0_arr, leg_l_bones)] = 6
+            body_region_id[np.isin(b0_arr, leg_r_bones)] = 7
+        if use_welded_head:
+            # Tag welded Head + Neck strictly above `y_nk_base` as region 5 so torso cloth binding (`reg == 0`) stays untouched!
+            body_region_id[(is_head_skin_sim | is_head_neck_sim) & (mesh.sim_verts[:, 1] > y_nk_base + 0.05)] = 5
+        facial_harmonic_weights: Optional[np.ndarray] = None
+        if use_welded_head and welded_head_specs is not None and mouth_vert_role is not None:
+            from .facial import build_facial_harmonic_weights
+
+            facial_harmonic_weights = build_facial_harmonic_weights(
+                mesh.sim_verts, mesh.sim_quads, welded_head_specs, body_region_id, mouth_vert_role,
+            )
+
+        wrist_idx_L = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_L"], BONE_INDEX["forearm_twist_L"], BONE_INDEX["forearm_twist_dist_L"]]))[0].astype(np.int32)
+        wrist_idx_R = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_R"], BONE_INDEX["forearm_twist_R"], BONE_INDEX["forearm_twist_dist_R"]]))[0].astype(np.int32)
+        forearm_idx_L = np.nonzero(b0_arr == BONE_INDEX["lower_arm_L"])[0].astype(np.int32)
+        forearm_idx_R = np.nonzero(b0_arr == BONE_INDEX["lower_arm_R"])[0].astype(np.int32)
+
+        sv = mesh.sim_verts
+        smooth_weights = np.zeros(n_sv, dtype=np.float32)
+        for u_b in (BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_R"]):
+            sh_p = rest.bone_heads[u_b]
+            d_sh = np.linalg.norm(sv - sh_p[None, :], axis=1)
+            u_sm = np.clip((ar * 1.95 - d_sh) / max(1e-4, ar * 1.25), 0.0, 1.0)
+            w_sm = (u_sm * u_sm * (3.0 - 2.0 * u_sm) * 0.36).astype(np.float32)
+            smooth_weights = np.maximum(smooth_weights, w_sm)
+        # Phase 65 C2 quintic vertical envelope (replaces hard boolean Y-cutoffs with silky ramp!)
+        t_hi_s = np.clip((th * 0.480 - sv[:, 1]) / max(1e-4, th * 0.090), 0.0, 1.0)
+        t_lo_s = np.clip((sv[:, 1] - (-th * 0.360)) / max(1e-4, th * 0.100), 0.0, 1.0)
+        w_hi_s = t_hi_s * t_hi_s * t_hi_s * (10.0 + t_hi_s * (-15.0 + 6.0 * t_hi_s))
+        w_lo_s = t_lo_s * t_lo_s * t_lo_s * (10.0 + t_lo_s * (-15.0 + 6.0 * t_lo_s))
+        smooth_weights = (smooth_weights * w_hi_s * w_lo_s).astype(np.float32)
+
+        # Elbow indices for warm antecubital skin crease AO in `_render_3d.py`
+        elb_idx_l, elb_side_l, elb_srel_l, elb_r_l = [], [], [], []
+        elb_band = ar * 1.15
+        for s_id, (u_b, l_b) in (
+            (0, (BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"])),
+            (1, (BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"])),
+        ):
+            el_p = rest.bone_heads[l_b]
+            ax_e = rest.bone_dirs[u_b]
+            rel_e = sv - el_p[None, :]
+            d_ax_e = rel_e @ ax_e
+            perp_e = np.linalg.norm(rel_e - np.outer(d_ax_e, ax_e), axis=1)
+            in_e = np.isin(b0_arr, (u_b, l_b)) & (np.abs(d_ax_e) <= elb_band) & (perp_e <= ar * 1.15)
+            sel_e = np.nonzero(in_e)[0].astype(np.int32)
+            if sel_e.size > 0:
+                elb_idx_l.append(sel_e)
+                elb_side_l.append(np.full(sel_e.shape[0], s_id, dtype=np.int32))
+                elb_srel_l.append((d_ax_e[sel_e] / elb_band).astype(np.float32))
+                elb_r_l.append(perp_e[sel_e].astype(np.float32))
+
+        # Superior shoulder arch (keeps raised Waving/Overhead trapezius-to-deltoid line smooth)
+        arch_idx_l, arch_side_l, arch_t_l, arch_w_l = [], [], [], []
+        x_in_a = nk_r_x * 1.05
+        x_out_a = sh_x_hyb + ul * 0.46
+        x_span_a = max(1e-4, x_out_a - x_in_a)
+        for s_id, sx_s, valid_b, u_b_k in (
+            (0, -1.0, (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"]), BONE_INDEX["upper_arm_L"]),
+            (1,  1.0, (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"]), BONE_INDEX["upper_arm_R"]),
+        ):
+            ax_side = rest.bone_dirs[u_b_k]
+            slope_y = float(ax_side[1] / max(1e-4, abs(float(ax_side[0]))))
+            dx_arm = np.maximum(0.0, (sv[:, 0] * sx_s) - sh_x_hyb)
+            y_lo_f = sh_y_hyb + dx_arm * slope_y + ar * 0.10
+            on_side = np.isin(b0_arr, valid_b) & ((sv[:, 0] * sx_s) >= x_in_a) & ((sv[:, 0] * sx_s) <= x_out_a) & (sv[:, 1] > y_lo_f) & (sv[:, 1] <= th * 0.492)
+            sel = np.nonzero(on_side)[0].astype(np.int32)
+            if sel.size > 0:
+                t_vals = np.clip(((sv[sel, 0] * sx_s) - x_in_a) / x_span_a, 0.0, 1.0).astype(np.float32)
+                uy = np.clip((sv[sel, 1] - y_lo_f[sel]) / max(1e-4, ar * 0.56), 0.0, 1.0)
+                wy = uy * uy * (3.0 - 2.0 * uy)
+                uz = np.clip((ar * 1.05 - np.abs(sv[sel, 2])) / max(1e-4, ar * 0.70), 0.0, 1.0)
+                wz = uz * uz * (3.0 - 2.0 * uz)
+                arch_idx_l.append(sel)
+                arch_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
+                arch_t_l.append(t_vals)
+                arch_w_l.append((wy * wz).astype(np.float32))
+
+        # Inferior raised-arm axillary arch (eliminates sagging underarm lump in Pointing & Waving!)
+        ax_idx_l, ax_side_l, ax_t_l, ax_w_l = [], [], [], []
+        for s_id, sx_s, u_b_k, c_b_k in (
+            (0, -1.0, BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"]),
+            (1,  1.0, BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"]),
+        ):
+            sh_p_ax = rest.bone_heads[u_b_k]
+            ax_v_ax = rest.bone_dirs[u_b_k]
+            _, up_v_ax, _ = _arm_ring_frame(ax_v_ax, is_left=(s_id == 0))
+            rel_ax = sv - sh_p_ax[None, :]
+            s_proj = rel_ax @ ax_v_ax
+            u_proj = rel_ax @ up_v_ax
+            z_abs = np.abs(sv[:, 2])
+            w_ua_ax = np.sum(np.where(mesh.bone_ids == u_b_k, mesh.bone_weights, 0.0), axis=1)
+            w_cl_ax = np.sum(np.where(mesh.bone_ids == c_b_k, mesh.bone_weights, 0.0), axis=1)
+            s_lo_ax = ar * 0.04
+            s_hi_ax = ul * 0.46
+            cand_ax = (
+                (w_ua_ax > 0.08)
+                & ((w_ua_ax + w_cl_ax) > 0.22)
+                & ((sv[:, 0] * sx_s) >= sh_x_hyb * 0.80)
+                & (s_proj >= s_lo_ax)
+                & (s_proj <= s_hi_ax)
+                & (u_proj < -ar * 0.14)
+                & (z_abs < ar * 1.02)
+            )
+            sel_ax = np.nonzero(cand_ax)[0].astype(np.int32)
+            if sel_ax.size > 0:
+                t_ax_v = np.clip((s_proj[sel_ax] - s_lo_ax) / max(1e-4, s_hi_ax - s_lo_ax), 0.0, 1.0)
+                z_norm = np.clip(z_abs[sel_ax] / max(1e-4, ar * 0.96), 0.0, 1.0)
+                wz_ax = np.sqrt(np.maximum(0.0, 1.0 - z_norm * z_norm))
+                u_bot = np.clip((-u_proj[sel_ax] - ar * 0.14) / max(1e-4, ar * 0.52), 0.0, 1.0)
+                wb_ax = u_bot * u_bot * (3.0 - 2.0 * u_bot)
+                ax_idx_l.append(sel_ax)
+                ax_side_l.append(np.full(sel_ax.shape[0], s_id, dtype=np.int32))
+                ax_t_l.append(t_ax_v.astype(np.float32))
+                ax_w_l.append((wz_ax * wb_ax).astype(np.float32))
+
+        # Pose-adaptive armpit fairing band
+        pit_idx_l, pit_side_l, pit_pw_l, pit_tw_l = [], [], [], []
+        for s_id, sx_s, u_b_k, c_b_k in (
+            (0, -1.0, BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"]),
+            (1,  1.0, BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"]),
+        ):
+            sh_p = rest.bone_heads[u_b_k]
+            rel = sv - sh_p[None, :]
+            dist = np.linalg.norm(rel, axis=1)
+            ax_d = rest.bone_dirs[u_b_k]
+            _, up_v_k, _ = _arm_ring_frame(ax_d, is_left=(s_id == 0))
+            u_dot = rel @ up_v_k
+            in_p = (
+                np.isin(b0_arr, (BONE_INDEX["spine_chest"], c_b_k, u_b_k))
+                & ((sv[:, 0] * sx_s) >= sh_x_hyb * 0.62)
+                & (dist <= ar * 1.95)
+                & (sv[:, 1] <= th * 0.478)
+            )
+            sel = np.nonzero(in_p)[0].astype(np.int32)
+            if sel.size > 0:
+                r_w = np.clip((ar * 1.95 - dist[sel]) / max(1e-4, ar * 1.05), 0.0, 1.0)
+                r_w = r_w * r_w * (3.0 - 2.0 * r_w)
+                u_p = np.clip((-u_dot[sel] + ar * 0.12) / max(1e-4, ar * 0.80), 0.0, 1.0)
+                pw = (r_w * (u_p * u_p * (3.0 - 2.0 * u_p))).astype(np.float32)
+                u_t = np.clip((u_dot[sel] - ar * 0.10) / max(1e-4, ar * 0.80), 0.0, 1.0)
+                tw_v = (r_w * (u_t * u_t * (3.0 - 2.0 * u_t))).astype(np.float32)
+                pit_idx_l.append(sel)
+                pit_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
+                pit_pw_l.append(pw)
+                pit_tw_l.append(tw_v)
+
+        # Calibrated Hand AO (hand_ao_base = 1.00 = full unoccluded skin brightness -> ZERO dark-hand wrist seam!)
+        hand_fair_weights = np.zeros(n_sv, dtype=np.float32)
+        hand_fair_weights[(body_region_id == 3) | (body_region_id == 4)] = 0.22
+        # Phase 65 C2 graph diffusion across wrist seam (eliminates binary 0.0 -> 0.22 step cliff!)
+        if len(nbr_offsets) == n_sv + 1 and len(nbr_indices) > 0:
+            hf_cur = hand_fair_weights.astype(np.float64)
+            for _ in range(8):
+                hf_nxt = hf_cur.copy()
+                for vi_h in range(n_sv):
+                    s_h, e_h = int(nbr_offsets[vi_h]), int(nbr_offsets[vi_h + 1])
+                    if e_h > s_h:
+                        hf_nxt[vi_h] = 0.50 * hf_cur[vi_h] + 0.50 * float(np.mean(hf_cur[nbr_indices[s_h:e_h]]))
+                hf_cur = hf_nxt
+            hand_fair_weights = hf_cur.astype(np.float32)
+        h_ao_idx_l: List[int] = []
+        h_ao_side_l: List[int] = []
+        h_ao_dig_l: List[int] = []
+        h_ao_base_l: List[float] = []
+        h_ao_fb_l: List[int] = []
+        h_ao_fw_l: List[float] = []
+        digit_bone_map = {"thumb": 1, "index": 2, "middle": 3, "ring": 4, "pinky": 5}
+        inv_bnames = {v: k for k, v in BONE_INDEX.items()}
+        for vi in range(n_sv):
+            reg = int(body_region_id[vi])
+            if reg not in (3, 4):
+                continue
+            sd = 0 if reg == 3 else 1
+            b0 = int(b0_arr[vi])
+            bname = inv_bnames.get(b0, "")
+            dig = 0
+            for d_pref, d_id in digit_bone_map.items():
+                if bname.startswith(d_pref):
+                    dig = d_id
+                    break
+            h_ao_idx_l.append(vi)
+            h_ao_side_l.append(sd)
+            h_ao_dig_l.append(dig)
+            # Ambient brightness = 1.00 (matches wrist/forearm skin 1:1; live inter-finger & palm AO darkens crevices only!)
+            h_ao_base_l.append(1.00)
+            h_ao_fb_l.append(b0 if dig > 0 else -1)
+            h_ao_fw_l.append(0.35 if (dig > 0 and ("pip" in bname or "tip" in bname)) else 0.0)
+
+        torso_cy = 0.02 * th
+        sdf_torso_radii = np.array(
+            [max(hw_chest_b, hw_rib_b) * 0.94, th * 0.48, max(chest_td_f * 0.92, td_base * 0.46) * 0.98],
+            dtype=np.float32,
+        )
+
+        empty_i32 = np.zeros(0, dtype=np.int32)
+        empty_f32 = np.zeros(0, dtype=np.float32)
+        empty_f32_3 = np.zeros((0, 3), dtype=np.float32)
+
+        rest_edge_avg = compute_rest_edge_avg_numba(mesh.sim_verts, nbr_offsets, nbr_indices)
+        normal_protect_mask = np.zeros(n_sv, dtype=np.uint8)
+        if use_welded_head and np.any(is_nostril_rim_tri | is_nostril_cav_tri):
+            normal_protect_mask[np.unique(mesh.sim_tris[is_nostril_rim_tri | is_nostril_cav_tri])] = 1
+        if use_welded_head and mouth_seam_vert_idx is not None and len(mouth_seam_vert_idx) > 0:
+            normal_protect_mask[mouth_seam_vert_idx] = 1
+        if use_welded_head and mouth_vert_role is not None and len(mouth_vert_role) == n_sv:
+            normal_protect_mask[mouth_vert_role > 0] = 1
+        if use_welded_head and welded_head_specs is not None:
+            _sp_p = welded_head_specs
+            _ex, _ey, _ecz, _er = float(_sp_p.eye_x), float(_sp_p.eye_y), float(_sp_p.eye_cz), float(_sp_p.eye_r)
+            _dx_e = np.abs(mesh.sim_verts[:, 0]) - _ex
+            _dy_e = mesh.sim_verts[:, 1] - _ey
+            _dz_e = mesh.sim_verts[:, 2] - _ecz
+            _r_e_p = np.sqrt(_dx_e * _dx_e + _dy_e * _dy_e + _dz_e * _dz_e)
+            normal_protect_mask[(body_region_id == 5) & (_r_e_p < _er * 1.24)] = 1
+
+        if compute_deform_state:
+            cor_pivots, has_cor = _precompute_body_cor_pivots(
+                mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights, mesh.rest_pose,
+                include_legs=bool(include_legs),
+            )
+            dm_weights = build_body_delta_mush_weights(
+                body_region_id, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, n_diffuse=3,
+            )
+            sh_l0 = mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_L"]]
+            sh_r0 = mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_R"]]
+            ax_l0 = mesh.rest_pose.bone_dirs[BONE_INDEX["upper_arm_L"]]
+            ax_r0 = mesh.rest_pose.bone_dirs[BONE_INDEX["upper_arm_R"]]
+            ul_dm = float(mesh.rest_pose.uarm_len)
+            s_l_dm = (mesh.sim_verts - sh_l0[None, :]) @ ax_l0
+            s_r_dm = (mesh.sim_verts - sh_r0[None, :]) @ ax_r0
+            crease_mask = (
+                (body_region_id == 0)
+                | ((body_region_id == 1) & (s_l_dm < ul_dm * 0.62))
+                | ((body_region_id == 2) & (s_r_dm < ul_dm * 0.62))
+            )
+            delta_mush = precompute_delta_mush(
+                mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_weights,
+                n_iters=8, lam=0.50, crease_vert_mask=crease_mask,
+            )
+            tissue_data = precompute_body_tissue_data(
+                mesh.sim_verts,
+                mesh.sim_normals,
+                mesh.bone_ids,
+                mesh.bone_weights,
+                body_region_id,
+                mesh.rest_pose,
+                float(y_nk_base),
+                float(y_nk_top),
+                body_type=getattr(config, "body_type", None) if config is not None else None,
+                fallback_arm_scale=float(0.65 + 0.35 * m_arm),
+                nbr_offsets=nbr_offsets,
+                nbr_indices=nbr_indices,
+            )
         else:
-            mouth_seam_ext_tris = np.zeros((0, 3), dtype=np.int32)
+            cor_pivots, has_cor = None, None
+            delta_mush = None
+            tissue_data = None
 
-        from .head import apply_welded_head_detail_and_harmonic_neck
-        apply_welded_head_detail_and_harmonic_neck(
-            mesh, is_head_skin_pure, is_head_neck_sim, is_head_skin_tri,
-            nbr_offsets, nbr_indices, welded_head_specs, config, subdiv_levels, th,
-            is_eyelid_inner_sim=is_eyelid_inner_sim,
-            is_eyelid_rim_sim=is_eyelid_rim_sim,
-            is_eyelid_socket_sim=is_eyelid_socket_sim,
-            is_eyelid_outer_sim=is_eyelid_outer_sim,
-            is_ear_sim=is_ear_sim,
-            is_ear_front_sim=is_ear_front_sim,
-            mouth_vert_role=mouth_vert_role,
-            mouth_seam_up_sim=m_seam_up_s,
-            mouth_seam_lo_sim=m_seam_lo_s,
-            mouth_seam_ext_tris=mouth_seam_ext_tris,
-            mouth_seam_vert_idx=mouth_seam_vert_idx,
-            is_nostril_rim_sim=is_nostril_rim_sim,
-            is_nostril_cav_sim=is_nostril_cav_sim,
+        osd_cage_rest_b: Optional[np.ndarray] = None
+        osd_ip_b: Optional[np.ndarray] = None
+        osd_ix_b: Optional[np.ndarray] = None
+        osd_dt_b: Optional[np.ndarray] = None
+        if apply_limit_proj and lvl_i >= 1:
+            osd_cage_rest_b = mesh.sim_verts.copy()
+            lock_m = (body_region_id == 5)
+            if include_legs and sole_y_welded is not None:
+                lock_m = lock_m | (osd_cage_rest_b[:, 1] <= (float(sole_y_welded) + 0.08))
+            osd_ip_b, osd_ix_b, osd_dt_b = build_catmull_clark_limit_stencil_csr(
+                len(osd_cage_rest_b), mesh.sim_quads, lock_mask=lock_m,
+            )
+            mesh.sim_verts = apply_csr_stencil_numba(osd_ip_b, osd_ix_b, osd_dt_b, osd_cage_rest_b)
+            mesh.sim_normals = compute_normals_numba(mesh.sim_verts, mesh.sim_tris)
+            rest_edge_avg = compute_rest_edge_avg_numba(mesh.sim_verts, nbr_offsets, nbr_indices)
+
+        return BareBodyData(
+            mesh=mesh,
+            torso_w_2d=tw_2d,
+            torso_h_2d=th,
+            arm_end_dist=arm_end_dist,
+            arm_uv_span_frac=arm_uv_span_frac,
+            arm_uv_sh_frac=arm_uv_sh_frac,
+            wrist_idx_L=wrist_idx_L,
+            forearm_idx_L=forearm_idx_L,
+            wrist_idx_R=wrist_idx_R,
+            forearm_idx_R=forearm_idx_R,
+            tri_mask_base=is_base,
+            tri_mask_larm_low=is_l_low,
+            tri_mask_rarm_low=is_r_low,
+            tri_mask_skin=is_skin_tri,
+            nbr_offsets=nbr_offsets,
+            nbr_indices=nbr_indices,
+            smooth_weights=smooth_weights,
+            arm_vol_idx=empty_i32,
+            arm_vol_side=empty_i32,
+            arm_vol_r=empty_f32,
+            n_uarm_vol=0,
+            sh_arch_idx=np.concatenate(arch_idx_l) if arch_idx_l else empty_i32,
+            sh_arch_side=np.concatenate(arch_side_l) if arch_side_l else empty_i32,
+            sh_arch_t=np.concatenate(arch_t_l) if arch_t_l else empty_f32,
+            sh_arch_w=np.concatenate(arch_w_l) if arch_w_l else empty_f32,
+            ax_arch_idx=np.concatenate(ax_idx_l) if ax_idx_l else empty_i32,
+            ax_arch_side=np.concatenate(ax_side_l) if ax_side_l else empty_i32,
+            ax_arch_t=np.concatenate(ax_t_l) if ax_t_l else empty_f32,
+            ax_arch_w=np.concatenate(ax_w_l) if ax_w_l else empty_f32,
+            armpit_fair_idx=np.concatenate(pit_idx_l) if pit_idx_l else empty_i32,
+            armpit_fair_side=np.concatenate(pit_side_l) if pit_side_l else empty_i32,
+            armpit_fair_pit_w=np.concatenate(pit_pw_l) if pit_pw_l else empty_f32,
+            armpit_fair_top_w=np.concatenate(pit_tw_l) if pit_tw_l else empty_f32,
+            psd_knuckle_idx=tissue_data.psd_knuckle_idx if tissue_data is not None else empty_i32,
+            psd_knuckle_parent=tissue_data.psd_knuckle_parent if tissue_data is not None else empty_i32,
+            psd_knuckle_bone=tissue_data.psd_knuckle_bone if tissue_data is not None else empty_i32,
+            psd_knuckle_dir=tissue_data.psd_knuckle_dir if tissue_data is not None else empty_f32_3,
+            psd_knuckle_w=tissue_data.psd_knuckle_w if tissue_data is not None else empty_f32,
+            psd_crease_idx=tissue_data.psd_crease_idx if tissue_data is not None else empty_i32,
+            psd_crease_parent=tissue_data.psd_crease_parent if tissue_data is not None else empty_i32,
+            psd_crease_bone=tissue_data.psd_crease_bone if tissue_data is not None else empty_i32,
+            psd_crease_dir=tissue_data.psd_crease_dir if tissue_data is not None else empty_f32_3,
+            psd_crease_w=tissue_data.psd_crease_w if tissue_data is not None else empty_f32,
+            psd_thenar_idx=tissue_data.psd_thenar_idx if tissue_data is not None else empty_i32,
+            psd_thenar_side=tissue_data.psd_thenar_side if tissue_data is not None else empty_i32,
+            psd_thenar_dir=tissue_data.psd_thenar_dir if tissue_data is not None else empty_f32_3,
+            psd_thenar_w=tissue_data.psd_thenar_w if tissue_data is not None else empty_f32,
+            elb_idx=np.concatenate(elb_idx_l) if elb_idx_l else empty_i32,
+            elb_side=np.concatenate(elb_side_l) if elb_side_l else empty_i32,
+            elb_s_rel=np.concatenate(elb_srel_l) if elb_srel_l else empty_f32,
+            elb_r=np.concatenate(elb_r_l) if elb_r_l else empty_f32,
+            arm_mus_idx=empty_i32,
+            arm_mus_side=empty_i32,
+            arm_mus_part=empty_i32,
+            arm_mus_t=empty_f32,
+            arm_mus_r=empty_f32,
+            arm_muscle_scale=float(0.65 + 0.35 * m_arm),
+            arm_fair_weights=empty_f32,
+            arm_elbow_scale=1.0,
+            hand_fair_weights=hand_fair_weights,
+            hand_ao_vert_idx=np.asarray(h_ao_idx_l, dtype=np.int32),
+            hand_ao_side=np.asarray(h_ao_side_l, dtype=np.int32),
+            hand_ao_digit=np.asarray(h_ao_dig_l, dtype=np.int32),
+            hand_ao_base=np.asarray(h_ao_base_l, dtype=np.float32),
+            hand_ao_flex_bone=np.asarray(h_ao_fb_l, dtype=np.int32),
+            hand_ao_flex_w=np.asarray(h_ao_fw_l, dtype=np.float32),
+            sdf_torso_radii=sdf_torso_radii,
+            sdf_torso_center_y=float(torso_cy),
+            sdf_arm_r=ar,
+            sdf_wrist_r=float(wri_ru),
+            body_region_id=body_region_id,
+            neck_base_y=float(y_nk_base),
+            neck_top_y=float(y_nk_top),
+            is_bare_body=True,
+            has_welded_head=bool(use_welded_head),
+            tri_mask_head=is_head_tri if use_welded_head else None,
+            welded_head_specs=welded_head_specs,
+            mouth_vert_role=mouth_vert_role if use_welded_head else None,
+            facial_harmonic_weights=facial_harmonic_weights if use_welded_head else None,
+            mouth_seam_vert_idx=mouth_seam_vert_idx if use_welded_head else None,
+            mouth_seam_ext_tris=mouth_seam_ext_tris if use_welded_head else None,
+            rest_edge_avg=rest_edge_avg,
+            normal_protect_mask=normal_protect_mask,
+            cor_pivots=cor_pivots,
+            has_cor=has_cor,
+            delta_mush=delta_mush,
+            tissue_data=tissue_data,
+            has_welded_legs=bool(include_legs),
+            hip_smooth_weights=hip_smooth_weights,
+            osd_cage_rest=osd_cage_rest_b,
+            osd_indptr=osd_ip_b,
+            osd_indices=osd_ix_b,
+            osd_data=osd_dt_b,
         )
 
-    b0_arr = mesh.bone_ids[:, 0]
-    hand_l_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_L") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
-    hand_r_bones = {BONE_INDEX[k] for k in BONE_INDEX if k.endswith("_R") and ("hand" in k or "thumb" in k or "index" in k or "middle" in k or "ring" in k or "pinky" in k or "metacarpal" in k)}
-    arm_l_bones = {BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_twist_L"], BONE_INDEX["lower_arm_L"], BONE_INDEX["forearm_twist_L"]}
-    arm_r_bones = {BONE_INDEX["upper_arm_R"], BONE_INDEX["upper_arm_twist_R"], BONE_INDEX["lower_arm_R"], BONE_INDEX["forearm_twist_R"]}
-    body_region_id = np.zeros(n_sv, dtype=np.int8)
-    body_region_id[np.isin(b0_arr, list(arm_l_bones))] = 1
-    body_region_id[np.isin(b0_arr, list(arm_r_bones))] = 2
-    body_region_id[np.isin(b0_arr, list(hand_l_bones))] = 3
-    body_region_id[np.isin(b0_arr, list(hand_r_bones))] = 4
-    if include_legs:
-        leg_l_bones = [BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"], BONE_INDEX["toe_L"]]
-        leg_r_bones = [BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"], BONE_INDEX["toe_R"]]
-        body_region_id[np.isin(b0_arr, leg_l_bones)] = 6
-        body_region_id[np.isin(b0_arr, leg_r_bones)] = 7
-    if use_welded_head:
-        # Tag welded Head + Neck strictly above `y_nk_base` as region 5 so torso cloth binding (`reg == 0`) stays untouched!
-        body_region_id[(is_head_skin_sim | is_head_neck_sim) & (mesh.sim_verts[:, 1] > y_nk_base + 0.05)] = 5
-    facial_harmonic_weights: Optional[np.ndarray] = None
-    if use_welded_head and welded_head_specs is not None and mouth_vert_role is not None:
-        from .facial import build_facial_harmonic_weights
+    eff_lvl = max(0, min(3, int(subdiv_levels)))
+    if eff_lvl <= 1:
+        sub_c = _subdivide_catmull_clark(builder) if eff_lvl == 1 else builder
+        return _finalize_body_level(sub_c, eff_lvl, compute_deform_state=True, apply_limit_proj=(eff_lvl == 1))
 
-        facial_harmonic_weights = build_facial_harmonic_weights(
-            mesh.sim_verts, mesh.sim_quads, welded_head_specs, body_region_id, mouth_vert_role,
-        )
+    # Phase 100: Pixar Cage-Deform (L1) + Single OpenSubdiv CSR Limit Surface Evaluation (L2+)
+    sub_cage = _subdivide_catmull_clark(builder)
+    sub_fine = sub_cage
+    s_ip: Optional[np.ndarray] = None
+    s_ix: Optional[np.ndarray] = None
+    s_dt: Optional[np.ndarray] = None
+    for _ in range(eff_lvl - 1):
+        st_ip, st_ix, st_dt = build_manifold_cc_stencil_csr(len(sub_fine.verts), sub_fine.quads)
+        if s_ip is None:
+            s_ip, s_ix, s_dt = st_ip, st_ix, st_dt
+        else:
+            s_ip, s_ix, s_dt = compose_csr_stencils(st_ip, st_ix, st_dt, s_ip, s_ix, s_dt)
+        sub_fine = _subdivide_catmull_clark(sub_fine)
 
-    wrist_idx_L = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_L"], BONE_INDEX["forearm_twist_L"]]))[0].astype(np.int32)
-    wrist_idx_R = np.nonzero(np.isin(b0_arr, [BONE_INDEX["hand_R"], BONE_INDEX["forearm_twist_R"]]))[0].astype(np.int32)
-    forearm_idx_L = np.nonzero(b0_arr == BONE_INDEX["lower_arm_L"])[0].astype(np.int32)
-    forearm_idx_R = np.nonzero(b0_arr == BONE_INDEX["lower_arm_R"])[0].astype(np.int32)
+    osd_cage_b = _finalize_body_level(sub_cage, 1, compute_deform_state=True, apply_limit_proj=False, skip_head_snap=True)
+    fine_b = _finalize_body_level(sub_fine, eff_lvl, compute_deform_state=False, apply_limit_proj=False, skip_head_snap=False)
 
-    sv = mesh.sim_verts
-    smooth_weights = np.zeros(n_sv, dtype=np.float32)
-    for u_b in (BONE_INDEX["upper_arm_L"], BONE_INDEX["upper_arm_R"]):
-        sh_p = rest.bone_heads[u_b]
-        d_sh = np.linalg.norm(sv - sh_p[None, :], axis=1)
-        u_sm = np.clip((ar * 1.95 - d_sh) / max(1e-4, ar * 1.25), 0.0, 1.0)
-        w_sm = (u_sm * u_sm * (3.0 - 2.0 * u_sm) * 0.36).astype(np.float32)
-        smooth_weights = np.maximum(smooth_weights, w_sm)
-    # Phase 65 C2 quintic vertical envelope (replaces hard boolean Y-cutoffs with silky ramp!)
-    t_hi_s = np.clip((th * 0.480 - sv[:, 1]) / max(1e-4, th * 0.090), 0.0, 1.0)
-    t_lo_s = np.clip((sv[:, 1] - (-th * 0.360)) / max(1e-4, th * 0.100), 0.0, 1.0)
-    w_hi_s = t_hi_s * t_hi_s * t_hi_s * (10.0 + t_hi_s * (-15.0 + 6.0 * t_hi_s))
-    w_lo_s = t_lo_s * t_lo_s * t_lo_s * (10.0 + t_lo_s * (-15.0 + 6.0 * t_lo_s))
-    smooth_weights = (smooth_weights * w_hi_s * w_lo_s).astype(np.float32)
-
-    # Elbow indices for warm antecubital skin crease AO in `_render_3d.py`
-    elb_idx_l, elb_side_l, elb_srel_l, elb_r_l = [], [], [], []
-    elb_band = ar * 1.15
-    for s_id, (u_b, l_b) in (
-        (0, (BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"])),
-        (1, (BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"])),
-    ):
-        el_p = rest.bone_heads[l_b]
-        ax_e = rest.bone_dirs[u_b]
-        rel_e = sv - el_p[None, :]
-        d_ax_e = rel_e @ ax_e
-        perp_e = np.linalg.norm(rel_e - np.outer(d_ax_e, ax_e), axis=1)
-        in_e = np.isin(b0_arr, (u_b, l_b)) & (np.abs(d_ax_e) <= elb_band) & (perp_e <= ar * 1.15)
-        sel_e = np.nonzero(in_e)[0].astype(np.int32)
-        if sel_e.size > 0:
-            elb_idx_l.append(sel_e)
-            elb_side_l.append(np.full(sel_e.shape[0], s_id, dtype=np.int32))
-            elb_srel_l.append((d_ax_e[sel_e] / elb_band).astype(np.float32))
-            elb_r_l.append(perp_e[sel_e].astype(np.float32))
-
-    # Superior shoulder arch (keeps raised Waving/Overhead trapezius-to-deltoid line smooth)
-    arch_idx_l, arch_side_l, arch_t_l, arch_w_l = [], [], [], []
-    x_in_a = nk_r_x * 1.05
-    x_out_a = sh_x_hyb + ul * 0.46
-    x_span_a = max(1e-4, x_out_a - x_in_a)
-    for s_id, sx_s, valid_b, u_b_k in (
-        (0, -1.0, (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_L"], BONE_INDEX["upper_arm_L"]), BONE_INDEX["upper_arm_L"]),
-        (1,  1.0, (BONE_INDEX["spine_chest"], BONE_INDEX["clavicle_R"], BONE_INDEX["upper_arm_R"]), BONE_INDEX["upper_arm_R"]),
-    ):
-        ax_side = rest.bone_dirs[u_b_k]
-        slope_y = float(ax_side[1] / max(1e-4, abs(float(ax_side[0]))))
-        dx_arm = np.maximum(0.0, (sv[:, 0] * sx_s) - sh_x_hyb)
-        y_lo_f = sh_y_hyb + dx_arm * slope_y + ar * 0.10
-        on_side = np.isin(b0_arr, valid_b) & ((sv[:, 0] * sx_s) >= x_in_a) & ((sv[:, 0] * sx_s) <= x_out_a) & (sv[:, 1] > y_lo_f) & (sv[:, 1] <= th * 0.492)
-        sel = np.nonzero(on_side)[0].astype(np.int32)
-        if sel.size > 0:
-            t_vals = np.clip(((sv[sel, 0] * sx_s) - x_in_a) / x_span_a, 0.0, 1.0).astype(np.float32)
-            uy = np.clip((sv[sel, 1] - y_lo_f[sel]) / max(1e-4, ar * 0.56), 0.0, 1.0)
-            wy = uy * uy * (3.0 - 2.0 * uy)
-            uz = np.clip((ar * 1.05 - np.abs(sv[sel, 2])) / max(1e-4, ar * 0.70), 0.0, 1.0)
-            wz = uz * uz * (3.0 - 2.0 * uz)
-            arch_idx_l.append(sel)
-            arch_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
-            arch_t_l.append(t_vals)
-            arch_w_l.append((wy * wz).astype(np.float32))
-
-    # Inferior raised-arm axillary arch (eliminates sagging underarm lump in Pointing & Waving!)
-    ax_idx_l, ax_side_l, ax_t_l, ax_w_l = [], [], [], []
-    for s_id, sx_s, u_b_k, c_b_k in (
-        (0, -1.0, BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"]),
-        (1,  1.0, BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"]),
-    ):
-        sh_p_ax = rest.bone_heads[u_b_k]
-        ax_v_ax = rest.bone_dirs[u_b_k]
-        _, up_v_ax, _ = _arm_ring_frame(ax_v_ax, is_left=(s_id == 0))
-        rel_ax = sv - sh_p_ax[None, :]
-        s_proj = rel_ax @ ax_v_ax
-        u_proj = rel_ax @ up_v_ax
-        z_abs = np.abs(sv[:, 2])
-        w_ua_ax = np.sum(np.where(mesh.bone_ids == u_b_k, mesh.bone_weights, 0.0), axis=1)
-        w_cl_ax = np.sum(np.where(mesh.bone_ids == c_b_k, mesh.bone_weights, 0.0), axis=1)
-        s_lo_ax = ar * 0.04
-        s_hi_ax = ul * 0.46
-        cand_ax = (
-            (w_ua_ax > 0.08)
-            & ((w_ua_ax + w_cl_ax) > 0.22)
-            & ((sv[:, 0] * sx_s) >= sh_x_hyb * 0.80)
-            & (s_proj >= s_lo_ax)
-            & (s_proj <= s_hi_ax)
-            & (u_proj < -ar * 0.14)
-            & (z_abs < ar * 1.02)
-        )
-        sel_ax = np.nonzero(cand_ax)[0].astype(np.int32)
-        if sel_ax.size > 0:
-            t_ax_v = np.clip((s_proj[sel_ax] - s_lo_ax) / max(1e-4, s_hi_ax - s_lo_ax), 0.0, 1.0)
-            z_norm = np.clip(z_abs[sel_ax] / max(1e-4, ar * 0.96), 0.0, 1.0)
-            wz_ax = np.sqrt(np.maximum(0.0, 1.0 - z_norm * z_norm))
-            u_bot = np.clip((-u_proj[sel_ax] - ar * 0.14) / max(1e-4, ar * 0.52), 0.0, 1.0)
-            wb_ax = u_bot * u_bot * (3.0 - 2.0 * u_bot)
-            ax_idx_l.append(sel_ax)
-            ax_side_l.append(np.full(sel_ax.shape[0], s_id, dtype=np.int32))
-            ax_t_l.append(t_ax_v.astype(np.float32))
-            ax_w_l.append((wz_ax * wb_ax).astype(np.float32))
-
-    # Pose-adaptive armpit fairing band
-    pit_idx_l, pit_side_l, pit_pw_l, pit_tw_l = [], [], [], []
-    for s_id, sx_s, u_b_k, c_b_k in (
-        (0, -1.0, BONE_INDEX["upper_arm_L"], BONE_INDEX["clavicle_L"]),
-        (1,  1.0, BONE_INDEX["upper_arm_R"], BONE_INDEX["clavicle_R"]),
-    ):
-        sh_p = rest.bone_heads[u_b_k]
-        rel = sv - sh_p[None, :]
-        dist = np.linalg.norm(rel, axis=1)
-        ax_d = rest.bone_dirs[u_b_k]
-        _, up_v_k, _ = _arm_ring_frame(ax_d, is_left=(s_id == 0))
-        u_dot = rel @ up_v_k
-        in_p = (
-            np.isin(b0_arr, (BONE_INDEX["spine_chest"], c_b_k, u_b_k))
-            & ((sv[:, 0] * sx_s) >= sh_x_hyb * 0.62)
-            & (dist <= ar * 1.95)
-            & (sv[:, 1] <= th * 0.478)
-        )
-        sel = np.nonzero(in_p)[0].astype(np.int32)
-        if sel.size > 0:
-            r_w = np.clip((ar * 1.95 - dist[sel]) / max(1e-4, ar * 1.05), 0.0, 1.0)
-            r_w = r_w * r_w * (3.0 - 2.0 * r_w)
-            u_p = np.clip((-u_dot[sel] + ar * 0.12) / max(1e-4, ar * 0.80), 0.0, 1.0)
-            pw = (r_w * (u_p * u_p * (3.0 - 2.0 * u_p))).astype(np.float32)
-            u_t = np.clip((u_dot[sel] - ar * 0.10) / max(1e-4, ar * 0.80), 0.0, 1.0)
-            tw_v = (r_w * (u_t * u_t * (3.0 - 2.0 * u_t))).astype(np.float32)
-            pit_idx_l.append(sel)
-            pit_side_l.append(np.full(sel.shape[0], s_id, dtype=np.int32))
-            pit_pw_l.append(pw)
-            pit_tw_l.append(tw_v)
-
-    # Calibrated Hand AO (hand_ao_base = 1.00 = full unoccluded skin brightness -> ZERO dark-hand wrist seam!)
-    hand_fair_weights = np.zeros(n_sv, dtype=np.float32)
-    hand_fair_weights[(body_region_id == 3) | (body_region_id == 4)] = 0.22
-    # Phase 65 C2 graph diffusion across wrist seam (eliminates binary 0.0 -> 0.22 step cliff!)
-    if len(nbr_offsets) == n_sv + 1 and len(nbr_indices) > 0:
-        hf_cur = hand_fair_weights.astype(np.float64)
-        for _ in range(8):
-            hf_nxt = hf_cur.copy()
-            for vi_h in range(n_sv):
-                s_h, e_h = int(nbr_offsets[vi_h]), int(nbr_offsets[vi_h + 1])
-                if e_h > s_h:
-                    hf_nxt[vi_h] = 0.50 * hf_cur[vi_h] + 0.50 * float(np.mean(hf_cur[nbr_indices[s_h:e_h]]))
-            hf_cur = hf_nxt
-        hand_fair_weights = hf_cur.astype(np.float32)
-    h_ao_idx_l: List[int] = []
-    h_ao_side_l: List[int] = []
-    h_ao_dig_l: List[int] = []
-    h_ao_base_l: List[float] = []
-    h_ao_fb_l: List[int] = []
-    h_ao_fw_l: List[float] = []
-    digit_bone_map = {"thumb": 1, "index": 2, "middle": 3, "ring": 4, "pinky": 5}
-    inv_bnames = {v: k for k, v in BONE_INDEX.items()}
-    for vi in range(n_sv):
-        reg = int(body_region_id[vi])
-        if reg not in (3, 4):
-            continue
-        sd = 0 if reg == 3 else 1
-        b0 = int(b0_arr[vi])
-        bname = inv_bnames.get(b0, "")
-        dig = 0
-        for d_pref, d_id in digit_bone_map.items():
-            if bname.startswith(d_pref):
-                dig = d_id
-                break
-        h_ao_idx_l.append(vi)
-        h_ao_side_l.append(sd)
-        h_ao_dig_l.append(dig)
-        # Ambient brightness = 1.00 (matches wrist/forearm skin 1:1; live inter-finger & palm AO darkens crevices only!)
-        h_ao_base_l.append(1.00)
-        h_ao_fb_l.append(b0 if dig > 0 else -1)
-        h_ao_fw_l.append(0.35 if (dig > 0 and ("pip" in bname or "tip" in bname)) else 0.0)
-
-    torso_cy = 0.02 * th
-    sdf_torso_radii = np.array(
-        [max(hw_chest_b, hw_rib_b) * 0.94, th * 0.48, max(chest_td_f * 0.92, td_base * 0.46) * 0.98],
-        dtype=np.float32,
+    assert s_ip is not None and s_ix is not None and s_dt is not None
+    lock_fine = (fine_b.body_region_id == 5)
+    if include_legs and sole_y_welded is not None:
+        lock_fine = lock_fine | (fine_b.mesh.sim_verts[:, 1] <= (float(sole_y_welded) + 0.08))
+    l_ip, l_ix, l_dt = build_catmull_clark_limit_stencil_csr(
+        len(fine_b.mesh.sim_verts), fine_b.mesh.sim_quads, lock_mask=lock_fine,
     )
+    osd_ip, osd_ix, osd_dt = compose_csr_stencils(l_ip, l_ix, l_dt, s_ip, s_ix, s_dt)
+    v_fine_lim = apply_csr_stencil_numba(osd_ip, osd_ix, osd_dt, osd_cage_b.mesh.sim_verts)
 
-    empty_i32 = np.zeros(0, dtype=np.int32)
-    empty_f32 = np.zeros(0, dtype=np.float32)
-    empty_f32_3 = np.zeros((0, 3), dtype=np.float32)
-
-    rest_edge_avg = compute_rest_edge_avg_numba(mesh.sim_verts, nbr_offsets, nbr_indices)
-    normal_protect_mask = np.zeros(n_sv, dtype=np.uint8)
-    if use_welded_head and np.any(is_nostril_rim_tri | is_nostril_cav_tri):
-        normal_protect_mask[np.unique(mesh.sim_tris[is_nostril_rim_tri | is_nostril_cav_tri])] = 1
-    if use_welded_head and mouth_seam_vert_idx is not None and len(mouth_seam_vert_idx) > 0:
-        normal_protect_mask[mouth_seam_vert_idx] = 1
-    if use_welded_head and mouth_vert_role is not None and len(mouth_vert_role) == n_sv:
-        normal_protect_mask[mouth_vert_role > 0] = 1
-    if use_welded_head and welded_head_specs is not None:
-        _sp_p = welded_head_specs
-        _ex, _ey, _ecz, _er = float(_sp_p.eye_x), float(_sp_p.eye_y), float(_sp_p.eye_cz), float(_sp_p.eye_r)
-        _dx_e = np.abs(mesh.sim_verts[:, 0]) - _ex
-        _dy_e = mesh.sim_verts[:, 1] - _ey
-        _dz_e = mesh.sim_verts[:, 2] - _ecz
-        _r_e_p = np.sqrt(_dx_e * _dx_e + _dy_e * _dy_e + _dz_e * _dz_e)
-        normal_protect_mask[(body_region_id == 5) & (_r_e_p < _er * 1.24)] = 1
-
-    cor_pivots, has_cor = _precompute_body_cor_pivots(
-        mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights, mesh.rest_pose,
-        include_legs=bool(include_legs),
+    v_fine_orig = fine_b.mesh.sim_verts.copy()
+    head_mask_f = (fine_b.body_region_id == 5)
+    detail_idx_f = np.nonzero(head_mask_f)[0].astype(np.int32)
+    detail_off_f = (
+        (v_fine_orig[detail_idx_f] - v_fine_lim[detail_idx_f]).astype(np.float32)
+        if detail_idx_f.size > 0
+        else np.zeros((0, 3), dtype=np.float32)
     )
-    dm_weights = build_body_delta_mush_weights(
-        body_region_id, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, n_diffuse=3,
-    )
-    # Shoulder/axilla crease-opener mask: torso + proximal upper arms (`s_arm < 0.62 * uarm_len`),
-    # strictly excluding elbows & welded head so human elbow V-creases stay crisp!
-    sh_l0 = mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_L"]]
-    sh_r0 = mesh.rest_pose.bone_heads[BONE_INDEX["upper_arm_R"]]
-    ax_l0 = mesh.rest_pose.bone_dirs[BONE_INDEX["upper_arm_L"]]
-    ax_r0 = mesh.rest_pose.bone_dirs[BONE_INDEX["upper_arm_R"]]
-    ul_dm = float(mesh.rest_pose.uarm_len)
-    s_l_dm = (mesh.sim_verts - sh_l0[None, :]) @ ax_l0
-    s_r_dm = (mesh.sim_verts - sh_r0[None, :]) @ ax_r0
-    crease_mask = (
-        (body_region_id == 0)
-        | ((body_region_id == 1) & (s_l_dm < ul_dm * 0.62))
-        | ((body_region_id == 2) & (s_r_dm < ul_dm * 0.62))
-    )
-    delta_mush = precompute_delta_mush(
-        mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_weights,
-        n_iters=8, lam=0.50, crease_vert_mask=crease_mask,
-    )
-    tissue_data = precompute_body_tissue_data(
-        mesh.sim_verts,
-        mesh.sim_normals,
-        mesh.bone_ids,
-        mesh.bone_weights,
-        body_region_id,
-        mesh.rest_pose,
-        float(y_nk_base),
-        float(y_nk_top),
-        body_type=getattr(config, "body_type", None) if config is not None else None,
-        fallback_arm_scale=float(0.65 + 0.35 * m_arm),
-        nbr_offsets=nbr_offsets,
-        nbr_indices=nbr_indices,
-    )
-
-    return BareBodyData(
-        mesh=mesh,
-        torso_w_2d=tw_2d,
-        torso_h_2d=th,
-        arm_end_dist=arm_end_dist,
-        arm_uv_span_frac=arm_uv_span_frac,
-        arm_uv_sh_frac=arm_uv_sh_frac,
-        wrist_idx_L=wrist_idx_L,
-        forearm_idx_L=forearm_idx_L,
-        wrist_idx_R=wrist_idx_R,
-        forearm_idx_R=forearm_idx_R,
-        tri_mask_base=is_base,
-        tri_mask_larm_low=is_l_low,
-        tri_mask_rarm_low=is_r_low,
-        tri_mask_skin=is_skin_tri,
-        nbr_offsets=nbr_offsets,
-        nbr_indices=nbr_indices,
-        smooth_weights=smooth_weights,
-        arm_vol_idx=empty_i32,
-        arm_vol_side=empty_i32,
-        arm_vol_r=empty_f32,
-        n_uarm_vol=0,
-        sh_arch_idx=np.concatenate(arch_idx_l) if arch_idx_l else empty_i32,
-        sh_arch_side=np.concatenate(arch_side_l) if arch_side_l else empty_i32,
-        sh_arch_t=np.concatenate(arch_t_l) if arch_t_l else empty_f32,
-        sh_arch_w=np.concatenate(arch_w_l) if arch_w_l else empty_f32,
-        ax_arch_idx=np.concatenate(ax_idx_l) if ax_idx_l else empty_i32,
-        ax_arch_side=np.concatenate(ax_side_l) if ax_side_l else empty_i32,
-        ax_arch_t=np.concatenate(ax_t_l) if ax_t_l else empty_f32,
-        ax_arch_w=np.concatenate(ax_w_l) if ax_w_l else empty_f32,
-        armpit_fair_idx=np.concatenate(pit_idx_l) if pit_idx_l else empty_i32,
-        armpit_fair_side=np.concatenate(pit_side_l) if pit_side_l else empty_i32,
-        armpit_fair_pit_w=np.concatenate(pit_pw_l) if pit_pw_l else empty_f32,
-        armpit_fair_top_w=np.concatenate(pit_tw_l) if pit_tw_l else empty_f32,
-        psd_knuckle_idx=tissue_data.psd_knuckle_idx,
-        psd_knuckle_parent=tissue_data.psd_knuckle_parent,
-        psd_knuckle_bone=tissue_data.psd_knuckle_bone,
-        psd_knuckle_dir=tissue_data.psd_knuckle_dir,
-        psd_knuckle_w=tissue_data.psd_knuckle_w,
-        psd_crease_idx=tissue_data.psd_crease_idx,
-        psd_crease_parent=tissue_data.psd_crease_parent,
-        psd_crease_bone=tissue_data.psd_crease_bone,
-        psd_crease_dir=tissue_data.psd_crease_dir,
-        psd_crease_w=tissue_data.psd_crease_w,
-        psd_thenar_idx=tissue_data.psd_thenar_idx,
-        psd_thenar_side=tissue_data.psd_thenar_side,
-        psd_thenar_dir=tissue_data.psd_thenar_dir,
-        psd_thenar_w=tissue_data.psd_thenar_w,
-        elb_idx=np.concatenate(elb_idx_l) if elb_idx_l else empty_i32,
-        elb_side=np.concatenate(elb_side_l) if elb_side_l else empty_i32,
-        elb_s_rel=np.concatenate(elb_srel_l) if elb_srel_l else empty_f32,
-        elb_r=np.concatenate(elb_r_l) if elb_r_l else empty_f32,
-        arm_mus_idx=empty_i32,
-        arm_mus_side=empty_i32,
-        arm_mus_part=empty_i32,
-        arm_mus_t=empty_f32,
-        arm_mus_r=empty_f32,
-        arm_muscle_scale=float(0.65 + 0.35 * m_arm),
-        arm_fair_weights=empty_f32,
-        arm_elbow_scale=1.0,
-        hand_fair_weights=hand_fair_weights,
-        hand_ao_vert_idx=np.asarray(h_ao_idx_l, dtype=np.int32),
-        hand_ao_side=np.asarray(h_ao_side_l, dtype=np.int32),
-        hand_ao_digit=np.asarray(h_ao_dig_l, dtype=np.int32),
-        hand_ao_base=np.asarray(h_ao_base_l, dtype=np.float32),
-        hand_ao_flex_bone=np.asarray(h_ao_fb_l, dtype=np.int32),
-        hand_ao_flex_w=np.asarray(h_ao_fw_l, dtype=np.float32),
-        sdf_torso_radii=sdf_torso_radii,
-        sdf_torso_center_y=float(torso_cy),
-        sdf_arm_r=ar,
-        sdf_wrist_r=float(wri_ru),
-        body_region_id=body_region_id,
-        neck_base_y=float(y_nk_base),
-        neck_top_y=float(y_nk_top),
-        is_bare_body=True,
-        has_welded_head=bool(use_welded_head),
-        tri_mask_head=is_head_tri if use_welded_head else None,
-        welded_head_specs=welded_head_specs,
-        mouth_vert_role=mouth_vert_role if use_welded_head else None,
-        facial_harmonic_weights=facial_harmonic_weights if use_welded_head else None,
-        mouth_seam_vert_idx=mouth_seam_vert_idx if use_welded_head else None,
-        mouth_seam_ext_tris=mouth_seam_ext_tris if use_welded_head else None,
-        rest_edge_avg=rest_edge_avg,
-        normal_protect_mask=normal_protect_mask,
-        cor_pivots=cor_pivots,
-        has_cor=has_cor,
-        delta_mush=delta_mush,
-        tissue_data=tissue_data,
-        has_welded_legs=bool(include_legs),
-        hip_smooth_weights=hip_smooth_weights,
-    )
+    v_fine_final = v_fine_lim.copy()
+    if detail_idx_f.size > 0:
+        v_fine_final[detail_idx_f] = v_fine_orig[detail_idx_f]
+    fine_b.mesh.sim_verts = v_fine_final
+    fine_b.mesh.sim_normals = compute_normals_numba(v_fine_final, fine_b.mesh.sim_tris)
+    fine_b.rest_edge_avg = compute_rest_edge_avg_numba(v_fine_final, fine_b.nbr_offsets, fine_b.nbr_indices)
+    fine_b.osd_cage = osd_cage_b
+    fine_b.osd_indptr = osd_ip
+    fine_b.osd_indices = osd_ix
+    fine_b.osd_data = osd_dt
+    fine_b.osd_detail_idx = detail_idx_f
+    fine_b.osd_detail_rest_offsets = detail_off_f
+    fine_b.cor_pivots = osd_cage_b.cor_pivots
+    fine_b.has_cor = osd_cage_b.has_cor
+    fine_b.delta_mush = osd_cage_b.delta_mush
+    fine_b.tissue_data = osd_cage_b.tissue_data
+    return fine_b
 
 
 def deform_bare_body_3d(
@@ -2352,6 +2640,7 @@ def deform_bare_body_3d(
     apply_hand_psd: bool = True,
     dt: float = 0.0,
     tissue_state: Optional[TissueDynamicsState] = None,
+    _skip_facial_morph: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Studio-grade bare anatomical body deformation:
@@ -2362,6 +2651,47 @@ def deform_bare_body_3d(
     """
     m_data = body.mesh
     rp = m_data.rest_pose
+
+    # Phase 100 Fast Path: Deform L1 Control Cage -> Single OpenSubdiv CSR Limit Surface Evaluation (L2+)
+    # + Rotated Fine Craniofacial Sculpt & Live L2 FACS Morph Residuals (0.000000u exact Rest identity!)
+    if body.osd_cage is not None and body.osd_indptr is not None:
+        cage_verts, posed_arm_pts_8, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp = deform_bare_body_3d(
+            body.osd_cage,
+            rig,
+            tilt_wrist_bone=tilt_wrist_bone,
+            apply_hand_psd=apply_hand_psd,
+            dt=dt,
+            tissue_state=tissue_state,
+            _skip_facial_morph=True,
+        )
+        s_verts = apply_csr_stencil_numba(
+            body.osd_indptr, body.osd_indices, body.osd_data, cage_verts,
+        )
+        d_idx = body.osd_detail_idx
+        d_off = body.osd_detail_rest_offsets
+        if d_idx is not None and len(d_idx) > 0 and d_off is not None:
+            eff_off = d_off
+            if (not _skip_facial_morph) and body.has_welded_head and body.welded_head_specs is not None:
+                from .facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
+
+                f_state = resolve_facial_state_3d(rig)
+                if not f_state.is_neutral():
+                    v_m = apply_facial_skin_morph_rest(
+                        m_data.sim_verts,
+                        body.welded_head_specs,
+                        f_state,
+                        config=getattr(rig, "config", None),
+                        head_mask=(body.body_region_id == 5),
+                        mouth_vert_role=body.mouth_vert_role,
+                        facial_harmonic_weights=body.facial_harmonic_weights,
+                        sim_tris=m_data.sim_tris,
+                    )
+                    eff_off = (d_off + (v_m[d_idx] - m_data.sim_verts[d_idx])).astype(np.float32)
+            s_verts = apply_fine_detail_residual_numba(
+                s_verts, dq_r, d_idx, m_data.bone_ids, m_data.bone_weights, eff_off,
+            )
+        return s_verts, posed_arm_pts_8, dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
+
     dq_r, dq_d, _, _, _, posed_quats, joint_flex_sin, thenar_opp = evaluate_pose_dq_3d_ex(
         rig, rp, tilt_wrist_bone=tilt_wrist_bone,
     )
@@ -2408,8 +2738,9 @@ def deform_bare_body_3d(
         [1.0, 0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0, 0.0],
     ], dtype=np.float32)
-    sim_v_in = m_data.sim_verts
-    if body.has_welded_head and body.welded_head_specs is not None:
+    sim_v_rest_base = body.osd_cage_rest if body.osd_cage_rest is not None else m_data.sim_verts
+    sim_v_in = sim_v_rest_base
+    if (not _skip_facial_morph) and body.has_welded_head and body.welded_head_specs is not None:
         from .facial import apply_facial_skin_morph_rest, resolve_facial_state_3d
 
         f_state = resolve_facial_state_3d(rig)
@@ -2984,6 +3315,12 @@ def deform_bare_body_3d(
                 0.34,
             )
             tissue_state.prev_kin_verts = kin_snap
+
+    # Phase 100: Exact C2 Catmull-Clark Limit Surface projection at L1 (exact 0.000u identity at Rest!)
+    if body.osd_indptr is not None and body.osd_cage is None:
+        s_verts = apply_csr_stencil_numba(
+            body.osd_indptr, body.osd_indices, body.osd_data, s_verts,
+        )
 
     return s_verts, posed_arm_pts[:8], dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
 

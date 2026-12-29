@@ -41,10 +41,10 @@ from engine.characters.three_d import (
 
 def test_60_bone_dag_and_backward_compat_indices() -> None:
     """Verifies 60-bone count, preserved 0..52 indices, single root, and parent-before-child topo order."""
-    assert NUM_BONES == 60
-    assert len(BONE_NAMES) == 60
-    assert len(BONE_PARENT_IDS) == 60
-    assert len(BONE_TOPO_ORDER) == 60
+    assert NUM_BONES == 88
+    assert len(BONE_NAMES) == 88
+    assert len(BONE_PARENT_IDS) == 88
+    assert len(BONE_TOPO_ORDER) == 88
 
     assert BONE_INDEX["pelvis"] == 0
     assert BONE_INDEX["head"] == 4
@@ -58,6 +58,11 @@ def test_60_bone_dag_and_backward_compat_indices() -> None:
     assert BONE_INDEX["thigh_twist_R"] == 57
     assert BONE_INDEX["upper_arm_twist_L"] == 58
     assert BONE_INDEX["upper_arm_twist_R"] == 59
+    assert BONE_INDEX["spine_lumbar_low"] == 60
+    assert BONE_INDEX["neck_upper"] == 63
+    assert BONE_INDEX["thigh_twist_dist_R"] == 75
+    assert BONE_INDEX["deltoid_helper_L"] == 76
+    assert BONE_INDEX["knee_helper_R"] == 87
 
     roots = [name for name, par in BONE_PARENTS.items() if par is None]
     assert roots == ["root"]

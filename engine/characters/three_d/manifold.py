@@ -77,8 +77,37 @@ BONE_NAMES: Tuple[str, ...] = (
     "toe_R",               # 55 (Right ball-of-foot / MTP hinge)
     "thigh_twist_L",       # 56 (Left upper-femur Rigify-style twist bone)
     "thigh_twist_R",       # 57 (Right upper-femur Rigify-style twist bone)
-    "upper_arm_twist_L",   # 58 (Left upper-humerus Rigify-style twist bone)
-    "upper_arm_twist_R",   # 59 (Right upper-humerus Rigify-style twist bone)
+    "upper_arm_twist_L",   # 58 (Left upper-humerus 50% twist bone)
+    "upper_arm_twist_R",   # 59 (Right upper-humerus 50% twist bone)
+    # Phase 101: Spline Spine/Neck (60..63) + 3-Segment Limb Twist Ramps (64..75) + Half-Angle Helper Joints (76..87)
+    "spine_lumbar_low",        # 60 (Lower lumbar spline station between pelvis & spine_lower)
+    "spine_thoracic_mid",      # 61 (Mid thoracic spline station between spine_lower & spine_chest)
+    "neck_lower",              # 62 (Lower cervical C7/T1 spline station between spine_chest & neck)
+    "neck_upper",              # 63 (Upper cervical C2/C3 spline station between neck & head)
+    "upper_arm_twist_prox_L",  # 64 (Left upper-arm 20% proximal twist ramp)
+    "upper_arm_twist_dist_L",  # 65 (Left upper-arm 80% distal twist ramp)
+    "upper_arm_twist_prox_R",  # 66 (Right upper-arm 20% proximal twist ramp)
+    "upper_arm_twist_dist_R",  # 67 (Right upper-arm 80% distal twist ramp)
+    "forearm_twist_prox_L",    # 68 (Left forearm 20% proximal pronation ramp)
+    "forearm_twist_dist_L",    # 69 (Left forearm 80% distal pronation ramp)
+    "forearm_twist_prox_R",    # 70 (Right forearm 20% proximal pronation ramp)
+    "forearm_twist_dist_R",    # 71 (Right forearm 80% distal pronation ramp)
+    "thigh_twist_prox_L",      # 72 (Left thigh 20% proximal twist ramp)
+    "thigh_twist_dist_L",      # 73 (Left thigh 80% distal twist ramp)
+    "thigh_twist_prox_R",      # 74 (Right thigh 20% proximal twist ramp)
+    "thigh_twist_dist_R",      # 75 (Right thigh 80% distal twist ramp)
+    "deltoid_helper_L",        # 76 (Left half-angle deltoid cap volume helper)
+    "deltoid_helper_R",        # 77 (Right half-angle deltoid cap volume helper)
+    "pec_helper_L",            # 78 (Left pectoral-shoulder sweep helper)
+    "pec_helper_R",            # 79 (Right pectoral-shoulder sweep helper)
+    "elbow_helper_L",          # 80 (Left half-angle olecranon elbow helper)
+    "elbow_helper_R",          # 81 (Right half-angle olecranon elbow helper)
+    "glute_helper_L",          # 82 (Left half-angle gluteus maximus volume helper)
+    "glute_helper_R",          # 83 (Right half-angle gluteus maximus volume helper)
+    "hip_flesh_helper_L",      # 84 (Left half-angle trochanter/inguinal bridge helper)
+    "hip_flesh_helper_R",      # 85 (Right half-angle trochanter/inguinal bridge helper)
+    "knee_helper_L",           # 86 (Left half-angle patella knee helper)
+    "knee_helper_R",           # 87 (Right half-angle patella knee helper)
 )
 BONE_INDEX: Dict[str, int] = {name: i for i, name in enumerate(BONE_NAMES)}
 NUM_BONES = len(BONE_NAMES)
@@ -148,6 +177,35 @@ BONE_PARENTS: Dict[str, Optional[str]] = {
     "shin_R": "thigh_R",
     "foot_R": "shin_R",
     "toe_R": "foot_R",
+    # Phase 101 auxiliary spline, 3-segment twist ramp, and half-angle helper joints
+    "spine_lumbar_low": "pelvis",
+    "spine_thoracic_mid": "spine_lower",
+    "neck_lower": "spine_chest",
+    "neck_upper": "neck",
+    "upper_arm_twist_prox_L": "upper_arm_L",
+    "upper_arm_twist_dist_L": "upper_arm_L",
+    "upper_arm_twist_prox_R": "upper_arm_R",
+    "upper_arm_twist_dist_R": "upper_arm_R",
+    "forearm_twist_prox_L": "lower_arm_L",
+    "forearm_twist_dist_L": "lower_arm_L",
+    "forearm_twist_prox_R": "lower_arm_R",
+    "forearm_twist_dist_R": "lower_arm_R",
+    "thigh_twist_prox_L": "thigh_L",
+    "thigh_twist_dist_L": "thigh_L",
+    "thigh_twist_prox_R": "thigh_R",
+    "thigh_twist_dist_R": "thigh_R",
+    "deltoid_helper_L": "clavicle_L",
+    "deltoid_helper_R": "clavicle_R",
+    "pec_helper_L": "spine_chest",
+    "pec_helper_R": "spine_chest",
+    "elbow_helper_L": "upper_arm_L",
+    "elbow_helper_R": "upper_arm_R",
+    "glute_helper_L": "pelvis",
+    "glute_helper_R": "pelvis",
+    "hip_flesh_helper_L": "pelvis",
+    "hip_flesh_helper_R": "pelvis",
+    "knee_helper_L": "thigh_L",
+    "knee_helper_R": "thigh_R",
 }
 BONE_PARENT_IDS: Tuple[int, ...] = tuple(
     -1 if BONE_PARENTS[name] is None else BONE_INDEX[BONE_PARENTS[name]]
@@ -866,13 +924,111 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
         bone_heads[BONE_INDEX[toe_k]] = np.array([sx * hip_x, sole_y_est + leg_r * 0.18, ball_z_est], dtype=np.float32)
         bone_dirs[BONE_INDEX[toe_k]] = (0.0, 0.0, 1.0)
 
-    return SkeletonRestPose(
+    rest_out = SkeletonRestPose(
         scale_factor=sf, torso_w=tw, torso_h=th, head_w=hw, head_h=hh,
         uarm_len=uarm_len, larm_len=larm_len, uleg_len=uleg_len, lleg_len=lleg_len,
         arm_r=arm_r, leg_r=leg_r, a_pose_deg=a_pose_deg,
         bone_heads=bone_heads, bone_dirs=bone_dirs,
         larm_len_raw=larm_len_raw,
     )
+    sync_auxiliary_rest_bones(rest_out)
+    return rest_out
+
+
+def sync_auxiliary_rest_bones(rest: SkeletonRestPose) -> None:
+    """
+    Phase 101: Synchronizes rest pivot positions & directions of all 28 auxiliary deformation bones
+    (spline spine/neck, 3-segment limb twist ramps, half-angle helper joints) from primary joints.
+    """
+    bh = rest.bone_heads
+    bd = rest.bone_dirs
+    ar = float(rest.arm_r)
+    lr = float(rest.leg_r)
+
+    # 1. Spline Spine & Cervical Neck stations
+    p_pel = bh[BONE_INDEX["pelvis"]]
+    p_sl = bh[BONE_INDEX["spine_lower"]]
+    p_sc = bh[BONE_INDEX["spine_chest"]]
+    p_nk = bh[BONE_INDEX["neck"]]
+    p_hd = bh[BONE_INDEX["head"]]
+
+    bh[BONE_INDEX["spine_lumbar_low"]] = (0.50 * p_pel + 0.50 * p_sl).astype(np.float32)
+    bd[BONE_INDEX["spine_lumbar_low"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    bh[BONE_INDEX["spine_thoracic_mid"]] = (0.50 * p_sl + 0.50 * p_sc).astype(np.float32)
+    bd[BONE_INDEX["spine_thoracic_mid"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    bh[BONE_INDEX["neck_lower"]] = (0.62 * p_sc + 0.38 * p_nk).astype(np.float32)
+    bd[BONE_INDEX["neck_lower"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    bh[BONE_INDEX["neck_upper"]] = (0.48 * p_nk + 0.52 * p_hd).astype(np.float32)
+    bd[BONE_INDEX["neck_upper"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+
+    # 2. Arms: 3-segment upper-arm & forearm twist ramps + deltoid/pec/elbow helpers
+    for is_l, sfx in ((True, "L"), (False, "R")):
+        sx = -1.0 if is_l else 1.0
+        p_cl = bh[BONE_INDEX[f"clavicle_{sfx}"]]
+        p_ua = bh[BONE_INDEX[f"upper_arm_{sfx}"]]
+        p_la = bh[BONE_INDEX[f"lower_arm_{sfx}"]]
+        p_hd_a = bh[BONE_INDEX[f"hand_{sfx}"]]
+        ax_u = p_la - p_ua
+        lu = max(1e-5, float(np.linalg.norm(ax_u)))
+        ax_u = (ax_u / lu).astype(np.float32)
+        ax_f = p_hd_a - p_la
+        lf = max(1e-5, float(np.linalg.norm(ax_f)))
+        ax_f = (ax_f / lf).astype(np.float32)
+
+        bh[BONE_INDEX[f"upper_arm_twist_prox_{sfx}"]] = (p_ua + ax_u * (0.20 * lu)).astype(np.float32)
+        bd[BONE_INDEX[f"upper_arm_twist_prox_{sfx}"]] = ax_u
+        bh[BONE_INDEX[f"upper_arm_twist_{sfx}"]] = (p_ua + ax_u * (0.50 * lu)).astype(np.float32)
+        bd[BONE_INDEX[f"upper_arm_twist_{sfx}"]] = ax_u
+        bh[BONE_INDEX[f"upper_arm_twist_dist_{sfx}"]] = (p_ua + ax_u * (0.80 * lu)).astype(np.float32)
+        bd[BONE_INDEX[f"upper_arm_twist_dist_{sfx}"]] = ax_u
+
+        bh[BONE_INDEX[f"forearm_twist_prox_{sfx}"]] = (p_la + ax_f * (0.20 * lf)).astype(np.float32)
+        bd[BONE_INDEX[f"forearm_twist_prox_{sfx}"]] = ax_f
+        bh[BONE_INDEX[f"forearm_twist_dist_{sfx}"]] = (p_la + ax_f * (0.80 * lf)).astype(np.float32)
+        bd[BONE_INDEX[f"forearm_twist_dist_{sfx}"]] = ax_f
+
+        up_a = np.array([-sx * float(ax_u[1]), sx * float(ax_u[0]), 0.0], dtype=np.float32)
+        up_n = float(np.linalg.norm(up_a))
+        up_a = (up_a / up_n) if up_n > 1e-5 else np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        if up_a[1] < 0.0:
+            up_a = -up_a
+        bh[BONE_INDEX[f"deltoid_helper_{sfx}"]] = (p_ua + up_a * (0.45 * ar) + ax_u * (0.12 * lu)).astype(np.float32)
+        bd[BONE_INDEX[f"deltoid_helper_{sfx}"]] = ax_u
+        bh[BONE_INDEX[f"pec_helper_{sfx}"]] = (
+            0.48 * p_cl + 0.52 * p_ua + np.array([0.0, -0.42 * ar, 0.78 * ar], dtype=np.float32)
+        ).astype(np.float32)
+        bd[BONE_INDEX[f"pec_helper_{sfx}"]] = ax_u
+        bh[BONE_INDEX[f"elbow_helper_{sfx}"]] = (p_la + np.array([0.0, 0.0, -0.58 * ar], dtype=np.float32)).astype(np.float32)
+        bd[BONE_INDEX[f"elbow_helper_{sfx}"]] = ax_u
+
+    # 3. Legs: 3-segment thigh twist ramp + glute/hip-flesh/knee helpers
+    for is_l, sfx in ((True, "L"), (False, "R")):
+        sx = -1.0 if is_l else 1.0
+        p_th = bh[BONE_INDEX[f"thigh_{sfx}"]]
+        p_sh = bh[BONE_INDEX[f"shin_{sfx}"]]
+        ax_t = p_sh - p_th
+        lt = max(1e-5, float(np.linalg.norm(ax_t)))
+        ax_t = (ax_t / lt).astype(np.float32)
+
+        bh[BONE_INDEX[f"thigh_twist_prox_{sfx}"]] = (p_th + ax_t * (0.20 * lt)).astype(np.float32)
+        bd[BONE_INDEX[f"thigh_twist_prox_{sfx}"]] = ax_t
+        bh[BONE_INDEX[f"thigh_twist_{sfx}"]] = (p_th + ax_t * (0.50 * lt)).astype(np.float32)
+        bd[BONE_INDEX[f"thigh_twist_{sfx}"]] = ax_t
+        bh[BONE_INDEX[f"thigh_twist_dist_{sfx}"]] = (p_th + ax_t * (0.80 * lt)).astype(np.float32)
+        bd[BONE_INDEX[f"thigh_twist_dist_{sfx}"]] = ax_t
+
+        bh[BONE_INDEX[f"glute_helper_{sfx}"]] = (
+            p_th + np.array([sx * 0.12 * lr, -0.20 * lr, -0.82 * lr], dtype=np.float32)
+        ).astype(np.float32)
+        bd[BONE_INDEX[f"glute_helper_{sfx}"]] = ax_t
+        bh[BONE_INDEX[f"hip_flesh_helper_{sfx}"]] = (
+            p_th + np.array([sx * 0.52 * lr, 0.15 * lr, 0.45 * lr], dtype=np.float32)
+        ).astype(np.float32)
+        bd[BONE_INDEX[f"hip_flesh_helper_{sfx}"]] = ax_t
+        bh[BONE_INDEX[f"knee_helper_{sfx}"]] = (
+            p_sh + np.array([0.0, 0.05 * lr, 0.62 * lr], dtype=np.float32)
+        ).astype(np.float32)
+        bd[BONE_INDEX[f"knee_helper_{sfx}"]] = ax_t
 
 
 def _torso_ring_coords(
@@ -905,20 +1061,30 @@ def _torso_ring_coords(
 
 
 def _torso_weights_at_y(y_norm: float) -> Dict[int, float]:
-    """C2 quintic partition-of-unity spine blending weights across torso height `y_norm` in [0..1]."""
+    """Phase 101: 5-station C2 spline spine blending weights across torso height `y_norm` in [0..1]."""
     u = max(0.0, min(1.0, float(y_norm)))
-    t1 = max(0.0, min(1.0, (u - 0.02) / 0.48))
-    s1 = t1 * t1 * t1 * (10.0 + t1 * (-15.0 + 6.0 * t1))
-    t2 = max(0.0, min(1.0, (u - 0.34) / 0.48))
-    s2 = t2 * t2 * t2 * (10.0 + t2 * (-15.0 + 6.0 * t2))
-    w_p = 1.0 - s1
-    w_sc = s2
-    w_sl = max(0.0, s1 - s2)
-    return {
-        BONE_INDEX["pelvis"]: w_p,
-        BONE_INDEX["spine_lower"]: w_sl,
-        BONE_INDEX["spine_chest"]: w_sc,
-    }
+    # 5 monotonic spine stations: pelvis (0.04), spine_lumbar_low (0.22), spine_lower (0.42),
+    # spine_thoracic_mid (0.62), spine_chest (0.82) with C2 quintic partition-of-unity transitions
+    def _qstep(x0: float, x1: float) -> float:
+        t = max(0.0, min(1.0, (u - x0) / max(1e-5, x1 - x0)))
+        return t * t * t * (10.0 + t * (-15.0 + 6.0 * t))
+
+    s1 = _qstep(0.02, 0.28)
+    s2 = _qstep(0.18, 0.48)
+    s3 = _qstep(0.36, 0.66)
+    s4 = _qstep(0.54, 0.84)
+    raw = (
+        (BONE_INDEX["pelvis"], max(0.0, 1.0 - s1)),
+        (BONE_INDEX["spine_lumbar_low"], max(0.0, s1 - s2)),
+        (BONE_INDEX["spine_lower"], max(0.0, s2 - s3)),
+        (BONE_INDEX["spine_thoracic_mid"], max(0.0, s3 - s4)),
+        (BONE_INDEX["spine_chest"], max(0.0, s4)),
+    )
+    out = {bid: w for bid, w in raw if w > 1e-6}
+    tot = sum(out.values())
+    if tot <= 1e-8:
+        return {BONE_INDEX["pelvis"]: 1.0}
+    return {bid: w / tot for bid, w in out.items()}
 
 
 def _arm_ring_frame(dir_v: np.ndarray, is_left: bool) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:

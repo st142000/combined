@@ -1013,6 +1013,215 @@ def build_catmull_clark_stencil_csr(
     )
 
 
+def build_manifold_cc_stencil_csr(
+    n_verts: int,
+    quads: Sequence[Tuple[int, int, int, int]],
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Phase 100: OpenSubdiv-style exact linear Catmull-Clark refinement stencil `S` in CSR format
+    matching `manifold._subdivide_catmull_clark`'s exact `[F, E, V]` vertex ordering 1:1.
+    """
+    n_f = len(quads)
+    edge_faces: Dict[Tuple[int, int], List[int]] = {}
+    vert_faces: List[List[int]] = [[] for _ in range(n_verts)]
+    vert_edges: List[List[Tuple[int, int]]] = [[] for _ in range(n_verts)]
+
+    for fi, q in enumerate(quads):
+        a, b, c, d = int(q[0]), int(q[1]), int(q[2]), int(q[3])
+        q4 = (a, b, c, d)
+        for i in range(4):
+            u, v = q4[i], q4[(i + 1) % 4]
+            vert_faces[u].append(fi)
+            ek = (u, v) if u < v else (v, u)
+            lst = edge_faces.get(ek)
+            if lst is None:
+                edge_faces[ek] = [fi]
+                vert_edges[u].append(ek)
+                vert_edges[v].append(ek)
+            else:
+                lst.append(fi)
+
+    rows_w: List[Dict[int, float]] = []
+    # 1. Face points [0 .. n_f)
+    for q in quads:
+        wm: Dict[int, float] = {}
+        for qv in q:
+            qvi = int(qv)
+            wm[qvi] = wm.get(qvi, 0.0) + 0.25
+        rows_w.append(wm)
+
+    # 2. Edge points [n_f .. n_f + n_e)
+    for (u, v), adj_f in edge_faces.items():
+        wm = {}
+        if len(adj_f) == 2:
+            wm[u] = wm.get(u, 0.0) + 0.25
+            wm[v] = wm.get(v, 0.0) + 0.25
+            for fi in adj_f:
+                for qv in quads[fi]:
+                    qvi = int(qv)
+                    wm[qvi] = wm.get(qvi, 0.0) + 0.0625
+        else:
+            wm[u] = wm.get(u, 0.0) + 0.5
+            wm[v] = wm.get(v, 0.0) + 0.5
+        rows_w.append(wm)
+
+    # 3. Updated original vertices [n_f + n_e .. n_f + n_e + n_v)
+    for vi in range(n_verts):
+        flist = vert_faces[vi]
+        elist = vert_edges[vi]
+        n = len(flist)
+        wm = {}
+        if n == 0 or len(elist) != n:
+            wm[vi] = 1.0
+        else:
+            inv_n = 1.0 / float(n)
+            wm[vi] = float(n - 3) * inv_n
+            w_f = inv_n * inv_n * 0.25
+            for fi in flist:
+                for qv in quads[fi]:
+                    qvi = int(qv)
+                    wm[qvi] = wm.get(qvi, 0.0) + w_f
+            w_e = inv_n * inv_n
+            for u, v in elist:
+                wm[u] = wm.get(u, 0.0) + w_e
+                wm[v] = wm.get(v, 0.0) + w_e
+        rows_w.append(wm)
+
+    n_out = len(rows_w)
+    indptr = np.zeros(n_out + 1, dtype=np.int32)
+    idx_l: List[int] = []
+    dat_l: List[float] = []
+    for ri, wm in enumerate(rows_w):
+        indptr[ri] = len(idx_l)
+        for col in sorted(wm.keys()):
+            val = wm[col]
+            if abs(val) > 1e-12:
+                idx_l.append(col)
+                dat_l.append(val)
+    indptr[n_out] = len(idx_l)
+    return indptr, np.asarray(idx_l, dtype=np.int32), np.asarray(dat_l, dtype=np.float32)
+
+
+def build_catmull_clark_limit_stencil_csr(
+    n_verts: int,
+    quads: Sequence[Tuple[int, int, int, int]],
+    lock_mask: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Phase 100: Exact Halstead-Kass-DeRose / OpenSubdiv C2 Catmull-Clark Limit Surface projection matrix `L_inf`.
+    Maps any quad mesh onto its exact infinite-subdivision limit surface in O(nnz):
+      - Interior vertex (valence `n`): `v_lim = (n^2 * v + 4 * sum(v_edge) + sum(v_diag)) / (n * (n + 5))`
+      - Boundary vertex (2 boundary nbrs): cubic B-spline limit `(4*v + v_a + v_b) / 6`
+      - Locked vertex (`lock_mask[vi] == True`, e.g. snapped face/floor): exact identity `1.0`.
+    """
+    vert_quads: List[List[Tuple[int, int]]] = [[] for _ in range(n_verts)]
+    edge_cnt: Dict[Tuple[int, int], int] = {}
+    for fi, q in enumerate(quads):
+        a, b, c, d = int(q[0]), int(q[1]), int(q[2]), int(q[3])
+        q4 = (a, b, c, d)
+        for i in range(4):
+            u, v = q4[i], q4[(i + 1) % 4]
+            vert_quads[u].append((fi, i))
+            ek = (u, v) if u < v else (v, u)
+            edge_cnt[ek] = edge_cnt.get(ek, 0) + 1
+
+    indptr = np.zeros(n_verts + 1, dtype=np.int32)
+    idx_l: List[int] = []
+    dat_l: List[float] = []
+    for vi in range(n_verts):
+        indptr[vi] = len(idx_l)
+        if lock_mask is not None and bool(lock_mask[vi]):
+            idx_l.append(vi)
+            dat_l.append(1.0)
+            continue
+        vqs = vert_quads[vi]
+        n = len(vqs)
+        if n < 3:
+            idx_l.append(vi)
+            dat_l.append(1.0)
+            continue
+        nbrs: List[int] = []
+        opps: List[int] = []
+        b_nbrs: List[int] = []
+        is_closed = True
+        for fi, pos in vqs:
+            q = quads[fi]
+            v_next = int(q[(pos + 1) % 4])
+            v_opp = int(q[(pos + 2) % 4])
+            v_prev = int(q[(pos + 3) % 4])
+            nbrs.append(v_next)
+            opps.append(v_opp)
+            ek1 = (vi, v_next) if vi < v_next else (v_next, vi)
+            ek2 = (vi, v_prev) if vi < v_prev else (v_prev, vi)
+            if edge_cnt.get(ek1, 0) < 2:
+                is_closed = False
+                b_nbrs.append(v_next)
+            if edge_cnt.get(ek2, 0) < 2:
+                is_closed = False
+                b_nbrs.append(v_prev)
+        wm: Dict[int, float] = {}
+        if is_closed and len(set(nbrs)) == n:
+            denom = float(n * (n + 5))
+            wm[vi] = float(n * n) / denom
+            w_e = 4.0 / denom
+            w_d = 1.0 / denom
+            for nb in nbrs:
+                wm[nb] = wm.get(nb, 0.0) + w_e
+            for op in opps:
+                wm[op] = wm.get(op, 0.0) + w_d
+        elif len(b_nbrs) == 2:
+            wm[vi] = 4.0 / 6.0
+            wm[b_nbrs[0]] = wm.get(b_nbrs[0], 0.0) + 1.0 / 6.0
+            wm[b_nbrs[1]] = wm.get(b_nbrs[1], 0.0) + 1.0 / 6.0
+        else:
+            wm[vi] = 1.0
+        for col in sorted(wm.keys()):
+            val = wm[col]
+            if abs(val) > 1e-12:
+                idx_l.append(col)
+                dat_l.append(val)
+    indptr[n_verts] = len(idx_l)
+    return indptr, np.asarray(idx_l, dtype=np.int32), np.asarray(dat_l, dtype=np.float32)
+
+
+def compose_csr_stencils(
+    indptr_b: np.ndarray,
+    indices_b: np.ndarray,
+    data_b: np.ndarray,
+    indptr_a: np.ndarray,
+    indices_a: np.ndarray,
+    data_a: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Composes two sparse CSR stencil matrices `S_out = S_b @ S_a` into a single runtime CSR matvec."""
+    n_out = len(indptr_b) - 1
+    ip_b = indptr_b.tolist()
+    ix_b = indices_b.tolist()
+    dt_b = data_b.tolist()
+    ip_a = indptr_a.tolist()
+    ix_a = indices_a.tolist()
+    dt_a = data_a.tolist()
+
+    indptr = np.zeros(n_out + 1, dtype=np.int32)
+    idx_l: List[int] = []
+    dat_l: List[float] = []
+    for r in range(n_out):
+        indptr[r] = len(idx_l)
+        wm: Dict[int, float] = {}
+        for kb in range(ip_b[r], ip_b[r + 1]):
+            mid = ix_b[kb]
+            wb = dt_b[kb]
+            for ka in range(ip_a[mid], ip_a[mid + 1]):
+                col = ix_a[ka]
+                wm[col] = wm.get(col, 0.0) + wb * dt_a[ka]
+        for col in sorted(wm.keys()):
+            val = wm[col]
+            if abs(val) > 1e-10:
+                idx_l.append(col)
+                dat_l.append(val)
+    indptr[n_out] = len(idx_l)
+    return indptr, np.asarray(idx_l, dtype=np.int32), np.asarray(dat_l, dtype=np.float32)
+
+
 @jit_fast(cache=True)
 def apply_csr_stencil_numba(
     indptr: np.ndarray,
@@ -1038,6 +1247,77 @@ def apply_csr_stencil_numba(
         out[i, 0] = ox
         out[i, 1] = oy
         out[i, 2] = oz
+    return out
+
+
+@jit_fast(cache=True)
+def apply_fine_detail_residual_numba(
+    fine_verts: np.ndarray,
+    dq_r: np.ndarray,
+    detail_idx: np.ndarray,
+    bone_ids: np.ndarray,
+    bone_weights: np.ndarray,
+    rest_offsets: np.ndarray,
+) -> np.ndarray:
+    """
+    Phase 100: Rotates fine rest-space detail / facial-morph residuals (`rest_offsets`) by each
+    vertex's antipodal-aligned blended skin quaternion from `dq_r` and adds them onto `fine_verts`.
+    Guarantees 0.000000u rest-pose identity and 100% preserved L2 craniofacial relief & FACS morphs!
+    """
+    out = fine_verts.copy()
+    m = detail_idx.shape[0]
+    if m <= 0:
+        return out
+    for ii in range(m):
+        dx = rest_offsets[ii, 0]
+        dy = rest_offsets[ii, 1]
+        dz = rest_offsets[ii, 2]
+        if dx * dx + dy * dy + dz * dz < 1e-12:
+            continue
+        vi = detail_idx[ii]
+        b0 = bone_ids[vi, 0]
+        r0w = dq_r[b0, 0]
+        r0x = dq_r[b0, 1]
+        r0y = dq_r[b0, 2]
+        r0z = dq_r[b0, 3]
+        qw = 0.0
+        qx = 0.0
+        qy = 0.0
+        qz = 0.0
+        for k in range(4):
+            wk = bone_weights[vi, k]
+            if wk <= 1e-6:
+                continue
+            bk = bone_ids[vi, k]
+            bw = dq_r[bk, 0]
+            bx = dq_r[bk, 1]
+            by = dq_r[bk, 2]
+            bz = dq_r[bk, 3]
+            if r0w * bw + r0x * bx + r0y * by + r0z * bz < 0.0:
+                qw -= wk * bw
+                qx -= wk * bx
+                qy -= wk * by
+                qz -= wk * bz
+            else:
+                qw += wk * bw
+                qx += wk * bx
+                qy += wk * by
+                qz += wk * bz
+        qn = math.sqrt(qw * qw + qx * qx + qy * qy + qz * qz)
+        if qn > 1e-8:
+            iq = 1.0 / qn
+            qw *= iq
+            qx *= iq
+            qy *= iq
+            qz *= iq
+        else:
+            qw, qx, qy, qz = 1.0, 0.0, 0.0, 0.0
+        tx = 2.0 * (qy * dz - qz * dy)
+        ty = 2.0 * (qz * dx - qx * dz)
+        tz = 2.0 * (qx * dy - qy * dx)
+        out[vi, 0] += dx + qw * tx + (qy * tz - qz * ty)
+        out[vi, 1] += dy + qw * ty + (qz * tx - qx * tz)
+        out[vi, 2] += dz + qw * tz + (qx * ty - qy * tx)
     return out
 
 
@@ -1559,7 +1839,11 @@ __all__ = [
     "apply_elbow_bisector_contact_numba",
     "apply_shoulder_ball_socket_numba",
     "apply_leg_anatomy_numba",
+    "apply_fine_detail_residual_numba",
+    "build_catmull_clark_limit_stencil_csr",
     "build_catmull_clark_stencil_csr",
+    "build_manifold_cc_stencil_csr",
+    "compose_csr_stencils",
     "precompute_cor_pivots",
     "skin_cor_numba",
 ]

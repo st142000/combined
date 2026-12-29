@@ -1893,3 +1893,152 @@ def test_phase99_unified_welded_bare_full_body_manifold() -> None:
         if len(ts) == 2 and ctr_r[ts[0], 0] < -4.0 and -56.0 < ctr_r[ts[0], 1] < -22.0 and ctr_r[ts[0], 2] < 2.0
     ]
     assert float(np.percentile(outer_dih, 95)) < 25.0
+
+
+def test_phase100_pixar_cage_deform_and_opensubdiv_limit_surface() -> None:
+    """Locks Phase 100: OpenSubdiv CSR refinement & C2 limit stencils, L1 cage-deform -> L2 limit evaluation, exact rest identity, & L2 facial morph preservation."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.cor_skinning import (
+        apply_csr_stencil_numba,
+        build_catmull_clark_limit_stencil_csr,
+        build_manifold_cc_stencil_csr,
+        compose_csr_stencils,
+    )
+    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
+    from engine.characters.three_d.locomotion import evaluate_sit_pose
+    from engine.characters.three_d.manifold import _QuadCageBuilder, _subdivide_catmull_clark
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    # 1. Mathematical exactness of `build_manifold_cc_stencil_csr` & `build_catmull_clark_limit_stencil_csr`
+    cube = _QuadCageBuilder()
+    for x in (-1.0, 1.0):
+        for y in (-1.0, 1.0):
+            for z in (-1.0, 1.0):
+                cube.add_vert((x, y, z), {0: 1.0})
+    for q in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
+        cube.add_quad(*q, zone="t", uvs=[(0.0, 0.0)] * 4)
+    sub1 = _subdivide_catmull_clark(cube)
+    ip1, ix1, dt1 = build_manifold_cc_stencil_csr(len(cube.verts), cube.quads)
+    v_csr1 = apply_csr_stencil_numba(ip1, ix1, dt1, np.asarray(cube.verts, dtype=np.float32))
+    v_ref1 = np.asarray(sub1.verts, dtype=np.float32)
+    assert float(np.max(np.abs(v_csr1 - v_ref1))) < 1e-6
+
+    ip_lim, ix_lim, dt_lim = build_catmull_clark_limit_stencil_csr(len(sub1.verts), sub1.quads)
+    ip_comp, ix_comp, dt_comp = compose_csr_stencils(ip_lim, ix_lim, dt_lim, ip1, ix1, dt1)
+    v_lim_a = apply_csr_stencil_numba(ip_lim, ix_lim, dt_lim, v_csr1)
+    v_lim_b = apply_csr_stencil_numba(ip_comp, ix_comp, dt_comp, np.asarray(cube.verts, dtype=np.float32))
+    assert float(np.max(np.abs(v_lim_a - v_lim_b))) < 1e-5
+
+    # 2. L2 welded bare body: L1 osd_cage -> single CSR limit evaluation, exact rest identity, & L2 FACS preservation
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b2 = build_bare_anatomical_body(cfg, subdiv_levels=2, include_legs=True)
+    assert b2.osd_cage is not None and b2.osd_indptr is not None
+    assert len(b2.mesh.sim_verts) > len(b2.osd_cage.mesh.sim_verts) * 3
+    assert b2.mesh.boundary_edges == 0 and b2.mesh.non_manifold_edges == 0
+
+    rig_rest = SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True)
+    v_rest, *_ = deform_bare_body_3d(b2, rig_rest)
+    assert float(np.max(np.linalg.norm(v_rest.astype(np.float64) - b2.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
+
+    p_sit = evaluate_sit_pose(b2.mesh.rest_pose, progress=1.0, is_dress=False)
+    p_sit.set_bone_euler("upper_arm_R", rz_deg=110.0, rx_deg=-15.0)
+    p_sit.set_bone_euler("lower_arm_R", rx_deg=-95.0)
+    v_sit, *_ = deform_bare_body_3d(b2, SimpleNamespace(pose=p_sit, config=cfg, _is_character_3d=True))
+    assert np.all(np.isfinite(v_sit))
+
+    # Live L2 facial blendshapes deform welded head (`reg == 5`) with 0.000u body leak
+    p_fac = p_sit.copy()
+    p_fac.blendshapes["blink_L"] = 1.0
+    p_fac.blendshapes["blink_R"] = 1.0
+    p_fac.blendshapes["mouth_smile_L"] = 0.85
+    p_fac.blendshapes["mouth_smile_R"] = 0.85
+    v_fac, *_ = deform_bare_body_3d(b2, SimpleNamespace(pose=p_fac, config=cfg, _is_character_3d=True))
+    hd_m = b2.body_region_id == 5
+    assert float(np.max(np.linalg.norm(v_fac[hd_m] - v_sit[hd_m], axis=1))) > 0.35
+    assert float(np.max(np.linalg.norm(v_fac[~hd_m] - v_sit[~hd_m], axis=1))) < 1e-4
+
+    # 3. L2 clothed connected legs: L1 osd_cage -> single CSR limit evaluation & exact rest identity
+    lg2 = build_connected_legs(cfg, subdiv_levels=2, bare_mode=False)
+    assert lg2.osd_cage is not None and lg2.osd_indptr is not None
+    lv_r, _ = deform_connected_legs(lg2, rig_rest)
+    rest_lv = lg2.mesh.sim_verts[lg2.mesh.render_sim_idx]
+    assert float(np.max(np.linalg.norm(lv_r.astype(np.float64) - rest_lv.astype(np.float64), axis=1))) < 1e-3
+    p_sit_c = evaluate_sit_pose(lg2.mesh.rest_pose, progress=1.0, is_dress=True)
+    lv_s, _ = deform_connected_legs(lg2, SimpleNamespace(pose=p_sit_c, config=cfg, _is_character_3d=True))
+    assert np.all(np.isfinite(lv_s))
+
+
+def test_phase101_spline_spine_neck_3seg_twists_and_helper_joints() -> None:
+    """Locks Phase 101: 88-bone studio rig with spline spine/neck, 3-segment limb twist ramps, and half-angle volume helper joints."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
+    from engine.characters.three_d.manifold import BONE_INDEX, NUM_BONES
+    from engine.characters.three_d.pose import SkeletonPose3D, evaluate_skeleton_pose_3d_world
+
+    assert NUM_BONES == 88
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    lg = build_connected_legs(cfg, subdiv_levels=1, bare_mode=False)
+    rp = b.mesh.rest_pose
+
+    # 1. All 3 new bone families carry active skinning weights on the welded bare manifold
+    for bname in (
+        "spine_lumbar_low", "spine_thoracic_mid", "neck_lower", "neck_upper",
+        "upper_arm_twist_prox_R", "upper_arm_twist_R", "upper_arm_twist_dist_R",
+        "forearm_twist_prox_R", "forearm_twist_R", "forearm_twist_dist_R",
+        "thigh_twist_prox_L", "thigh_twist_L", "thigh_twist_dist_L",
+        "deltoid_helper_R", "pec_helper_R", "elbow_helper_R",
+        "glute_helper_L", "hip_flesh_helper_L", "knee_helper_L",
+    ):
+        bi = BONE_INDEX[bname]
+        w_b = np.sum(np.where(b.mesh.bone_ids == bi, b.mesh.bone_weights, 0.0), axis=1)
+        assert int(np.sum(w_b > 0.05)) >= 10 and float(w_b.max()) >= 0.12, f"Missing active weights for {bname}"
+
+    # 2. Exact Rest pose identity (`< 5e-3u` bare, `< 1e-3u` clothed legs)
+    rig_r = SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True)
+    vb_r, *_ = deform_bare_body_3d(b, rig_r)
+    vl_r, _ = deform_connected_legs(lg, rig_r)
+    assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
+    assert float(np.max(np.linalg.norm(vl_r.astype(np.float64) - lg.mesh.sim_verts[lg.mesh.render_sim_idx].astype(np.float64), axis=1))) < 1e-3
+
+    # 3. Monotonic 3-segment twist ramps, cubic-Hermite spline spine/neck, and exact half-angle helpers
+    p = SkeletonPose3D.identity()
+    p.set_bone_euler("spine_lower", ry_deg=25.0, rx_deg=15.0)
+    p.set_bone_euler("spine_chest", ry_deg=25.0, rx_deg=15.0)
+    p.set_bone_euler("neck", ry_deg=24.0)
+    p.set_bone_euler("head", ry_deg=32.0)
+    p.set_bone_euler("hand_R", rx_deg=140.0)
+    p.set_bone_euler("upper_arm_R", rx_deg=80.0, rz_deg=95.0)
+    p.set_bone_euler("lower_arm_R", ry_deg=110.0)
+    p.set_bone_euler("thigh_L", rx_deg=-90.0, ry_deg=60.0)
+    p.set_bone_euler("shin_L", rx_deg=105.0)
+
+    ph, pq, dqr, dqd = evaluate_skeleton_pose_3d_world(p, rp, auto_twist=True)
+    assert np.all(np.isfinite(ph)) and np.all(np.isfinite(pq)) and np.all(np.isfinite(dqr)) and np.all(np.isfinite(dqd))
+
+    def _ang(qa: np.ndarray, qb: np.ndarray) -> float:
+        d = float(np.clip(abs(np.dot(qa.astype(np.float64), qb.astype(np.float64))), 0.0, 1.0))
+        return float(np.degrees(2.0 * np.arccos(d)))
+
+    # Forearm 20%/50%/80% ramp
+    q_la = pq[BONE_INDEX["lower_arm_R"]]
+    assert 0.5 < _ang(q_la, pq[BONE_INDEX["forearm_twist_prox_R"]]) < _ang(q_la, pq[BONE_INDEX["forearm_twist_R"]]) < _ang(q_la, pq[BONE_INDEX["forearm_twist_dist_R"]])
+    # Thigh 80%/50%/20% unwind ramp
+    q_th = pq[BONE_INDEX["thigh_L"]]
+    assert 0.5 < _ang(q_th, pq[BONE_INDEX["thigh_twist_dist_L"]]) < _ang(q_th, pq[BONE_INDEX["thigh_twist_L"]]) < _ang(q_th, pq[BONE_INDEX["thigh_twist_prox_L"]])
+    # Spline spine & neck midpoint orientation
+    a_sp1, a_sp2 = _ang(pq[BONE_INDEX["pelvis"]], pq[BONE_INDEX["spine_lumbar_low"]]), _ang(pq[BONE_INDEX["pelvis"]], pq[BONE_INDEX["spine_lower"]])
+    a_nk1, a_nk2 = _ang(pq[BONE_INDEX["neck"]], pq[BONE_INDEX["neck_upper"]]), _ang(pq[BONE_INDEX["neck"]], pq[BONE_INDEX["head"]])
+    assert 0.35 * a_sp2 < a_sp1 < 0.65 * a_sp2 and 0.35 * a_nk2 < a_nk1 < 0.65 * a_nk2
+    # Exact 50% half-angle elbow & knee helpers
+    assert abs(_ang(pq[BONE_INDEX["upper_arm_R"]], pq[BONE_INDEX["elbow_helper_R"]]) - 0.5 * _ang(pq[BONE_INDEX["upper_arm_R"]], pq[BONE_INDEX["lower_arm_R"]])) < 1.5
+    assert abs(_ang(pq[BONE_INDEX["thigh_L"]], pq[BONE_INDEX["knee_helper_L"]]) - 0.5 * _ang(pq[BONE_INDEX["thigh_L"]], pq[BONE_INDEX["shin_L"]])) < 1.5
+
+    # Combined extreme pose deforms cleanly on both bare and clothed meshes
+    vb_p, *_ = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))
+    vl_p, _ = deform_connected_legs(lg, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))
+    assert np.all(np.isfinite(vb_p)) and np.all(np.isfinite(vl_p))

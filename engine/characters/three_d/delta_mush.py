@@ -64,8 +64,15 @@ def build_body_delta_mush_weights(
     b_hd_l = BONE_INDEX["hand_L"]
     b_hd_r = BONE_INDEX["hand_R"]
 
+    b_tw_pl = BONE_INDEX["forearm_twist_prox_L"]
+    b_tw_dl = BONE_INDEX["forearm_twist_dist_L"]
+    b_tw_pr = BONE_INDEX["forearm_twist_prox_R"]
+    b_tw_dr = BONE_INDEX["forearm_twist_dist_R"]
     has_fore = np.any(
-        (bone_ids == b_tw_l) | (bone_ids == b_tw_r) | (bone_ids == b_la_l) | (bone_ids == b_la_r),
+        (bone_ids == b_tw_l) | (bone_ids == b_tw_r)
+        | (bone_ids == b_tw_pl) | (bone_ids == b_tw_dl)
+        | (bone_ids == b_tw_pr) | (bone_ids == b_tw_dr)
+        | (bone_ids == b_la_l) | (bone_ids == b_la_r),
         axis=1,
     )
     has_hand = np.any((bone_ids == b_hd_l) | (bone_ids == b_hd_r), axis=1)
@@ -121,9 +128,32 @@ def build_legs_delta_mush_weights(
     b_fl, b_fr = BONE_INDEX["foot_L"], BONE_INDEX["foot_R"]
     b_tol, b_tor = BONE_INDEX["toe_L"], BONE_INDEX["toe_R"]
 
-    w_pel = np.sum(np.where(bone_ids == b_pel, bone_weights, 0.0), axis=1)
-    w_th_l = np.sum(np.where((bone_ids == b_tl) | (bone_ids == b_twl), bone_weights, 0.0), axis=1)
-    w_th_r = np.sum(np.where((bone_ids == b_tr) | (bone_ids == b_twr), bone_weights, 0.0), axis=1)
+    b_twpl, b_twdl = BONE_INDEX["thigh_twist_prox_L"], BONE_INDEX["thigh_twist_dist_L"]
+    b_twpr, b_twdr = BONE_INDEX["thigh_twist_prox_R"], BONE_INDEX["thigh_twist_dist_R"]
+    b_gl_l, b_gl_r = BONE_INDEX["glute_helper_L"], BONE_INDEX["glute_helper_R"]
+    b_hf_l, b_hf_r = BONE_INDEX["hip_flesh_helper_L"], BONE_INDEX["hip_flesh_helper_R"]
+    b_kn_l, b_kn_r = BONE_INDEX["knee_helper_L"], BONE_INDEX["knee_helper_R"]
+    w_pel = np.sum(
+        np.where(
+            (bone_ids == b_pel) | (bone_ids == b_gl_l) | (bone_ids == b_gl_r) | (bone_ids == b_hf_l) | (bone_ids == b_hf_r),
+            bone_weights, 0.0,
+        ),
+        axis=1,
+    )
+    w_th_l = np.sum(
+        np.where(
+            (bone_ids == b_tl) | (bone_ids == b_twl) | (bone_ids == b_twpl) | (bone_ids == b_twdl) | (bone_ids == b_kn_l),
+            bone_weights, 0.0,
+        ),
+        axis=1,
+    )
+    w_th_r = np.sum(
+        np.where(
+            (bone_ids == b_tr) | (bone_ids == b_twr) | (bone_ids == b_twpr) | (bone_ids == b_twdr) | (bone_ids == b_kn_r),
+            bone_weights, 0.0,
+        ),
+        axis=1,
+    )
     w_sh_l = np.sum(np.where(bone_ids == b_sl, bone_weights, 0.0), axis=1)
     w_sh_r = np.sum(np.where(bone_ids == b_sr, bone_weights, 0.0), axis=1)
     w_shoe = np.sum(

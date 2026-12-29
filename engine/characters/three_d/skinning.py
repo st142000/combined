@@ -2818,10 +2818,36 @@ def evaluate_pose_dq_3d_ex(
     b_root = BONE_INDEX["root"]
     posed_quats[b_root] = q_torso_base
     posed_heads[b_root] = t_pos + _quat_rotate_vec(pel_q, rest.bone_heads[b_root])
-    for u_k, utw_k in (("upper_arm_L", "upper_arm_twist_L"), ("upper_arm_R", "upper_arm_twist_R")):
-        ub, twb = BONE_INDEX[u_k], BONE_INDEX[utw_k]
-        posed_quats[twb] = posed_quats[ub]
-        posed_heads[twb] = posed_heads[ub] + _quat_rotate_vec(posed_quats[ub], rest.bone_heads[twb] - rest.bone_heads[ub])
+    from .pose import evaluate_spline_and_helper_bones, slerp_quat
+
+    for u_k, utw_k, utp_k, utd_k in (
+        ("upper_arm_L", "upper_arm_twist_L", "upper_arm_twist_prox_L", "upper_arm_twist_dist_L"),
+        ("upper_arm_R", "upper_arm_twist_R", "upper_arm_twist_prox_R", "upper_arm_twist_dist_R"),
+    ):
+        ub = BONE_INDEX[u_k]
+        for tk in (utw_k, utp_k, utd_k):
+            tb_i = BONE_INDEX[tk]
+            posed_quats[tb_i] = posed_quats[ub]
+            posed_heads[tb_i] = posed_heads[ub] + _quat_rotate_vec(posed_quats[ub], rest.bone_heads[tb_i] - rest.bone_heads[ub])
+    for la_k, tw_k, fpx_k, fds_k in (
+        ("lower_arm_L", "forearm_twist_L", "forearm_twist_prox_L", "forearm_twist_dist_L"),
+        ("lower_arm_R", "forearm_twist_R", "forearm_twist_prox_R", "forearm_twist_dist_R"),
+    ):
+        lb, tb_m = BONE_INDEX[la_k], BONE_INDEX[tw_k]
+        for tk, fr in ((fpx_k, 0.25), (fds_k, 0.85)):
+            tb_i = BONE_INDEX[tk]
+            posed_quats[tb_i] = slerp_quat(posed_quats[lb], posed_quats[tb_m], fr)
+            posed_heads[tb_i] = posed_heads[lb] + _quat_rotate_vec(posed_quats[lb], rest.bone_heads[tb_i] - rest.bone_heads[lb])
+    for th_k, tw_k, tpx_k, tds_k in (
+        ("thigh_L", "thigh_twist_L", "thigh_twist_prox_L", "thigh_twist_dist_L"),
+        ("thigh_R", "thigh_twist_R", "thigh_twist_prox_R", "thigh_twist_dist_R"),
+    ):
+        thb, twb = BONE_INDEX[th_k], BONE_INDEX[tw_k]
+        for tk, fr in ((tpx_k, 0.20), (tds_k, 0.80)):
+            tb_i = BONE_INDEX[tk]
+            posed_quats[tb_i] = slerp_quat(posed_quats[twb], posed_quats[thb], fr)
+            posed_heads[tb_i] = posed_heads[thb] + _quat_rotate_vec(posed_quats[thb], rest.bone_heads[tb_i] - rest.bone_heads[thb])
+    evaluate_spline_and_helper_bones(posed_heads, posed_quats, rest, local_quats=None)
 
     # Convert (posed_heads, posed_quats) -> delta dual quaternions from rest pose!
     dq_r = np.zeros((NUM_BONES, 4), dtype=np.float32)
