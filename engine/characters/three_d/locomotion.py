@@ -143,6 +143,7 @@ def evaluate_idle_pose_3d(
     pose.set_bone_axis_angle("root", (0.0, 1.0, 0.0), float(heading_deg))
 
     breath = math.sin(2.0 * math.pi * float(phase))
+    pose.breath = float(0.65 * breath)
     # Subtle soft-knee standing drop so legs never lock stiffly
     leg_len = float(rest.uleg_len + rest.lleg_len)
     pose.pelvis_offset = np.array([0.0, -leg_len * 0.002 + breath * leg_len * 0.001, 0.0], dtype=np.float32)
@@ -266,6 +267,7 @@ def evaluate_walk_cycle(
     # Lateral weight transfer toward stance leg (L is at -X during phase~0.25, R is at +X during phase~0.75)
     pel_x = -sway_amp * math.sin(ang1)
     pose.pelvis_offset = np.array([pel_x, pel_y, 0.0], dtype=np.float32)
+    pose.breath = float((0.70 if is_run else 0.35) * math.sin(ang1))
 
     # Pelvic yaw (advances forward leg hip) + subtle Trendelenburg pelvic obliquity
     pel_yaw = (6.5 if is_run else 5.0) * math.cos(ang1)

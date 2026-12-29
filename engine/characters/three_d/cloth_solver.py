@@ -2021,7 +2021,7 @@ def deform_layered_garment_3d(
             u_tf = min(1.0, (max_fl_g - 0.14) / 0.95)
             teth_eff = cm.tether_stiffness.copy()
             teth_eff[hem_m] *= np.float32(1.0 - 0.56 * u_tf)
-    return solve_cloth_xpbd_clearance_numba(
+    solved_c = solve_cloth_xpbd_clearance_numba(
         kin_c,
         cm.edge_pairs,
         cm.edge_rest_len,
@@ -2077,6 +2077,11 @@ def deform_layered_garment_3d(
             ),
         ], dtype=np.float32),
     )
+    if has_slv == 1:
+        solved_c = apply_elbow_bisector_contact_numba(
+            solved_c, cm.sim_verts, garment.region_tag, arm_frames_c, float(rp.arm_r), 2,
+        )
+    return solved_c
 
 
 __all__ = [

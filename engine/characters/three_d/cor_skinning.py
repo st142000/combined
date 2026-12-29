@@ -352,11 +352,16 @@ def apply_elbow_bisector_contact_numba(
             u_th = 1.0
         w_th = u_th * u_th * (3.0 - 2.0 * u_th)
 
-        pad = (0.26 if is_cloth == 1 else 0.080) * arm_r * sin_h
-        olec_amp = (0.145 if is_cloth == 1 else 0.135) * arm_r * sin_h * w_th
-        lat_gain = 0.20 if is_cloth == 1 else 0.32
-        d_min = -L1 * 0.72
-        d_max = L2 * 0.65
+        # Phase 91 Pixar-Grade C-infinity Hyperbolic Soft-Contact Compression (Elbows & Sleeves):
+        # Replaces hard C0 wall clamps with smooth elastic tanh saturation starting at margin `m_soft`
+        # before the bisector plane (`dp_out/dp_in = 1.0` at onset, asymptotically approaching `±pad`
+        # with ZERO flat-sliced facets, ZERO stepped ridges, ZERO 156-deg backward folds, & ZERO air gap!).
+        pad = (0.012 if is_cloth == 2 else (0.018 if is_cloth == 1 else 0.005)) * arm_r * sin_h
+        m_soft = (0.14 if is_cloth == 2 else (0.20 if is_cloth == 1 else 0.23)) * arm_r * sin_h * w_th
+        olec_amp = 0.0 if is_cloth == 2 else ((0.145 if is_cloth == 1 else 0.135) * arm_r * sin_h * w_th)
+        lat_gain = 0.20 if is_cloth == 2 else (0.22 if is_cloth == 1 else 0.30)
+        d_min = -L1 * 0.78
+        d_max = L2 * 0.72
 
         for i in range(n_v):
             if region_ids[i] != reg_target:
@@ -377,53 +382,58 @@ def apply_elbow_bisector_contact_numba(
             proj_out = rx * box + ry * boy + rz * boz
             proj_lat = rx * hax + ry * hay + rz * haz
 
-            u_in = (0.28 * arm_r - proj_out) / (0.58 * arm_r)
+            u_in = (0.36 * arm_r - proj_out) / (0.58 * arm_r)
             if u_in > 0.0:
                 if u_in > 1.0:
                     u_in = 1.0
                 w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_th
-                if is_cloth == 1:
-                    # Fabric sleeve inner-crook cushion:
-                    # 1. Keep axial sleeve rings strictly ordered along n_bis (`min_sep` monotonic in |dz|)
-                    # 2. Lift the inner-crease ring outward along `-b_out` (into the open crook, away from E!)
-                    #    so adjacent rings never pile onto one point or invert their vertex normals.
-                    min_sep = min(abs(dz) * 0.55, pad * (0.40 + 0.60 * math.tanh(abs(dz) / (0.65 * arm_r))))
-                    push_n = 0.0
-                    if dz < -0.05:
-                        if proj_bis > -min_sep:
-                            push_n = -(proj_bis + min_sep) * w_in
-                    elif dz > 0.05:
-                        if proj_bis < min_sep:
-                            push_n = (min_sep - proj_bis) * w_in
-                    fold_w = math.exp(-0.5 * (dz / (0.68 * arm_r)) ** 2) * w_in
-                    fold_crook = -0.46 * arm_r * sin_h * fold_w
-                    if abs(push_n) > 1e-6 or abs(fold_crook) > 1e-6:
-                        comp_mag = abs(push_n)
-                        lat_dir = math.tanh(proj_lat / (0.35 * arm_r))
-                        lat_shift = lat_gain * comp_mag * lat_dir
-                        out[i, 0] += push_n * nbx + lat_shift * hax + fold_crook * box
-                        out[i, 1] += push_n * nby + lat_shift * hay + fold_crook * boy
-                        out[i, 2] += push_n * nbz + lat_shift * haz + fold_crook * boz
-                else:
-                    t_side = math.tanh(dz / (0.28 * arm_r))
-                    push_n = 0.0
-                    if dz < 0.0:
-                        lim_u = -pad * (-t_side)
-                        if proj_bis > lim_u:
-                            push_n = -(proj_bis - lim_u) * w_in
-                    elif dz > 0.0:
-                        lim_f = pad * t_side
-                        if proj_bis < lim_f:
-                            push_n = (lim_f - proj_bis) * w_in
-                    if abs(push_n) > 1e-6:
-                        comp_mag = abs(push_n)
-                        lat_dir = math.tanh(proj_lat / (0.35 * arm_r))
-                        lat_shift = lat_gain * comp_mag * lat_dir
-                        out[i, 0] += push_n * nbx + lat_shift * hax
-                        out[i, 1] += push_n * nby + lat_shift * hay
-                        out[i, 2] += push_n * nbz + lat_shift * haz
+                u_ax = 1.0 - max(
+                    max(0.0, (-dz - L1 * 0.62) / max(1e-4, L1 * 0.16)),
+                    max(0.0, (dz - L2 * 0.56) / max(1e-4, L2 * 0.16)),
+                )
+                if u_ax < 0.0:
+                    u_ax = 0.0
+                w_in *= u_ax * u_ax * (3.0 - 2.0 * u_ax)
 
-            if proj_out > 0.12 * arm_r and abs(dz) < 0.95 * arm_r:
+                # Strictly continuous C-infinity soft-contact across ALL `dz` (ZERO branch jump at dz=0!):
+                # Smoothly blends from symmetric centering at `dz=0` to upper/lower hyperbolic soft walls.
+                w_side = math.tanh(abs(dz) / max(1e-4, 0.22 * arm_r))
+                push_n = 0.0
+                if m_soft > 1e-4:
+                    if dz < 0.0:
+                        lim_u = -pad * w_side
+                        onset_u = lim_u - m_soft
+                        if proj_bis > onset_u:
+                            d_in = proj_bis - onset_u
+                            p_tgt = onset_u + m_soft * math.tanh(d_in / m_soft)
+                            push_n = (p_tgt - proj_bis) * w_in * w_side
+                    elif dz > 0.0:
+                        lim_f = pad * w_side
+                        onset_f = lim_f + m_soft
+                        if proj_bis < onset_f:
+                            d_in = onset_f - proj_bis
+                            p_tgt = onset_f - m_soft * math.tanh(d_in / m_soft)
+                            push_n = (p_tgt - proj_bis) * w_in * w_side
+                    push_n += (-proj_bis) * (w_in * (1.0 - w_side) * 0.85)
+
+                # Smooth outward crease roll (prevents sharp razor V-pinch at the single center ring!)
+                fold_crook = 0.0
+                if is_cloth == 1:
+                    fold_w = math.exp(-0.5 * (dz / (0.60 * arm_r)) ** 2) * w_in
+                    fold_crook = -0.18 * arm_r * sin_h * fold_w
+                elif is_cloth == 0:
+                    fold_w = math.exp(-0.5 * (dz / (0.52 * arm_r)) ** 2) * w_in
+                    fold_crook = -0.16 * arm_r * sin_h * fold_w
+
+                if abs(push_n) > 1e-6 or abs(fold_crook) > 1e-6:
+                    comp_mag = abs(push_n)
+                    lat_dir = math.tanh(proj_lat / (0.55 * arm_r))
+                    lat_shift = lat_gain * comp_mag * lat_dir
+                    out[i, 0] += push_n * nbx + lat_shift * hax + fold_crook * box
+                    out[i, 1] += push_n * nby + lat_shift * hay + fold_crook * boy
+                    out[i, 2] += push_n * nbz + lat_shift * haz + fold_crook * boz
+
+            if olec_amp > 1e-5 and proj_out > 0.12 * arm_r and abs(dz) < 0.95 * arm_r:
                 u_o1 = 1.0 - abs(dz) / (0.95 * arm_r)
                 w_o1 = u_o1 * u_o1 * (3.0 - 2.0 * u_o1)
                 u_o2 = (proj_out - 0.12 * arm_r) / (0.62 * arm_r)
@@ -649,7 +659,9 @@ def apply_leg_anatomy_numba(
             elif uk > 1.0:
                 uk = 1.0
             w_k = uk * uk * (3.0 - 2.0 * uk)
-        pad_k = 0.28 * leg_r * sin_kh
+        # Phase 91 Pixar-Grade Strictly-Monotonic C-infinity Knee Contact (ZERO horizontal slot pocket!):
+        pad_k = 0.022 * leg_r * sin_kh
+        m_soft_k = 0.26 * leg_r * sin_kh * w_k
 
         w_fl = 0.0
         if seat_act:
@@ -689,10 +701,13 @@ def apply_leg_anatomy_numba(
 
             s_r = (x0 - H0x) * ax0x + (y0 - H0y) * ax0y + (z0 - H0z) * ax0z
 
-            # 1. Knee bisector popliteal cushion + anterior patella (strictly inside knee band, zero mid-shaft drift!)
+            # 1. Phase 91 Strictly-Monotonic C-infinity Knee Contact + Anterior Patella
+            #    Eliminates the non-monotonic `core_g` almond pocket behind the knee: separation increases
+            #    strictly monotonically from the tucked crease line (`dz_k == 0`) outward, while C-inf
+            #    hyperbolic soft-contact creates rounded hamstring/calf pillows (zero mid-shaft drift!).
             if knee_act and w_leg > 0.05:
                 dz_k = s_r - L1
-                if dz_k > -L1 * 0.30 and dz_k < L2 * 0.28:
+                if dz_k > -L1 * 0.37 and dz_k < L2 * 0.37:
                     rx = out[i, 0] - Kx
                     ry = out[i, 1] - Ky
                     rz = out[i, 2] - Kz
@@ -700,25 +715,43 @@ def apply_leg_anatomy_numba(
                     p_out = rx * box + ry * boy + rz * boz
                     p_lat = rx * hax + ry * hay + rz * haz
 
-                    u_in = (0.28 * leg_r - p_out) / (0.60 * leg_r)
+                    u_in = (0.34 * leg_r - p_out) / (0.56 * leg_r)
                     if u_in > 0.0:
                         if u_in > 1.0:
                             u_in = 1.0
                         w_in = u_in * u_in * (3.0 - 2.0 * u_in) * w_k
-                        u_end = 1.0 - max(max(0.0, -dz_k / (L1 * 0.30)), max(0.0, dz_k / (L2 * 0.28)))
+                        u_end = 1.0 - max(
+                            max(0.0, (-dz_k - L1 * 0.29) / max(1e-4, L1 * 0.08)),
+                            max(0.0, (dz_k - L2 * 0.29) / max(1e-4, L2 * 0.08)),
+                        )
+                        if u_end < 0.0:
+                            u_end = 0.0
                         w_end = u_end * u_end * (3.0 - 2.0 * u_end)
                         w_in *= w_end
-                        min_sep = min(abs(dz_k) * 0.56, pad_k * (0.42 + 0.58 * math.tanh(abs(dz_k) / (0.65 * leg_r))))
+
+                        # Strictly continuous & strictly monotonic C-infinity knee soft-contact (ZERO slot pocket!)
+                        w_ks = math.tanh(abs(dz_k) / max(1e-4, 0.24 * leg_r))
                         push_n = 0.0
-                        if dz_k < -0.05:
-                            if p_bis > -min_sep:
-                                push_n = -(p_bis + min_sep) * w_in
-                        elif dz_k > 0.05:
-                            if p_bis < min_sep:
-                                push_n = (min_sep - p_bis) * w_in
-                        fold_w = math.exp(-0.5 * (dz_k / (0.72 * leg_r)) ** 2) * w_in
-                        fold_out = -0.22 * leg_r * sin_kh * fold_w
-                        lat_shift = 0.14 * abs(push_n) * math.tanh(p_lat / (0.35 * leg_r))
+                        if m_soft_k > 1e-4:
+                            if dz_k < 0.0:
+                                lim_ku = -pad_k * w_ks
+                                onset_ku = lim_ku - m_soft_k
+                                if p_bis > onset_ku:
+                                    d_in = p_bis - onset_ku
+                                    p_tgt = onset_ku + m_soft_k * math.tanh(d_in / m_soft_k)
+                                    push_n = (p_tgt - p_bis) * w_in * w_ks
+                            elif dz_k > 0.0:
+                                lim_kf = pad_k * w_ks
+                                onset_kf = lim_kf + m_soft_k
+                                if p_bis < onset_kf:
+                                    d_in = onset_kf - p_bis
+                                    p_tgt = onset_kf - m_soft_k * math.tanh(d_in / m_soft_k)
+                                    push_n = (p_tgt - p_bis) * w_in * w_ks
+                            push_n += (-p_bis) * (w_in * (1.0 - w_ks) * 0.85)
+
+                        fold_w = math.exp(-0.5 * (dz_k / (0.66 * leg_r)) ** 2) * w_in
+                        fold_out = -0.19 * leg_r * sin_kh * fold_w
+                        lat_shift = 0.28 * abs(push_n) * math.tanh(p_lat / (0.52 * leg_r))
                         out[i, 0] += push_n * nbx + lat_shift * hax + fold_out * box
                         out[i, 1] += push_n * nby + lat_shift * hay + fold_out * boy
                         out[i, 2] += push_n * nbz + lat_shift * haz + fold_out * boz

@@ -1,0 +1,1007 @@
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -13,9 +13,14 @@
+ )
+ from .anatomy_tissue import (
+     BodyTissueData,
++    LegsTissueData,
++    TissueDynamicsState,
++    apply_fascia_skin_slide_numba,
+     apply_ribcage_breathing_numba,
+     apply_scapula_and_torso_muscle_psd_numba,
+     precompute_body_tissue_data,
++    precompute_legs_tissue_data,
++    step_soft_tissue_dynamics_numba,
+ )
+ from .cor_skinning import (
+     apply_csr_stencil_numba,
+@@ -207,17 +212,22 @@
+     "apply_delta_mush_numba",
+     "apply_elbow_bisector_contact_numba",
+     "apply_leg_anatomy_numba",
++    "apply_fascia_skin_slide_numba",
+     "apply_ribcage_breathing_numba",
+     "apply_scapula_and_torso_muscle_psd_numba",
+     "build_body_delta_mush_weights",
+     "build_legs_delta_mush_weights",
+     "build_catmull_clark_stencil_csr",
+     "precompute_body_tissue_data",
++    "precompute_legs_tissue_data",
+     "precompute_cor_pivots",
+     "precompute_delta_mush",
+     "skin_cor_numba",
+     "BareBodyData",
+     "BodyTissueData",
++    "LegsTissueData",
++    "TissueDynamicsState",
++    "step_soft_tissue_dynamics_numba",
+     "build_bare_anatomical_body",
+     "compute_body_skin_normals",
+     "deform_bare_body_3d",
+diff --git a/engine/characters/three_d/anatomy_tissue.py b/engine/characters/three_d/anatomy_tissue.py
+--- a/engine/characters/three_d/anatomy_tissue.py
++++ b/engine/characters/three_d/anatomy_tissue.py
+@@ -30,6 +30,14 @@
+     BodyType.TALL: 0.72,
+     BodyType.AVERAGE: 0.76,
+     BodyType.STOCKY: 0.94,
++}
++
++_BODY_TYPE_SOFT_MASS_SCALE = {
++    BodyType.CHILD: 0.52,
++    BodyType.SLIM: 0.58,
++    BodyType.TALL: 0.68,
++    BodyType.AVERAGE: 0.80,
++    BodyType.STOCKY: 1.00,
+ }
+ 
+ 
+@@ -58,6 +66,91 @@
+     psd_thenar_side: np.ndarray
+     psd_thenar_dir: np.ndarray
+     psd_thenar_w: np.ndarray
++    # Phase 89: Fascia Skin Sliding & Soft-Tissue Dynamics mass/mobility fields
++    fascia_mobility: Optional[np.ndarray] = None
++    fascia_active_idx: Optional[np.ndarray] = None
++    fascia_rest_edge_len: Optional[np.ndarray] = None
++    soft_tissue_mass: Optional[np.ndarray] = None
++    soft_active_idx: Optional[np.ndarray] = None
++
++
++@dataclass
++class LegsTissueData:
++    """Precomputed lower-body fascia mobility & gluteal/thigh soft-tissue mass fields (Phase 89)."""
++
++    soft_scale: float
++    fascia_mobility: np.ndarray
++    fascia_active_idx: np.ndarray
++    fascia_rest_edge_len: np.ndarray
++    soft_tissue_mass: np.ndarray
++    soft_active_idx: np.ndarray
++
++
++@dataclass
++class TissueDynamicsState:
++    """Per-mesh stateful temporal buffer for critically-damped soft-tissue inertia (Phase 89)."""
++
++    prev_kin_verts: Optional[np.ndarray] = None
++    disp: Optional[np.ndarray] = None
++    vel: Optional[np.ndarray] = None
++
++    def reset(self) -> None:
++        """Clears temporal history and zeroes soft-tissue displacement & velocity."""
++        self.prev_kin_verts = None
++        self.disp = None
++        self.vel = None
++
++
++def _resolve_soft_mass_scale(body_type: Optional[Any]) -> float:
++    if isinstance(body_type, BodyType) and body_type in _BODY_TYPE_SOFT_MASS_SCALE:
++        return float(_BODY_TYPE_SOFT_MASS_SCALE[body_type])
++    bt_str = str(getattr(body_type, "value", body_type or "")).strip().lower()
++    for bt, val in _BODY_TYPE_SOFT_MASS_SCALE.items():
++        if bt.value == bt_str:
++            return float(val)
++    return 0.80
++
++
++def _compute_csr_rest_edge_lengths(
++    rest_verts: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++) -> np.ndarray:
++    """Computes exact rest Euclidean length for every directed CSR neighbor edge."""
++    n_v = len(rest_verts)
++    if len(nbr_offsets) != n_v + 1 or len(nbr_indices) == 0:
++        return np.zeros(0, dtype=np.float32)
++    deg = nbr_offsets[1:] - nbr_offsets[:-1]
++    row_i = np.repeat(np.arange(n_v, dtype=np.int32), deg)
++    diff = rest_verts[nbr_indices].astype(np.float64) - rest_verts[row_i].astype(np.float64)
++    return np.linalg.norm(diff, axis=1).astype(np.float32)
++
++
++def _diffuse_csr_weights(
++    weights: np.ndarray,
++    protected_mask: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++    n_iters: int = 2,
++) -> np.ndarray:
++    """Smooths scalar vertex weights over the CSR adjacency graph while keeping `protected_mask` locked to 0.0."""
++    n_v = len(weights)
++    if n_iters <= 0 or len(nbr_offsets) != n_v + 1 or len(nbr_indices) == 0:
++        out = weights.astype(np.float32, copy=True)
++        out[protected_mask] = 0.0
++        return out
++    deg = np.maximum(1, nbr_offsets[1:] - nbr_offsets[:-1]).astype(np.float64)
++    row_i = np.repeat(np.arange(n_v, dtype=np.int32), nbr_offsets[1:] - nbr_offsets[:-1])
++    cur = weights.astype(np.float64, copy=True)
++    cur[protected_mask] = 0.0
++    free_m = ~protected_mask
++    for _ in range(int(n_iters)):
++        acc = np.zeros(n_v, dtype=np.float64)
++        np.add.at(acc, row_i, cur[nbr_indices])
++        avg = acc / deg
++        cur[free_m] = 0.55 * cur[free_m] + 0.45 * avg[free_m]
++        cur[protected_mask] = 0.0
++    return cur.astype(np.float32)
+ 
+ 
+ def _resolve_muscle_scale(body_type: Optional[Any], fallback_arm_scale: float = 0.75) -> float:
+@@ -81,6 +174,8 @@
+     neck_top_y: float,
+     body_type: Optional[Any] = None,
+     fallback_arm_scale: float = 0.75,
++    nbr_offsets: Optional[np.ndarray] = None,
++    nbr_indices: Optional[np.ndarray] = None,
+ ) -> BodyTissueData:
+     """
+     Precomputes Sternocleidomastoid (SCM) neck tendon descriptors and articulated Hand PSD
+@@ -262,6 +357,69 @@
+     empty_f32 = np.zeros(0, dtype=np.float32)
+     empty_f32_3 = np.zeros((0, 3), dtype=np.float32)
+ 
++    # ── 3. Phase 89: Upper-Body Fascia Mobility & Soft-Tissue Mass Fields ──
++    n_v = len(sv)
++    th = max(10.0, float(rest_pose.torso_h))
++    soft_sc = _resolve_soft_mass_scale(body_type)
++    sh_l0 = rest_pose.bone_heads[BONE_INDEX["upper_arm_L"]].astype(np.float64)
++    sh_r0 = rest_pose.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    ax_l0 = rest_pose.bone_dirs[BONE_INDEX["upper_arm_L"]].astype(np.float64)
++    ax_r0 = rest_pose.bone_dirs[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    ul_a = max(5.0, float(rest_pose.uarm_len))
++    s_al = (sv - sh_l0[None, :]) @ ax_l0
++    s_ar = (sv - sh_r0[None, :]) @ ax_r0
++
++    fascia_mob = np.zeros(n_v, dtype=np.float32)
++    soft_mass = np.zeros(n_v, dtype=np.float32)
++
++    m_t = body_region_id == 0
++    if np.any(m_t):
++        xt = sv[m_t, 0]
++        yt = sv[m_t, 1]
++        zt = sv[m_t, 2]
++        yn_t = yt / th
++        u_lo_t = np.clip((yn_t + 0.42) / 0.14, 0.0, 1.0)
++        u_hi_t = np.clip((0.46 - yn_t) / 0.10, 0.0, 1.0)
++        w_yt = (u_lo_t * u_lo_t * (3.0 - 2.0 * u_lo_t)) * (u_hi_t * u_hi_t * (3.0 - 2.0 * u_hi_t))
++        u_mid_t = np.clip((np.abs(xt) - tw * 0.05) / max(1.0, tw * 0.12), 0.0, 1.0)
++        w_mid_t = u_mid_t * u_mid_t * (3.0 - 2.0 * u_mid_t)
++        fascia_mob[m_t] = (0.78 * w_yt * (0.28 + 0.72 * w_mid_t)).astype(np.float32)
++        w_pec_m = np.exp(-0.5 * ((yn_t - 0.22) / 0.13) ** 2) * np.clip((zt + 1.0) / max(1.0, tw * 0.15), 0.0, 1.0) * w_mid_t
++        w_bel_m = np.exp(-0.5 * ((yn_t + 0.15) / 0.16) ** 2) * np.clip((zt + tw * 0.08) / max(1.0, tw * 0.18), 0.0, 1.0)
++        w_bk_m = np.exp(-0.5 * ((yn_t - 0.20) / 0.15) ** 2) * np.clip((-zt) / max(1.0, tw * 0.15), 0.0, 1.0) * w_mid_t * 0.55
++        soft_mass[m_t] = (soft_sc * w_yt * np.clip(np.maximum.reduce([0.85 * w_pec_m, 0.92 * w_bel_m, w_bk_m]), 0.0, 1.0)).astype(np.float32)
++
++    for reg_id, s_arm in ((1, s_al), (2, s_ar)):
++        m_a = (body_region_id == reg_id) & (s_arm < ul_a * 0.76)
++        if np.any(m_a):
++            sa = s_arm[m_a]
++            u_end_a = np.clip((ul_a * 0.76 - sa) / max(1.0, ul_a * 0.24), 0.0, 1.0)
++            w_end_a = u_end_a * u_end_a * (3.0 - 2.0 * u_end_a)
++            fascia_mob[m_a] = (0.72 * w_end_a).astype(np.float32)
++            u_sh_a = np.clip(sa / max(1.0, ul_a * 0.18), 0.0, 1.0)
++            w_sh_a = u_sh_a * u_sh_a * (3.0 - 2.0 * u_sh_a)
++            soft_mass[m_a] = (soft_sc * 0.68 * w_sh_a * w_end_a).astype(np.float32)
++
++    prot_body = (
++        (body_region_id == 5)
++        | (body_region_id == 3)
++        | (body_region_id == 4)
++        | ((body_region_id == 1) & (s_al >= ul_a * 0.74))
++        | ((body_region_id == 2) & (s_ar >= ul_a * 0.74))
++        | (sv[:, 1] >= y_nb - nh * 0.10)
++    )
++    fascia_mob[prot_body] = 0.0
++    soft_mass[prot_body] = 0.0
++
++    rest_edge_len = empty_f32
++    if nbr_offsets is not None and nbr_indices is not None and len(nbr_offsets) == n_v + 1:
++        rest_edge_len = _compute_csr_rest_edge_lengths(rest_verts, nbr_offsets, nbr_indices)
++        fascia_mob = _diffuse_csr_weights(fascia_mob, prot_body, nbr_offsets, nbr_indices, n_iters=2)
++        soft_mass = _diffuse_csr_weights(soft_mass, prot_body, nbr_offsets, nbr_indices, n_iters=2)
++
++    fascia_act = np.nonzero(fascia_mob > 0.01)[0].astype(np.int32)
++    soft_act = np.nonzero(soft_mass > 0.01)[0].astype(np.int32)
++
+     return BodyTissueData(
+         muscle_scale=float(m_scale),
+         neck_idx=np.asarray(nk_idx_l, dtype=np.int32) if nk_idx_l else empty_i32,
+@@ -282,6 +440,11 @@
+         psd_thenar_side=np.asarray(th_sd_l, dtype=np.int32) if th_sd_l else empty_i32,
+         psd_thenar_dir=np.asarray(th_dir_l, dtype=np.float32) if th_dir_l else empty_f32_3,
+         psd_thenar_w=np.asarray(th_w_l, dtype=np.float32) if th_w_l else empty_f32,
++        fascia_mobility=fascia_mob,
++        fascia_active_idx=fascia_act,
++        fascia_rest_edge_len=rest_edge_len,
++        soft_tissue_mass=soft_mass,
++        soft_active_idx=soft_act,
+     )
+ 
+ 
+@@ -645,9 +808,316 @@
+     return out
+ 
+ 
++
++
++def precompute_legs_tissue_data(
++    rest_verts: np.ndarray,
++    bone_ids: np.ndarray,
++    bone_weights: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++    rest_pose: SkeletonRestPose,
++    body_type: Optional[Any] = None,
++) -> LegsTissueData:
++    """
++    Precomputes lower-body fascia mobility & gluteal/proximal-thigh soft-tissue mass fields (Phase 89).
++    Strictly locks `0.0` on footwear/ankles, knees, and rigid mid-thigh/mid-shin cylindrical shaft bands
++    so cylindrical volume preservation (`< 1.5%` drift) and shoe floor contact stay bit-exact!
++    """
++    sv = rest_verts.astype(np.float64)
++    n_v = len(sv)
++    soft_sc = _resolve_soft_mass_scale(body_type)
++
++    b_fl, b_fr = BONE_INDEX["foot_L"], BONE_INDEX["foot_R"]
++    b_tol, b_tor = BONE_INDEX["toe_L"], BONE_INDEX["toe_R"]
++    w_shoe = np.sum(
++        np.where(
++            (bone_ids == b_fl) | (bone_ids == b_fr) | (bone_ids == b_tol) | (bone_ids == b_tor),
++            bone_weights, 0.0,
++        ),
++        axis=1,
++    )
++    ank_y = float(rest_pose.bone_heads[b_fl, 1])
++    h_y = float(rest_pose.bone_heads[BONE_INDEX["thigh_L"], 1])
++    ul = max(5.0, float(rest_pose.uleg_len))
++    lr = max(2.0, float(rest_pose.leg_r))
++    th = max(10.0, float(rest_pose.torso_h))
++    vy = sv[:, 1]
++
++    is_protected = (
++        (w_shoe > 0.02)
++        | (vy < ank_y + lr * 0.85)
++        | (vy > -th * 0.30)
++        | (vy < h_y - ul * 0.34)
++    )
++
++    fascia_mob = np.zeros(n_v, dtype=np.float32)
++    soft_mass = np.zeros(n_v, dtype=np.float32)
++
++    m_hip = ~is_protected
++    if np.any(m_hip):
++        y_hi = -th * 0.30
++        y_lo = h_y - ul * 0.34
++        span_y = max(1.0, y_hi - y_lo)
++        u_y = np.clip((vy[m_hip] - y_lo) / span_y, 0.0, 1.0)
++        w_y = np.sin(math.pi * u_y)
++        u_x = np.clip((np.abs(sv[m_hip, 0]) - 0.6) / max(1.0, lr * 0.45), 0.0, 1.0)
++        w_x = u_x * u_x * (3.0 - 2.0 * u_x)
++        fascia_mob[m_hip] = (0.70 * w_y * (0.25 + 0.75 * w_x)).astype(np.float32)
++
++        z_m = sv[m_hip, 2]
++        w_gl = np.clip((-z_m + lr * 0.25) / max(1.0, lr * 0.85), 0.0, 1.0)
++        w_gl = w_gl * w_gl * (3.0 - 2.0 * w_gl)
++        soft_mass[m_hip] = (soft_sc * 0.88 * w_y * w_x * (0.30 + 0.70 * w_gl)).astype(np.float32)
++
++    rest_edge_len = _compute_csr_rest_edge_lengths(rest_verts, nbr_offsets, nbr_indices)
++    fascia_mob = _diffuse_csr_weights(fascia_mob, is_protected, nbr_offsets, nbr_indices, n_iters=2)
++    soft_mass = _diffuse_csr_weights(soft_mass, is_protected, nbr_offsets, nbr_indices, n_iters=2)
++
++    return LegsTissueData(
++        soft_scale=float(soft_sc),
++        fascia_mobility=fascia_mob,
++        fascia_active_idx=np.nonzero(fascia_mob > 0.01)[0].astype(np.int32),
++        fascia_rest_edge_len=rest_edge_len,
++        soft_tissue_mass=soft_mass,
++        soft_active_idx=np.nonzero(soft_mass > 0.01)[0].astype(np.int32),
++    )
++
++
++@jit_fast(cache=True)
++def apply_fascia_skin_slide_numba(
++    verts: np.ndarray,
++    normals: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++    rest_edge_len: np.ndarray,
++    active_idx: np.ndarray,
++    mobility: np.ndarray,
++    n_iters: int = 3,
++    stiffness: float = 0.28,
++) -> np.ndarray:
++    """
++    Phase 89 Tangent-Plane Membrane Strain-Equalizing Fascia Skin Slide:
++      - Computes exact per-edge membrane strain `(dist - L0) / L0` over the CSR 1-ring graph.
++      - Projects the resulting spring force STRICTLY onto each vertex's local tangent plane
++        (`d_tan = f - (f . n) * n`) so skin slides across underlying bone & muscle contours
++        to equalize stretching/bunching WITHOUT shrinking volume or flattening silhouettes!
++      - Exact `0.0000u` displacement at Rest Pose (`dist == L0` -> zero strain!).
++    """
++    out = verts.copy()
++    n_act = active_idx.shape[0]
++    if n_act <= 0 or n_iters <= 0 or rest_edge_len.shape[0] == 0:
++        return out
++
++    tmp = out.copy()
++    for _it in range(n_iters):
++        for k in range(n_act):
++            i = active_idx[k]
++            mob = mobility[i]
++            if mob <= 1e-4:
++                continue
++            s0 = nbr_offsets[i]
++            s1 = nbr_offsets[i + 1]
++            deg = s1 - s0
++            if deg <= 0:
++                continue
++
++            px, py, pz = out[i, 0], out[i, 1], out[i, 2]
++            fx, fy, fz = 0.0, 0.0, 0.0
++            avg_l0 = 0.0
++            for e in range(s0, s1):
++                nb = nbr_indices[e]
++                l0 = rest_edge_len[e]
++                if l0 <= 1e-5:
++                    continue
++                avg_l0 += l0
++                dx = out[nb, 0] - px
++                dy = out[nb, 1] - py
++                dz = out[nb, 2] - pz
++                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
++                if dist <= 1e-6:
++                    continue
++                strain = (dist - l0) / l0
++                if strain > 0.65:
++                    strain = 0.65
++                elif strain < -0.55:
++                    strain = -0.55
++                w_e = (strain * l0) / dist
++                fx += dx * w_e
++                fy += dy * w_e
++                fz += dz * w_e
++
++            inv_deg = 1.0 / float(deg)
++            fx *= inv_deg
++            fy *= inv_deg
++            fz *= inv_deg
++            avg_l0 *= inv_deg
++
++            nx, ny, nz = normals[i, 0], normals[i, 1], normals[i, 2]
++            n2 = nx * nx + ny * ny + nz * nz
++            if n2 > 1e-6:
++                inv_n = 1.0 / math.sqrt(n2)
++                nx *= inv_n
++                ny *= inv_n
++                nz *= inv_n
++                f_dot_n = fx * nx + fy * ny + fz * nz
++                fx -= f_dot_n * nx
++                fy -= f_dot_n * ny
++                fz -= f_dot_n * nz
++
++            step_w = stiffness * mob
++            dx_s = fx * step_w
++            dy_s = fy * step_w
++            dz_s = fz * step_w
++            s_len = math.sqrt(dx_s * dx_s + dy_s * dy_s + dz_s * dz_s)
++            max_s = 0.18 * avg_l0
++            if s_len > max_s and s_len > 1e-6:
++                sc = max_s / s_len
++                dx_s *= sc
++                dy_s *= sc
++                dz_s *= sc
++            tmp[i, 0] = px + dx_s
++            tmp[i, 1] = py + dy_s
++            tmp[i, 2] = pz + dz_s
++
++        for k in range(n_act):
++            i = active_idx[k]
++            out[i, 0] = tmp[i, 0]
++            out[i, 1] = tmp[i, 1]
++            out[i, 2] = tmp[i, 2]
++
++    return out
++
++
++@jit_fast(cache=True)
++def step_soft_tissue_dynamics_numba(
++    kin_verts: np.ndarray,
++    normals: np.ndarray,
++    prev_kin_verts: np.ndarray,
++    disp: np.ndarray,
++    vel: np.ndarray,
++    active_idx: np.ndarray,
++    soft_mass: np.ndarray,
++    dt: float,
++    max_amp: float,
++    freq_hz: float = 4.2,
++    damping_ratio: float = 0.72,
++    inertia_gain: float = 0.32,
++) -> np.ndarray:
++    """
++    Phase 89 Unconditionally Stable Critically-Damped Soft-Tissue Dynamics (Backward Euler):
++      - Integrates local soft-tissue lag displacement `disp` and velocity `vel` in-place
++        in response to kinematic limb/torso acceleration (`dp = kin_verts - prev_kin_verts`).
++      - Backward Euler denominator `1 + dt*c + dt^2*k` guarantees unconditional stability for
++        ANY positive `dt` (zero blow-up or Jell-O oscillation!).
++      - Enforces anatomical amplitude caps & prevents deep inward bone penetration.
++    """
++    out = kin_verts.copy()
++    n_act = active_idx.shape[0]
++    if n_act <= 0 or dt <= 1e-6 or max_amp <= 1e-5:
++        return out
++
++    sum_dp = 0.0
++    for k in range(n_act):
++        i = active_idx[k]
++        ddx = kin_verts[i, 0] - prev_kin_verts[i, 0]
++        ddy = kin_verts[i, 1] - prev_kin_verts[i, 1]
++        ddz = kin_verts[i, 2] - prev_kin_verts[i, 2]
++        sum_dp += math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz)
++    if (sum_dp / float(n_act)) > 35.0:
++        for k in range(n_act):
++            i = active_idx[k]
++            disp[i, 0] = 0.0
++            disp[i, 1] = 0.0
++            disp[i, 2] = 0.0
++            vel[i, 0] = 0.0
++            vel[i, 1] = 0.0
++            vel[i, 2] = 0.0
++        return out
++
++    n_sub = 1 if dt <= 0.05 else int(math.ceil(dt / 0.05))
++    if n_sub > 6:
++        n_sub = 6
++    h = dt / float(n_sub)
++
++    omega = 2.0 * 3.14159265 * freq_hz
++    k_spr = omega * omega
++    c_dmp = 2.0 * damping_ratio * omega
++    inv_denom = 1.0 / (1.0 + h * c_dmp + h * h * k_spr)
++
++    for k in range(n_act):
++        i = active_idx[k]
++        m_i = soft_mass[i]
++        if m_i <= 1e-4:
++            continue
++
++        dpx = (kin_verts[i, 0] - prev_kin_verts[i, 0]) * (inertia_gain * m_i)
++        dpy = (kin_verts[i, 1] - prev_kin_verts[i, 1]) * (inertia_gain * m_i)
++        dpz = (kin_verts[i, 2] - prev_kin_verts[i, 2]) * (inertia_gain * m_i)
++
++        dx = disp[i, 0] - dpx
++        dy = disp[i, 1] - dpy
++        dz = disp[i, 2] - dpz
++        vx = vel[i, 0]
++        vy = vel[i, 1]
++        vz = vel[i, 2]
++
++        for _s in range(n_sub):
++            vx = (vx - h * k_spr * dx) * inv_denom
++            vy = (vy - h * k_spr * dy) * inv_denom
++            vz = (vz - h * k_spr * dz) * inv_denom
++            dx = dx + h * vx
++            dy = dy + h * vy
++            dz = dz + h * vz
++
++        nx, ny, nz = normals[i, 0], normals[i, 1], normals[i, 2]
++        n2 = nx * nx + ny * ny + nz * nz
++        lim = max_amp * m_i
++        if n2 > 1e-6:
++            inv_n = 1.0 / math.sqrt(n2)
++            nx *= inv_n
++            ny *= inv_n
++            nz *= inv_n
++            dn = dx * nx + dy * ny + dz * nz
++            min_in = -0.35 * lim
++            if dn < min_in:
++                push = min_in - dn
++                dx += nx * push
++                dy += ny * push
++                dz += nz * push
++
++        d_len = math.sqrt(dx * dx + dy * dy + dz * dz)
++        if d_len > lim and d_len > 1e-6:
++            sc = lim / d_len
++            dx *= sc
++            dy *= sc
++            dz *= sc
++            vx *= sc
++            vy *= sc
++            vz *= sc
++
++        disp[i, 0] = dx
++        disp[i, 1] = dy
++        disp[i, 2] = dz
++        vel[i, 0] = vx
++        vel[i, 1] = vy
++        vel[i, 2] = vz
++
++        out[i, 0] = kin_verts[i, 0] + dx
++        out[i, 1] = kin_verts[i, 1] + dy
++        out[i, 2] = kin_verts[i, 2] + dz
++
++    return out
++
++
+ __all__ = [
+     "BodyTissueData",
++    "LegsTissueData",
++    "TissueDynamicsState",
++    "apply_fascia_skin_slide_numba",
+     "apply_ribcage_breathing_numba",
+     "apply_scapula_and_torso_muscle_psd_numba",
+     "precompute_body_tissue_data",
++    "precompute_legs_tissue_data",
++    "step_soft_tissue_dynamics_numba",
+ ]
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -46,9 +46,12 @@
+ from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
+ from .anatomy_tissue import (
+     BodyTissueData,
++    TissueDynamicsState,
++    apply_fascia_skin_slide_numba,
+     apply_ribcage_breathing_numba,
+     apply_scapula_and_torso_muscle_psd_numba,
+     precompute_body_tissue_data,
++    step_soft_tissue_dynamics_numba,
+ )
+ from .cor_skinning import (
+     apply_elbow_bisector_contact_numba,
+@@ -2016,6 +2019,8 @@
+         float(y_nk_top),
+         body_type=getattr(config, "body_type", None) if config is not None else None,
+         fallback_arm_scale=float(0.65 + 0.35 * m_arm),
++        nbr_offsets=nbr_offsets,
++        nbr_indices=nbr_indices,
+     )
+ 
+     return BareBodyData(
+@@ -2115,6 +2120,8 @@
+     *,
+     tilt_wrist_bone: bool = True,
+     apply_hand_psd: bool = True,
++    dt: float = 0.0,
++    tissue_state: Optional[TissueDynamicsState] = None,
+ ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+     """
+     Studio-grade bare anatomical body deformation:
+@@ -2298,11 +2305,13 @@
+     )
+ 
+     t_data = body.tissue_data
+-    if t_data is None:
++    if t_data is None or t_data.fascia_mobility is None:
+         t_data = precompute_body_tissue_data(
+             m_data.sim_verts, m_data.sim_normals, m_data.bone_ids, m_data.bone_weights,
+             body.body_region_id, rp, float(body.neck_base_y), float(body.neck_top_y),
+             fallback_arm_scale=float(body.arm_muscle_scale),
++            nbr_offsets=body.nbr_offsets,
++            nbr_indices=body.nbr_indices,
+         )
+         body.tissue_data = t_data
+ 
+@@ -2460,6 +2469,64 @@
+         s_verts = taubin_smooth_numba(
+             s_verts, body.nbr_offsets, body.nbr_indices, body.hand_fair_weights, 2, 0.20, -0.208,
+         )
++
++    # Stage 4b (Phase 89): Tangent-Plane Membrane Strain-Equalizing Fascia Skin Slide (0.0000u at Rest!)
++    if (
++        t_data.fascia_active_idx is not None
++        and len(t_data.fascia_active_idx) > 0
++        and t_data.fascia_rest_edge_len is not None
++        and len(t_data.fascia_rest_edge_len) > 0
++        and len(body.nbr_offsets) == len(s_verts) + 1
++    ):
++        pre_n = compute_normals_numba(s_verts, m_data.sim_tris)
++        s_verts = apply_fascia_skin_slide_numba(
++            s_verts,
++            pre_n,
++            body.nbr_offsets,
++            body.nbr_indices,
++            t_data.fascia_rest_edge_len,
++            t_data.fascia_active_idx,
++            t_data.fascia_mobility,
++            3,
++            0.28,
++        )
++
++    # Stage 4c (Phase 89): Critically-Damped Soft-Tissue Dynamics (active ONLY when dt > 0.0!)
++    if (
++        dt > 1e-6
++        and tissue_state is not None
++        and t_data.soft_active_idx is not None
++        and len(t_data.soft_active_idx) > 0
++        and t_data.soft_tissue_mass is not None
++    ):
++        n_sv = len(s_verts)
++        if (
++            tissue_state.prev_kin_verts is None
++            or tissue_state.prev_kin_verts.shape != s_verts.shape
++            or tissue_state.disp is None
++            or tissue_state.vel is None
++        ):
++            tissue_state.prev_kin_verts = s_verts.copy()
++            tissue_state.disp = np.zeros((n_sv, 3), dtype=np.float32)
++            tissue_state.vel = np.zeros((n_sv, 3), dtype=np.float32)
++        else:
++            kin_snap = s_verts.copy()
++            dyn_n = compute_normals_numba(s_verts, m_data.sim_tris)
++            s_verts = step_soft_tissue_dynamics_numba(
++                s_verts,
++                dyn_n,
++                tissue_state.prev_kin_verts,
++                tissue_state.disp,
++                tissue_state.vel,
++                t_data.soft_active_idx,
++                t_data.soft_tissue_mass,
++                float(dt),
++                float(ar * 0.14),
++                4.2,
++                0.72,
++                0.34,
++            )
++            tissue_state.prev_kin_verts = kin_snap
+ 
+     return s_verts, posed_arm_pts[:8], dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
+ 
+diff --git a/engine/characters/three_d/character.py b/engine/characters/three_d/character.py
+--- a/engine/characters/three_d/character.py
++++ b/engine/characters/three_d/character.py
+@@ -16,6 +16,7 @@
+ from ..config import CharacterConfig
+ from ..presets import CharacterPresets
+ from ..types import Expression
++from .anatomy_tissue import TissueDynamicsState
+ from .body import BareBodyData, build_bare_anatomical_body, compute_body_skin_normals, deform_bare_body_3d
+ from .cloth_solver import deform_layered_garment_3d
+ from .garment import GarmentShellData, build_garment_shell
+@@ -136,6 +137,8 @@
+         self._legs: Optional[ConnectedLegsData] = None
+         self._garment: Optional[GarmentShellData] = None
+         self._studio_renderer: Optional[Any] = None
++        self._body_tissue_dyn: TissueDynamicsState = TissueDynamicsState()
++        self._legs_tissue_dyn: TissueDynamicsState = TissueDynamicsState()
+ 
+     @classmethod
+     def from_preset(
+@@ -222,10 +225,17 @@
+ 
+     # ── Ergonomic 3D Locomotion & Articulation API ────────────────────────────
+ 
++    def reset_dynamics(self) -> "Character3D":
++        """Clears stateful soft-tissue inertia & velocity buffers cleanly."""
++        self._body_tissue_dyn.reset()
++        self._legs_tissue_dyn.reset()
++        return self
++
+     def reset_pose(self) -> "Character3D":
+         self.pose.reset()
+         self.expression = Expression.NEUTRAL
+         self._gaze_offset = (0.0, 0.0)
++        self.reset_dynamics()
+         return self
+ 
+     def set_root_position(self, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> "Character3D":
+@@ -753,6 +763,7 @@
+         include_garment: Optional[bool] = None,
+         include_hair: Optional[bool] = None,
+         n_xpbd_iters: int = 4,
++        dt: float = 0.0,
+     ) -> DeformedCharacter3D:
+         """
+         Evaluates a single unified 60-bone skeletal pass and deforms all active 3D submeshes
+@@ -767,12 +778,17 @@
+ 
+         posed_heads, _, _, _ = evaluate_skeleton_pose_3d_world(self.pose, self.rest_pose)
+ 
++        dt_f = float(dt)
+         s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, _, _ = deform_bare_body_3d(
+             self._body, self, tilt_wrist_bone=True, apply_hand_psd=True,
++            dt=dt_f, tissue_state=self._body_tissue_dyn,
+         )
+         s_norms = compute_body_skin_normals(s_verts, self._body)
+ 
+-        leg_v, leg_n = deform_connected_legs(self._legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats)
++        leg_v, leg_n = deform_connected_legs(
++            self._legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats,
++            dt=dt_f, tissue_state=self._legs_tissue_dyn,
++        )
+ 
+         is_w_head = bool(getattr(self._head, "is_welded", False))
+         _h_skin_m = (self._body.body_region_id == 5) if is_w_head else None
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -13,6 +13,13 @@
+ import skia
+ 
+ from engine.core.surface import Surface, _parse_color
++from .anatomy_tissue import (
++    LegsTissueData,
++    TissueDynamicsState,
++    apply_fascia_skin_slide_numba,
++    precompute_legs_tissue_data,
++    step_soft_tissue_dynamics_numba,
++)
+ from .cor_skinning import (
+     apply_leg_anatomy_numba,
+     precompute_cor_pivots,
+@@ -87,6 +94,7 @@
+     cor_pivots: Optional[np.ndarray] = None
+     has_cor: Optional[np.ndarray] = None
+     delta_mush: Optional[DeltaMushData] = None
++    tissue_data: Optional[LegsTissueData] = None
+ 
+ 
+ def _cap_16gon_quads(
+@@ -1432,6 +1440,10 @@
+         mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_w_lg,
+         n_iters=6, lam=0.45, crease_vert_mask=(dm_w_lg > 0.08) & (np.abs(mesh.sim_verts[:, 1] - float(rest.bone_heads[BONE_INDEX['shin_L'], 1])) < float(rest.uleg_len) * 0.28),
+     )
++    legs_tissue = precompute_legs_tissue_data(
++        mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest,
++        body_type=getattr(config, "body_type", None) if config is not None else None,
++    )
+ 
+     return ConnectedLegsData(
+         mesh=mesh,
+@@ -1455,6 +1467,7 @@
+         cor_pivots=cor_pivots,
+         has_cor=has_cor,
+         delta_mush=delta_mush_lg,
++        tissue_data=legs_tissue,
+     )
+ 
+ 
+@@ -1485,6 +1498,8 @@
+     dq_r: Optional[np.ndarray] = None,
+     dq_d: Optional[np.ndarray] = None,
+     posed_quats: Optional[np.ndarray] = None,
++    dt: float = 0.0,
++    tissue_state: Optional[TissueDynamicsState] = None,
+ ) -> Tuple[np.ndarray, np.ndarray]:
+     """
+     Unified Pixar/Disney Lower-Body Deformer (Phase 86):
+@@ -1717,6 +1732,75 @@
+     if dm_data is not None and len(dm_data.crease_edges) > 0 and max_kn_th > 0.25:
+         s_verts = relax_sharp_joint_creases_numba(s_verts, dm_data.crease_edges, 0.7660, 8, 0.34)
+ 
++    # Stage 4b (Phase 89): Hip/Glute Tangent-Plane Fascia Skin Slide (0.0 on shoes & rigid shafts, 0.0000u at Rest!)
++    lt_data = legs_data.tissue_data
++    if (
++        lt_data is None
++        and legs_data.nbr_offsets is not None
++        and legs_data.nbr_indices is not None
++    ):
++        lt_data = precompute_legs_tissue_data(
++            v_rest_in, m_data.bone_ids, m_data.bone_weights,
++            legs_data.nbr_offsets, legs_data.nbr_indices, rp,
++        )
++        legs_data.tissue_data = lt_data
++
++    if (
++        lt_data is not None
++        and len(lt_data.fascia_active_idx) > 0
++        and len(lt_data.fascia_rest_edge_len) > 0
++        and legs_data.nbr_offsets is not None
++        and legs_data.nbr_indices is not None
++    ):
++        pre_ln = compute_normals_numba(s_verts, m_data.sim_tris)
++        s_verts = apply_fascia_skin_slide_numba(
++            s_verts,
++            pre_ln,
++            legs_data.nbr_offsets,
++            legs_data.nbr_indices,
++            lt_data.fascia_rest_edge_len,
++            lt_data.fascia_active_idx,
++            lt_data.fascia_mobility,
++            2,
++            0.22,
++        )
++
++    # Stage 4c (Phase 89): Critically-Damped Gluteal/Thigh Soft-Tissue Dynamics (active ONLY when dt > 0.0!)
++    if (
++        dt > 1e-6
++        and tissue_state is not None
++        and lt_data is not None
++        and len(lt_data.soft_active_idx) > 0
++    ):
++        n_lv = len(s_verts)
++        if (
++            tissue_state.prev_kin_verts is None
++            or tissue_state.prev_kin_verts.shape != s_verts.shape
++            or tissue_state.disp is None
++            or tissue_state.vel is None
++        ):
++            tissue_state.prev_kin_verts = s_verts.copy()
++            tissue_state.disp = np.zeros((n_lv, 3), dtype=np.float32)
++            tissue_state.vel = np.zeros((n_lv, 3), dtype=np.float32)
++        else:
++            kin_lsnap = s_verts.copy()
++            dyn_ln = compute_normals_numba(s_verts, m_data.sim_tris)
++            s_verts = step_soft_tissue_dynamics_numba(
++                s_verts,
++                dyn_ln,
++                tissue_state.prev_kin_verts,
++                tissue_state.disp,
++                tissue_state.vel,
++                lt_data.soft_active_idx,
++                lt_data.soft_tissue_mass,
++                float(dt),
++                float(float(rp.leg_r) * 0.11),
++                4.0,
++                0.74,
++                0.30,
++            )
++            tissue_state.prev_kin_verts = kin_lsnap
++
+     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
+     ren_idx = m_data.render_sim_idx
+     return s_verts[ren_idx], s_norms[ren_idx]
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -793,6 +793,7 @@
+         *,
+         n_xpbd_iters: int = 4,
+         force: bool = True,
++        dt: float = 0.0,
+     ) -> Tuple[List[GL3DMesh], Any]:
+         """
+         Deforms (if `deformed` is None) and uploads every live 3D submesh onto GPU `GL3DMesh` objects.
+@@ -809,7 +810,7 @@
+             return self._cached_meshes, self._cached_deformed
+         st = self._ensure_gpu_state()
+         ch = self._character
+-        d = deformed if deformed is not None else ch.deform(n_xpbd_iters=int(n_xpbd_iters))
++        d = deformed if deformed is not None else ch.deform(n_xpbd_iters=int(n_xpbd_iters), dt=float(dt))
+ 
+         body = ch.body
+         garment = ch.garment if ch.include_garment else None
+@@ -953,6 +954,7 @@
+         shadows: bool = False,
+         n_xpbd_iters: int = 4,
+         sync_geometry: bool = True,
++        dt: float = 0.0,
+         target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+         distance_scale: float = 1.0,
+         light_azimuth_deg: float = 0.0,
+@@ -965,6 +967,7 @@
+             deformed=deformed,
+             n_xpbd_iters=n_xpbd_iters,
+             force=bool(sync_geometry),
++            dt=float(dt),
+         )
+         if not meshes:
+             return None
+diff --git a/tests/test_bare_body_3d.py b/tests/test_bare_body_3d.py
+--- a/tests/test_bare_body_3d.py
++++ b/tests/test_bare_body_3d.py
+@@ -260,3 +260,100 @@
+     v_no_psd, _, _, _, _, _, _ = deform_bare_body_3d(b, ch, apply_hand_psd=False)
+     kn_shift = float(np.max(np.linalg.norm(v_with_psd[b.psd_knuckle_idx] - v_no_psd[b.psd_knuckle_idx], axis=1)))
+     assert kn_shift > 0.20, f"Hand knuckle PSD failed to activate on curled fist ({kn_shift:.4f}u)"
++
++
++def test_phase89_fascia_skin_sliding_and_critically_damped_tissue_dynamics() -> None:
++    """Locks Phase 89: tangent-plane fascia skin sliding & unconditionally stable soft-tissue dynamics."""
++    from engine.characters.three_d.character import Character3D
++    from engine.characters.three_d.garment import _closest_point_on_tri_vec
++    from engine.characters.three_d.manifold import BONE_INDEX
++
++    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
++    rp = ch.rest_pose
++    b, lg, g = ch.body, ch.legs, ch.garment
++
++    # 1. Fascia mobility & soft-tissue mass masks strictly 0.0 on rigid landmarks (head, hands, shoes)
++    assert b.tissue_data is not None and b.tissue_data.fascia_mobility is not None
++    assert len(b.tissue_data.fascia_active_idx) > 200 and len(b.tissue_data.soft_active_idx) > 150
++    assert lg.tissue_data is not None and len(lg.tissue_data.fascia_active_idx) > 80 and len(lg.tissue_data.soft_active_idx) > 60
++    assert float(b.tissue_data.fascia_mobility[b.body_region_id == 5].max()) == 0.0, "Head must have 0 fascia mobility"
++    assert float(b.tissue_data.soft_tissue_mass[b.body_region_id == 5].max()) == 0.0, "Head must have 0 body soft mass"
++    assert float(b.tissue_data.fascia_mobility[(b.body_region_id == 3) | (b.body_region_id == 4)].max()) == 0.0
++    ank_y = float(rp.bone_heads[BONE_INDEX["foot_L"], 1])
++    shoe_m = lg.mesh.sim_verts[:, 1] < ank_y + float(rp.leg_r) * 0.65
++    assert float(lg.tissue_data.fascia_mobility[shoe_m].max()) == 0.0, "Shoes must have 0 fascia mobility"
++    assert float(lg.tissue_data.soft_tissue_mass[shoe_m].max()) == 0.0, "Shoes must have 0 soft tissue mass"
++
++    # 2. Exact rest-pose identity (< 1e-4u torso/head, < 1e-3u legs) with fascia sliding enabled!
++    ch.reset_pose()
++    d_rest = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4, dt=0.0)
++    b_rest = b.mesh.sim_verts[b.mesh.render_sim_idx].astype(np.float64)
++    l_rest = lg.mesh.sim_verts[lg.mesh.render_sim_idx].astype(np.float64)
++    reg_ren = b.body_region_id[b.mesh.render_sim_idx]
++    b_err = np.linalg.norm(d_rest.body_verts.astype(np.float64) - b_rest, axis=1)
++    l_err = np.linalg.norm(d_rest.legs_verts.astype(np.float64) - l_rest, axis=1)
++    assert float(b_err[(reg_ren == 0) | (reg_ren == 5)].max()) < 1e-4, "Torso/head fascia rest error != 0"
++    assert float(l_err.max()) < 1e-3, f"Legs fascia rest error too high ({l_err.max():.5f}u)"
++
++    # 3. Animated landing impact (`dt = 1/30`): inertial lag + bounded amplitude + ZERO garment poke-through!
++    dt = 1.0 / 30.0
++    ch.reset_pose().set_pelvis_offset(0.0, 0.0, 0.0)
++    _ = ch.deform(include_garment=False, include_hair=False, dt=dt)
++    ch.set_pelvis_offset(0.0, -5.0, 0.0)
++    _ = ch.deform(include_garment=False, include_hair=False, dt=dt)
++    ch.set_pelvis_offset(0.0, -10.0, 0.0)
++    d_impact = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4, dt=dt)
++    peak_body_disp = float(np.max(np.linalg.norm(ch._body_tissue_dyn.disp, axis=1)))
++    peak_legs_disp = float(np.max(np.linalg.norm(ch._legs_tissue_dyn.disp, axis=1)))
++    assert peak_body_disp > 0.15, f"Body soft-tissue impact lag too small ({peak_body_disp:.4f}u)"
++    assert peak_legs_disp > 0.10, f"Legs soft-tissue impact lag too small ({peak_legs_disp:.4f}u)"
++    assert peak_body_disp <= float(rp.arm_r) * 0.141, f"Body soft-tissue exceeded cap ({peak_body_disp:.4f}u)"
++    assert peak_legs_disp <= float(rp.leg_r) * 0.111, f"Legs soft-tissue exceeded cap ({peak_legs_disp:.4f}u)"
++
++    bt_sim = b.mesh.sim_tris
++    gv_s = np.empty((len(g.mesh.sim_verts), 3), dtype=np.float64)
++    gv_s[g.mesh.render_sim_idx] = d_impact.garment_verts
++    bv_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
++    bv_s[b.mesh.render_sim_idx] = d_impact.body_verts
++    bn_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
++    bn_s[b.mesh.render_sim_idx] = d_impact.body_norms
++    nbr_t = g.bind_nbr_tris
++    d2_n, bar_n = _closest_point_on_tri_vec(
++        gv_s[:, None, :], bv_s[bt_sim[nbr_t, 0]], bv_s[bt_sim[nbr_t, 1]], bv_s[bt_sim[nbr_t, 2]],
++    )
++    bj = np.argmin(d2_n, axis=1)
++    rr = np.arange(len(gv_s))
++    bt_b = nbr_t[rr, bj]
++    bb_b = bar_n[rr, bj]
++    va, vb, vc = bt_sim[bt_b, 0], bt_sim[bt_b, 1], bt_sim[bt_b, 2]
++    bp = bb_b[:, 0:1] * bv_s[va] + bb_b[:, 1:2] * bv_s[vb] + bb_b[:, 2:3] * bv_s[vc]
++    bn_i = bb_b[:, 0:1] * bn_s[va] + bb_b[:, 1:2] * bn_s[vb] + bb_b[:, 2:3] * bn_s[vc]
++    bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
++    min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
++    assert min_cl >= -0.02, f"Garment poke-through at peak soft-tissue impact ({min_cl:+.4f}u)"
++
++    # 4. Deterministic static mode (`dt=0.0`), 30-frame critically-damped settling, large-dt stability & reset (L0 fast)
++    ch0 = Character3D(CharacterPresets.athlete(), subdiv_levels=0, include_garment=False, include_hair=False)
++    ch0.reset_pose().pose_run(0.0, apply_root_motion=False)
++    d_sa = ch0.deform(include_garment=False, include_hair=False, dt=0.0)
++    ch0.reset_pose().pose_run(0.5, apply_root_motion=False)
++    _ = ch0.deform(include_garment=False, include_hair=False, dt=0.0)
++    ch0.reset_pose().pose_run(0.0, apply_root_motion=False)
++    d_sb = ch0.deform(include_garment=False, include_hair=False, dt=0.0)
++    assert float(np.max(np.linalg.norm(d_sa.body_verts - d_sb.body_verts, axis=1))) < 1e-5
++    assert float(np.max(np.linalg.norm(d_sa.legs_verts - d_sb.legs_verts, axis=1))) < 1e-5
++
++    ch0.reset_pose().set_pelvis_offset(0.0, 0.0, 0.0)
++    _ = ch0.deform(include_garment=False, include_hair=False, dt=dt)
++    ch0.set_pelvis_offset(0.0, -8.0, 0.0)
++    _ = ch0.deform(include_garment=False, include_hair=False, dt=dt)
++    for _ in range(30):
++        _ = ch0.deform(include_garment=False, include_hair=False, dt=dt)
++    assert float(np.max(np.linalg.norm(ch0._body_tissue_dyn.disp, axis=1))) < 0.02
++    assert float(np.max(np.linalg.norm(ch0._legs_tissue_dyn.disp, axis=1))) < 0.02
++
++    ch0.set_pelvis_offset(0.0, 0.0, 0.0)
++    d_big = ch0.deform(include_garment=False, include_hair=False, dt=0.25)
++    assert np.all(np.isfinite(d_big.body_verts)) and np.all(np.isfinite(d_big.legs_verts))
++    ch0.reset_dynamics()
++    assert ch0._body_tissue_dyn.disp is None and ch0._legs_tissue_dyn.disp is None

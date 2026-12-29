@@ -13,6 +13,13 @@ import numpy as np
 import skia
 
 from engine.core.surface import Surface, _parse_color
+from .anatomy_tissue import (
+    LegsTissueData,
+    TissueDynamicsState,
+    apply_fascia_skin_slide_numba,
+    precompute_legs_tissue_data,
+    step_soft_tissue_dynamics_numba,
+)
 from .cor_skinning import (
     apply_leg_anatomy_numba,
     precompute_cor_pivots,
@@ -87,6 +94,7 @@ class ConnectedLegsData:
     cor_pivots: Optional[np.ndarray] = None
     has_cor: Optional[np.ndarray] = None
     delta_mush: Optional[DeltaMushData] = None
+    tissue_data: Optional[LegsTissueData] = None
 
 
 def _cap_16gon_quads(
@@ -522,9 +530,11 @@ def _build_single_leg_and_shoe(
         (upper_thigh_y,      rx_lat_top,       rx_med_top * cc_c,   rz_f_top,    rz_b_top,    0.0,       0.0,                 "glute_tuck",   {t_b: 0.46, tw_b: 0.34, pel_b: 0.20}, 0.74, 0.96, False),
         (hp[1] - ul * 0.44,  rx_lat_mid,       rx_med_mid * cc_c,   rz_f_mid,    rz_b_mid,    lr * 0.07, -m_lat * lr * 0.015, "",             {t_b: 0.84, tw_b: 0.16},              0.84, 0.99, False),
         (hp[1] - ul * 0.72,  rx_lat_low,       rx_med_low * cc_c,   rz_f_low,    rz_b_low,    lr * 0.03, -m_lat * lr * 0.024, "",             {t_b: 1.00},                          0.82, 1.00, False),
-        (kp_y + ul * 0.13,   rx_lat_ksup,      rx_med_ksup * cc_c,  rz_f_ksup,   rz_b_ksup,   lr * 0.02, -m_lat * lr * 0.025, "",             {t_b: 0.76, s_b: 0.24},               0.70, 1.00, False),
+        (kp_y + ul * 0.14,   rx_lat_ksup,      rx_med_ksup * cc_c,  rz_f_ksup,   rz_b_ksup,   lr * 0.02, -m_lat * lr * 0.025, "",             {t_b: 0.84, s_b: 0.16},               0.74, 1.00, False),
+        (kp_y + ul * 0.062,  0.52 * rx_lat_ksup + 0.48 * rx_lat_knee, (0.52 * rx_med_ksup + 0.48 * rx_med_knee) * cc_c, 0.50 * rz_f_ksup + 0.50 * rz_f_knee, 0.50 * rz_b_ksup + 0.50 * rz_b_knee, lr * 0.018, -m_lat * lr * 0.024, "", {t_b: 0.67, s_b: 0.33}, 0.64, 1.00, False),
         (kp_y,               rx_lat_knee,      rx_med_knee * cc_c,  rz_f_knee,   rz_b_knee,   lr * 0.015, -m_lat * lr * 0.024, "knee_patella",{t_b: 0.50, s_b: 0.50},               0.58, 1.00, False),
-        (kp_y - ll * 0.14,   rx_lat_kinf,      rx_med_kinf * cc_c,  rz_f_kinf,   rz_b_kinf,   0.0,       -m_lat * lr * 0.020, "",             {t_b: 0.24, s_b: 0.76},               0.70, 1.00, False),
+        (kp_y - ll * 0.065,  0.50 * rx_lat_knee + 0.50 * rx_lat_kinf, (0.50 * rx_med_knee + 0.50 * rx_med_kinf) * cc_c, 0.50 * rz_f_knee + 0.50 * rz_f_kinf, 0.50 * rz_b_knee + 0.50 * rz_b_kinf, lr * 0.008, -m_lat * lr * 0.022, "", {t_b: 0.33, s_b: 0.67}, 0.64, 1.00, False),
+        (kp_y - ll * 0.145,  rx_lat_kinf,      rx_med_kinf * cc_c,  rz_f_kinf,   rz_b_kinf,   0.0,       -m_lat * lr * 0.020, "",             {t_b: 0.16, s_b: 0.84},               0.74, 1.00, False),
         (kp_y - ll * 0.29,   rx_lat_calfu,     rx_med_calfu * cc_c, rz_f_calfu,  rz_b_calfu,  0.0,       -m_lat * lr * 0.012, "calf_up",      {s_b: 1.00},                          0.84, 1.00, False),
         (kp_y - ll * 0.44,   rx_lat_calfl,     rx_med_calfl * cc_c, rz_f_calfl,  rz_b_calfl,  0.0,       -m_lat * lr * 0.008, "",             {s_b: 1.00},                          0.86, 1.00, False),
         (kp_y - ll * 0.68,   rx_lat_shin,      rx_med_shin * cc_c,  rz_f_shin,   rz_b_shin,   0.0,       -m_lat * lr * 0.004, "",             {s_b: 1.00},                          0.88, 1.00, False),
@@ -1432,6 +1442,10 @@ def build_connected_legs(
         mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_w_lg,
         n_iters=6, lam=0.45, crease_vert_mask=(dm_w_lg > 0.08) & (np.abs(mesh.sim_verts[:, 1] - float(rest.bone_heads[BONE_INDEX['shin_L'], 1])) < float(rest.uleg_len) * 0.28),
     )
+    legs_tissue = precompute_legs_tissue_data(
+        mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest,
+        body_type=getattr(config, "body_type", None) if config is not None else None,
+    )
 
     return ConnectedLegsData(
         mesh=mesh,
@@ -1455,6 +1469,7 @@ def build_connected_legs(
         cor_pivots=cor_pivots,
         has_cor=has_cor,
         delta_mush=delta_mush_lg,
+        tissue_data=legs_tissue,
     )
 
 
@@ -1485,6 +1500,8 @@ def deform_connected_legs(
     dq_r: Optional[np.ndarray] = None,
     dq_d: Optional[np.ndarray] = None,
     posed_quats: Optional[np.ndarray] = None,
+    dt: float = 0.0,
+    tissue_state: Optional[TissueDynamicsState] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Unified Pixar/Disney Lower-Body Deformer (Phase 86):
@@ -1716,6 +1733,75 @@ def deform_connected_legs(
 
     if dm_data is not None and len(dm_data.crease_edges) > 0 and max_kn_th > 0.25:
         s_verts = relax_sharp_joint_creases_numba(s_verts, dm_data.crease_edges, 0.7660, 8, 0.34)
+
+    # Stage 4b (Phase 89): Hip/Glute Tangent-Plane Fascia Skin Slide (0.0 on shoes & rigid shafts, 0.0000u at Rest!)
+    lt_data = legs_data.tissue_data
+    if (
+        lt_data is None
+        and legs_data.nbr_offsets is not None
+        and legs_data.nbr_indices is not None
+    ):
+        lt_data = precompute_legs_tissue_data(
+            v_rest_in, m_data.bone_ids, m_data.bone_weights,
+            legs_data.nbr_offsets, legs_data.nbr_indices, rp,
+        )
+        legs_data.tissue_data = lt_data
+
+    if (
+        lt_data is not None
+        and len(lt_data.fascia_active_idx) > 0
+        and len(lt_data.fascia_rest_edge_len) > 0
+        and legs_data.nbr_offsets is not None
+        and legs_data.nbr_indices is not None
+    ):
+        pre_ln = compute_normals_numba(s_verts, m_data.sim_tris)
+        s_verts = apply_fascia_skin_slide_numba(
+            s_verts,
+            pre_ln,
+            legs_data.nbr_offsets,
+            legs_data.nbr_indices,
+            lt_data.fascia_rest_edge_len,
+            lt_data.fascia_active_idx,
+            lt_data.fascia_mobility,
+            2,
+            0.22,
+        )
+
+    # Stage 4c (Phase 89): Critically-Damped Gluteal/Thigh Soft-Tissue Dynamics (active ONLY when dt > 0.0!)
+    if (
+        dt > 1e-6
+        and tissue_state is not None
+        and lt_data is not None
+        and len(lt_data.soft_active_idx) > 0
+    ):
+        n_lv = len(s_verts)
+        if (
+            tissue_state.prev_kin_verts is None
+            or tissue_state.prev_kin_verts.shape != s_verts.shape
+            or tissue_state.disp is None
+            or tissue_state.vel is None
+        ):
+            tissue_state.prev_kin_verts = s_verts.copy()
+            tissue_state.disp = np.zeros((n_lv, 3), dtype=np.float32)
+            tissue_state.vel = np.zeros((n_lv, 3), dtype=np.float32)
+        else:
+            kin_lsnap = s_verts.copy()
+            dyn_ln = compute_normals_numba(s_verts, m_data.sim_tris)
+            s_verts = step_soft_tissue_dynamics_numba(
+                s_verts,
+                dyn_ln,
+                tissue_state.prev_kin_verts,
+                tissue_state.disp,
+                tissue_state.vel,
+                lt_data.soft_active_idx,
+                lt_data.soft_tissue_mass,
+                float(dt),
+                float(float(rp.leg_r) * 0.11),
+                4.0,
+                0.74,
+                0.30,
+            )
+            tissue_state.prev_kin_verts = kin_lsnap
 
     s_norms = compute_normals_numba(s_verts, m_data.sim_tris)
     ren_idx = m_data.render_sim_idx

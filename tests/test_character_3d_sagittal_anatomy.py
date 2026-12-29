@@ -1167,3 +1167,173 @@ def test_phase86_unified_lower_body_cor_delta_mush_and_substep_cloth() -> None:
     bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
     min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
     assert min_cl >= -0.02, f"Multi-substep XPBD cloth poke-through on Sit+Raise+Elbow ({min_cl:+.4f}u)"
+
+
+def test_phase90_flush_zero_gap_elbow_sleeve_and_knee_contact() -> None:
+    """Locks Phase 90: zero see-through air gap & zero self-penetration when elbows & knees flex tightly."""
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.businessman(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    b, g, lg = ch.body, ch.garment, ch.legs
+
+    # 1. Bent bare elbow & suit sleeve at 125 deg: opposing flesh & cloth press flush (`gap <= 0.35u`, `n_pen == 0`!)
+    ch.reset_pose()
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 15.0, apply_mirror=False)
+    ji.set_angle("lower_arm_R", 0, 125.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    d = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+
+    S = d.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E = d.posed_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    W = d.posed_heads[BONE_INDEX["hand_R"]].astype(np.float64)
+    t1 = (E - S) / np.linalg.norm(E - S)
+    t2 = (W - E) / np.linalg.norm(W - E)
+    b_out = (t1 - t2) / np.linalg.norm(t1 - t2)
+    n_bis = (t1 + t2) / np.linalg.norm(t1 + t2)
+
+    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    ax0 = E0 - S0
+    L1 = float(np.linalg.norm(ax0))
+    ax0 /= L1
+
+    b_r0 = b.mesh.sim_verts[b.mesh.render_sim_idx].astype(np.float64)
+    b_reg = b.body_region_id[b.mesh.render_sim_idx]
+    m_br = b_reg == 2
+    dz_b = ((b_r0[m_br] - S0) @ ax0) - L1
+    rel_b = d.body_verts.astype(np.float64)[m_br] - E
+    pb_b, po_b = rel_b @ n_bis, rel_b @ b_out
+    mu_b = (dz_b < -1.5) & (po_b >= -10.0) & (po_b < -2.0)
+    ml_b = (dz_b > +1.5) & (po_b >= -10.0) & (po_b < -2.0)
+    bare_gap = float(pb_b[ml_b].min() - pb_b[mu_b].max())
+    bare_pen = int((pb_b[(dz_b < -2.0) & (po_b < 1.5)] > 0.15).sum()) + int((pb_b[(dz_b > 2.0) & (po_b < 1.5)] < -0.15).sum())
+    assert bare_gap <= 0.25, f"Bare elbow 125 deg still has visible air gap ({bare_gap:+.2f}u)"
+    assert bare_pen == 0, f"Bare elbow 125 deg self-penetrated ({bare_pen} verts)"
+
+    g_r0 = g.mesh.sim_verts[g.mesh.render_sim_idx].astype(np.float64)
+    m_gr = (g.region_tag[g.mesh.render_sim_idx] == 2) & (~g.is_lining[g.mesh.render_sim_idx])
+    dz_g = ((g_r0[m_gr] - S0) @ ax0) - L1
+    rel_g = d.garment_verts.astype(np.float64)[m_gr] - E
+    pb_g, po_g = rel_g @ n_bis, rel_g @ b_out
+    mu_g = (dz_g < -1.5) & (po_g >= -10.0) & (po_g < -2.0)
+    ml_g = (dz_g > +1.5) & (po_g >= -10.0) & (po_g < -2.0)
+    slv_gap = float(pb_g[ml_g].min() - pb_g[mu_g].max())
+    slv_pen = int((pb_g[(dz_g < -2.0) & (po_g < 1.5)] > 0.25).sum()) + int((pb_g[(dz_g > 2.0) & (po_g < 1.5)] < -0.25).sum())
+    assert slv_gap <= 0.55, f"Suit sleeve 125 deg still has visible air gap ({slv_gap:+.2f}u)"
+    assert slv_pen == 0, f"Suit sleeve 125 deg self-penetrated ({slv_pen} verts)"
+
+    # 2. Bent knee at 135 deg: flush hamstring-to-calf press (`gap <= 0.55u`, no +2.0u air gap!)
+    ch.reset_pose()
+    ch.set_bone_euler("thigh_L", rx_deg=-105.0)
+    ch.set_bone_euler("shin_L", rx_deg=135.0)
+    dk = ch.deform(include_garment=False, include_hair=False)
+    H = dk.posed_heads[BONE_INDEX["thigh_L"]].astype(np.float64)
+    K = dk.posed_heads[BONE_INDEX["shin_L"]].astype(np.float64)
+    A = dk.posed_heads[BONE_INDEX["foot_L"]].astype(np.float64)
+    tk1 = (K - H) / np.linalg.norm(K - H)
+    tk2 = (A - K) / np.linalg.norm(A - K)
+    bk_out = (tk1 - tk2) / np.linalg.norm(tk1 - tk2)
+    nk_bis = (tk1 + tk2) / np.linalg.norm(tk1 + tk2)
+    H0 = rp.bone_heads[BONE_INDEX["thigh_L"]].astype(np.float64)
+    K0 = rp.bone_heads[BONE_INDEX["shin_L"]].astype(np.float64)
+    ax_k = K0 - H0
+    L1_k = float(np.linalg.norm(ax_k))
+    ax_k /= L1_k
+    l_r0 = lg.mesh.sim_verts[lg.mesh.render_sim_idx].astype(np.float64)
+    m_ll = l_r0[:, 0] < -1.0
+    dz_l = ((l_r0[m_ll] - H0) @ ax_k) - L1_k
+    rel_l = dk.legs_verts.astype(np.float64)[m_ll] - K
+    pb_l, po_l = rel_l @ nk_bis, rel_l @ bk_out
+    mu_l = (dz_l < -1.5) & (po_l >= -14.0) & (po_l < -4.0)
+    ml_l = (dz_l > +1.5) & (po_l >= -14.0) & (po_l < -4.0)
+    knee_gap = float(pb_l[ml_l].min() - pb_l[mu_l].max())
+    assert knee_gap <= 0.55, f"Knee 135 deg still has visible air gap ({knee_gap:+.2f}u)"
+
+
+def test_phase91_pixar_smooth_joint_compression_and_monotonic_creases() -> None:
+    """Locks Phase 91: C-inf smooth bare elbow pillows (<75 deg inner crease) & strictly monotonic 5-ring knee (zero slot)."""
+    from collections import defaultdict
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=False, include_hair=False)
+    rp = ch.rest_pose
+    b, lg = ch.body, ch.legs
+    m, lm = b.mesh, lg.mesh
+
+    # 1. Exact rest-pose identity (< 1e-3u)
+    ch.reset_pose()
+    d_rest = ch.deform(include_garment=False, include_hair=False)
+    b_r0 = m.sim_verts[m.render_sim_idx].astype(np.float64)
+    l_r0 = lm.sim_verts[lm.render_sim_idx].astype(np.float64)
+    b_reg = b.body_region_id[m.render_sim_idx]
+    assert float(np.linalg.norm(d_rest.body_verts.astype(np.float64)[b_reg <= 2] - b_r0[b_reg <= 2], axis=1).max()) < 1e-3
+    assert float(np.linalg.norm(d_rest.legs_verts.astype(np.float64) - l_r0, axis=1).max()) < 1e-3
+
+    # 2. Athlete bare elbow at 120 deg: smooth inner crease (<75 deg, down from 156 deg!), smooth outer (<45 deg)
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 5.0, apply_mirror=False)
+    ji.set_angle("lower_arm_R", 0, 120.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    d120 = ch.deform(include_garment=False, include_hair=False)
+    bv = d120.body_verts.astype(np.float64)
+    S = d120.posed_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E = d120.posed_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    W = d120.posed_heads[BONE_INDEX["hand_R"]].astype(np.float64)
+    t1 = (E - S) / np.linalg.norm(E - S)
+    t2 = (W - E) / np.linalg.norm(W - E)
+    b_out = (t1 - t2) / np.linalg.norm(t1 - t2)
+
+    bt = m.render_tris
+    ts = bt[(b_reg[bt[:, 0]] == 2) & (b_reg[bt[:, 1]] == 2) & (b_reg[bt[:, 2]] == 2)]
+    fn = np.cross(bv[ts[:, 1]] - bv[ts[:, 0]], bv[ts[:, 2]] - bv[ts[:, 0]])
+    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+    e2t = defaultdict(list)
+    for ti, (a, c1, c2) in enumerate(ts):
+        for u, v in ((a, c1), (c1, c2), (c2, a)):
+            e2t[(min(u, v), max(u, v))].append(ti)
+    in_max, out_max = 0.0, 0.0
+    for (u, v), tl in e2t.items():
+        if len(tl) == 2:
+            pm = 0.5 * (bv[u] + bv[v]) - E
+            if np.linalg.norm(pm) < 20.0:
+                ang = float(np.degrees(np.arccos(np.clip(np.dot(fn[tl[0]], fn[tl[1]]), -1.0, 1.0))))
+                if float(pm @ b_out) < 0.0:
+                    in_max = max(in_max, ang)
+                else:
+                    out_max = max(out_max, ang)
+    assert in_max < 75.0, f"Bare elbow 120 deg inner crease still pinched ({in_max:.1f} deg >= 75.0)"
+    assert out_max < 45.0, f"Bare elbow 120 deg outer olecranon faceted ({out_max:.1f} deg >= 45.0)"
+
+    # 3. Bent knee at 115 deg: strictly monotonic centerline contact (ZERO horizontal trouser slot!)
+    ch.reset_pose()
+    ch.set_bone_euler("thigh_L", rx_deg=-90.0)
+    ch.set_bone_euler("shin_L", rx_deg=115.0)
+    dk = ch.deform(include_garment=False, include_hair=False)
+    lv = dk.legs_verts.astype(np.float64)
+    H = dk.posed_heads[BONE_INDEX["thigh_L"]].astype(np.float64)
+    K = dk.posed_heads[BONE_INDEX["shin_L"]].astype(np.float64)
+    A = dk.posed_heads[BONE_INDEX["foot_L"]].astype(np.float64)
+    tk1 = (K - H) / np.linalg.norm(K - H)
+    tk2 = (A - K) / np.linalg.norm(A - K)
+    bk_out = (tk1 - tk2) / np.linalg.norm(tk1 - tk2)
+    nk_bis = (tk1 + tk2) / np.linalg.norm(tk1 + tk2)
+    hk_ax = np.cross(tk1, tk2)
+    hk_ax /= np.linalg.norm(hk_ax)
+    H0 = rp.bone_heads[BONE_INDEX["thigh_L"]].astype(np.float64)
+    K0 = rp.bone_heads[BONE_INDEX["shin_L"]].astype(np.float64)
+    ax_k = K0 - H0
+    L1_k = float(np.linalg.norm(ax_k))
+    ax_k /= L1_k
+    m_ll = l_r0[:, 0] < -1.0
+    dz_l = ((l_r0[m_ll] - H0) @ ax_k) - L1_k
+    rel_l = lv[m_ll] - K
+    pb_l, po_l, pl_l = rel_l @ nk_bis, rel_l @ bk_out, rel_l @ hk_ax
+    m_ctr = (np.abs(pl_l) < 1.8) & (po_l < -4.0) & (np.abs(dz_l) < 11.5)
+    dz_c = dz_l[m_ctr]
+    pb_c = pb_l[m_ctr]
+    ring_bins = np.round(dz_c / 1.5) * 1.5
+    ring_pbs = [float(pb_c[np.abs(dz_c - rb) < 0.75].mean()) for rb in sorted(np.unique(ring_bins))]
+    for a_p, b_p in zip(ring_pbs[:-1], ring_pbs[1:]):
+        assert b_p >= a_p - 0.04, f"Non-monotonic knee pocket detected in centerline profile: {ring_pbs}"

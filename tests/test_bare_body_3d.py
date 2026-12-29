@@ -168,3 +168,192 @@ if __name__ == "__main__":
     test_bare_body_level0_closed_oriented_manifold_and_harmonic_weights()
     test_bare_body_subdiv2_multipose_armpit_smoothness_and_sdf()
     print("ALL BARE BODY PHASE-1 TESTS PASSED!")
+
+
+def test_phase88_scapula_breathing_muscle_tendon_and_hand_psd() -> None:
+    """Locks Phase 88: ribcage breathing, articulated scapula gliding, SCM neck cords, arm muscle & hand PSD."""
+    from engine.characters.three_d.character import Character3D
+    from engine.characters.three_d.garment import _closest_point_on_tri_vec
+    from engine.characters.three_d.pose import SkeletonPose3D
+    from engine.characters.three_d.viewer import JointInspectorState
+
+    # 1. Pose `breath` serialization, copy, slerp, & reset
+    p0 = SkeletonPose3D.identity()
+    p1 = SkeletonPose3D.identity()
+    p1.breath = 0.85
+    p_mid = p0.slerp(p1, 0.5)
+    assert abs(p_mid.breath - 0.425) < 1e-5
+    assert abs(SkeletonPose3D.from_dict(p1.to_dict()).breath - 0.85) < 1e-5
+    p1.reset()
+    assert p1.breath == 0.0
+
+    # 2. Exact rest-pose identity (< 1e-3u) + populated BodyTissueData & Hand PSD tables
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    b = ch.body
+    assert b.tissue_data is not None
+    assert b.tissue_data.muscle_scale >= 0.90
+    assert len(b.tissue_data.neck_idx) >= 20
+    assert len(b.psd_knuckle_idx) >= 30 and len(b.psd_crease_idx) >= 20 and len(b.psd_thenar_idx) >= 6
+
+    ch.reset_pose()
+    d_rest = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    b_rest = b.mesh.sim_verts[b.mesh.render_sim_idx].astype(np.float64)
+    rest_err = np.linalg.norm(d_rest.body_verts.astype(np.float64) - b_rest, axis=1)
+    reg_ren = b.body_region_id[b.mesh.render_sim_idx]
+    assert float(rest_err[(reg_ren == 0) | (reg_ren == 5)].max()) < 1e-4, "Torso/head must be bit-exact at rest"
+    assert float(rest_err.max()) < 5e-3, f"Full-body rest drift too high ({rest_err.max():.5f}u)"
+
+    # 3. 3-Axis Ribcage Breathing: inhale expands chest +Z & lateral ribs |X| while keeping head locked & 0 poke-through!
+    ch.reset_pose().set_breath(1.0)
+    d_in = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    bv_in = d_in.body_verts.astype(np.float64)
+    m_chest = (reg_ren == 0) & (b_rest[:, 2] > 6.0) & (b_rest[:, 1] > 4.0) & (b_rest[:, 1] < 24.0)
+    m_ribs = (reg_ren == 0) & (np.abs(b_rest[:, 0]) > 14.0) & (b_rest[:, 1] > -6.0) & (b_rest[:, 1] < 18.0)
+    m_head = reg_ren == 5
+    dz_chest = float(np.mean(bv_in[m_chest, 2] - b_rest[m_chest, 2]))
+    dx_ribs = float(np.mean(np.abs(bv_in[m_ribs, 0]) - np.abs(b_rest[m_ribs, 0])))
+    assert dz_chest > 0.65, f"Inhale anterior sternum expansion too weak ({dz_chest:.3f}u)"
+    assert dx_ribs > 0.35, f"Inhale bucket-handle lateral rib expansion too weak ({dx_ribs:.3f}u)"
+    assert float(np.max(np.linalg.norm(bv_in[m_head] - b_rest[m_head], axis=1))) < 1e-3, "Breathing must not drift head!"
+
+    g = ch.garment
+    bt_sim = b.mesh.sim_tris
+    gv_s = np.empty((len(g.mesh.sim_verts), 3), dtype=np.float64)
+    gv_s[g.mesh.render_sim_idx] = d_in.garment_verts
+    bv_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
+    bv_s[b.mesh.render_sim_idx] = d_in.body_verts
+    bn_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
+    bn_s[b.mesh.render_sim_idx] = d_in.body_norms
+    nbr_t = g.bind_nbr_tris
+    d2_n, bar_n = _closest_point_on_tri_vec(
+        gv_s[:, None, :], bv_s[bt_sim[nbr_t, 0]], bv_s[bt_sim[nbr_t, 1]], bv_s[bt_sim[nbr_t, 2]],
+    )
+    bj = np.argmin(d2_n, axis=1)
+    rr = np.arange(len(gv_s))
+    bt_b = nbr_t[rr, bj]
+    bb_b = bar_n[rr, bj]
+    va, vb, vc = bt_sim[bt_b, 0], bt_sim[bt_b, 1], bt_sim[bt_b, 2]
+    bp = bb_b[:, 0:1] * bv_s[va] + bb_b[:, 1:2] * bv_s[vb] + bb_b[:, 2:3] * bv_s[vc]
+    bn_i = bb_b[:, 0:1] * bn_s[va] + bb_b[:, 1:2] * bn_s[vb] + bb_b[:, 2:3] * bn_s[vc]
+    bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
+    min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
+    assert min_cl >= -0.02, f"Garment poke-through during deep inhale ({min_cl:+.4f}u)"
+
+    # 4. Contralateral SCM neck tendon tension on head turn (+40 deg right yaw activates LEFT SCM cord)
+    ch.reset_pose().set_bone_euler("head", ry_deg=40.0)
+    d_yaw = ch.deform(include_garment=False, include_hair=False)
+    assert np.all(np.isfinite(d_yaw.body_verts))
+
+    # 5. Articulated Scapula + Biceps/Deltoid + Hand Knuckle PSD on Overhead + Curl + Fist
+    ch.reset_pose()
+    ji = JointInspectorState()
+    ji.set_angle("upper_arm_R", 0, 125.0, apply_mirror=False)
+    ji.set_angle("lower_arm_R", 0, 105.0, apply_mirror=False)
+    ji.apply_to_pose(ch.pose, rp)
+    for fn in ("index_R", "middle_R", "ring_R", "pinky_R", "index_pip_R", "middle_pip_R"):
+        ch.set_bone_euler(fn, rz_deg=-75.0)
+    d_act = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4)
+    assert np.all(np.isfinite(d_act.body_verts)) and np.all(np.isfinite(d_act.garment_verts))
+
+    v_with_psd, _, _, _, _, _, _ = deform_bare_body_3d(b, ch, apply_hand_psd=True)
+    v_no_psd, _, _, _, _, _, _ = deform_bare_body_3d(b, ch, apply_hand_psd=False)
+    kn_shift = float(np.max(np.linalg.norm(v_with_psd[b.psd_knuckle_idx] - v_no_psd[b.psd_knuckle_idx], axis=1)))
+    assert kn_shift > 0.20, f"Hand knuckle PSD failed to activate on curled fist ({kn_shift:.4f}u)"
+
+
+def test_phase89_fascia_skin_sliding_and_critically_damped_tissue_dynamics() -> None:
+    """Locks Phase 89: tangent-plane fascia skin sliding & unconditionally stable soft-tissue dynamics."""
+    from engine.characters.three_d.character import Character3D
+    from engine.characters.three_d.garment import _closest_point_on_tri_vec
+    from engine.characters.three_d.manifold import BONE_INDEX
+
+    ch = Character3D(CharacterPresets.athlete(), subdiv_levels=1, include_garment=True, include_hair=False)
+    rp = ch.rest_pose
+    b, lg, g = ch.body, ch.legs, ch.garment
+
+    # 1. Fascia mobility & soft-tissue mass masks strictly 0.0 on rigid landmarks (head, hands, shoes)
+    assert b.tissue_data is not None and b.tissue_data.fascia_mobility is not None
+    assert len(b.tissue_data.fascia_active_idx) > 200 and len(b.tissue_data.soft_active_idx) > 150
+    assert lg.tissue_data is not None and len(lg.tissue_data.fascia_active_idx) > 80 and len(lg.tissue_data.soft_active_idx) > 60
+    assert float(b.tissue_data.fascia_mobility[b.body_region_id == 5].max()) == 0.0, "Head must have 0 fascia mobility"
+    assert float(b.tissue_data.soft_tissue_mass[b.body_region_id == 5].max()) == 0.0, "Head must have 0 body soft mass"
+    assert float(b.tissue_data.fascia_mobility[(b.body_region_id == 3) | (b.body_region_id == 4)].max()) == 0.0
+    ank_y = float(rp.bone_heads[BONE_INDEX["foot_L"], 1])
+    shoe_m = lg.mesh.sim_verts[:, 1] < ank_y + float(rp.leg_r) * 0.65
+    assert float(lg.tissue_data.fascia_mobility[shoe_m].max()) == 0.0, "Shoes must have 0 fascia mobility"
+    assert float(lg.tissue_data.soft_tissue_mass[shoe_m].max()) == 0.0, "Shoes must have 0 soft tissue mass"
+
+    # 2. Exact rest-pose identity (< 1e-4u torso/head, < 1e-3u legs) with fascia sliding enabled!
+    ch.reset_pose()
+    d_rest = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4, dt=0.0)
+    b_rest = b.mesh.sim_verts[b.mesh.render_sim_idx].astype(np.float64)
+    l_rest = lg.mesh.sim_verts[lg.mesh.render_sim_idx].astype(np.float64)
+    reg_ren = b.body_region_id[b.mesh.render_sim_idx]
+    b_err = np.linalg.norm(d_rest.body_verts.astype(np.float64) - b_rest, axis=1)
+    l_err = np.linalg.norm(d_rest.legs_verts.astype(np.float64) - l_rest, axis=1)
+    assert float(b_err[(reg_ren == 0) | (reg_ren == 5)].max()) < 1e-4, "Torso/head fascia rest error != 0"
+    assert float(l_err.max()) < 1e-3, f"Legs fascia rest error too high ({l_err.max():.5f}u)"
+
+    # 3. Animated landing impact (`dt = 1/30`): inertial lag + bounded amplitude + ZERO garment poke-through!
+    dt = 1.0 / 30.0
+    ch.reset_pose().set_pelvis_offset(0.0, 0.0, 0.0)
+    _ = ch.deform(include_garment=False, include_hair=False, dt=dt)
+    ch.set_pelvis_offset(0.0, -5.0, 0.0)
+    _ = ch.deform(include_garment=False, include_hair=False, dt=dt)
+    ch.set_pelvis_offset(0.0, -10.0, 0.0)
+    d_impact = ch.deform(include_garment=True, include_hair=False, n_xpbd_iters=4, dt=dt)
+    peak_body_disp = float(np.max(np.linalg.norm(ch._body_tissue_dyn.disp, axis=1)))
+    peak_legs_disp = float(np.max(np.linalg.norm(ch._legs_tissue_dyn.disp, axis=1)))
+    assert peak_body_disp > 0.15, f"Body soft-tissue impact lag too small ({peak_body_disp:.4f}u)"
+    assert peak_legs_disp > 0.10, f"Legs soft-tissue impact lag too small ({peak_legs_disp:.4f}u)"
+    assert peak_body_disp <= float(rp.arm_r) * 0.141, f"Body soft-tissue exceeded cap ({peak_body_disp:.4f}u)"
+    assert peak_legs_disp <= float(rp.leg_r) * 0.111, f"Legs soft-tissue exceeded cap ({peak_legs_disp:.4f}u)"
+
+    bt_sim = b.mesh.sim_tris
+    gv_s = np.empty((len(g.mesh.sim_verts), 3), dtype=np.float64)
+    gv_s[g.mesh.render_sim_idx] = d_impact.garment_verts
+    bv_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
+    bv_s[b.mesh.render_sim_idx] = d_impact.body_verts
+    bn_s = np.empty((len(b.mesh.sim_verts), 3), dtype=np.float64)
+    bn_s[b.mesh.render_sim_idx] = d_impact.body_norms
+    nbr_t = g.bind_nbr_tris
+    d2_n, bar_n = _closest_point_on_tri_vec(
+        gv_s[:, None, :], bv_s[bt_sim[nbr_t, 0]], bv_s[bt_sim[nbr_t, 1]], bv_s[bt_sim[nbr_t, 2]],
+    )
+    bj = np.argmin(d2_n, axis=1)
+    rr = np.arange(len(gv_s))
+    bt_b = nbr_t[rr, bj]
+    bb_b = bar_n[rr, bj]
+    va, vb, vc = bt_sim[bt_b, 0], bt_sim[bt_b, 1], bt_sim[bt_b, 2]
+    bp = bb_b[:, 0:1] * bv_s[va] + bb_b[:, 1:2] * bv_s[vb] + bb_b[:, 2:3] * bv_s[vc]
+    bn_i = bb_b[:, 0:1] * bn_s[va] + bb_b[:, 1:2] * bn_s[vb] + bb_b[:, 2:3] * bn_s[vc]
+    bn_i /= np.maximum(1e-6, np.linalg.norm(bn_i, axis=1, keepdims=True))
+    min_cl = float(np.min(np.einsum("ij,ij->i", gv_s - bp, bn_i) - g.bind_min_clear))
+    assert min_cl >= -0.02, f"Garment poke-through at peak soft-tissue impact ({min_cl:+.4f}u)"
+
+    # 4. Deterministic static mode (`dt=0.0`), 30-frame critically-damped settling, large-dt stability & reset (L0 fast)
+    ch0 = Character3D(CharacterPresets.athlete(), subdiv_levels=0, include_garment=False, include_hair=False)
+    ch0.reset_pose().pose_run(0.0, apply_root_motion=False)
+    d_sa = ch0.deform(include_garment=False, include_hair=False, dt=0.0)
+    ch0.reset_pose().pose_run(0.5, apply_root_motion=False)
+    _ = ch0.deform(include_garment=False, include_hair=False, dt=0.0)
+    ch0.reset_pose().pose_run(0.0, apply_root_motion=False)
+    d_sb = ch0.deform(include_garment=False, include_hair=False, dt=0.0)
+    assert float(np.max(np.linalg.norm(d_sa.body_verts - d_sb.body_verts, axis=1))) < 1e-5
+    assert float(np.max(np.linalg.norm(d_sa.legs_verts - d_sb.legs_verts, axis=1))) < 1e-5
+
+    ch0.reset_pose().set_pelvis_offset(0.0, 0.0, 0.0)
+    _ = ch0.deform(include_garment=False, include_hair=False, dt=dt)
+    ch0.set_pelvis_offset(0.0, -8.0, 0.0)
+    _ = ch0.deform(include_garment=False, include_hair=False, dt=dt)
+    for _ in range(30):
+        _ = ch0.deform(include_garment=False, include_hair=False, dt=dt)
+    assert float(np.max(np.linalg.norm(ch0._body_tissue_dyn.disp, axis=1))) < 0.02
+    assert float(np.max(np.linalg.norm(ch0._legs_tissue_dyn.disp, axis=1))) < 0.02
+
+    ch0.set_pelvis_offset(0.0, 0.0, 0.0)
+    d_big = ch0.deform(include_garment=False, include_hair=False, dt=0.25)
+    assert np.all(np.isfinite(d_big.body_verts)) and np.all(np.isfinite(d_big.legs_verts))
+    ch0.reset_dynamics()
+    assert ch0._body_tissue_dyn.disp is None and ch0._legs_tissue_dyn.disp is None

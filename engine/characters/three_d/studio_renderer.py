@@ -793,6 +793,7 @@ class Character3DRenderer:
         *,
         n_xpbd_iters: int = 4,
         force: bool = True,
+        dt: float = 0.0,
     ) -> Tuple[List[GL3DMesh], Any]:
         """
         Deforms (if `deformed` is None) and uploads every live 3D submesh onto GPU `GL3DMesh` objects.
@@ -809,7 +810,7 @@ class Character3DRenderer:
             return self._cached_meshes, self._cached_deformed
         st = self._ensure_gpu_state()
         ch = self._character
-        d = deformed if deformed is not None else ch.deform(n_xpbd_iters=int(n_xpbd_iters))
+        d = deformed if deformed is not None else ch.deform(n_xpbd_iters=int(n_xpbd_iters), dt=float(dt))
 
         body = ch.body
         garment = ch.garment if ch.include_garment else None
@@ -953,6 +954,7 @@ class Character3DRenderer:
         shadows: bool = False,
         n_xpbd_iters: int = 4,
         sync_geometry: bool = True,
+        dt: float = 0.0,
         target_offset: Tuple[float, float, float] = (0.0, 0.0, 0.0),
         distance_scale: float = 1.0,
         light_azimuth_deg: float = 0.0,
@@ -965,6 +967,7 @@ class Character3DRenderer:
             deformed=deformed,
             n_xpbd_iters=n_xpbd_iters,
             force=bool(sync_geometry),
+            dt=float(dt),
         )
         if not meshes:
             return None

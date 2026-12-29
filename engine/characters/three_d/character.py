@@ -16,6 +16,7 @@ import numpy as np
 from ..config import CharacterConfig
 from ..presets import CharacterPresets
 from ..types import Expression
+from .anatomy_tissue import TissueDynamicsState
 from .body import BareBodyData, build_bare_anatomical_body, compute_body_skin_normals, deform_bare_body_3d
 from .cloth_solver import deform_layered_garment_3d
 from .garment import GarmentShellData, build_garment_shell
@@ -136,6 +137,8 @@ class Character3D:
         self._legs: Optional[ConnectedLegsData] = None
         self._garment: Optional[GarmentShellData] = None
         self._studio_renderer: Optional[Any] = None
+        self._body_tissue_dyn: TissueDynamicsState = TissueDynamicsState()
+        self._legs_tissue_dyn: TissueDynamicsState = TissueDynamicsState()
 
     @classmethod
     def from_preset(
@@ -222,10 +225,17 @@ class Character3D:
 
     # ── Ergonomic 3D Locomotion & Articulation API ────────────────────────────
 
+    def reset_dynamics(self) -> "Character3D":
+        """Clears stateful soft-tissue inertia & velocity buffers cleanly."""
+        self._body_tissue_dyn.reset()
+        self._legs_tissue_dyn.reset()
+        return self
+
     def reset_pose(self) -> "Character3D":
         self.pose.reset()
         self.expression = Expression.NEUTRAL
         self._gaze_offset = (0.0, 0.0)
+        self.reset_dynamics()
         return self
 
     def set_root_position(self, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> "Character3D":
@@ -241,6 +251,11 @@ class Character3D:
     def set_pelvis_offset(self, x: float = 0.0, y: float = 0.0, z: float = 0.0) -> "Character3D":
         """Sets local pelvis translation relative to `root` (e.g., walk bob, crouch/sit drop)."""
         self.pose.pelvis_offset = np.array([float(x), float(y), float(z)], dtype=np.float32)
+        return self
+
+    def set_breath(self, breath: float = 0.0) -> "Character3D":
+        """Sets anatomical ribcage respiration phase `breath in [-1.0, +1.0]` (`0.0` = rest)."""
+        self.pose.breath = float(max(-1.0, min(1.0, float(breath))))
         return self
 
     def set_bone_quat(self, bone: Any, q: Sequence[float]) -> "Character3D":
@@ -748,6 +763,7 @@ class Character3D:
         include_garment: Optional[bool] = None,
         include_hair: Optional[bool] = None,
         n_xpbd_iters: int = 4,
+        dt: float = 0.0,
     ) -> DeformedCharacter3D:
         """
         Evaluates a single unified 60-bone skeletal pass and deforms all active 3D submeshes
@@ -762,12 +778,17 @@ class Character3D:
 
         posed_heads, _, _, _ = evaluate_skeleton_pose_3d_world(self.pose, self.rest_pose)
 
+        dt_f = float(dt)
         s_verts, posed_arm_pts, dq_r, dq_d, posed_quats, _, _ = deform_bare_body_3d(
             self._body, self, tilt_wrist_bone=True, apply_hand_psd=True,
+            dt=dt_f, tissue_state=self._body_tissue_dyn,
         )
         s_norms = compute_body_skin_normals(s_verts, self._body)
 
-        leg_v, leg_n = deform_connected_legs(self._legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats)
+        leg_v, leg_n = deform_connected_legs(
+            self._legs, self, dq_r=dq_r, dq_d=dq_d, posed_quats=posed_quats,
+            dt=dt_f, tissue_state=self._legs_tissue_dyn,
+        )
 
         is_w_head = bool(getattr(self._head, "is_welded", False))
         _h_skin_m = (self._body.body_region_id == 5) if is_w_head else None

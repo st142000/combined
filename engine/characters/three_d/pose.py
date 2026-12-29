@@ -256,6 +256,7 @@ class SkeletonPose3D:
     eye_yaw_R: float = 0.0
     eye_pitch_R: float = 0.0
     expression: Optional[Any] = None
+    breath: float = 0.0
 
     def __post_init__(self) -> None:
         self.root_pos = np.asarray(self.root_pos, dtype=np.float32).reshape(3).copy()
@@ -271,6 +272,7 @@ class SkeletonPose3D:
             lq = lq.copy()
         self.local_quats = lq
         self.blendshapes = {str(k): float(v) for k, v in self.blendshapes.items()}
+        self.breath = float(max(-1.0, min(1.0, float(self.breath))))
 
     @classmethod
     def identity(cls) -> "SkeletonPose3D":
@@ -290,6 +292,7 @@ class SkeletonPose3D:
             eye_yaw_R=float(self.eye_yaw_R),
             eye_pitch_R=float(self.eye_pitch_R),
             expression=self.expression,
+            breath=float(self.breath),
         )
 
     def reset(self) -> "SkeletonPose3D":
@@ -305,6 +308,7 @@ class SkeletonPose3D:
         self.eye_yaw_R = 0.0
         self.eye_pitch_R = 0.0
         self.expression = None
+        self.breath = 0.0
         return self
 
     def _resolve_bone_index(self, bone: Any) -> int:
@@ -373,6 +377,7 @@ class SkeletonPose3D:
             eye_yaw_R=(1.0 - t) * float(self.eye_yaw_R) + t * float(other.eye_yaw_R),
             eye_pitch_R=(1.0 - t) * float(self.eye_pitch_R) + t * float(other.eye_pitch_R),
             expression=other.expression if t >= 0.5 else self.expression,
+            breath=(1.0 - t) * float(self.breath) + t * float(other.breath),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -389,6 +394,7 @@ class SkeletonPose3D:
             "blendshapes": dict(self.blendshapes),
             "gaze_offset": [float(self.gaze_offset[0]), float(self.gaze_offset[1])],
             "eye_angles": [float(self.eye_yaw_L), float(self.eye_pitch_L), float(self.eye_yaw_R), float(self.eye_pitch_R)],
+            "breath": float(self.breath),
         }
 
     @classmethod
@@ -403,6 +409,7 @@ class SkeletonPose3D:
             eye_pitch_L=float((data.get("eye_angles") or (0.0, 0.0, 0.0, 0.0))[1]),
             eye_yaw_R=float((data.get("eye_angles") or (0.0, 0.0, 0.0, 0.0))[2]),
             eye_pitch_R=float((data.get("eye_angles") or (0.0, 0.0, 0.0, 0.0))[3]),
+            breath=float(data.get("breath", 0.0)),
         )
         for bname, qv in (data.get("bones") or {}).items():
             if bname in BONE_INDEX:
@@ -454,7 +461,7 @@ def evaluate_skeleton_pose_3d_world(
             if not _is_identity_quat(pose.local_quats[cb_c]):
                 continue
             qu_l = normalize_quat(pose.local_quats[ub_c])
-            if _is_identity_quat(qu_l):
+            if _is_identity_quat(qu_l) and abs(float(getattr(pose, "breath", 0.0))) <= 1e-4:
                 continue
             d0_c = rest.bone_dirs[ub_c].astype(np.float64)
             d0_c /= max(1e-8, float(np.linalg.norm(d0_c)))
@@ -464,9 +471,11 @@ def evaluate_skeleton_pose_3d_world(
             pro_fwd = max(0.0, float(d1_c[2] - d0_c[2]))
             el_deg = max(0.0, min(26.0, (el_rise - 0.18) * 28.0))
             pro_deg = max(0.0, min(18.0, (pro_fwd - 0.14) * 22.0))
-            if el_deg > 0.2 or pro_deg > 0.2:
+            breath_el = 1.35 * max(-1.0, min(1.0, float(getattr(pose, "breath", 0.0))))
+            el_tot = max(-1.5, min(26.5, el_deg + breath_el))
+            if abs(el_tot) > 0.08 or pro_deg > 0.2:
                 sx_c = -1.0 if is_l_c else 1.0
-                q_el = axis_angle_to_quat((0.0, 0.0, 1.0), sx_c * el_deg)
+                q_el = axis_angle_to_quat((0.0, 0.0, 1.0), sx_c * el_tot)
                 q_pr = axis_angle_to_quat((0.0, 1.0, 0.0), -sx_c * pro_deg)
                 q_cl_auto = normalize_quat(quat_mul(q_pr, q_el))
                 clav_override[cb_c] = q_cl_auto

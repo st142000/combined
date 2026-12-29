@@ -44,6 +44,15 @@ from .manifold import (
     compute_torso_depth_base,
 )
 from .._anatomy_specs import _get_shoulder_specs, get_neck_specs
+from .anatomy_tissue import (
+    BodyTissueData,
+    TissueDynamicsState,
+    apply_fascia_skin_slide_numba,
+    apply_ribcage_breathing_numba,
+    apply_scapula_and_torso_muscle_psd_numba,
+    precompute_body_tissue_data,
+    step_soft_tissue_dynamics_numba,
+)
 from .cor_skinning import (
     apply_elbow_bisector_contact_numba,
     precompute_cor_pivots,
@@ -171,6 +180,8 @@ class BareBodyData:
     cor_pivots: Optional[np.ndarray] = None
     has_cor: Optional[np.ndarray] = None
     delta_mush: Optional[DeltaMushData] = None
+    tissue_data: Optional[BodyTissueData] = None
+    elbow_crease_edges: Optional[np.ndarray] = None
 
 
 def _torso_ring_16_coords(
@@ -1458,7 +1469,8 @@ def build_bare_anatomical_body(
             (sh_pos + ax * (ul * 0.83),      ar * (0.840 + 0.015 * m_arm), ar * (0.792 + 0.010 * m_arm), ar * 0.775,                   {uarm_b: 0.94, larm_b: 0.06}, 1.00, False),
             (sh_pos + ax * (ul * 0.92),      ar * (0.818 + 0.015 * m_arm), ar * (0.776 + 0.008 * m_arm), ar * 0.748,                   {uarm_b: 0.76, larm_b: 0.24}, 1.00, False),
             (elb_pos,                        ar * (0.805 + 0.015 * m_arm), ar * (0.770 + 0.008 * m_arm), ar * 0.735,                   {uarm_b: 0.50, larm_b: 0.50}, 1.00, True),
-            (elb_pos + ax * (ll_eff * 0.10), ar * (0.810 + 0.020 * m_arm), ar * (0.768 + 0.010 * m_arm), ar * (0.735 + 0.015 * m_arm), {uarm_b: 0.22, larm_b: 0.78}, 1.00, True),
+            (elb_pos + ax * (ll_eff * 0.05), ar * (0.808 + 0.018 * m_arm), ar * (0.769 + 0.009 * m_arm), ar * (0.735 + 0.008 * m_arm), {uarm_b: 0.34, larm_b: 0.66}, 1.00, True),
+            (elb_pos + ax * (ll_eff * 0.12), ar * (0.810 + 0.020 * m_arm), ar * (0.768 + 0.010 * m_arm), ar * (0.735 + 0.015 * m_arm), {uarm_b: 0.16, larm_b: 0.84}, 1.00, True),
             (elb_pos + ax * (ll_eff * 0.22), ar * (0.798 + 0.022 * m_arm), ar * (0.750 + 0.012 * m_arm), ar * (0.715 + 0.020 * m_arm), {uarm_b: 0.04, larm_b: 0.86, twist_b: 0.10}, 1.00, True),
             (elb_pos + ax * (ll_eff * 0.44), ar * (0.708 + 0.018 * m_arm), ar * (0.670 + 0.012 * m_arm), ar * (0.615 + 0.015 * m_arm), _fore_mix(0.44),             1.00, True),
         ]
@@ -1998,6 +2010,20 @@ def build_bare_anatomical_body(
         mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_weights,
         n_iters=8, lam=0.50, crease_vert_mask=crease_mask,
     )
+    tissue_data = precompute_body_tissue_data(
+        mesh.sim_verts,
+        mesh.sim_normals,
+        mesh.bone_ids,
+        mesh.bone_weights,
+        body_region_id,
+        mesh.rest_pose,
+        float(y_nk_base),
+        float(y_nk_top),
+        body_type=getattr(config, "body_type", None) if config is not None else None,
+        fallback_arm_scale=float(0.65 + 0.35 * m_arm),
+        nbr_offsets=nbr_offsets,
+        nbr_indices=nbr_indices,
+    )
 
     return BareBodyData(
         mesh=mesh,
@@ -2033,20 +2059,20 @@ def build_bare_anatomical_body(
         armpit_fair_side=np.concatenate(pit_side_l) if pit_side_l else empty_i32,
         armpit_fair_pit_w=np.concatenate(pit_pw_l) if pit_pw_l else empty_f32,
         armpit_fair_top_w=np.concatenate(pit_tw_l) if pit_tw_l else empty_f32,
-        psd_knuckle_idx=empty_i32,
-        psd_knuckle_parent=empty_i32,
-        psd_knuckle_bone=empty_i32,
-        psd_knuckle_dir=empty_f32_3,
-        psd_knuckle_w=empty_f32,
-        psd_crease_idx=empty_i32,
-        psd_crease_parent=empty_i32,
-        psd_crease_bone=empty_i32,
-        psd_crease_dir=empty_f32_3,
-        psd_crease_w=empty_f32,
-        psd_thenar_idx=empty_i32,
-        psd_thenar_side=empty_i32,
-        psd_thenar_dir=empty_f32_3,
-        psd_thenar_w=empty_f32,
+        psd_knuckle_idx=tissue_data.psd_knuckle_idx,
+        psd_knuckle_parent=tissue_data.psd_knuckle_parent,
+        psd_knuckle_bone=tissue_data.psd_knuckle_bone,
+        psd_knuckle_dir=tissue_data.psd_knuckle_dir,
+        psd_knuckle_w=tissue_data.psd_knuckle_w,
+        psd_crease_idx=tissue_data.psd_crease_idx,
+        psd_crease_parent=tissue_data.psd_crease_parent,
+        psd_crease_bone=tissue_data.psd_crease_bone,
+        psd_crease_dir=tissue_data.psd_crease_dir,
+        psd_crease_w=tissue_data.psd_crease_w,
+        psd_thenar_idx=tissue_data.psd_thenar_idx,
+        psd_thenar_side=tissue_data.psd_thenar_side,
+        psd_thenar_dir=tissue_data.psd_thenar_dir,
+        psd_thenar_w=tissue_data.psd_thenar_w,
         elb_idx=np.concatenate(elb_idx_l) if elb_idx_l else empty_i32,
         elb_side=np.concatenate(elb_side_l) if elb_side_l else empty_i32,
         elb_s_rel=np.concatenate(elb_srel_l) if elb_srel_l else empty_f32,
@@ -2086,6 +2112,7 @@ def build_bare_anatomical_body(
         cor_pivots=cor_pivots,
         has_cor=has_cor,
         delta_mush=delta_mush,
+        tissue_data=tissue_data,
     )
 
 
@@ -2095,6 +2122,8 @@ def deform_bare_body_3d(
     *,
     tilt_wrist_bone: bool = True,
     apply_hand_psd: bool = True,
+    dt: float = 0.0,
+    tissue_state: Optional[TissueDynamicsState] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Studio-grade bare anatomical body deformation:
@@ -2277,10 +2306,234 @@ def deform_bare_body_3d(
         s_verts, m_data.sim_verts, body.body_region_id, arm_frames, ar, 0,
     )
 
+    t_data = body.tissue_data
+    if t_data is None or t_data.fascia_mobility is None:
+        t_data = precompute_body_tissue_data(
+            m_data.sim_verts, m_data.sim_normals, m_data.bone_ids, m_data.bone_weights,
+            body.body_region_id, rp, float(body.neck_base_y), float(body.neck_top_y),
+            fallback_arm_scale=float(body.arm_muscle_scale),
+            nbr_offsets=body.nbr_offsets,
+            nbr_indices=body.nbr_indices,
+        )
+        body.tissue_data = t_data
+
+    # Stage 3b (Phase 88): 3-Axis Anatomical Ribcage Breathing (0.0000u when breath == 0.0!)
+    pose_obj = getattr(rig, "pose", rig)
+    breath_val = float(getattr(pose_obj, "breath", 0.0))
+    if abs(breath_val) > 1e-4:
+        s_verts = apply_ribcage_breathing_numba(
+            s_verts,
+            m_data.sim_verts,
+            body.body_region_id,
+            chest_right.astype(np.float32),
+            chest_up.astype(np.float32),
+            chest_fwd.astype(np.float32),
+            float(rp.torso_w),
+            float(rp.torso_h),
+            body.sdf_torso_radii,
+            breath_val,
+        )
+
+    # Stage 3c (Phase 88): Articulated Scapula Gliding, Torso/Arm Muscle PSD & Contralateral SCM Neck Tendons
+    arm_psd_params = np.zeros((2, 6), dtype=np.float32)
+    arm_psd_frames = np.zeros((2, 8, 3), dtype=np.float32)
+    ch_r64 = chest_right.astype(np.float64)
+    ch_u64 = chest_up.astype(np.float64)
+    ch_f64 = chest_fwd.astype(np.float64)
+    for sd, u_k, l_k, h_k, ftw_k, sh_i, el_i, wr_i in (
+        (0, "upper_arm_L", "lower_arm_L", "hand_L", "forearm_twist_L", 0, 1, 6),
+        (1, "upper_arm_R", "lower_arm_R", "hand_R", "forearm_twist_R", 2, 3, 7),
+    ):
+        u_b, l_b, h_b, ftw_b = BONE_INDEX[u_k], BONE_INDEX[l_k], BONE_INDEX[h_k], BONE_INDEX[ftw_k]
+        S0 = rp.bone_heads[u_b].astype(np.float64)
+        E0 = rp.bone_heads[l_b].astype(np.float64)
+        W0 = rp.bone_heads[h_b].astype(np.float64)
+        ax0 = E0 - S0
+        L1 = max(1e-5, float(np.linalg.norm(ax0)))
+        ax0 /= L1
+        L2 = max(1e-5, float(np.linalg.norm(W0 - E0)))
+
+        S = posed_arm_pts[sh_i].astype(np.float64)
+        E = posed_arm_pts[el_i].astype(np.float64)
+        W = posed_arm_pts[wr_i].astype(np.float64)
+        t1 = E - S
+        t1 /= max(1e-5, float(np.linalg.norm(t1)))
+        t2 = W - E
+        t2 /= max(1e-5, float(np.linalg.norm(t2)))
+
+        ax0_ch = _quat_rotate_vec(sc_q, ax0.astype(np.float32)).astype(np.float64)
+        ax0_ch /= max(1e-8, float(np.linalg.norm(ax0_ch)))
+        el_rise = float(np.dot(t1 - ax0_ch, ch_u64))
+        fwd_pro = float(np.dot(t1 - ax0_ch, ch_f64))
+        elev_act = max(0.0, min(1.0, (el_rise - 0.14) / 1.15))
+        elev_act = elev_act * elev_act * (3.0 - 2.0 * elev_act)
+        pro_act = max(0.0, min(1.0, (fwd_pro - 0.12) / 0.85))
+        pro_act = pro_act * pro_act * (3.0 - 2.0 * pro_act)
+        ret_act = max(0.0, min(1.0, (-fwd_pro - 0.10) / 0.65))
+        ret_act = ret_act * ret_act * (3.0 - 2.0 * ret_act)
+
+        elb_flex = math.acos(float(np.clip(np.dot(t1, t2), -0.99, 1.0)))
+        q_la = posed_quats[l_b].astype(np.float64)
+        q_ft = posed_quats[ftw_b].astype(np.float64)
+        dot_ft = min(1.0, abs(float(np.dot(q_la, q_ft))))
+        pron_rad = 2.0 * math.acos(dot_ft)
+        f_pron = max(0.0, min(1.0, (pron_rad - 0.10) / 0.90))
+
+        q_ua = posed_quats[u_b].astype(np.float32)
+        u_ant = _quat_rotate_vec(q_ua, np.array([0.0, 0.0, 1.0], dtype=np.float32)).astype(np.float64)
+        u_ant -= t1 * float(np.dot(u_ant, t1))
+        u_ant /= max(1e-8, float(np.linalg.norm(u_ant)))
+
+        u_sup = _quat_rotate_vec(q_ua, np.array([0.0, 1.0, 0.0], dtype=np.float32)).astype(np.float64)
+        u_sup -= t1 * float(np.dot(u_sup, t1))
+        u_sup /= max(1e-8, float(np.linalg.norm(u_sup)))
+
+        f_rad = _quat_rotate_vec(posed_quats[l_b].astype(np.float32), np.array([0.0, 0.65, 0.76], dtype=np.float32)).astype(np.float64)
+        f_rad -= t2 * float(np.dot(f_rad, t2))
+        f_rad /= max(1e-8, float(np.linalg.norm(f_rad)))
+
+        is_act = 1.0 if (elev_act > 1e-4 or pro_act > 1e-4 or ret_act > 1e-4 or elb_flex > 0.32 or f_pron > 1e-4) else 0.0
+        arm_psd_params[sd] = (elev_act, pro_act, ret_act, elb_flex, f_pron, is_act)
+        arm_psd_frames[sd, 0] = S0
+        arm_psd_frames[sd, 1] = ax0
+        arm_psd_frames[sd, 2] = E0
+        arm_psd_frames[sd, 3] = t1
+        arm_psd_frames[sd, 4] = u_ant
+        arm_psd_frames[sd, 5] = u_sup
+        arm_psd_frames[sd, 6] = f_rad
+        arm_psd_frames[sd, 7] = (L1, L2, 0.0)
+
+    q_hd = posed_quats[BONE_INDEX["head"]].astype(np.float32)
+    q_nk = posed_quats[BONE_INDEX["neck"]].astype(np.float32)
+    hd_fwd = _quat_rotate_vec(q_hd, np.array([0.0, 0.0, 1.0], dtype=np.float32)).astype(np.float64)
+    head_yaw_rad = math.atan2(float(np.dot(hd_fwd, ch_r64)), max(1e-5, float(np.dot(hd_fwd, ch_f64))))
+    head_pitch_rad = math.asin(float(np.clip(-float(np.dot(hd_fwd, ch_u64)), -1.0, 1.0)))
+
+    s_verts = apply_scapula_and_torso_muscle_psd_numba(
+        s_verts,
+        m_data.sim_verts,
+        body.body_region_id,
+        chest_right.astype(np.float32),
+        chest_up.astype(np.float32),
+        chest_fwd.astype(np.float32),
+        float(rp.torso_w),
+        float(rp.torso_h),
+        body.sdf_torso_radii,
+        ar,
+        float(t_data.muscle_scale),
+        arm_psd_params,
+        arm_psd_frames,
+        t_data.neck_idx,
+        t_data.neck_side,
+        t_data.neck_cord_w,
+        t_data.neck_rest_dir,
+        q_nk,
+        float(head_yaw_rad),
+        float(head_pitch_rad),
+    )
+
+    # Stage 3d (Phase 88): Re-wired Articulated Hand Knuckle, Palmar Crease & Thenar Pad PSD
+    if apply_hand_psd and len(t_data.psd_knuckle_idx) > 0:
+        s_verts = apply_hand_psd_numba(
+            s_verts,
+            posed_quats,
+            joint_flex_sin,
+            t_data.psd_knuckle_idx,
+            t_data.psd_knuckle_parent,
+            t_data.psd_knuckle_bone,
+            t_data.psd_knuckle_dir,
+            t_data.psd_knuckle_w,
+            t_data.psd_crease_idx,
+            t_data.psd_crease_parent,
+            t_data.psd_crease_bone,
+            t_data.psd_crease_dir,
+            t_data.psd_crease_w,
+            t_data.psd_thenar_idx,
+            t_data.psd_thenar_side,
+            t_data.psd_thenar_dir,
+            t_data.psd_thenar_w,
+            thenar_opp,
+            BONE_INDEX["hand_L"],
+            BONE_INDEX["hand_R"],
+        )
+
     # Stage 4: Dihedral-guided shoulder/axilla crease opener (0.0000u at Rest, <= 0.05u max shift),
+    # pose-gated inner-elbow-only pillow fairing (0.0 on outer olecranon & 0.0 at Rest!),
     # ribcage anti-clipping, & subtle hand fairing
     if len(dm_data.crease_edges) > 0:
         s_verts = relax_sharp_joint_creases_numba(s_verts, dm_data.crease_edges, 0.5299, 6, 0.30)
+
+    max_elb_th = max(float(arm_frames[0, 6, 2]), float(arm_frames[1, 6, 2]))
+    if max_elb_th > 0.55 and len(body.nbr_offsets) == len(s_verts) + 1:
+        elb_fair_w = np.zeros(len(s_verts), dtype=np.float32)
+        for sd_e in range(2):
+            th_e = float(arm_frames[sd_e, 6, 2])
+            if arm_frames[sd_e, 7, 0] < 0.5 or th_e <= 0.55:
+                continue
+            reg_e = 1 if sd_e == 0 else 2
+            m_re = body.body_region_id == reg_e
+            if not np.any(m_re):
+                continue
+            S0_e = arm_frames[sd_e, 0].astype(np.float64)
+            ax0_e = arm_frames[sd_e, 1].astype(np.float64)
+            E_e = arm_frames[sd_e, 2].astype(np.float64)
+            bo_e = arm_frames[sd_e, 3].astype(np.float64)
+            L1_e = float(arm_frames[sd_e, 6, 0])
+            idx_e = np.nonzero(m_re)[0]
+            dz_e = ((m_data.sim_verts[idx_e].astype(np.float64) - S0_e[None, :]) @ ax0_e) - L1_e
+            po_e = (s_verts[idx_e].astype(np.float64) - E_e[None, :]) @ bo_e
+            u_dz = np.clip(1.0 - np.abs(dz_e) / max(1e-4, ar * 1.45), 0.0, 1.0)
+            w_dz = u_dz * u_dz * (3.0 - 2.0 * u_dz)
+            u_po = np.clip((0.12 * ar - po_e) / max(1e-4, 0.45 * ar), 0.0, 1.0)
+            w_po = u_po * u_po * (3.0 - 2.0 * u_po)
+            u_th_e = min(1.0, (th_e - 0.55) / 0.85)
+            w_th_e = u_th_e * u_th_e * (3.0 - 2.0 * u_th_e)
+            elb_fair_w[idx_e] = (0.78 * w_th_e * w_dz * w_po).astype(np.float32)
+        if float(elb_fair_w.max()) > 1e-3:
+            n_ef = 14 if max_elb_th > 1.55 else 8
+            s_verts = taubin_smooth_numba(
+                s_verts, body.nbr_offsets, body.nbr_indices, elb_fair_w, n_ef, 0.42, -0.30,
+            )
+            e_ce = body.elbow_crease_edges
+            if e_ce is None:
+                e_mask = np.zeros(len(s_verts), dtype=bool)
+                for reg_c, ub_c, lb_c in (
+                    (1, BONE_INDEX["upper_arm_L"], BONE_INDEX["lower_arm_L"]),
+                    (2, BONE_INDEX["upper_arm_R"], BONE_INDEX["lower_arm_R"]),
+                ):
+                    m_c = body.body_region_id == reg_c
+                    if np.any(m_c):
+                        s0_c = rp.bone_heads[ub_c].astype(np.float64)
+                        ax_c = rp.bone_heads[lb_c].astype(np.float64) - s0_c
+                        l1_c = max(1e-5, float(np.linalg.norm(ax_c)))
+                        ax_c /= l1_c
+                        idx_c = np.nonzero(m_c)[0]
+                        dz_c = ((m_data.sim_verts[idx_c].astype(np.float64) - s0_c[None, :]) @ ax_c) - l1_c
+                        e_mask[idx_c[np.abs(dz_c) < ar * 1.60]] = True
+                tris_b = m_data.sim_tris
+                t_keep = e_mask[tris_b[:, 0]] & e_mask[tris_b[:, 1]] & e_mask[tris_b[:, 2]]
+                t_sub = tris_b[t_keep]
+                e_ce = np.zeros((0, 4), dtype=np.int32)
+                if len(t_sub) > 0:
+                    all_e = np.vstack([t_sub[:, [0, 1]], t_sub[:, [1, 2]], t_sub[:, [2, 0]]])
+                    all_t = np.tile(np.arange(len(t_sub), dtype=np.int32), 3)
+                    lo_e = np.minimum(all_e[:, 0], all_e[:, 1])
+                    hi_e = np.maximum(all_e[:, 0], all_e[:, 1])
+                    keys_e = lo_e.astype(np.int64) * 1000000 + hi_e.astype(np.int64)
+                    ord_e = np.argsort(keys_e)
+                    ks_e, ts_e, los_e, his_e = keys_e[ord_e], all_t[ord_e], lo_e[ord_e], hi_e[ord_e]
+                    same_e = ks_e[:-1] == ks_e[1:]
+                    if np.any(same_e):
+                        u_a, v_a = los_e[:-1][same_e], his_e[:-1][same_e]
+                        t1_a, t2_a = ts_e[:-1][same_e], ts_e[1:][same_e]
+                        o1_a = np.sum(t_sub[t1_a], axis=1) - u_a - v_a
+                        o2_a = np.sum(t_sub[t2_a], axis=1) - u_a - v_a
+                        e_ce = np.column_stack([u_a, v_a, o1_a, o2_a]).astype(np.int32)
+                body.elbow_crease_edges = e_ce
+            if len(e_ce) > 0:
+                in_ok = (elb_fair_w[e_ce[:, 0]] > 0.12) & (elb_fair_w[e_ce[:, 1]] > 0.12)
+                if np.any(in_ok):
+                    s_verts = relax_sharp_joint_creases_numba(s_verts, e_ce[in_ok], 0.7071, 8, 0.34)
 
     s_verts = project_bare_arms_outside_ribcage_numba(
         s_verts, body.body_region_id, t_pos,
@@ -2291,6 +2544,64 @@ def deform_bare_body_3d(
         s_verts = taubin_smooth_numba(
             s_verts, body.nbr_offsets, body.nbr_indices, body.hand_fair_weights, 2, 0.20, -0.208,
         )
+
+    # Stage 4b (Phase 89): Tangent-Plane Membrane Strain-Equalizing Fascia Skin Slide (0.0000u at Rest!)
+    if (
+        t_data.fascia_active_idx is not None
+        and len(t_data.fascia_active_idx) > 0
+        and t_data.fascia_rest_edge_len is not None
+        and len(t_data.fascia_rest_edge_len) > 0
+        and len(body.nbr_offsets) == len(s_verts) + 1
+    ):
+        pre_n = compute_normals_numba(s_verts, m_data.sim_tris)
+        s_verts = apply_fascia_skin_slide_numba(
+            s_verts,
+            pre_n,
+            body.nbr_offsets,
+            body.nbr_indices,
+            t_data.fascia_rest_edge_len,
+            t_data.fascia_active_idx,
+            t_data.fascia_mobility,
+            3,
+            0.28,
+        )
+
+    # Stage 4c (Phase 89): Critically-Damped Soft-Tissue Dynamics (active ONLY when dt > 0.0!)
+    if (
+        dt > 1e-6
+        and tissue_state is not None
+        and t_data.soft_active_idx is not None
+        and len(t_data.soft_active_idx) > 0
+        and t_data.soft_tissue_mass is not None
+    ):
+        n_sv = len(s_verts)
+        if (
+            tissue_state.prev_kin_verts is None
+            or tissue_state.prev_kin_verts.shape != s_verts.shape
+            or tissue_state.disp is None
+            or tissue_state.vel is None
+        ):
+            tissue_state.prev_kin_verts = s_verts.copy()
+            tissue_state.disp = np.zeros((n_sv, 3), dtype=np.float32)
+            tissue_state.vel = np.zeros((n_sv, 3), dtype=np.float32)
+        else:
+            kin_snap = s_verts.copy()
+            dyn_n = compute_normals_numba(s_verts, m_data.sim_tris)
+            s_verts = step_soft_tissue_dynamics_numba(
+                s_verts,
+                dyn_n,
+                tissue_state.prev_kin_verts,
+                tissue_state.disp,
+                tissue_state.vel,
+                t_data.soft_active_idx,
+                t_data.soft_tissue_mass,
+                float(dt),
+                float(ar * 0.14),
+                4.2,
+                0.72,
+                0.34,
+            )
+            tissue_state.prev_kin_verts = kin_snap
 
     return s_verts, posed_arm_pts[:8], dq_r, dq_d, posed_quats, joint_flex_sin, thenar_opp
 
