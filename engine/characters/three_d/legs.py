@@ -37,6 +37,17 @@ from .delta_mush import (
     precompute_delta_mush,
     relax_sharp_joint_creases_numba,
 )
+from .bone_colliders import (
+    BoneColliderData,
+    apply_bone_collider_sliding_and_xpbd_skin_numba,
+    build_legs_bone_colliders,
+    evaluate_live_bone_colliders,
+)
+from .rbf_psd import (
+    RBFPoseSpaceData,
+    apply_rbf_psd_rest_numba,
+    build_legs_rbf_psd_data,
+)
 from .manifold import (
     BONE_INDEX,
     SkeletonRestPose,
@@ -107,6 +118,8 @@ class ConnectedLegsData:
     osd_indptr: Optional[np.ndarray] = None
     osd_indices: Optional[np.ndarray] = None
     osd_data: Optional[np.ndarray] = None
+    rbf_psd: Optional[RBFPoseSpaceData] = None
+    bone_colliders: Optional[BoneColliderData] = None
 
 
 def _cap_12gon_quads(
@@ -617,17 +630,26 @@ def _build_single_leg_and_shoe(
             out.append((-math.sin(th), math.cos(th)))
         return out
 
+    # Phase 103B: Asymmetric Knee Fan Loops around `kp_y` (stations 3, 4 proximal & 6, 7 distal):
+    # Widens anterior patella stretch quads (`uz > 0`) while aligning posterior popliteal fold loops (`uz < 0`)!
+    _kn_fan_map_t = {
+        3: +min(lr * 0.14, ul * 0.062 * 0.30),
+        4: +min(lr * 0.20, ul * 0.062 * 0.34),
+        6: -min(lr * 0.20, ll * 0.065 * 0.34),
+        7: -min(lr * 0.14, ll * 0.065 * 0.30),
+    }
     ang_blend = (0.38, 0.74, 1.0)
     for st_i, (y_v, rx_lat, rx_med, rz_f, rz_b, z_off, x_sh, tag, w_mix, teth, ao_l, is_rec) in enumerate(trouser_stations):
         ring: List[int] = []
         st_angs = _station_angles(ang_blend[st_i] if st_i < len(ang_blend) else 1.0)
+        kn_fan_t = _kn_fan_map_t.get(st_i, 0.0)
         for ux, uz in st_angs:
             lat_ux = ux * m_lat
             t_lat = 0.5 * (1.0 + math.sin(0.5 * math.pi * max(-1.0, min(1.0, lat_ux))))
             rx_eff = rx_med + (rx_lat - rx_med) * t_lat
             rz_eff = rz_f if uz >= 0.0 else rz_b
             dz_local = 0.0
-            dy_local = 0.0
+            dy_local = kn_fan_t * uz
             ao_mod = 1.0
             if tag == "glute_tuck" and uz < -0.25:
                 w_ig = ((-uz - 0.25) / 0.75) ** 1.4
@@ -1866,6 +1888,12 @@ def build_connected_legs(
             mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest,
             body_type=getattr(config, "body_type", None) if config is not None else None,
         )
+        legs_rbf_psd = build_legs_rbf_psd_data(
+            mesh.sim_verts, mesh.sim_normals, mesh.bone_ids, mesh.bone_weights, rest,
+        )
+        legs_bone_col = build_legs_bone_colliders(
+            mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest,
+        )
 
         osd_cage_rest_l: Optional[np.ndarray] = None
         osd_ip_l: Optional[np.ndarray] = None
@@ -1910,6 +1938,8 @@ def build_connected_legs(
             osd_indptr=osd_ip_l,
             osd_indices=osd_ix_l,
             osd_data=osd_dt_l,
+            rbf_psd=legs_rbf_psd,
+            bone_colliders=legs_bone_col,
         )
 
     eff_lvl = max(0, min(3, int(subdiv_levels)))
@@ -1950,6 +1980,8 @@ def build_connected_legs(
     fine_lg.has_cor = osd_cage_lg.has_cor
     fine_lg.delta_mush = osd_cage_lg.delta_mush
     fine_lg.tissue_data = osd_cage_lg.tissue_data
+    fine_lg.rbf_psd = osd_cage_lg.rbf_psd
+    fine_lg.bone_colliders = osd_cage_lg.bone_colliders
     return fine_lg
 
 
@@ -2065,8 +2097,27 @@ def deform_connected_legs(
         )
         legs_data.delta_mush = dm_data
 
+    # Stage 0 (Phase 102): Unified SO(3) Quaternion RBF Pose-Space Deformer in Rest Space BEFORE skinning!
+    v_skin_in = v_rest_in
+    rbf_lg = legs_data.rbf_psd
+    if rbf_lg is not None and len(rbf_lg.delta_vidx) > 0:
+        v_skin_in = apply_rbf_psd_rest_numba(
+            v_skin_in,
+            posed_quats,
+            rbf_lg.drv_parent,
+            rbf_lg.drv_child,
+            rbf_lg.drv_key_off,
+            rbf_lg.drv_gram_off,
+            rbf_lg.all_key_quats,
+            rbf_lg.all_sigmas,
+            rbf_lg.all_inv_gram,
+            rbf_lg.delta_offsets,
+            rbf_lg.delta_vidx,
+            rbf_lg.delta_vecs,
+        )
+
     s_verts = skin_cor_numba(
-        v_rest_in, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d, cor_pivots, has_cor,
+        v_skin_in, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d, cor_pivots, has_cor,
     )
 
     if (
@@ -2276,6 +2327,32 @@ def deform_connected_legs(
         if np.any(out_ce_m):
             s_verts = relax_sharp_joint_creases_numba(s_verts, ce_k[out_ce_m], 0.7660, 6, 0.30)
 
+    # Stage 4a-bone (Phase 103A): Pelvic Iliac & Bilateral Patella Bone-Collider Sliding + XPBD Elastic Shell (0.0000u at Rest!)
+    lbc = legs_data.bone_colliders
+    if lbc is not None and len(lbc.pair_vidx) > 0:
+        lbc_n = compute_normals_numba(s_verts, m_data.sim_tris)
+        lbc_c, lbc_ax = evaluate_live_bone_colliders(
+            lbc, None, posed_quats, rp, dq_r=dq_r, dq_d=dq_d,
+        )
+        s_verts = apply_bone_collider_sliding_and_xpbd_skin_numba(
+            s_verts,
+            lbc_n,
+            lbc_c,
+            lbc_ax,
+            lbc.col_radii,
+            lbc.pair_vidx,
+            lbc.pair_cidx,
+            lbc.pair_min_rho,
+            lbc.pair_stiff,
+            lbc.xpbd_active_idx,
+            lbc.xpbd_inv_mass,
+            lbc.xpbd_edge_u,
+            lbc.xpbd_edge_v,
+            lbc.xpbd_rest_len,
+            3,
+            0.08,
+        )
+
     # Stage 4b (Phase 89): Hip/Glute Tangent-Plane Fascia Skin Slide (0.0 on shoes & rigid shafts, 0.0000u at Rest!)
     lt_data = legs_data.tissue_data
     if (
@@ -2420,7 +2497,10 @@ def append_welded_bare_legs_and_feet_l0(
     zf_hip = z_jeans_f * 0.995
     zb_hip = z_jeans_b * 1.025
 
-    def _add_pel20(y_v: float, rx_o: float, rzf_v: float, rzb_v: float, xm: float, z_sh: float, glute_amp: float, cleft_amp: float, t_mix: float) -> List[int]:
+    def _add_pel20(
+        y_v: float, rx_o: float, rzf_v: float, rzb_v: float, xm: float, z_sh: float,
+        glute_amp: float, cleft_amp: float, t_mix: float, ing_slant: float = 0.0,
+    ) -> List[int]:
         def _back_relief(c_val: float, s_abs: float) -> float:
             if c_val >= 0.0 or (glute_amp <= 1e-5 and cleft_amp <= 1e-5):
                 return 0.0
@@ -2429,19 +2509,30 @@ def append_welded_bare_legs_and_feet_l0(
             w_cleft = math.exp(-((s_abs / 0.24) ** 2)) * ((-c_val) ** 1.35)
             return -rzb_v * glute_amp * w_lobe + rzb_v * cleft_amp * w_cleft
 
+        def _flow_dy(c_val: float, s_abs: float) -> float:
+            # Phase 103B: Diagonal inguinal ligament loop (`\ /` higher laterally at ASIS, lower at pubis)
+            # + rounded bilateral gluteal fold curve in back so hip flexion folds ALONG the quad loop!
+            if ing_slant <= 1e-6:
+                return 0.0
+            if c_val >= 0.0:
+                return ing_slant * (1.10 * s_abs - 0.48) * (c_val ** 1.10)
+            lobe_w = math.exp(-(((s_abs - 0.54) / 0.34) ** 2))
+            return ing_slant * (0.42 * (s_abs ** 1.35) - 0.34 * lobe_w) * ((-c_val) ** 1.10)
+
         coords: List[Tuple[float, float, float]] = [(0.0, 0.0, 0.0)] * 20
         weights: List[Dict[int, float]] = [{}] * 20
-        coords[0] = (0.0, y_v - th * 0.008, rzf_v * 0.96 + z_sh)
+        s_mid = min(0.35, xm / max(1e-4, rx_o))
+        coords[0] = (0.0, y_v - th * 0.008 + _flow_dy(1.0, 0.0), rzf_v * 0.96 + z_sh)
         weights[0] = {pel_b: 1.0}
-        coords[1] = (xm, y_v, rzf_v * 0.99 + z_sh)
+        coords[1] = (xm, y_v + _flow_dy(0.98, s_mid), rzf_v * 0.99 + z_sh)
         weights[1] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
-        coords[19] = (-xm, y_v, rzf_v * 0.99 + z_sh)
+        coords[19] = (-xm, y_v + _flow_dy(0.98, s_mid), rzf_v * 0.99 + z_sh)
         weights[19] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
-        coords[10] = (0.0, y_v, -rzb_v * (1.0 - cleft_amp * 0.85) + z_sh)
+        coords[10] = (0.0, y_v + _flow_dy(-1.0, 0.0), -rzb_v * (1.0 - cleft_amp * 0.85) + z_sh)
         weights[10] = {pel_b: 1.0}
-        coords[9] = (xm, y_v, -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
+        coords[9] = (xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
         weights[9] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
-        coords[11] = (-xm, y_v, -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
+        coords[11] = (-xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
         weights[11] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
         for k_r0, k_p, side_b in (
             (1, 2, tr_b), (2, 3, tr_b), (3, 4, tr_b), (4, 5, tr_b), (5, 6, tr_b), (6, 7, tr_b), (7, 8, tr_b),
@@ -2452,7 +2543,7 @@ def append_welded_bare_legs_and_feet_l0(
             px = rx_o * math.copysign(abs(s_p) ** 0.94, s_p)
             dz_g = _back_relief(c_p, abs(s_p))
             pz = (rzf_v if c_p >= 0.0 else rzb_v) * math.copysign(abs(c_p) ** 0.94, c_p) + dz_g + z_sh
-            coords[k_p] = (px, y_v, pz)
+            coords[k_p] = (px, y_v + _flow_dy(c_p, abs(s_p)), pz)
             weights[k_p] = {pel_b: 1.0 - t_mix, side_b: t_mix} if t_mix > 1e-4 else {pel_b: 1.0}
         return [builder.add_vert(pt, wm, tether=0.84, ao=1.0) for pt, wm in zip(coords, weights)]
 
@@ -2461,7 +2552,7 @@ def append_welded_bare_legs_and_feet_l0(
         builder.add_quad(a, b, c, d, zone=zn, uvs=[uv_fn(v) for v in (a, b, c, d)], is_skin=True)
 
     r0 = list(waist_ring_16)
-    r_pel = _add_pel20(-th * 0.495, x_hip * 1.005, zf_hip * 0.985, zb_hip * 1.020, x_mid, pel_z_shift, glute_amp=0.055, cleft_amp=0.045, t_mix=0.06)
+    r_pel = _add_pel20(-th * 0.495, x_hip * 1.005, zf_hip * 0.985, zb_hip * 1.020, x_mid, pel_z_shift, glute_amp=0.055, cleft_amp=0.045, t_mix=0.06, ing_slant=th * 0.014)
     _add_q(r_pel[18], r_pel[19], r0[0], r0[15], True)
     _add_q(r_pel[19], r_pel[0], r_pel[1], r0[0], True)
     _add_q(r_pel[1], r_pel[2], r0[1], r0[0], True)
@@ -2473,7 +2564,7 @@ def append_welded_bare_legs_and_feet_l0(
     for k in range(6):
         _add_q(r_pel[12 + k], r_pel[13 + k], r0[10 + k], r0[9 + k], k >= 4)
 
-    r_gl = _add_pel20(-th * 0.545, x_hip * 1.015, zf_hip * 0.960, zb_hip * 1.095, x_mid * 0.92, pel_z_shift, glute_amp=0.105, cleft_amp=0.095, t_mix=0.22)
+    r_gl = _add_pel20(-th * 0.545, x_hip * 1.015, zf_hip * 0.960, zb_hip * 1.095, x_mid * 0.92, pel_z_shift, glute_amp=0.105, cleft_amp=0.095, t_mix=0.22, ing_slant=th * 0.022)
     for i in range(20):
         j = (i + 1) % 20
         is_f = i in (16, 17, 18, 19, 0, 1, 2, 3)
@@ -2556,10 +2647,19 @@ def append_welded_bare_legs_and_feet_l0(
             (kp_y - ll * 0.84,                   rx_lat_hip * 0.52, min(max_med_safe * 0.58, rx_lat_hip * 0.50), zf_base * 0.46, zb_base * 0.45, 0.0,       {s_b: 0.94, f_b: 0.06}, ""),
             (ap_y + lr * 0.14,                   rx_lat_hip * 0.50, min(max_med_safe * 0.56, rx_lat_hip * 0.48), zf_base * 0.45, zb_base * 0.44, 0.0,       {s_b: 0.82, f_b: 0.18}, ""),
         ]
+        # Phase 103B: Asymmetric Knee Fan Loops (stations 3, 4 proximal & 6, 7 distal around `kp_y` at idx 5)
+        # + subtle diagonal inguinal/gluteal flow continuity on `glute_tuck` (idx 0)!
+        _kn_fan_map_b = {
+            3: +min(lr * 0.14, ul * 0.062 * 0.30),
+            4: +min(lr * 0.20, ul * 0.062 * 0.34),
+            6: -min(lr * 0.20, ll * 0.065 * 0.34),
+            7: -min(lr * 0.14, ll * 0.065 * 0.30),
+        }
         prev_r = list(portal)
         ang_blends = (0.40, 0.78, 1.0)
         for st_i, (y_v, rx_l, rx_m, rz_f, rz_b, z_off, w_mix, tag) in enumerate(leg_stations):
             st_a = _leg_angs(ang_blends[st_i] if st_i < len(ang_blends) else 1.0)
+            kn_fan_b = _kn_fan_map_b.get(st_i, 0.0)
             ring: List[int] = []
             for ux, uz in st_a:
                 lat_ux = ux * m_lat
@@ -2567,6 +2667,10 @@ def append_welded_bare_legs_and_feet_l0(
                 rx_eff = rx_m + (rx_l - rx_m) * t_lat
                 rz_eff = rz_f if uz >= 0.0 else rz_b
                 dz_loc = 0.0
+                dy_loc = kn_fan_b * uz
+                if tag == "glute_tuck":
+                    # Mirror damped diagonal inguinal tilt (higher laterally, lower medially in front)
+                    dy_loc += th * 0.011 * lat_ux * max(0.0, uz)
                 if tag == "glute_tuck" and uz < -0.25:
                     dz_loc += lr * 0.055 * (((-uz - 0.25) / 0.75) ** 1.4)
                 elif tag == "knee":
@@ -2594,7 +2698,7 @@ def append_welded_bare_legs_and_feet_l0(
                         w_mv[s_b] = w_se
                 else:
                     w_mv = w_mix
-                ring.append(builder.add_vert((float(hp[0]) + ux * rx_eff, y_v, uz * rz_eff + z_off + dz_loc), w_mv, tether=0.88, ao=1.0))
+                ring.append(builder.add_vert((float(hp[0]) + ux * rx_eff, y_v + dy_loc, uz * rz_eff + z_off + dz_loc), w_mv, tether=0.88, ao=1.0))
             for i in range(12):
                 j = (i + 1) % 12
                 is_f = (builder.verts[prev_r[i]][2] + builder.verts[ring[j]][2]) >= 0.0

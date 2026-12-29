@@ -1,0 +1,95 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -621,15 +621,15 @@
+         z_u = rel_s @ fwd_u
+         cand_dh = np.nonzero(
+             (w_sh_grp > 0.85)
+-            & (s_u > -ar * 0.85) & (s_u < ul * 0.34)
++            & (s_u > -ar * 0.85) & (s_u < ul * 0.26)
+             & (u_u > ar * 0.15)
+             & (np.abs(z_u) < ar * 1.15)
+         )[0]
+         for vi in cand_dh:
+-            ds = (float(s_u[vi]) - 0.12 * ul) / max(1e-4, 0.24 * ul)
++            ds = (float(s_u[vi]) - 0.04 * ul) / max(1e-4, 0.18 * ul)
+             du = max(0.0, min(1.0, (float(u_u[vi]) - 0.15 * ar) / max(1e-4, 0.55 * ar)))
+             dz = float(z_u[vi]) / max(1e-4, 0.85 * ar)
+-            w_d = 0.32 * math.exp(-0.5 * (ds * ds + dz * dz)) * (du * du * (3.0 - 2.0 * du))
++            w_d = 0.26 * math.exp(-0.5 * (ds * ds + dz * dz)) * (du * du * (3.0 - 2.0 * du))
+             _blend_in(int(vi), b_dh, w_d)
+ 
+         # 2. Pectoral fold helper (`pec_helper`): anterior chest-to-deltoid sweep
+@@ -1220,21 +1220,24 @@
+     bids_m[bids_m == BONE_INDEX["deltoid_helper_R"]] = BONE_INDEX["clavicle_R"]
+     bids_m[bids_m == BONE_INDEX["pec_helper_L"]] = sc_b
+     bids_m[bids_m == BONE_INDEX["pec_helper_R"]] = sc_b
++    stm_b = BONE_INDEX["spine_thoracic_mid"]
++    sl_b = BONE_INDEX["spine_lower"]
+     socket_anchors: List[Tuple[int, Tuple[int, ...], np.ndarray, float]] = [
+-        (u_l, (sc_b, BONE_INDEX["clavicle_L"]), rest_pose.bone_heads[u_l], 0.78),
+-        (u_r, (sc_b, BONE_INDEX["clavicle_R"]), rest_pose.bone_heads[u_r], 0.78),
++        (u_l, (sc_b, stm_b, sl_b, BONE_INDEX["clavicle_L"]), rest_pose.bone_heads[u_l], 0.78),
++        (u_r, (sc_b, stm_b, sl_b, BONE_INDEX["clavicle_R"]), rest_pose.bone_heads[u_r], 0.78),
+     ]
+     if include_legs:
+         t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
+         pel_b = BONE_INDEX["pelvis"]
++        sll_b = BONE_INDEX["spine_lumbar_low"]
+         for _bk in ("thigh_twist_L", "thigh_twist_prox_L", "thigh_twist_dist_L", "knee_helper_L"):
+             bids_m[bids_m == BONE_INDEX[_bk]] = t_l
+         for _bk in ("thigh_twist_R", "thigh_twist_prox_R", "thigh_twist_dist_R", "knee_helper_R"):
+             bids_m[bids_m == BONE_INDEX[_bk]] = t_r
+         for _bk in ("glute_helper_L", "glute_helper_R", "hip_flesh_helper_L", "hip_flesh_helper_R"):
+             bids_m[bids_m == BONE_INDEX[_bk]] = pel_b
+-        socket_anchors.append((t_l, (pel_b,), rest_pose.bone_heads[t_l], 0.72))
+-        socket_anchors.append((t_r, (pel_b,), rest_pose.bone_heads[t_r], 0.72))
++        socket_anchors.append((t_l, (pel_b, sll_b), rest_pose.bone_heads[t_l], 0.72))
++        socket_anchors.append((t_r, (pel_b, sll_b), rest_pose.bone_heads[t_r], 0.72))
+     return precompute_cor_pivots(
+         rest_verts, sim_tris, bids_m, bone_weights,
+         n_bones=len(rest_pose.bone_heads), sigma=0.10,
+diff --git a/engine/characters/three_d/pose.py b/engine/characters/three_d/pose.py
+--- a/engine/characters/three_d/pose.py
++++ b/engine/characters/three_d/pose.py
+@@ -523,10 +523,10 @@
+             d0_u = rest.bone_dirs[b_ua].astype(np.float64)
+             d1_u = quat_rotate_vec(q_ua_sw_cl, rest.bone_dirs[b_ua]).astype(np.float64)
+             el_d = max(0.0, float(d1_u[1] - d0_u[1]))
+-            if el_d > 0.15:
+-                u_el = min(1.0, (el_d - 0.15) / 1.15)
++            if el_d > 0.12:
++                u_el = min(1.0, (el_d - 0.12) / 1.05)
+                 w_el = u_el * u_el * (3.0 - 2.0 * u_el)
+-                lift_loc = np.array([-sx * 0.10 * ar * w_el, 0.18 * ar * w_el, 0.0], dtype=np.float32)
++                lift_loc = np.array([sx * 0.08 * ar * w_el, 0.28 * ar * w_el, 0.0], dtype=np.float32)
+                 p_dh = p_dh + quat_rotate_vec(q_cl, lift_loc)
+             posed_heads[b_dh] = p_dh.astype(np.float32)
+             posed_quats[b_dh] = q_dh
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -1718,6 +1718,8 @@
+     b_sc = BONE_INDEX["spine_chest"]
+     b_ua = BONE_INDEX["upper_arm_R"]
+     b_ut = BONE_INDEX["upper_arm_twist_R"]
++    b_utp = BONE_INDEX["upper_arm_twist_prox_R"]
++    b_utd = BONE_INDEX["upper_arm_twist_dist_R"]
+     S0 = rp.bone_heads[b_ua].astype(np.float64)
+     E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+     ax0 = E0 - S0
+@@ -1725,7 +1727,13 @@
+     ax0 /= L1
+     s_all = (sv0 - S0) @ ax0
+ 
+-    w_arm = np.sum(np.where((m.bone_ids == b_ua) | (m.bone_ids == b_ut), m.bone_weights, 0.0), axis=1)
++    w_arm = np.sum(
++        np.where(
++            (m.bone_ids == b_ua) | (m.bone_ids == b_ut) | (m.bone_ids == b_utp) | (m.bone_ids == b_utd),
++            m.bone_weights, 0.0,
++        ),
++        axis=1,
++    )
+     w_sc = np.sum(np.where(m.bone_ids == b_sc, m.bone_weights, 0.0), axis=1)
+ 
+     # 1. Broad muscular harmonic blend span (`>= 2.6 * arm_r`, up from frozen 1.71 * arm_r!)

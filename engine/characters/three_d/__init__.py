@@ -43,6 +43,21 @@ from .delta_mush import (
     build_legs_delta_mush_weights,
     precompute_delta_mush,
 )
+from .bone_colliders import (
+    BoneColliderData,
+    apply_bone_collider_sliding_and_xpbd_skin_numba,
+    build_body_bone_colliders,
+    build_legs_bone_colliders,
+    evaluate_live_bone_colliders,
+)
+from .rbf_psd import (
+    RBFJointDriver,
+    RBFPoseSpaceData,
+    apply_rbf_psd_rest_numba,
+    build_body_rbf_psd_data,
+    build_legs_rbf_psd_data,
+    evaluate_rbf_driver_weights_numba,
+)
 from .body import (
     BareBodyData,
     build_bare_anatomical_body,
@@ -236,6 +251,17 @@ __all__ = [
     "precompute_legs_tissue_data",
     "precompute_cor_pivots",
     "precompute_delta_mush",
+    "BoneColliderData",
+    "apply_bone_collider_sliding_and_xpbd_skin_numba",
+    "build_body_bone_colliders",
+    "build_legs_bone_colliders",
+    "evaluate_live_bone_colliders",
+    "RBFJointDriver",
+    "RBFPoseSpaceData",
+    "apply_rbf_psd_rest_numba",
+    "build_body_rbf_psd_data",
+    "build_legs_rbf_psd_data",
+    "evaluate_rbf_driver_weights_numba",
     "skin_cor_numba",
     "BareBodyData",
     "BodyTissueData",

@@ -640,10 +640,12 @@ def apply_shoulder_ball_socket_numba(
 
                 # Smoothly restore compressed deltoid fullness along the true non-flipping fold normal
                 # (`0.80..0.91 * r0`; stays strictly below `r_shaft_in` so no medial knob forms!)
+                # Phase 102: Primary multi-axis deltoid fullness is driven in rest space by SO(3) RBF-PSD;
+                # keep a smooth anti-collapse contact floor here so diagonal raises never double-bulge or pop!
                 r_tgt_mid = r0_cyl * (0.91 if s_r > 0.40 * arm_r else (0.80 + 0.11 * max(0.0, s_r / max(1e-4, 0.40 * arm_r))))
                 w_mid_full = w_ang * (1.0 - 0.18 * w_high) * w_ax * w_comp
                 if r_cyl > 1e-4 and r_cyl < r_tgt_mid and w_mid_full > 1e-4:
-                    dr = (r_tgt_mid - r_cyl) * (0.82 * w_mid_full)
+                    dr = (r_tgt_mid - r_cyl) * (0.78 * w_mid_full)
                     inv_rc = 1.0 / r_cyl
                     px += dr * (rad_x * inv_rc)
                     py += dr * (rad_y * inv_rc)
@@ -1711,7 +1713,9 @@ def apply_leg_anatomy_numba(
                             out[i, 1] += dy_s * ohy + bulge_back * pby
                             out[i, 2] += dy_s * ohz + bulge_back * pbz
 
-            # 3. Phase 94 Lateral Hip Abduction (Side Split) Outer-Trochanter Spherical Fullness
+            # 3. Phase 102: Lateral Hip Abduction (Side Split) Outer-Trochanter Spherical Fullness
+            #    is now owned continuously across all multi-axis angles by `rbf_psd.py` (rest-space SO(3) RBF);
+            #    keep only a subtle deep-collapse safety floor (`0.84 * r0_h`) for extreme >60 deg splits!
             if abd_act and y0 < y_gl_hi and s_r < L1 * 0.375 and s_r > -leg_r * 1.10:
                 if sx * (x0 - H0x) > 0.10 * leg_r:
                     u_a_hi = (L1 * 0.375 - s_r) / max(1e-4, L1 * 0.10)
@@ -1725,9 +1729,9 @@ def apply_leg_anatomy_numba(
                     r0_h = math.sqrt(dx0_h * dx0_h + dy0_h * dy0_h + dz0_h * dz0_h)
                     grx_a, gry_a, grz_a = out[i, 0] - Hx, out[i, 1] - Hy, out[i, 2] - Hz
                     r_cur_h = math.sqrt(grx_a * grx_a + gry_a * gry_a + grz_a * grz_a)
-                    r_tgt_h = r0_h * 0.90
+                    r_tgt_h = r0_h * 0.84
                     if r_cur_h > 1e-4 and r_cur_h < r_tgt_h and w_tr_a > 1e-4:
-                        dr_h = (r_tgt_h - r_cur_h) * (0.72 * w_tr_a)
+                        dr_h = (r_tgt_h - r_cur_h) * (0.48 * w_tr_a)
                         inv_rh = 1.0 / r_cur_h
                         out[i, 0] += dr_h * (grx_a * inv_rh)
                         out[i, 1] += dr_h * (gry_a * inv_rh)

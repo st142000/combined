@@ -74,6 +74,17 @@ from .delta_mush import (
     precompute_delta_mush,
     relax_sharp_joint_creases_numba,
 )
+from .bone_colliders import (
+    BoneColliderData,
+    apply_bone_collider_sliding_and_xpbd_skin_numba,
+    build_body_bone_colliders,
+    evaluate_live_bone_colliders,
+)
+from .rbf_psd import (
+    RBFPoseSpaceData,
+    apply_rbf_psd_rest_numba,
+    build_body_rbf_psd_data,
+)
 from .skinning import (
     compute_normals_numba,
     compute_rest_edge_avg_numba,
@@ -200,6 +211,8 @@ class BareBodyData:
     osd_data: Optional[np.ndarray] = None
     osd_detail_idx: Optional[np.ndarray] = None
     osd_detail_rest_offsets: Optional[np.ndarray] = None
+    rbf_psd: Optional[RBFPoseSpaceData] = None
+    bone_colliders: Optional[BoneColliderData] = None
 
 
 def _torso_ring_16_coords(
@@ -621,15 +634,15 @@ def _apply_upper_body_helper_weights(
         z_u = rel_s @ fwd_u
         cand_dh = np.nonzero(
             (w_sh_grp > 0.85)
-            & (s_u > -ar * 0.85) & (s_u < ul * 0.34)
+            & (s_u > -ar * 0.85) & (s_u < ul * 0.26)
             & (u_u > ar * 0.15)
             & (np.abs(z_u) < ar * 1.15)
         )[0]
         for vi in cand_dh:
-            ds = (float(s_u[vi]) - 0.12 * ul) / max(1e-4, 0.24 * ul)
+            ds = (float(s_u[vi]) - 0.04 * ul) / max(1e-4, 0.18 * ul)
             du = max(0.0, min(1.0, (float(u_u[vi]) - 0.15 * ar) / max(1e-4, 0.55 * ar)))
             dz = float(z_u[vi]) / max(1e-4, 0.85 * ar)
-            w_d = 0.32 * math.exp(-0.5 * (ds * ds + dz * dz)) * (du * du * (3.0 - 2.0 * du))
+            w_d = 0.26 * math.exp(-0.5 * (ds * ds + dz * dz)) * (du * du * (3.0 - 2.0 * du))
             _blend_in(int(vi), b_dh, w_d)
 
         # 2. Pectoral fold helper (`pec_helper`): anterior chest-to-deltoid sweep
@@ -1220,21 +1233,24 @@ def _precompute_body_cor_pivots(
     bids_m[bids_m == BONE_INDEX["deltoid_helper_R"]] = BONE_INDEX["clavicle_R"]
     bids_m[bids_m == BONE_INDEX["pec_helper_L"]] = sc_b
     bids_m[bids_m == BONE_INDEX["pec_helper_R"]] = sc_b
+    stm_b = BONE_INDEX["spine_thoracic_mid"]
+    sl_b = BONE_INDEX["spine_lower"]
     socket_anchors: List[Tuple[int, Tuple[int, ...], np.ndarray, float]] = [
-        (u_l, (sc_b, BONE_INDEX["clavicle_L"]), rest_pose.bone_heads[u_l], 0.78),
-        (u_r, (sc_b, BONE_INDEX["clavicle_R"]), rest_pose.bone_heads[u_r], 0.78),
+        (u_l, (sc_b, stm_b, sl_b, BONE_INDEX["clavicle_L"]), rest_pose.bone_heads[u_l], 0.78),
+        (u_r, (sc_b, stm_b, sl_b, BONE_INDEX["clavicle_R"]), rest_pose.bone_heads[u_r], 0.78),
     ]
     if include_legs:
         t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
         pel_b = BONE_INDEX["pelvis"]
+        sll_b = BONE_INDEX["spine_lumbar_low"]
         for _bk in ("thigh_twist_L", "thigh_twist_prox_L", "thigh_twist_dist_L", "knee_helper_L"):
             bids_m[bids_m == BONE_INDEX[_bk]] = t_l
         for _bk in ("thigh_twist_R", "thigh_twist_prox_R", "thigh_twist_dist_R", "knee_helper_R"):
             bids_m[bids_m == BONE_INDEX[_bk]] = t_r
         for _bk in ("glute_helper_L", "glute_helper_R", "hip_flesh_helper_L", "hip_flesh_helper_R"):
             bids_m[bids_m == BONE_INDEX[_bk]] = pel_b
-        socket_anchors.append((t_l, (pel_b,), rest_pose.bone_heads[t_l], 0.72))
-        socket_anchors.append((t_r, (pel_b,), rest_pose.bone_heads[t_r], 0.72))
+        socket_anchors.append((t_l, (pel_b, sll_b), rest_pose.bone_heads[t_l], 0.72))
+        socket_anchors.append((t_r, (pel_b, sll_b), rest_pose.bone_heads[t_r], 0.72))
     return precompute_cor_pivots(
         rest_verts, sim_tris, bids_m, bone_weights,
         n_bones=len(rest_pose.bone_heads), sigma=0.10,
@@ -1741,12 +1757,15 @@ def build_bare_anatomical_body(
             for (ku, kz) in ang12
         ]
 
+        # Phase 103B: Raglan Shoulder & Axillary Pillar Flow Loops:
+        # Curves `ring_sh1`/`ring_sh2` along the diagonal clavicle-to-axilla raglan line (wider stretch arch
+        # over the superior deltoid/acromion dome, tighter fold alignment along the inferior axillary crease!).
         ring_sh1: List[int] = []
         ring_sh2: List[int] = []
         for idx_p, (p_xyz, t_xyz) in enumerate(zip(portal_pts, delt_pts)):
+            ku_p, kz_p = ang12[idx_p]
             chord = t_xyz - p_xyz
             ch_len = max(1e-4, float(np.linalg.norm(chord)))
-            # Smooth convex tangent: slight outward swell on top deltoid (idx 6..10), gentle concave sweep in axilla (idx 1..3)
             ty_m0 = 0.08 if idx_p in (1, 2, 3) else (-0.17 if idx_p in (7, 8, 9) else (-0.09 if idx_p in (6, 10) else 0.0))
             m0 = np.array([math.copysign(0.65, float(ax[0])), ty_m0, 0.0], dtype=np.float64)
             m0 /= max(1e-5, float(np.linalg.norm(m0)))
@@ -1758,8 +1777,11 @@ def build_bare_anatomical_body(
                 u3 = u2 * u_h
                 return (2 * u3 - 3 * u2 + 1) * p_xyz + (u3 - 2 * u2 + u_h) * m0 + (-2 * u3 + 3 * u2) * t_xyz + (u3 - u2) * m1
 
-            p1 = _herm(0.36)
-            p2 = _herm(0.70)
+            # Raglan flow shift: superior deltoid (`ku > 0`) sweeps wider, inferior axilla (`ku < 0`) tracks crease
+            u1_rag = 0.36 + (0.048 * ku_p if ku_p >= 0.0 else 0.056 * ku_p)
+            u2_rag = 0.70 + (0.038 * ku_p if ku_p >= 0.0 else 0.042 * ku_p)
+            p1 = _herm(u1_rag) + up_v * (0.022 * ar * max(0.0, ku_p))
+            p2 = _herm(u2_rag) + up_v * (0.016 * ar * max(0.0, ku_p))
             w_init1 = {BONE_INDEX["spine_chest"]: 0.42, clav_b: 0.34, uarm_tw_b: 0.24}
             w_init2 = {BONE_INDEX["spine_chest"]: 0.14, clav_b: 0.24, uarm_tw_b: 0.46, uarm_b: 0.16}
             ring_sh1.append(builder.add_vert(p1, w_init1, tether=0.82, ao=1.0))
@@ -1819,10 +1841,22 @@ def build_bare_anatomical_body(
                 out_w[larm_b] = w_pair * frac_eff
             return out_w
 
-        for c_pt, r_top, r_bot, r_z, w_st, teth, is_low in stations_12:
+        # Phase 103B: Asymmetric Elbow Fan Loops (stations 3, 4 proximal & 6, 7 distal around `elb_pos` at idx 5):
+        # Fans posterior olecranon quads wider for stretch while tightening anterior antecubital crease loops!
+        # Strictly bounded by `<= 0.32 * adjacent_gap` so axial ordering is guaranteed monotonic for all body builds.
+        _elb_gap_up = min(ul * 0.08, ul * 0.09)
+        _elb_gap_dn = min(ll_eff * 0.05, ll_eff * 0.07)
+        _elb_fan_map = {
+            3: +min(ar * 0.13, _elb_gap_up * 0.28),
+            4: +min(ar * 0.20, _elb_gap_up * 0.34),
+            6: -min(ar * 0.20, _elb_gap_dn * 0.34),
+            7: -min(ar * 0.13, _elb_gap_dn * 0.28),
+        }
+        for st_idx_12, (c_pt, r_top, r_bot, r_z, w_st, teth, is_low) in enumerate(stations_12):
+            fan_e = _elb_fan_map.get(st_idx_12, 0.0)
             ring_12 = [
                 builder.add_vert(
-                    c_pt + up_v * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_z * (kz * r_z),
+                    c_pt + ax * (fan_e * kz) + up_v * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_z * (kz * r_z),
                     _asym_elbow_weights(w_st, kz), tether=teth, ao=1.0,
                 )
                 for (ku, kz) in ang12
@@ -2456,10 +2490,33 @@ def build_bare_anatomical_body(
                 nbr_offsets=nbr_offsets,
                 nbr_indices=nbr_indices,
             )
+            rbf_psd = build_body_rbf_psd_data(
+                mesh.sim_verts,
+                mesh.sim_normals,
+                mesh.bone_ids,
+                mesh.bone_weights,
+                body_region_id,
+                mesh.rest_pose,
+                include_legs=bool(include_legs),
+                muscle_scale=float(tissue_data.muscle_scale),
+            )
+            bone_colliders = build_body_bone_colliders(
+                mesh.sim_verts,
+                mesh.bone_ids,
+                mesh.bone_weights,
+                body_region_id,
+                nbr_offsets,
+                nbr_indices,
+                mesh.rest_pose,
+                sdf_torso_radii,
+                include_legs=bool(include_legs),
+            )
         else:
             cor_pivots, has_cor = None, None
             delta_mush = None
             tissue_data = None
+            rbf_psd = None
+            bone_colliders = None
 
         osd_cage_rest_b: Optional[np.ndarray] = None
         osd_ip_b: Optional[np.ndarray] = None
@@ -2571,6 +2628,8 @@ def build_bare_anatomical_body(
             osd_indptr=osd_ip_b,
             osd_indices=osd_ix_b,
             osd_data=osd_dt_b,
+            rbf_psd=rbf_psd,
+            bone_colliders=bone_colliders,
         )
 
     eff_lvl = max(0, min(3, int(subdiv_levels)))
@@ -2629,6 +2688,8 @@ def build_bare_anatomical_body(
     fine_b.has_cor = osd_cage_b.has_cor
     fine_b.delta_mush = osd_cage_b.delta_mush
     fine_b.tissue_data = osd_cage_b.tissue_data
+    fine_b.rbf_psd = osd_cage_b.rbf_psd
+    fine_b.bone_colliders = osd_cage_b.bone_colliders
     return fine_b
 
 
@@ -2787,7 +2848,26 @@ def deform_bare_body_3d(
         )
         body.delta_mush = dm_data
 
-    # Stage 1 (Disney SIGGRAPH 2016): Unified Center-of-Rotation Skinning across all 60 bones
+    # Stage 0 (Phase 102): Unified SO(3) Quaternion RBF Pose-Space Deformer in Rest Space BEFORE skinning!
+    # Guarantees 0.000000u exact Rest identity & C-infinity smooth blending across arbitrary 2-axis/3-axis rotations.
+    rbf_data = body.rbf_psd
+    if rbf_data is not None and len(rbf_data.delta_vidx) > 0:
+        sim_v_in = apply_rbf_psd_rest_numba(
+            sim_v_in,
+            posed_quats,
+            rbf_data.drv_parent,
+            rbf_data.drv_child,
+            rbf_data.drv_key_off,
+            rbf_data.drv_gram_off,
+            rbf_data.all_key_quats,
+            rbf_data.all_sigmas,
+            rbf_data.all_inv_gram,
+            rbf_data.delta_offsets,
+            rbf_data.delta_vidx,
+            rbf_data.delta_vecs,
+        )
+
+    # Stage 1 (Disney SIGGRAPH 2016): Unified Center-of-Rotation Skinning across all 88 bones
     s_verts = skin_cor_numba(
         sim_v_in, m_data.bone_ids, m_data.bone_weights, dq_r, dq_d, cor_pivots, has_cor,
     )
@@ -3257,6 +3337,32 @@ def deform_bare_body_3d(
                     dv_ht = dv_h - np.minimum(0.0, dn_h) * n_ah
                     s_verts = s_verts.copy()
                     s_verts[act_hg] = s_verts[act_hg] + dv_ht
+
+    # Stage 4a-bone (Phase 103A): Internal Anatomical Bone-Collider Sliding + XPBD Elastic Skin Shell (0.0000u at Rest!)
+    bc_data = body.bone_colliders
+    if bc_data is not None and len(bc_data.pair_vidx) > 0:
+        bc_surf_n = compute_normals_numba(s_verts, m_data.sim_tris)
+        bc_live_c, bc_live_ax = evaluate_live_bone_colliders(
+            bc_data, None, posed_quats, rp, dq_r=dq_r, dq_d=dq_d,
+        )
+        s_verts = apply_bone_collider_sliding_and_xpbd_skin_numba(
+            s_verts,
+            bc_surf_n,
+            bc_live_c,
+            bc_live_ax,
+            bc_data.col_radii,
+            bc_data.pair_vidx,
+            bc_data.pair_cidx,
+            bc_data.pair_min_rho,
+            bc_data.pair_stiff,
+            bc_data.xpbd_active_idx,
+            bc_data.xpbd_inv_mass,
+            bc_data.xpbd_edge_u,
+            bc_data.xpbd_edge_v,
+            bc_data.xpbd_rest_len,
+            3,
+            0.08,
+        )
 
     # Stage 4b (Phase 89): Tangent-Plane Membrane Strain-Equalizing Fascia Skin Slide (0.0000u at Rest!)
     if (

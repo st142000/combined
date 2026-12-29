@@ -523,10 +523,10 @@ def evaluate_spline_and_helper_bones(
             d0_u = rest.bone_dirs[b_ua].astype(np.float64)
             d1_u = quat_rotate_vec(q_ua_sw_cl, rest.bone_dirs[b_ua]).astype(np.float64)
             el_d = max(0.0, float(d1_u[1] - d0_u[1]))
-            if el_d > 0.15:
-                u_el = min(1.0, (el_d - 0.15) / 1.15)
+            if el_d > 0.12:
+                u_el = min(1.0, (el_d - 0.12) / 1.05)
                 w_el = u_el * u_el * (3.0 - 2.0 * u_el)
-                lift_loc = np.array([-sx * 0.10 * ar * w_el, 0.18 * ar * w_el, 0.0], dtype=np.float32)
+                lift_loc = np.array([sx * 0.08 * ar * w_el, 0.28 * ar * w_el, 0.0], dtype=np.float32)
                 p_dh = p_dh + quat_rotate_vec(q_cl, lift_loc)
             posed_heads[b_dh] = p_dh.astype(np.float32)
             posed_quats[b_dh] = q_dh

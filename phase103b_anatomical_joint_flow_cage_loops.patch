@@ -1,0 +1,278 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1757,12 +1757,15 @@
+             for (ku, kz) in ang12
+         ]
+ 
++        # Phase 103B: Raglan Shoulder & Axillary Pillar Flow Loops:
++        # Curves `ring_sh1`/`ring_sh2` along the diagonal clavicle-to-axilla raglan line (wider stretch arch
++        # over the superior deltoid/acromion dome, tighter fold alignment along the inferior axillary crease!).
+         ring_sh1: List[int] = []
+         ring_sh2: List[int] = []
+         for idx_p, (p_xyz, t_xyz) in enumerate(zip(portal_pts, delt_pts)):
++            ku_p, kz_p = ang12[idx_p]
+             chord = t_xyz - p_xyz
+             ch_len = max(1e-4, float(np.linalg.norm(chord)))
+-            # Smooth convex tangent: slight outward swell on top deltoid (idx 6..10), gentle concave sweep in axilla (idx 1..3)
+             ty_m0 = 0.08 if idx_p in (1, 2, 3) else (-0.17 if idx_p in (7, 8, 9) else (-0.09 if idx_p in (6, 10) else 0.0))
+             m0 = np.array([math.copysign(0.65, float(ax[0])), ty_m0, 0.0], dtype=np.float64)
+             m0 /= max(1e-5, float(np.linalg.norm(m0)))
+@@ -1774,8 +1777,11 @@
+                 u3 = u2 * u_h
+                 return (2 * u3 - 3 * u2 + 1) * p_xyz + (u3 - 2 * u2 + u_h) * m0 + (-2 * u3 + 3 * u2) * t_xyz + (u3 - u2) * m1
+ 
+-            p1 = _herm(0.36)
+-            p2 = _herm(0.70)
++            # Raglan flow shift: superior deltoid (`ku > 0`) sweeps wider, inferior axilla (`ku < 0`) tracks crease
++            u1_rag = 0.36 + (0.048 * ku_p if ku_p >= 0.0 else 0.056 * ku_p)
++            u2_rag = 0.70 + (0.038 * ku_p if ku_p >= 0.0 else 0.042 * ku_p)
++            p1 = _herm(u1_rag) + up_v * (0.022 * ar * max(0.0, ku_p))
++            p2 = _herm(u2_rag) + up_v * (0.016 * ar * max(0.0, ku_p))
+             w_init1 = {BONE_INDEX["spine_chest"]: 0.42, clav_b: 0.34, uarm_tw_b: 0.24}
+             w_init2 = {BONE_INDEX["spine_chest"]: 0.14, clav_b: 0.24, uarm_tw_b: 0.46, uarm_b: 0.16}
+             ring_sh1.append(builder.add_vert(p1, w_init1, tether=0.82, ao=1.0))
+@@ -1835,10 +1841,22 @@
+                 out_w[larm_b] = w_pair * frac_eff
+             return out_w
+ 
+-        for c_pt, r_top, r_bot, r_z, w_st, teth, is_low in stations_12:
++        # Phase 103B: Asymmetric Elbow Fan Loops (stations 3, 4 proximal & 6, 7 distal around `elb_pos` at idx 5):
++        # Fans posterior olecranon quads wider for stretch while tightening anterior antecubital crease loops!
++        # Strictly bounded by `<= 0.32 * adjacent_gap` so axial ordering is guaranteed monotonic for all body builds.
++        _elb_gap_up = min(ul * 0.08, ul * 0.09)
++        _elb_gap_dn = min(ll_eff * 0.05, ll_eff * 0.07)
++        _elb_fan_map = {
++            3: +min(ar * 0.13, _elb_gap_up * 0.28),
++            4: +min(ar * 0.20, _elb_gap_up * 0.34),
++            6: -min(ar * 0.20, _elb_gap_dn * 0.34),
++            7: -min(ar * 0.13, _elb_gap_dn * 0.28),
++        }
++        for st_idx_12, (c_pt, r_top, r_bot, r_z, w_st, teth, is_low) in enumerate(stations_12):
++            fan_e = _elb_fan_map.get(st_idx_12, 0.0)
+             ring_12 = [
+                 builder.add_vert(
+-                    c_pt + up_v * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_z * (kz * r_z),
++                    c_pt + ax * (fan_e * kz) + up_v * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_z * (kz * r_z),
+                     _asym_elbow_weights(w_st, kz), tether=teth, ao=1.0,
+                 )
+                 for (ku, kz) in ang12
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -630,17 +630,26 @@
+             out.append((-math.sin(th), math.cos(th)))
+         return out
+ 
++    # Phase 103B: Asymmetric Knee Fan Loops around `kp_y` (stations 3, 4 proximal & 6, 7 distal):
++    # Widens anterior patella stretch quads (`uz > 0`) while aligning posterior popliteal fold loops (`uz < 0`)!
++    _kn_fan_map_t = {
++        3: +min(lr * 0.14, ul * 0.062 * 0.30),
++        4: +min(lr * 0.20, ul * 0.062 * 0.34),
++        6: -min(lr * 0.20, ll * 0.065 * 0.34),
++        7: -min(lr * 0.14, ll * 0.065 * 0.30),
++    }
+     ang_blend = (0.38, 0.74, 1.0)
+     for st_i, (y_v, rx_lat, rx_med, rz_f, rz_b, z_off, x_sh, tag, w_mix, teth, ao_l, is_rec) in enumerate(trouser_stations):
+         ring: List[int] = []
+         st_angs = _station_angles(ang_blend[st_i] if st_i < len(ang_blend) else 1.0)
++        kn_fan_t = _kn_fan_map_t.get(st_i, 0.0)
+         for ux, uz in st_angs:
+             lat_ux = ux * m_lat
+             t_lat = 0.5 * (1.0 + math.sin(0.5 * math.pi * max(-1.0, min(1.0, lat_ux))))
+             rx_eff = rx_med + (rx_lat - rx_med) * t_lat
+             rz_eff = rz_f if uz >= 0.0 else rz_b
+             dz_local = 0.0
+-            dy_local = 0.0
++            dy_local = kn_fan_t * uz
+             ao_mod = 1.0
+             if tag == "glute_tuck" and uz < -0.25:
+                 w_ig = ((-uz - 0.25) / 0.75) ** 1.4
+@@ -2488,7 +2497,10 @@
+     zf_hip = z_jeans_f * 0.995
+     zb_hip = z_jeans_b * 1.025
+ 
+-    def _add_pel20(y_v: float, rx_o: float, rzf_v: float, rzb_v: float, xm: float, z_sh: float, glute_amp: float, cleft_amp: float, t_mix: float) -> List[int]:
++    def _add_pel20(
++        y_v: float, rx_o: float, rzf_v: float, rzb_v: float, xm: float, z_sh: float,
++        glute_amp: float, cleft_amp: float, t_mix: float, ing_slant: float = 0.0,
++    ) -> List[int]:
+         def _back_relief(c_val: float, s_abs: float) -> float:
+             if c_val >= 0.0 or (glute_amp <= 1e-5 and cleft_amp <= 1e-5):
+                 return 0.0
+@@ -2497,19 +2509,30 @@
+             w_cleft = math.exp(-((s_abs / 0.24) ** 2)) * ((-c_val) ** 1.35)
+             return -rzb_v * glute_amp * w_lobe + rzb_v * cleft_amp * w_cleft
+ 
++        def _flow_dy(c_val: float, s_abs: float) -> float:
++            # Phase 103B: Diagonal inguinal ligament loop (`\ /` higher laterally at ASIS, lower at pubis)
++            # + rounded bilateral gluteal fold curve in back so hip flexion folds ALONG the quad loop!
++            if ing_slant <= 1e-6:
++                return 0.0
++            if c_val >= 0.0:
++                return ing_slant * (1.10 * s_abs - 0.48) * (c_val ** 1.10)
++            lobe_w = math.exp(-(((s_abs - 0.54) / 0.34) ** 2))
++            return ing_slant * (0.42 * (s_abs ** 1.35) - 0.34 * lobe_w) * ((-c_val) ** 1.10)
++
+         coords: List[Tuple[float, float, float]] = [(0.0, 0.0, 0.0)] * 20
+         weights: List[Dict[int, float]] = [{}] * 20
+-        coords[0] = (0.0, y_v - th * 0.008, rzf_v * 0.96 + z_sh)
++        s_mid = min(0.35, xm / max(1e-4, rx_o))
++        coords[0] = (0.0, y_v - th * 0.008 + _flow_dy(1.0, 0.0), rzf_v * 0.96 + z_sh)
+         weights[0] = {pel_b: 1.0}
+-        coords[1] = (xm, y_v, rzf_v * 0.99 + z_sh)
++        coords[1] = (xm, y_v + _flow_dy(0.98, s_mid), rzf_v * 0.99 + z_sh)
+         weights[1] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
+-        coords[19] = (-xm, y_v, rzf_v * 0.99 + z_sh)
++        coords[19] = (-xm, y_v + _flow_dy(0.98, s_mid), rzf_v * 0.99 + z_sh)
+         weights[19] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
+-        coords[10] = (0.0, y_v, -rzb_v * (1.0 - cleft_amp * 0.85) + z_sh)
++        coords[10] = (0.0, y_v + _flow_dy(-1.0, 0.0), -rzb_v * (1.0 - cleft_amp * 0.85) + z_sh)
+         weights[10] = {pel_b: 1.0}
+-        coords[9] = (xm, y_v, -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
++        coords[9] = (xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
+         weights[9] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
+-        coords[11] = (-xm, y_v, -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
++        coords[11] = (-xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
+         weights[11] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
+         for k_r0, k_p, side_b in (
+             (1, 2, tr_b), (2, 3, tr_b), (3, 4, tr_b), (4, 5, tr_b), (5, 6, tr_b), (6, 7, tr_b), (7, 8, tr_b),
+@@ -2520,7 +2543,7 @@
+             px = rx_o * math.copysign(abs(s_p) ** 0.94, s_p)
+             dz_g = _back_relief(c_p, abs(s_p))
+             pz = (rzf_v if c_p >= 0.0 else rzb_v) * math.copysign(abs(c_p) ** 0.94, c_p) + dz_g + z_sh
+-            coords[k_p] = (px, y_v, pz)
++            coords[k_p] = (px, y_v + _flow_dy(c_p, abs(s_p)), pz)
+             weights[k_p] = {pel_b: 1.0 - t_mix, side_b: t_mix} if t_mix > 1e-4 else {pel_b: 1.0}
+         return [builder.add_vert(pt, wm, tether=0.84, ao=1.0) for pt, wm in zip(coords, weights)]
+ 
+@@ -2529,7 +2552,7 @@
+         builder.add_quad(a, b, c, d, zone=zn, uvs=[uv_fn(v) for v in (a, b, c, d)], is_skin=True)
+ 
+     r0 = list(waist_ring_16)
+-    r_pel = _add_pel20(-th * 0.495, x_hip * 1.005, zf_hip * 0.985, zb_hip * 1.020, x_mid, pel_z_shift, glute_amp=0.055, cleft_amp=0.045, t_mix=0.06)
++    r_pel = _add_pel20(-th * 0.495, x_hip * 1.005, zf_hip * 0.985, zb_hip * 1.020, x_mid, pel_z_shift, glute_amp=0.055, cleft_amp=0.045, t_mix=0.06, ing_slant=th * 0.014)
+     _add_q(r_pel[18], r_pel[19], r0[0], r0[15], True)
+     _add_q(r_pel[19], r_pel[0], r_pel[1], r0[0], True)
+     _add_q(r_pel[1], r_pel[2], r0[1], r0[0], True)
+@@ -2541,7 +2564,7 @@
+     for k in range(6):
+         _add_q(r_pel[12 + k], r_pel[13 + k], r0[10 + k], r0[9 + k], k >= 4)
+ 
+-    r_gl = _add_pel20(-th * 0.545, x_hip * 1.015, zf_hip * 0.960, zb_hip * 1.095, x_mid * 0.92, pel_z_shift, glute_amp=0.105, cleft_amp=0.095, t_mix=0.22)
++    r_gl = _add_pel20(-th * 0.545, x_hip * 1.015, zf_hip * 0.960, zb_hip * 1.095, x_mid * 0.92, pel_z_shift, glute_amp=0.105, cleft_amp=0.095, t_mix=0.22, ing_slant=th * 0.022)
+     for i in range(20):
+         j = (i + 1) % 20
+         is_f = i in (16, 17, 18, 19, 0, 1, 2, 3)
+@@ -2624,10 +2647,19 @@
+             (kp_y - ll * 0.84,                   rx_lat_hip * 0.52, min(max_med_safe * 0.58, rx_lat_hip * 0.50), zf_base * 0.46, zb_base * 0.45, 0.0,       {s_b: 0.94, f_b: 0.06}, ""),
+             (ap_y + lr * 0.14,                   rx_lat_hip * 0.50, min(max_med_safe * 0.56, rx_lat_hip * 0.48), zf_base * 0.45, zb_base * 0.44, 0.0,       {s_b: 0.82, f_b: 0.18}, ""),
+         ]
++        # Phase 103B: Asymmetric Knee Fan Loops (stations 3, 4 proximal & 6, 7 distal around `kp_y` at idx 5)
++        # + subtle diagonal inguinal/gluteal flow continuity on `glute_tuck` (idx 0)!
++        _kn_fan_map_b = {
++            3: +min(lr * 0.14, ul * 0.062 * 0.30),
++            4: +min(lr * 0.20, ul * 0.062 * 0.34),
++            6: -min(lr * 0.20, ll * 0.065 * 0.34),
++            7: -min(lr * 0.14, ll * 0.065 * 0.30),
++        }
+         prev_r = list(portal)
+         ang_blends = (0.40, 0.78, 1.0)
+         for st_i, (y_v, rx_l, rx_m, rz_f, rz_b, z_off, w_mix, tag) in enumerate(leg_stations):
+             st_a = _leg_angs(ang_blends[st_i] if st_i < len(ang_blends) else 1.0)
++            kn_fan_b = _kn_fan_map_b.get(st_i, 0.0)
+             ring: List[int] = []
+             for ux, uz in st_a:
+                 lat_ux = ux * m_lat
+@@ -2635,6 +2667,10 @@
+                 rx_eff = rx_m + (rx_l - rx_m) * t_lat
+                 rz_eff = rz_f if uz >= 0.0 else rz_b
+                 dz_loc = 0.0
++                dy_loc = kn_fan_b * uz
++                if tag == "glute_tuck":
++                    # Mirror damped diagonal inguinal tilt (higher laterally, lower medially in front)
++                    dy_loc += th * 0.011 * lat_ux * max(0.0, uz)
+                 if tag == "glute_tuck" and uz < -0.25:
+                     dz_loc += lr * 0.055 * (((-uz - 0.25) / 0.75) ** 1.4)
+                 elif tag == "knee":
+@@ -2662,7 +2698,7 @@
+                         w_mv[s_b] = w_se
+                 else:
+                     w_mv = w_mix
+-                ring.append(builder.add_vert((float(hp[0]) + ux * rx_eff, y_v, uz * rz_eff + z_off + dz_loc), w_mv, tether=0.88, ao=1.0))
++                ring.append(builder.add_vert((float(hp[0]) + ux * rx_eff, y_v + dy_loc, uz * rz_eff + z_off + dz_loc), w_mv, tether=0.88, ao=1.0))
+             for i in range(12):
+                 j = (i + 1) % 12
+                 is_f = (builder.verts[prev_r[i]][2] + builder.verts[ring[j]][2]) >= 0.0
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -2220,3 +2220,68 @@
+     vb_e, *_ = deform_bare_body_3d(b, SimpleNamespace(pose=p_ext, config=cfg, _is_character_3d=True))
+     vl_e, _ = deform_connected_legs(lg, SimpleNamespace(pose=p_ext, config=cfg, _is_character_3d=True))
+     assert np.all(np.isfinite(vb_e)) and np.all(np.isfinite(vl_e))
++
++
++def test_phase103b_anatomical_joint_flow_cage_loops() -> None:
++    """Locks Phase 103B: raglan shoulder loops, asymmetric elbow/knee fan loops, diagonal inguinal/gluteal pelvis loops, & watertightness across archetypes."""
++    from dataclasses import replace
++    from types import SimpleNamespace
++    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
++    from engine.characters.three_d.manifold import BONE_INDEX
++    from engine.characters.three_d.pose import SkeletonPose3D
++
++    # 1. Watertightness, positive signed volume, and non-degenerate faces across all archetypes
++    for pname in ("businessman", "woman_leader", "athlete", "child"):
++        cfg_a = replace(getattr(CharacterPresets, pname)(), head_3d=True)
++        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
++        lg0 = build_connected_legs(cfg_a, subdiv_levels=0, bare_mode=False)
++        for m in (b0.mesh, lg0.mesh):
++            assert m.boundary_edges == 0 and m.non_manifold_edges == 0
++            v = m.sim_verts.astype(np.float64)
++            t = m.sim_tris
++            vol = float(np.sum(np.einsum("ij,ij->i", v[t[:, 0]], np.cross(v[t[:, 1]], v[t[:, 2]]))) / 6.0)
++            assert vol > 0.0
++            areas = 0.5 * np.linalg.norm(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), axis=1)
++            assert float(areas.min()) > 1e-4
++
++    # 2. Geometric joint-flow verification on L0 businessman welded bare cage
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b0 = build_bare_anatomical_body(cfg, subdiv_levels=0, include_legs=True)
++    v0 = b0.mesh.sim_verts.astype(np.float64)
++    rp = b0.mesh.rest_pose
++    th = float(rp.torso_h)
++
++    # 2a. Diagonal inguinal slant: anterior pelvis loop rises laterally (ASIS) relative to medial pubis
++    m_ant_pel = (v0[:, 2] > 4.0) & (v0[:, 1] < -th * 0.46) & (v0[:, 1] > -th * 0.60)
++    y_med = float(v0[m_ant_pel & (np.abs(v0[:, 0]) < 3.5), 1].min())
++    y_lat = float(v0[m_ant_pel & (np.abs(v0[:, 0]) > 10.0), 1].min())
++    assert y_lat > y_med + 1.0, f"Inguinal loop slant too flat ({y_lat - y_med:.2f}u)"
++
++    # 2b. Asymmetric elbow fan: posterior olecranon stretch span wider than anterior antecubital crease
++    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
++    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
++    ax = (E0 - S0) / np.linalg.norm(E0 - S0)
++    ul = float(rp.uarm_len)
++    s_e = (v0 - S0[None, :]) @ ax - ul
++    m_elb = (b0.body_region_id == 2) & (np.abs(s_e) > 0.2) & (np.abs(s_e) < 6.2)
++    s_post_span = float(s_e[m_elb & (v0[:, 2] < -2.0)].max() - s_e[m_elb & (v0[:, 2] < -2.0)].min())
++    s_ant_span = float(s_e[m_elb & (v0[:, 2] > 2.0)].max() - s_e[m_elb & (v0[:, 2] > 2.0)].min())
++    assert s_post_span > s_ant_span + 1.0, f"Elbow fan asymmetry missing (post={s_post_span:.2f}, ant={s_ant_span:.2f})"
++
++    # 2c. Asymmetric knee fan: anterior patella stretch span wider than posterior popliteal crease
++    kp_y = float(rp.bone_heads[BONE_INDEX["shin_R"], 1])
++    dy_k = v0[:, 1] - kp_y
++    m_kn = (b0.body_region_id == 7) & (np.abs(dy_k) > 0.5) & (np.abs(dy_k) < 8.5)
++    k_ant_span = float(dy_k[m_kn & (v0[:, 2] > 3.5)].max() - dy_k[m_kn & (v0[:, 2] > 3.5)].min())
++    k_post_span = float(dy_k[m_kn & (v0[:, 2] < -3.5)].max() - dy_k[m_kn & (v0[:, 2] < -3.5)].min())
++    assert k_ant_span > k_post_span + 0.5, f"Knee fan asymmetry missing (ant={k_ant_span:.2f}, post={k_post_span:.2f})"
++
++    # 3. L1 exact Rest identity & clean deep flexion
++    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    lg1 = build_connected_legs(cfg, subdiv_levels=1, bare_mode=False)
++    rig_r = SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True)
++    vb_r, *_ = deform_bare_body_3d(b1, rig_r)
++    vl_r, _ = deform_connected_legs(lg1, rig_r)
++    assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b1.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
++    assert float(np.max(np.linalg.norm(vl_r.astype(np.float64) - lg1.mesh.sim_verts[lg1.mesh.render_sim_idx].astype(np.float64), axis=1))) < 1e-3

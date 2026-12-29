@@ -1718,6 +1718,8 @@ def test_phase96_broad_muscle_harmonic_shoulder_spread_and_monotonic_weights() -
     b_sc = BONE_INDEX["spine_chest"]
     b_ua = BONE_INDEX["upper_arm_R"]
     b_ut = BONE_INDEX["upper_arm_twist_R"]
+    b_utp = BONE_INDEX["upper_arm_twist_prox_R"]
+    b_utd = BONE_INDEX["upper_arm_twist_dist_R"]
     S0 = rp.bone_heads[b_ua].astype(np.float64)
     E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
     ax0 = E0 - S0
@@ -1725,7 +1727,13 @@ def test_phase96_broad_muscle_harmonic_shoulder_spread_and_monotonic_weights() -
     ax0 /= L1
     s_all = (sv0 - S0) @ ax0
 
-    w_arm = np.sum(np.where((m.bone_ids == b_ua) | (m.bone_ids == b_ut), m.bone_weights, 0.0), axis=1)
+    w_arm = np.sum(
+        np.where(
+            (m.bone_ids == b_ua) | (m.bone_ids == b_ut) | (m.bone_ids == b_utp) | (m.bone_ids == b_utd),
+            m.bone_weights, 0.0,
+        ),
+        axis=1,
+    )
     w_sc = np.sum(np.where(m.bone_ids == b_sc, m.bone_weights, 0.0), axis=1)
 
     # 1. Broad muscular harmonic blend span (`>= 2.6 * arm_r`, up from frozen 1.71 * arm_r!)
@@ -2042,3 +2050,238 @@ def test_phase101_spline_spine_neck_3seg_twists_and_helper_joints() -> None:
     vb_p, *_ = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))
     vl_p, _ = deform_connected_legs(lg, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))
     assert np.all(np.isfinite(vb_p)) and np.all(np.isfinite(vl_p))
+
+
+def test_phase102_unified_quaternion_rbf_psd() -> None:
+    """Locks Phase 102: Unified SO(3) Quaternion RBF-PSD exact key interpolation, C-infinity diagonal sweep, head/hand/sole isolation, & rest identity."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
+    from engine.characters.three_d.manifold import BONE_INDEX, NUM_BONES
+    from engine.characters.three_d.pose import SkeletonPose3D, evaluate_skeleton_pose_3d_world
+    from engine.characters.three_d.rbf_psd import apply_rbf_psd_rest_numba, evaluate_rbf_driver_weights_numba
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    lg = build_connected_legs(cfg, subdiv_levels=1, bare_mode=False)
+    rp = b.mesh.rest_pose
+
+    rbf_b = b.rbf_psd
+    rbf_l = lg.rbf_psd
+    assert rbf_b is not None and rbf_l is not None
+    assert len(rbf_b.drivers) == 10 and len(rbf_b.delta_vidx) > 2000
+    assert len(rbf_l.drivers) == 4 and len(rbf_l.delta_vidx) > 1000
+
+    # 1. Strict isolation: zero RBF deltas on welded head/face (`reg == 5`), hands (`3, 4`), or bare plantar soles
+    touched_regs = b.body_region_id[rbf_b.delta_vidx]
+    assert not np.any((touched_regs == 5) | (touched_regs == 3) | (touched_regs == 4))
+    sole_y = float(rp.bone_heads[BONE_INDEX["root"], 1])
+    assert float(b.mesh.sim_verts[rbf_b.delta_vidx, 1].min()) > sole_y + 0.5
+
+    # 2. Exact Rest zero weights & exact 1.0 canonical key interpolation across all 10 SO(3) drivers
+    ident_q = np.zeros((NUM_BONES, 4), dtype=np.float32)
+    ident_q[:, 0] = 1.0
+    w_rest = evaluate_rbf_driver_weights_numba(
+        ident_q, rbf_b.drv_parent, rbf_b.drv_child, rbf_b.drv_key_off,
+        rbf_b.drv_gram_off, rbf_b.all_key_quats, rbf_b.all_sigmas, rbf_b.all_inv_gram,
+    )
+    assert float(np.max(np.abs(w_rest))) == 0.0
+
+    max_key_err = 0.0
+    for drv in rbf_b.drivers:
+        for ki in range(1, drv.n_keys):
+            q_t = ident_q.copy()
+            q_t[drv.child_bone] = drv.key_quats[ki]
+            w_k = evaluate_rbf_driver_weights_numba(
+                q_t, rbf_b.drv_parent, rbf_b.drv_child, rbf_b.drv_key_off,
+                rbf_b.drv_gram_off, rbf_b.all_key_quats, rbf_b.all_sigmas, rbf_b.all_inv_gram,
+            )
+            err_s = abs(float(w_k[drv.key_start + ki]) - 1.0)
+            others = [abs(float(w_k[drv.key_start + kj])) for kj in range(1, drv.n_keys) if kj != ki]
+            max_key_err = max(max_key_err, err_s, max(others) if others else 0.0)
+    assert max_key_err < 0.002, f"SO(3) RBF key interpolation error too large ({max_key_err:.5f})"
+
+    # 3. C-infinity continuous 0->120 deg diagonal multi-axis sweep (zero threshold popping!)
+    base_v = b.osd_cage_rest if b.osd_cage_rest is not None else b.mesh.sim_verts
+    prev_v = None
+    max_step = 0.0
+    max_disp = 0.0
+    for deg in range(0, 122, 4):
+        p_sw = SkeletonPose3D.identity()
+        p_sw.set_bone_euler("upper_arm_R", rz_deg=float(deg), ry_deg=-0.45 * float(deg), rx_deg=0.30 * float(deg))
+        p_sw.set_bone_euler("thigh_L", rx_deg=-0.85 * float(deg), rz_deg=-0.30 * float(deg))
+        _, pq_sw, _, _ = evaluate_skeleton_pose_3d_world(p_sw, rp, auto_twist=True)
+        v_sw = apply_rbf_psd_rest_numba(
+            base_v, pq_sw, rbf_b.drv_parent, rbf_b.drv_child, rbf_b.drv_key_off,
+            rbf_b.drv_gram_off, rbf_b.all_key_quats, rbf_b.all_sigmas, rbf_b.all_inv_gram,
+            rbf_b.delta_offsets, rbf_b.delta_vidx, rbf_b.delta_vecs,
+        )
+        max_disp = max(max_disp, float(np.max(np.linalg.norm(v_sw - base_v, axis=1))))
+        if prev_v is not None:
+            max_step = max(max_step, float(np.max(np.linalg.norm(v_sw - prev_v, axis=1))))
+        prev_v = v_sw
+    assert max_disp > 0.35 and max_step < 0.20, f"Sweep continuity failed: disp={max_disp:.3f}, step={max_step:.4f}"
+
+    # 4. Exact Rest identity and finite multi-axis deformation on both welded bare body & clothed legs
+    rig_r = SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True)
+    vb_r, *_ = deform_bare_body_3d(b, rig_r)
+    vl_r, _ = deform_connected_legs(lg, rig_r)
+    assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
+    assert float(np.max(np.linalg.norm(vl_r.astype(np.float64) - lg.mesh.sim_verts[lg.mesh.render_sim_idx].astype(np.float64), axis=1))) < 1e-3
+
+    p_diag = SkeletonPose3D.identity()
+    p_diag.set_bone_euler("spine_lower", ry_deg=22.0, rx_deg=14.0)
+    p_diag.set_bone_euler("upper_arm_R", rz_deg=78.0, ry_deg=-42.0, rx_deg=28.0)
+    p_diag.set_bone_euler("lower_arm_R", ry_deg=-105.0)
+    p_diag.set_bone_euler("thigh_L", rx_deg=-82.0, rz_deg=-32.0)
+    p_diag.set_bone_euler("shin_L", rx_deg=96.0)
+    vb_d, *_ = deform_bare_body_3d(b, SimpleNamespace(pose=p_diag, config=cfg, _is_character_3d=True))
+    vl_d, _ = deform_connected_legs(lg, SimpleNamespace(pose=p_diag, config=cfg, _is_character_3d=True))
+    assert np.all(np.isfinite(vb_d)) and np.all(np.isfinite(vl_d))
+
+
+def test_phase103a_bone_collider_sliding_and_xpbd_skin_shell() -> None:
+    """Locks Phase 103A: internal 12-bone anatomical colliders, exact 0.000000u rest calibration, penetration recovery, & tangential XPBD elastic skin shell."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.bone_colliders import (
+        apply_bone_collider_sliding_and_xpbd_skin_numba,
+        evaluate_live_bone_colliders,
+    )
+    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D, evaluate_skeleton_pose_3d_world
+    from engine.characters.three_d.skinning import compute_normals_numba
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    lg = build_connected_legs(cfg, subdiv_levels=1, bare_mode=False)
+    rp = b.mesh.rest_pose
+
+    bc_b = b.bone_colliders
+    bc_l = lg.bone_colliders
+    assert bc_b is not None and bc_l is not None
+    assert bc_b.n_colliders == 12 and len(bc_b.pair_vidx) > 400 and len(bc_b.xpbd_edge_u) > 2000
+    assert bc_l.n_colliders == 3 and len(bc_l.pair_vidx) > 200 and len(bc_l.xpbd_edge_u) > 1000
+
+    # 1. Strict head/hand/sole isolation on colliders & XPBD skin shell
+    assert not np.any((b.body_region_id[bc_b.pair_vidx] == 5) | (b.body_region_id[bc_b.pair_vidx] == 3) | (b.body_region_id[bc_b.pair_vidx] == 4))
+    assert float(bc_b.xpbd_inv_mass[(b.body_region_id == 5) | (b.body_region_id == 3) | (b.body_region_id == 4)].max()) == 0.0
+    sole_y = float(rp.bone_heads[BONE_INDEX["root"], 1])
+    assert float(bc_b.xpbd_inv_mass[b.mesh.sim_verts[:, 1] <= sole_y + 0.65].max()) == 0.0
+
+    # 2. Exact 0.000000u Rest Pose calibration on direct collider + XPBD kernel
+    p_id = SkeletonPose3D.identity()
+    ph0, pq0, dqr0, dqd0 = evaluate_skeleton_pose_3d_world(p_id, rp, auto_twist=True)
+    lc0, la0 = evaluate_live_bone_colliders(bc_b, ph0, pq0, rp)
+    base_v = b.osd_cage_rest if b.osd_cage_rest is not None else b.mesh.sim_verts
+    n0 = compute_normals_numba(base_v, b.mesh.sim_tris)
+    v_bc0 = apply_bone_collider_sliding_and_xpbd_skin_numba(
+        base_v, n0, lc0, la0, bc_b.col_radii,
+        bc_b.pair_vidx, bc_b.pair_cidx, bc_b.pair_min_rho, bc_b.pair_stiff,
+        bc_b.xpbd_active_idx, bc_b.xpbd_inv_mass, bc_b.xpbd_edge_u, bc_b.xpbd_edge_v, bc_b.xpbd_rest_len,
+        3, 0.08,
+    )
+    assert float(np.max(np.abs(v_bc0 - base_v))) == 0.0
+
+    # 3. Penetration recovery: pushing a skin vertex inside the ribcage ellipsoid slides it cleanly back out
+    v_pen = base_v.copy()
+    rib_pairs = np.nonzero(bc_b.pair_cidx == 0)[0]
+    sample_vi = int(bc_b.pair_vidx[rib_pairs[0]])
+    v_pen[sample_vi] = lc0[0] + np.array([1.0, 0.5, 0.5], dtype=np.float32)
+    v_fix = apply_bone_collider_sliding_and_xpbd_skin_numba(
+        v_pen, n0, lc0, la0, bc_b.col_radii,
+        bc_b.pair_vidx, bc_b.pair_cidx, bc_b.pair_min_rho, bc_b.pair_stiff,
+        bc_b.xpbd_active_idx, bc_b.xpbd_inv_mass, bc_b.xpbd_edge_u, bc_b.xpbd_edge_v, bc_b.xpbd_rest_len,
+        3, 0.08,
+    )
+    assert float(np.linalg.norm(v_fix[sample_vi] - v_pen[sample_vi])) > 4.0
+
+    # 4. Full pipeline Rest identity & live dq_r/dq_d parity under extreme multi-axis pose
+    rig_r = SimpleNamespace(pose=p_id, config=cfg, _is_character_3d=True)
+    vb_r, *_ = deform_bare_body_3d(b, rig_r)
+    vl_r, _ = deform_connected_legs(lg, rig_r)
+    assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
+    assert float(np.max(np.linalg.norm(vl_r.astype(np.float64) - lg.mesh.sim_verts[lg.mesh.render_sim_idx].astype(np.float64), axis=1))) < 1e-3
+
+    p_ext = SkeletonPose3D.identity()
+    p_ext.set_bone_euler("spine_lower", ry_deg=24.0, rx_deg=18.0)
+    p_ext.set_bone_euler("upper_arm_R", rz_deg=118.0, ry_deg=-35.0)
+    p_ext.set_bone_euler("lower_arm_R", ry_deg=-115.0)
+    p_ext.set_bone_euler("thigh_L", rx_deg=-92.0, rz_deg=-24.0)
+    p_ext.set_bone_euler("shin_L", rx_deg=105.0)
+    ph1, pq1, dqr1, dqd1 = evaluate_skeleton_pose_3d_world(p_ext, rp, auto_twist=True)
+    lc1_a, _ = evaluate_live_bone_colliders(bc_b, ph1, pq1, rp)
+    lc1_b, _ = evaluate_live_bone_colliders(bc_b, None, pq1, rp, dq_r=dqr1, dq_d=dqd1)
+    assert float(np.max(np.abs(lc1_a - lc1_b))) < 1e-4
+
+    vb_e, *_ = deform_bare_body_3d(b, SimpleNamespace(pose=p_ext, config=cfg, _is_character_3d=True))
+    vl_e, _ = deform_connected_legs(lg, SimpleNamespace(pose=p_ext, config=cfg, _is_character_3d=True))
+    assert np.all(np.isfinite(vb_e)) and np.all(np.isfinite(vl_e))
+
+
+def test_phase103b_anatomical_joint_flow_cage_loops() -> None:
+    """Locks Phase 103B: raglan shoulder loops, asymmetric elbow/knee fan loops, diagonal inguinal/gluteal pelvis loops, & watertightness across archetypes."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    # 1. Watertightness, positive signed volume, and non-degenerate faces across all archetypes
+    for pname in ("businessman", "woman_leader", "athlete", "child"):
+        cfg_a = replace(getattr(CharacterPresets, pname)(), head_3d=True)
+        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
+        lg0 = build_connected_legs(cfg_a, subdiv_levels=0, bare_mode=False)
+        for m in (b0.mesh, lg0.mesh):
+            assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+            v = m.sim_verts.astype(np.float64)
+            t = m.sim_tris
+            vol = float(np.sum(np.einsum("ij,ij->i", v[t[:, 0]], np.cross(v[t[:, 1]], v[t[:, 2]]))) / 6.0)
+            assert vol > 0.0
+            areas = 0.5 * np.linalg.norm(np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), axis=1)
+            assert float(areas.min()) > 1e-4
+
+    # 2. Geometric joint-flow verification on L0 businessman welded bare cage
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b0 = build_bare_anatomical_body(cfg, subdiv_levels=0, include_legs=True)
+    v0 = b0.mesh.sim_verts.astype(np.float64)
+    rp = b0.mesh.rest_pose
+    th = float(rp.torso_h)
+
+    # 2a. Diagonal inguinal slant: anterior pelvis loop rises laterally (ASIS) relative to medial pubis
+    m_ant_pel = (v0[:, 2] > 4.0) & (v0[:, 1] < -th * 0.46) & (v0[:, 1] > -th * 0.60)
+    y_med = float(v0[m_ant_pel & (np.abs(v0[:, 0]) < 3.5), 1].min())
+    y_lat = float(v0[m_ant_pel & (np.abs(v0[:, 0]) > 10.0), 1].min())
+    assert y_lat > y_med + 1.0, f"Inguinal loop slant too flat ({y_lat - y_med:.2f}u)"
+
+    # 2b. Asymmetric elbow fan: posterior olecranon stretch span wider than anterior antecubital crease
+    S0 = rp.bone_heads[BONE_INDEX["upper_arm_R"]].astype(np.float64)
+    E0 = rp.bone_heads[BONE_INDEX["lower_arm_R"]].astype(np.float64)
+    ax = (E0 - S0) / np.linalg.norm(E0 - S0)
+    ul = float(rp.uarm_len)
+    s_e = (v0 - S0[None, :]) @ ax - ul
+    m_elb = (b0.body_region_id == 2) & (np.abs(s_e) > 0.2) & (np.abs(s_e) < 6.2)
+    s_post_span = float(s_e[m_elb & (v0[:, 2] < -2.0)].max() - s_e[m_elb & (v0[:, 2] < -2.0)].min())
+    s_ant_span = float(s_e[m_elb & (v0[:, 2] > 2.0)].max() - s_e[m_elb & (v0[:, 2] > 2.0)].min())
+    assert s_post_span > s_ant_span + 1.0, f"Elbow fan asymmetry missing (post={s_post_span:.2f}, ant={s_ant_span:.2f})"
+
+    # 2c. Asymmetric knee fan: anterior patella stretch span wider than posterior popliteal crease
+    kp_y = float(rp.bone_heads[BONE_INDEX["shin_R"], 1])
+    dy_k = v0[:, 1] - kp_y
+    m_kn = (b0.body_region_id == 7) & (np.abs(dy_k) > 0.5) & (np.abs(dy_k) < 8.5)
+    k_ant_span = float(dy_k[m_kn & (v0[:, 2] > 3.5)].max() - dy_k[m_kn & (v0[:, 2] > 3.5)].min())
+    k_post_span = float(dy_k[m_kn & (v0[:, 2] < -3.5)].max() - dy_k[m_kn & (v0[:, 2] < -3.5)].min())
+    assert k_ant_span > k_post_span + 0.5, f"Knee fan asymmetry missing (ant={k_ant_span:.2f}, post={k_post_span:.2f})"
+
+    # 3. L1 exact Rest identity & clean deep flexion
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    lg1 = build_connected_legs(cfg, subdiv_levels=1, bare_mode=False)
+    rig_r = SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True)
+    vb_r, *_ = deform_bare_body_3d(b1, rig_r)
+    vl_r, _ = deform_connected_legs(lg1, rig_r)
+    assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b1.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
+    assert float(np.max(np.linalg.norm(vl_r.astype(np.float64) - lg1.mesh.sim_verts[lg1.mesh.render_sim_idx].astype(np.float64), axis=1))) < 1e-3
