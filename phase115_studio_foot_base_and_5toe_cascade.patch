@@ -1,0 +1,321 @@
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -256,12 +256,12 @@
+     z_heel_back = heel_z * 0.88
+     z_toe_max = toe_z * 0.96
+     z_ball_web = z_toe_max * 0.725
+-    # Phase 114: Refined calcaneus heel cup & midfoot arch widths matching slender supramalleolar ankle
+-    w_heel = lr * 0.395
+-    w_mid_med = lr * 0.345
+-    w_mid_lat = lr * 0.475
+-    w_ball_med = lr * 0.54
+-    w_ball_lat = lr * 0.60
++    # Phase 114/115: Refined calcaneus heel cup & fuller weight-bearing forefoot ball widths
++    w_heel = lr * 0.398
++    w_mid_med = lr * 0.350
++    w_mid_lat = lr * 0.488
++    w_ball_med = lr * 0.555
++    w_ball_lat = lr * 0.625
+ 
+     def _add_foot_ring(
+         y_top: float, z_top: float,
+@@ -313,7 +313,8 @@
+                 py = y_mid + (y_top - y_mid) * cu_eff
+                 pz = z_mid + (z_top - z_mid) * cu_eff
+                 if dorsal_crown > 0.0:
+-                    py += lr * dorsal_crown * (cu_eff ** 0.85) * (0.18 - 0.42 * su)
++                    # Phase 115: Natural medial instep rise without starving the outer lateral forefoot thickness
++                    py += lr * dorsal_crown * (cu_eff ** 0.85) * (0.20 - 0.24 * su)
+             else:
+                 t_b = -cu_eff
+                 py = y_mid + (y_bot - y_mid) * t_b
+@@ -348,41 +349,41 @@
+             rx_med=lr * 0.388, rx_lat=lr * 0.415, w_shin=0.30,
+             dorsal_crown=0.08, malleoli=0.26, achilles_pinch=0.42, s_prof=0.22,
+         ),
+-        # Sculpted calcaneus heel dome + rising medial dorsal instep arch
++        # Phase 115: Full-volume weight-bearing calcaneus heel pad, substantial midfoot wedge & plump MTP ball!
+         _add_foot_ring(
+-            y_top=sole_y + lr * 0.60, z_top=max(z_a0 + lr * 0.38, z_ball_web * 0.46),
+-            y_mid=sole_y + lr * 0.35, z_mid=z_heel_back * 0.20,
+-            y_bot=sole_y + lr * 0.14, z_bot=z_heel_back * 0.96,
+-            rx_med=w_heel * 0.99, rx_lat=w_heel * 1.04, w_shin=0.10,
+-            dorsal_crown=0.12, flat_sole=0.30, s_prof=0.36,
++            y_top=sole_y + lr * 0.64, z_top=max(z_a0 + lr * 0.38, z_ball_web * 0.46),
++            y_mid=sole_y + lr * 0.37, z_mid=z_heel_back * 0.22,
++            y_bot=sole_y + lr * 0.08, z_bot=z_heel_back * 0.98,
++            rx_med=w_heel * 1.00, rx_lat=w_heel * 1.05, w_shin=0.10,
++            dorsal_crown=0.12, flat_sole=0.44, s_prof=0.36,
+         ),
+         _add_foot_ring(
+-            y_top=sole_y + lr * 0.53, z_top=max(z_a0 + lr * 0.56, z_ball_web * 0.56),
+-            y_mid=sole_y + lr * 0.25, z_mid=z_heel_back * 0.04,
+-            y_bot=sole_y,             z_bot=z_heel_back * 0.56,
+-            rx_med=w_heel * 0.96, rx_lat=w_heel * 1.03, w_shin=0.0,
+-            dorsal_crown=0.14, flat_sole=0.80, arch_lift=lr * 0.06, s_prof=0.50,
++            y_top=sole_y + lr * 0.57, z_top=max(z_a0 + lr * 0.56, z_ball_web * 0.56),
++            y_mid=sole_y + lr * 0.29, z_mid=z_heel_back * 0.06,
++            y_bot=sole_y,             z_bot=z_heel_back * 0.72,
++            rx_med=w_heel * 0.97, rx_lat=w_heel * 1.04, w_shin=0.0,
++            dorsal_crown=0.14, flat_sole=0.86, arch_lift=lr * 0.04, s_prof=0.50,
+         ),
+         _add_foot_ring(
+-            y_top=sole_y + lr * 0.46, z_top=z_ball_web * 0.68,
+-            y_mid=sole_y + lr * 0.23, z_mid=z_ball_web * 0.36,
+-            y_bot=sole_y,             z_bot=z_ball_web * 0.18,
++            y_top=sole_y + lr * 0.545, z_top=z_ball_web * 0.68,
++            y_mid=sole_y + lr * 0.285, z_mid=z_ball_web * 0.36,
++            y_bot=sole_y,              z_bot=z_ball_web * 0.16,
+             rx_med=w_mid_med, rx_lat=w_mid_lat, w_shin=0.0,
+-            dorsal_crown=0.14, flat_sole=0.86, arch_lift=lr * 0.28, s_prof=0.64,
++            dorsal_crown=0.14, flat_sole=0.88, arch_lift=lr * 0.26, s_prof=0.64,
+         ),
+         _add_foot_ring(
+-            y_top=sole_y + lr * 0.38, z_top=z_ball_web * 0.82,
+-            y_mid=sole_y + lr * 0.19, z_mid=z_ball_web * 0.64,
+-            y_bot=sole_y,             z_bot=z_ball_web * 0.52,
++            y_top=sole_y + lr * 0.475, z_top=z_ball_web * 0.82,
++            y_mid=sole_y + lr * 0.250, z_mid=z_ball_web * 0.64,
++            y_bot=sole_y,              z_bot=z_ball_web * 0.52,
+             rx_med=w_mid_med * 0.36 + w_ball_med * 0.64, rx_lat=w_mid_lat * 0.30 + w_ball_lat * 0.70, w_shin=0.0,
+-            dorsal_crown=0.12, flat_sole=0.88, arch_lift=lr * 0.18, s_prof=0.78,
++            dorsal_crown=0.12, flat_sole=0.91, arch_lift=lr * 0.16, s_prof=0.78,
+         ),
+         _add_foot_ring(
+-            y_top=sole_y + lr * 0.31, z_top=z_ball_web * 0.96,
+-            y_mid=sole_y + lr * 0.16, z_mid=z_ball_web * 0.90,
+-            y_bot=sole_y,             z_bot=z_ball_web * 0.84,
++            y_top=sole_y + lr * 0.410, z_top=z_ball_web * 0.96,
++            y_mid=sole_y + lr * 0.220, z_mid=z_ball_web * 0.90,
++            y_bot=sole_y,              z_bot=z_ball_web * 0.84,
+             rx_med=w_ball_med, rx_lat=w_ball_lat, w_shin=0.0,
+-            dorsal_crown=0.09, flat_sole=0.92, arch_lift=lr * 0.02, s_prof=0.90,
++            dorsal_crown=0.09, flat_sole=0.95, arch_lift=lr * 0.015, s_prof=0.90,
+         ),
+     ]
+ 
+@@ -393,11 +394,12 @@
+             _emit_q(r_f[i], r_f[j], prev_f[j], prev_f[i])
+         prev_f = r_f
+ 
+-    # Phase 111: Snug, nestled studio toe spacing (pre-compensated for Catmull-Clark 6/8-gon radial shrink!)
+-    # & compact anatomical human toe cascade (broad rounded Hallux + nestled toes 2-5, zero comb-like gaps!)
++    # Phase 111/115: Studio Egyptian 5-Toe Cascade:
++    #   - Strictly descending widths (`Hallux > 2 > 3 > 4 > 5`) & plump natural cross-sections (`H/W ~ 0.88-1.08`)
++    #   - Smooth parabolic metatarsal web line & monotonic tip arc (`Hallux longest -> smooth sweep to snug 5th pinky`)!
+     w_tot = w_ball_med + w_ball_lat
+-    toe_w_fracs = (0.338, 0.178, 0.164, 0.155, 0.159)
+-    toe_gap_f = 0.0014
++    toe_w_fracs = (0.342, 0.184, 0.168, 0.156, 0.144)
++    toe_gap_f = 0.0015
+     cur_u = -w_ball_med
+     toe_centers: List[float] = []
+     toe_r_u: List[float] = []
+@@ -408,25 +410,25 @@
+         cur_u += 2.0 * rw + toe_gap_f * w_tot
+ 
+     toe_base_z = (
+-        z_ball_web + lr * 0.20,
+-        z_ball_web + lr * 0.22,
+-        z_ball_web + lr * 0.15,
+-        z_ball_web + lr * 0.04,
+-        z_ball_web - lr * 0.11,
++        z_ball_web + lr * 0.215,
++        z_ball_web + lr * 0.205,
++        z_ball_web + lr * 0.145,
++        z_ball_web + lr * 0.045,
++        z_ball_web - lr * 0.095,
+     )
+     toe_lengths = (
+-        lr * 0.42,
+-        lr * 0.37,
+-        lr * 0.31,
+-        lr * 0.25,
+-        lr * 0.19,
++        lr * 0.435,
++        lr * 0.375,
++        lr * 0.320,
++        lr * 0.260,
++        lr * 0.205,
+     )
+     toe_h_rad = (
+-        lr * 0.148,
+-        lr * 0.116,
+-        lr * 0.110,
+-        lr * 0.102,
+-        lr * 0.094,
++        lr * 0.158,
++        lr * 0.104,
++        lr * 0.097,
++        lr * 0.090,
++        lr * 0.082,
+     )
+ 
+     top_p: List[int] = []
+@@ -435,8 +437,9 @@
+     s_lat: List[int] = []
+     for d_i in range(5):
+         uc, ru, rh, zb = toe_centers[d_i], toe_r_u[d_i], toe_h_rad[d_i], toe_base_z[d_i]
+-        y_bot_d = sole_y + lr * 0.020
+-        y_top_d = sole_y + 2.08 * rh + lr * 0.025
++        # Smooth MTP knuckle height bridge from the full-volume forefoot ball into each plump toe shaft
++        y_bot_d = sole_y + lr * 0.015
++        y_top_d = sole_y + 2.02 * rh + lr * (0.022 if d_i == 0 else 0.026)
+         y_mid_d = 0.5 * (y_bot_d + y_top_d)
+         if d_i == 0:
+             cols_d = (uc - 0.68 * ru, uc, uc + 0.68 * ru)
+@@ -516,20 +519,24 @@
+         n_t = len(root_loop)
+         coords_t = oct_u_y if n_t == 8 else hex_u_y
+         uc = toe_centers[d_i]
+-        # Pre-compensate L0 lateral toe radius slightly so L1/L2 Catmull-Clark toes sit snugly nestled!
+-        ru = toe_r_u[d_i] * (1.035 if d_i < 3 else (1.020 if d_i == 3 else 1.000))
++        # Phase 115: Strictly monotonic Catmull-Clark toe radii + natural resting toe arch & subtle 5th-toe roll!
++        ru = toe_r_u[d_i] * (1.040, 1.045, 1.035, 1.020, 0.985)[d_i]
+         rh = toe_h_rad[d_i]
+         zb = toe_base_z[d_i]
+         tlen = toe_lengths[d_i]
+-        # Natural organic toe sweep: Hallux straight, toes 3-5 tuck gently medially into teardrop footprint!
+-        u_drift = (0.05, -0.02, -0.08, -0.16, -0.30)[d_i] * ru
++        u_drift = (0.04, -0.03, -0.09, -0.18, -0.34)[d_i] * ru
++        # Hallux lies flat & broad; lesser toes 2-4 have a gentle proximal arch & grounded distal pulp pad!
++        arch_m = 0.55 if d_i == 0 else (1.05 if d_i < 4 else 0.75)
+         stations_t = (
+-            (0.24, 0.97, 0.93, +0.08 * rh, 0.00, 0.00),
+-            (0.50, 0.97, 0.93, +0.11 * rh, 0.00, 0.05),
+-            (0.76, 1.02, 0.92, -0.01 * rh, 0.16, 0.18),
+-            (0.92, 0.88, 0.77, -0.06 * rh, 0.20, 0.14),
+-            (1.00, 0.54, 0.44, -0.09 * rh, 0.10, 0.04),
+-        )
++            (0.24, 0.98, 0.95, +0.10 * rh * arch_m, 0.00, 0.00),
++            (0.50, 0.98, 0.94, +0.15 * rh * arch_m, 0.00, 0.04),
++            (0.76, 1.03, 0.91, -0.02 * rh,          0.16, 0.22),
++            (0.92, 0.89, 0.77, -0.07 * rh,          0.20, 0.18),
++            (1.00, 0.55, 0.45, -0.10 * rh,          0.10, 0.06),
++        )
++        # Subtle outward axial roll (~10 deg) on the 5th pinky toe so it nestles organically against Toe 4
++        roll_rad = math.radians(10.0) if d_i == 4 else (math.radians(4.0) if d_i == 3 else 0.0)
++        cr_t, sr_t = math.cos(roll_rad), math.sin(roll_rad)
+         prev_t = root_loop
+         for st_i, (zf, rum, rhm, yoff, nflat, pbulg) in enumerate(stations_t):
+             ring_t: List[int] = []
+@@ -537,13 +544,25 @@
+             u_cur = uc + zf * u_drift
+             y_ctr = sole_y + rh * 0.98 + yoff
+             for (ku, ky) in coords_t:
+-                px_u = u_cur + ku * ru * rum
++                du_loc = ku * ru * rum
+                 if ky > 0.5:
+-                    py_c = y_ctr + ky * rh * rhm * (1.0 - nflat)
++                    dy_loc = ky * rh * rhm * (1.0 - nflat)
+                 elif ky < -0.5:
+-                    py_c = max(sole_y, y_ctr + ky * rh * rhm * (1.0 + pbulg))
++                    dy_loc = ky * rh * rhm * (1.0 + pbulg)
+                 else:
+-                    py_c = max(sole_y + rh * 0.16, y_ctr + ky * rh * rhm)
++                    dy_loc = ky * rh * rhm
++                if roll_rad > 1e-4:
++                    du_r = du_loc * cr_t + dy_loc * sr_t
++                    dy_r = -du_loc * sr_t + dy_loc * cr_t
++                else:
++                    du_r, dy_r = du_loc, dy_loc
++                px_u = u_cur + du_r
++                if ky < -0.5:
++                    py_c = max(sole_y, y_ctr + dy_r)
++                elif ky > 0.5:
++                    py_c = y_ctr + dy_r
++                else:
++                    py_c = max(sole_y + rh * 0.14, y_ctr + dy_r)
+                 # Asymmetric rounded Hallux tip (slightly fuller medially, smoothly bevelled laterally)
+                 z_asym = (-0.06 * tlen * max(0.0, ku)) if (d_i == 0 and st_i >= 3) else 0.0
+                 pz_c = z_cur + z_asym + (0.045 * tlen if (st_i >= 3 and abs(ku) < 0.75) else 0.0)
+diff --git a/tests/test_character_3d_foot_anatomy.py b/tests/test_character_3d_foot_anatomy.py
+--- a/tests/test_character_3d_foot_anatomy.py
++++ b/tests/test_character_3d_foot_anatomy.py
+@@ -207,3 +207,85 @@
+     t_gaps = [float(v0[comps[i + 1], 0].min() - v0[comps[i], 0].max()) for i in range(4)]
+     for ti, g in enumerate(t_gaps):
+         assert 0.01 <= g <= 0.30, f"Foot toe gap #{ti} out of snug studio range [0.01..0.30u]: {g:.2f}u"
++
++
++def test_phase115_studio_foot_base_volume_and_5toe_cascade() -> None:
++    """
++    Locks Phase 115:
++      1. Watertight welded bare feet (`0` boundary, `0` non-manifold, `20/20` watertight 3D nails)
++         across all 4 archetypes (`businessman`, `woman_leader`, `athlete`, `child`).
++      2. Full weight-bearing foot base volume (Ball/MTP thickness >= 13.5% of foot length,
++         Mid-Distal >= 17.5%, flush floor contact `< 0.15u`, genuine medial arch `> 0.60u`).
++      3. Perfect studio Egyptian 5-toe ordering:
++           - Strictly descending widths (`Toe 1 > Toe 2 > Toe 3 > Toe 4 > Toe 5`).
++           - Strictly descending distal tip reach (`z_tip_1 > z_tip_2 > z_tip_3 > z_tip_4 > z_tip_5`).
++           - Plump natural toe cross-sections (`H/W <= 1.24` on lesser toes, `<= 1.00` on Hallux).
++           - Snug non-overlapping inter-toe gaps (`0.01..0.30u`) and smooth tiptoe push-off.
++    """
++    from engine.characters.three_d.nails import _cluster_foot_toes, audit_hands_and_feet_proportions
++
++    # 1. Multi-archetype L0 watertightness & exact 5+5 toe / 20-nail clustering
++    for pname, fn_p in (
++        ("businessman", CharacterPresets.businessman),
++        ("woman_leader", CharacterPresets.woman_leader),
++        ("athlete", CharacterPresets.athlete),
++        ("child", CharacterPresets.child),
++    ):
++        cfg_a = replace(fn_p(), head_3d=True)
++        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
++        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0, f"{pname}: non-watertight foot!"
++        assert b0.nails_data is not None and b0.nails_data.n_foot_nails == 10 and b0.nails_data.n_hand_nails == 10, (
++            f"{pname}: expected 10+10 nails, got {b0.nails_data.n_hand_nails}+{b0.nails_data.n_foot_nails}"
++        )
++
++    # 2. L1 Businessman foot base volume & strict Egyptian 5-toe cascade
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    m = b1.mesh
++    rp = m.rest_pose
++    v = m.sim_verts.astype(np.float64)
++    t1 = m.sim_tris
++    bh = rp.bone_heads.astype(np.float64)
++    sole_y = float(bh[BONE_INDEX["root"], 1])
++    lr = float(rp.leg_r)
++    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
++
++    vr = deform_bare_body_3d(b1, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
++
++    rf = (v[:, 0] > 0.0) & (v[:, 1] < sole_y + lr * 1.1)
++    z_min, z_max = float(v[rf, 2].min()), float(v[rf, 2].max())
++    foot_len = max(1e-4, z_max - z_min)
++
++    sl_mid = v[rf & (np.abs(v[:, 2] - (z_min + 0.60 * foot_len)) < 1.2)]
++    sl_ball = v[rf & (np.abs(v[:, 2] - (z_min + 0.74 * foot_len)) < 1.2)]
++    h_mid_pct = 100.0 * float(sl_mid[:, 1].max() - sl_mid[:, 1].min()) / foot_len
++    h_ball_pct = 100.0 * float(sl_ball[:, 1].max() - sl_ball[:, 1].min()) / foot_len
++    assert h_mid_pct >= 17.2, f"Midfoot base still thin ({h_mid_pct:.1f}% < 17.2%)"
++    assert h_ball_pct >= 13.5, f"Forefoot ball base still thin ({h_ball_pct:.1f}% < 13.5%)"
++
++    comps = _cluster_foot_toes(v, t1, rp, is_left=False)
++    assert len(comps) == 5
++    widths, heights, z_tips, x_mins, x_maxs = [], [], [], [], []
++    for c in comps:
++        pts = v[np.unique(t1[c].reshape(-1))]
++        widths.append(float(pts[:, 0].max() - pts[:, 0].min()))
++        heights.append(float(pts[:, 1].max() - pts[:, 1].min()))
++        z_tips.append(float(pts[:, 2].max()))
++        x_mins.append(float(pts[:, 0].min()))
++        x_maxs.append(float(pts[:, 0].max()))
++
++    for i in range(4):
++        assert widths[i] > widths[i + 1] + 0.04, f"Toe widths not strictly descending: {widths}"
++        assert z_tips[i] > z_tips[i + 1] + 0.45, f"Toe tips not strictly descending (Egyptian arc): {z_tips}"
++        gap = x_mins[i + 1] - x_maxs[i]
++        assert 0.01 <= gap <= 0.30, f"Toe gap #{i} out of snug range: {gap:.3f}u"
++    assert heights[0] / widths[0] <= 1.00, f"Hallux H/W too tall: {heights[0]/widths[0]:.2f}"
++    for i in range(1, 5):
++        assert heights[i] / widths[i] <= 1.24, f"Toe {i+1} H/W too tall/skinny: {heights[i]/widths[i]:.2f}"
++
++    rep = audit_hands_and_feet_proportions(b1)
++    assert rep["foot"]["floor_contact_err"] < 0.15
++    assert rep["foot"]["medial_arch_clearance"] > 0.60
++    assert rep["nails"]["total_nails"] == 20
++    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0

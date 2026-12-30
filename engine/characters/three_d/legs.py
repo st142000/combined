@@ -256,11 +256,12 @@ def _append_studio_5toe_bare_foot(
     z_heel_back = heel_z * 0.88
     z_toe_max = toe_z * 0.96
     z_ball_web = z_toe_max * 0.725
-    w_heel = lr * 0.41
-    w_mid_med = lr * 0.35
-    w_mid_lat = lr * 0.48
-    w_ball_med = lr * 0.54
-    w_ball_lat = lr * 0.60
+    # Phase 114/115: Refined calcaneus heel cup & fuller weight-bearing forefoot ball widths
+    w_heel = lr * 0.398
+    w_mid_med = lr * 0.350
+    w_mid_lat = lr * 0.488
+    w_ball_med = lr * 0.555
+    w_ball_lat = lr * 0.625
 
     def _add_foot_ring(
         y_top: float, z_top: float,
@@ -271,6 +272,8 @@ def _append_studio_5toe_bare_foot(
         arch_lift: float = 0.0,
         flat_sole: float = 0.0,
         dorsal_crown: float = 0.12,
+        lat_slope: float = 0.0,
+        lat_oblique: float = 0.0,
         malleoli: float = 0.0,
         achilles_pinch: float = 0.0,
         s_prof: float = 0.5,
@@ -292,26 +295,43 @@ def _append_studio_5toe_bare_foot(
             dy_mal, dz_mal = 0.0, 0.0
             if malleoli > 1e-4:
                 if k == 9:
-                    u_lat -= lr * 0.048 * malleoli
-                    dy_mal += lr * 0.07 * malleoli
-                    dz_mal += lr * 0.025 * malleoli
+                    # Medial malleolus: higher, slightly forward, crisp bony flare below slender ankle neck
+                    u_lat -= lr * 0.088 * malleoli
+                    dy_mal += lr * 0.080 * malleoli
+                    dz_mal += lr * 0.032 * malleoli
                 elif k == 3:
-                    u_lat += lr * 0.052 * malleoli
-                    dy_mal -= lr * 0.045 * malleoli
-                    dz_mal -= lr * 0.035 * malleoli
+                    # Lateral malleolus: slightly lower & posterior bony prominence
+                    u_lat += lr * 0.092 * malleoli
+                    dy_mal -= lr * 0.048 * malleoli
+                    dz_mal -= lr * 0.038 * malleoli
                 elif k in (5, 7) and achilles_pinch > 1e-4:
-                    u_lat *= (1.0 - 0.14 * achilles_pinch)
+                    # Concave retromalleolar hollows flanking the Achilles tendon
+                    u_lat *= (1.0 - 0.18 * achilles_pinch)
+                    dz_mal += lr * 0.024 * achilles_pinch
                 elif k == 6 and achilles_pinch > 1e-4:
-                    dz_mal -= lr * 0.042 * achilles_pinch
+                    # Crisp posterior Achilles tendon cord flowing down into calcaneus heel
+                    dz_mal -= lr * 0.062 * achilles_pinch
+            # Phase 116: True anatomical medial-high -> lateral-low transverse wedge ("doorstop twist")
+            # + oblique metatarsal parabola sweep so the MTP ring sits evenly behind ALL 5 toes with ZERO cliff!
+            if lat_slope > 1e-4:
+                t_ml = 0.5 * (1.0 + su)
+                h_scale_ml = 1.0 + lat_slope * (0.34 - 0.86 * (t_ml ** 0.85))
+                y_top_eff = sole_y + (y_top - sole_y) * h_scale_ml
+                y_mid_eff = sole_y + (y_mid - sole_y) * (1.0 + lat_slope * (0.20 - 0.52 * (t_ml ** 0.85)))
+            else:
+                y_top_eff = y_top
+                y_mid_eff = y_mid
+            dz_obliq = -lr * lat_oblique * (max(0.0, su) ** 1.25) if lat_oblique > 1e-4 else 0.0
             if cu_eff >= 0.0:
-                py = y_mid + (y_top - y_mid) * cu_eff
-                pz = z_mid + (z_top - z_mid) * cu_eff
+                py = y_mid_eff + (y_top_eff - y_mid_eff) * cu_eff
+                pz = z_mid + (z_top - z_mid) * cu_eff + dz_obliq
                 if dorsal_crown > 0.0:
-                    py += lr * dorsal_crown * (cu_eff ** 0.85) * (0.18 - 0.42 * su)
+                    # Medial instep ridge peaking over 1st/2nd cuneiform (`su ~ -0.40`)
+                    py += lr * dorsal_crown * (cu_eff ** 0.85) * (0.14 - 0.34 * su)
             else:
                 t_b = -cu_eff
-                py = y_mid + (y_bot - y_mid) * t_b
-                pz = z_mid + (z_bot - z_mid) * t_b
+                py = y_mid_eff + (y_bot - y_mid_eff) * t_b
+                pz = z_mid + (z_bot - z_mid) * t_b + dz_obliq * 0.72
             if arch_lift > 1e-4 and su < 0.20 and cu < 0.15:
                 w_m = max(0.0, min(1.0, (0.20 - su) / 1.20)) ** 1.30
                 w_p = max(0.0, min(1.0, (0.15 - cu) / 1.15)) ** 0.82
@@ -324,56 +344,61 @@ def _append_studio_5toe_bare_foot(
             ring.append(_add_v(u_lat, py, pz, w_shin=w_shin, ao=ao_v, s_prof=s_prof))
         return ring
 
-    z_a0 = max(lr * 0.45, float(builder.verts[ankle_ring_canon_12[0]][2]))
+    z_a0 = max(lr * 0.44, float(builder.verts[ankle_ring_canon_12[0]][2]))
     foot_rings = [
+        # Phase 114: Slender malleolar collar (`rx ~ 0.38-0.39*lr`) with distinct bony malleoli flare & Achilles hollows
         _add_foot_ring(
-            y_top=sole_y + lr * 0.88, z_top=z_a0 + lr * 0.04,
-            y_mid=sole_y + lr * 0.88, z_mid=-lr * 0.02,
-            y_bot=sole_y + lr * 0.84, z_bot=z_heel_back * 0.62,
-            rx_med=lr * 0.45, rx_lat=lr * 0.46, w_shin=0.60,
-            dorsal_crown=0.02, malleoli=0.95, achilles_pinch=0.95, s_prof=0.08,
+            y_top=sole_y + lr * 0.87, z_top=z_a0 + lr * 0.04,
+            y_mid=sole_y + lr * 0.86, z_mid=-lr * 0.03,
+            y_bot=sole_y + lr * 0.82, z_bot=z_heel_back * 0.60,
+            rx_med=lr * 0.402, rx_lat=lr * 0.412, w_shin=0.58,
+            dorsal_crown=0.03, malleoli=1.08, achilles_pinch=1.00, s_prof=0.08,
         ),
+        # Phase 116: Concave anterior talar neck crease + smooth Achilles-to-calcaneus expansion
         _add_foot_ring(
-            y_top=sole_y + lr * 0.72, z_top=z_a0 + lr * 0.16,
-            y_mid=sole_y + lr * 0.60, z_mid=z_heel_back * 0.16,
-            y_bot=sole_y + lr * 0.44, z_bot=z_heel_back * 0.80,
-            rx_med=lr * 0.42, rx_lat=lr * 0.45, w_shin=0.34,
-            dorsal_crown=0.06, malleoli=0.22, achilles_pinch=0.38, s_prof=0.22,
+            y_top=sole_y + lr * 0.68, z_top=z_a0 + lr * 0.14,
+            y_mid=sole_y + lr * 0.57, z_mid=z_heel_back * 0.15,
+            y_bot=sole_y + lr * 0.42, z_bot=z_heel_back * 0.83,
+            rx_med=lr * 0.388, rx_lat=lr * 0.415, w_shin=0.30,
+            dorsal_crown=0.06, malleoli=0.26, achilles_pinch=0.45, s_prof=0.22,
         ),
+        # Softly rounded calcaneus heel fat pad (zero squared corner!) + rising medial instep
         _add_foot_ring(
-            y_top=sole_y + lr * 0.61, z_top=max(z_a0 + lr * 0.34, z_ball_web * 0.46),
+            y_top=sole_y + lr * 0.61, z_top=max(z_a0 + lr * 0.36, z_ball_web * 0.46),
             y_mid=sole_y + lr * 0.36, z_mid=z_heel_back * 0.22,
-            y_bot=sole_y + lr * 0.15, z_bot=z_heel_back * 0.94,
-            rx_med=w_heel * 1.02, rx_lat=w_heel * 1.06, w_shin=0.12,
-            dorsal_crown=0.10, flat_sole=0.28, s_prof=0.36,
+            y_bot=sole_y + lr * 0.14, z_bot=z_heel_back * 0.95,
+            rx_med=w_heel * 0.99, rx_lat=w_heel * 1.04, w_shin=0.10,
+            dorsal_crown=0.11, lat_slope=0.12, flat_sole=0.32, s_prof=0.36,
         ),
         _add_foot_ring(
-            y_top=sole_y + lr * 0.54, z_top=max(z_a0 + lr * 0.54, z_ball_web * 0.56),
-            y_mid=sole_y + lr * 0.26, z_mid=z_heel_back * 0.04,
-            y_bot=sole_y,             z_bot=z_heel_back * 0.56,
-            rx_med=w_heel * 0.98, rx_lat=w_heel * 1.05, w_shin=0.0,
-            dorsal_crown=0.13, flat_sole=0.78, arch_lift=lr * 0.05, s_prof=0.50,
+            y_top=sole_y + lr * 0.56, z_top=max(z_a0 + lr * 0.54, z_ball_web * 0.56),
+            y_mid=sole_y + lr * 0.27, z_mid=z_heel_back * 0.05,
+            y_bot=sole_y,             z_bot=z_heel_back * 0.62,
+            rx_med=w_heel * 0.97, rx_lat=w_heel * 1.04, w_shin=0.0,
+            dorsal_crown=0.13, lat_slope=0.22, flat_sole=0.84, arch_lift=lr * 0.04, s_prof=0.50,
         ),
+        # Medial-high instep dome sloping cleanly down toward a grounded lateral 5th-metatarsal border!
         _add_foot_ring(
-            y_top=sole_y + lr * 0.46, z_top=z_ball_web * 0.68,
-            y_mid=sole_y + lr * 0.23, z_mid=z_ball_web * 0.36,
-            y_bot=sole_y,             z_bot=z_ball_web * 0.18,
+            y_top=sole_y + lr * 0.505, z_top=z_ball_web * 0.68,
+            y_mid=sole_y + lr * 0.255, z_mid=z_ball_web * 0.36,
+            y_bot=sole_y,              z_bot=z_ball_web * 0.16,
             rx_med=w_mid_med, rx_lat=w_mid_lat, w_shin=0.0,
-            dorsal_crown=0.14, flat_sole=0.86, arch_lift=lr * 0.28, s_prof=0.64,
+            dorsal_crown=0.13, lat_slope=0.36, lat_oblique=0.06, flat_sole=0.88, arch_lift=lr * 0.26, s_prof=0.64,
         ),
         _add_foot_ring(
-            y_top=sole_y + lr * 0.38, z_top=z_ball_web * 0.82,
-            y_mid=sole_y + lr * 0.19, z_mid=z_ball_web * 0.64,
-            y_bot=sole_y,             z_bot=z_ball_web * 0.52,
+            y_top=sole_y + lr * 0.388, z_top=z_ball_web * 0.84,
+            y_mid=sole_y + lr * 0.205, z_mid=z_ball_web * 0.65,
+            y_bot=sole_y,              z_bot=z_ball_web * 0.53,
             rx_med=w_mid_med * 0.36 + w_ball_med * 0.64, rx_lat=w_mid_lat * 0.30 + w_ball_lat * 0.70, w_shin=0.0,
-            dorsal_crown=0.12, flat_sole=0.88, arch_lift=lr * 0.18, s_prof=0.78,
+            dorsal_crown=0.10, lat_slope=0.46, lat_oblique=0.16, flat_sole=0.91, arch_lift=lr * 0.16, s_prof=0.78,
         ),
+        # Zero-cliff oblique MTP ball ring: tracks metatarsal parabola smoothly from Hallux (~3.45u) to 5th toe (~2.15u)!
         _add_foot_ring(
-            y_top=sole_y + lr * 0.31, z_top=z_ball_web * 0.96,
-            y_mid=sole_y + lr * 0.16, z_mid=z_ball_web * 0.90,
-            y_bot=sole_y,             z_bot=z_ball_web * 0.84,
+            y_top=sole_y + lr * 0.302, z_top=z_ball_web * 0.99,
+            y_mid=sole_y + lr * 0.168, z_mid=z_ball_web * 0.92,
+            y_bot=sole_y,              z_bot=z_ball_web * 0.85,
             rx_med=w_ball_med, rx_lat=w_ball_lat, w_shin=0.0,
-            dorsal_crown=0.09, flat_sole=0.92, arch_lift=lr * 0.02, s_prof=0.90,
+            dorsal_crown=0.06, lat_slope=0.52, lat_oblique=0.25, flat_sole=0.94, arch_lift=lr * 0.015, s_prof=0.90,
         ),
     ]
 
@@ -384,11 +409,12 @@ def _append_studio_5toe_bare_foot(
             _emit_q(r_f[i], r_f[j], prev_f[j], prev_f[i])
         prev_f = r_f
 
-    # Phase 111: Snug, nestled studio toe spacing (pre-compensated for Catmull-Clark 6/8-gon radial shrink!)
-    # & compact anatomical human toe cascade (broad rounded Hallux + nestled toes 2-5, zero comb-like gaps!)
+    # Phase 111/115: Studio Egyptian 5-Toe Cascade:
+    #   - Strictly descending widths (`Hallux > 2 > 3 > 4 > 5`) & plump natural cross-sections (`H/W ~ 0.88-1.08`)
+    #   - Smooth parabolic metatarsal web line & monotonic tip arc (`Hallux longest -> smooth sweep to snug 5th pinky`)!
     w_tot = w_ball_med + w_ball_lat
-    toe_w_fracs = (0.338, 0.178, 0.164, 0.155, 0.159)
-    toe_gap_f = 0.0014
+    toe_w_fracs = (0.342, 0.184, 0.168, 0.156, 0.144)
+    toe_gap_f = 0.0015
     cur_u = -w_ball_med
     toe_centers: List[float] = []
     toe_r_u: List[float] = []
@@ -399,25 +425,26 @@ def _append_studio_5toe_bare_foot(
         cur_u += 2.0 * rw + toe_gap_f * w_tot
 
     toe_base_z = (
-        z_ball_web + lr * 0.20,
-        z_ball_web + lr * 0.22,
-        z_ball_web + lr * 0.15,
-        z_ball_web + lr * 0.04,
-        z_ball_web - lr * 0.11,
+        z_ball_web + lr * 0.215,
+        z_ball_web + lr * 0.205,
+        z_ball_web + lr * 0.145,
+        z_ball_web + lr * 0.045,
+        z_ball_web - lr * 0.095,
     )
     toe_lengths = (
-        lr * 0.42,
-        lr * 0.37,
-        lr * 0.31,
-        lr * 0.25,
-        lr * 0.19,
+        lr * 0.435,
+        lr * 0.375,
+        lr * 0.320,
+        lr * 0.260,
+        lr * 0.205,
     )
+    # Phase 116: Harmonized toe heights matching the oblique sloped MTP forefoot ring (zero step-down cliff!)
     toe_h_rad = (
-        lr * 0.148,
-        lr * 0.116,
-        lr * 0.110,
-        lr * 0.102,
-        lr * 0.094,
+        lr * 0.158,
+        lr * 0.112,
+        lr * 0.104,
+        lr * 0.097,
+        lr * 0.089,
     )
 
     top_p: List[int] = []
@@ -426,8 +453,9 @@ def _append_studio_5toe_bare_foot(
     s_lat: List[int] = []
     for d_i in range(5):
         uc, ru, rh, zb = toe_centers[d_i], toe_r_u[d_i], toe_h_rad[d_i], toe_base_z[d_i]
-        y_bot_d = sole_y + lr * 0.020
-        y_top_d = sole_y + 2.08 * rh + lr * 0.025
+        # Smooth MTP knuckle height bridge from the full-volume forefoot ball into each plump toe shaft
+        y_bot_d = sole_y + lr * 0.015
+        y_top_d = sole_y + 2.02 * rh + lr * (0.022 if d_i == 0 else 0.026)
         y_mid_d = 0.5 * (y_bot_d + y_top_d)
         if d_i == 0:
             cols_d = (uc - 0.68 * ru, uc, uc + 0.68 * ru)
@@ -456,8 +484,9 @@ def _append_studio_5toe_bare_foot(
         p1 = 0.48 * (0.68 * pa + 0.32 * pb) + 0.52 * (0.68 * pc0 + 0.32 * pc3)
         p2 = 0.48 * (0.32 * pa + 0.68 * pb) + 0.52 * (0.32 * pc0 + 0.68 * pc3)
         if is_top:
-            p1[1] += lr * 0.018
-            p2[1] += lr * 0.018
+            # Phase 116: Keep dorsal MTP-to-toe bridge flush (zero puffy ledge behind toes 2-5!)
+            p1[1] += lr * 0.004
+            p2[1] += lr * 0.004
         else:
             p1[1] = max(sole_y, float(p1[1]))
             p2[1] = max(sole_y, float(p2[1]))
@@ -507,20 +536,24 @@ def _append_studio_5toe_bare_foot(
         n_t = len(root_loop)
         coords_t = oct_u_y if n_t == 8 else hex_u_y
         uc = toe_centers[d_i]
-        # Pre-compensate L0 lateral toe radius slightly so L1/L2 Catmull-Clark toes sit snugly nestled!
-        ru = toe_r_u[d_i] * (1.035 if d_i < 3 else (1.020 if d_i == 3 else 1.000))
+        # Phase 115: Strictly monotonic Catmull-Clark toe radii + natural resting toe arch & subtle 5th-toe roll!
+        ru = toe_r_u[d_i] * (1.040, 1.045, 1.035, 1.020, 0.985)[d_i]
         rh = toe_h_rad[d_i]
         zb = toe_base_z[d_i]
         tlen = toe_lengths[d_i]
-        # Natural organic toe sweep: Hallux straight, toes 3-5 tuck gently medially into teardrop footprint!
-        u_drift = (0.05, -0.02, -0.08, -0.16, -0.30)[d_i] * ru
+        u_drift = (0.04, -0.03, -0.09, -0.18, -0.34)[d_i] * ru
+        # Hallux lies flat & broad; lesser toes 2-4 have a gentle proximal arch & grounded distal pulp pad!
+        arch_m = 0.55 if d_i == 0 else (1.05 if d_i < 4 else 0.75)
         stations_t = (
-            (0.24, 0.97, 0.93, +0.08 * rh, 0.00, 0.00),
-            (0.50, 0.97, 0.93, +0.11 * rh, 0.00, 0.05),
-            (0.76, 1.02, 0.92, -0.01 * rh, 0.16, 0.18),
-            (0.92, 0.88, 0.77, -0.06 * rh, 0.20, 0.14),
-            (1.00, 0.54, 0.44, -0.09 * rh, 0.10, 0.04),
+            (0.24, 0.98, 0.95, +0.10 * rh * arch_m, 0.00, 0.00),
+            (0.50, 0.98, 0.94, +0.15 * rh * arch_m, 0.00, 0.04),
+            (0.76, 1.03, 0.91, -0.02 * rh,          0.16, 0.22),
+            (0.92, 0.89, 0.77, -0.07 * rh,          0.20, 0.18),
+            (1.00, 0.55, 0.45, -0.10 * rh,          0.10, 0.06),
         )
+        # Subtle outward axial roll (~10 deg) on the 5th pinky toe so it nestles organically against Toe 4
+        roll_rad = math.radians(10.0) if d_i == 4 else (math.radians(4.0) if d_i == 3 else 0.0)
+        cr_t, sr_t = math.cos(roll_rad), math.sin(roll_rad)
         prev_t = root_loop
         for st_i, (zf, rum, rhm, yoff, nflat, pbulg) in enumerate(stations_t):
             ring_t: List[int] = []
@@ -528,13 +561,25 @@ def _append_studio_5toe_bare_foot(
             u_cur = uc + zf * u_drift
             y_ctr = sole_y + rh * 0.98 + yoff
             for (ku, ky) in coords_t:
-                px_u = u_cur + ku * ru * rum
+                du_loc = ku * ru * rum
                 if ky > 0.5:
-                    py_c = y_ctr + ky * rh * rhm * (1.0 - nflat)
+                    dy_loc = ky * rh * rhm * (1.0 - nflat)
                 elif ky < -0.5:
-                    py_c = max(sole_y, y_ctr + ky * rh * rhm * (1.0 + pbulg))
+                    dy_loc = ky * rh * rhm * (1.0 + pbulg)
                 else:
-                    py_c = max(sole_y + rh * 0.16, y_ctr + ky * rh * rhm)
+                    dy_loc = ky * rh * rhm
+                if roll_rad > 1e-4:
+                    du_r = du_loc * cr_t + dy_loc * sr_t
+                    dy_r = -du_loc * sr_t + dy_loc * cr_t
+                else:
+                    du_r, dy_r = du_loc, dy_loc
+                px_u = u_cur + du_r
+                if ky < -0.5:
+                    py_c = max(sole_y, y_ctr + dy_r)
+                elif ky > 0.5:
+                    py_c = y_ctr + dy_r
+                else:
+                    py_c = max(sole_y + rh * 0.14, y_ctr + dy_r)
                 # Asymmetric rounded Hallux tip (slightly fuller medially, smoothly bevelled laterally)
                 z_asym = (-0.06 * tlen * max(0.0, ku)) if (d_i == 0 and st_i >= 3) else 0.0
                 pz_c = z_cur + z_asym + (0.045 * tlen if (st_i >= 3 and abs(ku) < 0.75) else 0.0)
@@ -927,9 +972,9 @@ def _build_single_leg_and_shoe(
     rx_med_kinf = min(max_med_safe * 0.73, rx_lat_hip * 0.695)
     rx_med_calfu = min(max_med_safe * 0.75, rx_lat_hip * 0.722)
     rx_med_calfl = min(max_med_safe * 0.76, rx_lat_hip * (0.728 + 0.012 * fc))
-    rx_med_shin = min(max_med_safe * 0.67, rx_lat_hip * 0.635)
-    rx_med_ank_n = min(max_med_safe * 0.64, rx_lat_hip * (0.505 if bare_mode else (0.615 if is_dress else 0.590)))
-    rx_med_ank = min(max_med_safe * 0.66, rx_lat_hip * (0.495 if bare_mode else (0.635 if is_dress else 0.602)))
+    rx_med_shin = min(max_med_safe * 0.67, rx_lat_hip * (0.520 if bare_mode else 0.635))
+    rx_med_ank_n = min(max_med_safe * 0.64, rx_lat_hip * (0.395 if bare_mode else (0.615 if is_dress else 0.590)))
+    rx_med_ank = min(max_med_safe * 0.66, rx_lat_hip * (0.388 if bare_mode else (0.635 if is_dress else 0.602)))
 
     upper_thigh_y = min(-th * 0.625, hp[1] - ul * 0.22)
     rx_lat_top = rx_lat_hip * 0.985
@@ -940,9 +985,9 @@ def _build_single_leg_and_shoe(
     rx_lat_kinf = rx_lat_hip * 0.732
     rx_lat_calfu = rx_lat_hip * (0.750 + 0.018 * fc)
     rx_lat_calfl = rx_lat_hip * 0.730
-    rx_lat_shin = rx_lat_hip * (0.625 if bare_mode else 0.660)
-    rx_lat_ank_n = rx_lat_hip * (0.525 if bare_mode else (0.635 if is_dress else 0.610))
-    rx_lat_ank = rx_lat_hip * (0.515 if bare_mode else (0.660 if is_dress else 0.622))
+    rx_lat_shin = rx_lat_hip * (0.530 if bare_mode else 0.660)
+    rx_lat_ank_n = rx_lat_hip * (0.405 if bare_mode else (0.635 if is_dress else 0.610))
+    rx_lat_ank = rx_lat_hip * (0.396 if bare_mode else (0.660 if is_dress else 0.622))
 
     zb_base = p_outer_zb / (1.055 + 0.095 * fc)
     zf_base = p_outer_zf
@@ -1152,8 +1197,8 @@ def _build_single_leg_and_shoe(
 
         ank12_can: List[int] = []
         y_a12 = sole_y + lr * 0.96
-        rx_a12 = lr * 0.45
-        rz_a12 = lr * 0.44
+        rx_a12 = lr * 0.384
+        rz_a12 = lr * 0.430
         for k12 in range(12):
             th12 = 2.0 * math.pi * k12 / 12.0
             su12, cu12 = math.sin(th12), math.cos(th12)
@@ -3083,21 +3128,25 @@ def append_welded_bare_legs_and_feet_l0(
         else:
             zf_sub, zb_sub = zf_base * 0.93, zb_base * 0.99
             zf_gt, zb_gt = zf_base * 0.93, zb_base * 0.92
+        # Phase 114: Studio-Grade Rhythmic Leg Proportions:
+        #   - Graceful thigh-to-knee sweep -> slimmer bony knee waist (~0.66x vs calf ~0.75x)
+        #   - Staggered asymmetric gastrocnemius calf (outer head peaks higher @ -0.27*ll, inner belly sits lower @ -0.42*ll)
+        #   - Slender lower shin & true oval supramalleolar ankle neck (`W_x ~ 7.9u, D_z ~ 9.6u, D/W ~ 1.21`)!
         leg_stations = [
-            (-th * 0.614,                        rx_lat_hip * 0.985, rx_med_sub,                           zf_sub, zb_sub, -lr * 0.02,{t_b: 0.20, tw_b: 0.46, pel_b: 0.34}, "sub_glute"),
-            (min(-th * 0.660, hp[1] - ul * 0.26),rx_lat_hip * 0.955, min(max_med_safe * 0.92, rx_lat_hip * 0.88), zf_gt,  zb_gt,  0.0,       {t_b: 0.32, tw_b: 0.56, pel_b: 0.12}, "glute_tuck"),
-            (hp[1] - ul * 0.44,                  rx_lat_hip * 0.90, min(max_med_safe * 0.88, rx_lat_hip * 0.83), zf_base * 0.92, zb_base * 0.86, lr * 0.05, {t_b: 0.68, tw_b: 0.32}, ""),
-            (hp[1] - ul * 0.72,                  rx_lat_hip * 0.81, min(max_med_safe * 0.80, rx_lat_hip * 0.76), zf_base * 0.80, zb_base * 0.74, lr * 0.03, {t_b: 0.92, tw_b: 0.08}, ""),
-            (kp_y + ul * 0.14,                   rx_lat_hip * 0.76, min(max_med_safe * 0.75, rx_lat_hip * 0.72), zf_base * 0.74, zb_base * 0.69, lr * 0.02, {t_b: 0.84, s_b: 0.16}, ""),
-            (kp_y + ul * 0.062,                  rx_lat_hip * 0.75, min(max_med_safe * 0.74, rx_lat_hip * 0.71), zf_base * 0.73, zb_base * 0.67, lr * 0.02, {t_b: 0.67, s_b: 0.33}, ""),
-            (kp_y,                               rx_lat_hip * 0.74, min(max_med_safe * 0.73, rx_lat_hip * 0.70), zf_base * 0.73, zb_base * 0.65, lr * 0.015,{t_b: 0.50, s_b: 0.50}, "knee"),
-            (kp_y - ll * 0.065,                  rx_lat_hip * 0.73, min(max_med_safe * 0.72, rx_lat_hip * 0.69), zf_base * 0.70, zb_base * 0.66, lr * 0.01, {t_b: 0.33, s_b: 0.67}, ""),
-            (kp_y - ll * 0.145,                  rx_lat_hip * 0.72, min(max_med_safe * 0.72, rx_lat_hip * 0.69), zf_base * 0.68, zb_base * 0.67, 0.0,       {t_b: 0.16, s_b: 0.84}, ""),
-            (kp_y - ll * 0.29,                   rx_lat_hip * 0.76, min(max_med_safe * 0.74, rx_lat_hip * 0.72), zf_base * 0.64, zb_base * 0.75, 0.0,       {s_b: 1.00}, "calf"),
-            (kp_y - ll * 0.44,                   rx_lat_hip * 0.72, min(max_med_safe * 0.74, rx_lat_hip * 0.71), zf_base * 0.61, zb_base * 0.71, 0.0,       {s_b: 1.00}, ""),
-            (kp_y - ll * 0.68,                   rx_lat_hip * 0.62, min(max_med_safe * 0.65, rx_lat_hip * 0.60), zf_base * 0.55, zb_base * 0.55, 0.0,       {s_b: 1.00}, ""),
-            (kp_y - ll * 0.84,                   rx_lat_hip * 0.52, min(max_med_safe * 0.58, rx_lat_hip * 0.50), zf_base * 0.46, zb_base * 0.45, 0.0,       {s_b: 0.94, f_b: 0.06}, ""),
-            (ap_y + lr * 0.14,                   rx_lat_hip * 0.50, min(max_med_safe * 0.56, rx_lat_hip * 0.48), zf_base * 0.45, zb_base * 0.44, 0.0,       {s_b: 0.82, f_b: 0.18}, ""),
+            (-th * 0.614,                        rx_lat_hip * 0.985, rx_med_sub,                           zf_sub, zb_sub, -lr * 0.02, {t_b: 0.20, tw_b: 0.46, pel_b: 0.34}, "sub_glute"),
+            (min(-th * 0.660, hp[1] - ul * 0.26),rx_lat_hip * 0.955, min(max_med_safe * 0.92, rx_lat_hip * 0.88), zf_gt,  zb_gt,  0.0,        {t_b: 0.32, tw_b: 0.56, pel_b: 0.12}, "glute_tuck"),
+            (hp[1] - ul * 0.44,                  rx_lat_hip * 0.885, min(max_med_safe * 0.86, rx_lat_hip * 0.820), zf_base * 0.92, zb_base * 0.86, lr * 0.05, {t_b: 0.68, tw_b: 0.32}, ""),
+            (hp[1] - ul * 0.72,                  rx_lat_hip * 0.775, min(max_med_safe * 0.77, rx_lat_hip * 0.730), zf_base * 0.80, zb_base * 0.73, lr * 0.03, {t_b: 0.92, tw_b: 0.08}, "dist_thigh"),
+            (kp_y + ul * 0.14,                   rx_lat_hip * 0.695, min(max_med_safe * 0.71, rx_lat_hip * 0.670), zf_base * 0.74, zb_base * 0.68, lr * 0.02, {t_b: 0.84, s_b: 0.16}, ""),
+            (kp_y + ul * 0.062,                  rx_lat_hip * 0.675, min(max_med_safe * 0.69, rx_lat_hip * 0.655), zf_base * 0.73, zb_base * 0.66, lr * 0.02, {t_b: 0.67, s_b: 0.33}, ""),
+            (kp_y,                               rx_lat_hip * 0.665, min(max_med_safe * 0.68, rx_lat_hip * 0.645), zf_base * 0.725, zb_base * 0.645, lr * 0.015, {t_b: 0.50, s_b: 0.50}, "knee"),
+            (kp_y - ll * 0.065,                  rx_lat_hip * 0.655, min(max_med_safe * 0.67, rx_lat_hip * 0.635), zf_base * 0.695, zb_base * 0.655, lr * 0.01,  {t_b: 0.33, s_b: 0.67}, ""),
+            (kp_y - ll * 0.145,                  rx_lat_hip * 0.670, min(max_med_safe * 0.67, rx_lat_hip * 0.640), zf_base * 0.670, zb_base * 0.675, 0.0,        {t_b: 0.16, s_b: 0.84}, ""),
+            (kp_y - ll * 0.27,                   rx_lat_hip * 0.750, min(max_med_safe * 0.72, rx_lat_hip * 0.685), zf_base * 0.630, zb_base * 0.755, 0.0,        {s_b: 1.00}, "calf_up"),
+            (kp_y - ll * 0.42,                   rx_lat_hip * 0.665, min(max_med_safe * 0.73, rx_lat_hip * 0.715), zf_base * 0.590, zb_base * 0.705, 0.0,        {s_b: 1.00}, "calf_lo"),
+            (kp_y - ll * 0.67,                   rx_lat_hip * 0.515, min(max_med_safe * 0.56, rx_lat_hip * 0.505), zf_base * 0.520, zb_base * 0.525, 0.0,        {s_b: 1.00}, "shin_low"),
+            (kp_y - ll * 0.84,                   rx_lat_hip * 0.392, min(max_med_safe * 0.44, rx_lat_hip * 0.382), zf_base * 0.415, zb_base * 0.432, 0.0,        {s_b: 0.94, f_b: 0.06}, "ankle_waist"),
+            (ap_y + lr * 0.14,                   rx_lat_hip * 0.384, min(max_med_safe * 0.43, rx_lat_hip * 0.376), zf_base * 0.422, zb_base * 0.435, 0.0,        {s_b: 0.82, f_b: 0.18}, "ankle_neck"),
         ]
         # Phase 103B/104: Asymmetric Knee Fan Loops (stations 4, 5 proximal & 7, 8 distal around `kp_y` at idx 6)
         _kn_fan_map_b = {
@@ -3128,13 +3177,38 @@ def append_welded_bare_legs_and_feet_l0(
                     dy_loc += th * 0.008 * lat_ux * max(0.0, uz)
                     if uz < -0.25:
                         dz_loc += lr * 0.025 * (((-uz - 0.25) / 0.75) ** 1.4)
+                elif tag == "dist_thigh":
+                    # Subtle vastus medialis teardrop fullness just above inner knee
+                    if lat_ux < -0.20 and uz > 0.10:
+                        dz_loc += lr * 0.026 * max(0.0, -lat_ux) * uz
                 elif tag == "knee":
                     if uz > 0.45:
-                        dz_loc += lr * 0.055 * (((uz - 0.45) / 0.55) ** 1.4)
+                        dz_loc += lr * 0.062 * (((uz - 0.45) / 0.55) ** 1.4)
                     elif uz < -0.35:
-                        dz_loc += lr * 0.040 * (((-uz - 0.35) / 0.65) ** 1.4)
-                elif tag == "calf" and uz < -0.20:
-                    dz_loc -= lr * 0.025 * (((-uz - 0.20) / 0.80) ** 1.25)
+                        dz_loc += lr * 0.046 * (((-uz - 0.35) / 0.65) ** 1.4)
+                elif tag == "calf_up":
+                    if uz < -0.20:
+                        dz_loc -= lr * 0.032 * (((-uz - 0.20) / 0.80) ** 1.25)
+                    elif uz > 0.65:
+                        # Subtle anterior tibial crest ridge
+                        dz_loc += lr * 0.024 * (((uz - 0.65) / 0.35) ** 1.3)
+                elif tag == "calf_lo":
+                    if uz < -0.25:
+                        dz_loc -= lr * 0.026 * (((-uz - 0.25) / 0.75) ** 1.25)
+                    elif uz > 0.65:
+                        dz_loc += lr * 0.022 * (((uz - 0.65) / 0.35) ** 1.3)
+                elif tag in ("shin_low", "ankle_waist", "ankle_neck"):
+                    # Phase 114: Tapered anterior shin crest + crisp posterior Achilles tendon cord & retromalleolar hollows!
+                    a_str = 0.45 if tag == "shin_low" else (0.95 if tag == "ankle_waist" else 1.00)
+                    if uz < -0.78:
+                        dz_loc -= lr * 0.052 * a_str * (((-uz - 0.78) / 0.22) ** 1.2)
+                    elif uz < -0.22 and abs(ux) > 0.35:
+                        # Concave lateral/medial Achilles hollows right in front of the tendon
+                        w_hl = max(0.0, min(1.0, (abs(ux) - 0.35) / 0.55)) * max(0.0, min(1.0, (-uz - 0.22) / 0.55))
+                        rx_eff *= (1.0 - 0.14 * a_str * w_hl)
+                        dz_loc += lr * 0.022 * a_str * w_hl
+                    elif uz > 0.72:
+                        dz_loc += lr * 0.020 * a_str * (((uz - 0.72) / 0.28) ** 1.3)
                 if (t_b in w_mix) and (s_b in w_mix) and len(w_mix) == 2:
                     w_s_out = float(w_mix[s_b])
                     u_in_z = max(0.0, min(1.0, (0.20 - uz) / 0.75))

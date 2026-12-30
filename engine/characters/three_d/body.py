@@ -404,6 +404,112 @@ def _apply_studio_upper_torso_sculpt(
     return v.astype(np.float32)
 
 
+
+
+def _apply_studio_lower_limb_sculpt(
+    sim_verts: np.ndarray,
+    rest: SkeletonRestPose,
+    config: Optional[Any],
+    sole_y: float,
+) -> np.ndarray:
+    """
+    Phase 114 Studio-Grade Bare Leg, Knee, Calf, Achilles & Instep Anatomical Micro-Sculpt.
+
+    Applied cleanly to the bare L1 cage (automatically inherited by OpenSubdiv L2 with exact
+    0.000000u Rest drift) while keeping:
+      - Exact 0.000000u displacement on the plantar sole (`y <= sole_y + 0.18*lr`), toes, & pelvis/glutes.
+      - Archetype-calibrated subtlety (`athlete` crisp, `businessman` balanced, `woman_leader`/`child` soft).
+    """
+    lr = max(2.5, float(rest.leg_r))
+    ul = max(12.0, float(rest.uleg_len))
+    ll = max(12.0, float(rest.lleg_len))
+    cid = str(getattr(config, "character_id", "") or "").lower() if config is not None else ""
+    bt_val = str(getattr(getattr(config, "body_type", None), "value", "")).lower() if config is not None else ""
+    gender_s = str(getattr(config, "gender", "") or "").lower() if config is not None else ""
+    is_child = (cid == "child") or (bt_val == "child")
+    is_fem = gender_s in ("female", "woman", "f") or cid in ("woman_leader", "flavia", "female")
+    is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
+    sc = 0.36 if is_child else (0.68 if is_fem else (1.22 if is_ath else 1.00))
+
+    v = sim_verts.astype(np.float64).copy()
+    x = v[:, 0]
+    y = v[:, 1]
+    z = v[:, 2]
+
+    for is_l, tk, sk, fk in (
+        (True, "thigh_L", "shin_L", "foot_L"),
+        (False, "thigh_R", "shin_R", "foot_R"),
+    ):
+        m_lat = -1.0 if is_l else 1.0
+        hp = rest.bone_heads[BONE_INDEX[tk]].astype(np.float64)
+        kp_y = float(rest.bone_heads[BONE_INDEX[sk], 1])
+        ap_y = float(rest.bone_heads[BONE_INDEX[fk], 1])
+        hx = float(hp[0])
+
+        # Strictly select vertices belonging to this leg strictly below upper thigh & above plantar sole
+        y_hi_cut = float(hp[1]) - ul * 0.28
+        y_lo_cut = sole_y + lr * 0.22
+        m_leg = ((x < -0.5) if is_l else (x > 0.5)) & (y < y_hi_cut) & (y > y_lo_cut) & (z < lr * 1.65)
+        if not np.any(m_leg):
+            continue
+        idx = np.nonzero(m_leg)[0]
+        vx = x[idx]
+        vy = y[idx]
+        vz = z[idx]
+        # Signed lateral coordinate (`+` = outer lateral, `-` = inner medial)
+        u_lat = (vx - hx) * m_lat
+        rad_xz = np.maximum(1e-4, np.hypot(u_lat, vz))
+        ux = u_lat / rad_xz
+        uz = vz / rad_xz
+
+        # Smooth fade at top (`y_hi_cut`) & near floor (`y_lo_cut`)
+        u_top = np.clip((y_hi_cut - vy) / max(1e-4, ul * 0.14), 0.0, 1.0)
+        w_env = (u_top * u_top * (3.0 - 2.0 * u_top)) * np.clip((vy - y_lo_cut) / max(1e-4, lr * 0.22), 0.0, 1.0)
+
+        dx_l = np.zeros(len(idx), dtype=np.float64)
+        dz_l = np.zeros(len(idx), dtype=np.float64)
+
+        # 1. Patella Shield + Flanking Parapatellar Tendon Hollows + Popliteal Hollow (`y ~ kp_y`)
+        g_pat = np.exp(-0.5 * (((vy - (kp_y + lr * 0.04)) / max(1e-4, lr * 0.34)) ** 2 + (ux / 0.36) ** 2)) * np.clip((uz - 0.55) / 0.45, 0.0, 1.0)
+        dz_l += (lr * 0.042 * sc) * g_pat * w_env
+        g_para = np.exp(-0.5 * (((vy - (kp_y - lr * 0.18)) / max(1e-4, lr * 0.36)) ** 2 + ((np.abs(ux) - 0.56) / 0.22) ** 2)) * np.clip((uz - 0.25) / 0.65, 0.0, 1.0)
+        dz_l -= (lr * 0.028 * sc) * g_para * w_env
+        g_pop = np.exp(-0.5 * (((vy - kp_y) / max(1e-4, lr * 0.42)) ** 2 + (ux / 0.42) ** 2)) * np.clip((-uz - 0.45) / 0.55, 0.0, 1.0)
+        dz_l += (lr * 0.032 * sc) * g_pop * w_env
+
+        # 2. Vastus Medialis Teardrop (inner distal thigh) & Vastus Lateralis Outer Sweep
+        g_vm = np.exp(-0.5 * (((vy - (kp_y + ul * 0.19)) / max(1e-4, ul * 0.11)) ** 2 + ((ux + 0.62) / 0.30) ** 2)) * np.clip((uz + 0.15) / 0.85, 0.0, 1.0)
+        dx_l -= (lr * 0.028 * sc) * g_vm * w_env  # medial (`-u_lat`)
+        dz_l += (lr * 0.026 * sc) * g_vm * w_env
+
+        # 3. Crisp Anterior Tibial Shin Crest (`y in [kp_y - 0.18*ll .. ap_y + 0.35*lr]`, slightly medial)
+        t_sh = np.clip((kp_y - ll * 0.16 - vy) / max(1e-4, (kp_y - ll * 0.16) - (ap_y + lr * 0.25)), 0.0, 1.0)
+        w_sh_y = np.sin(math.pi * t_sh) * np.where((vy < kp_y - ll * 0.16) & (vy > ap_y + lr * 0.25), 1.0, 0.0)
+        ux_tib = -0.14 * (1.0 - 0.35 * t_sh)
+        g_tib = np.exp(-0.5 * (((ux - ux_tib) / 0.24) ** 2)) * np.clip((uz - 0.65) / 0.35, 0.0, 1.0) * w_sh_y
+        dz_l += (lr * 0.032 * sc) * g_tib * w_env
+
+        # 4. Twin-Head Gastrocnemius Calf Contour (higher outer lateral head, lower inner medial head)
+        g_gast_l = np.exp(-0.5 * (((vy - (kp_y - ll * 0.27)) / max(1e-4, ll * 0.12)) ** 2 + ((ux - 0.42) / 0.32) ** 2)) * np.clip((-uz - 0.30) / 0.70, 0.0, 1.0)
+        g_gast_m = np.exp(-0.5 * (((vy - (kp_y - ll * 0.38)) / max(1e-4, ll * 0.13)) ** 2 + ((ux + 0.44) / 0.32) ** 2)) * np.clip((-uz - 0.30) / 0.70, 0.0, 1.0)
+        dz_l -= (lr * 0.034 * sc) * (g_gast_l + g_gast_m) * w_env
+        dx_l += (lr * 0.022 * sc) * (g_gast_l - g_gast_m) * w_env
+
+        # 5. Posterior Achilles Tendon Cord + Deep Retromalleolar Hollows (`y in [kp_y - 0.65*ll .. sole_y + 0.55*lr]`)
+        t_ach = np.clip(((kp_y - ll * 0.62) - vy) / max(1e-4, (kp_y - ll * 0.62) - (sole_y + lr * 0.50)), 0.0, 1.0)
+        w_ach_y = np.sin(math.pi * t_ach) * np.where((vy < kp_y - ll * 0.62) & (vy > sole_y + lr * 0.50), 1.0, 0.0)
+        g_ach_cord = np.exp(-0.5 * ((ux / 0.26) ** 2)) * np.clip((-uz - 0.62) / 0.38, 0.0, 1.0) * w_ach_y
+        dz_l -= (lr * 0.045 * sc) * g_ach_cord * w_env
+        g_ach_hol = np.exp(-0.5 * (((np.abs(ux) - 0.58) / 0.22) ** 2)) * np.clip((-uz - 0.15) / 0.65, 0.0, 1.0) * w_ach_y
+        dx_l -= np.sign(ux) * (lr * 0.036 * sc) * g_ach_hol * w_env
+        dz_l += (lr * 0.026 * sc) * g_ach_hol * w_env
+
+        v[idx, 0] += dx_l * m_lat
+        v[idx, 2] += dz_l
+
+    return v.astype(np.float32)
+
+
 def _arm_ring_12_angles(is_plus_x: bool) -> List[Tuple[float, float]]:
     """
     Returns 12 `(ku, kz)` unit-circle coordinates aligned with the 12-gon torso portal winding:
@@ -2280,7 +2386,7 @@ def build_bare_anatomical_body(
 
         # Phase 113: Studio upper-torso, clavicle, chest, SCM, & deltoid micro-sculpt on bare L1 cage
         # (automatically inherited by OpenSubdiv L2 limit surface with exact 0.000000u Rest drift & untouched head seam!)
-        if compute_deform_state and lvl_i >= 1 and (include_legs or is_bare_body):
+        if compute_deform_state and lvl_i >= 1:
             _v_reg_pre = np.zeros(n_sv, dtype=np.int32)
             _sv_pre = mesh.sim_verts
             _b0_pre = mesh.bone_ids[:, 0]
@@ -2399,6 +2505,13 @@ def build_bare_anatomical_body(
         if include_legs:
             from .legs import _solve_harmonic_hip_weights
             from .manifold import compute_foot_dimensions
+
+            # Phase 114: Bare lower-limb anatomical micro-sculpt (patella, shin crest, gastrocnemius, Achilles)
+            if compute_deform_state and lvl_i >= 1 and sole_y_welded is not None:
+                mesh.sim_verts = _apply_studio_lower_limb_sculpt(
+                    mesh.sim_verts, rest, config, sole_y=float(sole_y_welded),
+                )
+                mesh.sim_normals = compute_normals_numba(mesh.sim_verts, mesh.sim_tris)
 
             # Post-subdivision ball-of-foot crease weights for welded bare feet
             _lr_f = float(rest.leg_r)

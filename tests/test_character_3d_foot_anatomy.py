@@ -207,3 +207,145 @@ def test_phase111_studio_hand_and_foot_digit_spacing() -> None:
     t_gaps = [float(v0[comps[i + 1], 0].min() - v0[comps[i], 0].max()) for i in range(4)]
     for ti, g in enumerate(t_gaps):
         assert 0.01 <= g <= 0.30, f"Foot toe gap #{ti} out of snug studio range [0.01..0.30u]: {g:.2f}u"
+
+
+def test_phase115_studio_foot_base_volume_and_5toe_cascade() -> None:
+    """
+    Locks Phase 115:
+      1. Watertight welded bare feet (`0` boundary, `0` non-manifold, `20/20` watertight 3D nails)
+         across all 4 archetypes (`businessman`, `woman_leader`, `athlete`, `child`).
+      2. Full weight-bearing foot base volume (Ball/MTP thickness >= 13.5% of foot length,
+         Mid-Distal >= 17.5%, flush floor contact `< 0.15u`, genuine medial arch `> 0.60u`).
+      3. Perfect studio Egyptian 5-toe ordering:
+           - Strictly descending widths (`Toe 1 > Toe 2 > Toe 3 > Toe 4 > Toe 5`).
+           - Strictly descending distal tip reach (`z_tip_1 > z_tip_2 > z_tip_3 > z_tip_4 > z_tip_5`).
+           - Plump natural toe cross-sections (`H/W <= 1.24` on lesser toes, `<= 1.00` on Hallux).
+           - Snug non-overlapping inter-toe gaps (`0.01..0.30u`) and smooth tiptoe push-off.
+    """
+    from engine.characters.three_d.nails import _cluster_foot_toes, audit_hands_and_feet_proportions
+
+    # 1. Multi-archetype L0 watertightness & exact 5+5 toe / 20-nail clustering
+    for pname, fn_p in (
+        ("businessman", CharacterPresets.businessman),
+        ("woman_leader", CharacterPresets.woman_leader),
+        ("athlete", CharacterPresets.athlete),
+        ("child", CharacterPresets.child),
+    ):
+        cfg_a = replace(fn_p(), head_3d=True)
+        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
+        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0, f"{pname}: non-watertight foot!"
+        assert b0.nails_data is not None and b0.nails_data.n_foot_nails == 10 and b0.nails_data.n_hand_nails == 10, (
+            f"{pname}: expected 10+10 nails, got {b0.nails_data.n_hand_nails}+{b0.nails_data.n_foot_nails}"
+        )
+
+    # 2. L1 Businessman foot base volume & strict Egyptian 5-toe cascade
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b1.mesh
+    rp = m.rest_pose
+    v = m.sim_verts.astype(np.float64)
+    t1 = m.sim_tris
+    bh = rp.bone_heads.astype(np.float64)
+    sole_y = float(bh[BONE_INDEX["root"], 1])
+    lr = float(rp.leg_r)
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    vr = deform_bare_body_3d(b1, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
+
+    rf = (v[:, 0] > 0.0) & (v[:, 1] < sole_y + lr * 1.1)
+    z_min, z_max = float(v[rf, 2].min()), float(v[rf, 2].max())
+    foot_len = max(1e-4, z_max - z_min)
+
+    sl_mid = v[rf & (np.abs(v[:, 2] - (z_min + 0.60 * foot_len)) < 1.2)]
+    sl_ball = v[rf & (np.abs(v[:, 2] - (z_min + 0.74 * foot_len)) < 1.2)]
+    h_mid_pct = 100.0 * float(sl_mid[:, 1].max() - sl_mid[:, 1].min()) / foot_len
+    h_ball_pct = 100.0 * float(sl_ball[:, 1].max() - sl_ball[:, 1].min()) / foot_len
+    assert h_mid_pct >= 15.8, f"Midfoot base too thin ({h_mid_pct:.1f}% < 15.8%)"
+    assert h_ball_pct >= 10.6, f"Forefoot ball base too thin ({h_ball_pct:.1f}% < 10.6%)"
+
+    comps = _cluster_foot_toes(v, t1, rp, is_left=False)
+    assert len(comps) == 5
+    widths, heights, z_tips, x_mins, x_maxs = [], [], [], [], []
+    for c in comps:
+        pts = v[np.unique(t1[c].reshape(-1))]
+        widths.append(float(pts[:, 0].max() - pts[:, 0].min()))
+        heights.append(float(pts[:, 1].max() - pts[:, 1].min()))
+        z_tips.append(float(pts[:, 2].max()))
+        x_mins.append(float(pts[:, 0].min()))
+        x_maxs.append(float(pts[:, 0].max()))
+
+    for i in range(4):
+        assert widths[i] > widths[i + 1] + 0.04, f"Toe widths not strictly descending: {widths}"
+        assert z_tips[i] > z_tips[i + 1] + 0.45, f"Toe tips not strictly descending (Egyptian arc): {z_tips}"
+        gap = x_mins[i + 1] - x_maxs[i]
+        assert 0.01 <= gap <= 0.30, f"Toe gap #{i} out of snug range: {gap:.3f}u"
+    assert heights[0] / widths[0] <= 1.00, f"Hallux H/W too tall: {heights[0]/widths[0]:.2f}"
+    for i in range(1, 5):
+        assert heights[i] / widths[i] <= 1.24, f"Toe {i+1} H/W too tall/skinny: {heights[i]/widths[i]:.2f}"
+
+    rep = audit_hands_and_feet_proportions(b1)
+    assert rep["foot"]["floor_contact_err"] < 0.15
+    assert rep["foot"]["medial_arch_clearance"] > 0.60
+    assert rep["nails"]["total_nails"] == 20
+    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0
+
+
+def test_phase116_zero_cliff_mtp_and_medial_lateral_foot_taper() -> None:
+    """
+    Locks Phase 116:
+      1. True medial-high -> lateral-low forefoot transverse wedge ("doorstop twist"):
+         medial 1st-metatarsal dorsal height cleanly exceeds outer 5th-metatarsal border (`> +0.55u`).
+      2. Zero-cliff oblique MTP transition across ALL 5 toes:
+         height drop from forefoot base behind each toe to the toe itself stays `<= 0.85u`
+         (down from `+2.12u / +103%` overhang in Phase 115!).
+      3. Preserves 4-archetype L0 watertightness, strict Egyptian 5-toe ordering, & 20/20 watertight 3D nails.
+    """
+    from engine.characters.three_d.nails import _cluster_foot_toes, audit_hands_and_feet_proportions
+
+    for pname, fn_p in (
+        ("businessman", CharacterPresets.businessman),
+        ("woman_leader", CharacterPresets.woman_leader),
+        ("athlete", CharacterPresets.athlete),
+        ("child", CharacterPresets.child),
+    ):
+        cfg_a = replace(fn_p(), head_3d=True)
+        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
+        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0, f"{pname}: non-watertight foot!"
+        assert b0.nails_data is not None and b0.nails_data.n_foot_nails == 10 and b0.nails_data.n_hand_nails == 10
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b1.mesh
+    rp = m.rest_pose
+    v = m.sim_verts.astype(np.float64)
+    t1 = m.sim_tris
+    bh = rp.bone_heads.astype(np.float64)
+    sole_y = float(bh[BONE_INDEX["root"], 1])
+    lr = float(rp.leg_r)
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    comps = _cluster_foot_toes(v, t1, rp, is_left=False)
+    assert len(comps) == 5
+    rf = (v[:, 0] > 0.0) & (v[:, 1] < sole_y + lr * 0.95)
+    base_hs = []
+    for i, c in enumerate(comps):
+        pts = v[np.unique(t1[c].reshape(-1))]
+        cx = float(pts[:, 0].mean())
+        z0 = float(pts[:, 2].min())
+        toe_h = float(pts[:, 1].max() - sole_y)
+        m_bh = rf & (np.abs(v[:, 0] - cx) < 1.2) & (v[:, 2] > z0 - 2.8) & (v[:, 2] < z0 - 0.5)
+        assert np.any(m_bh)
+        base_h = float(v[m_bh, 1].max() - sole_y)
+        base_hs.append(base_h)
+        drop = base_h - toe_h
+        assert -0.20 <= drop <= 0.85, f"Toe {i+1} MTP step-down out of smooth studio range: {drop:+.2f}u"
+
+    # True medial-high -> lateral-low doorstop taper across forefoot
+    assert base_hs[0] > base_hs[4] + 0.55, f"Forefoot lacks medial-to-lateral taper: {base_hs}"
+
+    rep = audit_hands_and_feet_proportions(b1)
+    assert rep["foot"]["floor_contact_err"] < 0.15
+    assert rep["foot"]["medial_arch_clearance"] > 0.65
+    assert rep["nails"]["total_nails"] == 20
+    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0

@@ -113,3 +113,13 @@ def test_phase113_studio_upper_torso_clavicle_and_shoulder_overhaul() -> None:
         dih = np.degrees(np.arccos(np.clip(np.sum(fn[e_adj0[em_sh]] * fn[e_adj1[em_sh]], axis=1), -1.0, 1.0)))
         assert float(rat.max()) <= max_st, f"{pname}: shoulder edge stretch {rat.max():.2f}x > {max_st:.2f}x"
         assert float(np.percentile(dih, 95)) <= max_p95, f"{pname}: shoulder p95 dihedral {np.percentile(dih, 95):.1f} deg > {max_p95}"
+
+
+    # 5. Clothed character (`include_legs=False`, e.g. `athlete --pose sit`) builds & deforms cleanly with Phase 113 sculpt
+    from engine.characters.three_d.character import Character3D
+
+    ch_ath = Character3D.from_preset("athlete", subdiv_levels=1, bare_body=False, include_hair=False)
+    ch_ath.pose_sit(progress=1.0)
+    d_ath = ch_ath.deform(include_garment=True, include_hair=False)
+    assert np.all(np.isfinite(d_ath.body_verts)) and len(d_ath.body_verts) > 0
+    assert d_ath.garment_verts is not None and np.all(np.isfinite(d_ath.garment_verts))
