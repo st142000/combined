@@ -215,6 +215,131 @@ def clamp_ankle_rom_quat(q_loc: np.ndarray) -> np.ndarray:
         q_xz_c = axis_angle_to_quat((rx / ang_c, 0.0, rz / ang_c), math.degrees(ang_c))
     return normalize_quat(quat_mul(q_xz_c, q_y_c))
 
+def _thumb_joint_basis(rest: SkeletonRestPose, bone_name: str, is_left: bool) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Builds an orthonormal local anatomical frame `(e_axis, e_flex, e_abd)` for a thumb joint."""
+    sfx = "L" if is_left else "R"
+    ax_b = np.asarray(rest.bone_dirs[BONE_INDEX[bone_name]], dtype=np.float64)
+    ax_b /= max(1e-6, float(np.linalg.norm(ax_b)))
+    ax_h = np.asarray(rest.bone_dirs[BONE_INDEX[f"hand_{sfx}"]], dtype=np.float64)
+    ax_h /= max(1e-6, float(np.linalg.norm(ax_h)))
+    fwd_w = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    up_h = np.cross(fwd_w, ax_h) * (-1.0 if is_left else 1.0)
+    up_h /= max(1e-6, float(np.linalg.norm(up_h)))
+    e_pal = fwd_w - ax_b * float(np.dot(fwd_w, ax_b))
+    e_pal /= max(1e-6, float(np.linalg.norm(e_pal)))
+    e_uln = -up_h + ax_b * float(np.dot(up_h, ax_b))
+    e_uln /= max(1e-6, float(np.linalg.norm(e_uln)))
+    e_abd = e_pal * 0.65 + e_uln * 0.76
+    e_abd = e_abd - ax_b * float(np.dot(e_abd, ax_b))
+    e_abd /= max(1e-6, float(np.linalg.norm(e_abd)))
+    e_flex = np.cross(ax_b, e_abd)
+    e_flex /= max(1e-6, float(np.linalg.norm(e_flex)))
+    return ax_b, e_flex, e_abd
+
+
+def clamp_thumb_cmc_saddle_quat(
+    q_loc: np.ndarray,
+    rest: SkeletonRestPose,
+    is_left: bool = True,
+    *,
+    coupled_pronation_gain: float = 0.60,
+) -> np.ndarray:
+    """Clamps `thumb_cmc_L/R` to a biomechanical 2-DOF trapeziometacarpal saddle joint with coupled pronation.
+
+    - Palmar abduction / retroposition: `[-22, +60]` deg
+    - Radial abduction / palmar opposition: `[-24, +48]` deg
+    - Coupled screw-home axial pronation: automatically injects `coupled_pronation_gain * max(0, opp_deg)`
+      (up to `~29 deg` pronation at full opposition) so the thumb pad rotates to face the fingertips.
+    """
+    q = normalize_quat(np.asarray(q_loc, dtype=np.float32))
+    if _is_identity_quat(q, tol=1e-6):
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    sfx = "L" if is_left else "R"
+    e_ax, e_flex, e_abd = _thumb_joint_basis(rest, f"thumb_cmc_{sfx}", is_left)
+    q_sw, q_tw = swing_twist_decompose(q, e_ax.astype(np.float32))
+    v_sw = q_sw[1:].astype(np.float64)
+    n_sw = float(np.linalg.norm(v_sw))
+    if n_sw < 1e-6:
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    ang_sw = 2.0 * math.atan2(n_sw, max(1e-8, float(q_sw[0])))
+    rv = (v_sw / n_sw) * ang_sw
+    r_pal = float(np.dot(rv, e_flex))
+    r_opp = float(np.dot(rv, e_abd))
+    lim_pal = math.radians(60.0 if r_pal >= 0.0 else 22.0)
+    lim_opp = math.radians(48.0 if r_opp >= 0.0 else 24.0)
+    ell = math.hypot(r_pal / lim_pal, r_opp / lim_opp)
+    if ell > 1.0:
+        r_pal /= ell
+        r_opp /= ell
+    rv_c = e_flex * r_pal + e_abd * r_opp
+    ang_c = float(np.linalg.norm(rv_c))
+    if ang_c < 1e-6:
+        q_sw_c = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    else:
+        q_sw_c = axis_angle_to_quat(rv_c / ang_c, math.degrees(ang_c))
+    tw_sign = 1.0 if float(np.dot(q_tw[1:], e_ax)) >= 0.0 else -1.0
+    tw_res = tw_sign * 2.0 * math.atan2(float(np.linalg.norm(q_tw[1:])), max(1e-8, float(q_tw[0])))
+    tw_res = max(math.radians(-10.0), min(math.radians(10.0), tw_res))
+    pron_sign = -1.0 if is_left else 1.0
+    coupled_rad = pron_sign * float(coupled_pronation_gain) * max(0.0, r_opp)
+    total_tw_deg = math.degrees(max(math.radians(-35.0), min(math.radians(35.0), coupled_rad + 0.35 * tw_res)))
+    q_tw_c = axis_angle_to_quat(e_ax, total_tw_deg)
+    return normalize_quat(quat_mul(q_sw_c, q_tw_c))
+
+
+def clamp_thumb_mcp_quat(
+    q_loc: np.ndarray,
+    rest: SkeletonRestPose,
+    is_left: bool = True,
+) -> np.ndarray:
+    """Clamps `thumb_L/R` (MCP) to a condyloid joint (`flex [-10, +55] deg`, `rad/uln ±12 deg`, `0 deg` twist)."""
+    q = normalize_quat(np.asarray(q_loc, dtype=np.float32))
+    if _is_identity_quat(q, tol=1e-6):
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    sfx = "L" if is_left else "R"
+    e_ax, e_flex, e_abd = _thumb_joint_basis(rest, f"thumb_{sfx}", is_left)
+    q_sw, _ = swing_twist_decompose(q, e_ax.astype(np.float32))
+    v_sw = q_sw[1:].astype(np.float64)
+    n_sw = float(np.linalg.norm(v_sw))
+    if n_sw < 1e-6:
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    ang_sw = 2.0 * math.atan2(n_sw, max(1e-8, float(q_sw[0])))
+    rv = (v_sw / n_sw) * ang_sw
+    r_fl = float(np.dot(rv, e_flex))
+    r_ab = float(np.dot(rv, e_abd))
+    lim_fl = math.radians(55.0 if r_fl >= 0.0 else 10.0)
+    lim_ab = math.radians(12.0)
+    ell = math.hypot(r_fl / lim_fl, r_ab / lim_ab)
+    if ell > 1.0:
+        r_fl /= ell
+        r_ab /= ell
+    rv_c = e_flex * r_fl + e_abd * r_ab
+    ang_c = float(np.linalg.norm(rv_c))
+    if ang_c < 1e-6:
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    return axis_angle_to_quat(rv_c / ang_c, math.degrees(ang_c))
+
+
+def clamp_thumb_ip_hinge_quat(
+    q_loc: np.ndarray,
+    rest: SkeletonRestPose,
+    is_left: bool = True,
+    *,
+    max_flex_deg: float = 80.0,
+) -> np.ndarray:
+    """Enforces a strict 1-DOF anatomical thumb IP hinge (`flex [-15, +max_flex_deg] deg`, `0.000 deg` side-bend/twist)."""
+    q = normalize_quat(np.asarray(q_loc, dtype=np.float32))
+    if _is_identity_quat(q, tol=1e-6):
+        return np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    sfx = "L" if is_left else "R"
+    _, e_flex, _ = _thumb_joint_basis(rest, f"thumb_tip_{sfx}", is_left)
+    _, q_fl = swing_twist_decompose(q, e_flex.astype(np.float32))
+    fl_sign = 1.0 if float(np.dot(q_fl[1:], e_flex)) >= 0.0 else -1.0
+    ang_fl = fl_sign * 2.0 * math.atan2(float(np.linalg.norm(q_fl[1:])), max(1e-8, float(q_fl[0])))
+    ang_deg = max(-15.0, min(float(max_flex_deg), math.degrees(ang_fl)))
+    return axis_angle_to_quat(e_flex, ang_deg)
+
+
 def _rigid_delta_to_dq(rest_p: np.ndarray, posed_p: np.ndarray, q_delta: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """Converts rigid transform `x' = R(q_delta)(x - rest_p) + posed_p` into unit dual quaternion `(qr, qd)`."""
     qr = normalize_quat(q_delta)
@@ -351,6 +476,27 @@ class SkeletonPose3D:
             self.local_quats[tb] = clamp_hip_rom_quat(self.local_quats[tb], is_left=is_l)
             self.local_quats[sb] = clamp_knee_hinge_quat(self.local_quats[sb], max_flex_deg=max_knee_flex_deg)
             self.local_quats[fb] = clamp_ankle_rom_quat(self.local_quats[fb])
+        return self
+
+    def clamp_thumb_rom(
+        self,
+        rest: SkeletonRestPose,
+        *,
+        coupled_pronation_gain: float = 0.60,
+        max_ip_flex_deg: float = 80.0,
+    ) -> "SkeletonPose3D":
+        """Clamps bilateral thumb CMC (2-DOF saddle + coupled pronation), MCP (condyloid), and IP (1-DOF hinge)."""
+        for is_l, sfx in ((True, "L"), (False, "R")):
+            cb = BONE_INDEX[f"thumb_cmc_{sfx}"]
+            mb = BONE_INDEX[f"thumb_{sfx}"]
+            ib = BONE_INDEX[f"thumb_tip_{sfx}"]
+            self.local_quats[cb] = clamp_thumb_cmc_saddle_quat(
+                self.local_quats[cb], rest, is_left=is_l, coupled_pronation_gain=coupled_pronation_gain,
+            )
+            self.local_quats[mb] = clamp_thumb_mcp_quat(self.local_quats[mb], rest, is_left=is_l)
+            self.local_quats[ib] = clamp_thumb_ip_hinge_quat(
+                self.local_quats[ib], rest, is_left=is_l, max_flex_deg=max_ip_flex_deg,
+            )
         return self
 
     def slerp(self, other: "SkeletonPose3D", alpha: float) -> "SkeletonPose3D":
@@ -798,8 +944,25 @@ def evaluate_skeleton_pose_3d(
         cos_a = float(np.clip(np.dot(d_u, d_l), -1.0, 1.0))
         bulge_factors[idx_b] = max(0.0, min(1.0, (1.0 - cos_a) * 0.5))
 
-    for side_i, cmc_k in enumerate(("thumb_cmc_L", "thumb_cmc_R")):
-        thenar_opp[side_i] = float(joint_flex_sin[BONE_INDEX[cmc_k]])
+    # Phase 120: Signed directional thenar opposition driver (`+1` = full opposition bulge, `-1` = wide abduction stretch, `0.0` at rest!)
+    for side_i, (is_l_t, sfx_t) in enumerate(((True, "L"), (False, "R"))):
+        b_cmc = BONE_INDEX[f"thumb_cmc_{sfx_t}"]
+        q_cmc_loc = pose.local_quats[b_cmc]
+        if _is_identity_quat(q_cmc_loc, tol=1e-5):
+            thenar_opp[side_i] = 0.0
+            continue
+        d_rest = rest.bone_dirs[b_cmc].astype(np.float64)
+        d_rest /= max(1e-6, float(np.linalg.norm(d_rest)))
+        d_posed = quat_rotate_vec(q_cmc_loc, d_rest.astype(np.float32)).astype(np.float64)
+        ax_h = rest.bone_dirs[BONE_INDEX[f"hand_{sfx_t}"]].astype(np.float64)
+        ax_h /= max(1e-6, float(np.linalg.norm(ax_h)))
+        fwd_w = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        up_h = np.cross(fwd_w, ax_h) * (-1.0 if is_l_t else 1.0)
+        up_h /= max(1e-6, float(np.linalg.norm(up_h)))
+        opp_dir = fwd_w * 0.62 - up_h * 0.78
+        opp_dir /= max(1e-6, float(np.linalg.norm(opp_dir)))
+        delta_opp = float(np.dot(d_posed - d_rest, opp_dir))
+        thenar_opp[side_i] = float(max(-1.0, min(1.0, delta_opp / 0.52)))
 
     sc_b = BONE_INDEX["spine_chest"]
     sc_q = posed_quats[sc_b]
@@ -863,6 +1026,9 @@ __all__ = [
     "clamp_ankle_rom_quat",
     "clamp_hip_rom_quat",
     "clamp_knee_hinge_quat",
+    "clamp_thumb_cmc_saddle_quat",
+    "clamp_thumb_ip_hinge_quat",
+    "clamp_thumb_mcp_quat",
     "euler_xyz_to_quat",
     "evaluate_skeleton_pose_3d",
     "evaluate_skeleton_pose_3d_world",

@@ -49,6 +49,10 @@ COLLIDER_OLECRANON_L = 8
 COLLIDER_OLECRANON_R = 9
 COLLIDER_PATELLA_L = 10
 COLLIDER_PATELLA_R = 11
+COLLIDER_THUMB_MC1_L = 12
+COLLIDER_THUMB_MC1_R = 13
+COLLIDER_THUMB_PROX_L = 14
+COLLIDER_THUMB_PROX_R = 15
 
 
 @dataclass
@@ -190,13 +194,15 @@ def build_body_bone_colliders(
         radii: Tuple[float, float, float],
         reg_mask: np.ndarray,
         stiff: float,
+        *,
+        use_allowed_base: bool = True,
     ) -> None:
         col_bones.append(int(b_idx))
         col_kinds.append(int(kind))
         col_centers.append((world_ctr - bh[b_idx]).astype(np.float32))
         col_axes.append(axes.astype(np.float32))
         col_radii.append(np.asarray(radii, dtype=np.float32))
-        col_region_masks.append(reg_mask & allowed_base)
+        col_region_masks.append((reg_mask & allowed_base) if use_allowed_base else reg_mask)
         col_stiffnesses.append(float(stiff))
 
     # 1. Thoracic Ribcage & Sternum (spine_chest)
@@ -289,6 +295,53 @@ def build_body_bone_colliders(
                 (lr * 0.48, lr * 0.44, lr * 0.42),
                 (body_region_id == reg_leg),
                 0.72,
+            )
+
+    # 5. Phase 120: Bilateral 1st-Metacarpal & Proximal-Phalanx Internal Thumb Bone Colliders
+    # Prevents skin from collapsing into the thumb bone shaft during deep opposition or pinch poses
+    # while leaving distal fingertip/nail vertices strictly untouched!
+    for is_l_tc, sfx_tc, reg_h_tc in ((True, "L", 3), (False, "R", 4)):
+        b_cmc_c = BONE_INDEX[f"thumb_cmc_{sfx_tc}"]
+        b_mcp_c = BONE_INDEX[f"thumb_{sfx_tc}"]
+        b_ip_c = BONE_INDEX[f"thumb_tip_{sfx_tc}"]
+        p_cmc_c = bh[b_cmc_c]
+        p_mcp_c = bh[b_mcp_c]
+        p_ip_c = bh[b_ip_c]
+        w_tip_c = np.sum(np.where(bone_ids == b_ip_c, bone_weights, 0.0), axis=1)
+        w_th_c = np.sum(
+            np.where((bone_ids == b_cmc_c) | (bone_ids == b_mcp_c), bone_weights, 0.0),
+            axis=1,
+        )
+        th_skin_mask = (body_region_id == reg_h_tc) & (w_th_c > 0.12) & (w_tip_c < 0.05)
+
+        mc1_vec = p_mcp_c - p_cmc_c
+        mc1_len = float(np.linalg.norm(mc1_vec))
+        if mc1_len > 1e-4:
+            mc1_ax = _orthonormal_basis_from_x(mc1_vec, np.array([0.0, 0.0, 1.0], dtype=np.float64))
+            _add_col(
+                b_cmc_c,
+                COLLIDER_THUMB_MC1_L if is_l_tc else COLLIDER_THUMB_MC1_R,
+                0.50 * (p_cmc_c + p_mcp_c),
+                mc1_ax,
+                (mc1_len * 0.46, ar * 0.125, ar * 0.125),
+                th_skin_mask,
+                0.62,
+                use_allowed_base=False,
+            )
+
+        px_vec = p_ip_c - p_mcp_c
+        px_len = float(np.linalg.norm(px_vec))
+        if px_len > 1e-4:
+            px_ax = _orthonormal_basis_from_x(px_vec, np.array([0.0, 0.0, 1.0], dtype=np.float64))
+            _add_col(
+                b_mcp_c,
+                COLLIDER_THUMB_PROX_L if is_l_tc else COLLIDER_THUMB_PROX_R,
+                0.50 * (p_mcp_c + p_ip_c),
+                px_ax,
+                (px_len * 0.44, ar * 0.105, ar * 0.105),
+                th_skin_mask,
+                0.58,
+                use_allowed_base=False,
             )
 
     # Build sparse rest-calibrated vertex-collider pairs (`rho_rest < 1.38`)

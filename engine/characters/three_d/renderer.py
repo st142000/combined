@@ -177,7 +177,7 @@ def _fit_digit_nail_uv_frame(
     d_dir = np.asarray(rest_pose.bone_dirs[b_tip], dtype=np.float64)
     d_dir /= max(1e-8, float(np.linalg.norm(d_dir)))
 
-    frac_anchor, seg_span = (0.52, 0.48) if dname == "thumb" else (0.77, 0.31)
+    frac_anchor, seg_span = (0.58, 0.33) if dname == "thumb" else (0.77, 0.31)
     d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
     if d_len <= 1e-6:
         return None
@@ -1045,7 +1045,7 @@ def _draw_hybrid_atlas(
         loc_side_mcp /= max(1e-6, float(np.linalg.norm(loc_side_mcp)))
         if float(np.dot(loc_side_mcp, up_h)) < 0.0:
             loc_side_mcp = -loc_side_mcp
-        p_tmcp_cl = p_mcp_3d + (p_ip_3d - p_mcp_3d) * 0.44 - th_fwd_h * (0.20 * r_th_base)
+        p_tmcp_cl = p_mcp_3d + (p_ip_3d - p_mcp_3d) * 0.08 - th_fwd_h * (0.14 * r_th_base)
         p_tmcp_palm = p_tmcp_cl + loc_fwd_mcp * (r_th_base * 1.10)
         p_tmcp_dors = p_tmcp_cl - loc_fwd_mcp * (r_th_base * 0.96)
 

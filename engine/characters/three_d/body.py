@@ -2466,17 +2466,18 @@ def build_bare_anatomical_body(
                         for _sl, (_bi_e, _bw_e) in enumerate(_ent[:4]):
                             h_ids[_vi, _sl] = _bi_e
                             h_wts[_vi, _sl] = np.float32(_bw_e / _es)
-                # Phase 108: Harmonic thumb-CMC / thenar web weight diffusion (smooths steep 0.19u web cliff!)
+                # Phase 108/120: Broad harmonic thumb-CMC / thenar dome & purlicue web weight diffusion
+                # Rolls the entire teardrop thenar eminence cohesively with zero step boundary!
                 _b_th_w = BONE_INDEX[f"thumb_{_sfx_w}"]
                 _w_hd2 = np.sum(np.where(h_ids == _b_hd_w, h_wts, 0.0), axis=1).astype(np.float64)
                 _w_cmc2 = np.sum(np.where(h_ids == _b_cmc_w, h_wts, 0.0), axis=1).astype(np.float64)
                 _w_th2 = np.sum(np.where(h_ids == _b_th_w, h_wts, 0.0), axis=1).astype(np.float64)
                 _w_tw_tot = _w_hd2 + _w_cmc2 + _w_th2
-                _m_tw_free = (_w_tw_tot > 0.995) & (_w_cmc2 > 0.04) & (_w_cmc2 < 0.94)
+                _m_tw_free = (_w_tw_tot > 0.995) & (_w_cmc2 > 0.02) & (_w_cmc2 < 0.96)
                 _tw_idx = np.nonzero(_m_tw_free)[0]
                 if _tw_idx.size > 0:
                     _W_tw = np.column_stack([_w_hd2, _w_cmc2, _w_th2])
-                    for _ in range(18):
+                    for _ in range(32):
                         _W_tn = _W_tw.copy()
                         for _vi in _tw_idx:
                             _s0, _s1 = int(nbr_offsets[_vi]), int(nbr_offsets[_vi + 1])
@@ -3805,7 +3806,7 @@ def deform_bare_body_3d(
         # Phase 108: Pose-gated Thumb-CMC Web & Finger-Knuckle Geodesic Strain Limiter (runs AFTER hand fairing!)
         # Strictly 0.000000u at Rest Pose and 0.0 on rigid fingertips!
         max_dig_fl = float(joint_flex_sin.max()) if len(joint_flex_sin) > 0 else 0.0
-        max_th_opp = max(float(thenar_opp[0]), float(thenar_opp[1])) if len(thenar_opp) >= 2 else 0.0
+        max_th_opp = max(abs(float(thenar_opp[0])), abs(float(thenar_opp[1]))) if len(thenar_opp) >= 2 else 0.0
         if max(max_dig_fl, max_th_opp) > 0.16 and len(body.nbr_offsets) == len(s_verts) + 1:
             _h_mob = np.zeros(len(s_verts), dtype=np.float32)
             _u_df = min(1.0, (max(max_dig_fl, max_th_opp) - 0.16) / 0.50)

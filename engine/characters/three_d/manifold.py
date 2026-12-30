@@ -263,7 +263,7 @@ TILE_UVS: Dict[str, Tuple[float, float]] = {
 
 # Phase 111: Natural tucked thumb orientation & 34-deg pronated opposition cant
 # Phase 117/119: Studio 1st-metacarpal abduction (~35 deg) & 50-deg pronation (distal thumb curves gracefully inward!)
-_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.76, 0.54, 0.36)
+_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.77, 0.56, 0.24)
 _THUMB_REST_CANT_DEG: float = 50.0
 
 
@@ -1315,12 +1315,16 @@ def _append_sculpted_3d_hand(
             rad_mul = float(rad_boost) if ku > 0.25 else 1.00
             if pull_thumb_proximal and r_idx == 6:
                 rad_mul *= 0.94
-            # Phase 117/119: Lush teardrop thenar eminence (thumb muscle pad) & rounded hypothenar heel mound
+            # Phase 120: Smooth teardrop thenar eminence spanning radial crest AND medial thenar slope
+            # (eliminates abrupt step between palm center and thumb portal!) + rounded hypothenar heel mound
             thenar_z = (
-                0.34 * palm_t if (ku > 0.28 and kz > 0.20)
-                else (0.17 * palm_t if (ku > 0.80 and kz >= -0.08) else (0.17 * palm_t if (ku < -0.32 and kz > 0.22) else 0.0))
+                0.34 * palm_t if (ku > 0.55 and kz > 0.20)
+                else (
+                    0.20 * palm_t if (ku > 0.18 and kz > 0.20)
+                    else (0.12 * palm_t if (ku > 0.80 and kz >= -0.08) else (0.17 * palm_t if (ku < -0.32 and kz > 0.22) else 0.0))
+                )
             )
-            z_cup = -hollow_cup * palm_t if (kz > 0.50 and abs(ku) < 0.45) else 0.0
+            z_cup = -hollow_cup * palm_t * (0.35 if ku > 0.15 else 1.0) if (kz > 0.50 and abs(ku) < 0.45) else 0.0
             dorsal_z = -dorsal_arch * palm_t * (1.0 if kz < -0.5 else (0.58 if kz < -0.1 else 0.0))
             ax_pull = -(0.04 * palm_len) if (pull_thumb_proximal and r_idx in (5, 6, 7)) else 0.0
             pt = c_pt + ax * ax_pull + up_v * ((ku * palm_w * su_v + thenar_u) * rad_mul) + fwd_z * (kz * palm_t * s_z + thenar_z + z_cup + dorsal_z)
@@ -1355,21 +1359,23 @@ def _append_sculpted_3d_hand(
     # lush palmar thenar mound on `mid_ring`, & broad U-shaped purlicue web on `web_ring`!
     base_ring = _make_palm_ring(
         palm_base_p, max(0.79, base_su * 0.93), base_sz, w_hand,
-        thenar_flare=0.018, thenar_cmc_blend=0.38, ulnar_cup_blend=0.12,
-        ao_palmar=0.95, dorsal_arch=0.04, hollow_cup=0.08,
+        thenar_flare=0.015, thenar_cmc_blend=0.44, ulnar_cup_blend=0.12,
+        ao_palmar=0.96, dorsal_arch=0.04, hollow_cup=0.07,
         rad_boost=0.92, pull_thumb_proximal=False,
     )
     mid_ring = _make_palm_ring(
-        palm_mid_p, 1.00, 1.00, w_hand,
-        thenar_flare=0.082, thenar_cmc_blend=0.50, ulnar_cup_blend=0.46,
-        ao_palmar=0.96, dorsal_arch=0.09, hollow_cup=0.22,
-        rad_dorsal_su=0.94, ao_rad_web=0.97,
+        palm_mid_p, 0.96, 1.00, w_hand,
+        thenar_flare=0.008, thenar_cmc_blend=0.50, ulnar_cup_blend=0.46,
+        ao_palmar=0.97, dorsal_arch=0.09, hollow_cup=0.18,
+        rad_dorsal_su=0.90, ao_rad_web=0.99,
+        rad_boost=0.94,
     )
     web_ring = _make_palm_ring(
-        palm_web_p, 1.02, 0.98, w_hand,
-        thenar_flare=0.055, thenar_cmc_blend=0.22, ulnar_cup_blend=0.74,
+        palm_web_p, 0.98, 0.98, w_hand,
+        thenar_flare=0.005, thenar_cmc_blend=0.22, ulnar_cup_blend=0.74,
         ao_palmar=0.97, dorsal_arch=0.08, hollow_cup=0.11,
-        ao_rad_web=0.97,
+        ao_rad_web=0.99,
+        rad_boost=0.95,
     )
     w_wrist_mid = _blend_weight_dicts([builder.weights[prev_ring[5]], builder.weights[base_ring[6]]])
     _bridge_ring_8_to_10(
@@ -1418,35 +1424,50 @@ def _append_sculpted_3d_hand(
         (+0.5 * sign_s, +s3_2 * sign_f5),  # 5: mid[5]
     ]
 
-    th_cmc_pos = wri_pos + ax * (palm_len * 0.04) + up_v * (palm_w * 0.38) + fwd_z * (palm_t * 0.36)
-    max_saddle_proj = max(float(np.dot(pv - th_portal_c, th_dir)) for pv in p_th0)
-    th_base_c = th_portal_c + th_dir * (max_saddle_proj * 0.24) + fwd_z * (0.12 * palm_t)
-    # Phase 117/119: Studio articulated thumb (~0.86*W_p) with genuine organic inward parenthesis curve (`(`),
-    # MCP knuckle shoulder, slender proximal waist, IP condyle, teardrop distal pad, & broad U-shaped purlicue web!
-    th_len = 0.86 * W_p
-    th_rad_base = 0.145 * W_p
+    # Phase 120: Exact L/R palmar-dorsal portal index mapping (fixes L/R asymmetry where dec_angles flips kz!)
+    idx_palm_base = 0 if is_l else 2
+    idx_dors_base = 2 if is_l else 0
+    idx_palm_mid = 5 if is_l else 3
+    idx_dors_mid = 3 if is_l else 5
 
-    # True curved 3-part thumb centerline: abducts outward through 1st metacarpal (~35 deg), then curves gracefully
-    # inward toward the index finger (`th_uln_0`) by ~11-13 deg past the MCP knuckle (ZERO straight-stick silhouette!)
+    # Anatomical trapeziometacarpal (CMC) saddle origin nestled at the radial carpal heel
+    th_cmc_pos = wri_pos + ax * (palm_len * 0.06) + up_v * (palm_w * 0.35) + fwd_z * (palm_t * 0.30)
+    max_saddle_proj = max(float(np.dot(pv - th_portal_c, th_dir)) for pv in p_th0)
+    # Place free-thumb root cleanly radial-and-distal of the 2nd-metacarpal border (`mid_ring[5..7]`),
+    # flush in `fwd_z` with the plump teardrop thenar dome so the thumb flows out of the palm with ZERO cliff!
+    th_base_c = (
+        th_portal_c
+        + th_dir * (max_saddle_proj * 0.42)
+        + up_v * (0.145 * W_p)
+        - fwd_z * (0.04 * palm_t)
+    )
+    # Phase 117/119/120: Studio articulated thumb with continuous thenar root, true MCP knuckle at frac=0.25,
+    # slender proximal waist, IP condyle at frac=0.58, teardrop distal pad, & organic inward parenthesis curve!
+    th_len = 0.85 * W_p
+    th_rad_base = 0.146 * W_p
+
+    # True curved 3-part thumb centerline: sweeps cleanly out of the thenar dome along 1st metacarpal,
+    # then curves gracefully inward toward the index finger (`th_uln_0`) and palmarly past the MCP knuckle!
     def _th_center(f_v: float) -> np.ndarray:
-        t_in = max(0.0, (f_v - 0.20) / 0.82)
-        inward_c = 0.245 * th_len * (t_in ** 1.50)
-        # Subtle palmar arch on proximal phalanx + delicate dorsal recurve on distal phalanx
-        prox_arc = 0.014 * th_len * math.sin(math.pi * max(0.0, min(1.0, f_v / 0.60)))
-        recurve_d = -0.028 * th_len * (max(0.0, f_v - 0.54) / 0.48) ** 1.4
+        t_in = max(0.0, (f_v - 0.24) / 0.78)
+        inward_c = 0.265 * th_len * (t_in ** 1.48)
+        # Gentle palmar lift past MCP + delicate dorsal recurve on distal phalanx
+        palmar_sweep = 0.055 * th_len * (max(0.0, f_v - 0.18) / 0.84) ** 1.25
+        prox_arc = 0.014 * th_len * math.sin(math.pi * max(0.0, min(1.0, f_v / 0.62)))
+        recurve_d = -0.028 * th_len * (max(0.0, f_v - 0.56) / 0.46) ** 1.4
         return (
             th_base_c
             + th_dir * (f_v * th_len)
             + th_uln_0 * inward_c
-            + th_fwd * (prox_arc + recurve_d)
+            + th_fwd * (palmar_sweep + prox_arc + recurve_d)
         )
 
     def _th_frame(f_v: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         eps = 0.012
         t_vec = _th_center(min(1.04, f_v + eps)) - _th_center(max(0.0, f_v - eps))
         loc_dir = t_vec / max(1e-6, float(np.linalg.norm(t_vec)))
-        # Silky gradual pronation ramp across `0.04..0.46` eliminates palmar root twist creases!
-        cant_w = max(0.0, min(1.0, (f_v - 0.04) / 0.42))
+        # Gradual pronation ramp across `0.20..0.60` eliminates root twist creases while keeping >= 45 deg nail cant
+        cant_w = max(0.0, min(1.0, (f_v - 0.20) / 0.40))
         cant_w = cant_w * cant_w * (3.0 - 2.0 * cant_w)
         loc_fwd = th_fwd_0 * (1.0 - cant_w) + th_fwd * cant_w
         loc_fwd = loc_fwd - loc_dir * float(np.dot(loc_fwd, loc_dir))
@@ -1457,14 +1478,14 @@ def _append_sculpted_3d_hand(
             loc_side = -loc_side
         return loc_dir, loc_fwd, loc_side
 
-    # Anchor MCP (`0.04`) -> IP (`0.52`, exact `0.48` span!) -> Tip (`1.00`) directly on the curved centerline
-    # so `nails.py` locks the 3D thumbnail 100% flush onto the curved distal phalanx with ~4% tip margin!
-    _, fwd_mcp_b, _ = _th_frame(0.04)
-    _, fwd_ip_b, _ = _th_frame(0.52)
+    # Phase 120: Anchor anatomical MCP (`0.25`) -> IP (`0.58`, span `0.33`) -> Tip (`1.00`) directly onto
+    # the real sculpted MCP knuckle & IP condyle so thumb bending pivots at the true anatomical joints!
+    _, fwd_mcp_b, _ = _th_frame(0.25)
+    _, fwd_ip_b, _ = _th_frame(0.58)
     _, fwd_tip_b, _ = _th_frame(0.98)
-    th_mcp_pos = _th_center(0.04) + fwd_mcp_b * (0.18 * th_rad_base)
-    th_ip_pos = _th_center(0.52) + fwd_ip_b * (0.18 * th_rad_base)
-    th_tip_end = _th_center(1.00) + fwd_tip_b * (0.10 * th_rad_base)
+    th_mcp_pos = _th_center(0.25) + fwd_mcp_b * (0.14 * th_rad_base)
+    th_ip_pos = _th_center(0.58) + fwd_ip_b * (0.15 * th_rad_base)
+    th_tip_end = _th_center(1.00) + fwd_tip_b * (0.09 * th_rad_base)
     cmc_axis = th_mcp_pos - th_cmc_pos
     cmc_axis /= max(1e-6, float(np.linalg.norm(cmc_axis)))
     mcp_axis = th_ip_pos - th_mcp_pos
@@ -1486,14 +1507,12 @@ def _append_sculpted_3d_hand(
     def _th_pt(c_s: float, c_f: float, frac_d: float, frac_p: float, r_sm: float, r_fm: float, d_flat: float, p_pad: float) -> np.ndarray:
         frac_v = 0.5 * (frac_d + frac_p) + 0.5 * (frac_p - frac_d) * c_f
         _, loc_fwd, loc_side = _th_frame(frac_v)
-        # Subtle outer MCP knuckle shoulder prominence on radial-outer side (`frac ~ 0.30`)
         g_mcp = math.exp(-0.5 * (((frac_v - 0.30) / 0.09) ** 2))
         s_knu = 1.0 + 0.065 * g_mcp * max(0.0, -c_s * sign_s)
         z_mod = c_f * (th_rad_base * r_fm) * (d_flat if c_f < -0.2 else 1.0) + p_pad * th_len * max(0.0, c_f)
         return _th_center(frac_v) + loc_side * (c_s * th_rad_base * r_sm * s_knu) + loc_fwd * z_mod
 
     def _add_thumb_q(v0: int, v1: int, v2: int, v3: int) -> None:
-        # Split dorsal vs palmar thumb quads along the true canted th_fwd plane (3 dorsal, 3 palmar)
         z_th = 0.25 * sum(
             float(np.dot(np.asarray(builder.verts[vi], dtype=np.float64) - th_base_c, th_fwd))
             for vi in (v0, v1, v2, v3)
@@ -1506,58 +1525,103 @@ def _append_sculpted_3d_hand(
             jj = (ii + 1) % n
             _add_thumb_q(ra[ii], ra[jj], rb[jj], rb[ii])
 
-    # Seamless blend from teardrop thenar portal into curved 6-gon thumb shaft with broad U-shaped purlicue sling
+    # Phase 120: 3-Ring C1 Tangent-Aligned Cubic Hermite Loft from teardrop thenar portal (`p_th0`)
+    # into the free thumb neck (`frac=0.28`).
+    # Distributes the purlicue web turn across 3 smooth rings (forming a broad U-arch instead of a sharp V-crevice)
+    # while sweeping the palmar thenar dome continuously off the palm plane with ZERO cut-off ridge!
     th_loop_ws = [dict(builder.weights[v]) for v in th_loop]
-    th_ref_pts = [_th_pt(c_s, c_f, 0.24, 0.24, 1.18, 1.10, 0.90, 0.018) for (c_s, c_f) in th_hex_dirs]
+    neck_frac = 0.28
+    th_ref_pts = [_th_pt(c_s, c_f, neck_frac, neck_frac, 1.15, 1.06, 0.90, 0.015) for (c_s, c_f) in th_hex_dirs]
+    neck_dir, _, _ = _th_frame(neck_frac)
+
+    palm_in_base = np.asarray(builder.verts[base_ring[4 if is_l else 8]], dtype=np.float64)
+    palm_in_mid = np.asarray(builder.verts[mid_ring[4 if is_l else 8]], dtype=np.float64)
+    dors_in_base = np.asarray(builder.verts[base_ring[8 if is_l else 4]], dtype=np.float64)
+    dors_in_mid = np.asarray(builder.verts[mid_ring[8 if is_l else 4]], dtype=np.float64)
+
+    def _unit(v_in: np.ndarray, fb: np.ndarray) -> np.ndarray:
+        n_v = float(np.linalg.norm(v_in))
+        return (v_in / n_v) if n_v > 1e-6 else fb
+
+    m0_dirs: List[np.ndarray] = []
+    m0_scales: List[float] = []
+    for idx_h in range(6):
+        pv = p_th0[idx_h]
+        chord = th_ref_pts[idx_h] - pv
+        ch_u = _unit(chord, th_dir)
+        if idx_h == idx_palm_base:
+            t_palm = _unit(pv - palm_in_base, up_v)
+            m0_d = _unit(t_palm * 0.72 + ax * 0.22 + ch_u * 0.16, ch_u)
+            m0_scales.append(0.95)
+        elif idx_h == idx_palm_mid:
+            t_out = _unit(pv - palm_in_mid, up_v)
+            m0_d = _unit(t_out * 0.80 + ax * 0.14 + ch_u * 0.16, ch_u)
+            m0_scales.append(1.06)
+        elif idx_h == 4:
+            m0_d = _unit(up_v * 0.88 + ax * 0.08 + ch_u * 0.14, ch_u)
+            m0_scales.append(1.12)
+        elif idx_h == idx_dors_mid:
+            t_dors = _unit(pv - dors_in_mid, up_v)
+            m0_d = _unit(t_dors * 0.76 + ax * 0.12 + ch_u * 0.20, ch_u)
+            m0_scales.append(1.02)
+        elif idx_h == idx_dors_base:
+            t_dors = _unit(pv - dors_in_base, up_v)
+            m0_d = _unit(t_dors * 0.65 + ax * 0.20 + ch_u * 0.25, ch_u)
+            m0_scales.append(0.92)
+        else:
+            m0_d = _unit(up_v * 0.45 + ax * 0.35 + ch_u * 0.25, ch_u)
+            m0_scales.append(0.90)
+        m0_dirs.append(m0_d)
+
     prev_th = th_loop
-    prev_th_pts = list(p_th0)
     for s_m, w_hand_keep, w_tgt, ao_base_m, ao_web_m in (
-        (0.36, 0.42, {t_cmc_b: 0.88, t_b: 0.12}, 0.98, 0.97),
-        (0.70, 0.09, {t_cmc_b: 0.54, t_b: 0.46}, 0.99, 0.98),
+        (0.28, 0.56, {t_cmc_b: 0.94, t_b: 0.06}, 0.992, 0.985),
+        (0.56, 0.24, {t_cmc_b: 0.78, t_b: 0.22}, 0.995, 0.988),
+        (0.80, 0.06, {t_cmc_b: 0.56, t_b: 0.44}, 0.996, 0.992),
     ):
         r_m_t: List[int] = []
-        next_th_pts: List[np.ndarray] = []
+        s2 = s_m * s_m
+        s3 = s2 * s_m
+        h00 = 2.0 * s3 - 3.0 * s2 + 1.0
+        h10 = s3 - 2.0 * s2 + s_m
+        h01 = -2.0 * s3 + 3.0 * s2
+        h11 = s3 - s2
         w_sling = math.sin(math.pi * s_m)
-        for idx_h, (pv, prev_p, rp_t, pw) in enumerate(zip(p_th0, prev_th_pts, th_ref_pts, th_loop_ws)):
-            pt = pv + (rp_t - pv) * s_m
-            # Broad concave U-shaped purlicue web on index side (`idx_h in 3,4,5`) & lush palmar thenar flow (`idx_h == 2`)
-            if idx_h in (3, 4, 5):
-                pt = pt + th_uln_0 * (0.14 * th_rad_base * w_sling) + ax * (0.09 * th_rad_base * w_sling)
-            elif idx_h == 2:
-                pt = pt + fwd_z * (0.14 * th_rad_base * w_sling)
-            d_prev = float(np.dot(prev_p - th_base_c, th_dir))
-            d_cur = float(np.dot(pt - th_base_c, th_dir))
-            min_step = 0.028 * th_len
-            if d_cur < d_prev + min_step:
-                pt = pt + th_dir * ((d_prev + min_step) - d_cur)
-            ao_v = ao_web_m if idx_h == 5 else ao_base_m
+        for idx_h, (pv, rp_t, pw, m0_d, m0_sc) in enumerate(zip(p_th0, th_ref_pts, th_loop_ws, m0_dirs, m0_scales)):
+            chord_len = max(1e-5, float(np.linalg.norm(rp_t - pv)))
+            m0_vec = m0_d * (chord_len * m0_sc)
+            m1_vec = neck_dir * (chord_len * 0.85)
+            pt = h00 * pv + h10 * m0_vec + h01 * rp_t + h11 * m1_vec
+            if idx_h == idx_palm_base:
+                pt = pt + fwd_z * (0.040 * th_rad_base * w_sling)
+            elif idx_h == idx_palm_mid:
+                pt = pt + fwd_z * (0.020 * th_rad_base * w_sling)
+            ao_v = ao_web_m if idx_h == 4 else ao_base_m
             w_m: Dict[int, float] = {}
             for kb, vb in pw.items():
                 w_m[kb] = w_m.get(kb, 0.0) + vb * w_hand_keep
             for kb, vb in w_tgt.items():
                 w_m[kb] = w_m.get(kb, 0.0) + vb * (1.0 - w_hand_keep)
             r_m_t.append(builder.add_vert(pt, w_m, tether=1.0, ao=ao_v))
-            next_th_pts.append(pt)
         _bridge_uv_thumb(prev_th, r_m_t)
         prev_th = r_m_t
-        prev_th_pts = next_th_pts
 
     for frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad, w_th, ao_t in (
         # Articulated studio thumb profile: lush MCP root -> knuckle shoulder -> slender proximal waist -> IP condyle -> teardrop pulp pad!
-        (0.24, 0.24, 1.18, 1.10, 0.90, 0.018, {t_cmc_b: 0.24, t_b: 0.76}, 0.98),
-        (0.33, 0.33, 1.12, 1.02, 0.89, 0.015, {t_cmc_b: 0.06, t_b: 0.94}, 0.99),
-        (0.43, 0.43, 0.98, 0.92, 0.88, 0.012, {t_b: 0.84, t_tip_b: 0.16}, 0.99),
-        (0.515, 0.525, 1.03, 0.95, 0.86, 0.010, {t_b: 0.50, t_tip_b: 0.50}, 0.99),
-        (0.60, 0.60, 0.94, 0.87, 0.84, 0.018, {t_b: 0.18, t_tip_b: 0.82}, 0.99),
-        (0.70, 0.70, 0.93, 0.84, 0.80, 0.032, {t_b: 0.03, t_tip_b: 0.97}, 1.00),
-        (0.80, 0.80, 0.91, 0.80, 0.76, 0.044, {t_tip_b: 1.0}, 1.00),
-        (0.89, 0.89, 0.82, 0.71, 0.75, 0.034, {t_tip_b: 1.0}, 1.00),
-        (0.965, 0.965, 0.64, 0.54, 0.80, 0.016, {t_tip_b: 1.0}, 1.00),
+        (0.28, 0.28, 1.15, 1.06, 0.90, 0.015, {t_cmc_b: 0.34, t_b: 0.66}, 0.995),
+        (0.37, 0.37, 1.09, 1.00, 0.89, 0.014, {t_cmc_b: 0.08, t_b: 0.92}, 0.995),
+        (0.47, 0.47, 0.99, 0.92, 0.88, 0.012, {t_b: 0.84, t_tip_b: 0.16}, 0.995),
+        (0.575, 0.585, 1.03, 0.95, 0.86, 0.011, {t_b: 0.50, t_tip_b: 0.50}, 0.995),
+        (0.66, 0.66, 0.95, 0.88, 0.84, 0.019, {t_b: 0.18, t_tip_b: 0.82}, 0.995),
+        (0.75, 0.75, 0.93, 0.84, 0.80, 0.032, {t_b: 0.03, t_tip_b: 0.97}, 1.00),
+        (0.84, 0.84, 0.90, 0.79, 0.76, 0.044, {t_tip_b: 1.0}, 1.00),
+        (0.915, 0.915, 0.81, 0.70, 0.75, 0.034, {t_tip_b: 1.0}, 1.00),
+        (0.980, 0.980, 0.64, 0.54, 0.80, 0.016, {t_tip_b: 1.0}, 1.00),
         (1.015, 1.015, 0.36, 0.30, 0.88, 0.004, {t_tip_b: 1.0}, 1.00),
     ):
         ring_t: List[int] = []
         for idx_h, (c_s, c_f) in enumerate(th_hex_dirs):
-            ao_v = min(ao_t, 0.96) if (idx_h == 5 and frac_d <= 0.44) else ao_t
+            ao_v = min(ao_t, 0.98) if (idx_h == 4 and frac_d <= 0.40) else ao_t
             ring_t.append(builder.add_vert(_th_pt(c_s, c_f, frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad), w_th, tether=1.0, ao=ao_v))
         _bridge_uv_thumb(prev_th, ring_t)
         prev_th = ring_t

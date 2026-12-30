@@ -747,6 +747,69 @@ def build_body_rbf_psd_data(
             )
         )
 
+
+    # ── 6. Phase 120: BILATERAL THUMB-CMC SO(3) RBF DRIVERS (thenar volume bulge & purlicue web tension) ──
+    for is_l_th, sfx_th, reg_h_th in ((True, "L", 3), (False, "R", 4)):
+        b_hd_t = BONE_INDEX[f"hand_{sfx_th}"]
+        b_cmc_t = BONE_INDEX[f"thumb_cmc_{sfx_th}"]
+        b_mcp_t = BONE_INDEX[f"thumb_{sfx_th}"]
+        b_tip_t = BONE_INDEX[f"thumb_tip_{sfx_th}"]
+        p_cmc = rest_pose.bone_heads[b_cmc_t].astype(np.float64)
+        p_mcp = rest_pose.bone_heads[b_mcp_t].astype(np.float64)
+        ax_h_r, up_h_r, fwd_h_r = _arm_ring_frame(rest_pose.bone_dirs[b_hd_t], is_l_th)
+        d_cmc = rest_pose.bone_dirs[b_cmc_t].astype(np.float64)
+        d_cmc /= max(1e-6, float(np.linalg.norm(d_cmc)))
+        e_op = fwd_h_r * 0.65 - up_h_r * 0.76
+        e_op = e_op - d_cmc * float(np.dot(e_op, d_cmc))
+        e_op /= max(1e-6, float(np.linalg.norm(e_op)))
+        e_fl = np.cross(d_cmc, e_op)
+        e_fl /= max(1e-6, float(np.linalg.norm(e_fl)))
+
+        th_quats = [
+            np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),                 # 0: Rest (exact 0.000000u identity!)
+            axis_angle_to_quat(tuple(float(c) for c in e_op), 42.0),          # 1: Full palmar opposition across palm
+            axis_angle_to_quat(tuple(float(c) for c in e_op), -24.0),         # 2: Wide radial abduction (web taut)
+            axis_angle_to_quat(tuple(float(c) for c in e_fl), 48.0),          # 3: Palmar abduction (thumb lifted forward)
+            axis_angle_to_quat(tuple(float(c) for c in e_fl), -20.0),         # 4: Dorsal retroposition
+        ]
+        th_sigmas = [0.58] * len(th_quats)
+        kq_th, sig_th, ig_th = _make_driver_gram(th_quats, th_sigmas)
+        thd: List[Dict[int, Tuple[float, float, float]]] = [{} for _ in range(len(th_quats))]
+
+        w_cmc_v = np.sum(np.where(bone_ids == b_cmc_t, bone_weights, 0.0), axis=1)
+        w_tip_v = np.sum(np.where(bone_ids == b_tip_t, bone_weights, 0.0), axis=1)
+        cand_th = np.nonzero((body_region_id == reg_h_th) & (w_cmc_v > 0.04) & (w_tip_v < 0.05))[0]
+        thenar_c = 0.50 * p_cmc + 0.50 * p_mcp - up_h_r * (0.12 * ar) + fwd_h_r * (0.14 * ar)
+        web_c = p_mcp + ax_h_r * (0.18 * ar) - up_h_r * (0.16 * ar)
+        for vi in cand_th:
+            rel_t = sv[vi] - thenar_c
+            d_t = float(np.linalg.norm(rel_t))
+            nz_h = float(np.dot(sn[vi], fwd_h_r))
+            if nz_h > 0.15 and d_t < 0.85 * ar:
+                g_t = math.exp(-0.5 * (d_t / max(1e-4, 0.44 * ar)) ** 2)
+                w_z = min(1.0, (nz_h - 0.15) / 0.55)
+                wt = g_t * w_z * m_sc
+                if wt > 0.02:
+                    a_opp = 0.085 * ar * wt
+                    dv_opp = (fwd_h_r * 0.90 - up_h_r * 0.34 + ax_h_r * 0.12) * a_opp
+                    _add_delta(thd[1], int(vi), float(dv_opp[0]), float(dv_opp[1]), float(dv_opp[2]))
+                    a_abd = -0.036 * ar * wt
+                    dv_abd = fwd_h_r * a_abd
+                    _add_delta(thd[2], int(vi), float(dv_abd[0]), float(dv_abd[1]), float(dv_abd[2]))
+                    a_pal = 0.042 * ar * wt
+                    dv_pal = (fwd_h_r * 0.88 + up_h_r * 0.25) * a_pal
+                    _add_delta(thd[3], int(vi), float(dv_pal[0]), float(dv_pal[1]), float(dv_pal[2]))
+            d_w = float(np.linalg.norm(sv[vi] - web_c))
+            if d_w < 0.58 * ar:
+                g_w = math.exp(-0.5 * (d_w / max(1e-4, 0.30 * ar)) ** 2)
+                if g_w > 0.03:
+                    dv_w2 = (-ax_h_r * 0.032 - fwd_h_r * 0.018 * (1.0 if nz_h > 0.0 else -1.0)) * ar * g_w
+                    _add_delta(thd[2], int(vi), float(dv_w2[0]), float(dv_w2[1]), float(dv_w2[2]))
+                    if nz_h < -0.15:
+                        dv_w1 = (-fwd_h_r * 0.038 * ar * g_w * min(1.0, (-nz_h - 0.15) / 0.55))
+                        _add_delta(thd[1], int(vi), float(dv_w1[0]), float(dv_w1[1]), float(dv_w1[2]))
+        raw_drivers.append((f"thumb_cmc_{sfx_th}", b_hd_t, b_cmc_t, kq_th, sig_th, ig_th, thd))
+
     return _pack_rbf_psd(raw_drivers)
 
 

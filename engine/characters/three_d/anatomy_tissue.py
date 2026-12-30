@@ -331,26 +331,34 @@ def precompute_body_tissue_data(
                         cr_dir_l.append((0.0, 0.0, -1.0))
                         cr_w_l.append(w_c)
 
+        # Phase 120: Local hand-basis teardrop thenar dome PSD (orientation-invariant & signed opposition/abduction)
         p_tcmc = rest_pose.bone_heads[BONE_INDEX[f"thumb_cmc_{sfx}"]].astype(np.float64)
         p_tmcp = rest_pose.bone_heads[BONE_INDEX[f"thumb_{sfx}"]].astype(np.float64)
-        thenar_ctr = 0.55 * p_tcmc + 0.45 * p_tmcp + np.array([-sx * ar * 0.10, -ar * 0.22, ar * 0.12])
-        r_th = ar * 0.58
+        ax_h_t = rest_pose.bone_dirs[BONE_INDEX[f"hand_{sfx}"]].astype(np.float64)
+        ax_h_t /= max(1e-6, float(np.linalg.norm(ax_h_t)))
+        fwd_h_t = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        up_h_t = np.cross(fwd_h_t, ax_h_t) * (-1.0 if sd == 0 else 1.0)
+        up_h_t /= max(1e-6, float(np.linalg.norm(up_h_t)))
+        thenar_ctr = 0.54 * p_tcmc + 0.46 * p_tmcp + ax_h_t * (ar * 0.08) - up_h_t * (ar * 0.14) + fwd_h_t * (ar * 0.14)
+        th_bdir = fwd_h_t * 0.94 - up_h_t * 0.26 + ax_h_t * 0.12
+        th_bdir /= max(1e-6, float(np.linalg.norm(th_bdir)))
+        r_th = ar * 0.64
         rel_th = hv_pts - thenar_ctr[None, :]
         d2_th = np.sum(rel_th * rel_th, axis=1)
-        near_th = np.nonzero(d2_th < (r_th * 1.4) ** 2)[0]
+        near_th = np.nonzero(d2_th < (r_th * 1.45) ** 2)[0]
         for li in near_th:
             vi = int(h_verts[li])
-            nz_v = float(hv_nrm[li, 2])
-            if nz_v <= 0.20:
+            nz_v = float(np.dot(hv_nrm[li], fwd_h_t))
+            if nz_v <= 0.18:
                 continue
             dist = math.sqrt(float(d2_th[li]))
-            g_th = math.exp(-0.5 * (dist / max(0.5, r_th * 0.65)) ** 2)
-            w_p = min(1.0, (nz_v - 0.20) / 0.65)
-            w_t = float(0.11 * ar * g_th * w_p * (0.80 + 0.20 * m_scale))
+            g_th = math.exp(-0.5 * (dist / max(0.5, r_th * 0.68)) ** 2)
+            w_p = min(1.0, (nz_v - 0.18) / 0.62)
+            w_t = float(0.115 * ar * g_th * w_p * (0.80 + 0.20 * m_scale))
             if w_t > 0.015:
                 th_idx_l.append(vi)
                 th_sd_l.append(sd)
-                th_dir_l.append((-sx * 0.15, -0.10, 0.98))
+                th_dir_l.append((float(th_bdir[0]), float(th_bdir[1]), float(th_bdir[2])))
                 th_w_l.append(w_t)
 
     empty_i32 = np.zeros(0, dtype=np.int32)

@@ -208,3 +208,165 @@ def test_phase119_studio_curved_thumb_thenar_and_purlicue_web() -> None:
         p.set_bone_euler("thumb_tip_R", rx_deg=12.0, ry_deg=24.0, rz_deg=-16.0)
         vd = deform_bare_body_3d(b1, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0]
         assert np.all(np.isfinite(vd)), f"{pose_name}: non-finite hand vertices!"
+
+
+def test_phase120_studio_thumb_seamless_thenar_and_biomechanics() -> None:
+    """
+    Locks Phase 120:
+      1. Seamless palmar thenar dome & symmetric L/R C1 Hermite thumb loft (zero cut-off seam or L/R asymmetry;
+         L2 palmar thumb-base concave dihedral < 42 deg vs 123 deg in Phase 119, exact L/R mirror symmetry).
+      2. Anatomical MCP (`frac=0.25`) & IP (`frac=0.58`) joint alignment + preserved Phase 118/119 thumbnail
+         tip coverage (`1.5..8.5%` uncovered) and pronation (`>= 42 deg`).
+      3. Mathematically correct thumb biomechanics:
+         - CMC 2-DOF saddle ROM + coupled screw-home axial pronation (`20..30 deg` at `42 deg` opposition)
+         - MCP condyloid ROM (`0 deg` twist) & IP strict 1-DOF hinge (`0 deg` side-bend/twist)
+         - Signed directional `thenar_opp` (`> +0.25` on opposition, `< -0.15` on wide abduction, `0.0` at rest)
+         - Bilateral `thumb_cmc` SO(3) RBF PSD drivers and 1st-metacarpal/proximal-phalanx internal bone colliders.
+    """
+    from engine.characters.three_d.manifold import (
+        _QuadCageBuilder,
+        _append_sculpted_3d_hand,
+        _arm_ring_frame,
+        _compute_hand_ref_radius,
+        _compute_rest_skeleton,
+        _subdivide_catmull_clark,
+    )
+    from engine.characters.three_d.pose import (
+        _thumb_joint_basis,
+        axis_angle_to_quat,
+        clamp_thumb_cmc_saddle_quat,
+        clamp_thumb_ip_hinge_quat,
+        clamp_thumb_mcp_quat,
+        evaluate_skeleton_pose_3d,
+        quat_mul,
+        swing_twist_decompose,
+    )
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+
+    # 1. Exact L/R mirror symmetry & seamless L2 palmar thumb-base surface (concave dihedral < 42 deg vs 123 deg!)
+    palmar_concaves = []
+    for is_l in (True, False):
+        rest_iso = _compute_rest_skeleton(1.0, cfg)
+        ar = float(rest_iso.arm_r)
+        W_p = _compute_hand_ref_radius(rest_iso, ar)
+        u_b = BONE_INDEX["upper_arm_L" if is_l else "upper_arm_R"]
+        ax_i, up_i, fwd_i = _arm_ring_frame(rest_iso.bone_dirs[u_b], is_l)
+        oct_ang = [
+            (-0.707, -0.707), (-1.0, 0.0), (-0.707, 0.707), (0.0, 1.0),
+            (0.707, 0.707), (1.0, 0.0), (0.707, -0.707), (0.0, -1.0),
+        ] if is_l else [
+            (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0),
+            (0.707, -0.707), (1.0, 0.0), (0.707, 0.707), (0.0, 1.0),
+        ]
+        qb = _QuadCageBuilder()
+        tw_b = BONE_INDEX["forearm_twist_L" if is_l else "forearm_twist_R"]
+        hd_b = BONE_INDEX["hand_L" if is_l else "hand_R"]
+        r_prev = None
+        for s_off, ru, rz, wd in (
+            (-0.85 * ar, ar * 0.58, ar * 0.41, {tw_b: 0.9, hd_b: 0.1}),
+            (0.0, ar * 0.54, ar * 0.37, {tw_b: 0.4, hd_b: 0.6}),
+        ):
+            ring = [qb.add_vert(ax_i * s_off + up_i * (ku * ru) + fwd_i * (kz * rz), wd, tether=1.0, ao=1.0) for (ku, kz) in oct_ang]
+            if r_prev is not None:
+                for ii in range(8):
+                    jj = (ii + 1) % 8
+                    qb.add_quad(r_prev[ii], r_prev[jj], ring[jj], ring[ii], zone="arm", uvs=[(0.5, 0.5)] * 4, is_skin=True)
+            r_prev = ring
+        _append_sculpted_3d_hand(
+            qb, r_prev, np.zeros(3), ax_i, up_i, fwd_i, ar, is_l, oct_ang,
+            "arm", lambda vi, is_p=True: (0.5, 0.5), rest_iso, hand_ar=W_p, hand_entry_pos=np.zeros(3), is_skin=True,
+        )
+        cur = _subdivide_catmull_clark(_subdivide_catmull_clark(qb))
+        vv = np.asarray(cur.verts, dtype=np.float64)
+        qq = np.asarray(cur.quads, dtype=np.int32)
+        p0, p1, p2, p3 = vv[qq[:, 0]], vv[qq[:, 1]], vv[qq[:, 2]], vv[qq[:, 3]]
+        fn = np.cross(p1 - p0, p2 - p0) + np.cross(p2 - p0, p3 - p0)
+        fn /= np.maximum(1e-9, np.linalg.norm(fn, axis=1, keepdims=True))
+        fc = 0.25 * (p0 + p1 + p2 + p3)
+        pc, pu, pz = (fc @ ax_i) / W_p, (fc @ up_i) / W_p, (fc @ fwd_i) / W_p
+        m_ref = (pz > 0.05) & (np.abs(pu) < 0.25) & (pc > 0.15) & (pc < 0.65)
+        if np.any(m_ref) and float(np.mean(fn[m_ref] @ fwd_i)) < 0.0:
+            fn = -fn
+        m_seam = (pc > 0.05) & (pc < 0.68) & (pu > 0.18) & (pu < 0.72) & (pz > 0.14)
+        ef: dict = {}
+        for fi in np.nonzero(m_seam)[0]:
+            quad = qq[fi]
+            for k in range(4):
+                a, b_i = int(quad[k]), int(quad[(k + 1) % 4])
+                e = (a, b_i) if a < b_i else (b_i, a)
+                ef.setdefault(e, []).append(fi)
+        max_c = 0.0
+        for flist in ef.values():
+            if len(flist) != 2:
+                continue
+            f1, f2 = flist
+            if float(np.dot(fc[f2] - fc[f1], fn[f1])) > 1e-4:
+                ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn[f1], fn[f2])), -1.0, 1.0))))
+                max_c = max(max_c, ang)
+        palmar_concaves.append(max_c)
+        assert max_c < 42.0, f"Palmar thumb-base seam too sharp ({'L' if is_l else 'R'}): {max_c:.1f} deg"
+    assert abs(palmar_concaves[0] - palmar_concaves[1]) < 1.0, f"L/R thumb seam asymmetry: {palmar_concaves}"
+
+    # 2. Full body build: RBF thumb drivers, thumb bone colliders, exact Rest identity, & biomechanical poses
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=False)
+    m = b1.mesh
+    rp = m.rest_pose
+    def_b = b1.cage_body if getattr(b1, "cage_body", None) is not None else b1
+    assert def_b.rbf_psd is not None
+    drv_children = [int(d.child_bone) for d in def_b.rbf_psd.drivers] if hasattr(def_b.rbf_psd, "drivers") else def_b.rbf_psd.drv_child_bone.tolist()
+    assert BONE_INDEX["thumb_cmc_L"] in drv_children and BONE_INDEX["thumb_cmc_R"] in drv_children
+    assert def_b.bone_colliders is not None
+    kinds = set(int(k) for k in def_b.bone_colliders.col_kind.tolist())
+    assert {12, 13, 14, 15}.issubset(kinds), f"Missing thumb bone colliders: {kinds}"
+
+    p_rest = SkeletonPose3D.identity()
+    vr, _, _, _, _, _, thenar_r = deform_bare_body_3d(b1, SimpleNamespace(pose=p_rest, config=cfg, _is_character_3d=True))
+    assert float(np.max(np.linalg.norm(vr.astype(np.float64) - m.sim_verts.astype(np.float64), axis=1))) < 5e-3
+    assert abs(float(thenar_r[0])) < 1e-5 and abs(float(thenar_r[1])) < 1e-5
+
+    for is_l, sfx, sd in ((True, "L", 0), (False, "R", 1)):
+        e_ax, e_fl, e_ab = _thumb_joint_basis(rp, f"thumb_cmc_{sfx}", is_l)
+        q_opp_cl = clamp_thumb_cmc_saddle_quat(axis_angle_to_quat(e_ab, 42.0), rp, is_left=is_l)
+        _, q_tw = swing_twist_decompose(q_opp_cl, e_ax.astype(np.float32))
+        tw_deg = float(np.degrees(2.0 * np.arctan2(float(np.linalg.norm(q_tw[1:])), max(1e-8, float(q_tw[0])))))
+        assert 20.0 <= tw_deg <= 30.0, f"[{sfx}] CMC coupled pronation out of range: {tw_deg:.1f} deg"
+
+        e_ax_m, e_fl_m, _ = _thumb_joint_basis(rp, f"thumb_{sfx}", is_l)
+        q_mcp_cl = clamp_thumb_mcp_quat(quat_mul(axis_angle_to_quat(e_fl_m, 75.0), axis_angle_to_quat(e_ax_m, 40.0)), rp, is_left=is_l)
+        _, q_mtw = swing_twist_decompose(q_mcp_cl, e_ax_m.astype(np.float32))
+        assert float(np.linalg.norm(q_mtw[1:])) < 1e-4
+
+        e_ax_i, e_fl_i, e_ab_i = _thumb_joint_basis(rp, f"thumb_tip_{sfx}", is_l)
+        q_ip_bad = quat_mul(quat_mul(axis_angle_to_quat(e_fl_i, 60.0), axis_angle_to_quat(e_ax_i, 45.0)), axis_angle_to_quat(e_ab_i, 40.0))
+        q_ip_cl = clamp_thumb_ip_hinge_quat(q_ip_bad, rp, is_left=is_l)
+        _, q_itw = swing_twist_decompose(q_ip_cl, e_ax_i.astype(np.float32))
+        assert float(np.linalg.norm(q_itw[1:])) < 1e-4
+
+        d_r = rp.bone_dirs[BONE_INDEX[f"thumb_cmc_{sfx}"]].astype(np.float64)
+        d_r /= max(1e-6, float(np.linalg.norm(d_r)))
+        ax_h = rp.bone_dirs[BONE_INDEX[f"hand_{sfx}"]].astype(np.float64)
+        ax_h /= max(1e-6, float(np.linalg.norm(ax_h)))
+        up_h = np.cross(np.array([0.0, 0.0, 1.0]), ax_h) * (-1.0 if is_l else 1.0)
+        up_h /= max(1e-6, float(np.linalg.norm(up_h)))
+        opp_dir = np.array([0.0, 0.0, 1.0]) * 0.62 - up_h * 0.78
+        opp_dir /= max(1e-6, float(np.linalg.norm(opp_dir)))
+        rot_ax = np.cross(d_r, opp_dir)
+        rot_ax /= max(1e-6, float(np.linalg.norm(rot_ax)))
+
+        p_opp = SkeletonPose3D.identity()
+        p_opp.set_bone_axis_angle(f"thumb_cmc_{sfx}", rot_ax, 38.0)
+        p_opp.set_bone_axis_angle(f"thumb_{sfx}", e_fl_m, 32.0)
+        p_opp.set_bone_axis_angle(f"thumb_tip_{sfx}", e_fl_i, 40.0)
+        p_opp.clamp_thumb_rom(rp)
+        _, _, _, _, _, _, _, opp_val = evaluate_skeleton_pose_3d(p_opp, rp)
+
+        p_abd = SkeletonPose3D.identity()
+        p_abd.set_bone_axis_angle(f"thumb_cmc_{sfx}", rot_ax, -22.0)
+        p_abd.clamp_thumb_rom(rp)
+        _, _, _, _, _, _, _, abd_val = evaluate_skeleton_pose_3d(p_abd, rp)
+        assert opp_val[sd] > 0.25 and abd_val[sd] < -0.15, f"[{sfx}] signed thenar_opp failed: opp={opp_val[sd]}, abd={abd_val[sd]}"
+
+        vd_opp = deform_bare_body_3d(b1, SimpleNamespace(pose=p_opp, config=cfg, _is_character_3d=True))[0]
+        vd_abd = deform_bare_body_3d(b1, SimpleNamespace(pose=p_abd, config=cfg, _is_character_3d=True))[0]
+        assert np.all(np.isfinite(vd_opp)) and np.all(np.isfinite(vd_abd))

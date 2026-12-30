@@ -562,7 +562,7 @@ def build_nails_3d(
     # ── 1. 10 Sculpted 3D Fingernails (L/R thumb, index, middle, ring, pinky) ──
     # Phase 112b/118: Tip-anchored studio fingernails (~72-75% width, ~95-96% tip coverage, L/W ~ 1.24-1.32 squoval)
     hand_specs = (
-        ("thumb",  0.678, 0.988, 0.74, 0.42),
+        ("thumb",  0.718, 1.004, 0.74, 0.42),
         ("index",  0.822, 0.996, 0.73, 0.22),
         ("middle", 0.822, 0.998, 0.74, 0.22),
         ("ring",   0.822, 0.996, 0.73, 0.16),
@@ -586,7 +586,7 @@ def build_nails_3d(
             if dn_l <= 1e-6:
                 continue
             d_dir /= dn_l
-            frac_anchor, seg_span = (0.52, 0.48) if dname == "thumb" else (0.77, 0.31)
+            frac_anchor, seg_span = (0.58, 0.33) if dname == "thumb" else (0.77, 0.31)
             d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
             if d_len <= 1e-5:
                 continue

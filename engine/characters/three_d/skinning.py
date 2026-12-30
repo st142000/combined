@@ -1756,14 +1756,15 @@ def apply_hand_psd_numba(
         vi = thenar_idx[k]
         sd = thenar_side[k]
         opp = thenar_opp[sd]
-        if opp <= 0.02:
+        if opp > -0.02 and opp < 0.02:
             continue
         hb = hand_bone_l if sd == 0 else hand_bone_r
         rx, ry, rz = _rot_dir_q(
             posed_quats[hb, 0], posed_quats[hb, 1], posed_quats[hb, 2], posed_quats[hb, 3],
             thenar_dir[k, 0], thenar_dir[k, 1], thenar_dir[k, 2],
         )
-        amt = thenar_w[k] * opp
+        # Positive opposition = full anterior-medial thenar muscle bulge; negative abduction = gentle taut flattening
+        amt = thenar_w[k] * (opp if opp > 0.0 else 0.42 * opp)
         out[vi, 0] += rx * amt
         out[vi, 1] += ry * amt
         out[vi, 2] += rz * amt
