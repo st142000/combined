@@ -156,6 +156,31 @@ def render_character_3d_sheet(
     elif _mode_k == "expression":
         r1, r2 = _build_expression_sheet_poses()
         rows_data = [r1, r2]
+    elif _mode_k == "hand_audit":
+        from engine.characters.three_d.pose import _thumb_joint_basis, axis_angle_to_quat
+        def _opp_hand(c: Character3D) -> None:
+            c.reset_pose()
+            rp_h = c.rest_pose
+            _, _, e_ab_c = _thumb_joint_basis(rp_h, "thumb_cmc_R", False)
+            _, e_fl_t, _ = _thumb_joint_basis(rp_h, "thumb_R", False)
+            _, e_fl_i, _ = _thumb_joint_basis(rp_h, "thumb_tip_R", False)
+            c.pose.set_bone_quat("thumb_cmc_R", axis_angle_to_quat(e_ab_c, 36.0))
+            c.pose.set_bone_quat("thumb_R", axis_angle_to_quat(e_fl_t, 28.0))
+            c.pose.set_bone_quat("thumb_tip_R", axis_angle_to_quat(e_fl_i, 36.0))
+            c.pose.clamp_thumb_rom(rp_h)
+        hand_r1 = [
+            ("Palmar (0°)",          lambda c: c.reset_pose(), "hand_closeup",   0.0),
+            ("Palmar 3/4 (+38°)",    lambda c: c.reset_pose(), "hand_closeup",  38.0),
+            ("Radial Profile (+90°)",lambda c: c.reset_pose(), "hand_closeup",  90.0),
+            ("Dorsal 3/4 (+142°)",   lambda c: c.reset_pose(), "hand_closeup", 142.0),
+        ]
+        hand_r2 = [
+            ("Dorsal (180°)",        lambda c: c.reset_pose(), "hand_closeup", 180.0),
+            ("Ulnar Profile (-90°)", lambda c: c.reset_pose(), "hand_closeup", -90.0),
+            ("Opposition (0°)",      _opp_hand,                "hand_closeup",   0.0),
+            ("Opposition (+45°)",    _opp_hand,                "hand_closeup",  45.0),
+        ]
+        rows_data = [hand_r1, hand_r2]
     else:
         r1, r2 = _build_sheet_poses()
         rows_data = [r1, r2]
@@ -170,7 +195,7 @@ def render_character_3d_sheet(
     n_rows = len(rows_data)
     cell_w = (width - 2 * pad_x - (cols - 1) * gap_x) // cols
     avail_h = height - pad_top - pad_bot - (n_rows - 1) * gap_y
-    if is_matrix or _mode_k == "eyes":
+    if is_matrix or _mode_k in ("eyes", "hand_audit"):
         row_heights = [avail_h // n_rows] * n_rows
     else:
         rh_top = int(avail_h * 0.56)
@@ -243,7 +268,7 @@ def main() -> None:
     parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
     parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
     parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
-    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression", "facs_matrix", "eyes"), help="Sheet layout: studio (default), mouth (14 mouth shapes), expression (14 expressions), or facs_matrix (4x4 16-expression FACS matrix).")
+    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression", "facs_matrix", "eyes", "hand_audit"), help="Sheet layout: studio (default), mouth (14 mouth shapes), expression (14 expressions), or facs_matrix (4x4 16-expression FACS matrix).")
     args = parser.parse_args()
     out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv, mode=args.mode)
     print(f"Saved Character3D studio sheet -> {out_file}")

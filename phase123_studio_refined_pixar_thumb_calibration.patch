@@ -1,0 +1,128 @@
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -1443,16 +1443,17 @@
+     max_saddle_proj = max(float(np.dot(pv - th_portal_c, th_dir)) for pv in p_th0)
+     # Place free-thumb root cleanly radial-and-distal of the 2nd-metacarpal border (`mid_ring[5..7]`),
+     # flush in `fwd_z` with the plump teardrop thenar dome so the thumb flows out of the palm with ZERO cliff!
+-    # Phase 122: Studio-grade shorter, meatier Pixar thumb (`th_len=0.735*W_p`, `th_rad_base=0.176*W_p`)
+-    # Reaches ~29% along proximal index phalanx (~1.30x thicker than index!) with authentic 51/49 prox/dist balance!
++    # Phase 123: Refined studio-grade Pixar thumb (`th_len=0.746*W_p`, `th_rad_base=0.158*W_p`)
++    # Balanced ~1.16x proximal / ~1.05x distal width vs index, sculpted oval cross-section (`depth/width ~ 0.83`),
++    # clear concave proximal waist, crisp IP condyle, & graceful almond tip taper (~33% reach along index proximal)!
+     th_base_c = (
+         th_portal_c
+-        + th_dir * (max_saddle_proj * 0.41)
+-        + up_v * (0.150 * W_p)
++        + th_dir * (max_saddle_proj * 0.42)
++        + up_v * (0.138 * W_p)
+         - fwd_z * (0.03 * palm_t)
+     )
+-    th_len = 0.720 * W_p
+-    th_rad_base = 0.174 * W_p
++    th_len = 0.746 * W_p
++    th_rad_base = 0.158 * W_p
+ 
+     # True curved 3-part thumb centerline: sweeps sleekly out of the wrist/thenar dome along 1st metacarpal,
+     # then curves organically inward past MCP (`f_v > 0.32`, `~6-7 deg` bend) without a protruding boomerang elbow!
+@@ -1538,7 +1539,7 @@
+     # while sweeping the palmar thenar dome continuously off the palm plane with ZERO cut-off ridge!
+     th_loop_ws = [dict(builder.weights[v]) for v in th_loop]
+     neck_frac = 0.28
+-    th_ref_pts = [_th_pt(c_s, c_f, neck_frac, neck_frac, 1.16, 1.08, 0.90, 0.018) for (c_s, c_f) in th_hex_dirs]
++    th_ref_pts = [_th_pt(c_s, c_f, neck_frac, neck_frac, 1.14, 1.03, 0.90, 0.014) for (c_s, c_f) in th_hex_dirs]
+     neck_dir, _, _ = _th_frame(neck_frac)
+ 
+     palm_in_base = np.asarray(builder.verts[base_ring[4 if is_l else 8]], dtype=np.float64)
+@@ -1618,18 +1619,18 @@
+         prev_th = r_m_t
+ 
+     for frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad, w_th, ao_t in (
+-        # Phase 122: Sturdy, expressive Pixar thumb profile: lush MCP base -> meaty proximal phalanx ->
+-        # sculpted IP condyle (`0.64`) -> broad spatulate distal thumb pad (`1.18-1.26x` index width)!
+-        (0.28, 0.28, 1.16, 1.08, 0.90, 0.018, {t_cmc_b: 0.36, t_b: 0.64}, 0.995),
+-        (0.39, 0.39, 1.09, 1.01, 0.89, 0.016, {t_cmc_b: 0.08, t_b: 0.92}, 0.995),
+-        (0.51, 0.51, 1.01, 0.94, 0.88, 0.013, {t_b: 0.86, t_tip_b: 0.14}, 0.995),
+-        (0.635, 0.645, 1.05, 0.97, 0.86, 0.012, {t_b: 0.50, t_tip_b: 0.50}, 0.995),
+-        (0.72, 0.72, 0.99, 0.91, 0.83, 0.022, {t_b: 0.16, t_tip_b: 0.84}, 0.995),
+-        (0.80, 0.80, 0.97, 0.87, 0.75, 0.038, {t_b: 0.02, t_tip_b: 0.98}, 1.00),
+-        (0.875, 0.875, 0.94, 0.82, 0.69, 0.054, {t_tip_b: 1.0}, 1.00),
+-        (0.935, 0.935, 0.85, 0.73, 0.71, 0.038, {t_tip_b: 1.0}, 1.00),
+-        (0.982, 0.982, 0.67, 0.56, 0.80, 0.016, {t_tip_b: 1.0}, 1.00),
+-        (1.015, 1.015, 0.38, 0.32, 0.88, 0.004, {t_tip_b: 1.0}, 1.00),
++        # Phase 123: Sculpted Pixar thumb rhythm — broad MCP base -> clear concave proximal waist (`0.93`) ->
++        # crisp IP condyle (`0.98`) -> flattened-oval distal phalanx (`depth/width ~ 0.83`) tapering to sleek almond tip!
++        (0.28, 0.28, 1.14, 1.03, 0.90, 0.014, {t_cmc_b: 0.36, t_b: 0.64}, 0.995),
++        (0.39, 0.39, 1.04, 0.94, 0.89, 0.011, {t_cmc_b: 0.08, t_b: 0.92}, 0.995),
++        (0.51, 0.51, 0.93, 0.85, 0.88, 0.007, {t_b: 0.86, t_tip_b: 0.14}, 0.995),
++        (0.635, 0.645, 0.98, 0.88, 0.86, 0.006, {t_b: 0.50, t_tip_b: 0.50}, 0.995),
++        (0.72, 0.72, 0.93, 0.83, 0.82, 0.015, {t_b: 0.16, t_tip_b: 0.84}, 0.995),
++        (0.80, 0.80, 0.91, 0.79, 0.75, 0.026, {t_b: 0.02, t_tip_b: 0.98}, 1.00),
++        (0.875, 0.875, 0.86, 0.73, 0.70, 0.032, {t_tip_b: 1.0}, 1.00),
++        (0.935, 0.935, 0.76, 0.63, 0.72, 0.022, {t_tip_b: 1.0}, 1.00),
++        (0.982, 0.982, 0.58, 0.47, 0.80, 0.009, {t_tip_b: 1.0}, 1.00),
++        (1.015, 1.015, 0.33, 0.27, 0.88, 0.003, {t_tip_b: 1.0}, 1.00),
+     ):
+         ring_t: List[int] = []
+         for idx_h, (c_s, c_f) in enumerate(th_hex_dirs):
+diff --git a/engine/characters/three_d/nails.py b/engine/characters/three_d/nails.py
+--- a/engine/characters/three_d/nails.py
++++ b/engine/characters/three_d/nails.py
+@@ -561,7 +561,7 @@
+     # ── 1. 10 Sculpted 3D Fingernails (L/R thumb, index, middle, ring, pinky) ──
+     # Phase 112b/118: Tip-anchored studio fingernails (~72-75% width, ~95-96% tip coverage, L/W ~ 1.24-1.32 squoval)
+     hand_specs = (
+-        ("thumb",  0.752, 1.002, 0.75, 0.42),
++        ("thumb",  0.752, 1.002, 0.74, 0.42),
+         ("index",  0.822, 0.996, 0.73, 0.22),
+         ("middle", 0.822, 0.998, 0.74, 0.22),
+         ("ring",   0.822, 0.996, 0.73, 0.16),
+diff --git a/tests/test_character_3d_arm_and_hand_anatomy.py b/tests/test_character_3d_arm_and_hand_anatomy.py
+--- a/tests/test_character_3d_arm_and_hand_anatomy.py
++++ b/tests/test_character_3d_arm_and_hand_anatomy.py
+@@ -493,7 +493,7 @@
+     assert 1.25 <= reach_u <= 2.10, f"Thumb reach past index MCP out of studio range: +{reach_u:.2f}u ({reach_pct:.1f}%)"
+     assert 22.0 <= reach_pct <= 40.0, f"Thumb reach % of index proximal phalanx out of range: {reach_pct:.1f}%"
+ 
+-    def _diam(bname: str) -> float:
++    def _diam_pair(bname: str) -> Tuple[float, float]:
+         bi = BONE_INDEX[bname]
+         d = rp.bone_dirs[bi].astype(np.float64)
+         d /= max(1e-6, float(np.linalg.norm(d)))
+@@ -502,19 +502,23 @@
+         pts = v[(r == 4) & (wb > 0.65)]
+         sv_a = (pts - p0) @ d
+         sl = pts[(sv_a >= np.percentile(sv_a, 25)) & (sv_a <= np.percentile(sv_a, 75))]
+-        u1 = np.cross(d, np.array([0.0, 0.0, 1.0]))
+-        if np.linalg.norm(u1) < 1e-4:
+-            u1 = np.cross(d, np.array([0.0, 1.0, 0.0]))
+-        u1 /= np.linalg.norm(u1)
+-        u2 = np.cross(d, u1)
+-        u2 /= np.linalg.norm(u2)
+-        return max(float(np.ptp((sl - p0) @ u1)), float(np.ptp((sl - p0) @ u2)))
+-
+-    idx_w = _diam("index_R")
+-    th_pw = _diam("thumb_R")
+-    th_dw = _diam("thumb_tip_R")
+-    assert th_pw / max(1e-4, idx_w) >= 1.22, f"Thumb proximal too thin ({th_pw:.2f}u vs index {idx_w:.2f}u)"
+-    assert th_dw / max(1e-4, idx_w) >= 1.12, f"Thumb distal too thin ({th_dw:.2f}u vs index {idx_w:.2f}u)"
++        rel = sl - p0
++        rel_p = rel - np.outer(rel @ d, d)
++        _, vecs = np.linalg.eigh(np.cov(rel_p.T))
++        w1 = float(np.ptp(rel_p @ vecs[:, 2]))
++        w2 = float(np.ptp(rel_p @ vecs[:, 1]))
++        return max(w1, w2), min(w1, w2)
++
++    idx_w, _ = _diam_pair("index_R")
++    th_pw, th_pd = _diam_pair("thumb_R")
++    th_dw, th_dd = _diam_pair("thumb_tip_R")
++    # Phase 123 bidirectional studio girth bounds (neither too skinny nor swollen/club-like!)
++    p_rat = th_pw / max(1e-4, idx_w)
++    d_rat = th_dw / max(1e-4, idx_w)
++    d_oval = th_dd / max(1e-4, th_dw)
++    assert 1.10 <= p_rat <= 1.24, f"Thumb proximal width ratio out of studio range: {p_rat:.2f}x"
++    assert 1.00 <= d_rat <= 1.12, f"Thumb distal width ratio out of studio range: {d_rat:.2f}x"
++    assert 0.76 <= d_oval <= 0.90, f"Thumb distal oval depth/width ratio out of studio range: {d_oval:.2f}"
+ 
+     dummy_def = SimpleNamespace(posed_heads=rp.bone_heads, body_verts=m.sim_verts)
+     b_min, b_max = _deformed_bounds_for_mode(dummy_def, mode="hand_closeup")

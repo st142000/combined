@@ -182,19 +182,19 @@ def _compute_nail_palette(cfg: Any) -> Dict[str, np.ndarray]:
     sk = np.array(skin_col[:3], dtype=np.float64)
     lc = np.array(line_col[:3], dtype=np.float64)
 
-    # Phase 118: Translucent living-keratin palette deeply harmonized with character complexion
-    # (eliminates opaque pastel-sticker look; adds subtle vascular onychodermal band & warm cuticle fold)
-    c_prox = np.clip((bed_prox * 0.64 + sk * 0.36) / 255.0, 0.0, 1.0)
-    c_mid = np.clip((bed_mid * 0.68 + sk * 0.32) / 255.0, 0.0, 1.0)
+    # Phase 118/121: Pixar semi-translucent living-keratin palette deeply harmonized with character skin
+    # (eliminates bright pastel press-on acrylic contrast; warm vascular rose bed + soft semi-translucent free edge!)
+    c_prox = np.clip((bed_prox * 0.52 + sk * 0.48) / 255.0, 0.0, 1.0)
+    c_mid = np.clip((bed_mid * 0.56 + sk * 0.44) / 255.0, 0.0, 1.0)
     band_rose = np.array([
-        142.0 + (226.0 - 142.0) * (t_l ** 0.72),
-         96.0 + (168.0 -  96.0) * (t_l ** 0.80),
-         88.0 + (156.0 -  88.0) * (t_l ** 0.82),
+        140.0 + (220.0 - 140.0) * (t_l ** 0.72),
+         90.0 + (158.0 -  90.0) * (t_l ** 0.80),
+         82.0 + (146.0 -  82.0) * (t_l ** 0.82),
     ], dtype=np.float64)
-    c_band = np.clip((band_rose * 0.70 + sk * 0.30) / 255.0, 0.0, 1.0)
-    c_tip = np.clip((tip_iv * 0.78 + sk * 0.22) / 255.0, 0.0, 1.0)
-    c_lun = np.clip(c_mid * 0.54 + c_tip * 0.46, 0.0, 1.0)
-    c_cut = np.clip((lc * 0.52 + sk * 0.48) / 255.0, 0.0, 1.0)
+    c_band = np.clip((band_rose * 0.64 + sk * 0.36) / 255.0, 0.0, 1.0)
+    c_tip = np.clip((tip_iv * 0.62 + sk * 0.38) / 255.0, 0.0, 1.0)
+    c_lun = np.clip(c_mid * 0.62 + c_tip * 0.38, 0.0, 1.0)
+    c_cut = np.clip((lc * 0.58 + sk * 0.42) / 255.0, 0.0, 1.0)
     return {"prox": c_prox, "mid": c_mid, "band": c_band, "tip": c_tip, "lun": c_lun, "cut": c_cut}
 
 
@@ -355,7 +355,7 @@ def _append_single_nail_plate(
     )
 
     base_v = len(out_verts)
-    t_plate = max(0.032, thick_ref * (0.068 if not is_toe else 0.072))
+    t_plate = max(0.028, thick_ref * (0.056 if not is_toe else 0.066))
 
     def _nail_rgba(u: float, v: float, is_top: bool) -> np.ndarray:
         # Phase 118: 4-zone biological keratin lookdev (eponychium cuticle -> soft lunula ->
@@ -376,10 +376,10 @@ def _append_single_nail_plate(
         u_tip = max(0.0, min(1.0, (u - u_smile) / 0.16))
         w_tip = u_tip * u_tip * (3.0 - 2.0 * u_tip)
         rgb = rgb * (1.0 - w_tip) + palette["tip"] * w_tip
-        # Warm cuticle fold & lateral nail-groove seating shadow (never gray!)
-        rgb = rgb * (1.0 - 0.34 * w_cut) + palette["cut"] * (0.34 * w_cut)
-        w_lat_gr = max(0.0, (abs(v) - 0.74) / 0.26)
-        rgb = rgb * (1.0 - 0.16 * w_lat_gr) + palette["cut"] * (0.16 * w_lat_gr)
+        # Phase 121: Warm recessed cuticle fold & lateral nail-sulcus shadow (embeds plate cleanly into skin!)
+        rgb = rgb * (1.0 - 0.44 * w_cut) + palette["cut"] * (0.44 * w_cut)
+        w_lat_gr = max(0.0, (abs(v) - 0.68) / 0.32)
+        rgb = rgb * (1.0 - 0.24 * w_lat_gr) + palette["cut"] * (0.24 * w_lat_gr)
         if not is_top:
             rgb *= 0.90
         rgb = np.clip(rgb, 0.0, 1.0)
@@ -401,21 +401,20 @@ def _append_single_nail_plate(
             else:
                 n_host = dir_up
 
-            w_prox = max(0.0, min(1.0, (u + 1.0) / 0.30))
+            w_prox = max(0.0, min(1.0, (u + 1.0) / 0.34))
             w_prox = w_prox * w_prox * (3.0 - 2.0 * w_prox)
-            w_lat = 1.0 - 0.74 * (max(0.0, abs(v) - 0.58) / 0.42) ** 1.60
-            w_dist = max(0.0, min(1.0, (u - 0.68) / 0.32))
+            w_lat = 1.0 - 0.84 * (max(0.0, abs(v) - 0.54) / 0.46) ** 1.55
+            w_dist = max(0.0, min(1.0, (u - 0.70) / 0.30))
             w_dist = w_dist * w_dist * (3.0 - 2.0 * w_dist)
 
-            # Phase 118: Recessed cuticle tuck (`u -> -1`) + transverse barrel C-curve + tangential free-edge lift
-            # (`u > 0.68` counteracts fingertip dome rounding so the nail projects cleanly without claw-droop,
-            # while maintaining exact `p_host + h_off * n_host` barycentric lock `< 1e-4u` in all poses!)
-            free_lift = (0.54 if not is_toe else 0.36) * w_dist * (0.45 + 0.55 * w_lat)
+            # Phase 118/121: Deeply seated cuticle tuck (`-0.22 * t_plate`) + flush lateral groove tuck
+            # + natural transverse C-curve + gentle tangential free-edge lift (eliminates press-on look!)
+            free_lift = (0.38 if not is_toe else 0.28) * w_dist * (0.42 + 0.58 * w_lat)
             if layer_is_top:
-                crown = 1.0 + 0.22 * (1.0 - u * u) * (1.0 - v * v)
-                h_off = t_plate * ((-0.08 + 1.08 * w_prox) * w_lat * crown + free_lift)
+                crown = 1.0 + 0.18 * (1.0 - u * u) * (1.0 - v * v)
+                h_off = t_plate * ((-0.22 + 1.06 * w_prox) * w_lat * crown + free_lift)
             else:
-                h_off = t_plate * (-0.52 * (1.0 - w_dist) + (0.18 if not is_toe else 0.12) * w_dist) * (0.58 + 0.42 * w_lat)
+                h_off = t_plate * (-0.64 * (1.0 - w_dist) + (0.10 if not is_toe else 0.08) * w_dist) * (0.54 + 0.46 * w_lat)
 
             out_verts.append((p_host + h_off * n_host).astype(np.float32))
             out_cols.append(_nail_rgba(u, v, layer_is_top))
@@ -562,7 +561,7 @@ def build_nails_3d(
     # ── 1. 10 Sculpted 3D Fingernails (L/R thumb, index, middle, ring, pinky) ──
     # Phase 112b/118: Tip-anchored studio fingernails (~72-75% width, ~95-96% tip coverage, L/W ~ 1.24-1.32 squoval)
     hand_specs = (
-        ("thumb",  0.718, 1.004, 0.74, 0.42),
+        ("thumb",  0.752, 1.002, 0.74, 0.42),
         ("index",  0.822, 0.996, 0.73, 0.22),
         ("middle", 0.822, 0.998, 0.74, 0.22),
         ("ring",   0.822, 0.996, 0.73, 0.16),
@@ -586,7 +585,7 @@ def build_nails_3d(
             if dn_l <= 1e-6:
                 continue
             d_dir /= dn_l
-            frac_anchor, seg_span = (0.58, 0.33) if dname == "thumb" else (0.77, 0.31)
+            frac_anchor, seg_span = (0.64, 0.38) if dname == "thumb" else (0.77, 0.31)
             d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
             if d_len <= 1e-5:
                 continue

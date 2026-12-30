@@ -780,7 +780,7 @@ def build_body_rbf_psd_data(
         w_tip_v = np.sum(np.where(bone_ids == b_tip_t, bone_weights, 0.0), axis=1)
         cand_th = np.nonzero((body_region_id == reg_h_th) & (w_cmc_v > 0.04) & (w_tip_v < 0.05))[0]
         thenar_c = 0.50 * p_cmc + 0.50 * p_mcp - up_h_r * (0.12 * ar) + fwd_h_r * (0.14 * ar)
-        web_c = p_mcp + ax_h_r * (0.18 * ar) - up_h_r * (0.16 * ar)
+        web_c = p_mcp + ax_h_r * (0.24 * ar) - up_h_r * (0.14 * ar)
         for vi in cand_th:
             rel_t = sv[vi] - thenar_c
             d_t = float(np.linalg.norm(rel_t))

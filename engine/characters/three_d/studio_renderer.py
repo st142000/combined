@@ -66,7 +66,7 @@ from .head import (
 from .legs import _LEGS_ATLAS_SIZE, draw_legs_3d_atlas
 from .manifold import BONE_INDEX
 from .pose import quat_rotate_vec
-from .renderer import bake_character_3d_atlases
+from .renderer import bake_character_3d_atlases, build_body_3d_normal_map, build_body_3d_roughness_map
 from .skinning import skin_dqs_numba
 
 
@@ -139,6 +139,15 @@ def _deformed_bounds_for_mode(
             ctr = eye_c + h_up * (ry * 0.05)
             span = np.array([rx * 0.78, ry * 0.34, rx * 0.48], dtype=np.float64)
             return ctr - span, ctr + span
+    if mode_l in ("hand", "hand_closeup", "hand_r", "hand_l"):
+        sfx_hc = "L" if mode_l == "hand_l" else "R"
+        p_wr = deformed.posed_heads[BONE_INDEX[f"hand_{sfx_hc}"]].astype(np.float64)
+        p_mid = deformed.posed_heads[BONE_INDEX[f"middle_{sfx_hc}"]].astype(np.float64)
+        p_tip = deformed.posed_heads[BONE_INDEX[f"middle_tip_{sfx_hc}"]].astype(np.float64)
+        ctr = 0.25 * p_wr + 0.50 * p_mid + 0.25 * p_tip
+        h_rad = max(8.5, float(np.linalg.norm(p_tip - p_wr)) * 0.78)
+        span = np.array([h_rad, h_rad, h_rad], dtype=np.float64)
+        return ctr - span, ctr + span
     if mode_l in ("head", "head_closeup", "portrait", "face"):
         b_h = BONE_INDEX["head"]
         h_pos = deformed.posed_heads[b_h].astype(np.float64)
@@ -205,7 +214,7 @@ def make_character_studio_camera(
         az_d = float(azimuth_deg)
 
     if elevation_deg is None:
-        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye", "head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0)
+        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye", "head", "head_closeup", "portrait", "face", "hand", "hand_closeup", "hand_r", "hand_l") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0)
     else:
         el_d = float(elevation_deg)
 
@@ -603,6 +612,8 @@ class Character3DRenderer:
         hair = ch.hair if ch.include_hair else None
 
         body_atlas, garment_atlas = bake_character_3d_atlases(body, garment, cfg)
+        body_norm_map = build_body_3d_normal_map(body, cfg)
+        body_rough_map = build_body_3d_roughness_map(body, cfg)
 
         m_data = body.mesh
         ren_v0 = m_data.sim_verts[m_data.render_sim_idx]
@@ -616,9 +627,12 @@ class Character3DRenderer:
         mat_skin = GL3DMaterial(
             color=(1.0, 1.0, 1.0, 1.0),
             albedo_texture=body_atlas,
+            normal_texture=body_norm_map,
+            normal_scale=0.45,
+            roughness_texture=body_rough_map,
             shading_mode="studio_skin",
             cull_backfaces=False,
-            roughness=0.64,
+            roughness=1.0,
             metallic=0.0,
             ambient=0.22,
             wrap_diffuse=0.46,
@@ -646,17 +660,17 @@ class Character3DRenderer:
                 color=(1.0, 1.0, 1.0, 1.0),
                 shading_mode="studio_skin",
                 cull_backfaces=False,
-                roughness=0.18,
+                roughness=0.22,
                 metallic=0.0,
                 ambient=0.22,
-                wrap_diffuse=0.38,
-                sss_strength=0.18,
-                specular_strength=0.56,
-                clearcoat=0.72,
-                clearcoat_roughness=0.12,
-                rim_strength=0.14,
+                wrap_diffuse=0.40,
+                sss_strength=0.24,
+                specular_strength=0.48,
+                clearcoat=0.82,
+                clearcoat_roughness=0.085,
+                rim_strength=0.16,
                 rim_color=(1.0, 0.98, 0.95),
-                env_strength=0.12,
+                env_strength=0.14,
                 cast_shadows=False,
                 receive_shadows=False,
             )
@@ -1051,6 +1065,8 @@ class Character3DRenderer:
 
         self._state = {
             "body_atlas": body_atlas,
+            "body_norm_map": body_norm_map,
+            "body_rough_map": body_rough_map,
             "garment_atlas": garment_atlas,
             "legs_atlas": legs_atlas,
             "head_atlas": head_atlas,

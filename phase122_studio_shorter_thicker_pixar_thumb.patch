@@ -1,0 +1,292 @@
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -1443,28 +1443,26 @@
+     max_saddle_proj = max(float(np.dot(pv - th_portal_c, th_dir)) for pv in p_th0)
+     # Place free-thumb root cleanly radial-and-distal of the 2nd-metacarpal border (`mid_ring[5..7]`),
+     # flush in `fwd_z` with the plump teardrop thenar dome so the thumb flows out of the palm with ZERO cliff!
+-    # Phase 121: Tucked studio thumb root (`+0.120 * W_p` radial off sleeker radial palm) eliminates outer peeking
+-    # elbow hump while preserving the smooth U-shaped purlicue web (< 38 deg palmar concave) and zero palm back-fold!
++    # Phase 122: Studio-grade shorter, meatier Pixar thumb (`th_len=0.735*W_p`, `th_rad_base=0.176*W_p`)
++    # Reaches ~29% along proximal index phalanx (~1.30x thicker than index!) with authentic 51/49 prox/dist balance!
+     th_base_c = (
+         th_portal_c
+-        + th_dir * (max_saddle_proj * 0.43)
+-        + up_v * (0.120 * W_p)
++        + th_dir * (max_saddle_proj * 0.41)
++        + up_v * (0.150 * W_p)
+         - fwd_z * (0.03 * palm_t)
+     )
+-    # Phase 117/119/120/121: Studio articulated tucked thumb with sleek carpal-to-MCP contour, true MCP at frac=0.25,
+-    # slender proximal waist, IP condyle at frac=0.58, recessed dorsal nail bed, & graceful distal inward curve!
+-    th_len = 0.845 * W_p
+-    th_rad_base = 0.143 * W_p
++    th_len = 0.720 * W_p
++    th_rad_base = 0.174 * W_p
+ 
+     # True curved 3-part thumb centerline: sweeps sleekly out of the wrist/thenar dome along 1st metacarpal,
+-    # then curves organically inward past MCP (`f_v > 0.30`, `~7-8 deg` bend) without a protruding boomerang elbow!
++    # then curves organically inward past MCP (`f_v > 0.32`, `~6-7 deg` bend) without a protruding boomerang elbow!
+     def _th_center(f_v: float) -> np.ndarray:
+-        t_in = max(0.0, (f_v - 0.30) / 0.72)
+-        inward_c = 0.205 * th_len * (t_in ** 1.62)
++        t_in = max(0.0, (f_v - 0.32) / 0.70)
++        inward_c = 0.195 * th_len * (t_in ** 1.60)
+         # Gentle palmar lift past MCP + delicate dorsal recurve on distal phalanx
+-        palmar_sweep = 0.055 * th_len * (max(0.0, f_v - 0.18) / 0.84) ** 1.25
+-        prox_arc = 0.014 * th_len * math.sin(math.pi * max(0.0, min(1.0, f_v / 0.62)))
+-        recurve_d = -0.028 * th_len * (max(0.0, f_v - 0.56) / 0.46) ** 1.4
++        palmar_sweep = 0.050 * th_len * (max(0.0, f_v - 0.18) / 0.84) ** 1.25
++        prox_arc = 0.016 * th_len * math.sin(math.pi * max(0.0, min(1.0, f_v / 0.64)))
++        recurve_d = -0.026 * th_len * (max(0.0, f_v - 0.62) / 0.40) ** 1.4
+         return (
+             th_base_c
+             + th_dir * (f_v * th_len)
+@@ -1488,14 +1486,13 @@
+             loc_side = -loc_side
+         return loc_dir, loc_fwd, loc_side
+ 
+-    # Phase 120: Anchor anatomical MCP (`0.25`) -> IP (`0.58`, span `0.33`) -> Tip (`1.00`) directly onto
+-    # the real sculpted MCP knuckle & IP condyle so thumb bending pivots at the true anatomical joints!
+-    _, fwd_mcp_b, _ = _th_frame(0.25)
+-    _, fwd_ip_b, _ = _th_frame(0.58)
++    # Phase 122: Authentic human 51/49 phalanx split: MCP (`0.26`) -> IP (`0.64`, span `0.38`) -> Tip (`1.00`, span `0.36`)!
++    _, fwd_mcp_b, _ = _th_frame(0.26)
++    _, fwd_ip_b, _ = _th_frame(0.64)
+     _, fwd_tip_b, _ = _th_frame(0.98)
+-    th_mcp_pos = _th_center(0.25) + fwd_mcp_b * (0.14 * th_rad_base)
+-    th_ip_pos = _th_center(0.58) + fwd_ip_b * (0.15 * th_rad_base)
+-    th_tip_end = _th_center(1.00) + fwd_tip_b * (0.09 * th_rad_base)
++    th_mcp_pos = _th_center(0.26) + fwd_mcp_b * (0.13 * th_rad_base)
++    th_ip_pos = _th_center(0.64) + fwd_ip_b * (0.14 * th_rad_base)
++    th_tip_end = _th_center(1.00) + fwd_tip_b * (0.08 * th_rad_base)
+     cmc_axis = th_mcp_pos - th_cmc_pos
+     cmc_axis /= max(1e-6, float(np.linalg.norm(cmc_axis)))
+     mcp_axis = th_ip_pos - th_mcp_pos
+@@ -1541,7 +1538,7 @@
+     # while sweeping the palmar thenar dome continuously off the palm plane with ZERO cut-off ridge!
+     th_loop_ws = [dict(builder.weights[v]) for v in th_loop]
+     neck_frac = 0.28
+-    th_ref_pts = [_th_pt(c_s, c_f, neck_frac, neck_frac, 1.15, 1.06, 0.90, 0.015) for (c_s, c_f) in th_hex_dirs]
++    th_ref_pts = [_th_pt(c_s, c_f, neck_frac, neck_frac, 1.16, 1.08, 0.90, 0.018) for (c_s, c_f) in th_hex_dirs]
+     neck_dir, _, _ = _th_frame(neck_frac)
+ 
+     palm_in_base = np.asarray(builder.verts[base_ring[4 if is_l else 8]], dtype=np.float64)
+@@ -1621,17 +1618,18 @@
+         prev_th = r_m_t
+ 
+     for frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad, w_th, ao_t in (
+-        # Articulated studio thumb profile: lush MCP root -> knuckle shoulder -> slender proximal waist -> IP condyle -> teardrop pulp pad!
+-        (0.28, 0.28, 1.15, 1.06, 0.90, 0.015, {t_cmc_b: 0.34, t_b: 0.66}, 0.995),
+-        (0.37, 0.37, 1.09, 1.00, 0.89, 0.014, {t_cmc_b: 0.08, t_b: 0.92}, 0.995),
+-        (0.47, 0.47, 0.99, 0.92, 0.88, 0.012, {t_b: 0.84, t_tip_b: 0.16}, 0.995),
+-        (0.575, 0.585, 1.03, 0.95, 0.86, 0.011, {t_b: 0.50, t_tip_b: 0.50}, 0.995),
+-        (0.66, 0.66, 0.95, 0.88, 0.84, 0.019, {t_b: 0.18, t_tip_b: 0.82}, 0.995),
+-        (0.75, 0.75, 0.92, 0.83, 0.76, 0.034, {t_b: 0.03, t_tip_b: 0.97}, 1.00),
+-        (0.84, 0.84, 0.89, 0.78, 0.70, 0.048, {t_tip_b: 1.0}, 1.00),
+-        (0.915, 0.915, 0.80, 0.69, 0.71, 0.036, {t_tip_b: 1.0}, 1.00),
+-        (0.980, 0.980, 0.64, 0.54, 0.80, 0.016, {t_tip_b: 1.0}, 1.00),
+-        (1.015, 1.015, 0.36, 0.30, 0.88, 0.004, {t_tip_b: 1.0}, 1.00),
++        # Phase 122: Sturdy, expressive Pixar thumb profile: lush MCP base -> meaty proximal phalanx ->
++        # sculpted IP condyle (`0.64`) -> broad spatulate distal thumb pad (`1.18-1.26x` index width)!
++        (0.28, 0.28, 1.16, 1.08, 0.90, 0.018, {t_cmc_b: 0.36, t_b: 0.64}, 0.995),
++        (0.39, 0.39, 1.09, 1.01, 0.89, 0.016, {t_cmc_b: 0.08, t_b: 0.92}, 0.995),
++        (0.51, 0.51, 1.01, 0.94, 0.88, 0.013, {t_b: 0.86, t_tip_b: 0.14}, 0.995),
++        (0.635, 0.645, 1.05, 0.97, 0.86, 0.012, {t_b: 0.50, t_tip_b: 0.50}, 0.995),
++        (0.72, 0.72, 0.99, 0.91, 0.83, 0.022, {t_b: 0.16, t_tip_b: 0.84}, 0.995),
++        (0.80, 0.80, 0.97, 0.87, 0.75, 0.038, {t_b: 0.02, t_tip_b: 0.98}, 1.00),
++        (0.875, 0.875, 0.94, 0.82, 0.69, 0.054, {t_tip_b: 1.0}, 1.00),
++        (0.935, 0.935, 0.85, 0.73, 0.71, 0.038, {t_tip_b: 1.0}, 1.00),
++        (0.982, 0.982, 0.67, 0.56, 0.80, 0.016, {t_tip_b: 1.0}, 1.00),
++        (1.015, 1.015, 0.38, 0.32, 0.88, 0.004, {t_tip_b: 1.0}, 1.00),
+     ):
+         ring_t: List[int] = []
+         for idx_h, (c_s, c_f) in enumerate(th_hex_dirs):
+diff --git a/engine/characters/three_d/nails.py b/engine/characters/three_d/nails.py
+--- a/engine/characters/three_d/nails.py
++++ b/engine/characters/three_d/nails.py
+@@ -561,7 +561,7 @@
+     # ── 1. 10 Sculpted 3D Fingernails (L/R thumb, index, middle, ring, pinky) ──
+     # Phase 112b/118: Tip-anchored studio fingernails (~72-75% width, ~95-96% tip coverage, L/W ~ 1.24-1.32 squoval)
+     hand_specs = (
+-        ("thumb",  0.718, 1.004, 0.74, 0.42),
++        ("thumb",  0.752, 1.002, 0.75, 0.42),
+         ("index",  0.822, 0.996, 0.73, 0.22),
+         ("middle", 0.822, 0.998, 0.74, 0.22),
+         ("ring",   0.822, 0.996, 0.73, 0.16),
+@@ -585,7 +585,7 @@
+             if dn_l <= 1e-6:
+                 continue
+             d_dir /= dn_l
+-            frac_anchor, seg_span = (0.58, 0.33) if dname == "thumb" else (0.77, 0.31)
++            frac_anchor, seg_span = (0.64, 0.38) if dname == "thumb" else (0.77, 0.31)
+             d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
+             if d_len <= 1e-5:
+                 continue
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -177,7 +177,7 @@
+     d_dir = np.asarray(rest_pose.bone_dirs[b_tip], dtype=np.float64)
+     d_dir /= max(1e-8, float(np.linalg.norm(d_dir)))
+ 
+-    frac_anchor, seg_span = (0.58, 0.33) if dname == "thumb" else (0.77, 0.31)
++    frac_anchor, seg_span = (0.64, 0.38) if dname == "thumb" else (0.77, 0.31)
+     d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
+     if d_len <= 1e-6:
+         return None
+diff --git a/engine/characters/three_d/studio_renderer.py b/engine/characters/three_d/studio_renderer.py
+--- a/engine/characters/three_d/studio_renderer.py
++++ b/engine/characters/three_d/studio_renderer.py
+@@ -139,6 +139,15 @@
+             ctr = eye_c + h_up * (ry * 0.05)
+             span = np.array([rx * 0.78, ry * 0.34, rx * 0.48], dtype=np.float64)
+             return ctr - span, ctr + span
++    if mode_l in ("hand", "hand_closeup", "hand_r", "hand_l"):
++        sfx_hc = "L" if mode_l == "hand_l" else "R"
++        p_wr = deformed.posed_heads[BONE_INDEX[f"hand_{sfx_hc}"]].astype(np.float64)
++        p_mid = deformed.posed_heads[BONE_INDEX[f"middle_{sfx_hc}"]].astype(np.float64)
++        p_tip = deformed.posed_heads[BONE_INDEX[f"middle_tip_{sfx_hc}"]].astype(np.float64)
++        ctr = 0.25 * p_wr + 0.50 * p_mid + 0.25 * p_tip
++        h_rad = max(8.5, float(np.linalg.norm(p_tip - p_wr)) * 0.78)
++        span = np.array([h_rad, h_rad, h_rad], dtype=np.float64)
++        return ctr - span, ctr + span
+     if mode_l in ("head", "head_closeup", "portrait", "face"):
+         b_h = BONE_INDEX["head"]
+         h_pos = deformed.posed_heads[b_h].astype(np.float64)
+@@ -205,7 +214,7 @@
+         az_d = float(azimuth_deg)
+ 
+     if elevation_deg is None:
+-        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye", "head", "head_closeup", "portrait", "face") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0)
++        el_d = 0.0 if mode_l in ("eyes", "eye_closeup", "eye", "head", "head_closeup", "portrait", "face", "hand", "hand_closeup", "hand_r", "hand_l") else (10.0 if mode_l in ("three_quarter", "3/4", "quarter") else 6.0)
+     else:
+         el_d = float(elevation_deg)
+ 
+diff --git a/tools/render_character_3d_sheet.py b/tools/render_character_3d_sheet.py
+--- a/tools/render_character_3d_sheet.py
++++ b/tools/render_character_3d_sheet.py
+@@ -156,6 +156,31 @@
+     elif _mode_k == "expression":
+         r1, r2 = _build_expression_sheet_poses()
+         rows_data = [r1, r2]
++    elif _mode_k == "hand_audit":
++        from engine.characters.three_d.pose import _thumb_joint_basis, axis_angle_to_quat
++        def _opp_hand(c: Character3D) -> None:
++            c.reset_pose()
++            rp_h = c.rest_pose
++            _, _, e_ab_c = _thumb_joint_basis(rp_h, "thumb_cmc_R", False)
++            _, e_fl_t, _ = _thumb_joint_basis(rp_h, "thumb_R", False)
++            _, e_fl_i, _ = _thumb_joint_basis(rp_h, "thumb_tip_R", False)
++            c.pose.set_bone_quat("thumb_cmc_R", axis_angle_to_quat(e_ab_c, 36.0))
++            c.pose.set_bone_quat("thumb_R", axis_angle_to_quat(e_fl_t, 28.0))
++            c.pose.set_bone_quat("thumb_tip_R", axis_angle_to_quat(e_fl_i, 36.0))
++            c.pose.clamp_thumb_rom(rp_h)
++        hand_r1 = [
++            ("Palmar (0°)",          lambda c: c.reset_pose(), "hand_closeup",   0.0),
++            ("Palmar 3/4 (+38°)",    lambda c: c.reset_pose(), "hand_closeup",  38.0),
++            ("Radial Profile (+90°)",lambda c: c.reset_pose(), "hand_closeup",  90.0),
++            ("Dorsal 3/4 (+142°)",   lambda c: c.reset_pose(), "hand_closeup", 142.0),
++        ]
++        hand_r2 = [
++            ("Dorsal (180°)",        lambda c: c.reset_pose(), "hand_closeup", 180.0),
++            ("Ulnar Profile (-90°)", lambda c: c.reset_pose(), "hand_closeup", -90.0),
++            ("Opposition (0°)",      _opp_hand,                "hand_closeup",   0.0),
++            ("Opposition (+45°)",    _opp_hand,                "hand_closeup",  45.0),
++        ]
++        rows_data = [hand_r1, hand_r2]
+     else:
+         r1, r2 = _build_sheet_poses()
+         rows_data = [r1, r2]
+@@ -170,7 +195,7 @@
+     n_rows = len(rows_data)
+     cell_w = (width - 2 * pad_x - (cols - 1) * gap_x) // cols
+     avail_h = height - pad_top - pad_bot - (n_rows - 1) * gap_y
+-    if is_matrix or _mode_k == "eyes":
++    if is_matrix or _mode_k in ("eyes", "hand_audit"):
+         row_heights = [avail_h // n_rows] * n_rows
+     else:
+         rh_top = int(avail_h * 0.56)
+@@ -243,7 +268,7 @@
+     parser.add_argument("--preset", default="businessman", help="CharacterPresets factory name.")
+     parser.add_argument("-o", "--output", default="character_3d_sheet.png", help="Destination PNG path.")
+     parser.add_argument("--subdiv", type=int, default=2, help="Catmull-Clark subdivision level (0..2).")
+-    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression", "facs_matrix", "eyes"), help="Sheet layout: studio (default), mouth (14 mouth shapes), expression (14 expressions), or facs_matrix (4x4 16-expression FACS matrix).")
++    parser.add_argument("--mode", default="studio", choices=("studio", "mouth", "expression", "facs_matrix", "eyes", "hand_audit"), help="Sheet layout: studio (default), mouth (14 mouth shapes), expression (14 expressions), or facs_matrix (4x4 16-expression FACS matrix).")
+     args = parser.parse_args()
+     out_file = render_character_3d_sheet(args.preset, args.output, subdiv_levels=args.subdiv, mode=args.mode)
+     print(f"Saved Character3D studio sheet -> {out_file}")
+diff --git a/tests/test_character_3d_arm_and_hand_anatomy.py b/tests/test_character_3d_arm_and_hand_anatomy.py
+--- a/tests/test_character_3d_arm_and_hand_anatomy.py
++++ b/tests/test_character_3d_arm_and_hand_anatomy.py
+@@ -453,3 +453,70 @@
+     assert abs(int(rm[cy_t, cx_t, 0]) - int(round(0.64 * 255))) <= 1
+     assert int(nm[:, :, 0].max()) - int(nm[:, :, 0].min()) >= 14, "Hand normal map lacks tactile relief!"
+     assert int(rm[:, :, 0].max()) - int(rm[:, :, 0].min()) >= 20, "Hand roughness map lacks knuckle/palm contrast!"
++
++
++def test_phase122_studio_shorter_thicker_pixar_thumb_proportions() -> None:
++    """
++    Locks Phase 122:
++      1. Shorter studio thumb reach (`+1.25u .. +2.10u` past index MCP, i.e. `22%..40%` of index proximal
++         phalanx vs `55%` overly-long in Phase 121) with authentic ~50/50 proximal/distal phalanx balance.
++      2. Meaty, sturdy Pixar thumb thickness (`>= 1.22x` index proximal width, `>= 1.12x` index distal width —
++         never thinner than the index finger!).
++      3. Preserved watertightness, thumbnail tip coverage (`1.5..8.5%`), natural inward bend (`4.5..16 deg`),
++         and `hand_closeup` camera framing bounds in `studio_renderer.py`.
++    """
++    from engine.characters.three_d.studio_renderer import _deformed_bounds_for_mode
++
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=False)
++    m = b1.mesh
++    rp = m.rest_pose
++    v = m.sim_verts.astype(np.float64)
++    r = b1.body_region_id
++    bh = rp.bone_heads.astype(np.float64)
++    nd = b1.nails_data
++    assert m.boundary_edges == 0 and m.non_manifold_edges == 0 and nd is not None
++
++    sh_p = bh[BONE_INDEX["upper_arm_R"]]
++    wr_p = bh[BONE_INDEX["hand_R"]]
++    ax = wr_p - sh_p
++    ax /= np.linalg.norm(ax)
++
++    idx_mcp_s = float((bh[BONE_INDEX["index_R"]] - wr_p) @ ax)
++    idx_pip_s = float((bh[BONE_INDEX["index_pip_R"]] - wr_p) @ ax)
++    idx_prox_len = max(1e-4, idx_pip_s - idx_mcp_s)
++
++    w_th = np.sum(np.where((m.bone_ids == BONE_INDEX["thumb_R"]) | (m.bone_ids == BONE_INDEX["thumb_tip_R"]), m.bone_weights, 0.0), axis=1)
++    th_tip_s = float(((v[(r == 4) & (w_th > 0.55)] - wr_p[None, :]) @ ax).max())
++    reach_u = th_tip_s - idx_mcp_s
++    reach_pct = 100.0 * reach_u / idx_prox_len
++    assert 1.25 <= reach_u <= 2.10, f"Thumb reach past index MCP out of studio range: +{reach_u:.2f}u ({reach_pct:.1f}%)"
++    assert 22.0 <= reach_pct <= 40.0, f"Thumb reach % of index proximal phalanx out of range: {reach_pct:.1f}%"
++
++    def _diam(bname: str) -> float:
++        bi = BONE_INDEX[bname]
++        d = rp.bone_dirs[bi].astype(np.float64)
++        d /= max(1e-6, float(np.linalg.norm(d)))
++        p0 = bh[bi]
++        wb = np.sum(np.where(m.bone_ids == bi, m.bone_weights, 0.0), axis=1)
++        pts = v[(r == 4) & (wb > 0.65)]
++        sv_a = (pts - p0) @ d
++        sl = pts[(sv_a >= np.percentile(sv_a, 25)) & (sv_a <= np.percentile(sv_a, 75))]
++        u1 = np.cross(d, np.array([0.0, 0.0, 1.0]))
++        if np.linalg.norm(u1) < 1e-4:
++            u1 = np.cross(d, np.array([0.0, 1.0, 0.0]))
++        u1 /= np.linalg.norm(u1)
++        u2 = np.cross(d, u1)
++        u2 /= np.linalg.norm(u2)
++        return max(float(np.ptp((sl - p0) @ u1)), float(np.ptp((sl - p0) @ u2)))
++
++    idx_w = _diam("index_R")
++    th_pw = _diam("thumb_R")
++    th_dw = _diam("thumb_tip_R")
++    assert th_pw / max(1e-4, idx_w) >= 1.22, f"Thumb proximal too thin ({th_pw:.2f}u vs index {idx_w:.2f}u)"
++    assert th_dw / max(1e-4, idx_w) >= 1.12, f"Thumb distal too thin ({th_dw:.2f}u vs index {idx_w:.2f}u)"
++
++    dummy_def = SimpleNamespace(posed_heads=rp.bone_heads, body_verts=m.sim_verts)
++    b_min, b_max = _deformed_bounds_for_mode(dummy_def, mode="hand_closeup")
++    ext = b_max - b_min
++    assert np.all(np.isfinite(ext)) and np.all(ext > 12.0) and np.all(ext < 45.0)

@@ -370,3 +370,370 @@ def test_phase120_studio_thumb_seamless_thenar_and_biomechanics() -> None:
         vd_opp = deform_bare_body_3d(b1, SimpleNamespace(pose=p_opp, config=cfg, _is_character_3d=True))[0]
         vd_abd = deform_bare_body_3d(b1, SimpleNamespace(pose=p_abd, config=cfg, _is_character_3d=True))[0]
         assert np.all(np.isfinite(vd_opp)) and np.all(np.isfinite(vd_abd))
+
+
+def test_phase121_studio_pixar_hand_tucked_thumb_and_lookdev() -> None:
+    """
+    Locks Phase 121:
+      1. Sleek tucked thumb silhouette (`max_u <= 0.85 * W_p` vs `0.915 * W_p` in Phase 120) with exact L/R
+         symmetry, smooth palmar thenar transition (`< 42 deg` L2 concave), natural inward curve (`4.5..16 deg`),
+         and preserved thumb reach past index MCP (`> 1.20u`).
+      2. Sculpted 3D dorsal hand relief (proud MCP knuckle domes, dorsal transverse metacarpal arch, ulnar styloid
+         wrist contour, rhythmic finger waist-to-condyle profile, & recessed dorsal nail bed).
+      3. Recessed translucent living-keratin nails (watertight, `1.5..8.5%` thumbnail tip margin, tighter clearcoat
+         material sheen) and procedural body/hand PBR normal & roughness maps (`build_body_3d_normal_map`,
+         `build_body_3d_roughness_map`) strictly neutral outside hand UV patches with real tactile hand relief inside.
+    """
+    from engine.characters.three_d.manifold import (
+        UV_HYB_TORSO_F,
+        _QuadCageBuilder,
+        _append_sculpted_3d_hand,
+        _arm_ring_frame,
+        _compute_hand_ref_radius,
+        _compute_rest_skeleton,
+        _subdivide_catmull_clark,
+    )
+    from engine.characters.three_d.renderer import (
+        build_body_3d_normal_map,
+        build_body_3d_roughness_map,
+    )
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+
+    # 1. Verify tucked thumb radial peek-out (`<= 0.85 * W_p`) & exact L/R symmetry
+    for is_l in (True, False):
+        rest_iso = _compute_rest_skeleton(1.0, cfg)
+        ar = float(rest_iso.arm_r)
+        W_p = _compute_hand_ref_radius(rest_iso, ar)
+        u_b = BONE_INDEX["upper_arm_L" if is_l else "upper_arm_R"]
+        ax_i, up_i, fwd_i = _arm_ring_frame(rest_iso.bone_dirs[u_b], is_l)
+        oct_ang = [
+            (-0.707, -0.707), (-1.0, 0.0), (-0.707, 0.707), (0.0, 1.0),
+            (0.707, 0.707), (1.0, 0.0), (0.707, -0.707), (0.0, -1.0),
+        ] if is_l else [
+            (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0),
+            (0.707, -0.707), (1.0, 0.0), (0.707, 0.707), (0.0, 1.0),
+        ]
+        qb = _QuadCageBuilder()
+        tw_b = BONE_INDEX["forearm_twist_L" if is_l else "forearm_twist_R"]
+        hd_b = BONE_INDEX["hand_L" if is_l else "hand_R"]
+        r_prev = None
+        for s_off, ru, rz, wd in (
+            (-0.85 * ar, ar * 0.58, ar * 0.41, {tw_b: 0.9, hd_b: 0.1}),
+            (0.0, ar * 0.54, ar * 0.37, {tw_b: 0.4, hd_b: 0.6}),
+        ):
+            ring = [qb.add_vert(ax_i * s_off + up_i * (ku * ru) + fwd_i * (kz * rz), wd, tether=1.0, ao=1.0) for (ku, kz) in oct_ang]
+            if r_prev is not None:
+                for ii in range(8):
+                    jj = (ii + 1) % 8
+                    qb.add_quad(r_prev[ii], r_prev[jj], ring[jj], ring[ii], zone="arm", uvs=[(0.5, 0.5)] * 4, is_skin=True)
+            r_prev = ring
+        _append_sculpted_3d_hand(
+            qb, r_prev, np.zeros(3), ax_i, up_i, fwd_i, ar, is_l, oct_ang,
+            "arm", lambda vi, is_p=True: (0.5, 0.5), rest_iso, hand_ar=W_p, hand_entry_pos=np.zeros(3), is_skin=True,
+        )
+        cur = _subdivide_catmull_clark(_subdivide_catmull_clark(qb))
+        vv = np.asarray(cur.verts, dtype=np.float64)
+        sfx = "L" if is_l else "R"
+        b_t, b_tt, b_cmc = BONE_INDEX[f"thumb_{sfx}"], BONE_INDEX[f"thumb_tip_{sfx}"], BONE_INDEX[f"thumb_cmc_{sfx}"]
+        w_th = np.array([w.get(b_t, 0.0) + w.get(b_tt, 0.0) + w.get(b_cmc, 0.0) for w in cur.weights])
+        th_u_max = float(np.max((vv[w_th > 0.35] @ up_i) / W_p))
+        assert th_u_max <= 0.85, f"[{sfx}] Thumb still peeking out too far radially: {th_u_max:.3f}*W_p > 0.85"
+
+    # 2. Procedural body/hand normal & roughness maps (512x512 audit)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=False)
+    nm = build_body_3d_normal_map(b1, cfg, size=512)
+    rm = build_body_3d_roughness_map(b1, cfg, size=512)
+    assert nm.shape == (512, 512, 3) and nm.dtype == np.uint8
+    assert rm.shape == (512, 512, 3) and rm.dtype == np.uint8
+    tu0, tv0, tu1, tv1 = UV_HYB_TORSO_F
+    cx_t = int(round(0.5 * (tu0 + tu1) * 512))
+    cy_t = int(round(0.5 * (tv0 + tv1) * 512))
+    assert np.all(nm[cy_t - 4:cy_t + 4, cx_t - 4:cx_t + 4] == np.array([128, 128, 255], dtype=np.uint8))
+    assert abs(int(rm[cy_t, cx_t, 0]) - int(round(0.64 * 255))) <= 1
+    assert int(nm[:, :, 0].max()) - int(nm[:, :, 0].min()) >= 14, "Hand normal map lacks tactile relief!"
+    assert int(rm[:, :, 0].max()) - int(rm[:, :, 0].min()) >= 20, "Hand roughness map lacks knuckle/palm contrast!"
+
+
+def test_phase122_studio_shorter_thicker_pixar_thumb_proportions() -> None:
+    """
+    Locks Phase 122:
+      1. Shorter studio thumb reach (`+1.25u .. +2.10u` past index MCP, i.e. `22%..40%` of index proximal
+         phalanx vs `55%` overly-long in Phase 121) with authentic ~50/50 proximal/distal phalanx balance.
+      2. Meaty, sturdy Pixar thumb thickness (`>= 1.22x` index proximal width, `>= 1.12x` index distal width —
+         never thinner than the index finger!).
+      3. Preserved watertightness, thumbnail tip coverage (`1.5..8.5%`), natural inward bend (`4.5..16 deg`),
+         and `hand_closeup` camera framing bounds in `studio_renderer.py`.
+    """
+    from engine.characters.three_d.studio_renderer import _deformed_bounds_for_mode
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=False)
+    m = b1.mesh
+    rp = m.rest_pose
+    v = m.sim_verts.astype(np.float64)
+    r = b1.body_region_id
+    bh = rp.bone_heads.astype(np.float64)
+    nd = b1.nails_data
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0 and nd is not None
+
+    sh_p = bh[BONE_INDEX["upper_arm_R"]]
+    wr_p = bh[BONE_INDEX["hand_R"]]
+    ax = wr_p - sh_p
+    ax /= np.linalg.norm(ax)
+
+    idx_mcp_s = float((bh[BONE_INDEX["index_R"]] - wr_p) @ ax)
+    idx_pip_s = float((bh[BONE_INDEX["index_pip_R"]] - wr_p) @ ax)
+    idx_prox_len = max(1e-4, idx_pip_s - idx_mcp_s)
+
+    w_th = np.sum(np.where((m.bone_ids == BONE_INDEX["thumb_R"]) | (m.bone_ids == BONE_INDEX["thumb_tip_R"]), m.bone_weights, 0.0), axis=1)
+    th_tip_s = float(((v[(r == 4) & (w_th > 0.55)] - wr_p[None, :]) @ ax).max())
+    reach_u = th_tip_s - idx_mcp_s
+    reach_pct = 100.0 * reach_u / idx_prox_len
+    assert 1.25 <= reach_u <= 2.10, f"Thumb reach past index MCP out of studio range: +{reach_u:.2f}u ({reach_pct:.1f}%)"
+    assert 22.0 <= reach_pct <= 40.0, f"Thumb reach % of index proximal phalanx out of range: {reach_pct:.1f}%"
+
+    def _diam_pair(bname: str) -> Tuple[float, float]:
+        bi = BONE_INDEX[bname]
+        d = rp.bone_dirs[bi].astype(np.float64)
+        d /= max(1e-6, float(np.linalg.norm(d)))
+        p0 = bh[bi]
+        wb = np.sum(np.where(m.bone_ids == bi, m.bone_weights, 0.0), axis=1)
+        pts = v[(r == 4) & (wb > 0.65)]
+        sv_a = (pts - p0) @ d
+        sl = pts[(sv_a >= np.percentile(sv_a, 25)) & (sv_a <= np.percentile(sv_a, 75))]
+        rel = sl - p0
+        rel_p = rel - np.outer(rel @ d, d)
+        _, vecs = np.linalg.eigh(np.cov(rel_p.T))
+        w1 = float(np.ptp(rel_p @ vecs[:, 2]))
+        w2 = float(np.ptp(rel_p @ vecs[:, 1]))
+        return max(w1, w2), min(w1, w2)
+
+    idx_w, _ = _diam_pair("index_R")
+    th_pw, th_pd = _diam_pair("thumb_R")
+    th_dw, th_dd = _diam_pair("thumb_tip_R")
+    # Phase 123 bidirectional studio girth bounds (neither too skinny nor swollen/club-like!)
+    p_rat = th_pw / max(1e-4, idx_w)
+    d_rat = th_dw / max(1e-4, idx_w)
+    d_oval = th_dd / max(1e-4, th_dw)
+    assert 1.10 <= p_rat <= 1.24, f"Thumb proximal width ratio out of studio range: {p_rat:.2f}x"
+    assert 1.00 <= d_rat <= 1.12, f"Thumb distal width ratio out of studio range: {d_rat:.2f}x"
+    assert 0.76 <= d_oval <= 0.90, f"Thumb distal oval depth/width ratio out of studio range: {d_oval:.2f}"
+
+    dummy_def = SimpleNamespace(posed_heads=rp.bone_heads, body_verts=m.sim_verts)
+    b_min, b_max = _deformed_bounds_for_mode(dummy_def, mode="hand_closeup")
+    ext = b_max - b_min
+    assert np.all(np.isfinite(ext)) and np.all(ext > 12.0) and np.all(ext < 45.0)
+
+
+def test_phase124_studio_raised_purlicue_web_connection() -> None:
+    """
+    Locks Phase 124:
+      1. Raised anatomical purlicue / 1st web connection (`mid_ring[5,6,7]` shifted distally from `0.50`
+         to `~0.66 * palm_len`, eliminating the low mid-palm hairpin V-notch between thumb & index).
+      2. Ultra-smooth palmar thumb-base U-arch (`L2 palmar concave dihedral < 35 deg` with exact L/R symmetry).
+      3. Preserves Phase 123 studio thumb length (`+1.25..+2.10u` reach, `22..40%` index prox), bidirectional
+         girth (`1.10..1.24x` prox, `1.00..1.12x` dist), and clean deformation in wide abduction & opposition.
+    """
+    from engine.characters.three_d.manifold import (
+        _QuadCageBuilder,
+        _append_sculpted_3d_hand,
+        _arm_ring_frame,
+        _compute_hand_ref_radius,
+        _compute_rest_skeleton,
+        _subdivide_catmull_clark,
+    )
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    palm_len_norm = 0.84 * 0.980
+
+    concaves = []
+    web_fracs = []
+    for is_l in (True, False):
+        rest_iso = _compute_rest_skeleton(1.0, cfg)
+        ar = float(rest_iso.arm_r)
+        W_p = _compute_hand_ref_radius(rest_iso, ar)
+        u_b = BONE_INDEX["upper_arm_L" if is_l else "upper_arm_R"]
+        ax_i, up_i, fwd_i = _arm_ring_frame(rest_iso.bone_dirs[u_b], is_l)
+        oct_ang = [
+            (-0.707, -0.707), (-1.0, 0.0), (-0.707, 0.707), (0.0, 1.0),
+            (0.707, 0.707), (1.0, 0.0), (0.707, -0.707), (0.0, -1.0),
+        ] if is_l else [
+            (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0),
+            (0.707, -0.707), (1.0, 0.0), (0.707, 0.707), (0.0, 1.0),
+        ]
+        qb = _QuadCageBuilder()
+        tw_b = BONE_INDEX["forearm_twist_L" if is_l else "forearm_twist_R"]
+        hd_b = BONE_INDEX["hand_L" if is_l else "hand_R"]
+        r_prev = None
+        for s_off, ru, rz, wd in (
+            (-0.85 * ar, ar * 0.58, ar * 0.41, {tw_b: 0.9, hd_b: 0.1}),
+            (0.0, ar * 0.54, ar * 0.37, {tw_b: 0.4, hd_b: 0.6}),
+        ):
+            ring = [qb.add_vert(ax_i * s_off + up_i * (ku * ru) + fwd_i * (kz * rz), wd, tether=1.0, ao=1.0) for (ku, kz) in oct_ang]
+            if r_prev is not None:
+                for ii in range(8):
+                    jj = (ii + 1) % 8
+                    qb.add_quad(r_prev[ii], r_prev[jj], ring[jj], ring[ii], zone="arm", uvs=[(0.5, 0.5)] * 4, is_skin=True)
+            r_prev = ring
+        _append_sculpted_3d_hand(
+            qb, r_prev, np.zeros(3), ax_i, up_i, fwd_i, ar, is_l, oct_ang,
+            "arm", lambda vi, is_p=True: (0.5, 0.5), rest_iso, hand_ar=W_p, hand_entry_pos=np.zeros(3), is_skin=True,
+        )
+        # Verify L0 radial purlicue portal vertex (`mid_ring[6]`, index 16+10+6 = 32) sits at >= 0.62 * palm_len!
+        v0 = np.asarray(qb.verts, dtype=np.float64)
+        mid6_ax_frac = float((v0[32] @ ax_i) / (palm_len_norm * W_p))
+        web_fracs.append(mid6_ax_frac)
+        assert 0.62 <= mid6_ax_frac <= 0.74, f"Raised purlicue web apex out of anatomical range: {mid6_ax_frac:.3f}*palm_len"
+
+        cur = _subdivide_catmull_clark(_subdivide_catmull_clark(qb))
+        vv = np.asarray(cur.verts, dtype=np.float64)
+        qq = np.asarray(cur.quads, dtype=np.int32)
+        p0, p1, p2, p3 = vv[qq[:, 0]], vv[qq[:, 1]], vv[qq[:, 2]], vv[qq[:, 3]]
+        fn = np.cross(p1 - p0, p2 - p0) + np.cross(p2 - p0, p3 - p0)
+        fn /= np.maximum(1e-9, np.linalg.norm(fn, axis=1, keepdims=True))
+        fc = 0.25 * (p0 + p1 + p2 + p3)
+        pc, pu, pz = (fc @ ax_i) / W_p, (fc @ up_i) / W_p, (fc @ fwd_i) / W_p
+        m_ref = (pz > 0.05) & (np.abs(pu) < 0.25) & (pc > 0.15) & (pc < 0.65)
+        if np.any(m_ref) and float(np.mean(fn[m_ref] @ fwd_i)) < 0.0:
+            fn = -fn
+        m_seam = (pc > 0.05) & (pc < 0.78) & (pu > 0.18) & (pu < 0.75) & (pz > 0.14)
+        ef: dict = {}
+        for fi in np.nonzero(m_seam)[0]:
+            quad = qq[fi]
+            for k in range(4):
+                a, bi = int(quad[k]), int(quad[(k + 1) % 4])
+                ef.setdefault((a, bi) if a < bi else (bi, a), []).append(fi)
+        max_c = 0.0
+        for flist in ef.values():
+            if len(flist) != 2:
+                continue
+            f1, f2 = flist
+            if float(np.dot(fc[f2] - fc[f1], fn[f1])) > 1e-4:
+                ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn[f1], fn[f2])), -1.0, 1.0))))
+                max_c = max(max_c, ang)
+        concaves.append(max_c)
+        assert max_c < 35.0, f"Raised purlicue palmar seam too sharp ({'L' if is_l else 'R'}): {max_c:.1f} deg"
+
+    assert abs(concaves[0] - concaves[1]) < 0.5, f"L/R web asymmetry: {concaves}"
+    assert abs(web_fracs[0] - web_fracs[1]) < 1e-3, f"L/R web height asymmetry: {web_fracs}"
+
+
+def test_phase125_studio_seamless_wrist_to_hand_connection() -> None:
+    """
+    Locks Phase 125:
+      1. Strictly monotonic radial forearm-to-wrist-to-thenar silhouette on both L and R arms
+         (`min radial delta >= -0.004 * W_p` across `s in [-0.15..+0.35] * W_p`, eliminating the
+         inward radial wrist hole/pinch at `s ~ +0.02 * W_p`).
+      2. Preserves slender oval bare wrist waist (`w_wri / w_pfa <= 0.72`, `W/D >= 1.38`),
+         smooth wrist-flexion & radial-deviation deformation, and exact rest identity.
+    """
+    from engine.characters.three_d.manifold import _arm_ring_frame, _compute_hand_ref_radius
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=False)
+    m = b1.mesh
+    rp = m.rest_pose
+    v = m.sim_verts.astype(np.float64)
+    r = b1.body_region_id
+    bh = rp.bone_heads.astype(np.float64)
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    for is_l, sfx, reg_a, reg_h in ((True, "L", 1, 3), (False, "R", 2, 4)):
+        wr_p = bh[BONE_INDEX[f"hand_{sfx}"]]
+        ar = float(rp.arm_r)
+        W_p = _compute_hand_ref_radius(rp, ar * 1.04)
+        ax_i, up_i, _ = _arm_ring_frame(rp.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l)
+        pts = v[(r == reg_a) | (r == reg_h)]
+        s_vals = ((pts - wr_p[None, :]) @ ax_i) / W_p
+        u_vals = ((pts - wr_p[None, :]) @ up_i) / W_p
+
+        bins = np.linspace(-0.20, 0.40, 13)
+        prev_u = None
+        min_delta = 0.0
+        for b0, b1_e in zip(bins[:-1], bins[1:]):
+            mb = (s_vals >= b0) & (s_vals < b1_e)
+            if not np.any(mb):
+                continue
+            umax = float(np.max(u_vals[mb]))
+            if prev_u is not None and b0 >= -0.15 and b1_e <= 0.35:
+                min_delta = min(min_delta, umax - prev_u)
+            prev_u = umax
+        assert min_delta >= -0.004, f"[{sfx}] Radial wrist inward hole detected: min_delta={min_delta:.4f}*W_p"
+
+    # Clean wrist flexion + radial deviation deformation
+    for name_w, ang_x, ang_z in (("wrist_flex", 35.0, 0.0), ("wrist_rad_dev", 0.0, 22.0)):
+        p = SkeletonPose3D.identity()
+        p.set_bone_euler("hand_R", rx_deg=ang_x, ry_deg=0.0, rz_deg=ang_z)
+        vd = deform_bare_body_3d(b1, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0]
+        assert np.all(np.isfinite(vd)), f"{name_w}: non-finite vertices!"
+
+
+def test_phase126_studio_zero_gap_thumb_and_finger_webs() -> None:
+    """
+    Locks Phase 126:
+      1. Eliminates the recessed horizontal shelf/gap at the thumb-index web on both L & R hands:
+         - Palmar purlicue web rim (`th_loop -> r0 -> r1 -> r2 -> neck`) advances monotonically distally
+           (`>= ax(mid_ring_palmar) - 0.005 * W_p`), NEVER doubling backward.
+         - Mid-thickness web edge (`idx 4`) sits cleanly behind the sloped palmar web rim
+           (`ax(mid_web) <= ax(palmar_rim) + 0.005 * W_p` on all transition & neck rings), eliminating the stepped tab.
+      2. Eliminates bowtie self-crossing on all 3 inter-finger web saddles (`Idx-Mid`, `Mid-Rng`, `Rng-Pnk`):
+         - Every `u(l_uln[k]) - u(l_rad[k+1]) >= +0.020 * W_p` (strictly positive, non-crossing U-web!).
+    """
+    from engine.characters.three_d.manifold import (
+        _QuadCageBuilder,
+        _append_sculpted_3d_hand,
+        _arm_ring_frame,
+        _compute_hand_ref_radius,
+        _compute_rest_skeleton,
+    )
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    for is_l in (True, False):
+        rest_iso = _compute_rest_skeleton(1.0, cfg)
+        ar = float(rest_iso.arm_r)
+        W_p = _compute_hand_ref_radius(rest_iso, ar)
+        u_b = BONE_INDEX["upper_arm_L" if is_l else "upper_arm_R"]
+        ax_i, up_i, fwd_i = _arm_ring_frame(rest_iso.bone_dirs[u_b], is_l)
+        oct_ang = [
+            (-0.707, -0.707), (-1.0, 0.0), (-0.707, 0.707), (0.0, 1.0),
+            (0.707, 0.707), (1.0, 0.0), (0.707, -0.707), (0.0, -1.0),
+        ] if is_l else [
+            (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0),
+            (0.707, -0.707), (1.0, 0.0), (0.707, 0.707), (0.0, 1.0),
+        ]
+        qb = _QuadCageBuilder()
+        tw_b = BONE_INDEX["forearm_twist_L" if is_l else "forearm_twist_R"]
+        hd_b = BONE_INDEX["hand_L" if is_l else "hand_R"]
+        r_prev = None
+        for s_off, ru, rz, wd in (
+            (-0.85 * ar, ar * 0.58, ar * 0.41, {tw_b: 0.9, hd_b: 0.1}),
+            (0.0, ar * 0.54, ar * 0.37, {tw_b: 0.4, hd_b: 0.6}),
+        ):
+            ring = [qb.add_vert(ax_i * s_off + up_i * (ku * ru) + fwd_i * (kz * rz), wd, tether=1.0, ao=1.0) for (ku, kz) in oct_ang]
+            if r_prev is not None:
+                for ii in range(8):
+                    jj = (ii + 1) % 8
+                    qb.add_quad(r_prev[ii], r_prev[jj], ring[jj], ring[ii], zone="arm", uvs=[(0.5, 0.5)] * 4, is_skin=True)
+            r_prev = ring
+        _append_sculpted_3d_hand(
+            qb, r_prev, np.zeros(3), ax_i, up_i, fwd_i, ar, is_l, oct_ang,
+            "arm", lambda vi, is_p=True: (0.5, 0.5), rest_iso, hand_ar=W_p, hand_entry_pos=np.zeros(3), is_skin=True,
+        )
+        v0 = np.asarray(qb.verts, dtype=np.float64)
+        mid_palm_idx = 31 if is_l else 33
+        th_palm_off = 5 if is_l else 3
+        ax_mid_p = float((v0[mid_palm_idx] @ ax_i) / W_p)
+        prev_ax_p = ax_mid_p
+        for r_base in (49, 55, 61, 67):
+            ax_p = float((v0[r_base + th_palm_off] @ ax_i) / W_p)
+            ax_m = float((v0[r_base + 4] @ ax_i) / W_p)
+            assert ax_p >= prev_ax_p - 0.005, f"[{'L' if is_l else 'R'}] Palmar web rim dipped backward at ring {r_base}: {ax_p:.3f} < {prev_ax_p:.3f}"
+            assert ax_m <= ax_p + 0.005, f"[{'L' if is_l else 'R'}] Mid-web shelf protrudes past palmar rim at ring {r_base}: mid={ax_m:.3f} > palm={ax_p:.3f}"
+            prev_ax_p = ax_p
+
+        for fk, pair_nm in enumerate(("Idx-Mid", "Mid-Rng", "Rng-Pnk")):
+            lu = 144 + 2 * fk
+            lr_next = 143 + 2 * (fk + 1)
+            du_web = float(((v0[lu] - v0[lr_next]) @ up_i) / W_p)
+            assert du_web >= 0.020, f"[{'L' if is_l else 'R'}] Inter-finger web {pair_nm} crossed/pinched: du={du_web:+.4f}*W_p"

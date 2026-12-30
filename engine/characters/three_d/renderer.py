@@ -177,7 +177,7 @@ def _fit_digit_nail_uv_frame(
     d_dir = np.asarray(rest_pose.bone_dirs[b_tip], dtype=np.float64)
     d_dir /= max(1e-8, float(np.linalg.norm(d_dir)))
 
-    frac_anchor, seg_span = (0.58, 0.33) if dname == "thumb" else (0.77, 0.31)
+    frac_anchor, seg_span = (0.64, 0.38) if dname == "thumb" else (0.77, 0.31)
     d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
     if d_len <= 1e-6:
         return None
@@ -666,9 +666,13 @@ def _draw_hybrid_atlas(
                 ),
             )
 
-        warm_r = min(255, int(skin_col[0] * 0.96 + 22))
-        warm_g = max(0, int(skin_col[1] * 0.80))
-        warm_b = max(0, int(skin_col[2] * 0.76))
+        # Phase 121: Pixar warm rosy-peach capillary SSS blush & warm red-sienna web bounce (never muddy grey!)
+        warm_r = min(255, int(skin_col[0] * 0.96 + 26))
+        warm_g = max(0, int(skin_col[1] * 0.76))
+        warm_b = max(0, int(skin_col[2] * 0.70))
+        web_r = min(255, int(line_col[0] * 0.95 + 24))
+        web_g = max(0, int(line_col[1] * 0.76))
+        web_b = max(0, int(line_col[2] * 0.66))
         umber_r = max(0, int(skin_col[0] * 0.56))
         umber_g = max(0, int(skin_col[1] * 0.44))
         umber_b = max(0, int(skin_col[2] * 0.38))
@@ -891,7 +895,7 @@ def _draw_hybrid_atlas(
         # Subtle carpal-tunnel heel valley separating thenar & hypothenar wrist pads
         _soft_oval(_hx(fu_wri_base + 0.032), _hy(palmar_cy, 0.02), h_span_abs * 0.068, u_px_span * 0.175, (sh_cr_r, sh_cr_g, sh_cr_b, 16))
         # Sculpted 1st-web (thumb-index) palmar saddle shadow nestled cleanly in the radial cleft
-        _soft_oval(_hx(0.64 * idx_mcp_fu), _hy(palmar_cy, 1.04 * idx_mcp_uf), h_span_abs * 0.062, u_px_span * 0.145, (sh_cr_r, sh_cr_g, sh_cr_b, 16))
+        _soft_oval(_hx(0.72 * idx_mcp_fu), _hy(palmar_cy, 1.02 * idx_mcp_uf), h_span_abs * 0.058, u_px_span * 0.135, (web_r, web_g, web_b, 13))
         # Plump thenar eminence (thumb muscle mound) & hypothenar pad (pinky heel mound)
         _soft_oval(_hx(0.42 * mid_mcp_fu), _hy(palmar_cy, 0.56), h_span_abs * 0.135, u_px_span * 0.33, (warm_r, warm_g, warm_b, 12))
         _soft_oval(_hx(0.40 * mid_mcp_fu), _hy(palmar_cy, 0.58), h_span_abs * 0.100, u_px_span * 0.25, (lit_r, lit_g, lit_b, 14))
@@ -1066,8 +1070,8 @@ def _draw_hybrid_atlas(
 
         # Soft dorsal thumb-index web cleft valley separating 1st & 2nd metacarpals
         p_dweb = skia.Path()
-        p_dweb.moveTo(_hx(fu_wri_base + 0.130), _hy(dorsal_cy, 0.94))
-        p_dweb.quadTo(_hx(0.68 * idx_mcp_fu), _hy(dorsal_cy, 1.12 * idx_mcp_uf), _hx(0.86 * idx_mcp_fu), _hy(dorsal_cy, 1.04 * idx_mcp_uf))
+        p_dweb.moveTo(_hx(fu_wri_base + 0.165), _hy(dorsal_cy, 0.94))
+        p_dweb.quadTo(_hx(0.74 * idx_mcp_fu), _hy(dorsal_cy, 1.08 * idx_mcp_uf), _hx(0.88 * idx_mcp_fu), _hy(dorsal_cy, 1.02 * idx_mcp_uf))
         dweb_grad = skia.GradientShader.MakeLinear(
             points=[
                 skia.Point(_hx(fu_wri_base + 0.130), _hy(dorsal_cy, 0.94)),
@@ -1248,10 +1252,12 @@ def _draw_hybrid_atlas(
                 ((fu_d, uf_d - half_u_f * 0.72), (fu_d + 0.003, uf_d), (fu_d, uf_d + half_u_f * 0.72)),
                 width_mul=0.0036, core_alpha=44, valley_alpha=16,
             )
-            # Taut dorsal PIP & DIP knuckle domes (warm subsurface glow + soft crown highlight so curled knuckles never look scratched)
-            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 8))
-            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.64), (lit_r, lit_g, lit_b, 4))
-            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.54), (lit_r, lit_g, lit_b, 4))
+            # Phase 121: Pixar dorsal PIP/DIP knuckle SSS blush + taut bony crown highlight + warm cuticle rim!
+            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.034, u_px_span * (half_u_f * 0.96), (warm_r, warm_g, warm_b, 17))
+            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.66), (lit_r, lit_g, lit_b, 10))
+            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.026, u_px_span * (half_u_f * 0.82), (warm_r, warm_g, warm_b, 14))
+            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.56), (lit_r, lit_g, lit_b, 8))
+            _soft_oval(_hx(fu_d + 0.36 * (fu_d - fu_p)), _hy(dorsal_cy, uf_d), h_span_abs * 0.032, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 15))
             # Ultra-delicate dorsal joint skin texture (stays natural on open hands, never leaves dark bands across curled fists/thinking)
             _skin_crease_px(
                 (
@@ -1277,27 +1283,28 @@ def _draw_hybrid_atlas(
             ((rng_mcp_fu, rng_mcp_uf), (pnk_mcp_fu, pnk_mcp_uf)),
         )
         for cy_side, is_palmar_side in ((palmar_cy, True), (dorsal_cy, False)):
-            wb_a = max(0, min(255, int(round((12 if is_palmar_side else 8) * crease_a_mul))))
+            wb_a = max(0, min(255, int(round((15 if is_palmar_side else 11) * crease_a_mul))))
             for (fa, ua), (fb, ub) in mcp_pairs:
                 fu_wb = 0.5 * (fa + fb) - 0.025
                 uf_wb = 0.5 * (ua + ub)
-                _soft_oval(_hx(fu_wb), _hy(cy_side, uf_wb), h_span_abs * 0.026, u_px_span * 0.042, (sh_cr_r, sh_cr_g, sh_cr_b, wb_a))
+                # Warm red-sienna subsurface web bounce (eliminates muddy grey shadow slits!)
+                _soft_oval(_hx(fu_wb), _hy(cy_side, uf_wb), h_span_abs * 0.032, u_px_span * 0.052, (web_r, web_g, web_b, wb_a))
 
-        # ── C. Subtle Dorsal Extensor Tendons, Inter-Metacarpal Shadows & Knuckle Highlights ──
+        # ── C. Phase 121: Pixar Dorsal Extensor Tendons, Inter-Metacarpal Valleys & Warm SSS Knuckle Domes ──
         for (fa_d, ua_d), (fb_d, ub_d) in mcp_pairs:
             vx0, vy0 = _hx(0.14), _hy(dorsal_cy, 0.22 * (ua_d + ub_d))
             vx1, vy1 = _hx(0.5 * (fa_d + fb_d) - 0.03), _hy(dorsal_cy, 0.5 * (ua_d + ub_d))
             val_d_grad = skia.GradientShader.MakeLinear(
                 points=[skia.Point(vx0, vy0), skia.Point(vx1, vy1)],
                 colors=[
-                    skia.ColorSetARGB(0, sh_cr_r, sh_cr_g, sh_cr_b),
-                    skia.ColorSetARGB(12, sh_cr_r, sh_cr_g, sh_cr_b),
-                    skia.ColorSetARGB(10, sh_cr_r, sh_cr_g, sh_cr_b),
-                    skia.ColorSetARGB(0, sh_cr_r, sh_cr_g, sh_cr_b),
+                    skia.ColorSetARGB(0, web_r, web_g, web_b),
+                    skia.ColorSetARGB(18, web_r, web_g, web_b),
+                    skia.ColorSetARGB(15, web_r, web_g, web_b),
+                    skia.ColorSetARGB(0, web_r, web_g, web_b),
                 ],
                 positions=[0.0, 0.25, 0.78, 1.0],
             )
-            w_vd = max(1.6, h_span_abs * 0.012)
+            w_vd = max(1.8, h_span_abs * 0.014)
             canvas.drawLine(
                 vx0, vy0, vx1, vy1,
                 skia.Paint(
@@ -1305,7 +1312,7 @@ def _draw_hybrid_atlas(
                     Style=skia.Paint.kStroke_Style,
                     StrokeWidth=w_vd,
                     StrokeCap=skia.Paint.kRound_Cap,
-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.0, w_vd * 0.55)),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.1, w_vd * 0.58)),
                     AntiAlias=True,
                 ),
             )
@@ -1321,13 +1328,13 @@ def _draw_hybrid_atlas(
                 points=[skia.Point(tx0, ty0), skia.Point(tx1, ty1)],
                 colors=[
                     skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
-                    skia.ColorSetARGB(18, lit_r, lit_g, lit_b),
-                    skia.ColorSetARGB(14, lit_r, lit_g, lit_b),
+                    skia.ColorSetARGB(26, lit_r, lit_g, lit_b),
+                    skia.ColorSetARGB(21, lit_r, lit_g, lit_b),
                     skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
                 ],
                 positions=[0.0, 0.25, 0.78, 1.0],
             )
-            w_td = max(1.1, h_span_abs * 0.0062)
+            w_td = max(1.25, h_span_abs * 0.0074)
             canvas.drawLine(
                 tx0, ty0, tx1, ty1,
                 skia.Paint(
@@ -1335,12 +1342,12 @@ def _draw_hybrid_atlas(
                     Style=skia.Paint.kStroke_Style,
                     StrokeWidth=w_td,
                     StrokeCap=skia.Paint.kRound_Cap,
-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.55, w_td * 0.48)),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.65, w_td * 0.50)),
                     AntiAlias=True,
                 ),
             )
-            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.056, (warm_r, warm_g, warm_b, 9))
-            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.044, (lit_r, lit_g, lit_b, 5))
+            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.062, (warm_r, warm_g, warm_b, 18))
+            _soft_blob(_hx(fu_m - 0.012), _hy(dorsal_cy, uf_m), h_span_abs * 0.044, (lit_r, lit_g, lit_b, 11))
 
         # Biologically accurate universal nail palette across all complexions (pale -> light -> medium -> tan -> olive -> brown -> dark -> deep):
         # Translucent vascular rose-peach/rosy-taupe nail bed + pale milky lunula + natural warm keratin ivory free edge
@@ -1753,6 +1760,287 @@ def _draw_hybrid_atlas(
             )
 
         canvas.restore()
+
+
+
+
+_BODY_NORM_SIZE: int = 1024
+_BODY_ROUGH_SIZE: int = 1024
+
+
+def _draw_segment_ridge_height(
+    h_map: np.ndarray,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    sigma_px: float,
+    amp: float,
+) -> None:
+    """Adds a smooth Gaussian-profiled ridge (`amp > 0`) or crease (`amp < 0`) along a 2D pixel segment."""
+    H, W = h_map.shape
+    pad = max(3, int(math.ceil(sigma_px * 3.0)))
+    ix0 = max(0, int(math.floor(min(x0, x1))) - pad)
+    ix1 = min(W, int(math.ceil(max(x0, x1))) + pad + 1)
+    iy0 = max(0, int(math.floor(min(y0, y1))) - pad)
+    iy1 = min(H, int(math.ceil(max(y0, y1))) + pad + 1)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return
+    xs = np.arange(ix0, ix1, dtype=np.float32)[None, :] + 0.5
+    ys = np.arange(iy0, iy1, dtype=np.float32)[:, None] + 0.5
+    dx = float(x1 - x0)
+    dy = float(y1 - y0)
+    l2 = max(1e-6, dx * dx + dy * dy)
+    t = np.clip(((xs - x0) * dx + (ys - y0) * dy) / l2, 0.0, 1.0)
+    px = x0 + t * dx
+    py = y0 + t * dy
+    d2 = (xs - px) ** 2 + (ys - py) ** 2
+    end_env = np.maximum(0.0, np.sin(math.pi * t)) ** 0.55
+    inv_2s2 = 0.5 / max(0.25, float(sigma_px) ** 2)
+    h_map[iy0:iy1, ix0:ix1] += float(amp) * end_env * np.exp(-d2 * inv_2s2)
+
+
+def _draw_oval_field(
+    field: np.ndarray,
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    amp: float,
+) -> None:
+    """Adds an anisotropic 2D Gaussian oval bump/dip into `field` in O(rx*ry) time."""
+    H, W = field.shape
+    rx_f = max(1.0, float(rx))
+    ry_f = max(1.0, float(ry))
+    ix0 = max(0, int(math.floor(cx - 2.8 * rx_f)))
+    ix1 = min(W, int(math.ceil(cx + 2.8 * rx_f)) + 1)
+    iy0 = max(0, int(math.floor(cy - 2.8 * ry_f)))
+    iy1 = min(H, int(math.ceil(cy + 2.8 * ry_f)) + 1)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return
+    xs = (np.arange(ix0, ix1, dtype=np.float32)[None, :] + 0.5 - float(cx)) / rx_f
+    ys = (np.arange(iy0, iy1, dtype=np.float32)[:, None] + 0.5 - float(cy)) / ry_f
+    field[iy0:iy1, ix0:ix1] += float(amp) * np.exp(-0.5 * (xs * xs + ys * ys))
+
+
+def _resolve_hand_uv_layout(body: Any, is_l: bool, size: int) -> Tuple[float, float, float, float, float, float, Any]:
+    """Computes exact 1:1 hand UV pixel projection parameters matching `_arm_uv_hand()` on `BareBodyData`."""
+    rest = body.mesh.rest_pose
+    au0, av0, au1, av1 = UV_HYB_ARM_L if is_l else UV_HYB_ARM_R
+    u_sh_frac = float(getattr(body, "arm_uv_sh_frac", 0.08))
+    u_span_frac = float(getattr(body, "arm_uv_span_frac", 0.62))
+    u_sh = (au1 - (au1 - au0) * u_sh_frac) if is_l else (au0 + (au1 - au0) * u_sh_frac)
+    u_len_uv = (au1 - au0) * u_span_frac
+    u_hand_start_px = ((u_sh - u_len_uv - 0.015) if is_l else (u_sh + u_len_uv + 0.015)) * float(size)
+    u_out_px = ((au0 + 0.010) if is_l else (au1 - 0.010)) * float(size)
+    dx_h = u_out_px - u_hand_start_px
+    v_h_px = (av1 - av0) * float(size)
+    palmar_cy = (av0 + 0.25 * (av1 - av0)) * float(size)
+    dorsal_cy = (av0 + 0.75 * (av1 - av0)) * float(size)
+    u_px_span = 0.105 * v_h_px
+
+    sfx = "L" if is_l else "R"
+    uarm_b = BONE_INDEX[f"upper_arm_{sfx}"]
+    hand_b = BONE_INDEX[f"hand_{sfx}"]
+    wri_pos = rest.bone_heads[hand_b].astype(np.float64)
+    ax_h, up_h, _ = _arm_ring_frame(rest.bone_dirs[uarm_b], is_l)
+    hand_ar = _compute_hand_ref_radius(rest, float(rest.arm_r) * 1.04)
+
+    def _b_fu_uf(bone_name: str) -> Tuple[float, float]:
+        rel = rest.bone_heads[BONE_INDEX[bone_name]].astype(np.float64) - wri_pos
+        fu = max(0.0, min(1.0, float(np.dot(rel, ax_h)) / max(1e-4, 2.08 * hand_ar)))
+        uf = float(np.dot(rel, up_h)) / max(1e-4, 0.540 * hand_ar)
+        return fu, uf
+
+    return u_hand_start_px, dx_h, palmar_cy, dorsal_cy, u_px_span, v_h_px, _b_fu_uf
+
+
+def build_body_3d_normal_map(
+    body: Any,
+    cfg: Any = None,
+    size: int = _BODY_NORM_SIZE,
+) -> np.ndarray:
+    """
+    Phase 121: Synthesizes a deterministic `(size, size, 3)` uint8 tangent-space normal map aligned 1:1
+    with `body_atlas` UVs (`(128, 128, 255)` strictly flat outside the hand patches).
+    Sculpts Pixar-grade hand micro-relief: dorsal extensor tendon ridges, MCP/PIP/DIP knuckle domes &
+    delicate concentric knuckle folds, ulnar styloid bump, palmar flexion creases, and fine skin micro-grain.
+    """
+    h_map = np.zeros((size, size), dtype=np.float32)
+
+    for is_l in (True, False):
+        sfx = "L" if is_l else "R"
+        u_h0, dx_h, palmar_cy, dorsal_cy, u_px_span, _, _b_fu_uf = _resolve_hand_uv_layout(body, is_l, size)
+        h_span = max(8.0, abs(dx_h))
+        hx = lambda fu: u_h0 + dx_h * fu
+        hy = lambda cy, uf: cy - uf * u_px_span
+
+        idx_fu, idx_uf = _b_fu_uf(f"index_{sfx}")
+        mid_fu, mid_uf = _b_fu_uf(f"middle_{sfx}")
+        rng_fu, rng_uf = _b_fu_uf(f"ring_{sfx}")
+        pnk_fu, pnk_uf = _b_fu_uf(f"pinky_{sfx}")
+
+        # 1. Dorsal extensor digitorum tendon ridges & inter-metacarpal valleys
+        for fu_m, uf_m, uf_0 in (
+            (idx_fu, idx_uf, 0.14),
+            (mid_fu, mid_uf, 0.04),
+            (rng_fu, rng_uf, -0.05),
+            (pnk_fu, pnk_uf, -0.14),
+        ):
+            _draw_segment_ridge_height(
+                h_map, hx(0.10), hy(dorsal_cy, uf_0), hx(fu_m - 0.015), hy(dorsal_cy, uf_m),
+                sigma_px=max(1.2, h_span * 0.010), amp=0.22,
+            )
+            _draw_oval_field(
+                h_map, hx(fu_m - 0.010), hy(dorsal_cy, uf_m),
+                rx=h_span * 0.036, ry=u_px_span * 0.095, amp=0.24,
+            )
+
+        for (fa, ua), (fb, ub) in (
+            ((idx_fu, idx_uf), (mid_fu, mid_uf)),
+            ((mid_fu, mid_uf), (rng_fu, rng_uf)),
+            ((rng_fu, rng_uf), (pnk_fu, pnk_uf)),
+        ):
+            _draw_segment_ridge_height(
+                h_map, hx(0.14), hy(dorsal_cy, 0.24 * (ua + ub)),
+                hx(0.5 * (fa + fb) - 0.02), hy(dorsal_cy, 0.5 * (ua + ub)),
+                sigma_px=max(1.5, h_span * 0.014), amp=-0.16,
+            )
+
+        # Ulnar styloid dorsal bony bump + radial snuffbox hollow
+        _draw_oval_field(h_map, hx(0.062), hy(dorsal_cy, -0.60), rx=h_span * 0.032, ry=u_px_span * 0.11, amp=0.20)
+        _draw_oval_field(h_map, hx(0.095), hy(dorsal_cy, 0.62), rx=h_span * 0.040, ry=u_px_span * 0.13, amp=-0.16)
+
+        # 2. Concentric dorsal PIP/DIP knuckle micro-folds & palmar flexion creases
+        for dname, hw in (("index", 0.115), ("middle", 0.122), ("ring", 0.114), ("pinky", 0.098)):
+            fu_m, uf_m = _b_fu_uf(f"{dname}_{sfx}")
+            fu_p, uf_p = _b_fu_uf(f"{dname}_pip_{sfx}")
+            fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx}")
+            for df_k, a_k in ((-0.008, -0.09), (0.0, -0.14), (0.008, -0.09)):
+                _draw_segment_ridge_height(
+                    h_map, hx(fu_p + df_k), hy(dorsal_cy, uf_p - hw * 0.62),
+                    hx(fu_p + df_k), hy(dorsal_cy, uf_p + hw * 0.62),
+                    sigma_px=max(0.85, h_span * 0.0055), amp=a_k,
+                )
+            for df_k, a_k in ((-0.005, -0.07), (0.004, -0.10)):
+                _draw_segment_ridge_height(
+                    h_map, hx(fu_d + df_k), hy(dorsal_cy, uf_d - hw * 0.52),
+                    hx(fu_d + df_k), hy(dorsal_cy, uf_d + hw * 0.52),
+                    sigma_px=max(0.80, h_span * 0.0050), amp=a_k,
+                )
+            fu_mc = fu_m + 0.16 * (fu_p - fu_m)
+            for fc_p, hw_p, amp_p in ((fu_mc, hw * 0.90, -0.16), (fu_p, hw * 0.85, -0.18), (fu_d, hw * 0.72, -0.14)):
+                _draw_segment_ridge_height(
+                    h_map, hx(fc_p), hy(palmar_cy, uf_p - hw_p),
+                    hx(fc_p), hy(palmar_cy, uf_p + hw_p),
+                    sigma_px=max(0.95, h_span * 0.0065), amp=amp_p,
+                )
+
+        # 3. Palmar major life/head/heart creases & plump thenar/hypothenar domes
+        _draw_oval_field(h_map, hx(0.40 * mid_fu), hy(palmar_cy, 0.56), rx=h_span * 0.11, ry=u_px_span * 0.28, amp=0.18)
+        _draw_oval_field(h_map, hx(0.38 * pnk_fu), hy(palmar_cy, 0.78 * pnk_uf), rx=h_span * 0.095, ry=u_px_span * 0.22, amp=0.14)
+        for segs in (
+            ((0.72 * idx_fu, 0.82 * idx_uf), (0.50 * mid_fu, 0.34), (0.12, 0.06)),
+            ((0.74 * idx_fu, 0.82 * idx_uf), (0.64 * mid_fu, 0.06), (0.50 * pnk_fu, 0.74 * pnk_uf)),
+            ((0.69 * pnk_fu, 0.90 * pnk_uf), (0.79 * mid_fu, -0.06), (0.87 * idx_fu, 0.50 * idx_uf)),
+        ):
+            for (fa, ua), (fb, ub) in zip(segs[:-1], segs[1:]):
+                _draw_segment_ridge_height(
+                    h_map, hx(fa), hy(palmar_cy, ua), hx(fb), hy(palmar_cy, ub),
+                    sigma_px=max(1.1, h_span * 0.0075), amp=-0.16,
+                )
+
+        # 4. Ultra-fine deterministic micro-skin grain strictly clipped inside each hand UV sub-rect
+        au0, av0, au1, av1 = UV_HYB_ARM_L if is_l else UV_HYB_ARM_R
+        x_lo = max(0, int(math.floor(min(u_h0, (au0 if is_l else au1) * size))))
+        x_hi = min(size, int(math.ceil(max(u_h0, (au0 if is_l else au1) * size))))
+        y_lo = max(0, int(math.floor(av0 * size)))
+        y_hi = min(size, int(math.ceil(av1 * size)))
+        if x_hi > x_lo and y_hi > y_lo:
+            gx = np.arange(x_lo, x_hi, dtype=np.float32)[None, :] * 0.42
+            gy = np.arange(y_lo, y_hi, dtype=np.float32)[:, None] * 0.42
+            grain = (
+                0.55 * np.sin(gx * 2.1 + np.cos(gy * 1.9)) * np.cos(gy * 2.3 - np.sin(gx * 1.7))
+                + 0.45 * np.cos((gx * 3.5 - gy * 3.1) * 0.92)
+            ) * 0.018
+            h_map[y_lo:y_hi, x_lo:x_hi] += grain
+
+    # Finite-difference tangent-space normals (strictly (128, 128, 255) wherever h_map == 0!)
+    dh_dx = np.zeros_like(h_map)
+    dh_dy = np.zeros_like(h_map)
+    dh_dx[:, 1:-1] = 0.5 * (h_map[:, 2:] - h_map[:, :-2])
+    dh_dy[1:-1, :] = 0.5 * (h_map[2:, :] - h_map[:-2, :])
+    strength = 1.85
+    nx = -dh_dx * strength
+    ny = -dh_dy * strength
+    nz = np.ones_like(h_map, dtype=np.float32)
+    n_len = np.maximum(1e-6, np.sqrt(nx * nx + ny * ny + nz * nz))
+    nx /= n_len
+    ny /= n_len
+    nz /= n_len
+    rgb = np.stack([
+        np.clip(np.round((nx * 0.5 + 0.5) * 255.0), 0.0, 255.0),
+        np.clip(np.round((ny * 0.5 + 0.5) * 255.0), 0.0, 255.0),
+        np.clip(np.round((nz * 0.5 + 0.5) * 255.0), 0.0, 255.0),
+    ], axis=-1).astype(np.uint8)
+    return np.ascontiguousarray(rgb)
+
+
+def build_body_3d_roughness_map(
+    body: Any,
+    cfg: Any = None,
+    size: int = _BODY_ROUGH_SIZE,
+) -> np.ndarray:
+    """
+    Phase 121: Synthesizes a deterministic `(size, size, 3)` uint8 spatially varying PBR roughness map
+    aligned 1:1 with `body_atlas` UVs (`0.64` exact baseline everywhere outside hands; taut bony satin sheen
+    `~0.50..0.55` over dorsal knuckles, tendon crests & fingertips; velvety matte `~0.70..0.74` in palm hollow & webs).
+    """
+    rough = np.full((size, size), 0.64, dtype=np.float32)
+    for is_l in (True, False):
+        sfx = "L" if is_l else "R"
+        u_h0, dx_h, palmar_cy, dorsal_cy, u_px_span, _, _b_fu_uf = _resolve_hand_uv_layout(body, is_l, size)
+        h_span = max(8.0, abs(dx_h))
+        hx = lambda fu: u_h0 + dx_h * fu
+        hy = lambda cy, uf: cy - uf * u_px_span
+
+        idx_fu, idx_uf = _b_fu_uf(f"index_{sfx}")
+        mid_fu, mid_uf = _b_fu_uf(f"middle_{sfx}")
+        rng_fu, rng_uf = _b_fu_uf(f"ring_{sfx}")
+        pnk_fu, pnk_uf = _b_fu_uf(f"pinky_{sfx}")
+
+        for fu_m, uf_m, uf_0 in (
+            (idx_fu, idx_uf, 0.14),
+            (mid_fu, mid_uf, 0.04),
+            (rng_fu, rng_uf, -0.05),
+            (pnk_fu, pnk_uf, -0.14),
+        ):
+            _draw_oval_field(rough, hx(fu_m - 0.012), hy(dorsal_cy, uf_m), rx=h_span * 0.042, ry=u_px_span * 0.11, amp=-0.11)
+            _draw_segment_ridge_height(
+                rough, hx(0.11), hy(dorsal_cy, uf_0), hx(fu_m - 0.015), hy(dorsal_cy, uf_m),
+                sigma_px=max(1.4, h_span * 0.012), amp=-0.065,
+            )
+        _draw_oval_field(rough, hx(0.062), hy(dorsal_cy, -0.60), rx=h_span * 0.036, ry=u_px_span * 0.12, amp=-0.085)
+
+        for dname, hw in (("index", 0.115), ("middle", 0.122), ("ring", 0.114), ("pinky", 0.098)):
+            fu_p, uf_p = _b_fu_uf(f"{dname}_pip_{sfx}")
+            fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx}")
+            _draw_oval_field(rough, hx(fu_p), hy(dorsal_cy, uf_p), rx=h_span * 0.030, ry=u_px_span * hw * 0.85, amp=-0.095)
+            _draw_oval_field(rough, hx(fu_d), hy(dorsal_cy, uf_d), rx=h_span * 0.024, ry=u_px_span * hw * 0.72, amp=-0.085)
+            _draw_oval_field(rough, hx(fu_d + 0.44 * (fu_d - fu_p)), hy(palmar_cy, uf_d), rx=h_span * 0.036, ry=u_px_span * hw * 0.82, amp=-0.060)
+
+        _draw_oval_field(rough, hx(0.49 * mid_fu), hy(palmar_cy, -0.02), rx=h_span * 0.14, ry=u_px_span * 0.38, amp=0.075)
+        for (fa, ua), (fb, ub) in (
+            ((idx_fu, idx_uf), (mid_fu, mid_uf)),
+            ((mid_fu, mid_uf), (rng_fu, rng_uf)),
+            ((rng_fu, rng_uf), (pnk_fu, pnk_uf)),
+        ):
+            _draw_oval_field(rough, hx(0.5 * (fa + fb) - 0.02), hy(palmar_cy, 0.5 * (ua + ub)), rx=h_span * 0.032, ry=u_px_span * 0.055, amp=0.09)
+            _draw_oval_field(rough, hx(0.5 * (fa + fb) - 0.02), hy(dorsal_cy, 0.5 * (ua + ub)), rx=h_span * 0.032, ry=u_px_span * 0.055, amp=0.07)
+
+    r_u8 = np.clip(np.round(np.clip(rough, 0.44, 0.82) * 255.0), 0.0, 255.0).astype(np.uint8)
+    rgb = np.stack([r_u8, r_u8, r_u8], axis=-1)
+    return np.ascontiguousarray(rgb)
 
 
 def _should_use_layered_garments(cfg: Any) -> bool:
@@ -2277,12 +2565,17 @@ def _ensure_hybrid_state(rig: Any) -> Dict[str, Any]:
         rim_color=(0.55, 0.62, 0.78) if dark_cloth else (1.0, 0.98, 0.95),
         env_strength=0.05 if dark_cloth else 0.04,
     )
+    body_norm_map_hyb = build_body_3d_normal_map(hyb, cfg) if (use_head_3d and bool(getattr(hyb, "is_bare_body", False))) else None
+    body_rough_map_hyb = build_body_3d_roughness_map(hyb, cfg) if (use_head_3d and bool(getattr(hyb, "is_bare_body", False))) else None
     mat_skin = GL3DMaterial(
         color=(1.0, 1.0, 1.0, 1.0),
         albedo_texture=atlas,
+        normal_texture=body_norm_map_hyb,
+        normal_scale=0.45 if body_norm_map_hyb is not None else 1.0,
+        roughness_texture=body_rough_map_hyb,
         shading_mode="studio_skin" if use_head_3d else "2d_srgb",
         cull_backfaces=False,
-        roughness=0.64 if use_head_3d else 0.72,
+        roughness=1.0 if body_rough_map_hyb is not None else (0.64 if use_head_3d else 0.72),
         metallic=0.0,
         ambient=0.22 if use_head_3d else 0.23,
         wrap_diffuse=0.46 if use_head_3d else 0.52,

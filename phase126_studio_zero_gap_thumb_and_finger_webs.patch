@@ -1,0 +1,229 @@
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -1334,10 +1334,14 @@
+             # Phase 124: Advance radial purlicue web connection distally (`mid_ring[5,6,7]` -> ~66% palm_len)
+             # with smooth diagonal feather into adjacent palmar/dorsal columns so the 1st web sits anatomically high!
+             if ax_rad_shift != 0.0:
++                # Phase 126: Authentic oblique palmar-to-dorsal purlicue web slope:
++                # palmar radial rim (`kz > 0.2`) leads slightly distally while mid-thickness (`r_idx == 6`)
++                # & dorsal edge (`kz < -0.2`) tuck smoothly back (eliminates protruding mid-web shelf!).
+                 if r_idx in (5, 6, 7):
+-                    ax_pull += float(ax_rad_shift) * (1.06 if r_idx == 6 else 0.96)
++                    slope_k = 1.04 if kz > 0.20 else (0.94 if r_idx == 6 else 0.88)
++                    ax_pull += float(ax_rad_shift) * slope_k
+                 elif ku > 0.20:
+-                    ax_pull += float(ax_rad_shift) * 0.36
++                    ax_pull += float(ax_rad_shift) * 0.38
+             pt = c_pt + ax * ax_pull + up_v * ((ku * palm_w * su_v * uln_mul + thenar_u) * rad_mul + styloid_u) + fwd_z * (kz * palm_t * s_z + thenar_z + z_cup + dorsal_z + styloid_z)
+             v_ao = ao_palmar if (kz > 0.5 and abs(ku) < 0.55) else 1.0
+             if ao_rad_web < 0.999 and r_idx in (5, 6, 7):
+@@ -1543,14 +1547,15 @@
+             jj = (ii + 1) % n
+             _add_thumb_q(ra[ii], ra[jj], rb[jj], rb[ii])
+ 
+-    # Phase 120: 3-Ring C1 Tangent-Aligned Cubic Hermite Loft from teardrop thenar portal (`p_th0`)
+-    # into the free thumb neck (`frac=0.28`).
+-    # Distributes the purlicue web turn across 3 smooth rings (forming a broad U-arch instead of a sharp V-crevice)
+-    # while sweeping the palmar thenar dome continuously off the palm plane with ZERO cut-off ridge!
++    # Phase 120/126: 3-Ring C1 Tangent-Aligned Cubic Hermite Loft from teardrop thenar portal (`p_th0`)
++    # into an oblique anatomical thumb neck (`frac_d=0.24, frac_p=0.39`).
++    # Advancing the palmar rim ahead of the dorsal/mid-thickness web apex eliminates the recessed horizontal shelf!
+     th_loop_ws = [dict(builder.weights[v]) for v in th_loop]
+-    neck_frac = 0.28
+-    th_ref_pts = [_th_pt(c_s, c_f, neck_frac, neck_frac, 1.14, 1.03, 0.90, 0.014) for (c_s, c_f) in th_hex_dirs]
+-    neck_dir, _, _ = _th_frame(neck_frac)
++    neck_frac_d, neck_frac_p = 0.24, 0.39
++    th_ref_pts = [_th_pt(c_s, c_f, neck_frac_d, neck_frac_p, 1.14, 1.03, 0.90, 0.014) for (c_s, c_f) in th_hex_dirs]
++    # Tuck mid-thickness web edge (`idx 4`) cleanly behind the oblique palmar web rim so zero stepped tab peeks out!
++    th_ref_pts[4] = th_ref_pts[4] - ax * (0.042 * W_p) + fwd_z * (0.012 * W_p)
++    neck_dir, _, _ = _th_frame(0.31)
+ 
+     palm_in_base = np.asarray(builder.verts[base_ring[4 if is_l else 8]], dtype=np.float64)
+     palm_in_mid = np.asarray(builder.verts[mid_ring[4 if is_l else 8]], dtype=np.float64)
+@@ -1572,14 +1577,14 @@
+             m0_d = _unit(t_palm * 0.70 + ax * 0.22 + ch_u * 0.18, ch_u)
+             m0_scales.append(0.94)
+         elif idx_h == idx_palm_mid:
+-            # Raised palmar purlicue U-web: sweep cleanly radially-outward off the higher web edge (zero hairpin V-slot!)
++            # Phase 126: Raised palmar purlicue U-web advances smoothly distally & radially (zero backward dip!)
+             t_out = _unit(pv - palm_in_mid, up_v)
+-            m0_d = _unit(t_out * 0.84 + ax * 0.08 + ch_u * 0.14, ch_u)
+-            m0_scales.append(1.04)
++            m0_d = _unit(t_out * 0.72 + ax * 0.20 + ch_u * 0.18, ch_u)
++            m0_scales.append(0.98)
+         elif idx_h == 4:
+-            # Raised purlicue web apex (`~66%` palm_len): broad, shallow fleshy U-arch directly under thumb MCP
+-            m0_d = _unit(up_v * 0.90 + ax * 0.05 + ch_u * 0.12, ch_u)
+-            m0_scales.append(1.08)
++            # Raised purlicue web apex tucked smoothly behind palmar rim (`-ax` recoil eliminated, zero protruding tab!)
++            m0_d = _unit(up_v * 0.84 + ch_u * 0.22, ch_u)
++            m0_scales.append(0.96)
+         elif idx_h == idx_dors_mid:
+             t_dors = _unit(pv - dors_in_mid, up_v)
+             m0_d = _unit(t_dors * 0.78 + ax * 0.08 + ch_u * 0.18, ch_u)
+@@ -1618,7 +1623,10 @@
+             if idx_h == idx_palm_base:
+                 pt = pt + fwd_z * (0.036 * th_rad_base * w_sling)
+             elif idx_h == idx_palm_mid:
+-                pt = pt + fwd_z * (0.018 * th_rad_base * w_sling)
++                pt = pt + fwd_z * (0.018 * th_rad_base * w_sling) + ax * (0.065 * th_rad_base * w_sling)
++            elif idx_h == 4:
++                # Keep mid-thickness purlicue web skin flush & recessed gently palmar-to-dorsal (zero shelf!)
++                pt = pt - ax * (0.055 * th_rad_base * w_sling) + fwd_z * (0.040 * th_rad_base * w_sling)
+             elif idx_h == idx_dors_mid:
+                 # Subtle 1st dorsal interosseous cushion softens the dorsal web slope
+                 pt = pt - fwd_z * (0.026 * th_rad_base * w_sling)
+@@ -1635,9 +1643,9 @@
+     for frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad, w_th, ao_t in (
+         # Phase 123: Sculpted Pixar thumb rhythm — broad MCP base -> clear concave proximal waist (`0.93`) ->
+         # crisp IP condyle (`0.98`) -> flattened-oval distal phalanx (`depth/width ~ 0.83`) tapering to sleek almond tip!
+-        (0.28, 0.28, 1.14, 1.03, 0.90, 0.014, {t_cmc_b: 0.36, t_b: 0.64}, 0.995),
+-        (0.39, 0.39, 1.04, 0.94, 0.89, 0.011, {t_cmc_b: 0.08, t_b: 0.92}, 0.995),
+-        (0.51, 0.51, 0.93, 0.85, 0.88, 0.007, {t_b: 0.86, t_tip_b: 0.14}, 0.995),
++        (0.24, 0.39, 1.14, 1.03, 0.90, 0.014, {t_cmc_b: 0.36, t_b: 0.64}, 0.995),
++        (0.36, 0.45, 1.04, 0.94, 0.89, 0.011, {t_cmc_b: 0.08, t_b: 0.92}, 0.995),
++        (0.50, 0.53, 0.93, 0.85, 0.88, 0.007, {t_b: 0.86, t_tip_b: 0.14}, 0.995),
+         (0.635, 0.645, 0.98, 0.88, 0.86, 0.006, {t_b: 0.50, t_tip_b: 0.50}, 0.995),
+         (0.72, 0.72, 0.93, 0.83, 0.82, 0.015, {t_b: 0.16, t_tip_b: 0.84}, 0.995),
+         (0.80, 0.80, 0.91, 0.79, 0.75, 0.026, {t_b: 0.02, t_tip_b: 0.98}, 1.00),
+@@ -1648,8 +1656,12 @@
+     ):
+         ring_t: List[int] = []
+         for idx_h, (c_s, c_f) in enumerate(th_hex_dirs):
+-            ao_v = min(ao_t, 0.98) if (idx_h == 4 and frac_d <= 0.40) else ao_t
+-            ring_t.append(builder.add_vert(_th_pt(c_s, c_f, frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad), w_th, tether=1.0, ao=ao_v))
++            ao_v = min(ao_t, 0.985) if (idx_h == 4 and frac_d <= 0.40) else ao_t
++            pt_r = _th_pt(c_s, c_f, frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad)
++            if idx_h == 4 and frac_d <= 0.38:
++                t_web_fade = 1.0 if frac_d <= 0.26 else 0.42
++                pt_r = pt_r - ax * (0.042 * W_p * t_web_fade) + fwd_z * (0.012 * W_p * t_web_fade)
++            ring_t.append(builder.add_vert(pt_r, w_th, tether=1.0, ao=ao_v))
+         _bridge_uv_thumb(prev_th, ring_t)
+         prev_th = ring_t
+     _add_thumb_q(prev_th[4], prev_th[5], prev_th[0], prev_th[1])
+@@ -1677,9 +1689,11 @@
+         # Phase 117/121: Authentic oblique 45-deg inter-finger web + sculpted proud 3D dorsal MCP knuckle domes
+         # (higher bony prominence over index/middle/ring MCPs, gentle bevel down toward pinky!)
+         mcp_dome_k = (1.18, 1.21, 1.16, 1.10)[k_f]
+-        f_pt = palm_end_p + ax * (arch_x + 0.068 * palm_len_raw) + up_v * (uf * palm_w) + fwd_z * (1.02 * r_z_k + z_arch)
+-        b_pt = palm_end_p + ax * (arch_x - 0.014 * palm_len_raw) + up_v * (uf * palm_w) + fwd_z * (-mcp_dome_k * r_z_k + z_arch)
+-        knu_ao = 0.95 if k_c in (1, 2, 3, 4, 5, 6) else 0.99
++        # Phase 126: Clean oblique inter-finger web slope (`+0.052` palmar vs `-0.012` dorsal) + lifted web AO
++        # eliminates dark stepped overhangs between finger bases!
++        f_pt = palm_end_p + ax * (arch_x + 0.052 * palm_len_raw) + up_v * (uf * palm_w) + fwd_z * (1.00 * r_z_k + z_arch)
++        b_pt = palm_end_p + ax * (arch_x - 0.012 * palm_len_raw) + up_v * (uf * palm_w) + fwd_z * (-mcp_dome_k * r_z_k + z_arch)
++        knu_ao = 0.98 if k_c in (1, 2, 3, 4, 5, 6) else 0.995
+         w_base_k = dict(w_hand)
+         if k_c >= 4:
+             u_fac = 0.90 if k_c >= 6 else 0.65
+@@ -1702,11 +1716,16 @@
+         p_bk_r = np.asarray(builder.verts[knu_bk[idx_rad]], dtype=np.float64)
+         p_fr_u = np.asarray(builder.verts[knu_fr[idx_uln]], dtype=np.float64)
+         p_bk_u = np.asarray(builder.verts[knu_bk[idx_uln]], dtype=np.float64)
+-        ax_mid_r = 0.50 * float(np.dot((p_fr_r - palm_end_p) + (p_bk_r - palm_end_p), ax))
+-        ax_mid_u = 0.50 * float(np.dot((p_fr_u - palm_end_p) + (p_bk_u - palm_end_p), ax))
+-        z_mid = 0.25 * float(np.dot((p_fr_r - palm_end_p) + (p_bk_r - palm_end_p) + (p_fr_u - palm_end_p) + (p_bk_u - palm_end_p), fwd_z)) + 0.03 * r_z_k
+-        mid_r = palm_end_p + ax * ax_mid_r + up_v * ((uc + ruf) * palm_w) + fwd_z * z_mid
+-        mid_u = palm_end_p + ax * ax_mid_u + up_v * ((uc - ruf) * palm_w) + fwd_z * z_mid
++        # Phase 126: Un-cross all 3 inter-finger web saddles (`0.84 * ruf` on inner web-facing flanks vs `1.00 * ruf`
++        # on outer index/pinky flanks -> strictly positive `+0.030..+0.038*W_p` U-web saddle width, ZERO bowtie crossing!)
++        # Bias web floor slightly palmarly & distally (`0.60 * fr + 0.40 * bk`, `+0.10 * r_z_k`) for fleshy studio U-webs!
++        ax_mid_r = float(np.dot(0.60 * (p_fr_r - palm_end_p) + 0.40 * (p_bk_r - palm_end_p), ax))
++        ax_mid_u = float(np.dot(0.60 * (p_fr_u - palm_end_p) + 0.40 * (p_bk_u - palm_end_p), ax))
++        z_mid = 0.25 * float(np.dot((p_fr_r - palm_end_p) + (p_bk_r - palm_end_p) + (p_fr_u - palm_end_p) + (p_bk_u - palm_end_p), fwd_z)) + 0.10 * r_z_k
++        rad_k = 1.00 if k_f == 0 else 0.84
++        uln_k = 1.00 if k_f == 3 else 0.84
++        mid_r = palm_end_p + ax * ax_mid_r + up_v * ((uc + rad_k * ruf) * palm_w) + fwd_z * z_mid
++        mid_u = palm_end_p + ax * ax_mid_u + up_v * ((uc - uln_k * ruf) * palm_w) + fwd_z * z_mid
+         w_lat_base = dict(w_hand)
+         if k_f >= 2:
+             u_fac = 0.90 if k_f == 3 else 0.65
+@@ -1714,8 +1733,8 @@
+         fb_k = f_bones_4[k_f]
+         w_lat = {k: v * 0.86 for k, v in w_lat_base.items()}
+         w_lat[fb_k] = w_lat.get(fb_k, 0.0) + 0.14
+-        l_rad.append(builder.add_vert(mid_r, w_lat, tether=1.0, ao=0.99 if k_f == 0 else 0.95))
+-        l_uln.append(builder.add_vert(mid_u, w_lat, tether=1.0, ao=0.99 if k_f == 3 else 0.95))
++        l_rad.append(builder.add_vert(mid_r, w_lat, tether=1.0, ao=0.995 if k_f == 0 else 0.98))
++        l_uln.append(builder.add_vert(mid_u, w_lat, tether=1.0, ao=0.995 if k_f == 3 else 0.98))
+ 
+     def _add_mids(va: int, vb: int, vc0: int, vc3: int) -> Tuple[int, int]:
+         pa, pb = np.array(builder.verts[va]), np.array(builder.verts[vb])
+diff --git a/tests/test_character_3d_arm_and_hand_anatomy.py b/tests/test_character_3d_arm_and_hand_anatomy.py
+--- a/tests/test_character_3d_arm_and_hand_anatomy.py
++++ b/tests/test_character_3d_arm_and_hand_anatomy.py
+@@ -667,3 +667,73 @@
+         p.set_bone_euler("hand_R", rx_deg=ang_x, ry_deg=0.0, rz_deg=ang_z)
+         vd = deform_bare_body_3d(b1, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0]
+         assert np.all(np.isfinite(vd)), f"{name_w}: non-finite vertices!"
++
++
++def test_phase126_studio_zero_gap_thumb_and_finger_webs() -> None:
++    """
++    Locks Phase 126:
++      1. Eliminates the recessed horizontal shelf/gap at the thumb-index web on both L & R hands:
++         - Palmar purlicue web rim (`th_loop -> r0 -> r1 -> r2 -> neck`) advances monotonically distally
++           (`>= ax(mid_ring_palmar) - 0.005 * W_p`), NEVER doubling backward.
++         - Mid-thickness web edge (`idx 4`) sits cleanly behind the sloped palmar web rim
++           (`ax(mid_web) <= ax(palmar_rim) + 0.005 * W_p` on all transition & neck rings), eliminating the stepped tab.
++      2. Eliminates bowtie self-crossing on all 3 inter-finger web saddles (`Idx-Mid`, `Mid-Rng`, `Rng-Pnk`):
++         - Every `u(l_uln[k]) - u(l_rad[k+1]) >= +0.020 * W_p` (strictly positive, non-crossing U-web!).
++    """
++    from engine.characters.three_d.manifold import (
++        _QuadCageBuilder,
++        _append_sculpted_3d_hand,
++        _arm_ring_frame,
++        _compute_hand_ref_radius,
++        _compute_rest_skeleton,
++    )
++
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    for is_l in (True, False):
++        rest_iso = _compute_rest_skeleton(1.0, cfg)
++        ar = float(rest_iso.arm_r)
++        W_p = _compute_hand_ref_radius(rest_iso, ar)
++        u_b = BONE_INDEX["upper_arm_L" if is_l else "upper_arm_R"]
++        ax_i, up_i, fwd_i = _arm_ring_frame(rest_iso.bone_dirs[u_b], is_l)
++        oct_ang = [
++            (-0.707, -0.707), (-1.0, 0.0), (-0.707, 0.707), (0.0, 1.0),
++            (0.707, 0.707), (1.0, 0.0), (0.707, -0.707), (0.0, -1.0),
++        ] if is_l else [
++            (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0),
++            (0.707, -0.707), (1.0, 0.0), (0.707, 0.707), (0.0, 1.0),
++        ]
++        qb = _QuadCageBuilder()
++        tw_b = BONE_INDEX["forearm_twist_L" if is_l else "forearm_twist_R"]
++        hd_b = BONE_INDEX["hand_L" if is_l else "hand_R"]
++        r_prev = None
++        for s_off, ru, rz, wd in (
++            (-0.85 * ar, ar * 0.58, ar * 0.41, {tw_b: 0.9, hd_b: 0.1}),
++            (0.0, ar * 0.54, ar * 0.37, {tw_b: 0.4, hd_b: 0.6}),
++        ):
++            ring = [qb.add_vert(ax_i * s_off + up_i * (ku * ru) + fwd_i * (kz * rz), wd, tether=1.0, ao=1.0) for (ku, kz) in oct_ang]
++            if r_prev is not None:
++                for ii in range(8):
++                    jj = (ii + 1) % 8
++                    qb.add_quad(r_prev[ii], r_prev[jj], ring[jj], ring[ii], zone="arm", uvs=[(0.5, 0.5)] * 4, is_skin=True)
++            r_prev = ring
++        _append_sculpted_3d_hand(
++            qb, r_prev, np.zeros(3), ax_i, up_i, fwd_i, ar, is_l, oct_ang,
++            "arm", lambda vi, is_p=True: (0.5, 0.5), rest_iso, hand_ar=W_p, hand_entry_pos=np.zeros(3), is_skin=True,
++        )
++        v0 = np.asarray(qb.verts, dtype=np.float64)
++        mid_palm_idx = 31 if is_l else 33
++        th_palm_off = 5 if is_l else 3
++        ax_mid_p = float((v0[mid_palm_idx] @ ax_i) / W_p)
++        prev_ax_p = ax_mid_p
++        for r_base in (49, 55, 61, 67):
++            ax_p = float((v0[r_base + th_palm_off] @ ax_i) / W_p)
++            ax_m = float((v0[r_base + 4] @ ax_i) / W_p)
++            assert ax_p >= prev_ax_p - 0.005, f"[{'L' if is_l else 'R'}] Palmar web rim dipped backward at ring {r_base}: {ax_p:.3f} < {prev_ax_p:.3f}"
++            assert ax_m <= ax_p + 0.005, f"[{'L' if is_l else 'R'}] Mid-web shelf protrudes past palmar rim at ring {r_base}: mid={ax_m:.3f} > palm={ax_p:.3f}"
++            prev_ax_p = ax_p
++
++        for fk, pair_nm in enumerate(("Idx-Mid", "Mid-Rng", "Rng-Pnk")):
++            lu = 144 + 2 * fk
++            lr_next = 143 + 2 * (fk + 1)
++            du_web = float(((v0[lu] - v0[lr_next]) @ up_i) / W_p)
++            assert du_web >= 0.020, f"[{'L' if is_l else 'R'}] Inter-finger web {pair_nm} crossed/pinched: du={du_web:+.4f}*W_p"

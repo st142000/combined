@@ -207,7 +207,7 @@ from .facial import (
     resolve_eye_gaze_angles_3d,
     resolve_facial_state_3d,
 )
-from .renderer import bake_character_3d_atlases, draw_character_3d
+from .renderer import bake_character_3d_atlases, build_body_3d_normal_map, build_body_3d_roughness_map, draw_character_3d
 from .studio_renderer import (
     Character3DRenderer,
     make_character_studio_camera,
@@ -409,6 +409,8 @@ __all__ = [
     "eval_brow_blendshape_offsets",
     # 3D Renderer & Standalone Character3D Studio Renderer
     "bake_character_3d_atlases",
+    "build_body_3d_normal_map",
+    "build_body_3d_roughness_map",
     "draw_character_3d",
     "Character3DRenderer",
     "make_character_studio_camera",
