@@ -2213,12 +2213,17 @@ def build_bare_anatomical_body(
             _lr_f = float(rest.leg_r)
             _lh_f = max(_lr_f * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
             _, _, _ball_z_f, _ = compute_foot_dimensions(_lr_f, _lh_f, is_dress=False)
-            for _fk, _tk in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
+            for _is_lf, _fk, _tk in ((True, "foot_L", "toe_L"), (False, "foot_R", "toe_R")):
                 _fbi, _tbi = BONE_INDEX[_fk], BONE_INDEX[_tk]
                 _wft = np.sum(np.where((mesh.bone_ids == _fbi) | (mesh.bone_ids == _tbi), mesh.bone_weights, 0.0), axis=1)
                 _pidx = np.nonzero(_wft > 0.98)[0]
                 if _pidx.size > 0:
-                    _tb = np.clip((mesh.sim_verts[_pidx, 2] - _ball_z_f * 0.86) / max(1e-4, _ball_z_f * 0.20), 0.0, 1.0)
+                    # Phase 110: Oblique anatomical MTP ball-of-foot crease (slightly farther forward medially at Hallux than laterally at 5th toe!)
+                    _hx_f = float(rest.bone_heads[_fbi, 0])
+                    _mlat_f = -1.0 if _is_lf else 1.0
+                    _ulat_f = np.clip(((mesh.sim_verts[_pidx, 0] - _hx_f) * _mlat_f) / max(1e-4, _lr_f * 0.58), -1.0, 1.0)
+                    _bz_loc = _ball_z_f * (1.06 - 0.14 * _ulat_f)
+                    _tb = np.clip((mesh.sim_verts[_pidx, 2] - _bz_loc * 0.88) / np.maximum(1e-4, _bz_loc * 0.24), 0.0, 1.0)
                     _wt = (_tb * _tb * (3.0 - 2.0 * _tb)).astype(np.float32)
                     _wf = (1.0 - _wt).astype(np.float32)
                     mesh.bone_ids[_pidx, :] = 0
@@ -3610,6 +3615,7 @@ def deform_bare_body_3d(
             1,
         )
         max_hip_fl = max(float(leg_frames[0, 9, 0]), float(leg_frames[1, 9, 0]))
+        asym_hip_fl = abs(float(leg_frames[0, 9, 0]) - float(leg_frames[1, 9, 0]))
         if max_hip_fl > 0.14 and body.hip_smooth_weights is not None and len(body.hip_smooth_weights) == len(s_verts):
             s_verts = taubin_smooth_numba(
                 s_verts, body.nbr_offsets, body.nbr_indices,
@@ -3635,6 +3641,41 @@ def deform_bare_body_3d(
                     dv_ht = dv_h - np.minimum(0.0, dn_h) * n_ah
                     s_verts = s_verts.copy()
                     s_verts[act_hg] = s_verts[act_hg] + dv_ht
+            # Phase 109: Asymmetric Posterior Gluteal-Fold & Inter-Leg Perineal Saddle Fairing (`asym_hip_fl > 0.28`):
+            # Smoothly blends the raised buttock cheek across the inter-gluteal cleft & perineal bridge into the
+            # standing leg with ZERO inward volume loss and exact 0.000000u Rest identity!
+            if asym_hip_fl > 0.28:
+                u_as = min(1.0, (asym_hip_fl - 0.28) / 0.65)
+                w_as = u_as * u_as * (3.0 - 2.0 * u_as)
+                lr_a = float(rp.leg_r)
+                hy_a = float(rp.bone_heads[BONE_INDEX["thigh_L"], 1])
+                sv_r_a = m_data.sim_verts.astype(np.float64)
+                m_gl_as = (
+                    (body.body_region_id != 5)
+                    & (sv_r_a[:, 2] < lr_a * 0.25)
+                    & (sv_r_a[:, 1] > hy_a - float(rp.uleg_len) * 0.42)
+                    & (sv_r_a[:, 1] < hy_a + lr_a * 0.35)
+                    & (np.abs(sv_r_a[:, 0]) < lr_a * 1.65)
+                )
+                if np.any(m_gl_as):
+                    idx_ga = np.nonzero(m_gl_as)[0]
+                    ux_ga = np.clip(1.0 - np.abs(sv_r_a[idx_ga, 0]) / max(1e-4, lr_a * 1.65), 0.0, 1.0)
+                    uy_ga = np.clip(
+                        (sv_r_a[idx_ga, 1] - (hy_a - float(rp.uleg_len) * 0.42))
+                        / max(1e-4, float(rp.uleg_len) * 0.42 + lr_a * 0.35),
+                        0.0, 1.0,
+                    )
+                    uz_ga = np.clip((lr_a * 0.25 - sv_r_a[idx_ga, 2]) / max(1e-4, lr_a * 0.65), 0.0, 1.0)
+                    w_ga = np.zeros(len(s_verts), dtype=np.float32)
+                    w_ga[idx_ga] = (
+                        0.72 * w_as * (ux_ga * ux_ga * (3.0 - 2.0 * ux_ga))
+                        * np.sin(math.pi * uy_ga)
+                        * (uz_ga * uz_ga * (3.0 - 2.0 * uz_ga))
+                    ).astype(np.float32)
+                    if float(w_ga.max()) > 1e-3:
+                        s_verts = taubin_smooth_numba(
+                            s_verts, body.nbr_offsets, body.nbr_indices, w_ga, 12, 0.40, -0.39,
+                        )
 
     # Stage 4a-flesh (Phase 107B): Coarse Volumetric Tetrahedral Flesh (det(F)=1) + General Skin-on-Skin Self-Collision
     # Runs BEFORE Stage 4a-bone so volumetric bulges & self-contact pushes are smoothly strain-limited and bone-guarded!

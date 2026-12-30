@@ -1,7 +1,7 @@
 diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
 --- a/engine/characters/three_d/body.py
 +++ b/engine/characters/three_d/body.py
-@@ -3529,6 +3529,7 @@
+@@ -3610,6 +3610,7 @@
              1,
          )
          max_hip_fl = max(float(leg_frames[0, 9, 0]), float(leg_frames[1, 9, 0]))
@@ -9,7 +9,7 @@ diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.
          if max_hip_fl > 0.14 and body.hip_smooth_weights is not None and len(body.hip_smooth_weights) == len(s_verts):
              s_verts = taubin_smooth_numba(
                  s_verts, body.nbr_offsets, body.nbr_indices,
-@@ -3554,6 +3555,41 @@
+@@ -3635,6 +3636,41 @@
                      dv_ht = dv_h - np.minimum(0.0, dn_h) * n_ah
                      s_verts = s_verts.copy()
                      s_verts[act_hg] = s_verts[act_hg] + dv_ht
@@ -54,7 +54,7 @@ diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.
 diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
 --- a/engine/characters/three_d/cor_skinning.py
 +++ b/engine/characters/three_d/cor_skinning.py
-@@ -1529,8 +1529,15 @@
+@@ -1535,8 +1535,15 @@
                      u_ofl = 1.0
                  w_fl_other = u_ofl * u_ofl * (3.0 - 2.0 * u_ofl)
                  sym_fl = (w_fl_other / w_fl) if (w_fl > 1e-4 and w_fl_other < w_fl) else 1.0
@@ -72,7 +72,7 @@ diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three
                  if ux_g > 0.0:
                      if ux_g > 1.0:
                          ux_g = 1.0
-@@ -1643,41 +1650,60 @@
+@@ -1654,41 +1661,60 @@
  
                          # (B) Free-Space Rounded Gluteal Arc (`is_bare != 0`) vs. Clothed Chair Support (`is_bare == 0`)
                          if is_bare != 0 and z0 <= 1.5:
@@ -198,10 +198,10 @@ diff --git a/engine/characters/three_d/rbf_psd.py b/engine/characters/three_d/rb
 diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
 --- a/tests/test_character_3d_sagittal_anatomy.py
 +++ b/tests/test_character_3d_sagittal_anatomy.py
-@@ -2680,3 +2680,59 @@
-         assert np.all(np.isfinite(vd))
-         vol1 = float(np.sum(np.einsum("ij,ij->i", vd[t[:, 0]], np.cross(vd[t[:, 1]], vd[t[:, 2]]))) / 6.0)
-         assert abs(vol1 / vol0 - 1.0) < 0.015, f"Whole-body volume drift too large: {(vol1/vol0-1)*100:+.2f}%"
+@@ -2765,3 +2765,59 @@
+     em_fg = (r[edges_all[:, 0]] == 4) & (e_mid[:, 0] > wr_p[0] + 3.0) & (e_adj0 >= 0)
+     st_fg, _ = _eval(fist, em_fg)
+     assert st_fg <= 2.65, f"Fist curl thumb-web stretch too high: {st_fg:.2f}x"
 +
 +
 +def test_phase109_buttock_gluteal_fold_and_interleg_saddle() -> None:

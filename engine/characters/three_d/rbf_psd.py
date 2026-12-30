@@ -386,10 +386,10 @@ def _build_hip_and_knee_drivers(
                 u_z = max(0.0, min(1.0, (-vz - 0.18 * lr) / max(1e-4, 0.62 * lr)))
                 w_g = w_sd * math.exp(-0.5 * (dy_g * dy_g + dx_g * dx_g)) * (u_z * u_z * (3.0 - 2.0 * u_z))
                 if w_g > 0.02:
-                    a_s = 0.085 * lr * w_g * m_sc
-                    _add_delta(hd[1], int(vi), nx * a_s * 0.25, -0.20 * a_s, -0.95 * a_s)
-                    a_c = 0.110 * lr * w_g * m_sc
-                    _add_delta(hd[2], int(vi), nx * a_c * 0.26, -0.22 * a_c, -0.94 * a_c)
+                    a_s = 0.125 * lr * w_g * m_sc
+                    _add_delta(hd[1], int(vi), nx * a_s * 0.24, -0.10 * a_s, -0.97 * a_s)
+                    a_c = 0.150 * lr * w_g * m_sc
+                    _add_delta(hd[2], int(vi), nx * a_c * 0.25, -0.12 * a_c, -0.96 * a_c)
                     a_e = 0.075 * lr * w_g * m_sc
                     _add_delta(hd[3], int(vi), 0.0, 0.45 * a_e, -0.88 * a_e)
                     _add_delta(hd[6], int(vi), sx * 0.38 * a_s, -0.16 * a_s, -0.85 * a_s)

@@ -1535,8 +1535,15 @@ def apply_leg_anatomy_numba(
                     u_ofl = 1.0
                 w_fl_other = u_ofl * u_ofl * (3.0 - 2.0 * u_ofl)
                 sym_fl = (w_fl_other / w_fl) if (w_fl > 1e-4 and w_fl_other < w_fl) else 1.0
-                x_pad_g = leg_r * (0.35 * sym_fl - 0.05 * (1.0 - sym_fl))
-                ux_g = (sx * x0 + x_pad_g) / (leg_r * 0.70)
+                # Phase 109: Allow smooth posterior cleft blending across the midline on unilateral lifts
+                # (`x_pad_g = 0.22*leg_r` on posterior `z0 <= 1.5`) so the raised buttock never forms a
+                # two-tier shelf above the inter-leg saddle, while keeping anterior pubic midline crisp!
+                if z0 <= 1.5:
+                    x_pad_g = leg_r * (0.35 * sym_fl + 0.22 * (1.0 - sym_fl))
+                    ux_g = (sx * x0 + x_pad_g) / (leg_r * 0.85)
+                else:
+                    x_pad_g = leg_r * (0.35 * sym_fl - 0.05 * (1.0 - sym_fl))
+                    ux_g = (sx * x0 + x_pad_g) / (leg_r * 0.70)
                 if ux_g > 0.0:
                     if ux_g > 1.0:
                         ux_g = 1.0
@@ -1654,41 +1661,60 @@ def apply_leg_anatomy_numba(
 
                         # (B) Free-Space Rounded Gluteal Arc (`is_bare != 0`) vs. Clothed Chair Support (`is_bare == 0`)
                         if is_bare != 0 and z0 <= 1.5:
-                            # Phase 99 Pixar Free-Space Bare Anatomy (ZERO flat chair shelf, ZERO 90-deg corner, ZERO 6u droop!):
-                            # Shapes a firm, continuously rounded gluteus maximus cheek peaking ~1.6u below the
-                            # hamstring underside and curving cleanly up into the rear buttock & forward into mid-thigh!
-                            #   - `back_proj`: posterior offset behind femoral head H (`0` = under H, `+leg_r` = far back)
-                            #   - Smooth rounded arch: peaks gently around `back_proj ~ 0.15*leg_r` (`cap ~ 1.07*leg_r`),
-                            #     curves smoothly upward behind (`back_proj > 0.35*leg_r`) via circular superellipse,
-                            #     and blends smoothly onto natural hamstring radius (`~0.94*leg_r`) along `s_r`!
-                            u_arch = (back_proj - leg_r * 0.22) / max(1e-4, leg_r * 0.92)
+                            # Phase 109 Studio Convex Gluteal Cheek & Smooth Inter-Leg Continuity:
+                            #   1. Gentle convex rear curve (`0.72 + 0.28 * rear_arc` starting behind `0.42*leg_r`)
+                            #      eliminates the concave diagonal shadow slash across the raised buttock!
+                            #   2. Pure pelvic-up lift (`-pel_down`) on the rear cheek (`back_proj > 0.10*leg_r`)
+                            #      prevents `<90 deg` lifts from sucking the posterior buttock forward in `+Z`!
+                            #   3. Volume-conserving posterior convexity keeps the raised cheek full & flush with
+                            #      the standing side instead of creating a two-tier overhanging pod!
+                            u_arch = (back_proj - leg_r * 0.42) / max(1e-4, leg_r * 1.08)
                             if u_arch < 0.0:
                                 u_arch = 0.0
-                            elif u_arch > 0.96:
-                                u_arch = 0.96
-                            # Circular rear-buttock curve: 1.0 at bottom peak -> smooth round lift at rear cheek
-                            rear_arc = math.sqrt(max(0.04, 1.0 - u_arch * u_arch))
-                            # Smooth transition from rounded glute cheek (`s_r ~ 0.15*L1`) to trim hamstring (`s_r ~ 0.55*L1`)
-                            u_cheek_s = (s_r - 0.06 * L1) / max(1e-4, 0.24 * L1)
+                            elif u_arch > 0.94:
+                                u_arch = 0.94
+                            rear_arc = math.sqrt(max(0.08, 1.0 - u_arch * u_arch))
+                            u_cheek_s = (s_r - 0.08 * L1) / max(1e-4, 0.28 * L1)
                             w_cheek_s = math.exp(-0.5 * u_cheek_s * u_cheek_s)
-                            cap_bare = leg_r * (0.945 + 0.145 * w_cheek_s) * (0.38 + 0.62 * rear_arc)
-                            k_bare = 0.175 * leg_r
+                            cap_bare = leg_r * (0.955 + 0.155 * w_cheek_s) * (0.72 + 0.28 * rear_arc)
+                            k_bare = 0.26 * leg_r
                             push_up = 0.0
                             if depth_seat > cap_bare:
                                 ex = depth_seat - cap_bare
                                 push_up = (ex - k_bare * (ex / (ex + k_bare))) * w_env
-                            # Volume-conserving subtle posterior rounding when deep hip flexion lifts excess lower sag
-                            u_bk_r = (back_proj - leg_r * 0.15) / max(1e-4, leg_r * 0.65)
+
+                            # Blend lift axis from `-oh` (under hamstring) to `-pel_down` (rear buttock cheek)
+                            u_bk_r = (back_proj - leg_r * 0.08) / max(1e-4, leg_r * 0.62)
                             if u_bk_r < 0.0:
                                 u_bk_r = 0.0
                             elif u_bk_r > 1.0:
                                 u_bk_r = 1.0
                             w_bk_r = u_bk_r * u_bk_r * (3.0 - 2.0 * u_bk_r)
-                            bulge_back = push_up * (0.14 * w_bk_r)
+                            lux = (1.0 - w_bk_r) * (-ohx) + w_bk_r * (-pel_down[0])
+                            luy = (1.0 - w_bk_r) * (-ohy) + w_bk_r * (-pel_down[1])
+                            luz = (1.0 - w_bk_r) * (-ohz) + w_bk_r * (-pel_down[2])
+                            ln_u = math.sqrt(lux * lux + luy * luy + luz * luz)
+                            if ln_u > 1e-6:
+                                lux /= ln_u; luy /= ln_u; luz /= ln_u
+
+                            # Posterior gluteal convexity support: preserves rounded cheek depth (`~0.86*|z0|`)
+                            # on the rear-inferior buttock so it never hollows inward on unilateral leg lifts!
+                            bulge_back = push_up * (0.34 * w_bk_r)
+                            if z0 < -leg_r * 0.45 and s_r > -leg_r * 0.40 and s_r < L1 * 0.26:
+                                u_gz = (-z0 - leg_r * 0.45) / max(1e-4, leg_r * 0.55)
+                                if u_gz > 1.0:
+                                    u_gz = 1.0
+                                w_gz = u_gz * u_gz * (3.0 - 2.0 * u_gz)
+                                u_gs = (s_r - 0.05 * L1) / max(1e-4, 0.14 * L1)
+                                w_gs = math.exp(-0.5 * u_gs * u_gs)
+                                z_tgt = (-z0) * (0.64 + 0.24 * math.exp(-0.5 * ((s_r + 0.02 * L1) / max(1e-4, 0.12 * L1)) ** 2))
+                                if back_proj < z_tgt:
+                                    bulge_back += (z_tgt - back_proj) * (0.38 * w_env * w_gz * w_gs)
+
                             if push_up > 1e-5 or bulge_back > 1e-5:
-                                out[i, 0] += -push_up * ohx + bulge_back * pbx
-                                out[i, 1] += -push_up * ohy + bulge_back * pby
-                                out[i, 2] += -push_up * ohz + bulge_back * pbz
+                                out[i, 0] += push_up * lux + bulge_back * pbx
+                                out[i, 1] += push_up * luy + bulge_back * pby
+                                out[i, 2] += push_up * luz + bulge_back * pbz
                         elif z0 <= 1.5:
                             # Rounded superellipse glute curve at the back (`back_proj > 0.52*leg_r`) instead of a 90-deg box corner!
                             t_rear = (back_proj - leg_r * 0.52) / max(1e-4, leg_r * 0.72)

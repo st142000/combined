@@ -2765,3 +2765,59 @@ def test_phase108_hand_elbow_knee_neck_and_high_kick_perfection() -> None:
     em_fg = (r[edges_all[:, 0]] == 4) & (e_mid[:, 0] > wr_p[0] + 3.0) & (e_adj0 >= 0)
     st_fg, _ = _eval(fist, em_fg)
     assert st_fg <= 2.65, f"Fist curl thumb-web stretch too high: {st_fg:.2f}x"
+
+
+def test_phase109_buttock_gluteal_fold_and_interleg_saddle() -> None:
+    """Locks Phase 109: convex raised buttock cheek on unilateral leg lifts (no diagonal slash or double-lobe shelf), smooth inter-leg perineal saddle, & exact Rest identity."""
+    from collections import defaultdict
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    v0 = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+
+    # 1. Exact Rest identity
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    # 2. Unilateral right-leg 78-deg forward lift: convex mid-glute fullness, zero two-tier medial shelf, smooth inter-leg saddle
+    p_lift = SkeletonPose3D.identity()
+    p_lift.set_bone_euler("thigh_R", rx_deg=-78.0)
+    vd = deform_bare_body_3d(b, SimpleNamespace(pose=p_lift, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert np.all(np.isfinite(vd))
+
+    # Convex posterior fullness on raised mid-glute cheek (`z <= -7.4`, vs collapsed `-6.5` pre-109)
+    m_mg = (v0[:, 0] > 6.0) & (v0[:, 0] < 12.0) & (v0[:, 1] > -41.0) & (v0[:, 1] < -37.0) & (v0[:, 2] < -10.0)
+    assert np.any(m_mg)
+    mid_gl_z = float(vd[m_mg, 2].mean())
+    assert mid_gl_z <= -7.4, f"Raised mid-glute cheek collapsed forward ({mid_gl_z:.2f} > -7.4)"
+
+    # Smooth medial-cleft height continuity (`|y_med - y_mid| < 1.15u`, down from `+1.80u` double-lobe shelf!)
+    i_med = int(np.argmin(np.linalg.norm(v0 - np.array([5.7, -41.0, -13.1]), axis=1)))
+    i_mid = int(np.argmin(np.linalg.norm(v0 - np.array([1.2, -42.1, -12.0]), axis=1)))
+    shelf_dy = abs(float(vd[i_med, 1] - vd[i_mid, 1]))
+    assert shelf_dy < 1.15, f"Two-tier medial buttock shelf too steep ({shelf_dy:.2f}u >= 1.15u)"
+
+    # Posterior buttock & inter-leg perineal crease smoothness (`p95 <= 23.0 deg`, `max <= 42.0 deg`, stretch `< 2.10x`)
+    e_to_t = defaultdict(list)
+    for ti, (a, bv, cv) in enumerate(t):
+        for u, v in ((a, bv), (bv, cv), (cv, a)):
+            e_to_t[(min(u, v), max(u, v))].append(ti)
+    edges_all = np.array(list(e_to_t.keys()), dtype=np.int32)
+    e_adj0 = np.array([e_to_t[(u, v)][0] if len(e_to_t[(u, v)]) == 2 else -1 for u, v in edges_all], dtype=np.int32)
+    e_adj1 = np.array([e_to_t[(u, v)][1] if len(e_to_t[(u, v)]) == 2 else -1 for u, v in edges_all], dtype=np.int32)
+    e_mid = 0.5 * (v0[edges_all[:, 0]] + v0[edges_all[:, 1]])
+    gl_m = (e_mid[:, 1] > -64.0) & (e_mid[:, 1] < -26.0) & (e_mid[:, 2] < 2.0) & (e_adj0 >= 0)
+    l0 = np.linalg.norm(v0[edges_all[gl_m, 1]] - v0[edges_all[gl_m, 0]], axis=1)
+    rat = np.linalg.norm(vd[edges_all[gl_m, 1]] - vd[edges_all[gl_m, 0]], axis=1) / np.maximum(1e-5, l0)
+    fn = np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]])
+    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+    dih = np.degrees(np.arccos(np.clip(np.sum(fn[e_adj0[gl_m]] * fn[e_adj1[gl_m]], axis=1), -1.0, 1.0)))
+    assert float(rat.max()) < 2.10, f"Posterior buttock/crotch edge stretch too high ({rat.max():.2f}x)"
+    assert float(np.percentile(dih, 95)) <= 23.0, f"Buttock/crotch p95 dihedral too steep ({np.percentile(dih, 95):.1f} deg)"
+    assert float(dih.max()) <= 42.0, f"Buttock/crotch max dihedral too sharp ({dih.max():.1f} deg)"

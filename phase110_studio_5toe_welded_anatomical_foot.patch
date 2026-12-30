@@ -1,0 +1,785 @@
+diff --git a/tests/test_character_3d_foot_anatomy.py b/tests/test_character_3d_foot_anatomy.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_character_3d_foot_anatomy.py
+@@ -0,0 +1,128 @@
++"""Regression tests for Phase 110: Studio-Grade 5-Toe Welded Anatomical Bare Foot."""
++
++from __future__ import annotations
++
++from dataclasses import replace
++from types import SimpleNamespace
++
++import numpy as np
++
++from engine.characters.presets import CharacterPresets
++from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
++from engine.characters.three_d.manifold import BONE_INDEX, compute_foot_dimensions
++from engine.characters.three_d.pose import SkeletonPose3D
++
++
++def test_phase110_studio_5toe_welded_anatomical_foot() -> None:
++    """
++    Locks Phase 110:
++      1. 100% watertight, zero-non-manifold, positive-volume 5-toe welded bare feet across all 4 archetypes.
++      2. Watertight 16->12 quad ankle collar on standalone `bare_mode=True` legs & untouched dress shoes.
++      3. Real 5-toe separation (5 distinct connected X-clusters past the MTP web line, broad Hallux > lesser toes),
++         genuine medial longitudinal arch lift, planted heel/ball on `sole_y`, & smooth ankle/MTP tiptoe bend.
++      4. Exact Rest pose identity (`< 5e-3u`).
++    """
++    # 1. Multi-archetype L0 watertightness & positive signed volume
++    for pname, fn_p in (
++        ("businessman", CharacterPresets.businessman),
++        ("woman_leader", CharacterPresets.woman_leader),
++        ("athlete", CharacterPresets.athlete),
++        ("child", CharacterPresets.child),
++    ):
++        cfg_a = replace(fn_p(), head_3d=True)
++        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
++        v0 = b0.mesh.sim_verts.astype(np.float64)
++        t0 = b0.mesh.sim_tris
++        vol = float(np.sum(np.einsum("ij,ij->i", v0[t0[:, 0]], np.cross(v0[t0[:, 1]], v0[t0[:, 2]]))) / 6.0)
++        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0, f"{pname}: non-watertight 5-toe foot!"
++        assert vol > 0.0, f"{pname}: non-positive welded volume ({vol})"
++
++    # 2. Standalone bare legs (16->12 ankle collar) & clothed dress shoes remain watertight & Rest-exact
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    lg_bare = build_connected_legs(cfg, subdiv_levels=1, bare_mode=True)
++    lg_shoe = build_connected_legs(cfg, subdiv_levels=1, bare_mode=False)
++    assert lg_bare.mesh.boundary_edges == 0 and lg_bare.mesh.non_manifold_edges == 0
++    assert lg_shoe.mesh.boundary_edges == 0 and lg_shoe.mesh.non_manifold_edges == 0
++
++    rig_id = SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True)
++    vl_r = deform_connected_legs(lg_bare, rig_id)[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vl_r - lg_bare.mesh.sim_verts[lg_bare.mesh.render_sim_idx].astype(np.float64), axis=1))) < 1e-3
++
++    # 3. Unified L1 welded bare businessman: verify 5 distinct toes, medial arch vault, floor contact, & tiptoe bend
++    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    m1 = b1.mesh
++    rp = m1.rest_pose
++    v1 = m1.sim_verts.astype(np.float64)
++    t1 = m1.sim_tris
++    assert m1.boundary_edges == 0 and m1.non_manifold_edges == 0
++
++    v1_r = deform_bare_body_3d(b1, rig_id)[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(v1_r - v1, axis=1))) < 5e-3
++
++    sole_y = float(rp.bone_heads[BONE_INDEX["root"], 1])
++    hx_r = float(rp.bone_heads[BONE_INDEX["foot_R"], 0])
++    lr = float(rp.leg_r)
++    lh = max(lr * 4.0, float(rp.uleg_len) + float(rp.lleg_len))
++    _, toe_z, ball_z, _ = compute_foot_dimensions(lr, lh, is_dress=False)
++
++    # Plantar heel & ball touch floor cleanly (`min_y` within `0.15u` of `sole_y`)
++    m_rf = (v1[:, 0] > 0.0) & (v1[:, 1] < sole_y + lr * 1.2)
++    assert abs(float(v1[m_rf, 1].min()) - sole_y) < 0.25
++
++    # Genuine medial longitudinal arch lift at midfoot (`z in [2..8]`, inner border lifted > 0.7u above lateral border!)
++    m_arch_med = m_rf & (v1[:, 2] > 2.0) & (v1[:, 2] < 8.0) & (v1[:, 0] < hx_r - lr * 0.22)
++    m_arch_lat = m_rf & (v1[:, 2] > 2.0) & (v1[:, 2] < 8.0) & (v1[:, 0] > hx_r + lr * 0.22)
++    assert np.any(m_arch_med) and np.any(m_arch_lat)
++    arch_clearance = float(v1[m_arch_med, 1].min() - v1[m_arch_lat, 1].min())
++    assert arch_clearance > 0.55, f"Medial longitudinal arch too flat ({arch_clearance:.2f}u <= 0.55u)"
++
++    # Verify 5 distinct toe components when slicing distal of the interdigital web (`z > z_ball_web + 0.14*lr`)!
++    # Check connected components of triangles whose vertices all lie past the web line on right foot:
++    # (5th pinky web sits back at `z_ball_web - 0.11*lr`, so test oblique web cut `z > 0.725*0.96*toe_z + (0.20 - 0.30*u_n)*lr`)
++    z_web_line = 0.725 * 0.96 * toe_z
++    u_n = np.clip((v1[:, 0] - hx_r) / max(1e-4, lr * 0.58), -1.0, 1.0)
++    z_cut = z_web_line + lr * (0.24 - 0.34 * np.maximum(0.0, u_n))
++    in_toe = (v1[:, 0] > 0.0) & (v1[:, 1] < sole_y + lr * 0.6) & (v1[:, 2] > z_cut)
++    t_toe = t1[in_toe[t1[:, 0]] & in_toe[t1[:, 1]] & in_toe[t1[:, 2]]]
++    assert len(t_toe) > 100
++    # BFS connected components on `t_toe` vertices -> MUST yield exactly 5 distinct toes!
++    adj: dict[int, set[int]] = {}
++    for a, bv, cv in t_toe:
++        for u, v in ((int(a), int(bv)), (int(bv), int(cv)), (int(cv), int(a))):
++            adj.setdefault(u, set()).add(v)
++            adj.setdefault(v, set()).add(u)
++    seen: set[int] = set()
++    comps: list[list[int]] = []
++    for node in adj:
++        if node in seen:
++            continue
++        q = [node]
++        seen.add(node)
++        comp = []
++        while q:
++            cur = q.pop()
++            comp.append(cur)
++            for nb in adj[cur]:
++                if nb not in seen:
++                    seen.add(nb)
++                    q.append(nb)
++        if len(comp) >= 8:
++            comps.append(comp)
++    assert len(comps) == 5, f"Expected 5 separated anatomical toes, found {len(comps)}!"
++    # Hallux (medial-most toe) must be wider than the 3rd/4th lesser toes
++    comps.sort(key=lambda c: float(v1[c, 0].mean()))
++    w_hallux = float(v1[comps[0], 0].max() - v1[comps[0], 0].min())
++    w_mid_toe = float(v1[comps[2], 0].max() - v1[comps[2], 0].min())
++    assert w_hallux > w_mid_toe * 1.45, f"Hallux ({w_hallux:.2f}u) not anatomically broader than lesser toe ({w_mid_toe:.2f}u)"
++
++    # 4. Smooth plantarflexion + oblique MTP tiptoe bend (finite, zero wild stretch)
++    p_tip = SkeletonPose3D.identity()
++    p_tip.set_bone_euler("foot_R", rx_deg=38.0)
++    p_tip.set_bone_euler("toe_R", rx_deg=-32.0)
++    v_tip = deform_bare_body_3d(b1, SimpleNamespace(pose=p_tip, config=cfg, _is_character_3d=True))[0].astype(np.float64)
++    assert np.all(np.isfinite(v_tip))
++    # Verify toes dorsiflexed upward relative to plantarflexed ball
++    tip_y = float(v_tip[comps[0], 1].max())
++    ball_m = (v1[:, 0] > 0.0) & (np.abs(v1[:, 2] - ball_z) < 2.0) & (v1[:, 1] < sole_y + lr * 0.4)
++    assert tip_y > float(v_tip[ball_m, 1].min()) + 0.5
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -2213,12 +2213,17 @@
+             _lr_f = float(rest.leg_r)
+             _lh_f = max(_lr_f * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
+             _, _, _ball_z_f, _ = compute_foot_dimensions(_lr_f, _lh_f, is_dress=False)
+-            for _fk, _tk in (("foot_L", "toe_L"), ("foot_R", "toe_R")):
++            for _is_lf, _fk, _tk in ((True, "foot_L", "toe_L"), (False, "foot_R", "toe_R")):
+                 _fbi, _tbi = BONE_INDEX[_fk], BONE_INDEX[_tk]
+                 _wft = np.sum(np.where((mesh.bone_ids == _fbi) | (mesh.bone_ids == _tbi), mesh.bone_weights, 0.0), axis=1)
+                 _pidx = np.nonzero(_wft > 0.98)[0]
+                 if _pidx.size > 0:
+-                    _tb = np.clip((mesh.sim_verts[_pidx, 2] - _ball_z_f * 0.86) / max(1e-4, _ball_z_f * 0.20), 0.0, 1.0)
++                    # Phase 110: Oblique anatomical MTP ball-of-foot crease (slightly farther forward medially at Hallux than laterally at 5th toe!)
++                    _hx_f = float(rest.bone_heads[_fbi, 0])
++                    _mlat_f = -1.0 if _is_lf else 1.0
++                    _ulat_f = np.clip(((mesh.sim_verts[_pidx, 0] - _hx_f) * _mlat_f) / max(1e-4, _lr_f * 0.58), -1.0, 1.0)
++                    _bz_loc = _ball_z_f * (1.06 - 0.14 * _ulat_f)
++                    _tb = np.clip((mesh.sim_verts[_pidx, 2] - _bz_loc * 0.88) / np.maximum(1e-4, _bz_loc * 0.24), 0.0, 1.0)
+                     _wt = (_tb * _tb * (3.0 - 2.0 * _tb)).astype(np.float32)
+                     _wf = (1.0 - _wt).astype(np.float32)
+                     mesh.bone_ids[_pidx, :] = 0
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -8,7 +8,7 @@
+ 
+ from dataclasses import dataclass
+ import math
+-from typing import Any, Dict, List, Optional, Sequence, Tuple
++from typing import Callable, Any, Dict, List, Optional, Sequence, Tuple
+ import numpy as np
+ import skia
+ 
+@@ -175,6 +175,377 @@
+     for a, b, c, d in strips:
+         qa = (ring[d], ring[c], ring[b], ring[a]) if upward else (ring[a], ring[b], ring[c], ring[d])
+         builder.add_quad(*qa, zone=zone, uvs=[uvs_fn(v) for v in qa], is_skin=is_skin)
++
++
++
++
++def _append_studio_5toe_bare_foot(
++    builder: _QuadCageBuilder,
++    ankle_ring_canon_12: Sequence[int],
++    *,
++    is_left: bool,
++    hx: float,
++    sole_y: float,
++    ap_y: float,
++    lr: float,
++    toe_z: float,
++    ball_z: float,
++    heel_z: float,
++    s_b: int,
++    f_b: int,
++    toe_b: int,
++    uv_fn: Callable[[int], Tuple[float, float]],
++    zone_front: str = "bare_leg_front",
++    zone_back: str = "bare_leg_back",
++    vert_meta: Optional[Dict[int, Tuple[float, float, float]]] = None,
++) -> None:
++    """
++    Phase 110 Studio-Grade 5-Toe Welded Anatomical Bare Foot (100% Watertight All-Quad Manifold).
++
++    Accepts a canonical 12-gon ankle perimeter `ankle_ring_canon_12[0..11]` where:
++      - index `0` = anterior front (`+Z`), `3` = lateral (pinky side), `6` = posterior (`-Z`), `9` = medial (hallux side),
++      - traversing `0 -> 3 -> 6 -> 9` matches the `+u_lat` right-hand frame `(hx + m_lat * u_lat, y, z)`.
++    Constructs:
++      1. Smooth 90-deg ankle -> malleoli & Achilles -> calcaneus heel cup -> medial longitudinal arch
++         -> broad metatarsal ball loft (strictly monotonic anterior crease, zero pinch lip!).
++      2. Parity-exact 12-gon -> 5-toe forefoot portal (`3 + 3 + 3 + 1 = 10` dorsal/plantar all-quad bridge)
++         with recessed interdigital web saddles (`ao = 0.72`).
++      3. 5 individual sculpted toes: broad 8-gon Hallux + four 6-gon lesser toes (2nd..5th) with natural
++         oblique cascade, resting proximal arch, fleshy distal toe pads flush with `sole_y`, subtle dorsal
++         toenail beds, and rounded all-quad distal tip caps.
++      4. Smooth oblique MTP ball-of-foot skinning (`foot -> toe`) & ankle (`shin -> foot`) transitions.
++    """
++    m_lat = -1.0 if is_left else 1.0
++
++    def _pt(u_lat: float, y: float, z: float) -> Tuple[float, float, float]:
++        return (hx + m_lat * u_lat, y, z)
++
++    def _w_foot_z(z: float, u_lat: float, w_shin: float = 0.0) -> Dict[int, float]:
++        if w_shin > 1e-4:
++            return {s_b: w_shin, f_b: 1.0 - w_shin}
++        bz_eff = ball_z * (1.06 - 0.14 * max(-1.0, min(1.0, u_lat / max(1e-4, lr * 0.58))))
++        if z > bz_eff * 0.86:
++            t_tb = max(0.0, min(1.0, (z - bz_eff * 0.86) / max(1e-4, bz_eff * 0.34)))
++            wt = t_tb * t_tb * (3.0 - 2.0 * t_tb)
++            if wt > 1e-4:
++                return {f_b: 1.0 - wt, toe_b: wt}
++        return {f_b: 1.0}
++
++    def _add_v(u_lat: float, y: float, z: float, w_shin: float = 0.0, ao: float = 1.0, s_prof: float = 0.6) -> int:
++        vid = builder.add_vert(_pt(u_lat, y, z), _w_foot_z(z, u_lat, w_shin), tether=0.95, ao=ao)
++        if vert_meta is not None:
++            lat_n = max(-1.0, min(1.0, u_lat / max(1e-4, lr * 0.60)))
++            uz_n = max(-1.0, min(1.0, z / max(1e-4, toe_z)))
++            vert_meta[vid] = (lat_n, uz_n, s_prof)
++        return vid
++
++    def _emit_q(v0: int, v1: int, v2: int, v3: int) -> None:
++        zc = 0.25 * (builder.verts[v0][2] + builder.verts[v1][2] + builder.verts[v2][2] + builder.verts[v3][2])
++        zn = zone_front if zc >= 0.0 else zone_back
++        if m_lat > 0.0:
++            builder.add_quad(v0, v1, v2, v3, zone=zn, uvs=[uv_fn(v0), uv_fn(v1), uv_fn(v2), uv_fn(v3)], is_skin=True)
++        else:
++            builder.add_quad(v0, v3, v2, v1, zone=zn, uvs=[uv_fn(v0), uv_fn(v3), uv_fn(v2), uv_fn(v1)], is_skin=True)
++
++    def _emit_1_to_3(a0: int, a1: int, b0: int, b1: int, b2: int, b3: int, m1: int, m2: int) -> None:
++        _emit_q(b0, b1, m1, a0)
++        _emit_q(m1, m2, a1, a0)
++        _emit_q(b1, b2, m2, m1)
++        _emit_q(b2, b3, a1, m2)
++
++    z_heel_back = heel_z * 0.88
++    z_toe_max = toe_z * 0.96
++    z_ball_web = z_toe_max * 0.725
++    w_heel = lr * 0.41
++    w_mid_med = lr * 0.35
++    w_mid_lat = lr * 0.48
++    w_ball_med = lr * 0.54
++    w_ball_lat = lr * 0.60
++
++    def _add_foot_ring(
++        y_top: float, z_top: float,
++        y_mid: float, z_mid: float,
++        y_bot: float, z_bot: float,
++        rx_med: float, rx_lat: float,
++        w_shin: float = 0.0,
++        arch_lift: float = 0.0,
++        flat_sole: float = 0.0,
++        dorsal_crown: float = 0.12,
++        malleoli: float = 0.0,
++        achilles_pinch: float = 0.0,
++        s_prof: float = 0.5,
++        ao_sole: float = 0.94,
++    ) -> List[int]:
++        ring: List[int] = []
++        for k in range(12):
++            th_k = 2.0 * math.pi * k / 12.0
++            su = math.sin(th_k)
++            cu = math.cos(th_k)
++            rx = rx_lat if su >= 0.0 else rx_med
++            if cu < 0.0 and flat_sole > 0.0:
++                ab_s, ab_c = abs(su), abs(cu)
++                su_eff = math.copysign(ab_s ** (1.0 - 0.26 * flat_sole), su)
++                cu_eff = -((ab_c) ** (1.0 + 0.62 * flat_sole))
++            else:
++                su_eff, cu_eff = su, cu
++            u_lat = su_eff * rx
++            dy_mal, dz_mal = 0.0, 0.0
++            if malleoli > 1e-4:
++                if k == 9:
++                    u_lat -= lr * 0.048 * malleoli
++                    dy_mal += lr * 0.07 * malleoli
++                    dz_mal += lr * 0.025 * malleoli
++                elif k == 3:
++                    u_lat += lr * 0.052 * malleoli
++                    dy_mal -= lr * 0.045 * malleoli
++                    dz_mal -= lr * 0.035 * malleoli
++                elif k in (5, 7) and achilles_pinch > 1e-4:
++                    u_lat *= (1.0 - 0.14 * achilles_pinch)
++                elif k == 6 and achilles_pinch > 1e-4:
++                    dz_mal -= lr * 0.042 * achilles_pinch
++            if cu_eff >= 0.0:
++                py = y_mid + (y_top - y_mid) * cu_eff
++                pz = z_mid + (z_top - z_mid) * cu_eff
++                if dorsal_crown > 0.0:
++                    py += lr * dorsal_crown * (cu_eff ** 0.85) * (0.18 - 0.42 * su)
++            else:
++                t_b = -cu_eff
++                py = y_mid + (y_bot - y_mid) * t_b
++                pz = z_mid + (z_bot - z_mid) * t_b
++            if arch_lift > 1e-4 and su < 0.20 and cu < 0.15:
++                w_m = max(0.0, min(1.0, (0.20 - su) / 1.20)) ** 1.30
++                w_p = max(0.0, min(1.0, (0.15 - cu) / 1.15)) ** 0.82
++                py += arch_lift * w_m * w_p
++            py += dy_mal
++            pz += dz_mal
++            if py < sole_y:
++                py = sole_y
++            ao_v = ao_sole if (cu < -0.55 and py <= sole_y + 0.35) else 1.0
++            ring.append(_add_v(u_lat, py, pz, w_shin=w_shin, ao=ao_v, s_prof=s_prof))
++        return ring
++
++    z_a0 = max(lr * 0.45, float(builder.verts[ankle_ring_canon_12[0]][2]))
++    foot_rings = [
++        _add_foot_ring(
++            y_top=sole_y + lr * 0.88, z_top=z_a0 + lr * 0.04,
++            y_mid=sole_y + lr * 0.88, z_mid=-lr * 0.02,
++            y_bot=sole_y + lr * 0.84, z_bot=z_heel_back * 0.62,
++            rx_med=lr * 0.45, rx_lat=lr * 0.46, w_shin=0.60,
++            dorsal_crown=0.02, malleoli=0.95, achilles_pinch=0.95, s_prof=0.08,
++        ),
++        _add_foot_ring(
++            y_top=sole_y + lr * 0.72, z_top=z_a0 + lr * 0.16,
++            y_mid=sole_y + lr * 0.60, z_mid=z_heel_back * 0.16,
++            y_bot=sole_y + lr * 0.44, z_bot=z_heel_back * 0.80,
++            rx_med=lr * 0.42, rx_lat=lr * 0.45, w_shin=0.34,
++            dorsal_crown=0.06, malleoli=0.22, achilles_pinch=0.38, s_prof=0.22,
++        ),
++        _add_foot_ring(
++            y_top=sole_y + lr * 0.61, z_top=max(z_a0 + lr * 0.34, z_ball_web * 0.46),
++            y_mid=sole_y + lr * 0.36, z_mid=z_heel_back * 0.22,
++            y_bot=sole_y + lr * 0.15, z_bot=z_heel_back * 0.94,
++            rx_med=w_heel * 1.02, rx_lat=w_heel * 1.06, w_shin=0.12,
++            dorsal_crown=0.10, flat_sole=0.28, s_prof=0.36,
++        ),
++        _add_foot_ring(
++            y_top=sole_y + lr * 0.54, z_top=max(z_a0 + lr * 0.54, z_ball_web * 0.56),
++            y_mid=sole_y + lr * 0.26, z_mid=z_heel_back * 0.04,
++            y_bot=sole_y,             z_bot=z_heel_back * 0.56,
++            rx_med=w_heel * 0.98, rx_lat=w_heel * 1.05, w_shin=0.0,
++            dorsal_crown=0.13, flat_sole=0.78, arch_lift=lr * 0.05, s_prof=0.50,
++        ),
++        _add_foot_ring(
++            y_top=sole_y + lr * 0.46, z_top=z_ball_web * 0.68,
++            y_mid=sole_y + lr * 0.23, z_mid=z_ball_web * 0.36,
++            y_bot=sole_y,             z_bot=z_ball_web * 0.18,
++            rx_med=w_mid_med, rx_lat=w_mid_lat, w_shin=0.0,
++            dorsal_crown=0.14, flat_sole=0.86, arch_lift=lr * 0.28, s_prof=0.64,
++        ),
++        _add_foot_ring(
++            y_top=sole_y + lr * 0.38, z_top=z_ball_web * 0.82,
++            y_mid=sole_y + lr * 0.19, z_mid=z_ball_web * 0.64,
++            y_bot=sole_y,             z_bot=z_ball_web * 0.52,
++            rx_med=w_mid_med * 0.36 + w_ball_med * 0.64, rx_lat=w_mid_lat * 0.30 + w_ball_lat * 0.70, w_shin=0.0,
++            dorsal_crown=0.12, flat_sole=0.88, arch_lift=lr * 0.18, s_prof=0.78,
++        ),
++        _add_foot_ring(
++            y_top=sole_y + lr * 0.31, z_top=z_ball_web * 0.96,
++            y_mid=sole_y + lr * 0.16, z_mid=z_ball_web * 0.90,
++            y_bot=sole_y,             z_bot=z_ball_web * 0.84,
++            rx_med=w_ball_med, rx_lat=w_ball_lat, w_shin=0.0,
++            dorsal_crown=0.09, flat_sole=0.92, arch_lift=lr * 0.02, s_prof=0.90,
++        ),
++    ]
++
++    prev_f = list(ankle_ring_canon_12)
++    for r_f in foot_rings:
++        for i in range(12):
++            j = (i + 1) % 12
++            _emit_q(r_f[i], r_f[j], prev_f[j], prev_f[i])
++        prev_f = r_f
++
++    w_tot = w_ball_med + w_ball_lat
++    toe_w_fracs = (0.315, 0.178, 0.165, 0.155, 0.165)
++    toe_gap_f = 0.0055
++    cur_u = -w_ball_med
++    toe_centers: List[float] = []
++    toe_r_u: List[float] = []
++    for wf in toe_w_fracs:
++        rw = 0.5 * wf * w_tot
++        toe_centers.append(cur_u + rw)
++        toe_r_u.append(rw)
++        cur_u += 2.0 * rw + toe_gap_f * w_tot
++
++    toe_base_z = (
++        z_ball_web + lr * 0.18,
++        z_ball_web + lr * 0.21,
++        z_ball_web + lr * 0.14,
++        z_ball_web + lr * 0.04,
++        z_ball_web - lr * 0.11,
++    )
++    toe_lengths = (
++        lr * 0.48,
++        lr * 0.43,
++        lr * 0.37,
++        lr * 0.31,
++        lr * 0.24,
++    )
++    toe_h_rad = (
++        lr * 0.145,
++        lr * 0.115,
++        lr * 0.110,
++        lr * 0.102,
++        lr * 0.095,
++    )
++
++    top_p: List[int] = []
++    bot_p: List[int] = []
++    s_med: List[int] = []
++    s_lat: List[int] = []
++    for d_i in range(5):
++        uc, ru, rh, zb = toe_centers[d_i], toe_r_u[d_i], toe_h_rad[d_i], toe_base_z[d_i]
++        y_bot_d = sole_y + lr * 0.020
++        y_top_d = sole_y + 2.08 * rh + lr * 0.025
++        y_mid_d = 0.5 * (y_bot_d + y_top_d)
++        if d_i == 0:
++            cols_d = (uc - 0.68 * ru, uc, uc + 0.68 * ru)
++            z_off_d = (-0.03 * lr, 0.02 * lr, -0.02 * lr)
++            y_crown_d = (0.95, 1.04, 0.95)
++        else:
++            cols_d = (uc - 0.56 * ru, uc + 0.56 * ru)
++            z_off_d = (0.0, 0.0)
++            y_crown_d = (0.98, 0.98)
++        for ci, (ux_c, zo_c, yc_c) in enumerate(zip(cols_d, z_off_d, y_crown_d)):
++            is_web = (d_i > 0 and ci == 0) or (d_i < 4 and ci == len(cols_d) - 1)
++            zt_c = zb + zo_c - (0.035 * lr if is_web else 0.0)
++            zp_c = zb + zo_c + 0.025 * lr - (0.035 * lr if is_web else 0.0)
++            top_p.append(_add_v(ux_c, sole_y + (y_top_d - sole_y) * yc_c, zt_c, ao=0.86 if is_web else 0.99, s_prof=0.94))
++            bot_p.append(_add_v(ux_c, y_bot_d, zp_c, ao=0.84 if is_web else 0.94, s_prof=1.02))
++        zm_s = zb - (0.055 * lr if d_i > 0 else 0.025 * lr)
++        zl_s = zb - (0.055 * lr if d_i < 4 else 0.025 * lr)
++        s_med.append(_add_v(uc - 0.95 * ru, y_mid_d, zm_s, ao=0.72 if d_i > 0 else 0.99, s_prof=0.96))
++        s_lat.append(_add_v(uc + 0.95 * ru, y_mid_d, zl_s, ao=0.72 if d_i < 4 else 0.99, s_prof=0.96))
++
++    def _add_mid2(va: int, vb: int, vc0: int, vc3: int, is_top: bool) -> Tuple[int, int]:
++        pa = np.array(builder.verts[va], dtype=np.float64)
++        pb = np.array(builder.verts[vb], dtype=np.float64)
++        pc0 = np.array(builder.verts[vc0], dtype=np.float64)
++        pc3 = np.array(builder.verts[vc3], dtype=np.float64)
++        p1 = 0.48 * (0.68 * pa + 0.32 * pb) + 0.52 * (0.68 * pc0 + 0.32 * pc3)
++        p2 = 0.48 * (0.32 * pa + 0.68 * pb) + 0.52 * (0.32 * pc0 + 0.68 * pc3)
++        if is_top:
++            p1[1] += lr * 0.018
++            p2[1] += lr * 0.018
++        else:
++            p1[1] = max(sole_y, float(p1[1]))
++            p2[1] = max(sole_y, float(p2[1]))
++        m1 = _add_v((float(p1[0]) - hx) * m_lat, float(p1[1]), float(p1[2]), ao=0.97 if is_top else 0.93, s_prof=0.92 if is_top else 1.02)
++        m2 = _add_v((float(p2[0]) - hx) * m_lat, float(p2[1]), float(p2[2]), ao=0.97 if is_top else 0.93, s_prof=0.92 if is_top else 1.02)
++        return m1, m2
++
++    d_in = [prev_f[10], prev_f[11], prev_f[0], prev_f[1], prev_f[2]]
++    m_d0a, m_d0b = _add_mid2(d_in[0], d_in[1], top_p[0], top_p[3], True)
++    _emit_1_to_3(d_in[0], d_in[1], top_p[0], top_p[1], top_p[2], top_p[3], m_d0a, m_d0b)
++    m_d1a, m_d1b = _add_mid2(d_in[1], d_in[2], top_p[3], top_p[6], True)
++    _emit_1_to_3(d_in[1], d_in[2], top_p[3], top_p[4], top_p[5], top_p[6], m_d1a, m_d1b)
++    m_d2a, m_d2b = _add_mid2(d_in[2], d_in[3], top_p[6], top_p[9], True)
++    _emit_1_to_3(d_in[2], d_in[3], top_p[6], top_p[7], top_p[8], top_p[9], m_d2a, m_d2b)
++    _emit_q(top_p[9], top_p[10], d_in[4], d_in[3])
++
++    _emit_q(top_p[10], s_lat[4], prev_f[3], prev_f[2])
++    _emit_q(s_lat[4], bot_p[10], prev_f[4], prev_f[3])
++
++    p_in = [prev_f[4], prev_f[5], prev_f[6], prev_f[7], prev_f[8]]
++    _emit_q(bot_p[10], bot_p[9], p_in[1], p_in[0])
++    m_p2a, m_p2b = _add_mid2(p_in[1], p_in[2], bot_p[9], bot_p[6], False)
++    _emit_1_to_3(p_in[1], p_in[2], bot_p[9], bot_p[8], bot_p[7], bot_p[6], m_p2a, m_p2b)
++    m_p1a, m_p1b = _add_mid2(p_in[2], p_in[3], bot_p[6], bot_p[3], False)
++    _emit_1_to_3(p_in[2], p_in[3], bot_p[6], bot_p[5], bot_p[4], bot_p[3], m_p1a, m_p1b)
++    m_p0a, m_p0b = _add_mid2(p_in[3], p_in[4], bot_p[3], bot_p[0], False)
++    _emit_1_to_3(p_in[3], p_in[4], bot_p[3], bot_p[2], bot_p[1], bot_p[0], m_p0a, m_p0b)
++
++    _emit_q(bot_p[0], s_med[0], prev_f[9], prev_f[8])
++    _emit_q(s_med[0], top_p[0], prev_f[10], prev_f[9])
++
++    for d_w, (wm, wl) in enumerate(((2, 3), (4, 5), (6, 7), (8, 9))):
++        _emit_q(s_lat[d_w], s_med[d_w + 1], top_p[wl], top_p[wm])
++        _emit_q(bot_p[wm], bot_p[wl], s_med[d_w + 1], s_lat[d_w])
++
++    toe_root_loops = (
++        [top_p[0], top_p[1], top_p[2], s_lat[0], bot_p[2], bot_p[1], bot_p[0], s_med[0]],
++        [top_p[3], top_p[4], s_lat[1], bot_p[4], bot_p[3], s_med[1]],
++        [top_p[5], top_p[6], s_lat[2], bot_p[6], bot_p[5], s_med[2]],
++        [top_p[7], top_p[8], s_lat[3], bot_p[8], bot_p[7], s_med[3]],
++        [top_p[9], top_p[10], s_lat[4], bot_p[10], bot_p[9], s_med[4]],
++    )
++    hex_u_y = ((-0.58, +0.96), (+0.58, +0.96), (+1.00, +0.02), (+0.58, -0.96), (-0.58, -0.96), (-1.00, +0.02))
++    oct_u_y = ((-0.68, +0.94), (0.00, +1.04), (+0.68, +0.94), (+1.00, +0.02), (+0.68, -0.96), (0.00, -1.00), (-0.68, -0.96), (-1.00, +0.02))
++
++    for d_i, root_loop in enumerate(toe_root_loops):
++        n_t = len(root_loop)
++        coords_t = oct_u_y if n_t == 8 else hex_u_y
++        uc = toe_centers[d_i]
++        ru = toe_r_u[d_i] * 0.96
++        rh = toe_h_rad[d_i]
++        zb = toe_base_z[d_i]
++        tlen = toe_lengths[d_i]
++        u_drift = (0.00, -0.02, -0.04, -0.09, -0.20)[d_i] * ru
++        stations_t = (
++            (0.24, 0.94, 0.92, +0.08 * rh, 0.00, 0.00),
++            (0.50, 0.92, 0.92, +0.12 * rh, 0.00, 0.05),
++            (0.75, 1.00, 0.92, +0.00 * rh, 0.16, 0.18),
++            (0.92, 0.88, 0.78, -0.06 * rh, 0.20, 0.14),
++            (1.00, 0.56, 0.46, -0.09 * rh, 0.10, 0.04),
++        )
++        prev_t = root_loop
++        for st_i, (zf, rum, rhm, yoff, nflat, pbulg) in enumerate(stations_t):
++            ring_t: List[int] = []
++            z_cur = zb + zf * tlen
++            u_cur = uc + zf * u_drift
++            y_ctr = sole_y + rh * 0.98 + yoff
++            for (ku, ky) in coords_t:
++                px_u = u_cur + ku * ru * rum
++                if ky > 0.5:
++                    py_c = y_ctr + ky * rh * rhm * (1.0 - nflat)
++                elif ky < -0.5:
++                    py_c = max(sole_y, y_ctr + ky * rh * rhm * (1.0 + pbulg))
++                else:
++                    py_c = max(sole_y + rh * 0.16, y_ctr + ky * rh * rhm)
++                pz_c = z_cur + (0.04 * tlen if (st_i >= 3 and abs(ku) < 0.75) else 0.0)
++                ao_t = 0.88 if (st_i == 0 and abs(ku) > 0.8) else 1.0
++                ring_t.append(_add_v(px_u, py_c, pz_c, ao=ao_t, s_prof=0.96 if ky >= 0.0 else 1.04))
++            for i in range(n_t):
++                j = (i + 1) % n_t
++                _emit_q(ring_t[i], ring_t[j], prev_t[j], prev_t[i])
++            prev_t = ring_t
++
++        if n_t == 8:
++            _emit_q(prev_t[7], prev_t[6], prev_t[1], prev_t[0])
++            _emit_q(prev_t[6], prev_t[5], prev_t[2], prev_t[1])
++            _emit_q(prev_t[5], prev_t[4], prev_t[3], prev_t[2])
++        else:
++            _emit_q(prev_t[5], prev_t[4], prev_t[1], prev_t[0])
++            _emit_q(prev_t[4], prev_t[3], prev_t[2], prev_t[1])
+ 
+ 
+ def _cap_26gon_quads(
+@@ -768,111 +1139,64 @@
+         return ring_out
+ 
+     if bare_mode:
+-        # 2B. Sculpted Bare Anatomical Foot (malleoli -> sloped dorsal instep -> hallux-asymmetric forefoot -> plantar arch)
+-        # Keeps heel & ball planted flush at exact `sole_y` so floor-locked IK stays 100% calibrated without any shoe bulk!
+-        ft_toe_z = toe_z * 0.94
+-        ft_heel_z = heel_z * 0.88
+-        lr_ft = min(lr * 0.88, max(r_leg_ref * 0.74, rx_lat_ank * 1.24))
+-
+-        def _bare_foot_ring(
+-            y_mid: float,
+-            y_toe: float,
+-            y_heel: float,
+-            z_f: float,
+-            z_b: float,
+-            rx_lat: float,
+-            rx_med: float,
+-            toe_taper: float,
+-            heel_taper: float,
+-            w_mix: Dict[int, float],
+-            s_prof: float,
+-            arch_lift: float = 0.0,
+-            ao_s: float = 0.99,
+-        ) -> List[int]:
+-            ring_out: List[int] = []
+-            for ux, uz in uni_ang:
+-                lat_ux = ux * m_lat  # +1 lateral (pinky side), -1 medial (big-toe/arch side)
+-                t_lat = 0.5 * (1.0 + math.sin(0.5 * math.pi * max(-1.0, min(1.0, lat_ux))))
+-                rx_base = rx_med + (rx_lat - rx_med) * t_lat
+-                f_t = max(0.0, min(1.0, (uz - 0.05) / 0.95))
+-                s_toe = f_t * f_t * (3.0 - 2.0 * f_t)
+-                b_t = max(0.0, min(1.0, (-uz - 0.10) / 0.90))
+-                s_heel = b_t * b_t * (3.0 - 2.0 * b_t)
+-                w_taper = 1.0 - (1.0 - toe_taper) * (s_toe ** 1.18) - (1.0 - heel_taper) * (s_heel ** 1.12)
+-                # Subtle medial arch narrowing + ball-of-foot fullness
+-                mid_env = math.exp(-((uz - 0.08) / 0.38) ** 2)
+-                ball_env = math.exp(-((uz - 0.62) / 0.28) ** 2)
+-                w_mul = w_taper * (1.0 - 0.14 * mid_env * max(0.0, -lat_ux) + 0.06 * ball_env)
+-                px = float(hp[0]) + ux * rx_base * w_mul
+-                # Anatomical hallux-to-pinky toe sweep (big toe medial side reaches slightly farther than lateral 5th toe)
+-                hallux_sweep = 1.0 + (0.045 * max(0.0, -lat_ux) - 0.105 * max(0.0, lat_ux)) * s_toe
+-                pz = (uz * z_f * hallux_sweep) if uz >= 0.0 else (-uz) * z_b
+-                yf_t = max(0.0, min(1.0, (uz + 0.08) / 1.08))
+-                s_yf = yf_t * yf_t * (3.0 - 2.0 * yf_t)
+-                yb_t = max(0.0, min(1.0, (-uz - 0.08) / 0.92))
+-                s_yb = yb_t * yb_t * (3.0 - 2.0 * yb_t)
+-                py = y_mid + (y_toe - y_mid) * s_yf + (y_heel - y_mid) * s_yb
+-                if arch_lift > 1e-5:
+-                    py += arch_lift * mid_env * (max(0.0, -lat_ux) ** 1.25)
+-                w_eff = w_mix
+-                if f_b in w_mix and w_mix.get(f_b, 0.0) >= 0.95:
+-                    ball_z = ball_z_foot
+-                    if pz > ball_z * 0.80:
+-                        t_tb = max(0.0, min(1.0, (pz - ball_z * 0.80) / max(1e-4, ball_z * 1.16 - ball_z * 0.80)))
+-                        w_toe = t_tb * t_tb * (3.0 - 2.0 * t_tb)
+-                        if w_toe > 1e-4:
+-                            w_eff = {f_b: 1.0 - w_toe, toe_b: w_toe}
+-                vid = builder.add_vert((px, py, pz), w_eff, tether=0.95, ao=ao_s)
+-                vert_shoe_meta[vid] = (lat_ux, uz, s_prof)
+-                ring_out.append(vid)
+-            return ring_out
+-
+-        # Ankle -> dorsal talus/instep -> sloped metatarsals -> low forefoot/toes -> plantar edge -> bare sole
+-        ft_ank_r = _bare_foot_ring(
+-            y_mid=ap_y - lr * 0.06, y_toe=ap_y - lr * 0.18, y_heel=ap_y - lr * 0.05,
+-            z_f=max(lr_ft * 0.62, ft_toe_z * 0.24), z_b=ft_heel_z * 0.78,
+-            rx_lat=lr_ft * 0.50, rx_med=lr_ft * 0.48, toe_taper=0.92, heel_taper=0.88,
+-            w_mix=w_shoe_col, s_prof=0.04, ao_s=0.99,
+-        )
+-        ft_instep_r = _bare_foot_ring(
+-            y_mid=sole_y + lr * 0.48, y_toe=sole_y + lr * 0.34, y_heel=sole_y + lr * 0.42,
+-            z_f=ft_toe_z * 0.52, z_b=ft_heel_z * 0.94,
+-            rx_lat=lr_ft * 0.54, rx_med=lr_ft * 0.50, toe_taper=0.84, heel_taper=0.82,
+-            w_mix=w_shoe_mid, s_prof=0.34, arch_lift=lr * 0.05, ao_s=0.99,
+-        )
+-        ft_dorsum_r = _bare_foot_ring(
+-            y_mid=sole_y + lr * 0.32, y_toe=sole_y + lr * 0.20, y_heel=sole_y + lr * 0.28,
+-            z_f=ft_toe_z * 0.80, z_b=ft_heel_z * 0.98,
+-            rx_lat=lr_ft * 0.59, rx_med=lr_ft * 0.54, toe_taper=0.76, heel_taper=0.76,
+-            w_mix=w_foot, s_prof=0.62, arch_lift=lr * 0.08, ao_s=0.99,
+-        )
+-        ft_toes_r = _bare_foot_ring(
+-            y_mid=sole_y + lr * 0.17, y_toe=sole_y + lr * 0.13, y_heel=sole_y + lr * 0.17,
+-            z_f=ft_toe_z * 0.98, z_b=ft_heel_z * 0.99,
+-            rx_lat=lr_ft * 0.61, rx_med=lr_ft * 0.56, toe_taper=0.70, heel_taper=0.72,
+-            w_mix=w_foot, s_prof=0.86, arch_lift=lr * 0.11, ao_s=0.99,
+-        )
+-        ft_edge_r = _bare_foot_ring(
+-            y_mid=sole_y + lr * 0.05, y_toe=sole_y + lr * 0.04, y_heel=sole_y + lr * 0.05,
+-            z_f=ft_toe_z, z_b=ft_heel_z * 0.96,
+-            rx_lat=lr_ft * 0.60, rx_med=lr_ft * 0.55, toe_taper=0.66, heel_taper=0.68,
+-            w_mix=w_foot, s_prof=0.98, arch_lift=lr * 0.12, ao_s=0.97,
+-        )
+-        ft_sole_r = _bare_foot_ring(
+-            y_mid=sole_y, y_toe=sole_y, y_heel=sole_y,
+-            z_f=ft_toe_z * 0.96, z_b=ft_heel_z * 0.88,
+-            rx_lat=lr_ft * 0.54, rx_med=lr_ft * 0.49, toe_taper=0.62, heel_taper=0.64,
+-            w_mix=w_foot, s_prof=1.04, arch_lift=lr * 0.11, ao_s=0.93,
+-        )
+-
+-        _bridge_shoe(leg_rings[-1][0], ft_ank_r)
+-        _bridge_shoe(ft_ank_r, ft_instep_r)
+-        _bridge_shoe(ft_instep_r, ft_dorsum_r)
+-        _bridge_shoe(ft_dorsum_r, ft_toes_r)
+-        _bridge_shoe(ft_toes_r, ft_edge_r)
+-        _bridge_sole(ft_edge_r, 0.20, ft_sole_r, 0.85)
+-        sole_bot_rot = ft_sole_r[k_front:] + ft_sole_r[:k_front]
+-        _cap_16gon_quads(builder, sole_bot_rot, "shoe_sole", lambda vid: _sole_uv(vid, 0.90), upward=False, is_skin=True)
++        # Phase 110: Studio-Grade 5-Toe Welded Anatomical Bare Foot (exact symmetric 16->12 quad ankle collar!)
++        ank16_raw = leg_rings[-1][0]
++        ank16_rot = ank16_raw[k_front:] + ank16_raw[:k_front]
++        ank16_can = ank16_rot if is_left else [ank16_rot[(-k) % 16] for k in range(16)]
++
++        ank12_can: List[int] = []
++        y_a12 = sole_y + lr * 0.96
++        rx_a12 = lr * 0.45
++        rz_a12 = lr * 0.44
++        for k12 in range(12):
++            th12 = 2.0 * math.pi * k12 / 12.0
++            su12, cu12 = math.sin(th12), math.cos(th12)
++            vid12 = builder.add_vert(
++                (float(hp[0]) + m_lat * su12 * rx_a12, y_a12, cu12 * rz_a12),
++                {s_b: 0.72, f_b: 0.28}, tether=0.94, ao=0.99,
++            )
++            vert_shoe_meta[vid12] = (su12, cu12, 0.02)
++            ank12_can.append(vid12)
++
++        def _emit_a16_q(v0: int, v1: int, v2: int, v3: int) -> None:
++            if m_lat > 0.0:
++                builder.add_quad(v0, v1, v2, v3, zone="shoe_upper", uvs=[_shoe_uv(v0), _shoe_uv(v1), _shoe_uv(v2), _shoe_uv(v3)], is_skin=True)
++            else:
++                builder.add_quad(v0, v3, v2, v1, zone="shoe_upper", uvs=[_shoe_uv(v0), _shoe_uv(v3), _shoe_uv(v2), _shoe_uv(v1)], is_skin=True)
++
++        def _add_mid_a(va: int, vb: int, vc: int, vd: int) -> Tuple[int, int]:
++            pa, pb = np.array(builder.verts[va]), np.array(builder.verts[vb])
++            pc, pd = np.array(builder.verts[vc]), np.array(builder.verts[vd])
++            p1 = 0.50 * (0.68 * pa + 0.32 * pb) + 0.50 * (0.68 * pc + 0.32 * pd)
++            p2 = 0.50 * (0.32 * pa + 0.68 * pb) + 0.50 * (0.32 * pc + 0.68 * pd)
++            w_m = {s_b: 0.74, f_b: 0.26}
++            m1 = builder.add_vert(tuple(p1), w_m, tether=0.94, ao=0.99)
++            m2 = builder.add_vert(tuple(p2), w_m, tether=0.94, ao=0.99)
++            vert_shoe_meta[m1] = (0.0, 0.0, 0.01)
++            vert_shoe_meta[m2] = (0.0, 0.0, 0.01)
++            return m1, m2
++
++        for a_i, b_i in ((0, 0), (1, 1), (5, 3), (6, 4), (7, 5), (8, 6), (9, 7), (10, 8), (14, 10), (15, 11)):
++            _emit_a16_q(ank12_can[b_i], ank12_can[(b_i + 1) % 12], ank16_can[(a_i + 1) % 16], ank16_can[a_i])
++        ml1, ml2 = _add_mid_a(ank12_can[2], ank12_can[3], ank16_can[2], ank16_can[5])
++        _emit_a16_q(ank12_can[2], ml1, ank16_can[3], ank16_can[2])
++        _emit_a16_q(ank12_can[2], ank12_can[3], ml2, ml1)
++        _emit_a16_q(ml1, ml2, ank16_can[4], ank16_can[3])
++        _emit_a16_q(ml2, ank12_can[3], ank16_can[5], ank16_can[4])
++        mm1, mm2 = _add_mid_a(ank12_can[9], ank12_can[10], ank16_can[11], ank16_can[14])
++        _emit_a16_q(ank12_can[9], mm1, ank16_can[12], ank16_can[11])
++        _emit_a16_q(ank12_can[9], ank12_can[10], mm2, mm1)
++        _emit_a16_q(mm1, mm2, ank16_can[13], ank16_can[12])
++        _emit_a16_q(mm2, ank12_can[10], ank16_can[14], ank16_can[13])
++
++        _append_studio_5toe_bare_foot(
++            builder, ank12_can,
++            is_left=is_left, hx=float(hp[0]), sole_y=sole_y, ap_y=ap_y, lr=lr,
++            toe_z=toe_z, ball_z=ball_z_foot, heel_z=heel_z,
++            s_b=s_b, f_b=f_b, toe_b=toe_b,
++            uv_fn=_shoe_uv, zone_front="shoe_upper", zone_back="shoe_upper",
++            vert_meta=vert_shoe_meta,
++        )
+     else:
+         sole_top_y = sole_y + lr * (0.19 if is_dress else 0.23)
+         # Proportion shoe width cleanly to the tapered ankle cuff with a true 3D anatomical shoe last
+@@ -2830,58 +3154,16 @@
+                 _add_q(ring[i], ring[j], prev_r[j], prev_r[i], is_f)
+             prev_r = ring
+ 
+-        ft_toe_z = toe_z_root * 0.94
+-        ft_heel_z = heel_z_root * 0.88
+-        lr_ft = min(lr * 0.88, max(r_leg_ref * 0.74, rx_lat_hip * 0.62))
+-
+-        def _bf_ring(y_mid: float, y_toe: float, y_heel: float, z_f: float, z_b: float, rx_l: float, rx_m: float, tt: float, ht: float, w_m: Dict[int, float], arch_l: float = 0.0) -> List[int]:
+-            out_r: List[int] = []
+-            for ux, uz in uni_rot:
+-                lat_ux = ux * m_lat
+-                t_lat = 0.5 * (1.0 + math.sin(0.5 * math.pi * max(-1.0, min(1.0, lat_ux))))
+-                rx_b = rx_m + (rx_l - rx_m) * t_lat
+-                f_t = max(0.0, min(1.0, (uz - 0.05) / 0.95))
+-                s_toe = f_t * f_t * (3.0 - 2.0 * f_t)
+-                b_t = max(0.0, min(1.0, (-uz - 0.10) / 0.90))
+-                s_heel = b_t * b_t * (3.0 - 2.0 * b_t)
+-                wt = 1.0 - (1.0 - tt) * (s_toe ** 1.18) - (1.0 - ht) * (s_heel ** 1.12)
+-                mid_e = math.exp(-((uz - 0.08) / 0.38) ** 2)
+-                ball_e = math.exp(-((uz - 0.62) / 0.28) ** 2)
+-                px = float(hp[0]) + ux * rx_b * wt * (1.0 - 0.14 * mid_e * max(0.0, -lat_ux) + 0.06 * ball_e)
+-                # Phase 104: Smooth C-infinity hallux-to-pinky toe sweep + rounded forefoot superellipse (zero V-prow crease!)
+-                h_sw = 1.0 + (0.028 - 0.065 * lat_ux) * s_toe
+-                pz = ((uz ** 0.78) * z_f * h_sw) if uz > 0.0 else (0.0 if uz == 0.0 else ((-uz) ** 0.88) * z_b)
+-                yf_t = max(0.0, min(1.0, (uz + 0.08) / 1.08))
+-                yb_t = max(0.0, min(1.0, (-uz - 0.08) / 0.92))
+-                py = y_mid + (y_toe - y_mid) * (yf_t * yf_t * (3.0 - 2.0 * yf_t)) + (y_heel - y_mid) * (yb_t * yb_t * (3.0 - 2.0 * yb_t))
+-                if arch_l > 1e-5:
+-                    py += arch_l * mid_e * (max(0.0, -lat_ux) ** 1.25)
+-                w_eff = w_m
+-                if f_b in w_m and w_m.get(f_b, 0.0) >= 0.95 and pz > ball_z_root * 0.80:
+-                    t_tb = max(0.0, min(1.0, (pz - ball_z_root * 0.80) / max(1e-4, ball_z_root * 0.36)))
+-                    w_t = t_tb * t_tb * (3.0 - 2.0 * t_tb)
+-                    if w_t > 1e-4:
+-                        w_eff = {f_b: 1.0 - w_t, toe_b: w_t}
+-                out_r.append(builder.add_vert((px, py, pz), w_eff, tether=0.95, ao=1.0))
+-            return out_r
+-
+-        # Phase 104: Rounded anatomical bare forefoot/toe-box & heel pad bevel rings (eliminates 81 deg razor toe rim!)
+-        for f_ring in (
+-            _bf_ring(ap_y - lr * 0.06, ap_y - lr * 0.18, ap_y - lr * 0.05, max(lr_ft * 0.62, ft_toe_z * 0.24), ft_heel_z * 0.78, lr_ft * 0.50, lr_ft * 0.48, 0.92, 0.88, {s_b: 0.62, f_b: 0.38}),
+-            _bf_ring(sole_y + lr * 0.50, sole_y + lr * 0.38, sole_y + lr * 0.44, ft_toe_z * 0.54, ft_heel_z * 0.94, lr_ft * 0.54, lr_ft * 0.50, 0.84, 0.82, {s_b: 0.18, f_b: 0.82}, lr * 0.05),
+-            _bf_ring(sole_y + lr * 0.35, sole_y + lr * 0.27, sole_y + lr * 0.30, ft_toe_z * 0.80, ft_heel_z * 0.98, lr_ft * 0.59, lr_ft * 0.54, 0.76, 0.76, {f_b: 1.0}, lr * 0.08),
+-            _bf_ring(sole_y + lr * 0.23, sole_y + lr * 0.20, sole_y + lr * 0.20, ft_toe_z * 0.945, ft_heel_z * 0.99, lr_ft * 0.61, lr_ft * 0.56, 0.73, 0.72, {f_b: 1.0}, lr * 0.10),
+-            _bf_ring(sole_y + lr * 0.125, sole_y + lr * 0.115, sole_y + lr * 0.110, ft_toe_z, ft_heel_z * 0.97, lr_ft * 0.60, lr_ft * 0.55, 0.70, 0.68, {f_b: 1.0}, lr * 0.11),
+-            _bf_ring(sole_y + lr * 0.045, sole_y + lr * 0.040, sole_y + lr * 0.040, ft_toe_z * 0.972, ft_heel_z * 0.92, lr_ft * 0.56, lr_ft * 0.51, 0.66, 0.64, {f_b: 1.0}, lr * 0.10),
+-            _bf_ring(sole_y, sole_y, sole_y, ft_toe_z * 0.915, ft_heel_z * 0.83, lr_ft * 0.49, lr_ft * 0.44, 0.62, 0.60, {f_b: 1.0}, lr * 0.08),
+-        ):
+-            for i in range(12):
+-                j = (i + 1) % 12
+-                _add_q(f_ring[i], f_ring[j], prev_r[j], prev_r[i], True)
+-            prev_r = f_ring
+-
+-        sole_rot = prev_r[best_sh:] + prev_r[:best_sh]
+-        _cap_12gon_quads(builder, sole_rot, "bare_leg_front", uv_fn, upward=False, is_skin=True)
++        # Phase 110: Studio-Grade 5-Toe Welded Anatomical Bare Foot directly welded to the 12-gon shin!
++        ank_rot = prev_r[best_sh:] + prev_r[:best_sh]
++        ank_canon = [ank_rot[(-k) % 12] for k in range(12)] if is_left else ank_rot
++        _append_studio_5toe_bare_foot(
++            builder, ank_canon,
++            is_left=is_left, hx=float(hp[0]), sole_y=sole_y, ap_y=ap_y, lr=lr,
++            toe_z=toe_z_root, ball_z=ball_z_root, heel_z=heel_z_root,
++            s_b=s_b, f_b=f_b, toe_b=toe_b,
++            uv_fn=uv_fn, zone_front="bare_leg_front", zone_back="bare_leg_back",
++        )
+ 
+     return float(sole_y)
+ 

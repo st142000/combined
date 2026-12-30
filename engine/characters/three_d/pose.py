@@ -585,14 +585,15 @@ def evaluate_spline_and_helper_bones(
         hip_ext_back = max(0.0, math.atan2(float(-d_th_loc[2]), float(-d_th_loc[1])))
         hip_abd_lat = max(0.0, math.atan2(float(sx_l * d_th_loc[0]), float(-d_th_loc[1])))
 
-        # (a) Glute helper: 42% swing SLERP + subtle posterior fullness on sitting/squatting & back extension lift
+        # (a) Glute helper (Phase 109): 26% swing SLERP + convex posterior gluteus maximus fullness on flexion
+        # Anchors the upper/mid buttock cleanly to the sacrum so single-leg lifts & sits never hollow out the rear cheek!
         b_gh = BONE_INDEX[f"glute_helper_{sfx}"]
         if _is_auto(b_gh):
-            q_gh = normalize_quat(quat_mul(q_pel, slerp_quat(ident_q, q_th_sw, 0.42)))
+            q_gh = normalize_quat(quat_mul(q_pel, slerp_quat(ident_q, q_th_sw, 0.26)))
             p_gh = p_th + quat_rotate_vec(q_gh, rest.bone_heads[b_gh] - rest.bone_heads[b_th])
             if hip_flex_fwd > 0.12:
                 s_hf = math.sin(0.5 * min(2.2, hip_flex_fwd))
-                gl_shift = quat_rotate_vec(q_pel, np.array([0.0, -0.06 * lr * s_hf, -0.18 * lr * s_hf], dtype=np.float32))
+                gl_shift = quat_rotate_vec(q_pel, np.array([0.0, -0.02 * lr * s_hf, -0.26 * lr * s_hf], dtype=np.float32))
                 p_gh = p_gh + gl_shift
             elif hip_ext_back > 0.10:
                 s_ex = math.sin(min(1.2, hip_ext_back))
