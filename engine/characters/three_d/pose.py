@@ -489,7 +489,15 @@ def evaluate_spline_and_helper_bones(
     # 1. 5-Station Cubic Hermite Spine + 4-Station Cervical Neck Spline
     _hermite_spline_bone(BONE_INDEX["spine_lumbar_low"], BONE_INDEX["pelvis"], BONE_INDEX["spine_lower"], 0.50)
     _hermite_spline_bone(BONE_INDEX["spine_thoracic_mid"], BONE_INDEX["spine_lower"], BONE_INDEX["spine_chest"], 0.50)
-    _hermite_spline_bone(BONE_INDEX["neck_lower"], BONE_INDEX["spine_chest"], BONE_INDEX["neck"], 0.38)
+    # Phase 107A: Evaluate `neck_lower` directly below `neck` at C7 (zero 18u sternum lever arm!)
+    b_nl_i = BONE_INDEX["neck_lower"]
+    if _is_auto(b_nl_i):
+        b_sc_i = BONE_INDEX["spine_chest"]
+        b_nk_i = BONE_INDEX["neck"]
+        q_nl = slerp_quat(posed_quats[b_sc_i], posed_quats[b_nk_i], 0.44)
+        p_nl = posed_heads[b_nk_i] + quat_rotate_vec(q_nl, rest.bone_heads[b_nl_i] - rest.bone_heads[b_nk_i])
+        posed_heads[b_nl_i] = p_nl.astype(np.float32)
+        posed_quats[b_nl_i] = q_nl
     _hermite_spline_bone(BONE_INDEX["neck_upper"], BONE_INDEX["neck"], BONE_INDEX["head"], 0.52)
 
     ar = float(rest.arm_r)

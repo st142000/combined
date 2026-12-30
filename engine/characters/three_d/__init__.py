@@ -64,6 +64,13 @@ from .rbf_psd import (
     build_legs_rbf_psd_data,
     evaluate_rbf_driver_weights_numba,
 )
+from .volumetric_flesh import (
+    VolumetricFleshData,
+    apply_volumetric_flesh_and_self_collision_numba,
+    build_body_volumetric_flesh,
+    build_legs_volumetric_flesh,
+    evaluate_live_volumetric_flesh_anchors,
+)
 from .body import (
     BareBodyData,
     build_bare_anatomical_body,
@@ -266,6 +273,11 @@ __all__ = [
     "build_body_bone_colliders",
     "build_legs_bone_colliders",
     "evaluate_live_bone_colliders",
+    "VolumetricFleshData",
+    "apply_volumetric_flesh_and_self_collision_numba",
+    "build_body_volumetric_flesh",
+    "build_legs_volumetric_flesh",
+    "evaluate_live_volumetric_flesh_anchors",
     "RBFJointDriver",
     "RBFPoseSpaceData",
     "apply_rbf_psd_rest_numba",

@@ -3092,27 +3092,28 @@ def apply_welded_head_detail_and_harmonic_neck(
             mesh.bone_ids[vi, 0] = b_head
             mesh.bone_weights[vi, 0] = np.float32(1.0)
         else:
+            # Phase 107A: Smooth quadratic B-spline cervical partition across the 5-station chain
+            # (`spine_chest -> neck_lower -> neck -> neck_upper -> head`) — zero stationary-slope pinch rings!
             seg_f = t_c * 4.0
-            seg_i = min(3, int(seg_f))
-            u_s = seg_f - float(seg_i)
-            s_u = u_s * u_s * (3.0 - 2.0 * u_s)
-            w_a = 1.0 - s_u
-            w_b = s_u
-            if w_b > w_a:
-                mesh.bone_ids[vi, 0] = cerv_chain[seg_i + 1]
-                mesh.bone_weights[vi, 0] = np.float32(w_b)
-                if w_a > 1e-5:
-                    mesh.bone_ids[vi, 1] = cerv_chain[seg_i]
-                    mesh.bone_weights[vi, 1] = np.float32(w_a)
-            else:
-                mesh.bone_ids[vi, 0] = cerv_chain[seg_i]
-                mesh.bone_weights[vi, 0] = np.float32(w_a)
-                if w_b > 1e-5:
-                    mesh.bone_ids[vi, 1] = cerv_chain[seg_i + 1]
-                    mesh.bone_weights[vi, 1] = np.float32(w_b)
-            wsum = float(mesh.bone_weights[vi].sum())
-            if wsum > 1e-6:
-                mesh.bone_weights[vi] /= np.float32(wsum)
+            raw_c = [0.0, 0.0, 0.0, 0.0, 0.0]
+            for ci in range(5):
+                dist_c = abs(seg_f - float(ci))
+                if dist_c < 0.5:
+                    raw_c[ci] = 0.75 - dist_c * dist_c
+                elif dist_c < 1.5:
+                    t_b = 1.5 - dist_c
+                    raw_c[ci] = 0.5 * t_b * t_b
+            if seg_f < 0.5:
+                raw_c[0] += 0.5 * (0.5 - seg_f) * (0.5 - seg_f)
+            elif seg_f > 3.5:
+                raw_c[4] += 0.5 * (seg_f - 3.5) * (seg_f - 3.5)
+            c_ent = [(cerv_chain[ci], raw_c[ci]) for ci in range(5) if raw_c[ci] > 1e-5]
+            c_ent.sort(key=lambda kv: kv[1], reverse=True)
+            c_ent = c_ent[:4]
+            wsum = sum(v for _, v in c_ent) or 1.0
+            for slot, (bid, bw) in enumerate(c_ent):
+                mesh.bone_ids[vi, slot] = bid
+                mesh.bone_weights[vi, slot] = np.float32(bw / wsum)
 
 
 def _sample_body_neck_rim_polar(

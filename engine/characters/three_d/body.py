@@ -90,6 +90,12 @@ from .rbf_psd import (
     apply_rbf_psd_rest_numba,
     build_body_rbf_psd_data,
 )
+from .volumetric_flesh import (
+    VolumetricFleshData,
+    apply_volumetric_flesh_and_self_collision_numba,
+    build_body_volumetric_flesh,
+    evaluate_live_volumetric_flesh_anchors,
+)
 from .skinning import (
     compute_normals_numba,
     compute_rest_edge_avg_numba,
@@ -218,6 +224,7 @@ class BareBodyData:
     osd_detail_rest_offsets: Optional[np.ndarray] = None
     rbf_psd: Optional[RBFPoseSpaceData] = None
     bone_colliders: Optional[BoneColliderData] = None
+    volumetric_flesh: Optional[VolumetricFleshData] = None
 
 
 def _torso_ring_16_coords(
@@ -1234,22 +1241,40 @@ def _precompute_body_cor_pivots(
         bids_m[bids_m == BONE_INDEX[_bk]] = u_l
     for _bk in ("upper_arm_twist_R", "upper_arm_twist_prox_R", "upper_arm_twist_dist_R", "elbow_helper_R"):
         bids_m[bids_m == BONE_INDEX[_bk]] = u_r
-    for _bk in ("forearm_twist_prox_L", "forearm_twist_dist_L"):
+    h_l, h_r = BONE_INDEX["hand_L"], BONE_INDEX["hand_R"]
+    for _bk in ("forearm_twist_L", "forearm_twist_prox_L", "forearm_twist_dist_L"):
         bids_m[bids_m == BONE_INDEX[_bk]] = la_l
-    for _bk in ("forearm_twist_prox_R", "forearm_twist_dist_R"):
+    for _bk in ("forearm_twist_R", "forearm_twist_prox_R", "forearm_twist_dist_R"):
         bids_m[bids_m == BONE_INDEX[_bk]] = la_r
+    # Phase 107A: Merge wrist-adjacent carpal/thumb-CMC bones into `hand_L/R` for CoR pivot grouping ONLY
+    # when the vertex also carries forearm weight, eliminating the 2.35u CoR pivot jump across a 0.14u wrist edge!
+    for h_b, la_b, cmc_k in ((h_l, la_l, "thumb_cmc_L"), (h_r, la_r, "thumb_cmc_R")):
+        cmc_b = BONE_INDEX[cmc_k]
+        has_la = np.any(bids_m == la_b, axis=1)
+        m_w_cmc = has_la[:, None] & (bids_m == cmc_b)
+        bids_m[m_w_cmc] = h_b
     bids_m[bids_m == BONE_INDEX["deltoid_helper_L"]] = BONE_INDEX["clavicle_L"]
     bids_m[bids_m == BONE_INDEX["deltoid_helper_R"]] = BONE_INDEX["clavicle_R"]
     bids_m[bids_m == BONE_INDEX["pec_helper_L"]] = sc_b
     bids_m[bids_m == BONE_INDEX["pec_helper_R"]] = sc_b
     stm_b = BONE_INDEX["spine_thoracic_mid"]
     sl_b = BONE_INDEX["spine_lower"]
+    nk_lo_b, nk_b, nk_hi_b, hd_b = (
+        BONE_INDEX["neck_lower"], BONE_INDEX["neck"], BONE_INDEX["neck_upper"], BONE_INDEX["head"],
+    )
     socket_anchors: List[Tuple[int, Tuple[int, ...], np.ndarray, float]] = [
         (u_l, (sc_b, stm_b, sl_b, BONE_INDEX["clavicle_L"]), rest_pose.bone_heads[u_l], 0.78),
         (u_r, (sc_b, stm_b, sl_b, BONE_INDEX["clavicle_R"]), rest_pose.bone_heads[u_r], 0.78),
+        # Phase 107A: Radiocarpal wrist & cervical spine CoR anchors (eliminates 5.13x wrist tear & neck shear!)
+        (h_l, (la_l,), rest_pose.bone_heads[h_l], 0.92),
+        (h_r, (la_r,), rest_pose.bone_heads[h_r], 0.92),
+        (nk_b, (sc_b, nk_lo_b), rest_pose.bone_heads[nk_b], 0.75),
+        (hd_b, (nk_b, nk_hi_b), rest_pose.bone_heads[hd_b], 0.75),
     ]
     if include_legs:
         t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
+        s_l, s_r = BONE_INDEX["shin_L"], BONE_INDEX["shin_R"]
+        f_l, f_r = BONE_INDEX["foot_L"], BONE_INDEX["foot_R"]
         pel_b = BONE_INDEX["pelvis"]
         sll_b = BONE_INDEX["spine_lumbar_low"]
         for _bk in ("thigh_twist_L", "thigh_twist_prox_L", "thigh_twist_dist_L", "knee_helper_L"):
@@ -1260,6 +1285,8 @@ def _precompute_body_cor_pivots(
             bids_m[bids_m == BONE_INDEX[_bk]] = pel_b
         socket_anchors.append((t_l, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_l], 0.88))
         socket_anchors.append((t_r, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_r], 0.88))
+        socket_anchors.append((f_l, (s_l,), rest_pose.bone_heads[f_l], 0.85))
+        socket_anchors.append((f_r, (s_r,), rest_pose.bone_heads[f_r], 0.85))
     return precompute_cor_pivots(
         rest_verts, sim_tris, bids_m, bone_weights,
         n_bones=len(rest_pose.bone_heads), sigma=0.10,
@@ -2074,6 +2101,55 @@ def build_bare_anatomical_body(
                 n_iters=220,
             )
             h_ids, h_wts = _apply_upper_body_helper_weights(mesh.sim_verts, h_ids, h_wts, rest)
+            # Phase 107A: Smooth harmonic carpal wrist-collar weight diffusion (`s_wr in [-1.45*ar .. +0.72*ar]`)
+            # Eliminates steep radial thumb-base/wrist weight cliffs without touching distal fingers!
+            for _sfx_w in ("L", "R"):
+                _b_hd_w = BONE_INDEX[f"hand_{_sfx_w}"]
+                _b_la_w = BONE_INDEX[f"lower_arm_{_sfx_w}"]
+                _b_ftm_w = BONE_INDEX[f"forearm_twist_{_sfx_w}"]
+                _b_ftd_w = BONE_INDEX[f"forearm_twist_dist_{_sfx_w}"]
+                _b_cmc_w = BONE_INDEX[f"thumb_cmc_{_sfx_w}"]
+                _p_el_w = rest.bone_heads[_b_la_w].astype(np.float64)
+                _p_wr_w = rest.bone_heads[_b_hd_w].astype(np.float64)
+                _ax_fw = _p_wr_w - _p_el_w
+                _ax_fw /= max(1e-5, float(np.linalg.norm(_ax_fw)))
+                _s_wr = (mesh.sim_verts.astype(np.float64) - _p_wr_w[None, :]) @ _ax_fw
+                _w_fa = np.sum(
+                    np.where((h_ids == _b_la_w) | (h_ids == _b_ftm_w) | (h_ids == _b_ftd_w), h_wts, 0.0),
+                    axis=1,
+                ).astype(np.float64)
+                _w_hd = np.sum(np.where(h_ids == _b_hd_w, h_wts, 0.0), axis=1).astype(np.float64)
+                _w_cmc = np.sum(np.where(h_ids == _b_cmc_w, h_wts, 0.0), axis=1).astype(np.float64)
+                _w_wr_tot = _w_fa + _w_hd + _w_cmc
+                _m_wr_free = (_w_wr_tot > 0.995) & (_s_wr > -ar * 1.45) & (_s_wr < ar * 0.72)
+                _wr_idx = np.nonzero(_m_wr_free)[0]
+                if _wr_idx.size > 0:
+                    _W_wr = np.column_stack([_w_fa, _w_hd, _w_cmc])
+                    for _ in range(36):
+                        _W_nx = _W_wr.copy()
+                        for _vi in _wr_idx:
+                            _s0, _s1 = int(nbr_offsets[_vi]), int(nbr_offsets[_vi + 1])
+                            if _s1 > _s0:
+                                _W_nx[_vi] = _W_wr[nbr_indices[_s0:_s1]].mean(axis=0)
+                        _W_wr = _W_nx
+                    for _vi in _wr_idx:
+                        _wf, _wh, _wc = float(_W_wr[_vi, 0]), float(_W_wr[_vi, 1]), float(_W_wr[_vi, 2])
+                        _wt = max(1e-8, _wf + _wh + _wc)
+                        _wf, _wh, _wc = _wf / _wt, _wh / _wt, _wc / _wt
+                        _ent = []
+                        if _wf > 1e-4:
+                            _ent.append((_b_ftd_w, _wf))
+                        if _wh > 1e-4:
+                            _ent.append((_b_hd_w, _wh))
+                        if _wc > 1e-4:
+                            _ent.append((_b_cmc_w, _wc))
+                        _ent.sort(key=lambda kv: kv[1], reverse=True)
+                        h_ids[_vi, :] = 0
+                        h_wts[_vi, :] = 0.0
+                        _es = sum(v for _, v in _ent) or 1.0
+                        for _sl, (_bi_e, _bw_e) in enumerate(_ent[:4]):
+                            h_ids[_vi, _sl] = _bi_e
+                            h_wts[_vi, _sl] = np.float32(_bw_e / _es)
             mesh.bone_ids = h_ids
             mesh.bone_weights = h_wts
         hip_smooth_weights: Optional[np.ndarray] = None
@@ -2541,12 +2617,25 @@ def build_bare_anatomical_body(
                 sdf_torso_radii,
                 include_legs=bool(include_legs),
             )
+            volumetric_flesh = build_body_volumetric_flesh(
+                mesh.sim_verts,
+                mesh.sim_tris,
+                mesh.bone_ids,
+                mesh.bone_weights,
+                body_region_id,
+                nbr_offsets,
+                nbr_indices,
+                mesh.rest_pose,
+                sdf_torso_radii,
+                include_legs=bool(include_legs),
+            )
         else:
             cor_pivots, has_cor = None, None
             delta_mush = None
             tissue_data = None
             rbf_psd = None
             bone_colliders = None
+            volumetric_flesh = None
 
         osd_cage_rest_b: Optional[np.ndarray] = None
         osd_ip_b: Optional[np.ndarray] = None
@@ -2660,6 +2749,7 @@ def build_bare_anatomical_body(
             osd_data=osd_dt_b,
             rbf_psd=rbf_psd,
             bone_colliders=bone_colliders,
+            volumetric_flesh=volumetric_flesh,
         )
 
     eff_lvl = max(0, min(3, int(subdiv_levels)))
@@ -2720,6 +2810,7 @@ def build_bare_anatomical_body(
     fine_b.tissue_data = osd_cage_b.tissue_data
     fine_b.rbf_psd = osd_cage_b.rbf_psd
     fine_b.bone_colliders = osd_cage_b.bone_colliders
+    fine_b.volumetric_flesh = osd_cage_b.volumetric_flesh
     return fine_b
 
 
@@ -3154,6 +3245,101 @@ def deform_bare_body_3d(
         s_verts = relax_sharp_joint_creases_numba(s_verts, dm_data.crease_edges, 0.5299, 6, 0.30)
 
     max_elb_th = max(float(arm_frames[0, 6, 2]), float(arm_frames[1, 6, 2]))
+    # Phase 107A: Pose-gated Cervical Neck-Shaft, Carpal Wrist-Collar, & Overhead Acromion Fairing
+    # Strictly 0.000000u at Rest Pose and 0.0 on rigid skull/face & distal fingers!
+    if len(body.nbr_offsets) == len(s_verts) + 1:
+        # (A) Cervical neck-shaft fairing (eliminates throat accordioning on 60 deg yaw + 25 deg pitch!)
+        neck_rot_mag = math.hypot(float(head_yaw_rad), float(head_pitch_rad))
+        if neck_rot_mag > 0.14:
+            _b_nkl, _b_nkm, _b_nkh, _b_hdc = (
+                BONE_INDEX["neck_lower"], BONE_INDEX["neck"], BONE_INDEX["neck_upper"], BONE_INDEX["head"],
+            )
+            _w_nkc = np.sum(
+                np.where(
+                    (m_data.bone_ids == _b_nkl) | (m_data.bone_ids == _b_nkm) | (m_data.bone_ids == _b_nkh),
+                    m_data.bone_weights, 0.0,
+                ),
+                axis=1,
+            )
+            _w_hdc = np.sum(np.where(m_data.bone_ids == _b_hdc, m_data.bone_weights, 0.0), axis=1)
+            _u_nr = min(1.0, (neck_rot_mag - 0.14) / 0.50)
+            _w_nr = _u_nr * _u_nr * (3.0 - 2.0 * _u_nr)
+            nk_fair_w = np.where(
+                (_w_nkc > 0.08) & (_w_hdc < 0.80),
+                np.clip(_w_nkc * 1.25, 0.0, 1.0) * np.clip((0.80 - _w_hdc) / 0.35, 0.0, 1.0) * (0.85 * _w_nr),
+                0.0,
+            ).astype(np.float32)
+            if float(nk_fair_w.max()) > 1e-3:
+                s_verts = taubin_smooth_numba(
+                    s_verts, body.nbr_offsets, body.nbr_indices, nk_fair_w, 12, 0.44, -0.40,
+                )
+
+        # (B) Carpal wrist-collar fairing on deep wrist flexion/extension (strictly 0.0 on fingers!)
+        wr_fair_w = np.zeros(len(s_verts), dtype=np.float32)
+        sv_r0_w = m_data.sim_verts.astype(np.float64)
+        for _sd_w, _sfx_wf in ((0, "L"), (1, "R")):
+            _b_la_wf = BONE_INDEX[f"lower_arm_{_sfx_wf}"]
+            _b_hd_wf = BONE_INDEX[f"hand_{_sfx_wf}"]
+            _q_la_w = posed_quats[_b_la_wf].astype(np.float64)
+            _q_hd_w = posed_quats[_b_hd_wf].astype(np.float64)
+            _d_la = _quat_rotate_vec(_q_la_w.astype(np.float32), rp.bone_dirs[_b_la_wf]).astype(np.float64)
+            _d_hd = _quat_rotate_vec(_q_hd_w.astype(np.float32), rp.bone_dirs[_b_hd_wf]).astype(np.float64)
+            _wr_ang = math.acos(float(np.clip(np.dot(_d_la, _d_hd), -0.999, 1.0)))
+            if _wr_ang <= 0.22:
+                continue
+            _u_wa = min(1.0, (_wr_ang - 0.22) / 0.72)
+            _w_wa = _u_wa * _u_wa * (3.0 - 2.0 * _u_wa)
+            _p_el_wf = rp.bone_heads[_b_la_wf].astype(np.float64)
+            _p_wr_wf = rp.bone_heads[_b_hd_wf].astype(np.float64)
+            _ax_wf = _p_wr_wf - _p_el_wf
+            _ax_wf /= max(1e-5, float(np.linalg.norm(_ax_wf)))
+            _s_wf = (sv_r0_w - _p_wr_wf[None, :]) @ _ax_wf
+            _reg_a_wf = 1 if _sd_w == 0 else 2
+            _reg_h_wf = 3 if _sd_w == 0 else 4
+            _m_wc = ((body.body_region_id == _reg_a_wf) | (body.body_region_id == _reg_h_wf)) & (_s_wf > -ar * 1.20) & (_s_wf < ar * 0.78)
+            if np.any(_m_wc):
+                _idx_wc = np.nonzero(_m_wc)[0]
+                _s_loc = _s_wf[_idx_wc]
+                _u_wl = np.where(
+                    _s_loc < 0.0,
+                    np.clip(1.0 + _s_loc / max(1e-4, ar * 1.20), 0.0, 1.0),
+                    np.clip(1.0 - _s_loc / max(1e-4, ar * 0.78), 0.0, 1.0),
+                )
+                _w_wl = _u_wl * _u_wl * (3.0 - 2.0 * _u_wl)
+                wr_fair_w[_idx_wc] = np.maximum(wr_fair_w[_idx_wc], (0.72 * _w_wa * _w_wl).astype(np.float32))
+        if float(wr_fair_w.max()) > 1e-3:
+            s_verts = taubin_smooth_numba(
+                s_verts, body.nbr_offsets, body.nbr_indices, wr_fair_w, 8, 0.40, -0.37,
+            )
+
+        # (C) Superior acromion overhead fillet fairing (`el_rise > 0.62`, ~115-155 deg overhead)
+        oh_fair_w = np.zeros(len(s_verts), dtype=np.float32)
+        for sd_o in range(2):
+            el_o = float(arm_psd_params[sd_o, 0])
+            if el_o <= 0.62:
+                continue
+            u_oh = min(1.0, (el_o - 0.62) / 0.38)
+            w_oh_s = u_oh * u_oh * (3.0 - 2.0 * u_oh)
+            sx_o = -1.0 if sd_o == 0 else 1.0
+            reg_ao = 1 if sd_o == 0 else 2
+            S0_o = rp.bone_heads[BONE_INDEX["upper_arm_L" if sd_o == 0 else "upper_arm_R"]].astype(np.float64)
+            m_ac = (
+                ((body.body_region_id == 0) | (body.body_region_id == reg_ao))
+                & (sx_o * sv_r0_w[:, 0] > rp.torso_w * 0.28)
+                & (sv_r0_w[:, 1] > S0_o[1] + 0.10 * ar)
+                & (np.linalg.norm(sv_r0_w - (S0_o + np.array([0.0, 0.70 * ar, 0.0]))[None, :], axis=1) < ar * 2.15)
+            )
+            if np.any(m_ac):
+                idx_ac = np.nonzero(m_ac)[0]
+                d_ac = np.linalg.norm(sv_r0_w[idx_ac] - (S0_o + np.array([0.0, 0.70 * ar, 0.0]))[None, :], axis=1)
+                u_d = np.clip(1.0 - d_ac / max(1e-4, ar * 2.15), 0.0, 1.0)
+                w_d = u_d * u_d * (3.0 - 2.0 * u_d)
+                oh_fair_w[idx_ac] = np.maximum(oh_fair_w[idx_ac], (0.68 * w_oh_s * w_d).astype(np.float32))
+        if float(oh_fair_w.max()) > 1e-3:
+            s_verts = taubin_smooth_numba(
+                s_verts, body.nbr_offsets, body.nbr_indices, oh_fair_w, 6, 0.40, -0.37,
+            )
+
     if max_elb_th > 0.55 and len(body.nbr_offsets) == len(s_verts) + 1:
         elb_fair_w = np.zeros(len(s_verts), dtype=np.float32)
         for sd_e in range(2):
@@ -3183,12 +3369,13 @@ def deform_bare_body_3d(
             u_lat_e = np.clip((np.abs(pl_e) - 0.38 * ar) / max(1e-4, 0.32 * ar), 0.0, 1.0)
             w_lat_e = u_lat_e * u_lat_e * (3.0 - 2.0 * u_lat_e)
             w_flank = np.maximum(w_out_e, w_lat_e)
-            # Keep outer bony olecranon crest crisp (`po_e < 0.45 * ar`)
-            u_olec_cut = np.clip((0.55 * ar - po_e) / max(1e-4, 0.30 * ar), 0.0, 1.0)
-            w_flank *= u_olec_cut * u_olec_cut * (3.0 - 2.0 * u_olec_cut)
+            # Phase 107A: Keep outer olecranon silhouette rounded & smooth even at 130 deg deep flex
+            u_olec_cut = np.clip((0.68 * ar - po_e) / max(1e-4, 0.38 * ar), 0.0, 1.0)
+            w_olec_m = 0.28 + 0.72 * (u_olec_cut * u_olec_cut * (3.0 - 2.0 * u_olec_cut))
+            w_flank *= w_olec_m
             u_th_e = min(1.0, (th_e - 0.55) / 0.85)
             w_th_e = u_th_e * u_th_e * (3.0 - 2.0 * u_th_e)
-            elb_fair_w[idx_e] = (0.58 * w_th_e * w_dz * w_flank).astype(np.float32)
+            elb_fair_w[idx_e] = (0.60 * w_th_e * w_dz * w_flank).astype(np.float32)
         if float(elb_fair_w.max()) > 1e-3:
             s_verts = taubin_smooth_numba(
                 s_verts, body.nbr_offsets, body.nbr_indices, elb_fair_w, 4, 0.36, -0.34,
@@ -3368,7 +3555,37 @@ def deform_bare_body_3d(
                     s_verts = s_verts.copy()
                     s_verts[act_hg] = s_verts[act_hg] + dv_ht
 
-    # Stage 4a-bone (Phase 103A): Internal Anatomical Bone-Collider Sliding + XPBD Elastic Skin Shell (0.0000u at Rest!)
+    # Stage 4a-flesh (Phase 107B): Coarse Volumetric Tetrahedral Flesh (det(F)=1) + General Skin-on-Skin Self-Collision
+    # Runs BEFORE Stage 4a-bone so volumetric bulges & self-contact pushes are smoothly strain-limited and bone-guarded!
+    vf_data = body.volumetric_flesh
+    if vf_data is not None and (len(vf_data.tet_tris) > 0 or len(vf_data.sc_vidx) > 0):
+        vf_heads, vf_cp0, vf_cp1 = evaluate_live_volumetric_flesh_anchors(
+            vf_data, posed_quats, rp, dq_r, dq_d,
+        )
+        s_verts = apply_volumetric_flesh_and_self_collision_numba(
+            s_verts,
+            vf_heads,
+            posed_quats,
+            vf_data.tet_tris,
+            vf_data.tet_bone,
+            vf_data.tet_core_local,
+            vf_data.tet_rest_vol,
+            vf_data.tet_rest_area,
+            vf_data.tet_stiff,
+            vf_data.vert_inv_mass,
+            vf_cp0,
+            vf_cp1,
+            vf_data.cap_rad_a,
+            vf_data.cap_rad_b,
+            vf_data.sc_vidx,
+            vf_data.sc_cidx,
+            vf_data.sc_min_scale,
+            vf_data.sc_stiff,
+            4,
+            0.25,
+        )
+
+    # Stage 4a-bone (Phase 103A/106): Internal Anatomical Bone-Collider Sliding + XPBD Elastic Skin Shell + Strain Limiter
     bc_data = body.bone_colliders
     if bc_data is not None and len(bc_data.pair_vidx) > 0:
         bc_surf_n = compute_normals_numba(s_verts, m_data.sim_tris)

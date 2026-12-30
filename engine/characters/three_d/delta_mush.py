@@ -78,18 +78,38 @@ def build_body_delta_mush_weights(
     has_hand = np.any((bone_ids == b_hd_l) | (bone_ids == b_hd_r), axis=1)
     is_wrist_carpal = ((breg == 3) | (breg == 4)) & (has_fore | (has_hand & (max_w < 0.94)))
 
+    # Phase 107A: Smooth Delta Mush on the cervical neck shaft (`neck_lower`/`neck`/`neck_upper`)
+    # while strictly keeping `0.0` on skull/face (`w_head >= 0.88` or zero neck-chain weight)!
+    b_nk_lo = BONE_INDEX["neck_lower"]
+    b_nk_md = BONE_INDEX["neck"]
+    b_nk_hi = BONE_INDEX["neck_upper"]
+    b_hd_c = BONE_INDEX["head"]
+    w_nk_chain = np.sum(
+        np.where((bone_ids == b_nk_lo) | (bone_ids == b_nk_md) | (bone_ids == b_nk_hi), bone_weights, 0.0),
+        axis=1,
+    )
+    w_hd_only = np.sum(np.where(bone_ids == b_hd_c, bone_weights, 0.0), axis=1)
+    is_neck_shaft = (breg == 5) & (w_nk_chain > 0.08) & (w_hd_only < 0.88)
+    is_rigid_face = (breg == 5) & (~is_neck_shaft)
+
     seed = np.where(
         (is_body | is_wrist_carpal) & (max_w < 0.96),
         np.clip((0.96 - max_w) / 0.28, 0.0, 1.0),
         0.0,
     ).astype(np.float32)
+    neck_seed = np.where(
+        is_neck_shaft,
+        np.clip(w_nk_chain * 1.15, 0.0, 0.84) * np.clip((0.88 - w_hd_only) / 0.45, 0.0, 1.0),
+        0.0,
+    ).astype(np.float32)
+    seed = np.maximum(seed, neck_seed)
 
     w = seed.copy()
     eff_diffuse = max(0, int(n_diffuse)) * (2 if nv > 20000 else 1)
     for _ in range(eff_diffuse):
         w_next = w.copy()
         for i in range(nv):
-            if breg[i] == 5:
+            if is_rigid_face[i]:
                 continue
             s0 = int(nbr_offsets[i])
             s1 = int(nbr_offsets[i + 1])
@@ -103,7 +123,7 @@ def build_body_delta_mush_weights(
         _fb = BONE_INDEX[_fk]
         _has_f = np.sum(np.where(bone_ids == _fb, bone_weights, 0.0), axis=1)
         w[_has_f > 0.35] = 0.0
-    w[breg == 5] = 0.0
+    w[is_rigid_face] = 0.0
     return w
 
 

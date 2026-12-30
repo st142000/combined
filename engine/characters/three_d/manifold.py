@@ -956,7 +956,9 @@ def sync_auxiliary_rest_bones(rest: SkeletonRestPose) -> None:
     bd[BONE_INDEX["spine_lumbar_low"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
     bh[BONE_INDEX["spine_thoracic_mid"]] = (0.50 * p_sl + 0.50 * p_sc).astype(np.float32)
     bd[BONE_INDEX["spine_thoracic_mid"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
-    bh[BONE_INDEX["neck_lower"]] = (0.62 * p_sc + 0.38 * p_nk).astype(np.float32)
+    # Phase 107A: Place `neck_lower` at the true C7 cervicothoracic base (~86% up chest->neck),
+    # NOT mid-sternum (38%), eliminating the 18u sternum lever arm that accordioned the neck on 60 deg yaw!
+    bh[BONE_INDEX["neck_lower"]] = (0.14 * p_sc + 0.86 * p_nk).astype(np.float32)
     bd[BONE_INDEX["neck_lower"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
     bh[BONE_INDEX["neck_upper"]] = (0.48 * p_nk + 0.52 * p_hd).astype(np.float32)
     bd[BONE_INDEX["neck_upper"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)

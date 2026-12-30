@@ -2499,3 +2499,184 @@ def test_phase106_biharmonic_hip_waist_weights_and_geodesic_strain_limiter() -> 
         ar_min = float((areas[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
         assert float(ratios.max()) <= max_st_bound, f"{label}: hip stretch {ratios.max():.2f}x > {max_st_bound:.2f}x"
         assert ar_min >= min_area_bound, f"{label}: hip min area ratio {ar_min:.2f}x < {min_area_bound:.2f}x"
+
+
+def test_phase107a_neck_wrist_ankle_and_elbow_overhead_polish() -> None:
+    """Locks Phase 107A: C7 neck_lower pivot + B-spline cervical weights + neck Delta Mush, radiocarpal wrist/ankle CoR + harmonic carpal collar, & overhead/elbow fairing."""
+    from collections import defaultdict
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    rp = m.rest_pose
+    v0 = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+    r = b.body_region_id
+    bh = rp.bone_heads.astype(np.float64)
+
+    # 1. `neck_lower` sits at C7 cervicothoracic base (within 6u of `neck`, NOT mid-sternum 18u down!)
+    d_c7 = float(np.linalg.norm(bh[BONE_INDEX["neck"]] - bh[BONE_INDEX["neck_lower"]]))
+    assert d_c7 < 6.0, f"neck_lower too far below neck ({d_c7:.2f}u)"
+
+    # 2. Neck shaft gets active Delta Mush while rigid skull/face (`w_head >= 0.92`) stays strictly locked at 0.0
+    w_hd = np.sum(np.where(m.bone_ids == BONE_INDEX["head"], m.bone_weights, 0.0), axis=1)
+    w_nk = np.sum(
+        np.where(
+            (m.bone_ids == BONE_INDEX["neck_lower"]) | (m.bone_ids == BONE_INDEX["neck"]) | (m.bone_ids == BONE_INDEX["neck_upper"]),
+            m.bone_weights, 0.0,
+        ),
+        axis=1,
+    )
+    assert float(b.delta_mush.weights[(r == 5) & (w_nk > 0.35) & (w_hd < 0.50)].max()) >= 0.50
+    assert float(b.delta_mush.weights[(r == 5) & (w_hd >= 0.92)].max()) == 0.0
+
+    # 3. Tight radiocarpal wrist CoR pivot anchoring (`mean < 1.25u` from `hand_R`)
+    wr_p = bh[BONE_INDEX["hand_R"]]
+    w_hr = np.sum(np.where(m.bone_ids == BONE_INDEX["hand_R"], m.bone_weights, 0.0), axis=1)
+    w_fr = np.sum(
+        np.where(
+            (m.bone_ids == BONE_INDEX["forearm_twist_dist_R"]) | (m.bone_ids == BONE_INDEX["forearm_twist_R"]) | (m.bone_ids == BONE_INDEX["lower_arm_R"]),
+            m.bone_weights, 0.0,
+        ),
+        axis=1,
+    )
+    m_wr_sock = (w_hr > 0.15) & (w_fr > 0.15) & (b.has_cor == 1)
+    assert np.any(m_wr_sock)
+    wr_piv_d = float(np.linalg.norm(b.cor_pivots[m_wr_sock] - wr_p[None, :], axis=1).mean())
+    assert wr_piv_d < 1.25, f"Wrist CoR pivots drifted from radiocarpal center ({wr_piv_d:.2f}u)"
+
+    # 4. Exact Rest pose identity
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    # 5. Clean Neck Yaw+Pitch, Neck Pitch, Wrist Flex/Ext deformation bounds
+    e_to_t = defaultdict(list)
+    for ti, (a, bv, cv) in enumerate(t):
+        for u, v in ((a, bv), (bv, cv), (cv, a)):
+            e_to_t[(min(u, v), max(u, v))].append(ti)
+    edges_all = np.array(list(e_to_t.keys()), dtype=np.int32)
+    l0_all = np.linalg.norm(v0[edges_all[:, 1]] - v0[edges_all[:, 0]], axis=1)
+    e_mid = 0.5 * (v0[edges_all[:, 0]] + v0[edges_all[:, 1]])
+    e_adj0 = np.array([e_to_t[(u, v)][0] if len(e_to_t[(u, v)]) == 2 else -1 for u, v in edges_all], dtype=np.int32)
+    e_adj1 = np.array([e_to_t[(u, v)][1] if len(e_to_t[(u, v)]) == 2 else -1 for u, v in edges_all], dtype=np.int32)
+    fn0 = np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]])
+    fn0 /= np.maximum(1e-8, np.linalg.norm(fn0, axis=1, keepdims=True))
+    dih0 = np.degrees(np.arccos(np.clip(np.sum(fn0[e_adj0] * fn0[e_adj1], axis=1), -1.0, 1.0)))
+
+    th = float(rp.torso_h)
+    nk_y = float(bh[BONE_INDEX["neck"], 1])
+    em_nk = (e_mid[:, 1] > th * 0.42) & (e_mid[:, 1] < nk_y + 10.0) & (np.abs(e_mid[:, 0]) < 14.0) & (e_adj0 >= 0)
+    em_wr = ((r[edges_all[:, 0]] == 2) | (r[edges_all[:, 0]] == 4)) & (np.linalg.norm(e_mid - wr_p, axis=1) < 24.0) & (e_adj0 >= 0)
+
+    def _eval_zone(eulers: dict[str, tuple[float, float, float]], em: np.ndarray) -> tuple[float, int]:
+        p = SkeletonPose3D.identity()
+        for bk, (rx, ry, rz) in eulers.items():
+            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
+        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        assert np.all(np.isfinite(vd))
+        rat = np.linalg.norm(vd[edges_all[em, 1]] - vd[edges_all[em, 0]], axis=1) / np.maximum(1e-5, l0_all[em])
+        fn = np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]])
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        dih = np.degrees(np.arccos(np.clip(np.sum(fn[e_adj0[em]] * fn[e_adj1[em]], axis=1), -1.0, 1.0)))
+        new_sharp = int(np.sum((dih > 55.0) & (dih > dih0[em] + 18.0)))
+        return float(rat.max()), new_sharp
+
+    st_ny, sh_ny = _eval_zone({"neck": (12, 30, 0), "head": (13, 30, 0)}, em_nk)
+    assert st_ny < 2.35 and sh_ny < 60, f"Neck yaw+pitch degraded: stretch={st_ny:.2f}x, sharp={sh_ny}"
+    st_np, sh_np = _eval_zone({"neck": (18, 0, 0), "head": (17, 0, 0)}, em_nk)
+    assert st_np < 1.60 and sh_np <= 12, f"Neck pitch degraded: stretch={st_np:.2f}x, sharp={sh_np}"
+    st_wf, sh_wf = _eval_zone({"hand_R": (0, 0, -65)}, em_wr)
+    assert sh_wf <= 5, f"Wrist flex hinge crease regressed: sharp={sh_wf}"
+    st_we, sh_we = _eval_zone({"hand_R": (0, 0, 65)}, em_wr)
+    assert st_we < 2.10, f"Wrist ext stretch regressed: stretch={st_we:.2f}x"
+
+
+def test_phase107b_volumetric_tetrahedral_flesh_and_self_collision() -> None:
+    """Locks Phase 107B: volumetric skin-to-bone-core tetrahedral flesh (det(F)=1), rest-calibrated skin-on-skin self-collision, head/hand/sole isolation, & exact Rest identity."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.legs import build_connected_legs, deform_connected_legs
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D, evaluate_skeleton_pose_3d_world
+    from engine.characters.three_d.volumetric_flesh import (
+        apply_volumetric_flesh_and_self_collision_numba,
+        evaluate_live_volumetric_flesh_anchors,
+    )
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    lg = build_connected_legs(cfg, subdiv_levels=1, bare_mode=False)
+    rp = b.mesh.rest_pose
+    vf_b, vf_l = b.volumetric_flesh, lg.volumetric_flesh
+    assert vf_b is not None and vf_l is not None
+    assert len(vf_b.tet_tris) > 3000 and len(vf_b.sc_vidx) > 800
+    assert len(vf_l.tet_tris) > 1200 and len(vf_l.sc_vidx) > 300
+    assert float(vf_b.tet_rest_vol.min()) > 0.0 and float(vf_l.tet_rest_vol.min()) > 0.0
+
+    # 1. Strict head/hand/sole isolation
+    touched_v = np.unique(np.concatenate([vf_b.tet_tris.reshape(-1), vf_b.sc_vidx]))
+    assert not np.any((b.body_region_id[touched_v] == 5) | (b.body_region_id[touched_v] == 3) | (b.body_region_id[touched_v] == 4))
+    assert float(vf_b.vert_inv_mass[(b.body_region_id == 5) | (b.body_region_id == 3) | (b.body_region_id == 4)].max()) == 0.0
+    sole_y = float(rp.bone_heads[BONE_INDEX["root"], 1])
+    assert float(vf_b.vert_inv_mass[b.mesh.sim_verts[:, 1] <= sole_y + 1.0].max()) == 0.0
+
+    # 2. Direct kernel exact 0.000000u Rest identity
+    p_id = SkeletonPose3D.identity()
+    _, pq0, dqr0, dqd0 = evaluate_skeleton_pose_3d_world(p_id, rp, auto_twist=True)
+    base_v = b.osd_cage_rest if b.osd_cage_rest is not None else b.mesh.sim_verts
+    vf_h0, vf_c0, vf_c1 = evaluate_live_volumetric_flesh_anchors(vf_b, pq0, rp, dqr0, dqd0)
+    v_dir0 = apply_volumetric_flesh_and_self_collision_numba(
+        base_v, vf_h0, pq0,
+        vf_b.tet_tris, vf_b.tet_bone, vf_b.tet_core_local, vf_b.tet_rest_vol, vf_b.tet_rest_area, vf_b.tet_stiff,
+        vf_b.vert_inv_mass, vf_c0, vf_c1, vf_b.cap_rad_a, vf_b.cap_rad_b,
+        vf_b.sc_vidx, vf_b.sc_cidx, vf_b.sc_min_scale, vf_b.sc_stiff, 4, 0.25,
+    )
+    assert float(np.max(np.abs(v_dir0 - base_v))) == 0.0
+
+    # 3. Volumetric det(F)=1 recovery: crushing a mid-thigh ring inward by 35% produces >1.0u hydrostatic outward recovery
+    v_crush = base_v.copy()
+    hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
+    H0 = rp.bone_heads[BONE_INDEX["thigh_R"]].astype(np.float64)
+    idx_cr = np.nonzero((b.body_region_id == 7) & (base_v[:, 1] < hip_y - 12.0) & (base_v[:, 1] > hip_y - 22.0))[0]
+    for vi in idx_cr:
+        v_crush[vi, 0] = H0[0] + 0.65 * (base_v[vi, 0] - H0[0])
+        v_crush[vi, 2] = H0[2] + 0.65 * (base_v[vi, 2] - H0[2])
+    r_before = float(np.hypot(v_crush[idx_cr, 0] - H0[0], v_crush[idx_cr, 2] - H0[2]).mean())
+    v_rec = apply_volumetric_flesh_and_self_collision_numba(
+        v_crush, vf_h0, pq0,
+        vf_b.tet_tris, vf_b.tet_bone, vf_b.tet_core_local, vf_b.tet_rest_vol, vf_b.tet_rest_area, vf_b.tet_stiff,
+        vf_b.vert_inv_mass, vf_c0, vf_c1, vf_b.cap_rad_a, vf_b.cap_rad_b,
+        vf_b.sc_vidx, vf_b.sc_cidx, vf_b.sc_min_scale, vf_b.sc_stiff, 6, 0.25,
+    )
+    r_after = float(np.hypot(v_rec[idx_cr, 0] - H0[0], v_rec[idx_cr, 2] - H0[2]).mean())
+    assert r_after > r_before + 1.0, f"Volumetric thigh recovery too weak ({r_after - r_before:.2f}u <= 1.0u)"
+
+    # 4. Full pipeline Rest identity & whole-body volume conservation (`|dVol| < 1.5%`) under deep extreme poses
+    rig_r = SimpleNamespace(pose=p_id, config=cfg, _is_character_3d=True)
+    vb_r = deform_bare_body_3d(b, rig_r)[0].astype(np.float64)
+    vl_r = deform_connected_legs(lg, rig_r)[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vb_r - b.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
+    assert float(np.max(np.linalg.norm(vl_r - lg.mesh.sim_verts[lg.mesh.render_sim_idx].astype(np.float64), axis=1))) < 1e-3
+
+    t = b.mesh.sim_tris
+    v0 = b.mesh.sim_verts.astype(np.float64)
+    vol0 = float(np.sum(np.einsum("ij,ij->i", v0[t[:, 0]], np.cross(v0[t[:, 1]], v0[t[:, 2]]))) / 6.0)
+    for eulers in (
+        {"thigh_R": (-115, 0, 0)},
+        {"thigh_R": (-105, 0, 0), "shin_R": (130, 0, 0)},
+        {"lower_arm_R": (0, -130, 0)},
+        {"thigh_R": (-20, 0, -22), "thigh_L": (0, 0, 6)},
+    ):
+        p = SkeletonPose3D.identity()
+        for bk, (rx, ry, rz) in eulers.items():
+            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
+        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        assert np.all(np.isfinite(vd))
+        vol1 = float(np.sum(np.einsum("ij,ij->i", vd[t[:, 0]], np.cross(vd[t[:, 1]], vd[t[:, 2]]))) / 6.0)
+        assert abs(vol1 / vol0 - 1.0) < 0.015, f"Whole-body volume drift too large: {(vol1/vol0-1)*100:+.2f}%"

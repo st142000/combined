@@ -52,6 +52,12 @@ from .rbf_psd import (
     apply_rbf_psd_rest_numba,
     build_legs_rbf_psd_data,
 )
+from .volumetric_flesh import (
+    VolumetricFleshData,
+    apply_volumetric_flesh_and_self_collision_numba,
+    build_legs_volumetric_flesh,
+    evaluate_live_volumetric_flesh_anchors,
+)
 from .manifold import (
     BONE_INDEX,
     SkeletonRestPose,
@@ -124,6 +130,7 @@ class ConnectedLegsData:
     osd_data: Optional[np.ndarray] = None
     rbf_psd: Optional[RBFPoseSpaceData] = None
     bone_colliders: Optional[BoneColliderData] = None
+    volumetric_flesh: Optional[VolumetricFleshData] = None
 
 
 def _cap_12gon_quads(
@@ -1937,6 +1944,9 @@ def build_connected_legs(
         legs_bone_col = build_legs_bone_colliders(
             mesh.sim_verts, mesh.bone_ids, mesh.bone_weights, nbr_offsets, nbr_indices, rest,
         )
+        legs_vol_flesh = build_legs_volumetric_flesh(
+            mesh.sim_verts, mesh.sim_tris, mesh.bone_ids, mesh.bone_weights, rest,
+        )
 
         osd_cage_rest_l: Optional[np.ndarray] = None
         osd_ip_l: Optional[np.ndarray] = None
@@ -1983,6 +1993,7 @@ def build_connected_legs(
             osd_data=osd_dt_l,
             rbf_psd=legs_rbf_psd,
             bone_colliders=legs_bone_col,
+            volumetric_flesh=legs_vol_flesh,
         )
 
     eff_lvl = max(0, min(3, int(subdiv_levels)))
@@ -2025,6 +2036,7 @@ def build_connected_legs(
     fine_lg.tissue_data = osd_cage_lg.tissue_data
     fine_lg.rbf_psd = osd_cage_lg.rbf_psd
     fine_lg.bone_colliders = osd_cage_lg.bone_colliders
+    fine_lg.volumetric_flesh = osd_cage_lg.volumetric_flesh
     return fine_lg
 
 
@@ -2055,9 +2067,13 @@ def _precompute_legs_cor_pivots(
         pel_b = BONE_INDEX["pelvis"]
         sll_b = BONE_INDEX["spine_lumbar_low"]
         sl_b = BONE_INDEX["spine_lower"]
+        f_l, f_r = BONE_INDEX["foot_L"], BONE_INDEX["foot_R"]
+        s_l, s_r = BONE_INDEX["shin_L"], BONE_INDEX["shin_R"]
         socket_anchors = (
             (t_l, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_l], 0.88),
             (t_r, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_r], 0.88),
+            (f_l, (s_l,), rest_pose.bone_heads[f_l], 0.85),
+            (f_r, (s_r,), rest_pose.bone_heads[f_r], 0.85),
         )
     return precompute_cor_pivots(
         rest_verts, sim_tris, bids_m, bone_weights, n_bones=n_bones, sigma=0.10,
@@ -2372,7 +2388,36 @@ def deform_connected_legs(
         if np.any(out_ce_m):
             s_verts = relax_sharp_joint_creases_numba(s_verts, ce_k[out_ce_m], 0.7660, 6, 0.30)
 
-    # Stage 4a-bone (Phase 103A): Pelvic Iliac & Bilateral Patella Bone-Collider Sliding + XPBD Elastic Shell (0.0000u at Rest!)
+    # Stage 4a-flesh (Phase 107B): Lower-Body Volumetric Tetrahedral Flesh + Bilateral Thigh/Calf Self-Collision
+    lvf = legs_data.volumetric_flesh
+    if lvf is not None and (len(lvf.tet_tris) > 0 or len(lvf.sc_vidx) > 0):
+        lvf_h, lvf_c0, lvf_c1 = evaluate_live_volumetric_flesh_anchors(
+            lvf, posed_quats, rp, dq_r, dq_d,
+        )
+        s_verts = apply_volumetric_flesh_and_self_collision_numba(
+            s_verts,
+            lvf_h,
+            posed_quats,
+            lvf.tet_tris,
+            lvf.tet_bone,
+            lvf.tet_core_local,
+            lvf.tet_rest_vol,
+            lvf.tet_rest_area,
+            lvf.tet_stiff,
+            lvf.vert_inv_mass,
+            lvf_c0,
+            lvf_c1,
+            lvf.cap_rad_a,
+            lvf.cap_rad_b,
+            lvf.sc_vidx,
+            lvf.sc_cidx,
+            lvf.sc_min_scale,
+            lvf.sc_stiff,
+            4,
+            0.25,
+        )
+
+    # Stage 4a-bone (Phase 103A/106): Pelvic Iliac & Bilateral Patella Bone-Collider Sliding + XPBD + Strain Limiter
     lbc = legs_data.bone_colliders
     if lbc is not None and len(lbc.pair_vidx) > 0:
         lbc_n = compute_normals_numba(s_verts, m_data.sim_tris)
