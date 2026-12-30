@@ -569,12 +569,15 @@ def evaluate_spline_and_helper_bones(
         q_th, p_th = posed_quats[b_th], posed_heads[b_th]
         q_sh, p_sh = posed_quats[b_sh], posed_heads[b_sh]
 
+        sx_l = -1.0 if is_l else 1.0
         q_th_rel = normalize_quat(quat_mul(quat_conj(q_pel), q_th))
         q_th_sw, _ = swing_twist_decompose(q_th_rel, rest.bone_dirs[b_th])
         d_th_loc = quat_rotate_vec(q_th_sw, np.array([0.0, -1.0, 0.0], dtype=np.float32))
         hip_flex_fwd = max(0.0, math.atan2(float(d_th_loc[2]), float(-d_th_loc[1])))
+        hip_ext_back = max(0.0, math.atan2(float(-d_th_loc[2]), float(-d_th_loc[1])))
+        hip_abd_lat = max(0.0, math.atan2(float(sx_l * d_th_loc[0]), float(-d_th_loc[1])))
 
-        # (a) Glute helper: 42% swing SLERP + subtle posterior fullness on sitting/squatting
+        # (a) Glute helper: 42% swing SLERP + subtle posterior fullness on sitting/squatting & back extension lift
         b_gh = BONE_INDEX[f"glute_helper_{sfx}"]
         if _is_auto(b_gh):
             q_gh = normalize_quat(quat_mul(q_pel, slerp_quat(ident_q, q_th_sw, 0.42)))
@@ -583,14 +586,29 @@ def evaluate_spline_and_helper_bones(
                 s_hf = math.sin(0.5 * min(2.2, hip_flex_fwd))
                 gl_shift = quat_rotate_vec(q_pel, np.array([0.0, -0.06 * lr * s_hf, -0.18 * lr * s_hf], dtype=np.float32))
                 p_gh = p_gh + gl_shift
+            elif hip_ext_back > 0.10:
+                s_ex = math.sin(min(1.2, hip_ext_back))
+                gl_shift = quat_rotate_vec(q_pel, np.array([0.0, 0.12 * lr * s_ex, -0.10 * lr * s_ex], dtype=np.float32))
+                p_gh = p_gh + gl_shift
             posed_heads[b_gh] = p_gh.astype(np.float32)
             posed_quats[b_gh] = q_gh
 
-        # (b) Hip-flesh trochanter/inguinal bridge helper: 50% swing SLERP
+        # (b) Hip-flesh trochanter/iliac/inguinal bridge helper: 50% swing SLERP + multi-axis lumbopelvic volume flow!
         b_hf = BONE_INDEX[f"hip_flesh_helper_{sfx}"]
         if _is_auto(b_hf):
             q_hf = normalize_quat(quat_mul(q_pel, slerp_quat(ident_q, q_th_sw, 0.50)))
             p_hf = p_th + quat_rotate_vec(q_hf, rest.bone_heads[b_hf] - rest.bone_heads[b_th])
+            hf_loc = np.zeros(3, dtype=np.float32)
+            if hip_abd_lat > 0.12:
+                s_ab = math.sin(min(1.2, hip_abd_lat))
+                hf_loc[0] += sx_l * 0.10 * lr * s_ab
+                hf_loc[1] += 0.16 * lr * s_ab
+            if hip_flex_fwd > 0.14:
+                s_fl = math.sin(0.5 * min(2.2, hip_flex_fwd))
+                hf_loc[1] += 0.08 * lr * s_fl
+                hf_loc[2] += 0.12 * lr * s_fl
+            if float(np.dot(hf_loc, hf_loc)) > 1e-10:
+                p_hf = p_hf + quat_rotate_vec(q_pel, hf_loc)
             posed_heads[b_hf] = p_hf.astype(np.float32)
             posed_quats[b_hf] = q_hf
 

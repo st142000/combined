@@ -74,6 +74,11 @@ from .delta_mush import (
     precompute_delta_mush,
     relax_sharp_joint_creases_numba,
 )
+from .anatomy_profile import (
+    AnatomicalProfileSpline,
+    build_anatomical_profile_spline,
+    eval_posterior_glute_relief,
+)
 from .bone_colliders import (
     BoneColliderData,
     apply_bone_collider_sliding_and_xpbd_skin_numba,
@@ -223,6 +228,8 @@ def _torso_ring_16_coords(
     pec: float = 0.0,
     exp_p: float = 2.14,
     z_shift: float = 0.0,
+    glute_amp: float = 0.0,
+    cleft_amp: float = 0.0,
 ) -> List[Tuple[float, float, float]]:
     """
     Returns 16-vertex CCW ring (0..15 around +Y) on a smooth anatomical superellipsoid.
@@ -244,6 +251,8 @@ def _torso_ring_16_coords(
             ang_f = phi if phi <= math.pi else 2.0 * math.pi - phi
             pec_w = math.sin(min(math.pi, ang_f * 2.0))
             rz += td_front * pec * (0.03 + 0.07 * pec_w)
+        elif c < 0.0 and (glute_amp > 1e-5 or cleft_amp > 1e-5):
+            rz += eval_posterior_glute_relief(c, abs(s), td_back, glute_amp, cleft_amp)
         pts.append((float(rx), float(y), float(rz + z_shift)))
     return pts
 
@@ -1249,8 +1258,8 @@ def _precompute_body_cor_pivots(
             bids_m[bids_m == BONE_INDEX[_bk]] = t_r
         for _bk in ("glute_helper_L", "glute_helper_R", "hip_flesh_helper_L", "hip_flesh_helper_R"):
             bids_m[bids_m == BONE_INDEX[_bk]] = pel_b
-        socket_anchors.append((t_l, (pel_b, sll_b), rest_pose.bone_heads[t_l], 0.72))
-        socket_anchors.append((t_r, (pel_b, sll_b), rest_pose.bone_heads[t_r], 0.72))
+        socket_anchors.append((t_l, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_l], 0.88))
+        socket_anchors.append((t_r, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_r], 0.88))
     return precompute_cor_pivots(
         rest_verts, sim_tris, bids_m, bone_weights,
         n_bones=len(rest_pose.bone_heads), sigma=0.10,
@@ -1351,18 +1360,33 @@ def build_bare_anatomical_body(
     y_sh_top = min(th * 0.474, max(th * 0.425, sh_y_hyb + ar * 0.92))
 
     # 8 anatomical torso levels with real human sagittal S-curve (gluteal pelvis -> lumbar hollow -> ribcage/scapulae)
-    # When `include_legs=True` (Phase 99 welded full-body bare manifold), flare the lower waist monotonically into the pelvis!
+    # Phase 105: When `include_legs=True` (welded bare full-body manifold), evaluate EVERY torso/pelvis/glute ring
+    # from ONE unified shape-preserving C2 PCHIP `AnatomicalProfileSpline` (ZERO sacrum bump or inward buttock dent!).
+    anat_profile: Optional[AnatomicalProfileSpline] = None
+    torso_glute_amps: List[Tuple[float, float]] = [(0.0, 0.0)] * 8
     if include_legs:
-        torso_levels = [
-            (-th * 0.440, hw_jeans * 0.975,        z_jeans_f * 0.965,     z_jeans_b * 0.985,    0.00, 0.00, -td_base * 0.020),
-            (-th * 0.385, hw_jeans * 0.955,        z_jeans_f * 0.940,     z_jeans_b * 0.955,    0.00, 0.08, -td_base * 0.014),
-            (-th * 0.305, hw_iliac_b,              hip_td_f * 0.88,       hip_td_b * 0.92,      0.00, 0.22, -td_base * 0.004),
-            (-th * 0.14,  hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
-            (th * 0.06,   hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
-            (axilla_y,    sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
-            (sh_y_hyb,    sh_x_hyb * 0.930 * cc_t, td_base * 0.460,       td_base * 0.465,      0.26, 0.90, -td_base * 0.022),
-            (y_sh_top,    sh_x_hyb * 0.915 * cc_t, td_base * 0.365,       td_base * 0.390,      0.00, 1.00, -td_base * 0.016),
-        ]
+        anat_profile = build_anatomical_profile_spline(
+            config, th, axilla_y, sh_x_hyb, td_base, cc_t,
+            hw_rib_b, hw_waist_b, hw_jeans,
+            chest_td_f, waist_td_f, waist_td_b, z_jeans_f, z_jeans_b,
+        )
+        _sp_specs = (
+            (-th * 0.440, 0.00, 0.00),
+            (-th * 0.365, 0.00, 0.10),
+            (-th * 0.265, 0.00, 0.25),
+            (-th * 0.140, 0.00, 0.44),
+            (th * 0.060,  0.32, 0.66),
+            (axilla_y,    0.44, 0.80),
+        )
+        torso_levels = []
+        torso_glute_amps = []
+        for y_s, pec_s, yn_s in _sp_specs:
+            smp = anat_profile.eval_at_y(y_s)
+            torso_levels.append((smp.y, smp.rx, smp.z_front, smp.z_back, pec_s, yn_s, smp.z_shift))
+            torso_glute_amps.append((smp.glute_amp, smp.cleft_amp))
+        torso_levels.append((sh_y_hyb, sh_x_hyb * 0.930 * cc_t, td_base * 0.460, td_base * 0.465, 0.26, 0.90, -td_base * 0.022))
+        torso_levels.append((y_sh_top, sh_x_hyb * 0.915 * cc_t, td_base * 0.365, td_base * 0.390, 0.00, 1.00, -td_base * 0.016))
+        torso_glute_amps.extend([(0.0, 0.0), (0.0, 0.0)])
     else:
         torso_levels = [
             (y_hem,       hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, -td_base * 0.024),
@@ -1382,18 +1406,22 @@ def build_bare_anatomical_body(
     top_c_y = th * 0.468
     col_side_y = th * 0.472
     for r_i, (y_v, hw_x, tdf, tdb, pec, yn, z_sh) in enumerate(torso_levels):
-        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, z_shift=z_sh)
+        gl_a, cl_a = torso_glute_amps[r_i]
+        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, z_shift=z_sh, glute_amp=gl_a, cleft_amp=cl_a)
         if r_i == 5:
+            # Phase 104: Rounded anatomical axillary radius fillet (eliminates sharp 64 deg right-angle armpit notch!)
             z_diag = ar * 0.72
-            z_side = ar * 0.44
+            z_side = ar * 0.46
             new_c = []
             for ci, (px, py, pz) in enumerate(coords):
                 if ci in (2, 6, 10, 14):
                     pz_n = math.copysign(max(abs(pz), z_diag), pz) if abs(pz) > 1e-4 else pz
-                    new_c.append((px, py + ar * 0.04, pz_n))
+                    new_c.append((px, py + ar * 0.02, pz_n))
                 elif ci in (3, 5, 11, 13):
                     pz_n = math.copysign(min(abs(pz), z_side), pz) if abs(pz) > 1e-4 else pz
-                    new_c.append((px, py + ar * 0.01, pz_n))
+                    new_c.append((px * 0.968, py - ar * 0.14, pz_n))
+                elif ci in (4, 12):
+                    new_c.append((px * 0.945, py - ar * 0.22, pz))
                 else:
                     new_c.append((px, py, pz))
             coords = new_c
@@ -1627,6 +1655,7 @@ def build_bare_anatomical_body(
             builder, rings[0], rest, config,
             hw_jeans=hw_jeans, z_jeans_f=z_jeans_f, z_jeans_b=z_jeans_b,
             td_base=td_base, uv_fn=_bare_leg_uv,
+            profile_spline=anat_profile,
         )
     else:
         _cap_16gon(rings[0], y_hem, hw_bot_b, z_jeans_f * 0.78, 0.0, _torso_weights_at_y(0.0), upward=False, ao_c=0.82)
@@ -1766,7 +1795,8 @@ def build_bare_anatomical_body(
             ku_p, kz_p = ang12[idx_p]
             chord = t_xyz - p_xyz
             ch_len = max(1e-4, float(np.linalg.norm(chord)))
-            ty_m0 = 0.08 if idx_p in (1, 2, 3) else (-0.17 if idx_p in (7, 8, 9) else (-0.09 if idx_p in (6, 10) else 0.0))
+            # Phase 104: Smooth downward-curving tangent out of the rounded axilla fillet (zero L-bracket kink!)
+            ty_m0 = -0.32 if idx_p == 2 else (-0.22 if idx_p in (1, 3) else (-0.17 if idx_p in (7, 8, 9) else (-0.09 if idx_p in (6, 10) else 0.0)))
             m0 = np.array([math.copysign(0.65, float(ax[0])), ty_m0, 0.0], dtype=np.float64)
             m0 /= max(1e-5, float(np.linalg.norm(m0)))
             m0 *= ch_len * 0.88

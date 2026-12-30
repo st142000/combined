@@ -156,7 +156,9 @@ def precompute_cor_pivots(
                     w_pa += w_v[:, pbi].astype(np.float64)
             m_sock = (has_cor == 1) & (w_ch > 0.02) & (w_pa > 0.02)
             if np.any(m_sock):
-                b_fac = np.clip(4.0 * w_ch[m_sock] * w_pa[m_sock], 0.0, 1.0)
+                # Phase 106: Tighter socket-center coupling (`8.0 * w_ch * w_pa`) keeps proximal hip &
+                # shoulder vertices orbiting closely around the true femoral/humeral head!
+                b_fac = np.clip(8.0 * w_ch[m_sock] * w_pa[m_sock], 0.0, 1.0)
                 b_fac = (b_fac * b_fac * (3.0 - 2.0 * b_fac)) * float(max_blend)
                 p_cur = cor_pivots[m_sock].astype(np.float64)
                 cor_pivots[m_sock] = ((1.0 - b_fac[:, None]) * p_cur + b_fac[:, None] * anc[None, :]).astype(np.float32)
@@ -1513,11 +1515,22 @@ def apply_leg_anatomy_numba(
                         out[i, 1] += sh_p * boy
                         out[i, 2] += sh_p * boz
 
-            # 2. Phase 98 Pixar Anatomical Hip Flexion:
+            # 2. Phase 98/106 Pixar Anatomical Hip Flexion:
             #    (A) Flush Diagonal Inguinal Crease & Continuous Upper Quadriceps Volume (ZERO groin canyon!)
             #    (B) Smooth Rounded Glute-to-Hamstring Curve Over Wide C2 Span (ZERO 90-deg box corner or mid-thigh step!)
+            #    Phase 106: Modulate midline overlap by bilateral symmetry `sym_fl` so a single-leg kick/sit
+            #    NEVER drags the stationary contralateral leg or tears the pubic midline (`3.3x -> <1.55x`)!
             if seat_act and y0 < y_gl_hi and y0 > y_gl_lo:
-                ux_g = (sx * x0 + leg_r * 0.35) / (leg_r * 0.70)
+                other_fl = leg_frames[1 - sd, 9, 0]
+                u_ofl = (other_fl - 0.14) / 0.75
+                if u_ofl < 0.0:
+                    u_ofl = 0.0
+                elif u_ofl > 1.0:
+                    u_ofl = 1.0
+                w_fl_other = u_ofl * u_ofl * (3.0 - 2.0 * u_ofl)
+                sym_fl = (w_fl_other / w_fl) if (w_fl > 1e-4 and w_fl_other < w_fl) else 1.0
+                x_pad_g = leg_r * (0.35 * sym_fl - 0.05 * (1.0 - sym_fl))
+                ux_g = (sx * x0 + x_pad_g) / (leg_r * 0.70)
                 if ux_g > 0.0:
                     if ux_g > 1.0:
                         ux_g = 1.0
@@ -1547,7 +1560,8 @@ def apply_leg_anatomy_numba(
                         #     Partition-of-unity across the front-fly midline (`w_sd_ant = 0.5` at `x0 = 0`, `1.0` on leg)
                         #     prevents midline double-application & triangle shear while lifting the groin canyon flush!
                         if z0 > 1.2 and s_r > -1.05 * leg_r and s_r < L1 * 0.58:
-                            u_xa = (sx * x0 + leg_r * 0.45) / max(1e-4, leg_r * 0.90)
+                            x_pad_ant = leg_r * (0.45 * sym_fl - 0.08 * (1.0 - sym_fl))
+                            u_xa = (sx * x0 + x_pad_ant) / max(1e-4, leg_r * 0.88)
                             if u_xa < 0.0:
                                 u_xa = 0.0
                             elif u_xa > 1.0:

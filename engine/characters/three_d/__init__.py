@@ -43,6 +43,12 @@ from .delta_mush import (
     build_legs_delta_mush_weights,
     precompute_delta_mush,
 )
+from .anatomy_profile import (
+    AnatomicalProfileSpline,
+    AnatomicalRingSample,
+    build_anatomical_profile_spline,
+    eval_posterior_glute_relief,
+)
 from .bone_colliders import (
     BoneColliderData,
     apply_bone_collider_sliding_and_xpbd_skin_numba,
@@ -251,6 +257,10 @@ __all__ = [
     "precompute_legs_tissue_data",
     "precompute_cor_pivots",
     "precompute_delta_mush",
+    "AnatomicalProfileSpline",
+    "AnatomicalRingSample",
+    "build_anatomical_profile_spline",
+    "eval_posterior_glute_relief",
     "BoneColliderData",
     "apply_bone_collider_sliding_and_xpbd_skin_numba",
     "build_body_bone_colliders",

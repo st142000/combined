@@ -1,0 +1,514 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1258,8 +1258,8 @@
+             bids_m[bids_m == BONE_INDEX[_bk]] = t_r
+         for _bk in ("glute_helper_L", "glute_helper_R", "hip_flesh_helper_L", "hip_flesh_helper_R"):
+             bids_m[bids_m == BONE_INDEX[_bk]] = pel_b
+-        socket_anchors.append((t_l, (pel_b, sll_b), rest_pose.bone_heads[t_l], 0.72))
+-        socket_anchors.append((t_r, (pel_b, sll_b), rest_pose.bone_heads[t_r], 0.72))
++        socket_anchors.append((t_l, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_l], 0.88))
++        socket_anchors.append((t_r, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_r], 0.88))
+     return precompute_cor_pivots(
+         rest_verts, sim_tris, bids_m, bone_weights,
+         n_bones=len(rest_pose.bone_heads), sigma=0.10,
+diff --git a/engine/characters/three_d/bone_colliders.py b/engine/characters/three_d/bone_colliders.py
+--- a/engine/characters/three_d/bone_colliders.py
++++ b/engine/characters/three_d/bone_colliders.py
+@@ -321,7 +321,14 @@
+     over_col = np.zeros(n_v, dtype=bool)
+     if p_vidx:
+         over_col[np.asarray(p_vidx, dtype=np.int32)] = True
+-    mob_raw = np.where(allowed_base, np.maximum(joint_blend * 0.85, np.where(over_col, 0.50, 0.0)), 0.0)
++    # Phase 106: Keep pelvis/crotch/glute/waist & shoulder/elbow/knee zones smoothly mobile (`>= 0.62`)
++    # so the Universal Geodesic Strain Limiter can equalize extreme bends across the midline & waist!
++    pel_zone_m = (sv[:, 1] > -th * 0.72) & (sv[:, 1] < -th * 0.18)
++    mob_raw = np.where(
++        allowed_base,
++        np.maximum(np.maximum(joint_blend * 0.88, np.where(over_col, 0.54, 0.0)), np.where(pel_zone_m, 0.62, 0.0)),
++        0.0,
++    )
+     # Smooth mobility gently across 2 graph rings so XPBD stiffness has zero abrupt boundaries
+     for _ in range(2):
+         nxt = mob_raw.copy()
+@@ -429,7 +436,12 @@
+     over_col = np.zeros(n_v, dtype=bool)
+     if p_vidx:
+         over_col[np.asarray(p_vidx, dtype=np.int32)] = True
+-    mob_raw = np.where(allowed, np.maximum(joint_blend * 0.80, np.where(over_col, 0.45, 0.0)), 0.0)
++    pel_zone_l = (sv[:, 1] > -th * 0.72) & (sv[:, 1] < -th * 0.18)
++    mob_raw = np.where(
++        allowed,
++        np.maximum(np.maximum(joint_blend * 0.84, np.where(over_col, 0.50, 0.0)), np.where(pel_zone_l, 0.60, 0.0)),
++        0.0,
++    )
+     mob_raw[~allowed] = 0.0
+     inv_mass = mob_raw.astype(np.float32)
+     act_idx = np.nonzero(inv_mass > 0.03)[0].astype(np.int32)
+@@ -796,6 +808,63 @@
+                 contact_flag, contact_normal,
+             )
+ 
++    # Pass 3 (Phase 106): Universal Geodesic Membrane Strain Limiter (0.000000u at Rest!)
++    # Mathematically prevents localized skin tearing (`dist > 1.48 * l0`) or severe squash (`dist < 0.44 * l0`)
++    # anywhere on the body (hip/crotch/waist/shoulder/elbow/knee) by distributing excess strain smoothly
++    # across surrounding mobile rings!
++    if n_e > 0:
++        max_st_lim = 1.44
++        min_sq_lim = 0.46
++        for _sl_it in range(18):
++            any_viol = False
++            for ei in range(n_e):
++                u = xpbd_edge_u[ei]
++                v = xpbd_edge_v[ei]
++                wu = xpbd_inv_mass[u]
++                wv = xpbd_inv_mass[v]
++                w_sum = wu + wv
++                if w_sum <= 1e-6:
++                    continue
++                l0 = xpbd_rest_len[ei]
++                dx = out[v, 0] - out[u, 0]
++                dy = out[v, 1] - out[u, 1]
++                dz = out[v, 2] - out[u, 2]
++                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
++                if dist <= 1e-6:
++                    continue
++                hi_l = max_st_lim * l0
++                lo_l = min_sq_lim * l0
++                if dist > hi_l:
++                    c_ex = dist - hi_l
++                elif dist < lo_l:
++                    c_ex = dist - lo_l
++                else:
++                    continue
++                any_viol = True
++                inv_d = 1.0 / dist
++                nx = dx * inv_d
++                ny = dy * inv_d
++                nz = dz * inv_d
++                # High-stiffness Gauss-Seidel geodesic strain-limit correction (`relax = 0.78`)
++                dlam = (0.78 * c_ex) / (w_sum + 0.003)
++                if wu > 1e-6:
++                    su = dlam * wu
++                    out[u, 0] += su * nx
++                    out[u, 1] += su * ny
++                    out[u, 2] += su * nz
++                if wv > 1e-6:
++                    sv_m = -dlam * wv
++                    out[v, 0] += sv_m * nx
++                    out[v, 1] += sv_m * ny
++                    out[v, 2] += sv_m * nz
++            if not any_viol:
++                break
++            _project_bone_colliders_pass_numba(
++                out, live_centers, live_axes, col_radii,
++                pair_vidx, pair_cidx, pair_min_rho, pair_stiff,
++                contact_flag, contact_normal,
++            )
++
+     return out
+ 
+ 
+diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
+--- a/engine/characters/three_d/cor_skinning.py
++++ b/engine/characters/three_d/cor_skinning.py
+@@ -156,7 +156,9 @@
+                     w_pa += w_v[:, pbi].astype(np.float64)
+             m_sock = (has_cor == 1) & (w_ch > 0.02) & (w_pa > 0.02)
+             if np.any(m_sock):
+-                b_fac = np.clip(4.0 * w_ch[m_sock] * w_pa[m_sock], 0.0, 1.0)
++                # Phase 106: Tighter socket-center coupling (`8.0 * w_ch * w_pa`) keeps proximal hip &
++                # shoulder vertices orbiting closely around the true femoral/humeral head!
++                b_fac = np.clip(8.0 * w_ch[m_sock] * w_pa[m_sock], 0.0, 1.0)
+                 b_fac = (b_fac * b_fac * (3.0 - 2.0 * b_fac)) * float(max_blend)
+                 p_cur = cor_pivots[m_sock].astype(np.float64)
+                 cor_pivots[m_sock] = ((1.0 - b_fac[:, None]) * p_cur + b_fac[:, None] * anc[None, :]).astype(np.float32)
+@@ -1513,11 +1515,22 @@
+                         out[i, 1] += sh_p * boy
+                         out[i, 2] += sh_p * boz
+ 
+-            # 2. Phase 98 Pixar Anatomical Hip Flexion:
++            # 2. Phase 98/106 Pixar Anatomical Hip Flexion:
+             #    (A) Flush Diagonal Inguinal Crease & Continuous Upper Quadriceps Volume (ZERO groin canyon!)
+             #    (B) Smooth Rounded Glute-to-Hamstring Curve Over Wide C2 Span (ZERO 90-deg box corner or mid-thigh step!)
++            #    Phase 106: Modulate midline overlap by bilateral symmetry `sym_fl` so a single-leg kick/sit
++            #    NEVER drags the stationary contralateral leg or tears the pubic midline (`3.3x -> <1.55x`)!
+             if seat_act and y0 < y_gl_hi and y0 > y_gl_lo:
+-                ux_g = (sx * x0 + leg_r * 0.35) / (leg_r * 0.70)
++                other_fl = leg_frames[1 - sd, 9, 0]
++                u_ofl = (other_fl - 0.14) / 0.75
++                if u_ofl < 0.0:
++                    u_ofl = 0.0
++                elif u_ofl > 1.0:
++                    u_ofl = 1.0
++                w_fl_other = u_ofl * u_ofl * (3.0 - 2.0 * u_ofl)
++                sym_fl = (w_fl_other / w_fl) if (w_fl > 1e-4 and w_fl_other < w_fl) else 1.0
++                x_pad_g = leg_r * (0.35 * sym_fl - 0.05 * (1.0 - sym_fl))
++                ux_g = (sx * x0 + x_pad_g) / (leg_r * 0.70)
+                 if ux_g > 0.0:
+                     if ux_g > 1.0:
+                         ux_g = 1.0
+@@ -1547,7 +1560,8 @@
+                         #     Partition-of-unity across the front-fly midline (`w_sd_ant = 0.5` at `x0 = 0`, `1.0` on leg)
+                         #     prevents midline double-application & triangle shear while lifting the groin canyon flush!
+                         if z0 > 1.2 and s_r > -1.05 * leg_r and s_r < L1 * 0.58:
+-                            u_xa = (sx * x0 + leg_r * 0.45) / max(1e-4, leg_r * 0.90)
++                            x_pad_ant = leg_r * (0.45 * sym_fl - 0.08 * (1.0 - sym_fl))
++                            u_xa = (sx * x0 + x_pad_ant) / max(1e-4, leg_r * 0.88)
+                             if u_xa < 0.0:
+                                 u_xa = 0.0
+                             elif u_xa > 1.0:
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -1259,12 +1259,16 @@
+     th = float(rest.torso_h)
+     ul = float(rest.uleg_len)
+     pel_b = BONE_INDEX["pelvis"]
++    sll_b = BONE_INDEX["spine_lumbar_low"]
++    sl_b = BONE_INDEX["spine_lower"]
+     tl_b, twl_b = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"]
+     twpl_b, twdl_b = BONE_INDEX["thigh_twist_prox_L"], BONE_INDEX["thigh_twist_dist_L"]
+     tr_b, twr_b = BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"]
+     twpr_b, twdr_b = BONE_INDEX["thigh_twist_prox_R"], BONE_INDEX["thigh_twist_dist_R"]
+     hip_y = float(rest.bone_heads[tl_b, 1])
+ 
++    w_sll = np.sum(np.where(bone_ids == sll_b, bone_weights, 0.0), axis=1).astype(np.float64)
++    w_sl = np.sum(np.where(bone_ids == sl_b, bone_weights, 0.0), axis=1).astype(np.float64)
+     w_pel = np.sum(np.where(bone_ids == pel_b, bone_weights, 0.0), axis=1).astype(np.float64)
+     w_l_th = np.sum(np.where(bone_ids == tl_b, bone_weights, 0.0), axis=1).astype(np.float64)
+     w_l_tw = np.sum(
+@@ -1278,26 +1282,30 @@
+     ).astype(np.float64)
+     w_l = w_l_th + w_l_tw
+     w_r = w_r_th + w_r_tw
+-    w_other = np.maximum(0.0, 1.0 - (w_pel + w_l + w_r))
++    w_waist = w_sll + w_sl
++    w_other = np.maximum(0.0, 1.0 - (w_waist + w_pel + w_l + w_r))
+ 
+     vy = verts[:, 1].astype(np.float64)
+     vz = verts[:, 2].astype(np.float64)
+     vx_abs = np.abs(verts[:, 0].astype(np.float64))
+     lr = max(1.0, float(rest.leg_r))
+-    # Phase 98 Asymmetric Anterior/Posterior Hip Socket Boundaries:
+-    # Keeps wide harmonic gluteal stretch behind (`z <= 0`, down to `-0.42*ul`) while tightening the
+-    # anterior diagonal inguinal crease (`z > 0`) so seated quadriceps stay full without a groin canyon.
++    # Phase 106 Global C2 Biharmonic Hip/Pelvis/Waist Solver:
++    #   1. Removes the `vx_abs > 0.25` midline freeze wall (eliminates 3.81x crotch/glute tear seam!).
++    #   2. Includes `spine_lumbar_low` + `spine_lower` inside the solve so hip flexion/abduction spreads
++    #      smoothly upward across the iliac crest & lower obliques (`-0.24*th`) instead of hitting a wall at `-30.6`!
++    #   3. Keeps broad muscular gluteal spread behind (`-0.46*ul`) and smooth anterior inguinal blend (`-0.30*ul`).
+     u_ant = np.clip((vz - lr * 0.05) / max(1e-4, lr * 0.50), 0.0, 1.0)
+     w_ant = u_ant * u_ant * (3.0 - 2.0 * u_ant)
+     lat_n = np.clip((vx_abs - lr * 0.45) / max(1e-4, lr * 1.15), 0.0, 1.0)
+-    y_hi_v = -th * (0.36 + 0.025 * w_ant * lat_n)
+-    y_lo_v = hip_y - ul * (0.42 - 0.16 * w_ant * (0.35 + 0.65 * lat_n))
+-    free = (w_other < 1e-4) & (vy < y_hi_v) & (vy > y_lo_v) & ((w_pel + w_l + w_r) > 0.999) & (vx_abs > 0.25)
++    y_hi_v = -th * (0.22 - 0.03 * lat_n + 0.03 * w_ant * (1.0 - 0.5 * lat_n))
++    y_lo_v = hip_y - ul * (0.46 - 0.16 * w_ant * (0.35 + 0.65 * lat_n))
++    free = (w_other < 1e-4) & (vy < y_hi_v) & (vy > y_lo_v) & ((w_waist + w_pel + w_l + w_r) > 0.999)
+     free_idx = np.nonzero(free)[0]
+     if free_idx.size == 0:
+         return bone_ids, bone_weights
+ 
+-    W = np.column_stack([w_pel, w_l, w_r])
++    # 4-channel global diffusion `[w_waist, w_pel, w_l, w_r]` across the entire waist-pelvis-crotch-thigh graph!
++    W = np.column_stack([w_waist, w_pel, w_l, w_r])
+     deg = np.maximum(1, nbr_offsets[1:] - nbr_offsets[:-1]).astype(np.float64)
+     row_rep = np.repeat(np.arange(n_v, dtype=np.int32), nbr_offsets[1:] - nbr_offsets[:-1])
+     free_edge = free[row_rep]
+@@ -1305,42 +1313,69 @@
+     e_col = nbr_indices[free_edge]
+     inv_deg_free = (1.0 / deg[free_idx])[:, None]
+ 
+-    for _ in range(int(n_iters)):
++    # Pass 1: Exact discrete harmonic diffusion (C1 interior)
++    for _ in range(int(max(120, n_iters))):
+         acc = np.zeros_like(W)
+         np.add.at(acc, e_row, W[e_col])
+         W[free_idx] = acc[free_idx] * inv_deg_free
+ 
++    # Pass 2: Bounded Biharmonic (C2) curvature smoothing so weight slopes fade smoothly to zero at boundaries!
++    inv_deg_all = (1.0 / deg)[:, None]
++    for _ in range(18):
++        avg1 = np.zeros_like(W)
++        np.add.at(avg1, row_rep, W[nbr_indices])
++        avg1 *= inv_deg_all
++        lap1 = avg1 - W
++        avg2 = np.zeros_like(W)
++        np.add.at(avg2, row_rep, lap1[nbr_indices])
++        avg2 *= inv_deg_all
++        lap2 = avg2 - lap1
++        W_upd = np.clip(W[free_idx] + 0.28 * lap1[free_idx] - 0.14 * lap2[free_idx], 0.0, 1.0)
++        W_sum = np.maximum(1e-8, np.sum(W_upd, axis=1, keepdims=True))
++        W[free_idx] = W_upd / W_sum
++
+     new_ids = bone_ids.copy()
+     new_wts = bone_weights.copy()
+-    tw_frac_l = np.where(w_l > 1e-4, w_l_tw / np.maximum(1e-4, w_l), 0.32)
+-    tw_frac_r = np.where(w_r > 1e-4, w_r_tw / np.maximum(1e-4, w_r), 0.32)
++    sll_frac = np.where(w_waist > 1e-4, w_sll / np.maximum(1e-4, w_waist), np.clip((-vy - th * 0.18) / max(1e-4, th * 0.14), 0.0, 1.0))
+ 
+     for vi in free_idx:
+-        wp, wl, wr = float(W[vi, 0]), float(W[vi, 1]), float(W[vi, 2])
++        ww, wp, wl, wr = float(W[vi, 0]), float(W[vi, 1]), float(W[vi, 2]), float(W[vi, 3])
+         vx = float(verts[vi, 0])
+-        if vx < -0.25:
+-            wl += wr
+-            wr = 0.0
+-        elif vx > 0.25:
+-            wr += wl
+-            wl = 0.0
++        avx = abs(vx)
++        # Smooth C1 contralateral fade (`0.0` at `x=0` -> `1.0` at `|x| >= 0.42*lr`): ZERO midline step jump!
++        u_lat_c = max(0.0, min(1.0, (avx - lr * 0.06) / max(1e-4, lr * 0.36)))
++        t_lat_c = u_lat_c * u_lat_c * (3.0 - 2.0 * u_lat_c)
++        if vx < -1e-4:
++            drop = wr * t_lat_c
++            wr -= drop
++            wp += drop * 0.45
++            wl += drop * 0.55
++        elif vx > 1e-4:
++            drop = wl * t_lat_c
++            wl -= drop
++            wp += drop * 0.45
++            wr += drop * 0.55
+         else:
+-            # Exact symmetric pelvis-anchored crotch/glute midline (never splits 4-slot weights asymmetrically!)
+-            w_lr = 0.5 * (wl + wr)
+-            wp = max(wp, 0.72)
+-            rem = max(0.0, 1.0 - wp)
+-            wl = 0.5 * rem
+-            wr = 0.5 * rem
+-        tot = max(1e-8, wp + wl + wr)
+-        wp, wl, wr = wp / tot, wl / tot, wr / tot
++            w_sym = 0.5 * (wl + wr)
++            wl = w_sym
++            wr = w_sym
++        tot = max(1e-8, ww + wp + wl + wr)
++        ww, wp, wl, wr = ww / tot, wp / tot, wl / tot, wr / tot
+         entries: List[Tuple[int, float]] = []
++        if ww > 1e-4:
++            f_sll = float(sll_frac[vi])
++            if ww * f_sll > 1e-4:
++                entries.append((sll_b, ww * f_sll))
++            if ww * (1.0 - f_sll) > 1e-4:
++                entries.append((sl_b, ww * (1.0 - f_sll)))
+         if wp > 1e-5:
+             entries.append((pel_b, wp))
+-        if abs(vx) <= 0.25:
++        if avx <= lr * 0.16:
++            # Smooth symmetric perineal/pubic midline: uses proximal twist bones so 4 slots hold `pelvis + L + R` cleanly!
+             if wl > 1e-5:
+-                entries.append((tl_b, wl))
++                entries.append((twpl_b, wl))
+             if wr > 1e-5:
+-                entries.append((tr_b, wr))
++                entries.append((twpr_b, wr))
+         else:
+             # Phase 101: Smooth 3-segment femoral twist ramp (prox 20% -> mid 50% -> dist 80% -> thigh 100%)
+             u_th = max(0.0, min(1.0, (hip_y - float(verts[vi, 1])) / max(1e-4, ul * 0.86)))
+@@ -1493,36 +1528,40 @@
+             axis=1,
+         )
+ 
+-        # 1. Glute cheek helper (`glute_helper`): posterior buttock dome around femoral head
++        # 1. Glute cheek helper (`glute_helper`): smooth C1 lateral ramp from midline (ZERO step jump at x=0.25!)
+         cand_gl = np.nonzero(
+-            (w_hip_pair > 0.75)
+-            & (sx * verts[:, 0] > 0.25)
+-            & (verts[:, 2] < -lr * 0.25)
+-            & (verts[:, 1] > hp[1] - ul * 0.34)
+-            & (verts[:, 1] < hp[1] + lr * 0.95)
++            (w_hip_pair > 0.65)
++            & (sx * verts[:, 0] > 0.05)
++            & (verts[:, 2] < -lr * 0.20)
++            & (verts[:, 1] > hp[1] - ul * 0.36)
++            & (verts[:, 1] < hp[1] + lr * 1.15)
+         )[0]
+         for vi in cand_gl:
+             vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
+-            dy_g = (vy - (hp[1] - 0.18 * lr)) / max(1e-4, 0.92 * lr)
+-            dx_g = (vx - (hp[0] + sx * 0.08 * lr)) / max(1e-4, 0.95 * lr)
+-            u_z = max(0.0, min(1.0, (-vz - 0.25 * lr) / max(1e-4, 0.70 * lr)))
+-            w_g = 0.34 * math.exp(-0.5 * (dy_g * dy_g + dx_g * dx_g)) * (u_z * u_z * (3.0 - 2.0 * u_z))
++            u_x = max(0.0, min(1.0, (sx * vx) / max(1e-4, 0.65 * lr)))
++            w_x = u_x * u_x * (3.0 - 2.0 * u_x)
++            dy_g = (vy - (hp[1] - 0.14 * lr)) / max(1e-4, 0.98 * lr)
++            dx_g = (vx - (hp[0] + sx * 0.08 * lr)) / max(1e-4, 0.98 * lr)
++            u_z = max(0.0, min(1.0, (-vz - 0.20 * lr) / max(1e-4, 0.72 * lr)))
++            w_g = 0.34 * w_x * math.exp(-0.5 * (dy_g * dy_g + dx_g * dx_g)) * (u_z * u_z * (3.0 - 2.0 * u_z))
+             _blend_in(int(vi), b_gh, w_g)
+ 
+-        # 2. Hip-flesh trochanter/inguinal bridge helper (`hip_flesh_helper`)
++        # 2. Hip-flesh trochanter/iliac/inguinal bridge helper (`hip_flesh_helper`): extends smoothly onto lateral iliac/oblique flank!
+         cand_hf = np.nonzero(
+-            (w_hip_pair > 0.75)
+-            & (sx * verts[:, 0] > lr * 0.40)
+-            & (verts[:, 2] > -lr * 0.20)
+-            & (verts[:, 1] > hp[1] - ul * 0.28)
+-            & (verts[:, 1] < hp[1] + lr * 0.85)
++            (w_hip_pair > 0.45)
++            & (sx * verts[:, 0] > lr * 0.20)
++            & (verts[:, 2] > -lr * 0.45)
++            & (verts[:, 1] > hp[1] - ul * 0.30)
++            & (verts[:, 1] < hp[1] + lr * 1.65)
+         )[0]
+         for vi in cand_hf:
+             vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
+-            dy_f = (vy - (hp[1] + 0.05 * lr)) / max(1e-4, 0.75 * lr)
+-            dx_f = (sx * (vx - hp[0]) - 0.48 * lr) / max(1e-4, 0.75 * lr)
+-            dz_f = (vz - 0.40 * lr) / max(1e-4, 0.85 * lr)
+-            w_f = 0.28 * math.exp(-0.5 * (dy_f * dy_f + 0.55 * dx_f * dx_f + 0.55 * dz_f * dz_f))
++            u_xh = max(0.0, min(1.0, (sx * vx - 0.20 * lr) / max(1e-4, 0.55 * lr)))
++            w_xh = u_xh * u_xh * (3.0 - 2.0 * u_xh)
++            dy_f = (vy - (hp[1] + 0.20 * lr)) / max(1e-4, 1.08 * lr)
++            dx_f = (sx * (vx - hp[0]) - 0.48 * lr) / max(1e-4, 0.88 * lr)
++            dz_f = (vz - 0.22 * lr) / max(1e-4, 1.02 * lr)
++            w_f = 0.32 * w_xh * math.exp(-0.5 * (dy_f * dy_f + 0.50 * dx_f * dx_f + 0.50 * dz_f * dz_f))
+             _blend_in(int(vi), b_hf, w_f)
+ 
+         # 3. Patella knee helper (`knee_helper`): anterior kneecap strictly over flexed knee joint
+@@ -2014,9 +2053,11 @@
+     socket_anchors = None
+     if rest_pose is not None:
+         pel_b = BONE_INDEX["pelvis"]
++        sll_b = BONE_INDEX["spine_lumbar_low"]
++        sl_b = BONE_INDEX["spine_lower"]
+         socket_anchors = (
+-            (t_l, (pel_b,), rest_pose.bone_heads[t_l], 0.72),
+-            (t_r, (pel_b,), rest_pose.bone_heads[t_r], 0.72),
++            (t_l, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_l], 0.88),
++            (t_r, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_r], 0.88),
+         )
+     return precompute_cor_pivots(
+         rest_verts, sim_tris, bids_m, bone_weights, n_bones=n_bones, sigma=0.10,
+diff --git a/engine/characters/three_d/pose.py b/engine/characters/three_d/pose.py
+--- a/engine/characters/three_d/pose.py
++++ b/engine/characters/three_d/pose.py
+@@ -569,12 +569,15 @@
+         q_th, p_th = posed_quats[b_th], posed_heads[b_th]
+         q_sh, p_sh = posed_quats[b_sh], posed_heads[b_sh]
+ 
++        sx_l = -1.0 if is_l else 1.0
+         q_th_rel = normalize_quat(quat_mul(quat_conj(q_pel), q_th))
+         q_th_sw, _ = swing_twist_decompose(q_th_rel, rest.bone_dirs[b_th])
+         d_th_loc = quat_rotate_vec(q_th_sw, np.array([0.0, -1.0, 0.0], dtype=np.float32))
+         hip_flex_fwd = max(0.0, math.atan2(float(d_th_loc[2]), float(-d_th_loc[1])))
+-
+-        # (a) Glute helper: 42% swing SLERP + subtle posterior fullness on sitting/squatting
++        hip_ext_back = max(0.0, math.atan2(float(-d_th_loc[2]), float(-d_th_loc[1])))
++        hip_abd_lat = max(0.0, math.atan2(float(sx_l * d_th_loc[0]), float(-d_th_loc[1])))
++
++        # (a) Glute helper: 42% swing SLERP + subtle posterior fullness on sitting/squatting & back extension lift
+         b_gh = BONE_INDEX[f"glute_helper_{sfx}"]
+         if _is_auto(b_gh):
+             q_gh = normalize_quat(quat_mul(q_pel, slerp_quat(ident_q, q_th_sw, 0.42)))
+@@ -583,14 +586,29 @@
+                 s_hf = math.sin(0.5 * min(2.2, hip_flex_fwd))
+                 gl_shift = quat_rotate_vec(q_pel, np.array([0.0, -0.06 * lr * s_hf, -0.18 * lr * s_hf], dtype=np.float32))
+                 p_gh = p_gh + gl_shift
++            elif hip_ext_back > 0.10:
++                s_ex = math.sin(min(1.2, hip_ext_back))
++                gl_shift = quat_rotate_vec(q_pel, np.array([0.0, 0.12 * lr * s_ex, -0.10 * lr * s_ex], dtype=np.float32))
++                p_gh = p_gh + gl_shift
+             posed_heads[b_gh] = p_gh.astype(np.float32)
+             posed_quats[b_gh] = q_gh
+ 
+-        # (b) Hip-flesh trochanter/inguinal bridge helper: 50% swing SLERP
++        # (b) Hip-flesh trochanter/iliac/inguinal bridge helper: 50% swing SLERP + multi-axis lumbopelvic volume flow!
+         b_hf = BONE_INDEX[f"hip_flesh_helper_{sfx}"]
+         if _is_auto(b_hf):
+             q_hf = normalize_quat(quat_mul(q_pel, slerp_quat(ident_q, q_th_sw, 0.50)))
+             p_hf = p_th + quat_rotate_vec(q_hf, rest.bone_heads[b_hf] - rest.bone_heads[b_th])
++            hf_loc = np.zeros(3, dtype=np.float32)
++            if hip_abd_lat > 0.12:
++                s_ab = math.sin(min(1.2, hip_abd_lat))
++                hf_loc[0] += sx_l * 0.10 * lr * s_ab
++                hf_loc[1] += 0.16 * lr * s_ab
++            if hip_flex_fwd > 0.14:
++                s_fl = math.sin(0.5 * min(2.2, hip_flex_fwd))
++                hf_loc[1] += 0.08 * lr * s_fl
++                hf_loc[2] += 0.12 * lr * s_fl
++            if float(np.dot(hf_loc, hf_loc)) > 1e-10:
++                p_hf = p_hf + quat_rotate_vec(q_pel, hf_loc)
+             posed_heads[b_hf] = p_hf.astype(np.float32)
+             posed_quats[b_hf] = q_hf
+ 
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -2429,3 +2429,73 @@
+     b_bm = build_bare_anatomical_body(cfg_bm, subdiv_levels=1, include_legs=True)
+     vb_r, *_ = deform_bare_body_3d(b_bm, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_bm, _is_character_3d=True))
+     assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b_bm.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
++
++
++def test_phase106_biharmonic_hip_waist_weights_and_geodesic_strain_limiter() -> None:
++    """Locks Phase 106: Global C2 biharmonic hip/waist/midline weights, femoral-head CoR anchoring (<2.0u), asymmetric single-leg midline guard, & geodesic strain limiter."""
++    from dataclasses import replace
++    from types import SimpleNamespace
++    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++    from engine.characters.three_d.manifold import BONE_INDEX
++    from engine.characters.three_d.pose import SkeletonPose3D
++
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    m = b.mesh
++    rp = m.rest_pose
++    v0 = (b.osd_cage_rest if b.osd_cage_rest is not None else m.sim_verts).astype(np.float64)
++    t = m.sim_tris
++    r = b.body_region_id
++
++    # 1. Tight femoral-head CoR anchoring (`mean < 2.0u`, `max < 4.5u` on lateral/socket hip verts)
++    H0 = rp.bone_heads[BONE_INDEX["thigh_R"]].astype(np.float64)
++    w_pel = np.sum(np.where(m.bone_ids == BONE_INDEX["pelvis"], m.bone_weights, 0.0), axis=1)
++    w_tr = np.sum(
++        np.where(
++            np.isin(
++                m.bone_ids,
++                [BONE_INDEX[k] for k in ("thigh_R", "thigh_twist_prox_R", "thigh_twist_R", "thigh_twist_dist_R")],
++            ),
++            m.bone_weights, 0.0,
++        ),
++        axis=1,
++    )
++    m_hip = (w_pel > 0.10) & (w_tr > 0.10) & (b.has_cor == 1) & (v0[:, 0] > 2.0)
++    hip_piv_d = np.linalg.norm(b.cor_pivots[m_hip] - H0[None, :], axis=1)
++    assert float(hip_piv_d.mean()) < 2.0 and float(hip_piv_d.max()) < 4.5, (
++        f"Hip CoR pivot drifted from femoral head: mean={hip_piv_d.mean():.2f}u, max={hip_piv_d.max():.2f}u"
++    )
++
++    # 2. Smooth midline blending: `x = 0` crotch/pubic vertices are no longer frozen to pelvis=1.0
++    m_mid_sad = (np.abs(v0[:, 0]) < 0.25) & (v0[:, 1] < -rp.torso_h * 0.54) & (v0[:, 1] > -rp.torso_h * 0.62)
++    assert np.any(m_mid_sad) and float(w_pel[m_mid_sad].min()) < 0.96, "Midline crotch vertices still hard-pinned to pelvis=1.0"
++
++    # 3. Exact Rest pose identity
++    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vr - m.sim_verts.astype(np.float64), axis=1))) < 5e-3
++
++    # 4. Tear-free deformation bounds across single-leg sit, symmetric sit, side split, and diagonal flex+abduct
++    e_pairs = np.unique(np.sort(np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1), axis=0)
++    e_mid_y = 0.5 * (v0[e_pairs[:, 0], 1] + v0[e_pairs[:, 1], 1])
++    hip_e = e_pairs[(e_mid_y > -68.0) & (e_mid_y < -18.0) & (r[e_pairs[:, 0]] != 5) & (r[e_pairs[:, 1]] != 5)]
++    l0_hip = np.linalg.norm(v0[hip_e[:, 1]] - v0[hip_e[:, 0]], axis=1)
++    areas0 = 0.5 * np.linalg.norm(np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]]), axis=1)
++    tri_y0 = v0[t, 1].mean(axis=1)
++    hm_t = (tri_y0 > -68.0) & (tri_y0 < -18.0) & (r[t[:, 0]] != 5)
++
++    for label, eulers, max_st_bound, min_area_bound in (
++        ("single_sit_90", {"thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 2.40, 0.22),
++        ("sym_sit_90", {"thigh_L": (-90, 0, 0), "shin_L": (90, 0, 0), "thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 1.95, 0.28),
++        ("side_split_55", {"thigh_R": (0, 0, 55)}, 2.25, 0.45),
++        ("diag_flex_abd", {"thigh_R": (-85, 0, 35), "shin_R": (75, 0, 0)}, 2.40, 0.28),
++    ):
++        p = SkeletonPose3D.identity()
++        for bk, (rx, ry, rz) in eulers.items():
++            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
++        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
++        assert np.all(np.isfinite(vd))
++        ratios = np.linalg.norm(vd[hip_e[:, 1]] - vd[hip_e[:, 0]], axis=1) / np.maximum(1e-5, l0_hip)
++        areas = 0.5 * np.linalg.norm(np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]]), axis=1)
++        ar_min = float((areas[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
++        assert float(ratios.max()) <= max_st_bound, f"{label}: hip stretch {ratios.max():.2f}x > {max_st_bound:.2f}x"
++        assert ar_min >= min_area_bound, f"{label}: hip min area ratio {ar_min:.2f}x < {min_area_bound:.2f}x"

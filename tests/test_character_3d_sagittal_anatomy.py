@@ -2285,3 +2285,217 @@ def test_phase103b_anatomical_joint_flow_cage_loops() -> None:
     vl_r, _ = deform_connected_legs(lg1, rig_r)
     assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b1.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
     assert float(np.max(np.linalg.norm(vl_r.astype(np.float64) - lg1.mesh.sim_verts[lg1.mesh.render_sim_idx].astype(np.float64), axis=1))) < 1e-3
+
+
+def test_phase104_studio_glute_crotch_axilla_and_foot_polish() -> None:
+    """Locks Phase 104: 4-ring D-shaped studio gluteus maximus, smooth U-arch perineal leg junction, rounded axilla fillet, & bare forefoot bevel."""
+    from collections import defaultdict
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    # 1. Watertightness, positive signed volume, and non-degenerate faces across all archetypes
+    for pname in ("businessman", "woman_leader", "athlete", "child", "casual"):
+        cfg_a = replace(getattr(CharacterPresets, pname)(), head_3d=True)
+        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
+        m0 = b0.mesh
+        assert m0.boundary_edges == 0 and m0.non_manifold_edges == 0
+        v0 = m0.sim_verts.astype(np.float64)
+        t0 = m0.sim_tris
+        vol = float(np.sum(np.einsum("ij,ij->i", v0[t0[:, 0]], np.cross(v0[t0[:, 1]], v0[t0[:, 2]]))) / 6.0)
+        assert vol > 0.0
+        areas = 0.5 * np.linalg.norm(np.cross(v0[t0[:, 1]] - v0[t0[:, 0]], v0[t0[:, 2]] - v0[t0[:, 0]]), axis=1)
+        assert float(areas.min()) > 1e-4
+
+    # 2. L1 D-shaped buttock fullness & smooth step-free transition into posterior hamstring
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    v1 = b1.mesh.sim_verts.astype(np.float64)
+    r1 = b1.body_region_id
+    t1 = b1.mesh.sim_tris
+    rp = b1.mesh.rest_pose
+    hip_x = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
+    body_only = (r1 == 0) | (r1 == 6) | (r1 == 7)
+
+    # Sample posterior buttock dome at y = -39, -42, -45, -48 (must form a broad rounded D-dome, NOT a 4.4u cliff!)
+    z_prof = []
+    for yb in (-39.0, -42.0, -45.0, -48.0):
+        m = body_only & (np.abs(v1[:, 0] - hip_x) < 2.2) & (v1[:, 2] < -1.0) & (np.abs(v1[:, 1] - yb) <= 1.6)
+        z_prof.append(float(v1[m, 2].min()))
+    # Broad D-shaped plateau across mid-to-lower glute (`|z(-39) - z(-42)| < 0.6u`) and smooth under-glute drop (`<= 1.8u` per 3u)
+    assert abs(z_prof[0] - z_prof[1]) < 0.65, f"Glute profile still pointy instead of D-shaped: {z_prof}"
+    for za, zb in zip(z_prof[:-1], z_prof[1:]):
+        assert (zb - za) < 1.85, f"Abrupt under-glute cliff detected: {z_prof}"
+
+    # 3. Whole-body standing dihedral bounds on pelvis/crotch (`< 37 deg`), axilla (`< 60 deg`), & bare foot (`< 72 deg`)
+    fn = np.cross(v1[t1[:, 1]] - v1[t1[:, 0]], v1[t1[:, 2]] - v1[t1[:, 0]])
+    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+    e2t = defaultdict(list)
+    for ti, (a, bv, cv) in enumerate(t1):
+        for u, v in ((a, bv), (bv, cv), (cv, a)):
+            e2t[(min(u, v), max(u, v))].append(ti)
+
+    ap_y = float(rp.bone_heads[BONE_INDEX["foot_R"], 1])
+    max_pel, max_ax, max_ft = 0.0, 0.0, 0.0
+    for (u, v), ts in e2t.items():
+        if len(ts) != 2:
+            continue
+        if r1[u] in (3, 4, 5) or r1[v] in (3, 4, 5):
+            continue
+        deg = float(np.degrees(np.arccos(np.clip(np.dot(fn[ts[0]], fn[ts[1]]), -1.0, 1.0))))
+        mid = 0.5 * (v1[u] + v1[v])
+        if mid[1] < ap_y + 2.0:
+            max_ft = max(max_ft, deg)
+        elif mid[1] > 14.0 and abs(mid[0]) > 14.0:
+            max_ax = max(max_ax, deg)
+        elif -52.0 < mid[1] <= -24.0:
+            max_pel = max(max_pel, deg)
+    assert max_pel < 37.5, f"Pelvis/crotch max dihedral too sharp ({max_pel:.1f} deg)"
+    assert max_ax < 60.0, f"Axilla max dihedral too sharp ({max_ax:.1f} deg)"
+    assert max_ft < 72.0, f"Bare foot max dihedral too sharp ({max_ft:.1f} deg)"
+
+    # 4. Exact Rest identity & clean seated hip flexion
+    vb_r, *_ = deform_bare_body_3d(b1, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))
+    assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - v1, axis=1))) < 5e-3
+    p_sit = SkeletonPose3D.identity()
+    p_sit.set_bone_euler("thigh_L", rx_deg=-90.0)
+    p_sit.set_bone_euler("thigh_R", rx_deg=-90.0)
+    p_sit.set_bone_euler("shin_L", rx_deg=90.0)
+    p_sit.set_bone_euler("shin_R", rx_deg=90.0)
+    vb_s, *_ = deform_bare_body_3d(b1, SimpleNamespace(pose=p_sit, config=cfg, _is_character_3d=True))
+    assert np.all(np.isfinite(vb_s))
+
+
+def test_phase105_unified_c2_anatomical_profile_and_silhouette_gate() -> None:
+    """Locks Phase 105: Unified PCHIP C2 Anatomical Profile Spline & automated monotonicity/D-dome silhouette gate across all 5 archetypes (ZERO sacrum/glute inward dent!)."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.anatomy_profile import build_anatomical_profile_spline
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    def _exact_silhouette(v: np.ndarray, tris: np.ndarray, r: np.ndarray, y_vals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        bm = (r == 0) | (r == 6) | (r == 7)
+        tm = bm[tris[:, 0]] & bm[tris[:, 1]] & bm[tris[:, 2]]
+        t_sub = tris[tm]
+        edges = np.vstack([t_sub[:, [0, 1]], t_sub[:, [1, 2]], t_sub[:, [2, 0]]])
+        ya, yb = v[edges[:, 0], 1], v[edges[:, 1], 1]
+        za, zb = v[edges[:, 0], 2], v[edges[:, 1], 2]
+        z_mins, z_maxs = [], []
+        for y0 in y_vals:
+            cross = ((ya <= y0) & (yb >= y0)) | ((yb <= y0) & (ya >= y0))
+            dy = yb[cross] - ya[cross]
+            nz = np.abs(dy) > 1e-8
+            t_p = np.where(nz, (y0 - ya[cross]) / np.where(nz, dy, 1.0), 0.5)
+            z_int = za[cross] + t_p * (zb[cross] - za[cross])
+            z_mins.append(float(z_int.min()))
+            z_maxs.append(float(z_int.max()))
+        return np.asarray(z_mins), np.asarray(z_maxs)
+
+    # Verify strict anatomical monotonicity, broad D-dome span, and watertightness across all 5 archetypes!
+    for pname in ("businessman", "woman_leader", "athlete", "child", "casual"):
+        cfg = replace(getattr(CharacterPresets, pname)(), head_3d=True)
+        b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+        assert b1.mesh.boundary_edges == 0 and b1.mesh.non_manifold_edges == 0
+        v1 = b1.mesh.sim_verts.astype(np.float64)
+        th = float(b1.mesh.rest_pose.torso_h)
+
+        ys = np.linspace(-0.14 * th, -0.66 * th, 53)
+        zb, zf = _exact_silhouette(v1, b1.mesh.sim_tris, b1.body_region_id, ys)
+        i_peak = int(np.argmin(zb))
+        assert 8 <= i_peak <= len(ys) - 8, f"{pname}: glute apex out of anatomical range ({ys[i_peak]/th:.3f}*th)"
+
+        # 1. ZERO inward concave dent anywhere from lumbar hollow (`-0.14*th`) down to glute apex!
+        max_inward_dent = float(np.diff(zb[:i_peak + 1]).max())
+        assert max_inward_dent <= 0.02, f"{pname}: inward dent detected between waist and buttock (+{max_inward_dent:.4f}u)"
+
+        # 2. ZERO outward bulge/shelf anywhere below glute apex down to upper hamstring (`-0.66*th`)!
+        max_below_bump = float((-np.diff(zb[i_peak:])).max())
+        assert max_below_bump <= 0.02, f"{pname}: bump detected below glute apex (+{max_below_bump:.4f}u)"
+
+        # 3. Broad rounded D-shaped glute dome (vertical span within 0.45u of peak >= 5.0u!)
+        dome_y = ys[zb <= (zb[i_peak] + 0.45)]
+        dome_span = float(dome_y.max() - dome_y.min())
+        assert dome_span >= 5.0, f"{pname}: glute dome too pointy/narrow ({dome_span:.2f}u < 5.0u)"
+
+        # 4. Smooth anterior abdomen-to-thigh silhouette (max single-step jump < 0.45u!)
+        max_front_step = float(np.max(np.abs(np.diff(zf))))
+        assert max_front_step < 0.45, f"{pname}: front waist-to-thigh ledge detected ({max_front_step:.3f}u)"
+
+    # 5. Exact Rest identity on welded businessman bare body
+    cfg_bm = replace(CharacterPresets.businessman(), head_3d=True)
+    b_bm = build_bare_anatomical_body(cfg_bm, subdiv_levels=1, include_legs=True)
+    vb_r, *_ = deform_bare_body_3d(b_bm, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_bm, _is_character_3d=True))
+    assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b_bm.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3
+
+
+def test_phase106_biharmonic_hip_waist_weights_and_geodesic_strain_limiter() -> None:
+    """Locks Phase 106: Global C2 biharmonic hip/waist/midline weights, femoral-head CoR anchoring (<2.0u), asymmetric single-leg midline guard, & geodesic strain limiter."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    rp = m.rest_pose
+    v0 = (b.osd_cage_rest if b.osd_cage_rest is not None else m.sim_verts).astype(np.float64)
+    t = m.sim_tris
+    r = b.body_region_id
+
+    # 1. Tight femoral-head CoR anchoring (`mean < 2.0u`, `max < 4.5u` on lateral/socket hip verts)
+    H0 = rp.bone_heads[BONE_INDEX["thigh_R"]].astype(np.float64)
+    w_pel = np.sum(np.where(m.bone_ids == BONE_INDEX["pelvis"], m.bone_weights, 0.0), axis=1)
+    w_tr = np.sum(
+        np.where(
+            np.isin(
+                m.bone_ids,
+                [BONE_INDEX[k] for k in ("thigh_R", "thigh_twist_prox_R", "thigh_twist_R", "thigh_twist_dist_R")],
+            ),
+            m.bone_weights, 0.0,
+        ),
+        axis=1,
+    )
+    m_hip = (w_pel > 0.10) & (w_tr > 0.10) & (b.has_cor == 1) & (v0[:, 0] > 2.0)
+    hip_piv_d = np.linalg.norm(b.cor_pivots[m_hip] - H0[None, :], axis=1)
+    assert float(hip_piv_d.mean()) < 2.0 and float(hip_piv_d.max()) < 4.5, (
+        f"Hip CoR pivot drifted from femoral head: mean={hip_piv_d.mean():.2f}u, max={hip_piv_d.max():.2f}u"
+    )
+
+    # 2. Smooth midline blending: `x = 0` crotch/pubic vertices are no longer frozen to pelvis=1.0
+    m_mid_sad = (np.abs(v0[:, 0]) < 0.25) & (v0[:, 1] < -rp.torso_h * 0.54) & (v0[:, 1] > -rp.torso_h * 0.62)
+    assert np.any(m_mid_sad) and float(w_pel[m_mid_sad].min()) < 0.96, "Midline crotch vertices still hard-pinned to pelvis=1.0"
+
+    # 3. Exact Rest pose identity
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - m.sim_verts.astype(np.float64), axis=1))) < 5e-3
+
+    # 4. Tear-free deformation bounds across single-leg sit, symmetric sit, side split, and diagonal flex+abduct
+    e_pairs = np.unique(np.sort(np.vstack([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), axis=1), axis=0)
+    e_mid_y = 0.5 * (v0[e_pairs[:, 0], 1] + v0[e_pairs[:, 1], 1])
+    hip_e = e_pairs[(e_mid_y > -68.0) & (e_mid_y < -18.0) & (r[e_pairs[:, 0]] != 5) & (r[e_pairs[:, 1]] != 5)]
+    l0_hip = np.linalg.norm(v0[hip_e[:, 1]] - v0[hip_e[:, 0]], axis=1)
+    areas0 = 0.5 * np.linalg.norm(np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]]), axis=1)
+    tri_y0 = v0[t, 1].mean(axis=1)
+    hm_t = (tri_y0 > -68.0) & (tri_y0 < -18.0) & (r[t[:, 0]] != 5)
+
+    for label, eulers, max_st_bound, min_area_bound in (
+        ("single_sit_90", {"thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 2.40, 0.22),
+        ("sym_sit_90", {"thigh_L": (-90, 0, 0), "shin_L": (90, 0, 0), "thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 1.95, 0.28),
+        ("side_split_55", {"thigh_R": (0, 0, 55)}, 2.25, 0.45),
+        ("diag_flex_abd", {"thigh_R": (-85, 0, 35), "shin_R": (75, 0, 0)}, 2.40, 0.28),
+    ):
+        p = SkeletonPose3D.identity()
+        for bk, (rx, ry, rz) in eulers.items():
+            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
+        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        assert np.all(np.isfinite(vd))
+        ratios = np.linalg.norm(vd[hip_e[:, 1]] - vd[hip_e[:, 0]], axis=1) / np.maximum(1e-5, l0_hip)
+        areas = 0.5 * np.linalg.norm(np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]]), axis=1)
+        ar_min = float((areas[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
+        assert float(ratios.max()) <= max_st_bound, f"{label}: hip stretch {ratios.max():.2f}x > {max_st_bound:.2f}x"
+        assert ar_min >= min_area_bound, f"{label}: hip min area ratio {ar_min:.2f}x < {min_area_bound:.2f}x"

@@ -37,6 +37,10 @@ from .delta_mush import (
     precompute_delta_mush,
     relax_sharp_joint_creases_numba,
 )
+from .anatomy_profile import (
+    AnatomicalProfileSpline,
+    eval_posterior_glute_relief,
+)
 from .bone_colliders import (
     BoneColliderData,
     apply_bone_collider_sliding_and_xpbd_skin_numba,
@@ -1255,12 +1259,16 @@ def _solve_harmonic_hip_weights(
     th = float(rest.torso_h)
     ul = float(rest.uleg_len)
     pel_b = BONE_INDEX["pelvis"]
+    sll_b = BONE_INDEX["spine_lumbar_low"]
+    sl_b = BONE_INDEX["spine_lower"]
     tl_b, twl_b = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"]
     twpl_b, twdl_b = BONE_INDEX["thigh_twist_prox_L"], BONE_INDEX["thigh_twist_dist_L"]
     tr_b, twr_b = BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"]
     twpr_b, twdr_b = BONE_INDEX["thigh_twist_prox_R"], BONE_INDEX["thigh_twist_dist_R"]
     hip_y = float(rest.bone_heads[tl_b, 1])
 
+    w_sll = np.sum(np.where(bone_ids == sll_b, bone_weights, 0.0), axis=1).astype(np.float64)
+    w_sl = np.sum(np.where(bone_ids == sl_b, bone_weights, 0.0), axis=1).astype(np.float64)
     w_pel = np.sum(np.where(bone_ids == pel_b, bone_weights, 0.0), axis=1).astype(np.float64)
     w_l_th = np.sum(np.where(bone_ids == tl_b, bone_weights, 0.0), axis=1).astype(np.float64)
     w_l_tw = np.sum(
@@ -1274,26 +1282,30 @@ def _solve_harmonic_hip_weights(
     ).astype(np.float64)
     w_l = w_l_th + w_l_tw
     w_r = w_r_th + w_r_tw
-    w_other = np.maximum(0.0, 1.0 - (w_pel + w_l + w_r))
+    w_waist = w_sll + w_sl
+    w_other = np.maximum(0.0, 1.0 - (w_waist + w_pel + w_l + w_r))
 
     vy = verts[:, 1].astype(np.float64)
     vz = verts[:, 2].astype(np.float64)
     vx_abs = np.abs(verts[:, 0].astype(np.float64))
     lr = max(1.0, float(rest.leg_r))
-    # Phase 98 Asymmetric Anterior/Posterior Hip Socket Boundaries:
-    # Keeps wide harmonic gluteal stretch behind (`z <= 0`, down to `-0.42*ul`) while tightening the
-    # anterior diagonal inguinal crease (`z > 0`) so seated quadriceps stay full without a groin canyon.
+    # Phase 106 Global C2 Biharmonic Hip/Pelvis/Waist Solver:
+    #   1. Removes the `vx_abs > 0.25` midline freeze wall (eliminates 3.81x crotch/glute tear seam!).
+    #   2. Includes `spine_lumbar_low` + `spine_lower` inside the solve so hip flexion/abduction spreads
+    #      smoothly upward across the iliac crest & lower obliques (`-0.24*th`) instead of hitting a wall at `-30.6`!
+    #   3. Keeps broad muscular gluteal spread behind (`-0.46*ul`) and smooth anterior inguinal blend (`-0.30*ul`).
     u_ant = np.clip((vz - lr * 0.05) / max(1e-4, lr * 0.50), 0.0, 1.0)
     w_ant = u_ant * u_ant * (3.0 - 2.0 * u_ant)
     lat_n = np.clip((vx_abs - lr * 0.45) / max(1e-4, lr * 1.15), 0.0, 1.0)
-    y_hi_v = -th * (0.36 + 0.025 * w_ant * lat_n)
-    y_lo_v = hip_y - ul * (0.42 - 0.16 * w_ant * (0.35 + 0.65 * lat_n))
-    free = (w_other < 1e-4) & (vy < y_hi_v) & (vy > y_lo_v) & ((w_pel + w_l + w_r) > 0.999) & (vx_abs > 0.25)
+    y_hi_v = -th * (0.22 - 0.03 * lat_n + 0.03 * w_ant * (1.0 - 0.5 * lat_n))
+    y_lo_v = hip_y - ul * (0.46 - 0.16 * w_ant * (0.35 + 0.65 * lat_n))
+    free = (w_other < 1e-4) & (vy < y_hi_v) & (vy > y_lo_v) & ((w_waist + w_pel + w_l + w_r) > 0.999)
     free_idx = np.nonzero(free)[0]
     if free_idx.size == 0:
         return bone_ids, bone_weights
 
-    W = np.column_stack([w_pel, w_l, w_r])
+    # 4-channel global diffusion `[w_waist, w_pel, w_l, w_r]` across the entire waist-pelvis-crotch-thigh graph!
+    W = np.column_stack([w_waist, w_pel, w_l, w_r])
     deg = np.maximum(1, nbr_offsets[1:] - nbr_offsets[:-1]).astype(np.float64)
     row_rep = np.repeat(np.arange(n_v, dtype=np.int32), nbr_offsets[1:] - nbr_offsets[:-1])
     free_edge = free[row_rep]
@@ -1301,42 +1313,69 @@ def _solve_harmonic_hip_weights(
     e_col = nbr_indices[free_edge]
     inv_deg_free = (1.0 / deg[free_idx])[:, None]
 
-    for _ in range(int(n_iters)):
+    # Pass 1: Exact discrete harmonic diffusion (C1 interior)
+    for _ in range(int(max(120, n_iters))):
         acc = np.zeros_like(W)
         np.add.at(acc, e_row, W[e_col])
         W[free_idx] = acc[free_idx] * inv_deg_free
 
+    # Pass 2: Bounded Biharmonic (C2) curvature smoothing so weight slopes fade smoothly to zero at boundaries!
+    inv_deg_all = (1.0 / deg)[:, None]
+    for _ in range(18):
+        avg1 = np.zeros_like(W)
+        np.add.at(avg1, row_rep, W[nbr_indices])
+        avg1 *= inv_deg_all
+        lap1 = avg1 - W
+        avg2 = np.zeros_like(W)
+        np.add.at(avg2, row_rep, lap1[nbr_indices])
+        avg2 *= inv_deg_all
+        lap2 = avg2 - lap1
+        W_upd = np.clip(W[free_idx] + 0.28 * lap1[free_idx] - 0.14 * lap2[free_idx], 0.0, 1.0)
+        W_sum = np.maximum(1e-8, np.sum(W_upd, axis=1, keepdims=True))
+        W[free_idx] = W_upd / W_sum
+
     new_ids = bone_ids.copy()
     new_wts = bone_weights.copy()
-    tw_frac_l = np.where(w_l > 1e-4, w_l_tw / np.maximum(1e-4, w_l), 0.32)
-    tw_frac_r = np.where(w_r > 1e-4, w_r_tw / np.maximum(1e-4, w_r), 0.32)
+    sll_frac = np.where(w_waist > 1e-4, w_sll / np.maximum(1e-4, w_waist), np.clip((-vy - th * 0.18) / max(1e-4, th * 0.14), 0.0, 1.0))
 
     for vi in free_idx:
-        wp, wl, wr = float(W[vi, 0]), float(W[vi, 1]), float(W[vi, 2])
+        ww, wp, wl, wr = float(W[vi, 0]), float(W[vi, 1]), float(W[vi, 2]), float(W[vi, 3])
         vx = float(verts[vi, 0])
-        if vx < -0.25:
-            wl += wr
-            wr = 0.0
-        elif vx > 0.25:
-            wr += wl
-            wl = 0.0
+        avx = abs(vx)
+        # Smooth C1 contralateral fade (`0.0` at `x=0` -> `1.0` at `|x| >= 0.42*lr`): ZERO midline step jump!
+        u_lat_c = max(0.0, min(1.0, (avx - lr * 0.06) / max(1e-4, lr * 0.36)))
+        t_lat_c = u_lat_c * u_lat_c * (3.0 - 2.0 * u_lat_c)
+        if vx < -1e-4:
+            drop = wr * t_lat_c
+            wr -= drop
+            wp += drop * 0.45
+            wl += drop * 0.55
+        elif vx > 1e-4:
+            drop = wl * t_lat_c
+            wl -= drop
+            wp += drop * 0.45
+            wr += drop * 0.55
         else:
-            # Exact symmetric pelvis-anchored crotch/glute midline (never splits 4-slot weights asymmetrically!)
-            w_lr = 0.5 * (wl + wr)
-            wp = max(wp, 0.72)
-            rem = max(0.0, 1.0 - wp)
-            wl = 0.5 * rem
-            wr = 0.5 * rem
-        tot = max(1e-8, wp + wl + wr)
-        wp, wl, wr = wp / tot, wl / tot, wr / tot
+            w_sym = 0.5 * (wl + wr)
+            wl = w_sym
+            wr = w_sym
+        tot = max(1e-8, ww + wp + wl + wr)
+        ww, wp, wl, wr = ww / tot, wp / tot, wl / tot, wr / tot
         entries: List[Tuple[int, float]] = []
+        if ww > 1e-4:
+            f_sll = float(sll_frac[vi])
+            if ww * f_sll > 1e-4:
+                entries.append((sll_b, ww * f_sll))
+            if ww * (1.0 - f_sll) > 1e-4:
+                entries.append((sl_b, ww * (1.0 - f_sll)))
         if wp > 1e-5:
             entries.append((pel_b, wp))
-        if abs(vx) <= 0.25:
+        if avx <= lr * 0.16:
+            # Smooth symmetric perineal/pubic midline: uses proximal twist bones so 4 slots hold `pelvis + L + R` cleanly!
             if wl > 1e-5:
-                entries.append((tl_b, wl))
+                entries.append((twpl_b, wl))
             if wr > 1e-5:
-                entries.append((tr_b, wr))
+                entries.append((twpr_b, wr))
         else:
             # Phase 101: Smooth 3-segment femoral twist ramp (prox 20% -> mid 50% -> dist 80% -> thigh 100%)
             u_th = max(0.0, min(1.0, (hip_y - float(verts[vi, 1])) / max(1e-4, ul * 0.86)))
@@ -1489,36 +1528,40 @@ def apply_lower_body_helper_weights(
             axis=1,
         )
 
-        # 1. Glute cheek helper (`glute_helper`): posterior buttock dome around femoral head
+        # 1. Glute cheek helper (`glute_helper`): smooth C1 lateral ramp from midline (ZERO step jump at x=0.25!)
         cand_gl = np.nonzero(
-            (w_hip_pair > 0.75)
-            & (sx * verts[:, 0] > 0.25)
-            & (verts[:, 2] < -lr * 0.25)
-            & (verts[:, 1] > hp[1] - ul * 0.34)
-            & (verts[:, 1] < hp[1] + lr * 0.95)
+            (w_hip_pair > 0.65)
+            & (sx * verts[:, 0] > 0.05)
+            & (verts[:, 2] < -lr * 0.20)
+            & (verts[:, 1] > hp[1] - ul * 0.36)
+            & (verts[:, 1] < hp[1] + lr * 1.15)
         )[0]
         for vi in cand_gl:
             vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
-            dy_g = (vy - (hp[1] - 0.18 * lr)) / max(1e-4, 0.92 * lr)
-            dx_g = (vx - (hp[0] + sx * 0.08 * lr)) / max(1e-4, 0.95 * lr)
-            u_z = max(0.0, min(1.0, (-vz - 0.25 * lr) / max(1e-4, 0.70 * lr)))
-            w_g = 0.34 * math.exp(-0.5 * (dy_g * dy_g + dx_g * dx_g)) * (u_z * u_z * (3.0 - 2.0 * u_z))
+            u_x = max(0.0, min(1.0, (sx * vx) / max(1e-4, 0.65 * lr)))
+            w_x = u_x * u_x * (3.0 - 2.0 * u_x)
+            dy_g = (vy - (hp[1] - 0.14 * lr)) / max(1e-4, 0.98 * lr)
+            dx_g = (vx - (hp[0] + sx * 0.08 * lr)) / max(1e-4, 0.98 * lr)
+            u_z = max(0.0, min(1.0, (-vz - 0.20 * lr) / max(1e-4, 0.72 * lr)))
+            w_g = 0.34 * w_x * math.exp(-0.5 * (dy_g * dy_g + dx_g * dx_g)) * (u_z * u_z * (3.0 - 2.0 * u_z))
             _blend_in(int(vi), b_gh, w_g)
 
-        # 2. Hip-flesh trochanter/inguinal bridge helper (`hip_flesh_helper`)
+        # 2. Hip-flesh trochanter/iliac/inguinal bridge helper (`hip_flesh_helper`): extends smoothly onto lateral iliac/oblique flank!
         cand_hf = np.nonzero(
-            (w_hip_pair > 0.75)
-            & (sx * verts[:, 0] > lr * 0.40)
-            & (verts[:, 2] > -lr * 0.20)
-            & (verts[:, 1] > hp[1] - ul * 0.28)
-            & (verts[:, 1] < hp[1] + lr * 0.85)
+            (w_hip_pair > 0.45)
+            & (sx * verts[:, 0] > lr * 0.20)
+            & (verts[:, 2] > -lr * 0.45)
+            & (verts[:, 1] > hp[1] - ul * 0.30)
+            & (verts[:, 1] < hp[1] + lr * 1.65)
         )[0]
         for vi in cand_hf:
             vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
-            dy_f = (vy - (hp[1] + 0.05 * lr)) / max(1e-4, 0.75 * lr)
-            dx_f = (sx * (vx - hp[0]) - 0.48 * lr) / max(1e-4, 0.75 * lr)
-            dz_f = (vz - 0.40 * lr) / max(1e-4, 0.85 * lr)
-            w_f = 0.28 * math.exp(-0.5 * (dy_f * dy_f + 0.55 * dx_f * dx_f + 0.55 * dz_f * dz_f))
+            u_xh = max(0.0, min(1.0, (sx * vx - 0.20 * lr) / max(1e-4, 0.55 * lr)))
+            w_xh = u_xh * u_xh * (3.0 - 2.0 * u_xh)
+            dy_f = (vy - (hp[1] + 0.20 * lr)) / max(1e-4, 1.08 * lr)
+            dx_f = (sx * (vx - hp[0]) - 0.48 * lr) / max(1e-4, 0.88 * lr)
+            dz_f = (vz - 0.22 * lr) / max(1e-4, 1.02 * lr)
+            w_f = 0.32 * w_xh * math.exp(-0.5 * (dy_f * dy_f + 0.50 * dx_f * dx_f + 0.50 * dz_f * dz_f))
             _blend_in(int(vi), b_hf, w_f)
 
         # 3. Patella knee helper (`knee_helper`): anterior kneecap strictly over flexed knee joint
@@ -2010,9 +2053,11 @@ def _precompute_legs_cor_pivots(
     socket_anchors = None
     if rest_pose is not None:
         pel_b = BONE_INDEX["pelvis"]
+        sll_b = BONE_INDEX["spine_lumbar_low"]
+        sl_b = BONE_INDEX["spine_lower"]
         socket_anchors = (
-            (t_l, (pel_b,), rest_pose.bone_heads[t_l], 0.72),
-            (t_r, (pel_b,), rest_pose.bone_heads[t_r], 0.72),
+            (t_l, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_l], 0.88),
+            (t_r, (pel_b, sll_b, sl_b), rest_pose.bone_heads[t_r], 0.88),
         )
     return precompute_cor_pivots(
         rest_verts, sim_tris, bids_m, bone_weights, n_bones=n_bones, sigma=0.10,
@@ -2443,6 +2488,7 @@ def append_welded_bare_legs_and_feet_l0(
     z_jeans_b: float,
     td_base: float,
     uv_fn: Any,
+    profile_spline: Optional[AnatomicalProfileSpline] = None,
 ) -> float:
     """
     Phase 99: Welds an all-quad bare anatomical pelvis, bilateral rounded glutes, crotch saddle,
@@ -2492,47 +2538,44 @@ def append_welded_bare_legs_and_feet_l0(
 
     pel_z_shift = -td_base * 0.020
     cc_c = 1.028
-    x_hip = hw_jeans * 1.015
+    # Phase 104: Exact waist-to-pelvis cross-section parity (`exp_p = 2.14` matching `body.py:_torso_ring_16_coords`)
+    # + 3-ring D-shaped studio gluteus maximus dome + curved U-shaped perineal arch!
+    inv_p_pel = 2.0 / 2.14
+    x_hip = hw_jeans * 1.010
     x_mid = max(x_hip * 0.095, min(hip_x * 0.24, x_hip * 0.14))
-    zf_hip = z_jeans_f * 0.995
-    zb_hip = z_jeans_b * 1.025
+    zf_hip = z_jeans_f * 0.968
+    zb_hip = z_jeans_b * 1.018
 
     def _add_pel20(
         y_v: float, rx_o: float, rzf_v: float, rzb_v: float, xm: float, z_sh: float,
         glute_amp: float, cleft_amp: float, t_mix: float, ing_slant: float = 0.0,
+        pubic_tuck: float = 0.0,
     ) -> List[int]:
         def _back_relief(c_val: float, s_abs: float) -> float:
-            if c_val >= 0.0 or (glute_amp <= 1e-5 and cleft_amp <= 1e-5):
-                return 0.0
-            back_w = (-c_val) ** 1.15
-            w_lobe = math.exp(-(((s_abs - 0.54) / 0.36) ** 2)) * back_w
-            w_cleft = math.exp(-((s_abs / 0.24) ** 2)) * ((-c_val) ** 1.35)
-            return -rzb_v * glute_amp * w_lobe + rzb_v * cleft_amp * w_cleft
+            return eval_posterior_glute_relief(c_val, s_abs, rzb_v, glute_amp, cleft_amp)
 
         def _flow_dy(c_val: float, s_abs: float) -> float:
-            # Phase 103B: Diagonal inguinal ligament loop (`\ /` higher laterally at ASIS, lower at pubis)
-            # + rounded bilateral gluteal fold curve in back so hip flexion folds ALONG the quad loop!
             if ing_slant <= 1e-6:
                 return 0.0
             if c_val >= 0.0:
                 return ing_slant * (1.10 * s_abs - 0.48) * (c_val ** 1.10)
-            lobe_w = math.exp(-(((s_abs - 0.54) / 0.34) ** 2))
-            return ing_slant * (0.42 * (s_abs ** 1.35) - 0.34 * lobe_w) * ((-c_val) ** 1.10)
+            lobe_w = math.exp(-(((s_abs - 0.54) / 0.36) ** 2))
+            return ing_slant * (0.38 * (s_abs ** 1.35) - 0.30 * lobe_w) * ((-c_val) ** 1.10)
 
         coords: List[Tuple[float, float, float]] = [(0.0, 0.0, 0.0)] * 20
         weights: List[Dict[int, float]] = [{}] * 20
         s_mid = min(0.35, xm / max(1e-4, rx_o))
-        coords[0] = (0.0, y_v - th * 0.008 + _flow_dy(1.0, 0.0), rzf_v * 0.96 + z_sh)
+        coords[0] = (0.0, y_v - th * 0.008 + _flow_dy(1.0, 0.0), rzf_v * (0.96 - pubic_tuck) + z_sh)
         weights[0] = {pel_b: 1.0}
-        coords[1] = (xm, y_v + _flow_dy(0.98, s_mid), rzf_v * 0.99 + z_sh)
+        coords[1] = (xm, y_v + _flow_dy(0.98, s_mid), rzf_v * (0.985 - 0.85 * pubic_tuck) + z_sh)
         weights[1] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
-        coords[19] = (-xm, y_v + _flow_dy(0.98, s_mid), rzf_v * 0.99 + z_sh)
+        coords[19] = (-xm, y_v + _flow_dy(0.98, s_mid), rzf_v * (0.985 - 0.85 * pubic_tuck) + z_sh)
         weights[19] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
-        coords[10] = (0.0, y_v + _flow_dy(-1.0, 0.0), -rzb_v * (1.0 - cleft_amp * 0.85) + z_sh)
+        coords[10] = (0.0, y_v + _flow_dy(-1.0, 0.0), -rzb_v * (1.0 - cleft_amp * 0.80) + z_sh)
         weights[10] = {pel_b: 1.0}
-        coords[9] = (xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
+        coords[9] = (xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.10) + z_sh)
         weights[9] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
-        coords[11] = (-xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.25) + z_sh)
+        coords[11] = (-xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.10) + z_sh)
         weights[11] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
         for k_r0, k_p, side_b in (
             (1, 2, tr_b), (2, 3, tr_b), (3, 4, tr_b), (4, 5, tr_b), (5, 6, tr_b), (6, 7, tr_b), (7, 8, tr_b),
@@ -2540,9 +2583,9 @@ def append_welded_bare_legs_and_feet_l0(
         ):
             phi = k_r0 * (2.0 * math.pi / 16.0)
             s_p, c_p = math.sin(phi), math.cos(phi)
-            px = rx_o * math.copysign(abs(s_p) ** 0.94, s_p)
+            px = rx_o * math.copysign(abs(s_p) ** inv_p_pel, s_p)
             dz_g = _back_relief(c_p, abs(s_p))
-            pz = (rzf_v if c_p >= 0.0 else rzb_v) * math.copysign(abs(c_p) ** 0.94, c_p) + dz_g + z_sh
+            pz = (rzf_v if c_p >= 0.0 else rzb_v) * math.copysign(abs(c_p) ** inv_p_pel, c_p) + dz_g + z_sh
             coords[k_p] = (px, y_v + _flow_dy(c_p, abs(s_p)), pz)
             weights[k_p] = {pel_b: 1.0 - t_mix, side_b: t_mix} if t_mix > 1e-4 else {pel_b: 1.0}
         return [builder.add_vert(pt, wm, tether=0.84, ao=1.0) for pt, wm in zip(coords, weights)]
@@ -2551,34 +2594,55 @@ def append_welded_bare_legs_and_feet_l0(
         zn = "bare_leg_front" if is_front else "bare_leg_back"
         builder.add_quad(a, b, c, d, zone=zn, uvs=[uv_fn(v) for v in (a, b, c, d)], is_skin=True)
 
+    # Phase 105: Evaluate all 3 pelvis/glute 20-gon rings from the unified C2 PCHIP `profile_spline`
+    # when provided, guaranteeing exact C2 continuity across `waist_ring_16` -> `r_pel_hi` -> `r_gl_mid` -> `r_gl`!
     r0 = list(waist_ring_16)
-    r_pel = _add_pel20(-th * 0.495, x_hip * 1.005, zf_hip * 0.985, zb_hip * 1.020, x_mid, pel_z_shift, glute_amp=0.055, cleft_amp=0.045, t_mix=0.06, ing_slant=th * 0.014)
-    _add_q(r_pel[18], r_pel[19], r0[0], r0[15], True)
-    _add_q(r_pel[19], r_pel[0], r_pel[1], r0[0], True)
-    _add_q(r_pel[1], r_pel[2], r0[1], r0[0], True)
+    if profile_spline is not None:
+        s_hi = profile_spline.eval_at_y(-th * 0.480)
+        s_mid = profile_spline.eval_at_y(-th * 0.518)
+        s_lo = profile_spline.eval_at_y(-th * 0.556)
+        r_pel_hi = _add_pel20(s_hi.y, s_hi.rx, s_hi.z_front, s_hi.z_back, x_mid, s_hi.z_shift, glute_amp=s_hi.glute_amp, cleft_amp=s_hi.cleft_amp, t_mix=0.04, ing_slant=th * 0.008)
+        r_gl_mid_args = (s_mid.y, s_mid.rx, s_mid.z_front, s_mid.z_back, x_mid * 0.96, s_mid.z_shift, s_mid.glute_amp, s_mid.cleft_amp, 0.12, th * 0.015)
+        r_gl_lo_args = (s_lo.y, s_lo.rx, s_lo.z_front, s_lo.z_back, x_mid * 0.92, s_lo.z_shift, s_lo.glute_amp, s_lo.cleft_amp, 0.24, th * 0.018, 0.095)
+    else:
+        r_pel_hi = _add_pel20(-th * 0.478, x_hip * 0.992, zf_hip * 0.995, zb_hip * 1.008, x_mid, pel_z_shift, glute_amp=0.044, cleft_amp=0.038, t_mix=0.04, ing_slant=th * 0.008)
+        r_gl_mid_args = (-th * 0.518, x_hip * 1.012, zf_hip * 0.980, zb_hip * 1.048, x_mid * 0.96, pel_z_shift, 0.072, 0.068, 0.12, th * 0.015)
+        r_gl_lo_args = (-th * 0.556, x_hip * 1.012, zf_hip * 0.895, zb_hip * 1.036, x_mid * 0.92, pel_z_shift, 0.066, 0.076, 0.24, th * 0.018)
+    _add_q(r_pel_hi[18], r_pel_hi[19], r0[0], r0[15], True)
+    _add_q(r_pel_hi[19], r_pel_hi[0], r_pel_hi[1], r0[0], True)
+    _add_q(r_pel_hi[1], r_pel_hi[2], r0[1], r0[0], True)
     for k in range(6):
-        _add_q(r_pel[2 + k], r_pel[3 + k], r0[2 + k], r0[1 + k], k < 2)
-    _add_q(r_pel[8], r_pel[9], r0[8], r0[7], False)
-    _add_q(r_pel[9], r_pel[10], r_pel[11], r0[8], False)
-    _add_q(r_pel[11], r_pel[12], r0[9], r0[8], False)
+        _add_q(r_pel_hi[2 + k], r_pel_hi[3 + k], r0[2 + k], r0[1 + k], k < 2)
+    _add_q(r_pel_hi[8], r_pel_hi[9], r0[8], r0[7], False)
+    _add_q(r_pel_hi[9], r_pel_hi[10], r_pel_hi[11], r0[8], False)
+    _add_q(r_pel_hi[11], r_pel_hi[12], r0[9], r0[8], False)
     for k in range(6):
-        _add_q(r_pel[12 + k], r_pel[13 + k], r0[10 + k], r0[9 + k], k >= 4)
+        _add_q(r_pel_hi[12 + k], r_pel_hi[13 + k], r0[10 + k], r0[9 + k], k >= 4)
 
-    r_gl = _add_pel20(-th * 0.545, x_hip * 1.015, zf_hip * 0.960, zb_hip * 1.095, x_mid * 0.92, pel_z_shift, glute_amp=0.105, cleft_amp=0.095, t_mix=0.22, ing_slant=th * 0.022)
+    # Ring 2 (broad rounded upper-mid gluteus maximus dome)
+    r_gl_mid = _add_pel20(*r_gl_mid_args)
     for i in range(20):
         j = (i + 1) % 20
         is_f = i in (16, 17, 18, 19, 0, 1, 2, 3)
-        _add_q(r_gl[i], r_gl[j], r_pel[j], r_pel[i], is_f)
+        _add_q(r_gl_mid[i], r_gl_mid[j], r_pel_hi[j], r_pel_hi[i], is_f)
 
-    xs_sad = x_mid * 0.68
+    # Ring 3 (full rounded lower glute cheek / pubic arch — smooth D-shaped buttock arc!)
+    r_gl = _add_pel20(*r_gl_lo_args)
+    for i in range(20):
+        j = (i + 1) % 20
+        is_f = i in (16, 17, 18, 19, 0, 1, 2, 3)
+        _add_q(r_gl[i], r_gl[j], r_gl_mid[j], r_gl_mid[i], is_f)
+
+    # Phase 104: Smooth monotonic U-arch perineal bridge (`0 -> xs_sad -> inner thigh`, ZERO inward overhang!)
+    xs_sad = x_mid * 0.54
     saddle_rows: List[Tuple[int, int, int]] = [(r_gl[19], r_gl[0], r_gl[1])]
     for z_s, y_s, t_leg in (
-        (zf_hip * 0.44 + pel_z_shift, -th * 0.578, 0.24),
-        (pel_z_shift,                 -th * 0.598, 0.20),
-        (-zb_hip * 0.48 + pel_z_shift,-th * 0.578, 0.24),
+        (zf_hip * 0.66 + pel_z_shift, -th * 0.579, 0.22),
+        (pel_z_shift,                 -th * 0.591, 0.20),
+        (-zb_hip * 0.58 + pel_z_shift,-th * 0.578, 0.22),
     ):
         vl = builder.add_vert((-xs_sad, y_s, z_s), {pel_b: 1.0 - t_leg, tl_b: t_leg}, tether=0.72, ao=1.0)
-        vc = builder.add_vert((0.0, y_s + th * 0.006, z_s), {pel_b: 1.0}, tether=0.78, ao=1.0)
+        vc = builder.add_vert((0.0, y_s + th * 0.004, z_s), {pel_b: 1.0}, tether=0.78, ao=1.0)
         vr = builder.add_vert((xs_sad, y_s, z_s), {pel_b: 1.0 - t_leg, tr_b: t_leg}, tether=0.72, ao=1.0)
         saddle_rows.append((vl, vc, vr))
     saddle_rows.append((r_gl[11], r_gl[10], r_gl[9]))
@@ -2632,9 +2696,22 @@ def append_welded_bare_legs_and_feet_l0(
                 out_a.append((math.sin(th_m), math.cos(th_m)))
             return out_a
 
+        # Phase 104: Sub-gluteal & inner-thigh adductor collar ring (`-0.594*th`) eases the glute-to-hamstring
+        # & crotch-to-thigh curve smoothly without any 4.4u cliff drop!
+        # Ensure sub-gluteal inner thigh sits strictly outward of `xs_sad` so crotch curves smoothly down & out!
+        rx_med_sub = min(max_med_safe * 0.90, max(hip_abs * 0.55, hip_abs - xs_sad - lr * 0.07))
+        if profile_spline is not None:
+            s_sub = profile_spline.eval_at_y(-th * 0.614)
+            s_gt = profile_spline.eval_at_y(min(-th * 0.660, hp[1] - ul * 0.26))
+            zf_sub, zb_sub = s_sub.z_front * 0.97, s_sub.z_back * 0.98
+            zf_gt, zb_gt = s_gt.z_front * 0.98, s_gt.z_back * 0.99
+        else:
+            zf_sub, zb_sub = zf_base * 0.93, zb_base * 0.99
+            zf_gt, zb_gt = zf_base * 0.93, zb_base * 0.92
         leg_stations = [
-            (min(-th * 0.630, hp[1] - ul * 0.22), rx_lat_hip * 0.97, min(max_med_safe, rx_lat_hip * 0.90), zf_base * 0.94, zb_base * 0.90, 0.0,       {t_b: 0.26, tw_b: 0.56, pel_b: 0.18}, "glute_tuck"),
-            (hp[1] - ul * 0.44,                  rx_lat_hip * 0.90, min(max_med_safe * 0.88, rx_lat_hip * 0.83), zf_base * 0.92, zb_base * 0.85, lr * 0.06, {t_b: 0.68, tw_b: 0.32}, ""),
+            (-th * 0.614,                        rx_lat_hip * 0.985, rx_med_sub,                           zf_sub, zb_sub, -lr * 0.02,{t_b: 0.20, tw_b: 0.46, pel_b: 0.34}, "sub_glute"),
+            (min(-th * 0.660, hp[1] - ul * 0.26),rx_lat_hip * 0.955, min(max_med_safe * 0.92, rx_lat_hip * 0.88), zf_gt,  zb_gt,  0.0,       {t_b: 0.32, tw_b: 0.56, pel_b: 0.12}, "glute_tuck"),
+            (hp[1] - ul * 0.44,                  rx_lat_hip * 0.90, min(max_med_safe * 0.88, rx_lat_hip * 0.83), zf_base * 0.92, zb_base * 0.86, lr * 0.05, {t_b: 0.68, tw_b: 0.32}, ""),
             (hp[1] - ul * 0.72,                  rx_lat_hip * 0.81, min(max_med_safe * 0.80, rx_lat_hip * 0.76), zf_base * 0.80, zb_base * 0.74, lr * 0.03, {t_b: 0.92, tw_b: 0.08}, ""),
             (kp_y + ul * 0.14,                   rx_lat_hip * 0.76, min(max_med_safe * 0.75, rx_lat_hip * 0.72), zf_base * 0.74, zb_base * 0.69, lr * 0.02, {t_b: 0.84, s_b: 0.16}, ""),
             (kp_y + ul * 0.062,                  rx_lat_hip * 0.75, min(max_med_safe * 0.74, rx_lat_hip * 0.71), zf_base * 0.73, zb_base * 0.67, lr * 0.02, {t_b: 0.67, s_b: 0.33}, ""),
@@ -2647,16 +2724,15 @@ def append_welded_bare_legs_and_feet_l0(
             (kp_y - ll * 0.84,                   rx_lat_hip * 0.52, min(max_med_safe * 0.58, rx_lat_hip * 0.50), zf_base * 0.46, zb_base * 0.45, 0.0,       {s_b: 0.94, f_b: 0.06}, ""),
             (ap_y + lr * 0.14,                   rx_lat_hip * 0.50, min(max_med_safe * 0.56, rx_lat_hip * 0.48), zf_base * 0.45, zb_base * 0.44, 0.0,       {s_b: 0.82, f_b: 0.18}, ""),
         ]
-        # Phase 103B: Asymmetric Knee Fan Loops (stations 3, 4 proximal & 6, 7 distal around `kp_y` at idx 5)
-        # + subtle diagonal inguinal/gluteal flow continuity on `glute_tuck` (idx 0)!
+        # Phase 103B/104: Asymmetric Knee Fan Loops (stations 4, 5 proximal & 7, 8 distal around `kp_y` at idx 6)
         _kn_fan_map_b = {
-            3: +min(lr * 0.14, ul * 0.062 * 0.30),
-            4: +min(lr * 0.20, ul * 0.062 * 0.34),
-            6: -min(lr * 0.20, ll * 0.065 * 0.34),
-            7: -min(lr * 0.14, ll * 0.065 * 0.30),
+            4: +min(lr * 0.14, ul * 0.062 * 0.30),
+            5: +min(lr * 0.20, ul * 0.062 * 0.34),
+            7: -min(lr * 0.20, ll * 0.065 * 0.34),
+            8: -min(lr * 0.14, ll * 0.065 * 0.30),
         }
         prev_r = list(portal)
-        ang_blends = (0.40, 0.78, 1.0)
+        ang_blends = (0.24, 0.58, 0.88, 1.0)
         for st_i, (y_v, rx_l, rx_m, rz_f, rz_b, z_off, w_mix, tag) in enumerate(leg_stations):
             st_a = _leg_angs(ang_blends[st_i] if st_i < len(ang_blends) else 1.0)
             kn_fan_b = _kn_fan_map_b.get(st_i, 0.0)
@@ -2668,11 +2744,15 @@ def append_welded_bare_legs_and_feet_l0(
                 rz_eff = rz_f if uz >= 0.0 else rz_b
                 dz_loc = 0.0
                 dy_loc = kn_fan_b * uz
-                if tag == "glute_tuck":
-                    # Mirror damped diagonal inguinal tilt (higher laterally, lower medially in front)
-                    dy_loc += th * 0.011 * lat_ux * max(0.0, uz)
-                if tag == "glute_tuck" and uz < -0.25:
-                    dz_loc += lr * 0.055 * (((-uz - 0.25) / 0.75) ** 1.4)
+                if tag == "sub_glute":
+                    # Smooth diagonal inguinal flow + gentle rounded sub-gluteal under-curve
+                    dy_loc += th * 0.014 * lat_ux * max(0.0, uz)
+                    if uz < -0.15:
+                        dz_loc -= lr * 0.065 * (((-uz - 0.15) / 0.85) ** 1.25)
+                elif tag == "glute_tuck":
+                    dy_loc += th * 0.008 * lat_ux * max(0.0, uz)
+                    if uz < -0.25:
+                        dz_loc += lr * 0.025 * (((-uz - 0.25) / 0.75) ** 1.4)
                 elif tag == "knee":
                     if uz > 0.45:
                         dz_loc += lr * 0.055 * (((uz - 0.45) / 0.55) ** 1.4)
@@ -2723,8 +2803,9 @@ def append_welded_bare_legs_and_feet_l0(
                 mid_e = math.exp(-((uz - 0.08) / 0.38) ** 2)
                 ball_e = math.exp(-((uz - 0.62) / 0.28) ** 2)
                 px = float(hp[0]) + ux * rx_b * wt * (1.0 - 0.14 * mid_e * max(0.0, -lat_ux) + 0.06 * ball_e)
-                h_sw = 1.0 + (0.045 * max(0.0, -lat_ux) - 0.105 * max(0.0, lat_ux)) * s_toe
-                pz = (uz * z_f * h_sw) if uz >= 0.0 else (-uz) * z_b
+                # Phase 104: Smooth C-infinity hallux-to-pinky toe sweep + rounded forefoot superellipse (zero V-prow crease!)
+                h_sw = 1.0 + (0.028 - 0.065 * lat_ux) * s_toe
+                pz = ((uz ** 0.78) * z_f * h_sw) if uz > 0.0 else (0.0 if uz == 0.0 else ((-uz) ** 0.88) * z_b)
                 yf_t = max(0.0, min(1.0, (uz + 0.08) / 1.08))
                 yb_t = max(0.0, min(1.0, (-uz - 0.08) / 0.92))
                 py = y_mid + (y_toe - y_mid) * (yf_t * yf_t * (3.0 - 2.0 * yf_t)) + (y_heel - y_mid) * (yb_t * yb_t * (3.0 - 2.0 * yb_t))
@@ -2739,13 +2820,15 @@ def append_welded_bare_legs_and_feet_l0(
                 out_r.append(builder.add_vert((px, py, pz), w_eff, tether=0.95, ao=1.0))
             return out_r
 
+        # Phase 104: Rounded anatomical bare forefoot/toe-box & heel pad bevel rings (eliminates 81 deg razor toe rim!)
         for f_ring in (
             _bf_ring(ap_y - lr * 0.06, ap_y - lr * 0.18, ap_y - lr * 0.05, max(lr_ft * 0.62, ft_toe_z * 0.24), ft_heel_z * 0.78, lr_ft * 0.50, lr_ft * 0.48, 0.92, 0.88, {s_b: 0.62, f_b: 0.38}),
-            _bf_ring(sole_y + lr * 0.48, sole_y + lr * 0.34, sole_y + lr * 0.42, ft_toe_z * 0.52, ft_heel_z * 0.94, lr_ft * 0.54, lr_ft * 0.50, 0.84, 0.82, {s_b: 0.18, f_b: 0.82}, lr * 0.05),
-            _bf_ring(sole_y + lr * 0.32, sole_y + lr * 0.20, sole_y + lr * 0.28, ft_toe_z * 0.80, ft_heel_z * 0.98, lr_ft * 0.59, lr_ft * 0.54, 0.76, 0.76, {f_b: 1.0}, lr * 0.08),
-            _bf_ring(sole_y + lr * 0.17, sole_y + lr * 0.13, sole_y + lr * 0.17, ft_toe_z * 0.98, ft_heel_z * 0.99, lr_ft * 0.61, lr_ft * 0.56, 0.70, 0.72, {f_b: 1.0}, lr * 0.11),
-            _bf_ring(sole_y + lr * 0.05, sole_y + lr * 0.04, sole_y + lr * 0.05, ft_toe_z, ft_heel_z * 0.96, lr_ft * 0.60, lr_ft * 0.55, 0.66, 0.68, {f_b: 1.0}, lr * 0.12),
-            _bf_ring(sole_y, sole_y, sole_y, ft_toe_z * 0.96, ft_heel_z * 0.88, lr_ft * 0.54, lr_ft * 0.49, 0.62, 0.64, {f_b: 1.0}, lr * 0.11),
+            _bf_ring(sole_y + lr * 0.50, sole_y + lr * 0.38, sole_y + lr * 0.44, ft_toe_z * 0.54, ft_heel_z * 0.94, lr_ft * 0.54, lr_ft * 0.50, 0.84, 0.82, {s_b: 0.18, f_b: 0.82}, lr * 0.05),
+            _bf_ring(sole_y + lr * 0.35, sole_y + lr * 0.27, sole_y + lr * 0.30, ft_toe_z * 0.80, ft_heel_z * 0.98, lr_ft * 0.59, lr_ft * 0.54, 0.76, 0.76, {f_b: 1.0}, lr * 0.08),
+            _bf_ring(sole_y + lr * 0.23, sole_y + lr * 0.20, sole_y + lr * 0.20, ft_toe_z * 0.945, ft_heel_z * 0.99, lr_ft * 0.61, lr_ft * 0.56, 0.73, 0.72, {f_b: 1.0}, lr * 0.10),
+            _bf_ring(sole_y + lr * 0.125, sole_y + lr * 0.115, sole_y + lr * 0.110, ft_toe_z, ft_heel_z * 0.97, lr_ft * 0.60, lr_ft * 0.55, 0.70, 0.68, {f_b: 1.0}, lr * 0.11),
+            _bf_ring(sole_y + lr * 0.045, sole_y + lr * 0.040, sole_y + lr * 0.040, ft_toe_z * 0.972, ft_heel_z * 0.92, lr_ft * 0.56, lr_ft * 0.51, 0.66, 0.64, {f_b: 1.0}, lr * 0.10),
+            _bf_ring(sole_y, sole_y, sole_y, ft_toe_z * 0.915, ft_heel_z * 0.83, lr_ft * 0.49, lr_ft * 0.44, 0.62, 0.60, {f_b: 1.0}, lr * 0.08),
         ):
             for i in range(12):
                 j = (i + 1) % 12

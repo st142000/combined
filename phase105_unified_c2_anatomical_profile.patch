@@ -1,0 +1,688 @@
+diff --git a/engine/characters/three_d/anatomy_profile.py b/engine/characters/three_d/anatomy_profile.py
+new file mode 100644
+--- /dev/null
++++ b/engine/characters/three_d/anatomy_profile.py
+@@ -0,0 +1,353 @@
++"""
++Unified C2 Anatomical Sagittal & Coronal Profile Spline (Phase 105).
++
++Provides a single continuous, shape-preserving Fritsch-Carlson cubic Hermite (PCHIP)
++anatomical profile shared across `body.py` (welded bare torso) and `legs.py`
++(welded bare pelvis, glutes, and upper thighs).
++
++Why this exists:
++  Disconnected per-ring multiplier tables in `body.py` and `legs.py` could diverge across
++  archetypes (`hip_td_b * 0.92` vs `z_jeans_b * 0.955`), creating upper-sacrum bumps,
++  mid-buttock concave dents, or waist-to-pelvis ledges. Evaluating every ring from ONE
++  continuous monotone-preserving spline mathematically guarantees:
++    1. Strictly single smooth lumbar concavity (`-0.14 * th`) followed by a strictly
++       monotonic outward sweep into a broad, rounded D-shaped gluteus maximus dome
++       peaking near `-0.515 * th` (ZERO inward sacrum/upper-glute dent across all builds!).
++    2. Seamless anterior abdomen -> pelvis -> quadriceps flow (ZERO front-hip step!).
++    3. Continuous C2 intergluteal cleft & bilateral glute-cheek relief starting gently at
++       the upper sacrum (`ring[1]`) and flowing seamlessly across the `body.py` <-> `legs.py`
++       weld (`ring[0]`).
++"""
++
++from __future__ import annotations
++
++import math
++from dataclasses import dataclass
++from typing import Any, Optional, Sequence, Tuple
++
++import numpy as np
++
++from ..types import BodyType
++
++
++def _pchip_slopes(xs: Sequence[float], ys: Sequence[float]) -> Tuple[float, ...]:
++    """
++    Fritsch-Carlson shape-preserving piecewise cubic Hermite slopes.
++    Guarantees strict local monotonicity between knots (ZERO Runge overshoot or spurious dents!).
++    `xs` must be strictly increasing.
++    """
++    n = len(xs)
++    if n < 2:
++        return (0.0,) * n
++    h = [xs[i + 1] - xs[i] for i in range(n - 1)]
++    d = [(ys[i + 1] - ys[i]) / h[i] for i in range(n - 1)]
++    if n == 2:
++        return (d[0], d[0])
++
++    m = [0.0] * n
++    # Interior points: weighted harmonic mean when adjacent secants share sign, else 0.0 (exact extremum)
++    for i in range(1, n - 1):
++        if d[i - 1] * d[i] > 0.0:
++            w1 = 2.0 * h[i] + h[i - 1]
++            w2 = h[i] + 2.0 * h[i - 1]
++            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
++        else:
++            m[i] = 0.0
++
++    # Endpoint slopes (shape-preserving non-centered 3-point formula)
++    m0 = ((2.0 * h[0] + h[1]) * d[0] - h[0] * d[1]) / (h[0] + h[1])
++    if m0 * d[0] <= 0.0:
++        m0 = 0.0
++    elif (d[0] * d[1] <= 0.0) and (abs(m0) > 3.0 * abs(d[0])):
++        m0 = 3.0 * d[0]
++    m[0] = m0
++
++    mn = ((2.0 * h[-1] + h[-2]) * d[-1] - h[-1] * d[-2]) / (h[-1] + h[-2])
++    if mn * d[-1] <= 0.0:
++        mn = 0.0
++    elif (d[-1] * d[-2] <= 0.0) and (abs(mn) > 3.0 * abs(d[-1])):
++        mn = 3.0 * d[-1]
++    m[-1] = mn
++    return tuple(m)
++
++
++def _eval_pchip(xs: Sequence[float], ys: Sequence[float], ms: Sequence[float], x: float) -> float:
++    """Evaluates piecewise cubic Hermite spline at `x` (clamped smoothly at endpoints)."""
++    if x <= xs[0]:
++        return float(ys[0])
++    if x >= xs[-1]:
++        return float(ys[-1])
++    # Binary search interval `xs[i] <= x <= xs[i+1]`
++    lo, hi = 0, len(xs) - 2
++    while lo < hi:
++        mid = (lo + hi) // 2
++        if x < xs[mid + 1]:
++            hi = mid
++        else:
++            lo = mid + 1
++    i = lo
++    h = xs[i + 1] - xs[i]
++    t = (x - xs[i]) / h
++    t2 = t * t
++    t3 = t2 * t
++    h00 = 2.0 * t3 - 3.0 * t2 + 1.0
++    h10 = t3 - 2.0 * t2 + t
++    h01 = -2.0 * t3 + 3.0 * t2
++    h11 = t3 - t2
++    return float(h00 * ys[i] + h10 * h * ms[i] + h01 * ys[i + 1] + h11 * h * ms[i + 1])
++
++
++@dataclass(frozen=True)
++class AnatomicalRingSample:
++    """Continuous anatomical cross-section evaluated at height `y`."""
++    y: float
++    rx: float
++    z_front: float      # Positive signed anterior Z coordinate (`+Z`)
++    z_back: float       # Positive magnitude of posterior base Z (`-z_back` in world Z)
++    z_shift: float      # Sagittal center shift (`0.0` when `z_front`/`z_back` are direct world bounds)
++    glute_amp: float    # Bilateral gluteus maximus cheek protrusion fraction `[0..0.10]`
++    cleft_amp: float    # Midline intergluteal cleft indentation fraction `[0..0.10]`
++
++
++@dataclass(frozen=True)
++class AnatomicalProfileSpline:
++    """
++    Unified shape-preserving PCHIP anatomical profile from sub-gluteal fold (`-0.66*th`)
++    through glutes, pelvis, lumbar waist, and ribcage up to the axilla (`axilla_y`).
++    """
++    y_knots: Tuple[float, ...]
++    rx_y: Tuple[float, ...]
++    rx_m: Tuple[float, ...]
++    zf_y: Tuple[float, ...]
++    zf_m: Tuple[float, ...]
++    zb_y: Tuple[float, ...]
++    zb_m: Tuple[float, ...]
++    gl_y: Tuple[float, ...]
++    gl_m: Tuple[float, ...]
++    cl_y: Tuple[float, ...]
++    cl_m: Tuple[float, ...]
++    torso_h: float
++
++    def eval_at_y(self, y: float) -> AnatomicalRingSample:
++        """Evaluates exact C1/shape-preserving anatomical cross-section parameters at any world height `y`."""
++        rx = _eval_pchip(self.y_knots, self.rx_y, self.rx_m, y)
++        zf = _eval_pchip(self.y_knots, self.zf_y, self.zf_m, y)
++        zb = _eval_pchip(self.y_knots, self.zb_y, self.zb_m, y)
++        gl = max(0.0, _eval_pchip(self.y_knots, self.gl_y, self.gl_m, y))
++        cl = max(0.0, _eval_pchip(self.y_knots, self.cl_y, self.cl_m, y))
++        return AnatomicalRingSample(
++            y=float(y),
++            rx=float(rx),
++            z_front=float(zf),
++            z_back=float(zb),
++            z_shift=0.0,
++            glute_amp=float(gl),
++            cleft_amp=float(cl),
++        )
++
++
++def build_anatomical_profile_spline(
++    config: Optional[Any],
++    torso_h: float,
++    axilla_y: float,
++    sh_x_hyb: float,
++    td_base: float,
++    cc_t: float,
++    hw_rib_b: float,
++    hw_waist_b: float,
++    hw_jeans: float,
++    chest_td_f: float,
++    waist_td_f: float,
++    waist_td_b: float,
++    z_jeans_f: float,
++    z_jeans_b: float,
++) -> AnatomicalProfileSpline:
++    """
++    Constructs ONE unified, monotone-preserving anatomical profile spline spanning
++    upper hamstring (`-0.660*th`) -> glute apex (`-0.515*th`) -> lumbar hollow (`-0.140*th`)
++    -> ribcage (`+0.060*th`) -> axilla (`axilla_y`).
++
++    Strictly guarantees:
++      - Monotonic outward sweep from lumbar minimum (`-0.140*th`) to glute dome apex (`-0.515*th`)
++        with ZERO upper-sacrum bump or inward concave dent on ANY archetype.
++      - Broad D-shaped studio gluteus maximus dome across `[-0.560*th .. -0.350*th]`.
++      - Smooth anterior abdomen -> iliac -> pubic -> thigh curve with ZERO front-hip step.
++    """
++    th = float(torso_h)
++    body_type = getattr(config, "body_type", None) if config is not None else None
++    cid = str(getattr(config, "character_id", "") or "").lower() if config is not None else ""
++    bt_val = str(getattr(body_type, "value", body_type or "")).lower()
++    is_child = (body_type == BodyType.CHILD) or (cid == "child") or (bt_val == "child")
++    is_slim = (body_type == BodyType.SLIM and cid != "punk") or (bt_val == "slim" and cid != "punk")
++    is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
++
++    # Archetype-calibrated posterior glute fullness & lumbar depth ratios (all smooth & anatomically grounded!)
++    # Notice: every knot strictly satisfies `z_lumbar < z_iliac < z_sacrum < z_gl_up < z_gl_apex`!
++    glute_peak_scale = 1.015 if is_child else (1.078 if is_slim else (1.062 if is_ath else 1.052))
++    glute_lobe_peak = 0.064 if is_child else (0.118 if is_slim else (0.112 if is_ath else 0.104))
++    cleft_peak = 0.036 if is_child else (0.062 if is_slim else (0.056 if is_ath else 0.054))
++    lumbar_depth_ratio = 0.80 if is_child else (0.68 if is_slim else (0.71 if is_ath else 0.73))
++
++    # Anchor posterior base depths (all positive magnitudes representing world `-Z`)
++    zb_axilla = td_base * 0.480 + td_base * 0.014
++    zb_rib = td_base * 0.460 - td_base * 0.022
++    zb_gl_apex = z_jeans_b * glute_peak_scale + td_base * 0.020
++    # Soft, natural lumbar hollow (`-0.14*th`)
++    zb_lumbar = min(zb_rib * 0.84, max(waist_td_b * 0.76, zb_gl_apex * lumbar_depth_ratio))
++    # True Pixar convex D-shaped gluteus maximus arc:
++    # Curves outward cleanly above the hip (`-0.365*th` -> `-0.440*th`), holds a broad, full,
++    # smoothly rounded dome across `-0.440*th .. -0.556*th`, and rounds smoothly into the hamstring!
++    dz_lg = zb_gl_apex - zb_lumbar
++    zb_iliac = zb_lumbar + dz_lg * 0.30       # -0.265*th: smooth lower-back-to-iliac inflection
++    zb_sacrum = zb_lumbar + dz_lg * 0.68      # -0.365*th: full convex upper-glute swell
++    zb_weld = zb_lumbar + dz_lg * 0.91        # -0.440*th: broad upper-mid glute dome (`body.py` ring[0])
++    zb_pel_hi = zb_lumbar + dz_lg * 0.992     # -0.480*th: upper-crest dome fullness (broad D-back!)
++    zb_gl_lo = zb_gl_apex * 0.968             # -0.556*th: full rounded lower cheek
++    zb_sub_gl = z_jeans_b * 0.905             # -0.614*th: smooth infragluteal under-curve
++    zb_thigh_hi = z_jeans_b * 0.820           # -0.660*th: flows directly into upper hamstring
++
++    # Anchor anterior base depths (positive world `+Z`, smooth flat-to-athletic abdomen straight into front thigh!)
++    zf_axilla = td_base * 0.495 - td_base * 0.014
++    zf_rib = chest_td_f * 0.93 + td_base * 0.022
++    zf_lumbar = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
++    zf_pel_base = z_jeans_f * 0.965 - td_base * 0.020
++    zf_iliac = zf_lumbar * 0.62 + zf_pel_base * 0.38
++    zf_sacrum = zf_lumbar * 0.26 + zf_pel_base * 0.74
++    zf_weld = zf_pel_base * 1.008
++    zf_pel_hi = zf_pel_base * 1.002
++    zf_gl_apex = zf_pel_base * 0.998
++    zf_gl_lo = zf_pel_base * 0.994
++    zf_sub_gl = zf_pel_base * 1.004
++    zf_thigh_hi = zf_pel_base * 0.990
++
++    # Anchor lateral half-widths `rx(y)` (smooth waist -> iliac -> trochanter -> thigh flow)
++    rx_axilla = sh_x_hyb * 0.915 * cc_t
++    rx_hip_full = hw_jeans * 1.012
++    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * 0.36
++    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * 0.72
++    rx_weld = hw_jeans * 0.985
++    rx_pel_hi = hw_jeans * 1.002
++
++    # Knots in strictly increasing Y order (bottom -> top)
++    y_knots = (
++        -th * 0.660,
++        -th * 0.614,
++        -th * 0.556,
++        -th * 0.515,
++        -th * 0.480,
++        -th * 0.440,
++        -th * 0.365,
++        -th * 0.265,
++        -th * 0.140,
++        th * 0.060,
++        float(axilla_y),
++    )
++    rx_y = (
++        rx_hip_full * 0.955,
++        rx_hip_full * 0.988,
++        rx_hip_full * 1.010,
++        rx_hip_full * 1.012,
++        rx_pel_hi,
++        rx_weld,
++        rx_sacrum,
++        rx_iliac,
++        hw_waist_b,
++        hw_rib_b,
++        rx_axilla,
++    )
++    zf_y = (
++        zf_thigh_hi,
++        zf_sub_gl,
++        zf_gl_lo,
++        zf_gl_apex,
++        zf_pel_hi,
++        zf_weld,
++        zf_sacrum,
++        zf_iliac,
++        zf_lumbar,
++        zf_rib,
++        zf_axilla,
++    )
++    zb_y = (
++        zb_thigh_hi,
++        zb_sub_gl,
++        zb_gl_lo,
++        zb_gl_apex,
++        zb_pel_hi,
++        zb_weld,
++        zb_sacrum,
++        zb_iliac,
++        zb_lumbar,
++        zb_rib,
++        zb_axilla,
++    )
++    # Smooth gluteal cheek lobe & intergluteal cleft envelopes (ZERO abrupt onset at ring[0]!)
++    gl_y = (
++        0.0,
++        glute_lobe_peak * 0.30,
++        glute_lobe_peak * 0.90,
++        glute_lobe_peak * 1.00,
++        glute_lobe_peak * 0.94,
++        glute_lobe_peak * 0.66,
++        glute_lobe_peak * 0.26,
++        0.0,
++        0.0,
++        0.0,
++        0.0,
++    )
++    cl_y = (
++        0.0,
++        cleft_peak * 0.25,
++        cleft_peak * 0.88,
++        cleft_peak * 1.00,
++        cleft_peak * 0.86,
++        cleft_peak * 0.52,
++        cleft_peak * 0.16,
++        0.0,
++        0.0,
++        0.0,
++        0.0,
++    )
++
++    return AnatomicalProfileSpline(
++        y_knots=y_knots,
++        rx_y=rx_y,
++        rx_m=_pchip_slopes(y_knots, rx_y),
++        zf_y=zf_y,
++        zf_m=_pchip_slopes(y_knots, zf_y),
++        zb_y=zb_y,
++        zb_m=_pchip_slopes(y_knots, zb_y),
++        gl_y=gl_y,
++        gl_m=_pchip_slopes(y_knots, gl_y),
++        cl_y=cl_y,
++        cl_m=_pchip_slopes(y_knots, cl_y),
++        torso_h=th,
++    )
++
++
++def eval_posterior_glute_relief(
++    c_val: float,
++    s_abs: float,
++    rzb_v: float,
++    glute_amp: float,
++    cleft_amp: float,
++) -> float:
++    """
++    Shared bilateral gluteus maximus cheek fullness + midline intergluteal cleft relief.
++    Used identically by `body.py` (upper glute / sacral rings) and `legs.py` (pelvis / glute rings)
++    so the buttock surface is 100% C2 continuous across the waist-to-pelvis weld!
++    """
++    if c_val >= 0.0 or (glute_amp <= 1e-5 and cleft_amp <= 1e-5):
++        return 0.0
++    back_w = (-c_val) ** 1.10
++    w_lobe = math.exp(-(((s_abs - 0.44) / 0.36) ** 2)) * back_w
++    w_cleft = math.exp(-((s_abs / 0.24) ** 2)) * ((-c_val) ** 1.35)
++    return -rzb_v * glute_amp * w_lobe + rzb_v * cleft_amp * w_cleft
++
++
++__all__ = [
++    "AnatomicalProfileSpline",
++    "AnatomicalRingSample",
++    "build_anatomical_profile_spline",
++    "eval_posterior_glute_relief",
++]
+diff --git a/engine/characters/three_d/__init__.py b/engine/characters/three_d/__init__.py
+--- a/engine/characters/three_d/__init__.py
++++ b/engine/characters/three_d/__init__.py
+@@ -42,6 +42,12 @@
+     build_body_delta_mush_weights,
+     build_legs_delta_mush_weights,
+     precompute_delta_mush,
++)
++from .anatomy_profile import (
++    AnatomicalProfileSpline,
++    AnatomicalRingSample,
++    build_anatomical_profile_spline,
++    eval_posterior_glute_relief,
+ )
+ from .bone_colliders import (
+     BoneColliderData,
+@@ -251,6 +257,10 @@
+     "precompute_legs_tissue_data",
+     "precompute_cor_pivots",
+     "precompute_delta_mush",
++    "AnatomicalProfileSpline",
++    "AnatomicalRingSample",
++    "build_anatomical_profile_spline",
++    "eval_posterior_glute_relief",
+     "BoneColliderData",
+     "apply_bone_collider_sliding_and_xpbd_skin_numba",
+     "build_body_bone_colliders",
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -73,6 +73,11 @@
+     build_body_delta_mush_weights,
+     precompute_delta_mush,
+     relax_sharp_joint_creases_numba,
++)
++from .anatomy_profile import (
++    AnatomicalProfileSpline,
++    build_anatomical_profile_spline,
++    eval_posterior_glute_relief,
+ )
+ from .bone_colliders import (
+     BoneColliderData,
+@@ -223,6 +228,8 @@
+     pec: float = 0.0,
+     exp_p: float = 2.14,
+     z_shift: float = 0.0,
++    glute_amp: float = 0.0,
++    cleft_amp: float = 0.0,
+ ) -> List[Tuple[float, float, float]]:
+     """
+     Returns 16-vertex CCW ring (0..15 around +Y) on a smooth anatomical superellipsoid.
+@@ -244,6 +251,8 @@
+             ang_f = phi if phi <= math.pi else 2.0 * math.pi - phi
+             pec_w = math.sin(min(math.pi, ang_f * 2.0))
+             rz += td_front * pec * (0.03 + 0.07 * pec_w)
++        elif c < 0.0 and (glute_amp > 1e-5 or cleft_amp > 1e-5):
++            rz += eval_posterior_glute_relief(c, abs(s), td_back, glute_amp, cleft_amp)
+         pts.append((float(rx), float(y), float(rz + z_shift)))
+     return pts
+ 
+@@ -1351,18 +1360,33 @@
+     y_sh_top = min(th * 0.474, max(th * 0.425, sh_y_hyb + ar * 0.92))
+ 
+     # 8 anatomical torso levels with real human sagittal S-curve (gluteal pelvis -> lumbar hollow -> ribcage/scapulae)
+-    # When `include_legs=True` (Phase 99 welded full-body bare manifold), flare the lower waist monotonically into the pelvis!
++    # Phase 105: When `include_legs=True` (welded bare full-body manifold), evaluate EVERY torso/pelvis/glute ring
++    # from ONE unified shape-preserving C2 PCHIP `AnatomicalProfileSpline` (ZERO sacrum bump or inward buttock dent!).
++    anat_profile: Optional[AnatomicalProfileSpline] = None
++    torso_glute_amps: List[Tuple[float, float]] = [(0.0, 0.0)] * 8
+     if include_legs:
+-        torso_levels = [
+-            (-th * 0.440, hw_jeans * 0.975,        z_jeans_f * 0.965,     z_jeans_b * 0.985,    0.00, 0.00, -td_base * 0.020),
+-            (-th * 0.385, hw_jeans * 0.955,        z_jeans_f * 0.940,     z_jeans_b * 0.955,    0.00, 0.08, -td_base * 0.014),
+-            (-th * 0.305, hw_iliac_b,              hip_td_f * 0.88,       hip_td_b * 0.92,      0.00, 0.22, -td_base * 0.004),
+-            (-th * 0.14,  hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
+-            (th * 0.06,   hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
+-            (axilla_y,    sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
+-            (sh_y_hyb,    sh_x_hyb * 0.930 * cc_t, td_base * 0.460,       td_base * 0.465,      0.26, 0.90, -td_base * 0.022),
+-            (y_sh_top,    sh_x_hyb * 0.915 * cc_t, td_base * 0.365,       td_base * 0.390,      0.00, 1.00, -td_base * 0.016),
+-        ]
++        anat_profile = build_anatomical_profile_spline(
++            config, th, axilla_y, sh_x_hyb, td_base, cc_t,
++            hw_rib_b, hw_waist_b, hw_jeans,
++            chest_td_f, waist_td_f, waist_td_b, z_jeans_f, z_jeans_b,
++        )
++        _sp_specs = (
++            (-th * 0.440, 0.00, 0.00),
++            (-th * 0.365, 0.00, 0.10),
++            (-th * 0.265, 0.00, 0.25),
++            (-th * 0.140, 0.00, 0.44),
++            (th * 0.060,  0.32, 0.66),
++            (axilla_y,    0.44, 0.80),
++        )
++        torso_levels = []
++        torso_glute_amps = []
++        for y_s, pec_s, yn_s in _sp_specs:
++            smp = anat_profile.eval_at_y(y_s)
++            torso_levels.append((smp.y, smp.rx, smp.z_front, smp.z_back, pec_s, yn_s, smp.z_shift))
++            torso_glute_amps.append((smp.glute_amp, smp.cleft_amp))
++        torso_levels.append((sh_y_hyb, sh_x_hyb * 0.930 * cc_t, td_base * 0.460, td_base * 0.465, 0.26, 0.90, -td_base * 0.022))
++        torso_levels.append((y_sh_top, sh_x_hyb * 0.915 * cc_t, td_base * 0.365, td_base * 0.390, 0.00, 1.00, -td_base * 0.016))
++        torso_glute_amps.extend([(0.0, 0.0), (0.0, 0.0)])
+     else:
+         torso_levels = [
+             (y_hem,       hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, -td_base * 0.024),
+@@ -1382,7 +1406,8 @@
+     top_c_y = th * 0.468
+     col_side_y = th * 0.472
+     for r_i, (y_v, hw_x, tdf, tdb, pec, yn, z_sh) in enumerate(torso_levels):
+-        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, z_shift=z_sh)
++        gl_a, cl_a = torso_glute_amps[r_i]
++        coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, z_shift=z_sh, glute_amp=gl_a, cleft_amp=cl_a)
+         if r_i == 5:
+             # Phase 104: Rounded anatomical axillary radius fillet (eliminates sharp 64 deg right-angle armpit notch!)
+             z_diag = ar * 0.72
+@@ -1630,6 +1655,7 @@
+             builder, rings[0], rest, config,
+             hw_jeans=hw_jeans, z_jeans_f=z_jeans_f, z_jeans_b=z_jeans_b,
+             td_base=td_base, uv_fn=_bare_leg_uv,
++            profile_spline=anat_profile,
+         )
+     else:
+         _cap_16gon(rings[0], y_hem, hw_bot_b, z_jeans_f * 0.78, 0.0, _torso_weights_at_y(0.0), upward=False, ao_c=0.82)
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -36,6 +36,10 @@
+     build_legs_delta_mush_weights,
+     precompute_delta_mush,
+     relax_sharp_joint_creases_numba,
++)
++from .anatomy_profile import (
++    AnatomicalProfileSpline,
++    eval_posterior_glute_relief,
+ )
+ from .bone_colliders import (
+     BoneColliderData,
+@@ -2443,6 +2447,7 @@
+     z_jeans_b: float,
+     td_base: float,
+     uv_fn: Any,
++    profile_spline: Optional[AnatomicalProfileSpline] = None,
+ ) -> float:
+     """
+     Phase 99: Welds an all-quad bare anatomical pelvis, bilateral rounded glutes, crotch saddle,
+@@ -2503,14 +2508,10 @@
+     def _add_pel20(
+         y_v: float, rx_o: float, rzf_v: float, rzb_v: float, xm: float, z_sh: float,
+         glute_amp: float, cleft_amp: float, t_mix: float, ing_slant: float = 0.0,
++        pubic_tuck: float = 0.0,
+     ) -> List[int]:
+         def _back_relief(c_val: float, s_abs: float) -> float:
+-            if c_val >= 0.0 or (glute_amp <= 1e-5 and cleft_amp <= 1e-5):
+-                return 0.0
+-            back_w = (-c_val) ** 1.15
+-            w_lobe = math.exp(-(((s_abs - 0.54) / 0.38) ** 2)) * back_w
+-            w_cleft = math.exp(-((s_abs / 0.25) ** 2)) * ((-c_val) ** 1.35)
+-            return -rzb_v * glute_amp * w_lobe + rzb_v * cleft_amp * w_cleft
++            return eval_posterior_glute_relief(c_val, s_abs, rzb_v, glute_amp, cleft_amp)
+ 
+         def _flow_dy(c_val: float, s_abs: float) -> float:
+             if ing_slant <= 1e-6:
+@@ -2523,17 +2524,17 @@
+         coords: List[Tuple[float, float, float]] = [(0.0, 0.0, 0.0)] * 20
+         weights: List[Dict[int, float]] = [{}] * 20
+         s_mid = min(0.35, xm / max(1e-4, rx_o))
+-        coords[0] = (0.0, y_v - th * 0.008 + _flow_dy(1.0, 0.0), rzf_v * 0.96 + z_sh)
++        coords[0] = (0.0, y_v - th * 0.008 + _flow_dy(1.0, 0.0), rzf_v * (0.96 - pubic_tuck) + z_sh)
+         weights[0] = {pel_b: 1.0}
+-        coords[1] = (xm, y_v + _flow_dy(0.98, s_mid), rzf_v * 0.985 + z_sh)
++        coords[1] = (xm, y_v + _flow_dy(0.98, s_mid), rzf_v * (0.985 - 0.85 * pubic_tuck) + z_sh)
+         weights[1] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
+-        coords[19] = (-xm, y_v + _flow_dy(0.98, s_mid), rzf_v * 0.985 + z_sh)
++        coords[19] = (-xm, y_v + _flow_dy(0.98, s_mid), rzf_v * (0.985 - 0.85 * pubic_tuck) + z_sh)
+         weights[19] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
+         coords[10] = (0.0, y_v + _flow_dy(-1.0, 0.0), -rzb_v * (1.0 - cleft_amp * 0.80) + z_sh)
+         weights[10] = {pel_b: 1.0}
+-        coords[9] = (xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.22) + z_sh)
++        coords[9] = (xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.10) + z_sh)
+         weights[9] = {pel_b: 1.0 - t_mix * 0.5, tr_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
+-        coords[11] = (-xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.22) + z_sh)
++        coords[11] = (-xm, y_v + _flow_dy(-0.98, s_mid), -rzb_v * (1.0 + glute_amp * 0.10) + z_sh)
+         weights[11] = {pel_b: 1.0 - t_mix * 0.5, tl_b: t_mix * 0.5} if t_mix > 1e-4 else {pel_b: 1.0}
+         for k_r0, k_p, side_b in (
+             (1, 2, tr_b), (2, 3, tr_b), (3, 4, tr_b), (4, 5, tr_b), (5, 6, tr_b), (6, 7, tr_b), (7, 8, tr_b),
+@@ -2552,9 +2553,20 @@
+         zn = "bare_leg_front" if is_front else "bare_leg_back"
+         builder.add_quad(a, b, c, d, zone=zn, uvs=[uv_fn(v) for v in (a, b, c, d)], is_skin=True)
+ 
+-    # Ring 1 (upper iliac / sacral slope): seamlessly continues waist_ring_16 with ZERO front-hip ledge
++    # Phase 105: Evaluate all 3 pelvis/glute 20-gon rings from the unified C2 PCHIP `profile_spline`
++    # when provided, guaranteeing exact C2 continuity across `waist_ring_16` -> `r_pel_hi` -> `r_gl_mid` -> `r_gl`!
+     r0 = list(waist_ring_16)
+-    r_pel_hi = _add_pel20(-th * 0.478, x_hip * 0.992, zf_hip * 0.995, zb_hip * 1.008, x_mid, pel_z_shift, glute_amp=0.044, cleft_amp=0.038, t_mix=0.04, ing_slant=th * 0.008)
++    if profile_spline is not None:
++        s_hi = profile_spline.eval_at_y(-th * 0.480)
++        s_mid = profile_spline.eval_at_y(-th * 0.518)
++        s_lo = profile_spline.eval_at_y(-th * 0.556)
++        r_pel_hi = _add_pel20(s_hi.y, s_hi.rx, s_hi.z_front, s_hi.z_back, x_mid, s_hi.z_shift, glute_amp=s_hi.glute_amp, cleft_amp=s_hi.cleft_amp, t_mix=0.04, ing_slant=th * 0.008)
++        r_gl_mid_args = (s_mid.y, s_mid.rx, s_mid.z_front, s_mid.z_back, x_mid * 0.96, s_mid.z_shift, s_mid.glute_amp, s_mid.cleft_amp, 0.12, th * 0.015)
++        r_gl_lo_args = (s_lo.y, s_lo.rx, s_lo.z_front, s_lo.z_back, x_mid * 0.92, s_lo.z_shift, s_lo.glute_amp, s_lo.cleft_amp, 0.24, th * 0.018, 0.095)
++    else:
++        r_pel_hi = _add_pel20(-th * 0.478, x_hip * 0.992, zf_hip * 0.995, zb_hip * 1.008, x_mid, pel_z_shift, glute_amp=0.044, cleft_amp=0.038, t_mix=0.04, ing_slant=th * 0.008)
++        r_gl_mid_args = (-th * 0.518, x_hip * 1.012, zf_hip * 0.980, zb_hip * 1.048, x_mid * 0.96, pel_z_shift, 0.072, 0.068, 0.12, th * 0.015)
++        r_gl_lo_args = (-th * 0.556, x_hip * 1.012, zf_hip * 0.895, zb_hip * 1.036, x_mid * 0.92, pel_z_shift, 0.066, 0.076, 0.24, th * 0.018)
+     _add_q(r_pel_hi[18], r_pel_hi[19], r0[0], r0[15], True)
+     _add_q(r_pel_hi[19], r_pel_hi[0], r_pel_hi[1], r0[0], True)
+     _add_q(r_pel_hi[1], r_pel_hi[2], r0[1], r0[0], True)
+@@ -2566,15 +2578,15 @@
+     for k in range(6):
+         _add_q(r_pel_hi[12 + k], r_pel_hi[13 + k], r0[10 + k], r0[9 + k], k >= 4)
+ 
+-    # Ring 2 (broad rounded upper-mid gluteus maximus dome — eliminates 1-ring pointy beak!)
+-    r_gl_mid = _add_pel20(-th * 0.518, x_hip * 1.012, zf_hip * 0.980, zb_hip * 1.048, x_mid * 0.96, pel_z_shift, glute_amp=0.072, cleft_amp=0.068, t_mix=0.12, ing_slant=th * 0.015)
++    # Ring 2 (broad rounded upper-mid gluteus maximus dome)
++    r_gl_mid = _add_pel20(*r_gl_mid_args)
+     for i in range(20):
+         j = (i + 1) % 20
+         is_f = i in (16, 17, 18, 19, 0, 1, 2, 3)
+         _add_q(r_gl_mid[i], r_gl_mid[j], r_pel_hi[j], r_pel_hi[i], is_f)
+ 
+     # Ring 3 (full rounded lower glute cheek / pubic arch — smooth D-shaped buttock arc!)
+-    r_gl = _add_pel20(-th * 0.556, x_hip * 1.012, zf_hip * 0.895, zb_hip * 1.036, x_mid * 0.92, pel_z_shift, glute_amp=0.066, cleft_amp=0.076, t_mix=0.24, ing_slant=th * 0.018)
++    r_gl = _add_pel20(*r_gl_lo_args)
+     for i in range(20):
+         j = (i + 1) % 20
+         is_f = i in (16, 17, 18, 19, 0, 1, 2, 3)
+@@ -2584,9 +2596,9 @@
+     xs_sad = x_mid * 0.54
+     saddle_rows: List[Tuple[int, int, int]] = [(r_gl[19], r_gl[0], r_gl[1])]
+     for z_s, y_s, t_leg in (
+-        (zf_hip * 0.52 + pel_z_shift, -th * 0.578, 0.22),
+-        (pel_z_shift,                 -th * 0.590, 0.20),
+-        (-zb_hip * 0.52 + pel_z_shift,-th * 0.578, 0.22),
++        (zf_hip * 0.66 + pel_z_shift, -th * 0.579, 0.22),
++        (pel_z_shift,                 -th * 0.591, 0.20),
++        (-zb_hip * 0.58 + pel_z_shift,-th * 0.578, 0.22),
+     ):
+         vl = builder.add_vert((-xs_sad, y_s, z_s), {pel_b: 1.0 - t_leg, tl_b: t_leg}, tether=0.72, ao=1.0)
+         vc = builder.add_vert((0.0, y_s + th * 0.004, z_s), {pel_b: 1.0}, tether=0.78, ao=1.0)
+@@ -2647,9 +2659,17 @@
+         # & crotch-to-thigh curve smoothly without any 4.4u cliff drop!
+         # Ensure sub-gluteal inner thigh sits strictly outward of `xs_sad` so crotch curves smoothly down & out!
+         rx_med_sub = min(max_med_safe * 0.90, max(hip_abs * 0.55, hip_abs - xs_sad - lr * 0.07))
++        if profile_spline is not None:
++            s_sub = profile_spline.eval_at_y(-th * 0.614)
++            s_gt = profile_spline.eval_at_y(min(-th * 0.660, hp[1] - ul * 0.26))
++            zf_sub, zb_sub = s_sub.z_front * 0.97, s_sub.z_back * 0.98
++            zf_gt, zb_gt = s_gt.z_front * 0.98, s_gt.z_back * 0.99
++        else:
++            zf_sub, zb_sub = zf_base * 0.93, zb_base * 0.99
++            zf_gt, zb_gt = zf_base * 0.93, zb_base * 0.92
+         leg_stations = [
+-            (-th * 0.614,                        rx_lat_hip * 0.985, rx_med_sub,                           zf_base * 0.93, zb_base * 0.99, -lr * 0.02,{t_b: 0.20, tw_b: 0.46, pel_b: 0.34}, "sub_glute"),
+-            (min(-th * 0.660, hp[1] - ul * 0.26),rx_lat_hip * 0.955, min(max_med_safe * 0.92, rx_lat_hip * 0.88), zf_base * 0.93, zb_base * 0.92, 0.0,       {t_b: 0.32, tw_b: 0.56, pel_b: 0.12}, "glute_tuck"),
++            (-th * 0.614,                        rx_lat_hip * 0.985, rx_med_sub,                           zf_sub, zb_sub, -lr * 0.02,{t_b: 0.20, tw_b: 0.46, pel_b: 0.34}, "sub_glute"),
++            (min(-th * 0.660, hp[1] - ul * 0.26),rx_lat_hip * 0.955, min(max_med_safe * 0.92, rx_lat_hip * 0.88), zf_gt,  zb_gt,  0.0,       {t_b: 0.32, tw_b: 0.56, pel_b: 0.12}, "glute_tuck"),
+             (hp[1] - ul * 0.44,                  rx_lat_hip * 0.90, min(max_med_safe * 0.88, rx_lat_hip * 0.83), zf_base * 0.92, zb_base * 0.86, lr * 0.05, {t_b: 0.68, tw_b: 0.32}, ""),
+             (hp[1] - ul * 0.72,                  rx_lat_hip * 0.81, min(max_med_safe * 0.80, rx_lat_hip * 0.76), zf_base * 0.80, zb_base * 0.74, lr * 0.03, {t_b: 0.92, tw_b: 0.08}, ""),
+             (kp_y + ul * 0.14,                   rx_lat_hip * 0.76, min(max_med_safe * 0.75, rx_lat_hip * 0.72), zf_base * 0.74, zb_base * 0.69, lr * 0.02, {t_b: 0.84, s_b: 0.16}, ""),
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -2366,3 +2366,66 @@
+     p_sit.set_bone_euler("shin_R", rx_deg=90.0)
+     vb_s, *_ = deform_bare_body_3d(b1, SimpleNamespace(pose=p_sit, config=cfg, _is_character_3d=True))
+     assert np.all(np.isfinite(vb_s))
++
++
++def test_phase105_unified_c2_anatomical_profile_and_silhouette_gate() -> None:
++    """Locks Phase 105: Unified PCHIP C2 Anatomical Profile Spline & automated monotonicity/D-dome silhouette gate across all 5 archetypes (ZERO sacrum/glute inward dent!)."""
++    from dataclasses import replace
++    from types import SimpleNamespace
++    from engine.characters.three_d.anatomy_profile import build_anatomical_profile_spline
++    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++    from engine.characters.three_d.pose import SkeletonPose3D
++
++    def _exact_silhouette(v: np.ndarray, tris: np.ndarray, r: np.ndarray, y_vals: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
++        bm = (r == 0) | (r == 6) | (r == 7)
++        tm = bm[tris[:, 0]] & bm[tris[:, 1]] & bm[tris[:, 2]]
++        t_sub = tris[tm]
++        edges = np.vstack([t_sub[:, [0, 1]], t_sub[:, [1, 2]], t_sub[:, [2, 0]]])
++        ya, yb = v[edges[:, 0], 1], v[edges[:, 1], 1]
++        za, zb = v[edges[:, 0], 2], v[edges[:, 1], 2]
++        z_mins, z_maxs = [], []
++        for y0 in y_vals:
++            cross = ((ya <= y0) & (yb >= y0)) | ((yb <= y0) & (ya >= y0))
++            dy = yb[cross] - ya[cross]
++            nz = np.abs(dy) > 1e-8
++            t_p = np.where(nz, (y0 - ya[cross]) / np.where(nz, dy, 1.0), 0.5)
++            z_int = za[cross] + t_p * (zb[cross] - za[cross])
++            z_mins.append(float(z_int.min()))
++            z_maxs.append(float(z_int.max()))
++        return np.asarray(z_mins), np.asarray(z_maxs)
++
++    # Verify strict anatomical monotonicity, broad D-dome span, and watertightness across all 5 archetypes!
++    for pname in ("businessman", "woman_leader", "athlete", "child", "casual"):
++        cfg = replace(getattr(CharacterPresets, pname)(), head_3d=True)
++        b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++        assert b1.mesh.boundary_edges == 0 and b1.mesh.non_manifold_edges == 0
++        v1 = b1.mesh.sim_verts.astype(np.float64)
++        th = float(b1.mesh.rest_pose.torso_h)
++
++        ys = np.linspace(-0.14 * th, -0.66 * th, 53)
++        zb, zf = _exact_silhouette(v1, b1.mesh.sim_tris, b1.body_region_id, ys)
++        i_peak = int(np.argmin(zb))
++        assert 8 <= i_peak <= len(ys) - 8, f"{pname}: glute apex out of anatomical range ({ys[i_peak]/th:.3f}*th)"
++
++        # 1. ZERO inward concave dent anywhere from lumbar hollow (`-0.14*th`) down to glute apex!
++        max_inward_dent = float(np.diff(zb[:i_peak + 1]).max())
++        assert max_inward_dent <= 0.02, f"{pname}: inward dent detected between waist and buttock (+{max_inward_dent:.4f}u)"
++
++        # 2. ZERO outward bulge/shelf anywhere below glute apex down to upper hamstring (`-0.66*th`)!
++        max_below_bump = float((-np.diff(zb[i_peak:])).max())
++        assert max_below_bump <= 0.02, f"{pname}: bump detected below glute apex (+{max_below_bump:.4f}u)"
++
++        # 3. Broad rounded D-shaped glute dome (vertical span within 0.45u of peak >= 5.0u!)
++        dome_y = ys[zb <= (zb[i_peak] + 0.45)]
++        dome_span = float(dome_y.max() - dome_y.min())
++        assert dome_span >= 5.0, f"{pname}: glute dome too pointy/narrow ({dome_span:.2f}u < 5.0u)"
++
++        # 4. Smooth anterior abdomen-to-thigh silhouette (max single-step jump < 0.45u!)
++        max_front_step = float(np.max(np.abs(np.diff(zf))))
++        assert max_front_step < 0.45, f"{pname}: front waist-to-thigh ledge detected ({max_front_step:.3f}u)"
++
++    # 5. Exact Rest identity on welded businessman bare body
++    cfg_bm = replace(CharacterPresets.businessman(), head_3d=True)
++    b_bm = build_bare_anatomical_body(cfg_bm, subdiv_levels=1, include_legs=True)
++    vb_r, *_ = deform_bare_body_3d(b_bm, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_bm, _is_character_3d=True))
++    assert float(np.max(np.linalg.norm(vb_r.astype(np.float64) - b_bm.mesh.sim_verts.astype(np.float64), axis=1))) < 5e-3

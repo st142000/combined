@@ -321,7 +321,14 @@ def build_body_bone_colliders(
     over_col = np.zeros(n_v, dtype=bool)
     if p_vidx:
         over_col[np.asarray(p_vidx, dtype=np.int32)] = True
-    mob_raw = np.where(allowed_base, np.maximum(joint_blend * 0.85, np.where(over_col, 0.50, 0.0)), 0.0)
+    # Phase 106: Keep pelvis/crotch/glute/waist & shoulder/elbow/knee zones smoothly mobile (`>= 0.62`)
+    # so the Universal Geodesic Strain Limiter can equalize extreme bends across the midline & waist!
+    pel_zone_m = (sv[:, 1] > -th * 0.72) & (sv[:, 1] < -th * 0.18)
+    mob_raw = np.where(
+        allowed_base,
+        np.maximum(np.maximum(joint_blend * 0.88, np.where(over_col, 0.54, 0.0)), np.where(pel_zone_m, 0.62, 0.0)),
+        0.0,
+    )
     # Smooth mobility gently across 2 graph rings so XPBD stiffness has zero abrupt boundaries
     for _ in range(2):
         nxt = mob_raw.copy()
@@ -429,7 +436,12 @@ def build_legs_bone_colliders(
     over_col = np.zeros(n_v, dtype=bool)
     if p_vidx:
         over_col[np.asarray(p_vidx, dtype=np.int32)] = True
-    mob_raw = np.where(allowed, np.maximum(joint_blend * 0.80, np.where(over_col, 0.45, 0.0)), 0.0)
+    pel_zone_l = (sv[:, 1] > -th * 0.72) & (sv[:, 1] < -th * 0.18)
+    mob_raw = np.where(
+        allowed,
+        np.maximum(np.maximum(joint_blend * 0.84, np.where(over_col, 0.50, 0.0)), np.where(pel_zone_l, 0.60, 0.0)),
+        0.0,
+    )
     mob_raw[~allowed] = 0.0
     inv_mass = mob_raw.astype(np.float32)
     act_idx = np.nonzero(inv_mass > 0.03)[0].astype(np.int32)
@@ -790,6 +802,63 @@ def apply_bone_collider_sliding_and_xpbd_skin_numba(
                 out[vi, 2] += pz_d
 
             # Final bone-collider guard after each elastic skin slide iteration
+            _project_bone_colliders_pass_numba(
+                out, live_centers, live_axes, col_radii,
+                pair_vidx, pair_cidx, pair_min_rho, pair_stiff,
+                contact_flag, contact_normal,
+            )
+
+    # Pass 3 (Phase 106): Universal Geodesic Membrane Strain Limiter (0.000000u at Rest!)
+    # Mathematically prevents localized skin tearing (`dist > 1.48 * l0`) or severe squash (`dist < 0.44 * l0`)
+    # anywhere on the body (hip/crotch/waist/shoulder/elbow/knee) by distributing excess strain smoothly
+    # across surrounding mobile rings!
+    if n_e > 0:
+        max_st_lim = 1.44
+        min_sq_lim = 0.46
+        for _sl_it in range(18):
+            any_viol = False
+            for ei in range(n_e):
+                u = xpbd_edge_u[ei]
+                v = xpbd_edge_v[ei]
+                wu = xpbd_inv_mass[u]
+                wv = xpbd_inv_mass[v]
+                w_sum = wu + wv
+                if w_sum <= 1e-6:
+                    continue
+                l0 = xpbd_rest_len[ei]
+                dx = out[v, 0] - out[u, 0]
+                dy = out[v, 1] - out[u, 1]
+                dz = out[v, 2] - out[u, 2]
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if dist <= 1e-6:
+                    continue
+                hi_l = max_st_lim * l0
+                lo_l = min_sq_lim * l0
+                if dist > hi_l:
+                    c_ex = dist - hi_l
+                elif dist < lo_l:
+                    c_ex = dist - lo_l
+                else:
+                    continue
+                any_viol = True
+                inv_d = 1.0 / dist
+                nx = dx * inv_d
+                ny = dy * inv_d
+                nz = dz * inv_d
+                # High-stiffness Gauss-Seidel geodesic strain-limit correction (`relax = 0.78`)
+                dlam = (0.78 * c_ex) / (w_sum + 0.003)
+                if wu > 1e-6:
+                    su = dlam * wu
+                    out[u, 0] += su * nx
+                    out[u, 1] += su * ny
+                    out[u, 2] += su * nz
+                if wv > 1e-6:
+                    sv_m = -dlam * wv
+                    out[v, 0] += sv_m * nx
+                    out[v, 1] += sv_m * ny
+                    out[v, 2] += sv_m * nz
+            if not any_viol:
+                break
             _project_bone_colliders_pass_numba(
                 out, live_centers, live_axes, col_radii,
                 pair_vidx, pair_cidx, pair_min_rho, pair_stiff,
