@@ -1994,11 +1994,12 @@ def build_bare_anatomical_body(
         rings[6][14], rings[7][14], rings[7][13], rings[7][12], rings[7][11], rings[7][10], rings[6][10],
     ]
 
+    # Phase 117: Slender oval anatomical wrist & seamless carpal heel (eliminates thick pipe wrist & dorsal step!)
     hand_ar_ref = _compute_hand_ref_radius(rest, ar * 1.04)
-    heel_ru = min(ar * 0.618, max(ar * 0.578, (0.540 * hand_ar_ref) * 0.825))
-    wri_ru = min(heel_ru * 0.985, max(ar * 0.565, (0.540 * hand_ar_ref) * 0.805))
-    wri_rz = ar * 0.420
-    heel_rz = max(ar * 0.365, min(ar * 0.400, (wri_rz + (0.205 * hand_ar_ref) * 1.15) * 0.52))
+    heel_ru = min(ar * 0.562, max(ar * 0.522, (0.532 * hand_ar_ref) * 0.775))
+    wri_ru = min(heel_ru * 0.960, max(ar * 0.495, (0.532 * hand_ar_ref) * 0.730))
+    wri_rz = ar * 0.370
+    heel_rz = max(ar * 0.345, min(ar * 0.368, (wri_rz + (0.212 * hand_ar_ref) * 1.10) * 0.51))
 
     for is_l, portal_ring in ((True, portal_l), (False, portal_r)):
         clav_b = BONE_INDEX["clavicle_L" if is_l else "clavicle_R"]
@@ -2145,20 +2146,21 @@ def build_bare_anatomical_body(
                     is_skin=True,
                 )
 
-        # Full, natural deltoid-to-bicep-to-elbow silhouette (zero skinny proximal upper arm!)
-        d_b1 = min(ul * 0.52, max(d_delt + ul * 0.14, ul * 0.44))
-        d_b2 = min(ul * 0.72, max(d_b1 + ul * 0.14, ul * 0.64))
+        # Phase 117: Rhythmic studio arm silhouette (deltoid -> tasteful bicep/tricep -> slim bony elbow waist ->
+        # proximal radial brachioradialis flare -> graceful forearm taper into slender oval wrist!)
+        d_b1 = min(ul * 0.52, max(d_delt + ul * 0.14, ul * 0.45))
+        d_b2 = min(ul * 0.72, max(d_b1 + ul * 0.14, ul * 0.65))
         stations_12 = [
             (delt_c,                         rt_d,                         rb_d,                         rz_d,                         {uarm_tw_b: 0.62, uarm_b: 0.30, clav_b: 0.08}, 0.96, False),
-            (sh_pos + ax * d_b1,             ar * (0.93 + 0.03 * m_arm),   ar * (0.86 + 0.015 * m_arm),  ar * (0.88 + 0.025 * m_arm),  {uarm_tw_b: 0.36, uarm_b: 0.64},               1.00, False),
-            (sh_pos + ax * d_b2,             ar * (0.88 + 0.02 * m_arm),   ar * (0.82 + 0.012 * m_arm),  ar * (0.82 + 0.015 * m_arm),  {uarm_tw_b: 0.12, uarm_b: 0.88},               1.00, False),
-            (sh_pos + ax * (ul * 0.83),      ar * (0.840 + 0.015 * m_arm), ar * (0.792 + 0.010 * m_arm), ar * 0.775,                   {uarm_b: 0.94, larm_b: 0.06}, 1.00, False),
-            (sh_pos + ax * (ul * 0.92),      ar * (0.818 + 0.015 * m_arm), ar * (0.776 + 0.008 * m_arm), ar * 0.748,                   {uarm_b: 0.76, larm_b: 0.24}, 1.00, False),
-            (elb_pos,                        ar * (0.805 + 0.015 * m_arm), ar * (0.770 + 0.008 * m_arm), ar * 0.735,                   {uarm_b: 0.50, larm_b: 0.50}, 1.00, True),
-            (elb_pos + ax * (ll_eff * 0.05), ar * (0.808 + 0.018 * m_arm), ar * (0.769 + 0.009 * m_arm), ar * (0.735 + 0.008 * m_arm), {uarm_b: 0.34, larm_b: 0.66}, 1.00, True),
-            (elb_pos + ax * (ll_eff * 0.12), ar * (0.810 + 0.020 * m_arm), ar * (0.768 + 0.010 * m_arm), ar * (0.735 + 0.015 * m_arm), {uarm_b: 0.16, larm_b: 0.84}, 1.00, True),
-            (elb_pos + ax * (ll_eff * 0.22), ar * (0.798 + 0.022 * m_arm), ar * (0.750 + 0.012 * m_arm), ar * (0.715 + 0.020 * m_arm), {uarm_b: 0.04, larm_b: 0.86, twist_b: 0.10}, 1.00, True),
-            (elb_pos + ax * (ll_eff * 0.44), ar * (0.708 + 0.018 * m_arm), ar * (0.670 + 0.012 * m_arm), ar * (0.615 + 0.015 * m_arm), _fore_mix(0.44),             1.00, True),
+            (sh_pos + ax * d_b1,             ar * (0.91 + 0.03 * m_arm),   ar * (0.85 + 0.018 * m_arm),  ar * (0.91 + 0.032 * m_arm),  {uarm_tw_b: 0.36, uarm_b: 0.64},               1.00, False),
+            (sh_pos + ax * d_b2,             ar * (0.85 + 0.02 * m_arm),   ar * (0.80 + 0.012 * m_arm),  ar * (0.83 + 0.018 * m_arm),  {uarm_tw_b: 0.12, uarm_b: 0.88},               1.00, False),
+            (sh_pos + ax * (ul * 0.83),      ar * (0.795 + 0.015 * m_arm), ar * (0.760 + 0.010 * m_arm), ar * 0.740,                   {uarm_b: 0.94, larm_b: 0.06}, 1.00, False),
+            (sh_pos + ax * (ul * 0.92),      ar * (0.775 + 0.012 * m_arm), ar * (0.748 + 0.008 * m_arm), ar * 0.715,                   {uarm_b: 0.76, larm_b: 0.24}, 1.00, False),
+            (elb_pos,                        ar * (0.772 + 0.012 * m_arm), ar * (0.745 + 0.008 * m_arm), ar * 0.708,                   {uarm_b: 0.50, larm_b: 0.50}, 1.00, True),
+            (elb_pos + ax * (ll_eff * 0.06), ar * (0.805 + 0.020 * m_arm), ar * (0.760 + 0.010 * m_arm), ar * (0.720 + 0.010 * m_arm), {uarm_b: 0.34, larm_b: 0.66}, 1.00, True),
+            (elb_pos + ax * (ll_eff * 0.15), ar * (0.835 + 0.028 * m_arm), ar * (0.772 + 0.012 * m_arm), ar * (0.735 + 0.016 * m_arm), {uarm_b: 0.16, larm_b: 0.84}, 1.00, True),
+            (elb_pos + ax * (ll_eff * 0.27), ar * (0.815 + 0.024 * m_arm), ar * (0.752 + 0.012 * m_arm), ar * (0.705 + 0.016 * m_arm), {uarm_b: 0.04, larm_b: 0.86, twist_b: 0.10}, 1.00, True),
+            (elb_pos + ax * (ll_eff * 0.46), ar * (0.690 + 0.016 * m_arm), ar * (0.648 + 0.010 * m_arm), ar * (0.585 + 0.012 * m_arm), _fore_mix(0.46),             1.00, True),
         ]
 
         prev_12 = ring_sh2
@@ -2220,18 +2222,18 @@ def build_bare_anatomical_body(
                 )
             prev_12 = ring_12
 
-        c_f8 = elb_pos + ax * (ll_eff * 0.64)
-        r_f8_u = max(ar * (0.615 + 0.01 * m_arm), wri_ru * 1.04)
-        r_f8_z = ar * 0.505
+        c_f8 = elb_pos + ax * (ll_eff * 0.65)
+        r_f8_u = max(ar * (0.575 + 0.01 * m_arm), wri_ru * 1.08)
+        r_f8_z = ar * 0.460
         ring_8_0 = [
-            builder.add_vert(c_f8 + up_v * (ku * r_f8_u) + fwd_z * (kz * r_f8_z), _fore_mix(0.64), tether=1.0, ao=1.0)
+            builder.add_vert(c_f8 + up_v * (ku * r_f8_u) + fwd_z * (kz * r_f8_z), _fore_mix(0.65), tether=1.0, ao=1.0)
             for (ku, kz) in oct_angles
         ]
-        _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.54), arm_low_zone, _arm_uv, is_skin=True)
+        _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.55), arm_low_zone, _arm_uv, is_skin=True)
 
         stations_8 = [
-            (elb_pos + ax * (ll_eff * 0.785), max(ar * 0.585, wri_ru * 1.015), max(ar * 0.580, wri_ru * 1.010), ar * 0.455, _fore_mix(0.84)),
-            (elb_pos + ax * (ll_eff * 0.885), wri_ru, wri_ru, wri_rz, {ftw_ds_b: 0.80, hand_b: 0.20}),
+            (elb_pos + ax * (ll_eff * 0.790), max(ar * 0.530, wri_ru * 1.035), max(ar * 0.525, wri_ru * 1.030), ar * 0.400, _fore_mix(0.84)),
+            (elb_pos + ax * (ll_eff * 0.900), wri_ru, wri_ru, wri_rz, {ftw_ds_b: 0.80, hand_b: 0.20}),
             (end_pos,                         heel_ru, heel_ru, heel_rz, {ftw_ds_b: 0.50, hand_b: 0.50}),
         ]
         prev_8 = ring_8_0

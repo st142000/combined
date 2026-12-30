@@ -1,0 +1,435 @@
+diff --git a/tests/test_character_3d_arm_and_hand_anatomy.py b/tests/test_character_3d_arm_and_hand_anatomy.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_character_3d_arm_and_hand_anatomy.py
+@@ -0,0 +1,124 @@
++"""Regression tests for Phase 117: Studio Arms, Slender Wrists, Sculpted Palm, Proportioned Fingers & Opposed Thumb."""
++
++from __future__ import annotations
++
++from dataclasses import replace
++from types import SimpleNamespace
++
++import numpy as np
++
++from engine.characters.presets import CharacterPresets
++from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++from engine.characters.three_d.character import Character3D
++from engine.characters.three_d.locomotion import evaluate_idle_pose_3d
++from engine.characters.three_d.manifold import BONE_INDEX
++from engine.characters.three_d.nails import audit_hands_and_feet_proportions
++from engine.characters.three_d.pose import SkeletonPose3D
++
++
++def test_phase117_studio_arms_wrists_hands_and_opposed_thumb() -> None:
++    """
++    Locks Phase 117:
++      1. Watertight welded bare manifolds (`0` boundary, `0` non-manifold, `20/20` watertight 3D nails)
++         across all 4 archetypes (`businessman`, `woman_leader`, `athlete`, `child`).
++      2. Realistic anatomical arm segment proportions (`larm_len / uarm_len < 1.02`, vs `1.40` pre-117),
++         proximal brachioradialis flare wider than elbow waist (`W_prox_forearm > W_elbow + 0.20u`),
++         and slender oval wrist (`W_wrist / W_prox_forearm <= 0.72`, `W/D >= 1.38`).
++      3. Graceful studio hand & finger proportions (`hand_len` in `9.5..11.5%` stature,
++         finger-to-hand split in `0.48..0.56`, snug even finger gaps `0.10..0.38u`, slimmer pinky,
++         longer opposed thumb reaching past index MCP with `>= 42 deg` thumbnail pronation).
++      4. Exact Rest identity (`< 5e-3u`) and clean clothed suit sleeve + dress-shirt cuff clearance (`businessman`).
++    """
++    for pname, fn_p in (
++        ("businessman", CharacterPresets.businessman),
++        ("woman_leader", CharacterPresets.woman_leader),
++        ("athlete", CharacterPresets.athlete),
++        ("child", CharacterPresets.child),
++    ):
++        cfg_a = replace(fn_p(), head_3d=True)
++        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
++        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0, f"{pname}: non-watertight arm/hand!"
++        assert b0.nails_data is not None and b0.nails_data.n_hand_nails == 10 and b0.nails_data.n_foot_nails == 10
++
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    m = b1.mesh
++    rp = m.rest_pose
++    v = m.sim_verts.astype(np.float64)
++    r = b1.body_region_id
++    bh = rp.bone_heads.astype(np.float64)
++    nd = b1.nails_data
++    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
++    assert nd is not None
++
++    vr = deform_bare_body_3d(b1, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
++
++    ul = float(rp.uarm_len)
++    ll = float(rp.larm_len)
++    assert ll / max(1e-4, ul) < 1.02, f"Forearm still invertedly longer than upper arm ({ll/ul:.2f})"
++
++    sh_p = bh[BONE_INDEX["upper_arm_R"]]
++    wr_p = bh[BONE_INDEX["hand_R"]]
++    ax = wr_p - sh_p
++    ax /= np.linalg.norm(ax)
++    up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
++    up_v /= np.linalg.norm(up_v)
++    if up_v[1] < 0.0:
++        up_v = -up_v
++
++    va = v[(r == 2) | (r == 4)]
++    rel_s = va - sh_p[None, :]
++    s_a = rel_s @ ax
++    u_a = rel_s @ up_v
++    z_a = va[:, 2]
++
++    def _arm_span(s_t: float) -> tuple[float, float]:
++        sl = np.abs(s_a - s_t) < 1.5
++        assert np.any(sl)
++        return float(u_a[sl].max() - u_a[sl].min()), float(z_a[sl].max() - z_a[sl].min())
++
++    w_elb, _ = _arm_span(ul)
++    w_pfa, _ = _arm_span(ul + ll * 0.16)
++    w_wri, d_wri = _arm_span(ul + ll * 0.92)
++    assert w_pfa > w_elb + 0.20, f"Forearm lacks brachioradialis flare (prox={w_pfa:.2f}u vs elbow={w_elb:.2f}u)"
++    assert w_wri / max(1e-4, w_pfa) <= 0.72, f"Wrist not slender enough ({w_wri:.2f}u / {w_pfa:.2f}u)"
++    assert w_wri / max(1e-4, d_wri) >= 1.38, f"Wrist cross-section not oval (W/D={w_wri/d_wri:.2f})"
++
++    rep = audit_hands_and_feet_proportions(b1)
++    assert 9.5 <= rep["hand_len_pct_stature"] <= 11.5
++    assert rep["middle_is_longest"] and rep["pinky_shorter_than_ring"]
++    for gi, g in enumerate(rep["hand_finger_gaps"]):
++        assert 0.10 <= g <= 0.38, f"Hand finger gap #{gi} out of snug studio range: {g:.3f}u"
++    assert rep["nails"]["total_nails"] == 20
++    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0
++
++    vh = v[r == 4]
++    hand_len = float(((vh - wr_p[None, :]) @ ax).max())
++    mid_mcp_s = float((bh[BONE_INDEX["middle_R"]] - wr_p) @ ax)
++    idx_mcp_s = float((bh[BONE_INDEX["index_R"]] - wr_p) @ ax)
++    f_ratio = (hand_len - mid_mcp_s) / max(1e-4, hand_len)
++    assert 0.48 <= f_ratio <= 0.57, f"Finger/hand ratio out of studio range: {f_ratio:.3f}"
++
++    w_th = np.sum(np.where((m.bone_ids == BONE_INDEX["thumb_R"]) | (m.bone_ids == BONE_INDEX["thumb_tip_R"]), m.bone_weights, 0.0), axis=1)
++    pts_th = v[(r == 4) & (w_th > 0.55)]
++    th_tip_s = float(((pts_th - wr_p[None, :]) @ ax).max())
++    assert th_tip_s > idx_mcp_s + 0.90, f"Thumb tip too short relative to index MCP ({th_tip_s:.2f} vs {idx_mcp_s:.2f})"
++
++    R_arm = np.vstack([ax, up_v, np.array([0.0, 0.0, 1.0])])
++    n_per = len(nd.rest_verts) // 20
++    nv_th = nd.rest_verts[5 * n_per:6 * n_per].astype(np.float64)
++    t_th = nd.tris[(nd.tris[:, 0] >= 5 * n_per) & (nd.tris[:, 0] < 6 * n_per)]
++    fn_th = np.cross(nd.rest_verts[t_th[:, 1]] - nd.rest_verts[t_th[:, 0]], nd.rest_verts[t_th[:, 2]] - nd.rest_verts[t_th[:, 0]])
++    tc_th = (nd.rest_verts[t_th[:, 0]] + nd.rest_verts[t_th[:, 1]] + nd.rest_verts[t_th[:, 2]]) / 3.0
++    fn_m = fn_th[np.einsum("ij,ij->i", fn_th, tc_th - nv_th.mean(axis=0)) > 0].mean(axis=0)
++    fn_m /= max(1e-6, float(np.linalg.norm(fn_m)))
++    fn_a = fn_m @ R_arm.T
++    th_pron_deg = float(np.degrees(np.arctan2(abs(fn_a[1]), abs(fn_a[2]))))
++    assert th_pron_deg >= 42.0, f"Thumb nail not sufficiently opposed ({th_pron_deg:.1f} deg < 42 deg)"
++
++    ch_suit = Character3D.from_preset("businessman", subdiv_levels=1, bare_body=False, include_hair=False)
++    ch_suit.pose = evaluate_idle_pose_3d(ch_suit.rest_pose, 0.0)
++    d_suit = ch_suit.deform(include_garment=True, include_hair=False)
++    assert np.all(np.isfinite(d_suit.body_verts))
++    assert d_suit.garment_verts is not None and np.all(np.isfinite(d_suit.garment_verts))
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -262,8 +262,9 @@
+ }
+ 
+ # Phase 111: Natural tucked thumb orientation & 34-deg pronated opposition cant
+-_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.86, 0.44, 0.25)
+-_THUMB_REST_CANT_DEG: float = 34.0
++# Phase 117: Natural studio thumb palmar opposition (~50 deg pronation toward index finger)
++_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.84, 0.42, 0.34)
++_THUMB_REST_CANT_DEG: float = 50.0
+ 
+ 
+ @dataclass(slots=True)
+@@ -662,7 +663,7 @@
+ def _compute_hand_width_wp(larm_len: float, arm_r_ref: float) -> float:
+     """Computes single rendered palm-width anchor W_p locked to wrist width and forearm length."""
+     w_wrist_ren = (float(arm_r_ref) * 0.420) * 2.0 * 0.902
+-    return float(0.65 * (1.68 * w_wrist_ren) + 0.35 * (0.32 * float(larm_len)))
++    return float(0.65 * (1.68 * w_wrist_ren) + 0.35 * (0.382 * float(larm_len)))
+ 
+ 
+ def _compute_hand_ref_radius(rest: "SkeletonRestPose", raw_arm_r: float) -> float:
+@@ -754,11 +755,12 @@
+     arm_r = limb_thick * 1.02 * arm_mul * 0.5
+     leg_r = limb_thick * 1.14 * leg_mul * 0.5
+ 
+-    uarm_len = 0.30 * sf * float(bp.get("arm_len", 1.0))
+-    larm_len_raw = 0.40 * sf * float(bp.get("arm_len", 1.0))
++    # Phase 117: Realistic anatomical arm segment ratio (upper arm slightly longer than forearm, total reach 0.70*sf unchanged!)
++    uarm_len = 0.365 * sf * float(bp.get("arm_len", 1.0))
++    larm_len_raw = 0.335 * sf * float(bp.get("arm_len", 1.0))
+     # Shift wrist boundary cleanly into proximal thumb heel (+delta_wri on forearm, -delta_wri on palm) keeping reach unchanged
+     W_p_raw = _compute_hand_width_wp(larm_len_raw, arm_r * 1.03)
+-    palm_len_raw = 1.030 * W_p_raw
++    palm_len_raw = 0.980 * W_p_raw
+     delta_wri = 0.16 * palm_len_raw
+     larm_len = larm_len_raw + delta_wri
+     palm_len = palm_len_raw - delta_wri
+@@ -847,8 +849,8 @@
+         c_ax, c_up, c_fw = _THUMB_REST_DIR_COEFFS
+         t_dir = arm_dir * c_ax + up_n * c_up + np.array([0.0, 0.0, c_fw], dtype=np.float32)
+         t_dir /= max(1e-5, float(np.linalg.norm(t_dir)))
+-        th_len_r = 0.68 * W_p
+-        th_rad_r = 0.138 * W_p
++        th_len_r = 0.78 * W_p
++        th_rad_r = 0.142 * W_p
+         tf0 = np.array([0.0, 0.0, 1.0], dtype=np.float32) - t_dir * float(t_dir[2])
+         tf0 /= max(1e-6, float(np.linalg.norm(tf0)))
+         tu0 = -up_n + t_dir * float(np.dot(up_n, t_dir))
+@@ -1237,10 +1239,11 @@
+     p_tip_b = BONE_INDEX["pinky_tip_L" if is_l else "pinky_tip_R"]
+ 
+     W_p = float(hand_ar) if hand_ar is not None else _compute_hand_ref_radius(rest, float(ar))
+-    palm_len_raw = 1.030 * W_p
++    # Phase 117: Studio palm/finger split (~54% palm / ~46% fingers) with sculpted thenar/hypothenar depth
++    palm_len_raw = 0.980 * W_p
+     palm_len = 0.84 * palm_len_raw
+-    palm_w = 0.540 * W_p
+-    palm_t = 0.205 * W_p
++    palm_w = 0.532 * W_p
++    palm_t = 0.212 * W_p
+     entry_ref = wri_pos if hand_entry_pos is None else hand_entry_pos
+     entry_dx = max(0.0, float(np.dot(entry_ref - wri_pos, ax)))
+     palm_base_p = wri_pos + ax * max(palm_len * 0.06, entry_dx + palm_len * 0.05)
+@@ -1312,9 +1315,10 @@
+             rad_mul = float(rad_boost) if ku > 0.25 else 1.00
+             if pull_thumb_proximal and r_idx == 6:
+                 rad_mul *= 0.94
++            # Phase 117: Plump anatomically grounded thenar (thumb) & hypothenar (pinky) palmar mounds
+             thenar_z = (
+-                0.22 * palm_t if (ku > 0.35 and kz > 0.25)
+-                else (0.12 * palm_t if (ku > 0.85 and kz >= 0.0) else (0.10 * palm_t if (ku < -0.35 and kz > 0.25) else 0.0))
++                0.29 * palm_t if (ku > 0.30 and kz > 0.22)
++                else (0.15 * palm_t if (ku > 0.82 and kz >= -0.05) else (0.16 * palm_t if (ku < -0.32 and kz > 0.22) else 0.0))
+             )
+             z_cup = -hollow_cup * palm_t if (kz > 0.50 and abs(ku) < 0.45) else 0.0
+             dorsal_z = -dorsal_arch * palm_t * (1.0 if kz < -0.5 else (0.58 if kz < -0.1 else 0.0))
+@@ -1341,22 +1345,23 @@
+             pts.append(builder.add_vert(pt, w_vert, tether=1.0, ao=v_ao))
+         return pts
+ 
+-    heel_ru_est = min(ar * 0.620, max(ar * 0.560, palm_w * 0.82))
+-    wri_rz_est = ar * 0.375
+-    heel_rz_est = max(palm_t * 1.18, min(ar * 0.365, (wri_rz_est + palm_t * 1.15) * 0.50))
+-    base_su = max(0.87, min(0.95, (heel_ru_est * 1.06) / max(1e-5, palm_w)))
+-    base_sz = max(1.06, min(1.28, heel_rz_est / max(1e-5, palm_t)))
++    # Phase 117: Smooth slender carpal heel matching the slim oval bare wrist (ZERO dorsal wrist step!)
++    heel_ru_est = min(ar * 0.565, max(ar * 0.515, palm_w * 0.775))
++    wri_rz_est = ar * 0.370
++    heel_rz_est = max(palm_t * 1.08, min(ar * 0.365, (wri_rz_est + palm_t * 1.10) * 0.50))
++    base_su = max(0.82, min(0.92, (heel_ru_est * 1.08) / max(1e-5, palm_w)))
++    base_sz = max(1.02, min(1.18, heel_rz_est / max(1e-5, palm_t)))
+     base_ring = _make_palm_ring(
+         palm_base_p, base_su, base_sz, w_hand,
+-        thenar_flare=0.055, thenar_cmc_blend=0.40, ulnar_cup_blend=0.12,
+-        ao_palmar=0.95, dorsal_arch=0.06, hollow_cup=0.05,
++        thenar_flare=0.065, thenar_cmc_blend=0.42, ulnar_cup_blend=0.12,
++        ao_palmar=0.95, dorsal_arch=0.04, hollow_cup=0.07,
+         rad_boost=1.00, pull_thumb_proximal=False,
+     )
+     mid_ring = _make_palm_ring(
+         palm_mid_p, 1.00, 1.00, w_hand,
+-        thenar_flare=0.045, thenar_cmc_blend=0.48, ulnar_cup_blend=0.46,
+-        ao_palmar=0.96, dorsal_arch=0.10, hollow_cup=0.16,
+-        rad_dorsal_su=0.97, ao_rad_web=0.96,
++        thenar_flare=0.055, thenar_cmc_blend=0.48, ulnar_cup_blend=0.46,
++        ao_palmar=0.96, dorsal_arch=0.09, hollow_cup=0.20,
++        rad_dorsal_su=0.96, ao_rad_web=0.96,
+     )
+     web_ring = _make_palm_ring(
+         palm_web_p, 1.02, 0.98, w_hand,
+@@ -1414,8 +1419,8 @@
+     th_cmc_pos = wri_pos + ax * (palm_len * 0.03) + up_v * (palm_w * 0.42) + fwd_z * (palm_t * 0.34)
+     max_saddle_proj = max(float(np.dot(pv - th_portal_c, th_dir)) for pv in p_th0)
+     th_base_c = th_portal_c + th_dir * (max_saddle_proj * 0.36) + fwd_z * (0.14 * palm_t)
+-    # Phase 111: Realistic anatomical thumb reach (~0.72*W_p) & fuller sculpted thenar/shaft volume
+-    th_len = 0.72 * W_p
++    # Phase 117: Longer, naturally opposed studio thumb reaching ~38% along proximal index finger!
++    th_len = 0.83 * W_p
+     th_rad_base = 0.146 * W_p
+ 
+     th_mcp_pos = th_base_c + th_dir * (0.04 * th_len) + th_fwd * (0.20 * th_rad_base)
+@@ -1513,12 +1518,11 @@
+     _add_thumb_q(prev_th[4], prev_th[5], prev_th[0], prev_th[1])
+     _add_thumb_q(prev_th[1], prev_th[2], prev_th[3], prev_th[4])
+ 
+-    # Phase 111: Studio-grade even, close inter-finger spacing (pre-compensated for Catmull-Clark 6-gon shrink!)
+-    # & classical anatomical finger length cascade (pinky aligns gracefully with ring DIP crease!)
+-    u_centers = (0.722, 0.228, -0.264, -0.720)
+-    r_u_fracs = (0.240, 0.248, 0.238, 0.214)
+-    knu_ax_offs = (0.028, 0.060, -0.012, -0.082)
+-    f_lens = (0.945 * W_p, 1.045 * W_p, 0.975 * W_p, 0.795 * W_p)
++    # Phase 111/117: Graceful studio finger proportions (~46% of hand length, slimmer pinky, snug even gaps!)
++    u_centers = (0.692, 0.218, -0.248, -0.674)
++    r_u_fracs = (0.234, 0.242, 0.232, 0.202)
++    knu_ax_offs = (0.026, 0.062, -0.012, -0.088)
++    f_lens = (0.995 * W_p, 1.095 * W_p, 1.020 * W_p, 0.825 * W_p)
+     u_cols = tuple(
+         uf
+         for uc, ruf in zip(u_centers, r_u_fracs)
+@@ -1533,9 +1537,9 @@
+         r_z_k = 1.04 * r_u_k
+         arch_x = palm_len_raw * knu_ax_offs[k_f]
+         z_arch = 0.16 * palm_t * (uf * uf)
+-        # Palmar crease sits gently distal (+0.045) without skewing root quads at 86-deg flexion
+-        f_pt = palm_end_p + ax * (arch_x + 0.045 * palm_len_raw) + up_v * (uf * palm_w) + fwd_z * (1.02 * r_z_k + z_arch)
+-        b_pt = palm_end_p + ax * arch_x + up_v * (uf * palm_w) + fwd_z * (-1.08 * r_z_k + z_arch)
++        # Phase 117: Authentic oblique 45-deg inter-finger web (palmar crease +0.065 distal, dorsal MCP knuckle proud!)
++        f_pt = palm_end_p + ax * (arch_x + 0.065 * palm_len_raw) + up_v * (uf * palm_w) + fwd_z * (1.02 * r_z_k + z_arch)
++        b_pt = palm_end_p + ax * (arch_x - 0.012 * palm_len_raw) + up_v * (uf * palm_w) + fwd_z * (-1.12 * r_z_k + z_arch)
+         knu_ao = 0.95 if k_c in (1, 2, 3, 4, 5, 6) else 0.99
+         w_base_k = dict(w_hand)
+         if k_c >= 4:
+@@ -1696,23 +1700,23 @@
+             prev_f = r_m
+ 
+         for frac_d, frac_p, r_um, r_zm, z_arc, d_flat, p_pad, w_f, ao_f in (
+-            # Phase 111: Fuller proximal-to-distal anatomical sculpting + gentle natural resting palmar arch
+-            (0.160, 0.160, 1.00, 0.97, 0.004, 0.96, 0.005, {palm_parent_b: 0.05, f_bone: 0.95}, 0.98),
+-            # Fleshy proximal phalanx pad -> gentle waist -> subtle PIP condyle (non-inverting hinge 0.385/0.460/0.535)
+-            (0.280, 0.280, 0.97, 0.93, 0.009, 0.95, 0.012, {f_bone: 0.98, f_pip_bone: 0.02}, 0.99),
+-            (0.385, 0.385, 0.93, 0.89, 0.015, 0.94, 0.004, {f_bone: 0.84, f_pip_bone: 0.16}, 0.99),
+-            (0.460, 0.460, 0.94, 0.89, 0.019, 0.92, 0.000, {f_bone: 0.50, f_pip_bone: 0.50}, 0.99),
+-            (0.535, 0.535, 0.89, 0.85, 0.023, 0.92, 0.005, {f_bone: 0.16, f_pip_bone: 0.84}, 0.99),
+-            # Fleshy middle phalanx pad -> gentle waist -> subtle DIP condyle (0.715/0.770/0.825)
+-            (0.625, 0.625, 0.87, 0.83, 0.028, 0.90, 0.011, {f_pip_bone: 0.96, f_tip_bone: 0.04}, 0.99),
+-            (0.715, 0.715, 0.84, 0.79, 0.033, 0.88, 0.003, {f_pip_bone: 0.82, f_tip_bone: 0.18}, 0.99),
+-            (0.770, 0.770, 0.84, 0.78, 0.036, 0.87, 0.000, {f_pip_bone: 0.50, f_tip_bone: 0.50}, 1.00),
+-            (0.825, 0.825, 0.80, 0.74, 0.038, 0.83, 0.009, {f_pip_bone: 0.18, f_tip_bone: 0.82}, 1.00),
+-            # Broad sculpted dorsal nail bed, plump tactile fingertip pulp & rounded anatomical tip dome
+-            (0.880, 0.880, 0.78, 0.72, 0.040, 0.72, 0.026, {f_tip_bone: 1.0}, 1.00),
+-            (0.942, 0.942, 0.72, 0.65, 0.036, 0.75, 0.020, {f_tip_bone: 1.0}, 1.00),
+-            (0.985, 0.985, 0.54, 0.47, 0.028, 0.83, 0.008, {f_tip_bone: 1.0}, 1.00),
+-            (1.012, 1.012, 0.28, 0.23, 0.020, 0.90, 0.002, {f_tip_bone: 1.0}, 1.00),
++            # Phase 117: Tapered studio phalanx rhythm (subtle PIP/DIP knuckle condyles, slender waists, plump tactile pads!)
++            (0.160, 0.160, 0.99, 0.95, 0.005, 0.95, 0.006, {palm_parent_b: 0.05, f_bone: 0.95}, 0.98),
++            # Fleshy proximal phalanx pad -> slender waist -> crisp PIP condyle (0.385/0.460/0.535)
++            (0.280, 0.280, 0.94, 0.90, 0.011, 0.94, 0.014, {f_bone: 0.98, f_pip_bone: 0.02}, 0.99),
++            (0.385, 0.385, 0.89, 0.85, 0.018, 0.93, 0.004, {f_bone: 0.84, f_pip_bone: 0.16}, 0.99),
++            (0.460, 0.460, 0.92, 0.87, 0.022, 0.91, 0.000, {f_bone: 0.50, f_pip_bone: 0.50}, 0.99),
++            (0.535, 0.535, 0.86, 0.82, 0.027, 0.91, 0.006, {f_bone: 0.16, f_pip_bone: 0.84}, 0.99),
++            # Middle phalanx pad -> slender waist -> crisp DIP condyle (0.715/0.770/0.825)
++            (0.625, 0.625, 0.84, 0.79, 0.033, 0.89, 0.012, {f_pip_bone: 0.96, f_tip_bone: 0.04}, 0.99),
++            (0.715, 0.715, 0.80, 0.75, 0.038, 0.87, 0.003, {f_pip_bone: 0.82, f_tip_bone: 0.18}, 0.99),
++            (0.770, 0.770, 0.82, 0.76, 0.041, 0.86, 0.000, {f_pip_bone: 0.50, f_tip_bone: 0.50}, 1.00),
++            (0.825, 0.825, 0.77, 0.71, 0.043, 0.82, 0.010, {f_pip_bone: 0.18, f_tip_bone: 0.82}, 1.00),
++            # Sculpted dorsal nail bed, plump tactile fingertip pulp & graceful tapered dome
++            (0.880, 0.880, 0.75, 0.69, 0.044, 0.72, 0.028, {f_tip_bone: 1.0}, 1.00),
++            (0.942, 0.942, 0.69, 0.62, 0.039, 0.75, 0.022, {f_tip_bone: 1.0}, 1.00),
++            (0.985, 0.985, 0.52, 0.45, 0.030, 0.83, 0.008, {f_tip_bone: 1.0}, 1.00),
++            (1.012, 1.012, 0.27, 0.22, 0.021, 0.90, 0.002, {f_tip_bone: 1.0}, 1.00),
+         ):
+             r_out: List[int] = []
+             for (ku, kz) in hex_coords:
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1994,11 +1994,12 @@
+         rings[6][14], rings[7][14], rings[7][13], rings[7][12], rings[7][11], rings[7][10], rings[6][10],
+     ]
+ 
++    # Phase 117: Slender oval anatomical wrist & seamless carpal heel (eliminates thick pipe wrist & dorsal step!)
+     hand_ar_ref = _compute_hand_ref_radius(rest, ar * 1.04)
+-    heel_ru = min(ar * 0.618, max(ar * 0.578, (0.540 * hand_ar_ref) * 0.825))
+-    wri_ru = min(heel_ru * 0.985, max(ar * 0.565, (0.540 * hand_ar_ref) * 0.805))
+-    wri_rz = ar * 0.420
+-    heel_rz = max(ar * 0.365, min(ar * 0.400, (wri_rz + (0.205 * hand_ar_ref) * 1.15) * 0.52))
++    heel_ru = min(ar * 0.562, max(ar * 0.522, (0.532 * hand_ar_ref) * 0.775))
++    wri_ru = min(heel_ru * 0.960, max(ar * 0.495, (0.532 * hand_ar_ref) * 0.730))
++    wri_rz = ar * 0.370
++    heel_rz = max(ar * 0.345, min(ar * 0.368, (wri_rz + (0.212 * hand_ar_ref) * 1.10) * 0.51))
+ 
+     for is_l, portal_ring in ((True, portal_l), (False, portal_r)):
+         clav_b = BONE_INDEX["clavicle_L" if is_l else "clavicle_R"]
+@@ -2145,20 +2146,21 @@
+                     is_skin=True,
+                 )
+ 
+-        # Full, natural deltoid-to-bicep-to-elbow silhouette (zero skinny proximal upper arm!)
+-        d_b1 = min(ul * 0.52, max(d_delt + ul * 0.14, ul * 0.44))
+-        d_b2 = min(ul * 0.72, max(d_b1 + ul * 0.14, ul * 0.64))
++        # Phase 117: Rhythmic studio arm silhouette (deltoid -> tasteful bicep/tricep -> slim bony elbow waist ->
++        # proximal radial brachioradialis flare -> graceful forearm taper into slender oval wrist!)
++        d_b1 = min(ul * 0.52, max(d_delt + ul * 0.14, ul * 0.45))
++        d_b2 = min(ul * 0.72, max(d_b1 + ul * 0.14, ul * 0.65))
+         stations_12 = [
+             (delt_c,                         rt_d,                         rb_d,                         rz_d,                         {uarm_tw_b: 0.62, uarm_b: 0.30, clav_b: 0.08}, 0.96, False),
+-            (sh_pos + ax * d_b1,             ar * (0.93 + 0.03 * m_arm),   ar * (0.86 + 0.015 * m_arm),  ar * (0.88 + 0.025 * m_arm),  {uarm_tw_b: 0.36, uarm_b: 0.64},               1.00, False),
+-            (sh_pos + ax * d_b2,             ar * (0.88 + 0.02 * m_arm),   ar * (0.82 + 0.012 * m_arm),  ar * (0.82 + 0.015 * m_arm),  {uarm_tw_b: 0.12, uarm_b: 0.88},               1.00, False),
+-            (sh_pos + ax * (ul * 0.83),      ar * (0.840 + 0.015 * m_arm), ar * (0.792 + 0.010 * m_arm), ar * 0.775,                   {uarm_b: 0.94, larm_b: 0.06}, 1.00, False),
+-            (sh_pos + ax * (ul * 0.92),      ar * (0.818 + 0.015 * m_arm), ar * (0.776 + 0.008 * m_arm), ar * 0.748,                   {uarm_b: 0.76, larm_b: 0.24}, 1.00, False),
+-            (elb_pos,                        ar * (0.805 + 0.015 * m_arm), ar * (0.770 + 0.008 * m_arm), ar * 0.735,                   {uarm_b: 0.50, larm_b: 0.50}, 1.00, True),
+-            (elb_pos + ax * (ll_eff * 0.05), ar * (0.808 + 0.018 * m_arm), ar * (0.769 + 0.009 * m_arm), ar * (0.735 + 0.008 * m_arm), {uarm_b: 0.34, larm_b: 0.66}, 1.00, True),
+-            (elb_pos + ax * (ll_eff * 0.12), ar * (0.810 + 0.020 * m_arm), ar * (0.768 + 0.010 * m_arm), ar * (0.735 + 0.015 * m_arm), {uarm_b: 0.16, larm_b: 0.84}, 1.00, True),
+-            (elb_pos + ax * (ll_eff * 0.22), ar * (0.798 + 0.022 * m_arm), ar * (0.750 + 0.012 * m_arm), ar * (0.715 + 0.020 * m_arm), {uarm_b: 0.04, larm_b: 0.86, twist_b: 0.10}, 1.00, True),
+-            (elb_pos + ax * (ll_eff * 0.44), ar * (0.708 + 0.018 * m_arm), ar * (0.670 + 0.012 * m_arm), ar * (0.615 + 0.015 * m_arm), _fore_mix(0.44),             1.00, True),
++            (sh_pos + ax * d_b1,             ar * (0.91 + 0.03 * m_arm),   ar * (0.85 + 0.018 * m_arm),  ar * (0.91 + 0.032 * m_arm),  {uarm_tw_b: 0.36, uarm_b: 0.64},               1.00, False),
++            (sh_pos + ax * d_b2,             ar * (0.85 + 0.02 * m_arm),   ar * (0.80 + 0.012 * m_arm),  ar * (0.83 + 0.018 * m_arm),  {uarm_tw_b: 0.12, uarm_b: 0.88},               1.00, False),
++            (sh_pos + ax * (ul * 0.83),      ar * (0.795 + 0.015 * m_arm), ar * (0.760 + 0.010 * m_arm), ar * 0.740,                   {uarm_b: 0.94, larm_b: 0.06}, 1.00, False),
++            (sh_pos + ax * (ul * 0.92),      ar * (0.775 + 0.012 * m_arm), ar * (0.748 + 0.008 * m_arm), ar * 0.715,                   {uarm_b: 0.76, larm_b: 0.24}, 1.00, False),
++            (elb_pos,                        ar * (0.772 + 0.012 * m_arm), ar * (0.745 + 0.008 * m_arm), ar * 0.708,                   {uarm_b: 0.50, larm_b: 0.50}, 1.00, True),
++            (elb_pos + ax * (ll_eff * 0.06), ar * (0.805 + 0.020 * m_arm), ar * (0.760 + 0.010 * m_arm), ar * (0.720 + 0.010 * m_arm), {uarm_b: 0.34, larm_b: 0.66}, 1.00, True),
++            (elb_pos + ax * (ll_eff * 0.15), ar * (0.835 + 0.028 * m_arm), ar * (0.772 + 0.012 * m_arm), ar * (0.735 + 0.016 * m_arm), {uarm_b: 0.16, larm_b: 0.84}, 1.00, True),
++            (elb_pos + ax * (ll_eff * 0.27), ar * (0.815 + 0.024 * m_arm), ar * (0.752 + 0.012 * m_arm), ar * (0.705 + 0.016 * m_arm), {uarm_b: 0.04, larm_b: 0.86, twist_b: 0.10}, 1.00, True),
++            (elb_pos + ax * (ll_eff * 0.46), ar * (0.690 + 0.016 * m_arm), ar * (0.648 + 0.010 * m_arm), ar * (0.585 + 0.012 * m_arm), _fore_mix(0.46),             1.00, True),
+         ]
+ 
+         prev_12 = ring_sh2
+@@ -2220,18 +2222,18 @@
+                 )
+             prev_12 = ring_12
+ 
+-        c_f8 = elb_pos + ax * (ll_eff * 0.64)
+-        r_f8_u = max(ar * (0.615 + 0.01 * m_arm), wri_ru * 1.04)
+-        r_f8_z = ar * 0.505
++        c_f8 = elb_pos + ax * (ll_eff * 0.65)
++        r_f8_u = max(ar * (0.575 + 0.01 * m_arm), wri_ru * 1.08)
++        r_f8_z = ar * 0.460
+         ring_8_0 = [
+-            builder.add_vert(c_f8 + up_v * (ku * r_f8_u) + fwd_z * (kz * r_f8_z), _fore_mix(0.64), tether=1.0, ao=1.0)
++            builder.add_vert(c_f8 + up_v * (ku * r_f8_u) + fwd_z * (kz * r_f8_z), _fore_mix(0.65), tether=1.0, ao=1.0)
+             for (ku, kz) in oct_angles
+         ]
+-        _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.54), arm_low_zone, _arm_uv, is_skin=True)
++        _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.55), arm_low_zone, _arm_uv, is_skin=True)
+ 
+         stations_8 = [
+-            (elb_pos + ax * (ll_eff * 0.785), max(ar * 0.585, wri_ru * 1.015), max(ar * 0.580, wri_ru * 1.010), ar * 0.455, _fore_mix(0.84)),
+-            (elb_pos + ax * (ll_eff * 0.885), wri_ru, wri_ru, wri_rz, {ftw_ds_b: 0.80, hand_b: 0.20}),
++            (elb_pos + ax * (ll_eff * 0.790), max(ar * 0.530, wri_ru * 1.035), max(ar * 0.525, wri_ru * 1.030), ar * 0.400, _fore_mix(0.84)),
++            (elb_pos + ax * (ll_eff * 0.900), wri_ru, wri_ru, wri_rz, {ftw_ds_b: 0.80, hand_b: 0.20}),
+             (end_pos,                         heel_ru, heel_ru, heel_rz, {ftw_ds_b: 0.50, hand_b: 0.50}),
+         ]
+         prev_8 = ring_8_0
+diff --git a/engine/characters/three_d/garment.py b/engine/characters/three_d/garment.py
+--- a/engine/characters/three_d/garment.py
++++ b/engine/characters/three_d/garment.py
+@@ -1402,9 +1402,10 @@
+                 # Authentic tailored dress-shirt cuff fitted directly to the oval bare wrist (`0.589*ar x 0.378*ar`)
+                 # with a crisp tailored ease gap (`0.678*ar x 0.518*ar` — noticeably wider than the wrist yet distinctly
+                 # narrower than the outer `0.785*ar x 0.730*ar` suit sleeve hem!), emerging from a shadowed jacket interior!
+-                rt_sc = ar * 0.678
+-                rb_sc = ar * 0.678
+-                rz_sc = ar * 0.518
++                # Phase 117: Tailored dress-shirt cuff synced to the slender oval bare wrist (`0.505*ar x 0.370*ar`)
++                rt_sc = ar * 0.618
++                rb_sc = ar * 0.618
++                rz_sc = ar * 0.468
+                 r_sr = ar * 0.022
+                 w_sc = _fore_mix_g(min(1.0, (s_shirt_cuff - ul) / max(1e-4, ll)))
+                 long_stations.extend([
+diff --git a/engine/characters/three_d/nails.py b/engine/characters/three_d/nails.py
+--- a/engine/characters/three_d/nails.py
++++ b/engine/characters/three_d/nails.py
+@@ -580,7 +580,8 @@
+             nrm_d = bn[v_dig_m]
+             fr_d = frac_anchor + ((pts_d - p_dip[None, :]) @ d_dir) / d_len
+ 
+-            d_ref = np.array([0.0, 0.46, -0.89], dtype=np.float64) if dname == "thumb" else np.array([0.0, 0.0, -1.0], dtype=np.float64)
++            # Phase 117: Match 50-deg pronated thumb dorsal bed (`~[0.0, +0.62, -0.78]` in world/arm frame)
++            d_ref = np.array([0.0, 0.62, -0.78], dtype=np.float64) if dname == "thumb" else np.array([0.0, 0.0, -1.0], dtype=np.float64)
+             d_ref -= d_dir * float(np.dot(d_ref, d_dir))
+             d_ref /= max(1e-6, float(np.linalg.norm(d_ref)))
+ 

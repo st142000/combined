@@ -1402,9 +1402,10 @@ def build_garment_shell(
                 # Authentic tailored dress-shirt cuff fitted directly to the oval bare wrist (`0.589*ar x 0.378*ar`)
                 # with a crisp tailored ease gap (`0.678*ar x 0.518*ar` — noticeably wider than the wrist yet distinctly
                 # narrower than the outer `0.785*ar x 0.730*ar` suit sleeve hem!), emerging from a shadowed jacket interior!
-                rt_sc = ar * 0.678
-                rb_sc = ar * 0.678
-                rz_sc = ar * 0.518
+                # Phase 117: Tailored dress-shirt cuff synced to the slender oval bare wrist (`0.505*ar x 0.370*ar`)
+                rt_sc = ar * 0.618
+                rb_sc = ar * 0.618
+                rz_sc = ar * 0.468
                 r_sr = ar * 0.022
                 w_sc = _fore_mix_g(min(1.0, (s_shirt_cuff - ul) / max(1e-4, ll)))
                 long_stations.extend([

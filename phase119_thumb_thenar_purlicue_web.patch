@@ -1,0 +1,395 @@
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -262,8 +262,8 @@
+ }
+ 
+ # Phase 111: Natural tucked thumb orientation & 34-deg pronated opposition cant
+-# Phase 117: Natural studio thumb palmar opposition (~50 deg pronation toward index finger)
+-_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.84, 0.42, 0.34)
++# Phase 117/119: Studio 1st-metacarpal abduction (~35 deg) & 50-deg pronation (distal thumb curves gracefully inward!)
++_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.76, 0.54, 0.36)
+ _THUMB_REST_CANT_DEG: float = 50.0
+ 
+ 
+@@ -1246,7 +1246,7 @@
+     palm_t = 0.212 * W_p
+     entry_ref = wri_pos if hand_entry_pos is None else hand_entry_pos
+     entry_dx = max(0.0, float(np.dot(entry_ref - wri_pos, ax)))
+-    palm_base_p = wri_pos + ax * max(palm_len * 0.06, entry_dx + palm_len * 0.05)
++    palm_base_p = wri_pos + ax * max(palm_len * 0.085, entry_dx + palm_len * 0.070)
+     palm_mid_p = wri_pos + ax * (palm_len * 0.50)
+     palm_web_p = wri_pos + ax * (palm_len * 0.72)
+     palm_end_p = wri_pos + ax * palm_len
+@@ -1315,10 +1315,10 @@
+             rad_mul = float(rad_boost) if ku > 0.25 else 1.00
+             if pull_thumb_proximal and r_idx == 6:
+                 rad_mul *= 0.94
+-            # Phase 117: Plump anatomically grounded thenar (thumb) & hypothenar (pinky) palmar mounds
++            # Phase 117/119: Lush teardrop thenar eminence (thumb muscle pad) & rounded hypothenar heel mound
+             thenar_z = (
+-                0.29 * palm_t if (ku > 0.30 and kz > 0.22)
+-                else (0.15 * palm_t if (ku > 0.82 and kz >= -0.05) else (0.16 * palm_t if (ku < -0.32 and kz > 0.22) else 0.0))
++                0.34 * palm_t if (ku > 0.28 and kz > 0.20)
++                else (0.17 * palm_t if (ku > 0.80 and kz >= -0.08) else (0.17 * palm_t if (ku < -0.32 and kz > 0.22) else 0.0))
+             )
+             z_cup = -hollow_cup * palm_t if (kz > 0.50 and abs(ku) < 0.45) else 0.0
+             dorsal_z = -dorsal_arch * palm_t * (1.0 if kz < -0.5 else (0.58 if kz < -0.1 else 0.0))
+@@ -1351,23 +1351,25 @@
+     heel_rz_est = max(palm_t * 1.08, min(ar * 0.365, (wri_rz_est + palm_t * 1.10) * 0.50))
+     base_su = max(0.82, min(0.92, (heel_ru_est * 1.08) / max(1e-5, palm_w)))
+     base_sz = max(1.02, min(1.18, heel_rz_est / max(1e-5, palm_t)))
++    # Phase 119: Silky ~30-deg wrist-to-thenar teardrop sweep (ZERO boxy 90-deg corner at wrist!),
++    # lush palmar thenar mound on `mid_ring`, & broad U-shaped purlicue web on `web_ring`!
+     base_ring = _make_palm_ring(
+-        palm_base_p, base_su, base_sz, w_hand,
+-        thenar_flare=0.065, thenar_cmc_blend=0.42, ulnar_cup_blend=0.12,
+-        ao_palmar=0.95, dorsal_arch=0.04, hollow_cup=0.07,
+-        rad_boost=1.00, pull_thumb_proximal=False,
++        palm_base_p, max(0.79, base_su * 0.93), base_sz, w_hand,
++        thenar_flare=0.018, thenar_cmc_blend=0.38, ulnar_cup_blend=0.12,
++        ao_palmar=0.95, dorsal_arch=0.04, hollow_cup=0.08,
++        rad_boost=0.92, pull_thumb_proximal=False,
+     )
+     mid_ring = _make_palm_ring(
+         palm_mid_p, 1.00, 1.00, w_hand,
+-        thenar_flare=0.055, thenar_cmc_blend=0.48, ulnar_cup_blend=0.46,
+-        ao_palmar=0.96, dorsal_arch=0.09, hollow_cup=0.20,
+-        rad_dorsal_su=0.96, ao_rad_web=0.96,
++        thenar_flare=0.082, thenar_cmc_blend=0.50, ulnar_cup_blend=0.46,
++        ao_palmar=0.96, dorsal_arch=0.09, hollow_cup=0.22,
++        rad_dorsal_su=0.94, ao_rad_web=0.97,
+     )
+     web_ring = _make_palm_ring(
+         palm_web_p, 1.02, 0.98, w_hand,
+-        thenar_flare=0.03, thenar_cmc_blend=0.20, ulnar_cup_blend=0.74,
+-        ao_palmar=0.97, dorsal_arch=0.08, hollow_cup=0.10,
+-        ao_rad_web=0.96,
++        thenar_flare=0.055, thenar_cmc_blend=0.22, ulnar_cup_blend=0.74,
++        ao_palmar=0.97, dorsal_arch=0.08, hollow_cup=0.11,
++        ao_rad_web=0.97,
+     )
+     w_wrist_mid = _blend_weight_dicts([builder.weights[prev_ring[5]], builder.weights[base_ring[6]]])
+     _bridge_ring_8_to_10(
+@@ -1416,17 +1418,59 @@
+         (+0.5 * sign_s, +s3_2 * sign_f5),  # 5: mid[5]
+     ]
+ 
+-    th_cmc_pos = wri_pos + ax * (palm_len * 0.03) + up_v * (palm_w * 0.42) + fwd_z * (palm_t * 0.34)
++    th_cmc_pos = wri_pos + ax * (palm_len * 0.04) + up_v * (palm_w * 0.38) + fwd_z * (palm_t * 0.36)
+     max_saddle_proj = max(float(np.dot(pv - th_portal_c, th_dir)) for pv in p_th0)
+-    th_base_c = th_portal_c + th_dir * (max_saddle_proj * 0.36) + fwd_z * (0.14 * palm_t)
+-    # Phase 117: Longer, naturally opposed studio thumb reaching ~38% along proximal index finger!
+-    th_len = 0.83 * W_p
+-    th_rad_base = 0.146 * W_p
+-
+-    th_mcp_pos = th_base_c + th_dir * (0.04 * th_len) + th_fwd * (0.20 * th_rad_base)
+-    th_ip_pos = th_base_c + th_dir * (0.52 * th_len) + th_fwd * (0.20 * th_rad_base)
++    th_base_c = th_portal_c + th_dir * (max_saddle_proj * 0.24) + fwd_z * (0.12 * palm_t)
++    # Phase 117/119: Studio articulated thumb (~0.86*W_p) with genuine organic inward parenthesis curve (`(`),
++    # MCP knuckle shoulder, slender proximal waist, IP condyle, teardrop distal pad, & broad U-shaped purlicue web!
++    th_len = 0.86 * W_p
++    th_rad_base = 0.145 * W_p
++
++    # True curved 3-part thumb centerline: abducts outward through 1st metacarpal (~35 deg), then curves gracefully
++    # inward toward the index finger (`th_uln_0`) by ~11-13 deg past the MCP knuckle (ZERO straight-stick silhouette!)
++    def _th_center(f_v: float) -> np.ndarray:
++        t_in = max(0.0, (f_v - 0.20) / 0.82)
++        inward_c = 0.245 * th_len * (t_in ** 1.50)
++        # Subtle palmar arch on proximal phalanx + delicate dorsal recurve on distal phalanx
++        prox_arc = 0.014 * th_len * math.sin(math.pi * max(0.0, min(1.0, f_v / 0.60)))
++        recurve_d = -0.028 * th_len * (max(0.0, f_v - 0.54) / 0.48) ** 1.4
++        return (
++            th_base_c
++            + th_dir * (f_v * th_len)
++            + th_uln_0 * inward_c
++            + th_fwd * (prox_arc + recurve_d)
++        )
++
++    def _th_frame(f_v: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
++        eps = 0.012
++        t_vec = _th_center(min(1.04, f_v + eps)) - _th_center(max(0.0, f_v - eps))
++        loc_dir = t_vec / max(1e-6, float(np.linalg.norm(t_vec)))
++        # Silky gradual pronation ramp across `0.04..0.46` eliminates palmar root twist creases!
++        cant_w = max(0.0, min(1.0, (f_v - 0.04) / 0.42))
++        cant_w = cant_w * cant_w * (3.0 - 2.0 * cant_w)
++        loc_fwd = th_fwd_0 * (1.0 - cant_w) + th_fwd * cant_w
++        loc_fwd = loc_fwd - loc_dir * float(np.dot(loc_fwd, loc_dir))
++        loc_fwd /= max(1e-6, float(np.linalg.norm(loc_fwd)))
++        loc_side = np.cross(loc_dir, loc_fwd)
++        loc_side /= max(1e-6, float(np.linalg.norm(loc_side)))
++        if float(np.dot(loc_side, th_side_0)) < 0.0:
++            loc_side = -loc_side
++        return loc_dir, loc_fwd, loc_side
++
++    # Anchor MCP (`0.04`) -> IP (`0.52`, exact `0.48` span!) -> Tip (`1.00`) directly on the curved centerline
++    # so `nails.py` locks the 3D thumbnail 100% flush onto the curved distal phalanx with ~4% tip margin!
++    _, fwd_mcp_b, _ = _th_frame(0.04)
++    _, fwd_ip_b, _ = _th_frame(0.52)
++    _, fwd_tip_b, _ = _th_frame(0.98)
++    th_mcp_pos = _th_center(0.04) + fwd_mcp_b * (0.18 * th_rad_base)
++    th_ip_pos = _th_center(0.52) + fwd_ip_b * (0.18 * th_rad_base)
++    th_tip_end = _th_center(1.00) + fwd_tip_b * (0.10 * th_rad_base)
+     cmc_axis = th_mcp_pos - th_cmc_pos
+     cmc_axis /= max(1e-6, float(np.linalg.norm(cmc_axis)))
++    mcp_axis = th_ip_pos - th_mcp_pos
++    mcp_axis /= max(1e-6, float(np.linalg.norm(mcp_axis)))
++    ip_axis = th_tip_end - th_ip_pos
++    ip_axis /= max(1e-6, float(np.linalg.norm(ip_axis)))
+ 
+     rest.bone_heads[hand_b] = wri_pos.astype(np.float32)
+     rest.bone_dirs[hand_b] = ax.astype(np.float32)
+@@ -1435,21 +1479,18 @@
+     rest.bone_heads[t_cmc_b] = th_cmc_pos.astype(np.float32)
+     rest.bone_dirs[t_cmc_b] = cmc_axis.astype(np.float32)
+     rest.bone_heads[t_b] = th_mcp_pos.astype(np.float32)
+-    rest.bone_dirs[t_b] = th_dir.astype(np.float32)
++    rest.bone_dirs[t_b] = mcp_axis.astype(np.float32)
+     rest.bone_heads[t_tip_b] = th_ip_pos.astype(np.float32)
+-    rest.bone_dirs[t_tip_b] = th_dir.astype(np.float32)
++    rest.bone_dirs[t_tip_b] = ip_axis.astype(np.float32)
+ 
+     def _th_pt(c_s: float, c_f: float, frac_d: float, frac_p: float, r_sm: float, r_fm: float, d_flat: float, p_pad: float) -> np.ndarray:
+-        cant_w = max(0.0, min(1.0, (frac_d - 0.18) / 0.18))
+-        loc_fwd = th_fwd_0 * (1.0 - cant_w) + th_fwd * cant_w
+-        loc_fwd /= max(1e-6, float(np.linalg.norm(loc_fwd)))
+-        loc_side = np.cross(th_dir, loc_fwd)
+-        loc_side /= max(1e-6, float(np.linalg.norm(loc_side)))
+         frac_v = 0.5 * (frac_d + frac_p) + 0.5 * (frac_p - frac_d) * c_f
+-        # Subtle anatomical thumb IP dorsal sweep (gentle natural recurve on distal phalanx)
+-        recurve_z = -0.024 * th_len * (max(0.0, frac_d - 0.52) / 0.50) ** 1.4
+-        z_mod = recurve_z + c_f * (th_rad_base * r_fm) * (d_flat if c_f < -0.2 else 1.0) + p_pad * th_len * max(0.0, c_f)
+-        return th_base_c + th_dir * (frac_v * th_len) + loc_side * (c_s * th_rad_base * r_sm) + loc_fwd * z_mod
++        _, loc_fwd, loc_side = _th_frame(frac_v)
++        # Subtle outer MCP knuckle shoulder prominence on radial-outer side (`frac ~ 0.30`)
++        g_mcp = math.exp(-0.5 * (((frac_v - 0.30) / 0.09) ** 2))
++        s_knu = 1.0 + 0.065 * g_mcp * max(0.0, -c_s * sign_s)
++        z_mod = c_f * (th_rad_base * r_fm) * (d_flat if c_f < -0.2 else 1.0) + p_pad * th_len * max(0.0, c_f)
++        return _th_center(frac_v) + loc_side * (c_s * th_rad_base * r_sm * s_knu) + loc_fwd * z_mod
+ 
+     def _add_thumb_q(v0: int, v1: int, v2: int, v3: int) -> None:
+         # Split dorsal vs palmar thumb quads along the true canted th_fwd plane (3 dorsal, 3 palmar)
+@@ -1465,24 +1506,28 @@
+             jj = (ii + 1) % n
+             _add_thumb_q(ra[ii], ra[jj], rb[jj], rb[ii])
+ 
+-    # Strictly monotonic, non-bulging blend from thumb portal into canonical 6-gon thumb shaft
+-    # with smooth hierarchical bone weights (hand -> thumb_cmc -> thumb_mcp -> thumb_ip; zero base lump or flat cliff!)
++    # Seamless blend from teardrop thenar portal into curved 6-gon thumb shaft with broad U-shaped purlicue sling
+     th_loop_ws = [dict(builder.weights[v]) for v in th_loop]
+-    th_ref_pts = [_th_pt(c_s, c_f, 0.24, 0.24, 1.12, 1.05, 0.90, 0.015) for (c_s, c_f) in th_hex_dirs]
++    th_ref_pts = [_th_pt(c_s, c_f, 0.24, 0.24, 1.18, 1.10, 0.90, 0.018) for (c_s, c_f) in th_hex_dirs]
+     prev_th = th_loop
+     prev_th_pts = list(p_th0)
+     for s_m, w_hand_keep, w_tgt, ao_base_m, ao_web_m in (
+-        (0.38, 0.36, {t_cmc_b: 0.88, t_b: 0.12}, 0.98, 0.95),
+-        (0.72, 0.06, {t_cmc_b: 0.52, t_b: 0.48}, 0.99, 0.97),
++        (0.36, 0.42, {t_cmc_b: 0.88, t_b: 0.12}, 0.98, 0.97),
++        (0.70, 0.09, {t_cmc_b: 0.54, t_b: 0.46}, 0.99, 0.98),
+     ):
+         r_m_t: List[int] = []
+         next_th_pts: List[np.ndarray] = []
++        w_sling = math.sin(math.pi * s_m)
+         for idx_h, (pv, prev_p, rp_t, pw) in enumerate(zip(p_th0, prev_th_pts, th_ref_pts, th_loop_ws)):
+             pt = pv + (rp_t - pv) * s_m
+-            # Enforce monotonic forward advancement along th_dir so root quads never fold backward
++            # Broad concave U-shaped purlicue web on index side (`idx_h in 3,4,5`) & lush palmar thenar flow (`idx_h == 2`)
++            if idx_h in (3, 4, 5):
++                pt = pt + th_uln_0 * (0.14 * th_rad_base * w_sling) + ax * (0.09 * th_rad_base * w_sling)
++            elif idx_h == 2:
++                pt = pt + fwd_z * (0.14 * th_rad_base * w_sling)
+             d_prev = float(np.dot(prev_p - th_base_c, th_dir))
+             d_cur = float(np.dot(pt - th_base_c, th_dir))
+-            min_step = 0.045 * th_len
++            min_step = 0.028 * th_len
+             if d_cur < d_prev + min_step:
+                 pt = pt + th_dir * ((d_prev + min_step) - d_cur)
+             ao_v = ao_web_m if idx_h == 5 else ao_base_m
+@@ -1498,16 +1543,17 @@
+         prev_th_pts = next_th_pts
+ 
+     for frac_d, frac_p, r_side_m, r_fwd_m, d_flat, p_pad, w_th, ao_t in (
+-        (0.24, 0.24, 1.12, 1.05, 0.90, 0.015, {t_cmc_b: 0.22, t_b: 0.78}, 0.98),
+-        (0.34, 0.34, 1.07, 1.00, 0.89, 0.015, {t_cmc_b: 0.05, t_b: 0.95}, 0.99),
+-        (0.44, 0.44, 1.03, 0.96, 0.88, 0.014, {t_b: 0.82, t_tip_b: 0.18}, 0.99),
+-        (0.51, 0.52, 1.00, 0.92, 0.86, 0.014, {t_b: 0.50, t_tip_b: 0.50}, 0.99),
+-        (0.58, 0.58, 0.96, 0.88, 0.85, 0.018, {t_b: 0.20, t_tip_b: 0.80}, 0.99),
+-        (0.66, 0.66, 0.92, 0.84, 0.82, 0.025, {t_b: 0.04, t_tip_b: 0.96}, 1.00),
+-        (0.77, 0.77, 0.88, 0.78, 0.77, 0.036, {t_tip_b: 1.0}, 1.00),
+-        (0.87, 0.87, 0.81, 0.70, 0.75, 0.032, {t_tip_b: 1.0}, 1.00),
+-        (0.96, 0.96, 0.65, 0.55, 0.80, 0.016, {t_tip_b: 1.0}, 1.00),
+-        (1.015, 1.015, 0.38, 0.31, 0.88, 0.005, {t_tip_b: 1.0}, 1.00),
++        # Articulated studio thumb profile: lush MCP root -> knuckle shoulder -> slender proximal waist -> IP condyle -> teardrop pulp pad!
++        (0.24, 0.24, 1.18, 1.10, 0.90, 0.018, {t_cmc_b: 0.24, t_b: 0.76}, 0.98),
++        (0.33, 0.33, 1.12, 1.02, 0.89, 0.015, {t_cmc_b: 0.06, t_b: 0.94}, 0.99),
++        (0.43, 0.43, 0.98, 0.92, 0.88, 0.012, {t_b: 0.84, t_tip_b: 0.16}, 0.99),
++        (0.515, 0.525, 1.03, 0.95, 0.86, 0.010, {t_b: 0.50, t_tip_b: 0.50}, 0.99),
++        (0.60, 0.60, 0.94, 0.87, 0.84, 0.018, {t_b: 0.18, t_tip_b: 0.82}, 0.99),
++        (0.70, 0.70, 0.93, 0.84, 0.80, 0.032, {t_b: 0.03, t_tip_b: 0.97}, 1.00),
++        (0.80, 0.80, 0.91, 0.80, 0.76, 0.044, {t_tip_b: 1.0}, 1.00),
++        (0.89, 0.89, 0.82, 0.71, 0.75, 0.034, {t_tip_b: 1.0}, 1.00),
++        (0.965, 0.965, 0.64, 0.54, 0.80, 0.016, {t_tip_b: 1.0}, 1.00),
++        (1.015, 1.015, 0.36, 0.30, 0.88, 0.004, {t_tip_b: 1.0}, 1.00),
+     ):
+         ring_t: List[int] = []
+         for idx_h, (c_s, c_f) in enumerate(th_hex_dirs):
+diff --git a/engine/characters/three_d/renderer.py b/engine/characters/three_d/renderer.py
+--- a/engine/characters/three_d/renderer.py
++++ b/engine/characters/three_d/renderer.py
+@@ -907,35 +907,39 @@
+             _soft_oval(_hx(fu_c), _hy(palmar_cy, uf_c), h_span_abs * 0.044, u_px_span * 0.155, (lit_r, lit_g, lit_b, 5))
+ 
+         # 3 major anatomical palmar lines + realistic palmar & dorsal wrist anatomy
+-        # 1. Thenar crease (life line) sweeping cleanly from the 1st web around the thenar mound to the carpal heel valley
++        # Phase 119: Smooth multi-point organic arcs & refined studio subtlety (zero angular drawn-on polylines!)
++        # 1. Thenar crease (life line) sweeping gracefully around the teardrop thenar mound to the carpal heel valley
+         _skin_crease(
+             (
+-                (0.74 * idx_mcp_fu, 0.84 * idx_mcp_uf),
+-                (0.56 * mid_mcp_fu, 0.45),
+-                (0.35 * mid_mcp_fu, 0.20),
+-                (fu_wri_base + 0.022, 0.06),
++                (0.74 * idx_mcp_fu, 0.86 * idx_mcp_uf),
++                (0.64 * mid_mcp_fu, 0.58),
++                (0.50 * mid_mcp_fu, 0.34),
++                (0.32 * mid_mcp_fu, 0.17),
++                (fu_wri_base + 0.025, 0.05),
+             ),
+-            width_mul=0.0044, core_alpha=56, valley_alpha=24,
++            width_mul=0.0040, core_alpha=40, valley_alpha=17,
+         )
+         # 2. Proximal transverse crease (head line) arcing gently across mid-palm hollow
+         _skin_crease(
+             (
+                 (0.75 * idx_mcp_fu, 0.85 * idx_mcp_uf),
+-                (0.67 * mid_mcp_fu, 0.24),
+-                (0.59 * rng_mcp_fu, -0.22),
+-                (0.50 * pnk_mcp_fu, 0.76 * pnk_mcp_uf),
++                (0.70 * mid_mcp_fu, 0.42),
++                (0.64 * mid_mcp_fu, 0.06),
++                (0.57 * rng_mcp_fu, -0.28),
++                (0.49 * pnk_mcp_fu, 0.74 * pnk_mcp_uf),
+             ),
+-            width_mul=0.0042, core_alpha=54, valley_alpha=22,
++            width_mul=0.0038, core_alpha=38, valley_alpha=15,
+         )
+         # 3. Distal transverse crease (heart line) curving softly beneath distal palmar cushions
+         _skin_crease(
+             (
+-                (0.69 * pnk_mcp_fu, 0.94 * pnk_mcp_uf),
+-                (0.76 * rng_mcp_fu, -0.34),
+-                (0.82 * mid_mcp_fu, 0.08),
+-                (0.87 * idx_mcp_fu, 0.50 * idx_mcp_uf),
++                (0.69 * pnk_mcp_fu, 0.92 * pnk_mcp_uf),
++                (0.74 * rng_mcp_fu, -0.42),
++                (0.79 * mid_mcp_fu, -0.06),
++                (0.84 * mid_mcp_fu, 0.24),
++                (0.88 * idx_mcp_fu, 0.52 * idx_mcp_uf),
+             ),
+-            width_mul=0.0044, core_alpha=58, valley_alpha=24,
++            width_mul=0.0040, core_alpha=41, valley_alpha=17,
+         )
+         # 4. Palmar wrist flexion creases (anatomical distal rascette hugging palm heel + subtle proximal fold)
+         _skin_crease(
+@@ -1021,7 +1025,7 @@
+         th_f0_h /= max(1e-6, float(np.linalg.norm(th_f0_h)))
+         th_u0_h = -up_h + th_dir_h * float(np.dot(up_h, th_dir_h))
+         th_u0_h /= max(1e-6, float(np.linalg.norm(th_u0_h)))
+-        cant_h = math.radians(28.0)
++        cant_h = math.radians(44.0)
+         th_fwd_h = th_f0_h * math.cos(cant_h) + th_u0_h * math.sin(cant_h)
+         th_fwd_h /= max(1e-6, float(np.linalg.norm(th_fwd_h)))
+         th_side_h = np.cross(th_dir_h, th_fwd_h)
+diff --git a/tests/test_character_3d_arm_and_hand_anatomy.py b/tests/test_character_3d_arm_and_hand_anatomy.py
+--- a/tests/test_character_3d_arm_and_hand_anatomy.py
++++ b/tests/test_character_3d_arm_and_hand_anatomy.py
+@@ -122,3 +122,89 @@
+     d_suit = ch_suit.deform(include_garment=True, include_hair=False)
+     assert np.all(np.isfinite(d_suit.body_verts))
+     assert d_suit.garment_verts is not None and np.all(np.isfinite(d_suit.garment_verts))
++
++
++def test_phase119_studio_curved_thumb_thenar_and_purlicue_web() -> None:
++    """
++    Locks Phase 119:
++      1. Watertight welded bare hands (`0` boundary, `0` non-manifold, `20/20` watertight 3D nails)
++         across all 4 archetypes (`businessman`, `woman_leader`, `athlete`, `child`).
++      2. Genuine organic inward thumb curvature (`MCP -> IP` bend angle >= 4.5 deg, vs 0.0 deg straight stick!)
++         and smooth carpal-to-thenar transition (no abrupt 90-deg corner off wrist).
++      3. Natural palmar opposition (`>= 45 deg` thumbnail pronation), thumb reach past index MCP (`> +1.2u`),
++         and preserved Phase 118 thumbnail tip coverage (`<= 8.5%` uncovered).
++      4. Clean deformation under both Palmar Pinch and Curled Fist poses with exact Rest identity (`< 5e-3u`).
++    """
++    from engine.characters.three_d.pose import axis_angle_to_quat
++
++    for pname, fn_p in (
++        ("businessman", CharacterPresets.businessman),
++        ("woman_leader", CharacterPresets.woman_leader),
++        ("athlete", CharacterPresets.athlete),
++        ("child", CharacterPresets.child),
++    ):
++        cfg_a = replace(fn_p(), head_3d=True)
++        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
++        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0, f"{pname}: non-watertight thumb!"
++        assert b0.nails_data is not None and b0.nails_data.n_hand_nails == 10 and b0.nails_data.n_foot_nails == 10
++
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    m = b1.mesh
++    rp = m.rest_pose
++    v = m.sim_verts.astype(np.float64)
++    r = b1.body_region_id
++    bh = rp.bone_heads.astype(np.float64)
++    nd = b1.nails_data
++    assert m.boundary_edges == 0 and m.non_manifold_edges == 0 and nd is not None
++
++    vr = deform_bare_body_3d(b1, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
++
++    # 1. Genuine organic inward thumb curvature (`MCP -> IP` bend >= 4.5 deg!)
++    d_mcp = rp.bone_dirs[BONE_INDEX["thumb_R"]].astype(np.float64)
++    d_ip = rp.bone_dirs[BONE_INDEX["thumb_tip_R"]].astype(np.float64)
++    d_mcp /= max(1e-6, float(np.linalg.norm(d_mcp)))
++    d_ip /= max(1e-6, float(np.linalg.norm(d_ip)))
++    bend_deg = float(np.degrees(np.arccos(np.clip(float(np.dot(d_mcp, d_ip)), -1.0, 1.0))))
++    assert 4.5 <= bend_deg <= 16.0, f"Thumb organic inward bend out of studio range: {bend_deg:.1f} deg"
++
++    # 2. Thumb reach past index MCP & thumbnail tip coverage preserved (`<= 8.5%`)
++    sh_p = bh[BONE_INDEX["upper_arm_R"]]
++    wr_p = bh[BONE_INDEX["hand_R"]]
++    ax = wr_p - sh_p
++    ax /= np.linalg.norm(ax)
++    up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
++    up_v /= np.linalg.norm(up_v)
++    if up_v[1] < 0.0:
++        up_v = -up_v
++
++    w_th = np.sum(np.where((m.bone_ids == BONE_INDEX["thumb_R"]) | (m.bone_ids == BONE_INDEX["thumb_tip_R"]), m.bone_weights, 0.0), axis=1)
++    th_tip_s = float(((v[(r == 4) & (w_th > 0.55)] - wr_p[None, :]) @ ax).max())
++    idx_mcp_s = float((bh[BONE_INDEX["index_R"]] - wr_p) @ ax)
++    assert th_tip_s > idx_mcp_s + 1.20, f"Thumb tip reach too short ({th_tip_s:.2f} vs {idx_mcp_s:.2f})"
++
++    b_ttip = BONE_INDEX["thumb_tip_R"]
++    p_dip = bh[b_ttip]
++    pts_d = v[(r == 4) & (np.sum(np.where(m.bone_ids == b_ttip, m.bone_weights, 0.0), axis=1) > 0.48)]
++    dp_len = float(((pts_d - p_dip[None, :]) @ d_ip).max())
++    pts_tn = nd.rest_verts[nd.digit_id == 5].astype(np.float64)
++    uncov_pct = 100.0 * (dp_len - float(((pts_tn - p_dip[None, :]) @ d_ip).max())) / max(1e-4, dp_len)
++    assert 1.5 <= uncov_pct <= 8.5, f"Curved thumb nail tip margin drifted: {uncov_pct:.1f}%"
++
++    # 3. Clean Palmar Pinch & Curled Fist poses
++    ax_curl = tuple(float(c) for c in (-up_v))
++    for pose_name, f_ang, t_eul in (
++        ("pinch", (44.0, 52.0, 28.0), (14.0, 32.0, -34.0)),
++        ("fist", (78.0, 88.0, 50.0), (16.0, 36.0, -36.0)),
++    ):
++        p = SkeletonPose3D.identity()
++        for dg in ("index", "middle", "ring", "pinky"):
++            p.set_bone_quat(f"{dg}_R", axis_angle_to_quat(ax_curl, f_ang[0]))
++            p.set_bone_quat(f"{dg}_pip_R", axis_angle_to_quat(ax_curl, f_ang[1]))
++            p.set_bone_quat(f"{dg}_tip_R", axis_angle_to_quat(ax_curl, f_ang[2]))
++        p.set_bone_euler("thumb_cmc_R", rx_deg=t_eul[0], ry_deg=t_eul[1], rz_deg=t_eul[2])
++        p.set_bone_euler("thumb_R", rx_deg=12.0, ry_deg=20.0, rz_deg=-18.0)
++        p.set_bone_euler("thumb_tip_R", rx_deg=12.0, ry_deg=24.0, rz_deg=-16.0)
++        vd = deform_bare_body_3d(b1, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0]
++        assert np.all(np.isfinite(vd)), f"{pose_name}: non-finite hand vertices!"

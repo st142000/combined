@@ -182,12 +182,20 @@ def _compute_nail_palette(cfg: Any) -> Dict[str, np.ndarray]:
     sk = np.array(skin_col[:3], dtype=np.float64)
     lc = np.array(line_col[:3], dtype=np.float64)
 
-    c_prox = np.clip((bed_prox * 0.82 + sk * 0.18) / 255.0, 0.0, 1.0)
-    c_mid = np.clip((bed_mid * 0.85 + sk * 0.15) / 255.0, 0.0, 1.0)
-    c_tip = np.clip((tip_iv * 0.88 + sk * 0.12) / 255.0, 0.0, 1.0)
-    c_lun = np.clip(c_mid * 0.44 + c_tip * 0.56, 0.0, 1.0)
-    c_cut = np.clip((lc * 0.45 + (c_prox * 255.0) * 0.55) / 255.0, 0.0, 1.0)
-    return {"prox": c_prox, "mid": c_mid, "tip": c_tip, "lun": c_lun, "cut": c_cut}
+    # Phase 118: Translucent living-keratin palette deeply harmonized with character complexion
+    # (eliminates opaque pastel-sticker look; adds subtle vascular onychodermal band & warm cuticle fold)
+    c_prox = np.clip((bed_prox * 0.64 + sk * 0.36) / 255.0, 0.0, 1.0)
+    c_mid = np.clip((bed_mid * 0.68 + sk * 0.32) / 255.0, 0.0, 1.0)
+    band_rose = np.array([
+        142.0 + (226.0 - 142.0) * (t_l ** 0.72),
+         96.0 + (168.0 -  96.0) * (t_l ** 0.80),
+         88.0 + (156.0 -  88.0) * (t_l ** 0.82),
+    ], dtype=np.float64)
+    c_band = np.clip((band_rose * 0.70 + sk * 0.30) / 255.0, 0.0, 1.0)
+    c_tip = np.clip((tip_iv * 0.78 + sk * 0.22) / 255.0, 0.0, 1.0)
+    c_lun = np.clip(c_mid * 0.54 + c_tip * 0.46, 0.0, 1.0)
+    c_cut = np.clip((lc * 0.52 + sk * 0.48) / 255.0, 0.0, 1.0)
+    return {"prox": c_prox, "mid": c_mid, "band": c_band, "tip": c_tip, "lun": c_lun, "cut": c_cut}
 
 
 def _project_rays_to_dorsal_triangles(
@@ -350,23 +358,31 @@ def _append_single_nail_plate(
     t_plate = max(0.032, thick_ref * (0.068 if not is_toe else 0.072))
 
     def _nail_rgba(u: float, v: float, is_top: bool) -> np.ndarray:
-        u_cut = max(0.0, min(1.0, (-0.72 - u) / 0.30))
+        # Phase 118: 4-zone biological keratin lookdev (eponychium cuticle -> soft lunula ->
+        # translucent vascular bed -> subtle rose onychodermal band -> crisp ivory free edge!)
+        u_cut = max(0.0, min(1.0, (-0.74 - u) / 0.26))
         w_cut = u_cut * u_cut * (3.0 - 2.0 * u_cut)
-        lun_r2 = ((u + 0.84) / 0.48) ** 2 + (v / 0.72) ** 2
+        lun_r2 = ((u + 0.86) / 0.44) ** 2 + (v / 0.70) ** 2
         w_lun = lunula_strength * max(0.0, min(1.0, 1.0 - lun_r2))
         w_lun = w_lun * w_lun * (3.0 - 2.0 * w_lun)
-        u_bed = max(0.0, min(1.0, (u + 0.82) / 1.44))
+        u_bed = max(0.0, min(1.0, (u + 0.82) / 1.48))
         rgb = palette["prox"] * (1.0 - u_bed) + palette["mid"] * u_bed
         rgb = rgb * (1.0 - w_lun) + palette["lun"] * w_lun
-        u_smile = 0.66 - 0.10 * (v * v)
-        u_tip = max(0.0, min(1.0, (u - u_smile) / 0.22))
+        # Delicate vascular rose onychodermal band right behind the curved smile line
+        u_smile = (0.76 if not is_toe else 0.74) - 0.09 * (v * v)
+        w_band = 0.24 * math.exp(-0.5 * (((u - (u_smile - 0.08)) / 0.085) ** 2))
+        rgb = rgb * (1.0 - w_band) + palette["band"] * w_band
+        # Crisp natural ivory free edge (`~14%` distal margin)
+        u_tip = max(0.0, min(1.0, (u - u_smile) / 0.16))
         w_tip = u_tip * u_tip * (3.0 - 2.0 * u_tip)
         rgb = rgb * (1.0 - w_tip) + palette["tip"] * w_tip
-        rgb = rgb * (1.0 - 0.28 * w_cut) + palette["cut"] * (0.28 * w_cut)
-        lat_ao = 1.0 - 0.05 * (max(0.0, abs(v) - 0.76) / 0.24)
+        # Warm cuticle fold & lateral nail-groove seating shadow (never gray!)
+        rgb = rgb * (1.0 - 0.34 * w_cut) + palette["cut"] * (0.34 * w_cut)
+        w_lat_gr = max(0.0, (abs(v) - 0.74) / 0.26)
+        rgb = rgb * (1.0 - 0.16 * w_lat_gr) + palette["cut"] * (0.16 * w_lat_gr)
         if not is_top:
-            lat_ao *= 0.90
-        rgb = np.clip(rgb * lat_ao, 0.0, 1.0)
+            rgb *= 0.90
+        rgb = np.clip(rgb, 0.0, 1.0)
         return np.array([rgb[0], rgb[1], rgb[2], 1.0], dtype=np.float32)
 
     for layer_is_top in (True, False):
@@ -385,17 +401,21 @@ def _append_single_nail_plate(
             else:
                 n_host = dir_up
 
-            w_prox = max(0.0, min(1.0, (u + 1.0) / 0.34))
+            w_prox = max(0.0, min(1.0, (u + 1.0) / 0.30))
             w_prox = w_prox * w_prox * (3.0 - 2.0 * w_prox)
-            w_lat = 1.0 - 0.68 * (max(0.0, abs(v) - 0.60) / 0.40) ** 1.65
-            w_dist = max(0.0, min(1.0, (u - 0.70) / 0.30))
+            w_lat = 1.0 - 0.74 * (max(0.0, abs(v) - 0.58) / 0.42) ** 1.60
+            w_dist = max(0.0, min(1.0, (u - 0.68) / 0.32))
             w_dist = w_dist * w_dist * (3.0 - 2.0 * w_dist)
 
+            # Phase 118: Recessed cuticle tuck (`u -> -1`) + transverse barrel C-curve + tangential free-edge lift
+            # (`u > 0.68` counteracts fingertip dome rounding so the nail projects cleanly without claw-droop,
+            # while maintaining exact `p_host + h_off * n_host` barycentric lock `< 1e-4u` in all poses!)
+            free_lift = (0.54 if not is_toe else 0.36) * w_dist * (0.45 + 0.55 * w_lat)
             if layer_is_top:
-                crown = 1.0 + 0.15 * (1.0 - u * u) * (1.0 - v * v)
-                h_off = t_plate * (0.14 + 0.86 * w_prox) * w_lat * crown
+                crown = 1.0 + 0.22 * (1.0 - u * u) * (1.0 - v * v)
+                h_off = t_plate * ((-0.08 + 1.08 * w_prox) * w_lat * crown + free_lift)
             else:
-                h_off = t_plate * (-0.48 * (1.0 - w_dist) + 0.14 * w_dist) * (0.60 + 0.40 * w_lat)
+                h_off = t_plate * (-0.52 * (1.0 - w_dist) + (0.18 if not is_toe else 0.12) * w_dist) * (0.58 + 0.42 * w_lat)
 
             out_verts.append((p_host + h_off * n_host).astype(np.float32))
             out_cols.append(_nail_rgba(u, v, layer_is_top))
@@ -540,13 +560,13 @@ def build_nails_3d(
     n_foot = 0
 
     # ── 1. 10 Sculpted 3D Fingernails (L/R thumb, index, middle, ring, pinky) ──
-    # Phase 112b: Broad realistic studio fingernails (~72-75% of full digit width, L/W ~ 1.08-1.24 squoval)
+    # Phase 112b/118: Tip-anchored studio fingernails (~72-75% width, ~95-96% tip coverage, L/W ~ 1.24-1.32 squoval)
     hand_specs = (
-        ("thumb",  0.652, 0.946, 0.74, 0.44),
-        ("index",  0.810, 0.970, 0.73, 0.24),
-        ("middle", 0.808, 0.972, 0.74, 0.24),
-        ("ring",   0.810, 0.970, 0.73, 0.18),
-        ("pinky",  0.814, 0.966, 0.72, 0.10),
+        ("thumb",  0.678, 0.988, 0.74, 0.42),
+        ("index",  0.822, 0.996, 0.73, 0.22),
+        ("middle", 0.822, 0.998, 0.74, 0.22),
+        ("ring",   0.822, 0.996, 0.73, 0.16),
+        ("pinky",  0.826, 0.994, 0.72, 0.10),
     )
 
     tri_fn_b = np.cross(bv[bt[:, 1]] - bv[bt[:, 0]], bv[bt[:, 2]] - bv[bt[:, 0]])
@@ -580,7 +600,8 @@ def build_nails_3d(
             nrm_d = bn[v_dig_m]
             fr_d = frac_anchor + ((pts_d - p_dip[None, :]) @ d_dir) / d_len
 
-            d_ref = np.array([0.0, 0.46, -0.89], dtype=np.float64) if dname == "thumb" else np.array([0.0, 0.0, -1.0], dtype=np.float64)
+            # Phase 117: Match 50-deg pronated thumb dorsal bed (`~[0.0, +0.62, -0.78]` in world/arm frame)
+            d_ref = np.array([0.0, 0.62, -0.78], dtype=np.float64) if dname == "thumb" else np.array([0.0, 0.0, -1.0], dtype=np.float64)
             d_ref -= d_dir * float(np.dot(d_ref, d_dir))
             d_ref /= max(1e-6, float(np.linalg.norm(d_ref)))
 
@@ -615,10 +636,13 @@ def build_nails_3d(
             p_axis = p_dip[None, :] + ((fr_bed - frac_anchor) * d_len)[:, None] * d_dir[None, :]
             dors_h = float(np.percentile((pts_bed - p_axis) @ dir_up, 88))
 
+            # Phase 118: Anchor distal nail edge directly to `tip_f` so aspect clamping NEVER pulls nails back from the tip!
             half_len = 0.5 * (tip_f - base_f) * d_len
             half_wid = full_half_rad * w_f
-            half_len = max(half_wid * 1.02, min(half_wid * 1.24, half_len))
-            ctr_nail = p_dip + d_dir * ((f_mid - frac_anchor) * d_len) + dir_side * s_ctr_off + dir_up * dors_h
+            max_lw = 1.28 if dname == "thumb" else 1.32
+            half_len = max(half_wid * 1.06, min(half_wid * max_lw, half_len))
+            f_mid_eff = tip_f - (half_len / d_len)
+            ctr_nail = p_dip + d_dir * ((f_mid_eff - frac_anchor) * d_len) + dir_side * s_ctr_off + dir_up * dors_h
 
             # Include full upper hemisphere so orthographic lateral rays hit the curved shoulder cleanly!
             t_dig_m = reg_t_m & (v_dig_m[bt[:, 0]] | v_dig_m[bt[:, 1]] | v_dig_m[bt[:, 2]]) & ((tri_fn_b @ dir_up) > -0.35)
@@ -670,14 +694,14 @@ def build_nails_3d(
         tri_fn_f = np.cross(fv[ft[:, 1]] - fv[ft[:, 0]], fv[ft[:, 2]] - fv[ft[:, 0]])
         tri_fn_f /= np.maximum(1e-8, np.linalg.norm(tri_fn_f, axis=1, keepdims=True))
 
-        # Phase 112b: Broad realistic studio toenails (~71-75% of true full toe width, W/L ~ 1.25-1.50!)
+        # Phase 112b/118: Tip-anchored studio toenails (~72-75% width, crisp ~94-96% reach across all 5 toes!)
         # `(w_frac, len_to_wid_ratio, z_center_frac, lunula_str)`
         toe_nail_specs = (
-            (0.75, 0.80, 0.73, 0.36),  # Hallux: broad flatter squoval + subtle lunula
-            (0.75, 0.76, 0.81, 0.12),  # 2nd toe
-            (0.74, 0.74, 0.81, 0.08),  # 3rd toe
-            (0.73, 0.72, 0.80, 0.06),  # 4th toe
-            (0.71, 0.68, 0.73, 0.04),  # 5th pinky toe: neat broad oval-squoval
+            (0.75, 0.82, 0.76, 0.34),  # Hallux: broad flatter squoval + subtle lunula
+            (0.75, 0.80, 0.85, 0.12),  # 2nd toe
+            (0.74, 0.79, 0.86, 0.08),  # 3rd toe
+            (0.73, 0.78, 0.86, 0.06),  # 4th toe
+            (0.72, 0.76, 0.84, 0.04),  # 5th pinky toe: neat broad oval-squoval reaching cleanly to tip
         )
 
         for side_i, is_l in enumerate((True, False)):
@@ -732,8 +756,10 @@ def build_nails_3d(
                 x_ctr = float(0.5 * (pts_t[bed_sl, 0].min() + pts_t[bed_sl, 0].max()))
 
                 half_wid = full_half_rad_t * w_fr
-                half_len = min(0.42 * t_len, half_wid * lw_rat)
-                z_ctr = min(z_max_t - half_len * 1.15, z_est)
+                half_len = min(0.44 * t_len, half_wid * lw_rat)
+                # Phase 118: Anchor toenail free edge cleanly near `z_max_t` (~4-6% toe tip margin on all 5 toes!)
+                tip_pad_f = 1.09 if d_i == 0 else 1.05
+                z_ctr = min(z_max_t - half_len * tip_pad_f, max(z_est, z_max_t - half_len * (tip_pad_f + 0.06)))
                 y_ctr = float(np.percentile(pts_t[dors_m, 1], 88))
                 ctr_nail = np.array([x_ctr, y_ctr, z_ctr], dtype=np.float64)
 

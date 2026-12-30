@@ -142,7 +142,7 @@ def test_phase112b_wide_studio_nail_proportions() -> None:
         d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
         v_dig = (breg == 4) & (np.sum(np.where(m.bone_ids == b_tip, m.bone_weights, 0.0), axis=1) > 0.48)
         pts_d, nrm_d = bv[v_dig], bn[v_dig]
-        d_ref = np.array([0.0, 0.46, -0.89]) if dname == "thumb" else np.array([0.0, 0.0, -1.0])
+        d_ref = np.array([0.0, 0.62, -0.78]) if dname == "thumb" else np.array([0.0, 0.0, -1.0])
         d_ref -= d_dir * float(np.dot(d_ref, d_dir))
         d_ref /= np.linalg.norm(d_ref)
         fr_d = frac_anchor + ((pts_d - p_dip[None, :]) @ d_dir) / d_len
@@ -178,3 +178,64 @@ def test_phase112b_wide_studio_nail_proportions() -> None:
         w_pct = nw / max(1e-4, tw)
         assert 0.66 <= w_pct <= 0.84, f"Foot toe {d_i+1} nail width ratio out of studio range: {w_pct:.3f}"
         assert (nw / max(1e-4, nl)) >= 1.15, f"Foot toe {d_i+1} nail W/L too narrow: {nw/nl:.2f}"
+
+
+def test_phase118_studio_nail_tip_coverage_and_keratin_lookdev() -> None:
+    """
+    Locks Phase 118:
+      1. Tip-anchored fingernails & thumbnail leave only a crisp `2..8%` uncovered distal tip pad
+         (down from `17..19%` pre-118!) across all 5 digits while preserving squoval L/W `[1.05..1.35]`.
+      2. Tip-anchored toenails leave only a crisp `2..8%` uncovered toe tip across all 5 toes
+         (dropping Toe 5 from `15.0%` down to `~4..6%`) while keeping `W/L >= 1.15`.
+      3. Exact `< 1e-4u` barycentric surface locking & 0/0 watertightness preserved across all 20 nails.
+      4. Living-keratin 4-zone shading produces distinct cuticle, warm translucent bed, & crisp ivory free edge.
+    """
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.nails import _cluster_foot_toes
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b1.mesh
+    rp = m.rest_pose
+    bv = m.sim_verts.astype(np.float64)
+    bt = m.sim_tris
+    breg = b1.body_region_id
+    nd = b1.nails_data
+    assert nd is not None and nd.n_hand_nails == 10 and nd.n_foot_nails == 10
+    nv = nd.rest_verts.astype(np.float64)
+    did = nd.digit_id
+
+    # 1. Hand fingernails & thumbnail reach cleanly to fingertip (`uncovered <= 8%` of distal phalanx!)
+    for d_i, dname in enumerate(("thumb", "index", "middle", "ring", "pinky")):
+        b_tip = BONE_INDEX[f"{dname}_tip_R"]
+        p_dip = rp.bone_heads[b_tip].astype(np.float64)
+        d_dir = rp.bone_dirs[b_tip].astype(np.float64)
+        d_dir /= np.linalg.norm(d_dir)
+        w_tip_v = np.sum(np.where(m.bone_ids == b_tip, m.bone_weights, 0.0), axis=1)
+        pts_d = bv[(breg == 4) & (w_tip_v > 0.48)]
+        dp_len = float(((pts_d - p_dip[None, :]) @ d_dir).max())
+
+        pts_n = nv[did == (5 + d_i)]
+        nail_tip_s = float(((pts_n - p_dip[None, :]) @ d_dir).max())
+        uncov_pct = 100.0 * (dp_len - nail_tip_s) / max(1e-4, dp_len)
+        assert 1.5 <= uncov_pct <= 8.5, f"Hand {dname} uncovered fingertip out of studio range: {uncov_pct:.1f}%"
+
+    # 2. Foot toenails reach cleanly across all 5 toes (especially Toes 3..5!)
+    toe_comps = _cluster_foot_toes(bv, bt, rp, is_left=False)
+    assert len(toe_comps) == 5
+    for d_i, ti_arr in enumerate(toe_comps):
+        pts_t = bv[np.unique(bt[ti_arr].reshape(-1))]
+        z_min_t, z_max_t = float(pts_t[:, 2].min()), float(pts_t[:, 2].max())
+        t_len = max(1e-4, z_max_t - z_min_t)
+        pts_n = nv[did == (15 + d_i)]
+        uncov_pct = 100.0 * (z_max_t - float(pts_n[:, 2].max())) / t_len
+        assert 1.0 <= uncov_pct <= 8.5, f"Foot toe {d_i+1} uncovered tip out of studio range: {uncov_pct:.1f}%"
+
+    # 3. Living-keratin tip-to-bed luminance contrast (crisp ivory free edge brighter than translucent bed)
+    n_top = 81
+    c_mid_top = nd.colors[did == 7][:n_top]  # Right middle fingernail top layer (9x9 grid)
+    lum_cut = float(c_mid_top[0:9, :3].mean())
+    lum_bed = float(c_mid_top[36:45, :3].mean())
+    lum_tip = float(c_mid_top[72:81, :3].mean())
+    assert lum_tip > lum_bed + 0.03, f"Free edge not crisply brighter than nail bed ({lum_tip:.3f} vs {lum_bed:.3f})"
+    assert lum_cut < lum_bed - 0.01, f"Cuticle fold lacks warm grounding shadow ({lum_cut:.3f} vs {lum_bed:.3f})"

@@ -907,35 +907,39 @@ def _draw_hybrid_atlas(
             _soft_oval(_hx(fu_c), _hy(palmar_cy, uf_c), h_span_abs * 0.044, u_px_span * 0.155, (lit_r, lit_g, lit_b, 5))
 
         # 3 major anatomical palmar lines + realistic palmar & dorsal wrist anatomy
-        # 1. Thenar crease (life line) sweeping cleanly from the 1st web around the thenar mound to the carpal heel valley
+        # Phase 119: Smooth multi-point organic arcs & refined studio subtlety (zero angular drawn-on polylines!)
+        # 1. Thenar crease (life line) sweeping gracefully around the teardrop thenar mound to the carpal heel valley
         _skin_crease(
             (
-                (0.74 * idx_mcp_fu, 0.84 * idx_mcp_uf),
-                (0.56 * mid_mcp_fu, 0.45),
-                (0.35 * mid_mcp_fu, 0.20),
-                (fu_wri_base + 0.022, 0.06),
+                (0.74 * idx_mcp_fu, 0.86 * idx_mcp_uf),
+                (0.64 * mid_mcp_fu, 0.58),
+                (0.50 * mid_mcp_fu, 0.34),
+                (0.32 * mid_mcp_fu, 0.17),
+                (fu_wri_base + 0.025, 0.05),
             ),
-            width_mul=0.0044, core_alpha=56, valley_alpha=24,
+            width_mul=0.0040, core_alpha=40, valley_alpha=17,
         )
         # 2. Proximal transverse crease (head line) arcing gently across mid-palm hollow
         _skin_crease(
             (
                 (0.75 * idx_mcp_fu, 0.85 * idx_mcp_uf),
-                (0.67 * mid_mcp_fu, 0.24),
-                (0.59 * rng_mcp_fu, -0.22),
-                (0.50 * pnk_mcp_fu, 0.76 * pnk_mcp_uf),
+                (0.70 * mid_mcp_fu, 0.42),
+                (0.64 * mid_mcp_fu, 0.06),
+                (0.57 * rng_mcp_fu, -0.28),
+                (0.49 * pnk_mcp_fu, 0.74 * pnk_mcp_uf),
             ),
-            width_mul=0.0042, core_alpha=54, valley_alpha=22,
+            width_mul=0.0038, core_alpha=38, valley_alpha=15,
         )
         # 3. Distal transverse crease (heart line) curving softly beneath distal palmar cushions
         _skin_crease(
             (
-                (0.69 * pnk_mcp_fu, 0.94 * pnk_mcp_uf),
-                (0.76 * rng_mcp_fu, -0.34),
-                (0.82 * mid_mcp_fu, 0.08),
-                (0.87 * idx_mcp_fu, 0.50 * idx_mcp_uf),
+                (0.69 * pnk_mcp_fu, 0.92 * pnk_mcp_uf),
+                (0.74 * rng_mcp_fu, -0.42),
+                (0.79 * mid_mcp_fu, -0.06),
+                (0.84 * mid_mcp_fu, 0.24),
+                (0.88 * idx_mcp_fu, 0.52 * idx_mcp_uf),
             ),
-            width_mul=0.0044, core_alpha=58, valley_alpha=24,
+            width_mul=0.0040, core_alpha=41, valley_alpha=17,
         )
         # 4. Palmar wrist flexion creases (anatomical distal rascette hugging palm heel + subtle proximal fold)
         _skin_crease(
@@ -1021,7 +1025,7 @@ def _draw_hybrid_atlas(
         th_f0_h /= max(1e-6, float(np.linalg.norm(th_f0_h)))
         th_u0_h = -up_h + th_dir_h * float(np.dot(up_h, th_dir_h))
         th_u0_h /= max(1e-6, float(np.linalg.norm(th_u0_h)))
-        cant_h = math.radians(28.0)
+        cant_h = math.radians(44.0)
         th_fwd_h = th_f0_h * math.cos(cant_h) + th_u0_h * math.sin(cant_h)
         th_fwd_h /= max(1e-6, float(np.linalg.norm(th_fwd_h)))
         th_side_h = np.cross(th_dir_h, th_fwd_h)
