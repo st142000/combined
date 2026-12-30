@@ -593,6 +593,22 @@ def build_body_rbf_psd_data(
                     _add_delta(sd[3], int(vi), sx * 0.35 * a_bk, 0.78 * a_bk, -0.35 * a_bk)
                     _add_delta(sd[6], int(vi), -sx * 0.35 * a_bk, -0.10 * a_bk, -0.68 * a_bk)
 
+            # (d) Phase 113: Superior Trapezius & Clavicular Hood Overhead Smoothness + Forward Deltopectoral Support
+            if body_region_id[vi] == 0 and vy > sh_p[1] + 0.15 * ar and vy < th * 0.488:
+                dx_tr = (sx * vx - tw * 0.27) / max(1e-4, tw * 0.15)
+                dy_tr = (vy - th * 0.438) / max(1e-4, th * 0.052)
+                w_tr = math.exp(-0.5 * (dx_tr * dx_tr + dy_tr * dy_tr)) * m_sc
+                if w_tr > 0.02:
+                    # Smooth trapezius/clavicle fullness on 155-deg overhead raise (`sd[3]`) & T-pose (`sd[4]`)
+                    a_tr_oh = 0.078 * ar * w_tr
+                    _add_delta(sd[3], int(vi), sx * 0.22 * a_tr_oh, 0.82 * a_tr_oh, nz * 0.24 * a_tr_oh)
+                    a_tr_ab = 0.048 * ar * w_tr
+                    _add_delta(sd[4], int(vi), sx * 0.16 * a_tr_ab, 0.65 * a_tr_ab, nz * 0.20 * a_tr_ab)
+                    # Gentle anterior clavicular tension during forward reach (`sd[2]`) & retraction (`sd[6]`)
+                    if vz > 0.10 * ar:
+                        _add_delta(sd[2], int(vi), 0.0, 0.22 * a_tr_ab, 0.42 * a_tr_ab)
+                        _add_delta(sd[6], int(vi), sx * 0.18 * a_tr_ab, 0.12 * a_tr_ab, -0.28 * a_tr_ab)
+
         raw_drivers.append((f"shoulder_{sfx}", b_sc, b_ua, kq_s, sig_s, ig_s, sd))
 
         # ── 2. BILATERAL ELBOW SO(3) DRIVERS (5 keys covering BOTH ry & rx flexion planes) ──

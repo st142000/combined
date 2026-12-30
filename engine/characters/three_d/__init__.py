@@ -71,6 +71,13 @@ from .volumetric_flesh import (
     build_legs_volumetric_flesh,
     evaluate_live_volumetric_flesh_anchors,
 )
+from .nails import (
+    Nails3DData,
+    audit_hands_and_feet_proportions,
+    build_nails_3d,
+    deform_nails_3d,
+    deform_nails_3d_numba,
+)
 from .body import (
     BareBodyData,
     build_bare_anatomical_body,
@@ -278,6 +285,11 @@ __all__ = [
     "build_body_volumetric_flesh",
     "build_legs_volumetric_flesh",
     "evaluate_live_volumetric_flesh_anchors",
+    "Nails3DData",
+    "audit_hands_and_feet_proportions",
+    "build_nails_3d",
+    "deform_nails_3d",
+    "deform_nails_3d_numba",
     "RBFJointDriver",
     "RBFPoseSpaceData",
     "apply_rbf_psd_rest_numba",

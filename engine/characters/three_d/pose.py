@@ -539,13 +539,23 @@ def evaluate_spline_and_helper_bones(
             posed_heads[b_dh] = p_dh.astype(np.float32)
             posed_quats[b_dh] = q_dh
 
-        # (b) Pectoral sweep helper: 32% swing SLERP relative to spine_chest
+        # (b) Pectoral sweep helper (Phase 113): 34% swing SLERP + subtle anterior fold compression on cross-chest reach
         b_ph = BONE_INDEX[f"pec_helper_{sfx}"]
         if _is_auto(b_ph):
             q_ua_rel_sc = normalize_quat(quat_mul(quat_conj(q_sc), q_ua))
             q_ua_sw_sc, _ = swing_twist_decompose(q_ua_rel_sc, rest.bone_dirs[b_ua])
-            q_ph = normalize_quat(quat_mul(q_sc, slerp_quat(ident_q, q_ua_sw_sc, 0.32)))
+            q_ph = normalize_quat(quat_mul(q_sc, slerp_quat(ident_q, q_ua_sw_sc, 0.34)))
             p_ph = p_sc + quat_rotate_vec(q_ph, rest.bone_heads[b_ph] - rest.bone_heads[b_sc])
+            d0_p = rest.bone_dirs[b_ua].astype(np.float64)
+            d1_p = quat_rotate_vec(q_ua_sw_sc, rest.bone_dirs[b_ua]).astype(np.float64)
+            fwd_p = max(0.0, float(d1_p[2] - d0_p[2]))
+            if fwd_p > 0.20:
+                u_fp = min(1.0, (fwd_p - 0.20) / 0.85)
+                w_fp = u_fp * u_fp * (3.0 - 2.0 * u_fp)
+                p_ph = p_ph + quat_rotate_vec(
+                    q_sc,
+                    np.array([-sx * 0.05 * ar * w_fp, 0.04 * ar * w_fp, 0.14 * ar * w_fp], dtype=np.float32),
+                )
             posed_heads[b_ph] = p_ph.astype(np.float32)
             posed_quats[b_ph] = q_ph
 
@@ -677,18 +687,26 @@ def evaluate_skeleton_pose_3d_world(
             d0_c /= max(1e-8, float(np.linalg.norm(d0_c)))
             d1_c = quat_rotate_vec(qu_l, d0_c.astype(np.float32)).astype(np.float64)
             d1_c /= max(1e-8, float(np.linalg.norm(d1_c)))
-            el_rise = max(0.0, float(d1_c[1] - d0_c[1]))
-            pro_fwd = max(0.0, float(d1_c[2] - d0_c[2]))
-            # Phase 94 Progressive 2:1 Scapulohumeral Rhythm: clavicle elevates smoothly up to 34 deg
-            # on full overhead raises (150-165 deg), sharing load with the glenohumeral ball socket!
+            dy_arm = float(d1_c[1] - d0_c[1])
+            dz_arm = float(d1_c[2] - d0_c[2])
+            el_rise = max(0.0, dy_arm)
+            dep_drop = max(0.0, -dy_arm)
+            pro_fwd = max(0.0, dz_arm)
+            ret_back = max(0.0, -dz_arm)
+            # Phase 94/113 Full-Range 2:1 Scapulohumeral Rhythm:
+            #   - Overhead elevation (+34 deg) & gentle Idle arm-at-sides settling (-4.0 deg)
+            #   - Forward protraction (+20 deg) & backward retraction (-14 deg) on arm extension!
             el_deg = max(0.0, min(34.0, (el_rise - 0.14) * 32.0))
+            dep_deg = max(0.0, min(4.0, (dep_drop - 0.14) * 14.0))
             pro_deg = max(0.0, min(20.0, (pro_fwd - 0.12) * 24.0))
+            ret_deg = max(0.0, min(14.0, (ret_back - 0.10) * 18.0))
             breath_el = 1.35 * max(-1.0, min(1.0, float(getattr(pose, "breath", 0.0))))
-            el_tot = max(-1.5, min(34.5, el_deg + breath_el))
-            if abs(el_tot) > 0.08 or pro_deg > 0.2:
+            el_tot = max(-4.8, min(34.5, el_deg - dep_deg + breath_el))
+            yaw_tot = pro_deg - ret_deg
+            if abs(el_tot) > 0.08 or abs(yaw_tot) > 0.2:
                 sx_c = -1.0 if is_l_c else 1.0
                 q_el = axis_angle_to_quat((0.0, 0.0, 1.0), sx_c * el_tot)
-                q_pr = axis_angle_to_quat((0.0, 1.0, 0.0), -sx_c * pro_deg)
+                q_pr = axis_angle_to_quat((0.0, 1.0, 0.0), -sx_c * yaw_tot)
                 q_cl_auto = normalize_quat(quat_mul(q_pr, q_el))
                 clav_override[cb_c] = q_cl_auto
                 uarm_comp[ub_c] = quat_conj(q_cl_auto)

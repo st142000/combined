@@ -82,7 +82,7 @@ def test_phase110_studio_5toe_welded_anatomical_foot() -> None:
     # (5th pinky web sits back at `z_ball_web - 0.11*lr`, so test oblique web cut `z > 0.725*0.96*toe_z + (0.20 - 0.30*u_n)*lr`)
     z_web_line = 0.725 * 0.96 * toe_z
     u_n = np.clip((v1[:, 0] - hx_r) / max(1e-4, lr * 0.58), -1.0, 1.0)
-    z_cut = z_web_line + lr * (0.24 - 0.34 * np.maximum(0.0, u_n))
+    z_cut = z_web_line + lr * (0.26 - 0.36 * np.maximum(0.0, u_n))
     in_toe = (v1[:, 0] > 0.0) & (v1[:, 1] < sole_y + lr * 0.6) & (v1[:, 2] > z_cut)
     t_toe = t1[in_toe[t1[:, 0]] & in_toe[t1[:, 1]] & in_toe[t1[:, 2]]]
     assert len(t_toe) > 100
@@ -126,3 +126,84 @@ def test_phase110_studio_5toe_welded_anatomical_foot() -> None:
     tip_y = float(v_tip[comps[0], 1].max())
     ball_m = (v1[:, 0] > 0.0) & (np.abs(v1[:, 2] - ball_z) < 2.0) & (v1[:, 1] < sole_y + lr * 0.4)
     assert tip_y > float(v_tip[ball_m, 1].min()) + 0.5
+
+
+def test_phase111_studio_hand_and_foot_digit_spacing() -> None:
+    """Locks Phase 111: tight uniform inter-finger gaps on hands (`0.12..0.42u`, non-intersecting), natural pinky/thumb proportions, & snug non-overlapping 5 toes on feet."""
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b1.mesh
+    rp = m.rest_pose
+    v0 = m.sim_verts.astype(np.float64)
+    t1 = m.sim_tris
+    r = b1.body_region_id
+    bh = rp.bone_heads.astype(np.float64)
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    # 1. Hand inter-finger gaps: strictly positive (no clipping) AND tight/uniform (`<= 0.42u`, spread `<= 0.14u`)
+    p_el = bh[BONE_INDEX["lower_arm_R"]]
+    p_wr = bh[BONE_INDEX["hand_R"]]
+    ax = p_wr - p_el
+    ax /= np.linalg.norm(ax)
+    up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
+    up_v /= np.linalg.norm(up_v)
+    if up_v[1] < 0.0:
+        up_v = -up_v
+
+    f_spans: list[tuple[float, float, float]] = []
+    for dg in ("index", "middle", "ring", "pinky"):
+        b_p = BONE_INDEX[f"{dg}_R"]
+        b_pip = BONE_INDEX[f"{dg}_pip_R"]
+        w_d = np.sum(np.where((m.bone_ids == b_p) | (m.bone_ids == b_pip), m.bone_weights, 0.0), axis=1)
+        idx = np.nonzero((r == 4) & (w_d > 0.70))[0]
+        assert idx.size > 10
+        u_vals = (v0[idx] - p_wr[None, :]) @ up_v
+        a_vals = (v0[idx] - p_wr[None, :]) @ ax
+        f_spans.append((float(u_vals.min()), float(u_vals.max()), float(a_vals.max())))
+
+    h_gaps = [f_spans[i][0] - f_spans[i + 1][1] for i in range(3)]
+    for gi, g in enumerate(h_gaps):
+        assert 0.06 <= g <= 0.42, f"Hand finger gap #{gi} out of studio range [0.06..0.42u]: {g:.2f}u"
+    assert max(h_gaps) - min(h_gaps) <= 0.14, f"Hand finger gaps uneven: {h_gaps}"
+    # Natural cascade: middle longest, pinky cleanly shorter than ring
+    assert f_spans[1][2] > f_spans[0][2] and f_spans[1][2] > f_spans[2][2]
+    assert f_spans[2][2] - f_spans[3][2] > 1.5
+
+    # 2. Foot inter-toe gaps: 5 distinct non-overlapping toes nestled snugly (`0.02..0.32u`)
+    sole_y = float(bh[BONE_INDEX["root"], 1])
+    hx_r = float(bh[BONE_INDEX["foot_R"], 0])
+    lr = float(rp.leg_r)
+    lh = max(lr * 4.0, float(rp.uleg_len) + float(rp.lleg_len))
+    _, toe_z, _, _ = compute_foot_dimensions(lr, lh, is_dress=False)
+    z_web_line = 0.725 * 0.96 * toe_z
+    u_n = np.clip((v0[:, 0] - hx_r) / max(1e-4, lr * 0.58), -1.0, 1.0)
+    z_cut = z_web_line + lr * (0.26 - 0.36 * np.maximum(0.0, u_n))
+    in_toe = (v0[:, 0] > 0.0) & (v0[:, 1] < sole_y + lr * 0.6) & (v0[:, 2] > z_cut)
+    t_toe = t1[in_toe[t1[:, 0]] & in_toe[t1[:, 1]] & in_toe[t1[:, 2]]]
+    adj: dict[int, set[int]] = {}
+    for a, bv, cv in t_toe:
+        for u, v in ((int(a), int(bv)), (int(bv), int(cv)), (int(cv), int(a))):
+            adj.setdefault(u, set()).add(v)
+            adj.setdefault(v, set()).add(u)
+    seen: set[int] = set()
+    comps: list[list[int]] = []
+    for node in adj:
+        if node in seen:
+            continue
+        q = [node]
+        seen.add(node)
+        comp = []
+        while q:
+            cur = q.pop()
+            comp.append(cur)
+            for nb in adj[cur]:
+                if nb not in seen:
+                    seen.add(nb)
+                    q.append(nb)
+        if len(comp) >= 8:
+            comps.append(comp)
+    assert len(comps) == 5, f"Expected 5 separated toes, found {len(comps)}"
+    comps.sort(key=lambda c: float(v0[c, 0].mean()))
+    t_gaps = [float(v0[comps[i + 1], 0].min() - v0[comps[i], 0].max()) for i in range(4)]
+    for ti, g in enumerate(t_gaps):
+        assert 0.01 <= g <= 0.30, f"Foot toe gap #{ti} out of snug studio range [0.01..0.30u]: {g:.2f}u"

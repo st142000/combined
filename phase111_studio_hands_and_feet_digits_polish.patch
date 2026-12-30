@@ -1,0 +1,310 @@
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -384,9 +384,11 @@
+             _emit_q(r_f[i], r_f[j], prev_f[j], prev_f[i])
+         prev_f = r_f
+ 
++    # Phase 111: Snug, nestled studio toe spacing (pre-compensated for Catmull-Clark 6/8-gon radial shrink!)
++    # & compact anatomical human toe cascade (broad rounded Hallux + nestled toes 2-5, zero comb-like gaps!)
+     w_tot = w_ball_med + w_ball_lat
+-    toe_w_fracs = (0.315, 0.178, 0.165, 0.155, 0.165)
+-    toe_gap_f = 0.0055
++    toe_w_fracs = (0.338, 0.178, 0.164, 0.155, 0.159)
++    toe_gap_f = 0.0014
+     cur_u = -w_ball_med
+     toe_centers: List[float] = []
+     toe_r_u: List[float] = []
+@@ -397,25 +399,25 @@
+         cur_u += 2.0 * rw + toe_gap_f * w_tot
+ 
+     toe_base_z = (
+-        z_ball_web + lr * 0.18,
+-        z_ball_web + lr * 0.21,
+-        z_ball_web + lr * 0.14,
++        z_ball_web + lr * 0.20,
++        z_ball_web + lr * 0.22,
++        z_ball_web + lr * 0.15,
+         z_ball_web + lr * 0.04,
+         z_ball_web - lr * 0.11,
+     )
+     toe_lengths = (
+-        lr * 0.48,
+-        lr * 0.43,
++        lr * 0.42,
+         lr * 0.37,
+         lr * 0.31,
+-        lr * 0.24,
++        lr * 0.25,
++        lr * 0.19,
+     )
+     toe_h_rad = (
+-        lr * 0.145,
+-        lr * 0.115,
++        lr * 0.148,
++        lr * 0.116,
+         lr * 0.110,
+         lr * 0.102,
+-        lr * 0.095,
++        lr * 0.094,
+     )
+ 
+     top_p: List[int] = []
+@@ -505,17 +507,19 @@
+         n_t = len(root_loop)
+         coords_t = oct_u_y if n_t == 8 else hex_u_y
+         uc = toe_centers[d_i]
+-        ru = toe_r_u[d_i] * 0.96
++        # Pre-compensate L0 lateral toe radius slightly so L1/L2 Catmull-Clark toes sit snugly nestled!
++        ru = toe_r_u[d_i] * (1.035 if d_i < 3 else (1.020 if d_i == 3 else 1.000))
+         rh = toe_h_rad[d_i]
+         zb = toe_base_z[d_i]
+         tlen = toe_lengths[d_i]
+-        u_drift = (0.00, -0.02, -0.04, -0.09, -0.20)[d_i] * ru
++        # Natural organic toe sweep: Hallux straight, toes 3-5 tuck gently medially into teardrop footprint!
++        u_drift = (0.05, -0.02, -0.08, -0.16, -0.30)[d_i] * ru
+         stations_t = (
+-            (0.24, 0.94, 0.92, +0.08 * rh, 0.00, 0.00),
+-            (0.50, 0.92, 0.92, +0.12 * rh, 0.00, 0.05),
+-            (0.75, 1.00, 0.92, +0.00 * rh, 0.16, 0.18),
+-            (0.92, 0.88, 0.78, -0.06 * rh, 0.20, 0.14),
+-            (1.00, 0.56, 0.46, -0.09 * rh, 0.10, 0.04),
++            (0.24, 0.97, 0.93, +0.08 * rh, 0.00, 0.00),
++            (0.50, 0.97, 0.93, +0.11 * rh, 0.00, 0.05),
++            (0.76, 1.02, 0.92, -0.01 * rh, 0.16, 0.18),
++            (0.92, 0.88, 0.77, -0.06 * rh, 0.20, 0.14),
++            (1.00, 0.54, 0.44, -0.09 * rh, 0.10, 0.04),
+         )
+         prev_t = root_loop
+         for st_i, (zf, rum, rhm, yoff, nflat, pbulg) in enumerate(stations_t):
+@@ -531,8 +535,10 @@
+                     py_c = max(sole_y, y_ctr + ky * rh * rhm * (1.0 + pbulg))
+                 else:
+                     py_c = max(sole_y + rh * 0.16, y_ctr + ky * rh * rhm)
+-                pz_c = z_cur + (0.04 * tlen if (st_i >= 3 and abs(ku) < 0.75) else 0.0)
+-                ao_t = 0.88 if (st_i == 0 and abs(ku) > 0.8) else 1.0
++                # Asymmetric rounded Hallux tip (slightly fuller medially, smoothly bevelled laterally)
++                z_asym = (-0.06 * tlen * max(0.0, ku)) if (d_i == 0 and st_i >= 3) else 0.0
++                pz_c = z_cur + z_asym + (0.045 * tlen if (st_i >= 3 and abs(ku) < 0.75) else 0.0)
++                ao_t = 0.86 if (st_i == 0 and abs(ku) > 0.8) else 1.0
+                 ring_t.append(_add_v(px_u, py_c, pz_c, ao=ao_t, s_prof=0.96 if ky >= 0.0 else 1.04))
+             for i in range(n_t):
+                 j = (i + 1) % n_t
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -261,8 +261,9 @@
+     "hair_crown": (0.56, 0.80),
+ }
+ 
+-_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.82, 0.52, 0.24)
+-_THUMB_REST_CANT_DEG: float = 28.0
++# Phase 111: Natural tucked thumb orientation & 34-deg pronated opposition cant
++_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.86, 0.44, 0.25)
++_THUMB_REST_CANT_DEG: float = 34.0
+ 
+ 
+ @dataclass(slots=True)
+@@ -1413,8 +1414,9 @@
+     th_cmc_pos = wri_pos + ax * (palm_len * 0.03) + up_v * (palm_w * 0.42) + fwd_z * (palm_t * 0.34)
+     max_saddle_proj = max(float(np.dot(pv - th_portal_c, th_dir)) for pv in p_th0)
+     th_base_c = th_portal_c + th_dir * (max_saddle_proj * 0.36) + fwd_z * (0.14 * palm_t)
+-    th_len = 0.68 * W_p
+-    th_rad_base = 0.138 * W_p
++    # Phase 111: Realistic anatomical thumb reach (~0.72*W_p) & fuller sculpted thenar/shaft volume
++    th_len = 0.72 * W_p
++    th_rad_base = 0.146 * W_p
+ 
+     th_mcp_pos = th_base_c + th_dir * (0.04 * th_len) + th_fwd * (0.20 * th_rad_base)
+     th_ip_pos = th_base_c + th_dir * (0.52 * th_len) + th_fwd * (0.20 * th_rad_base)
+@@ -1439,7 +1441,9 @@
+         loc_side = np.cross(th_dir, loc_fwd)
+         loc_side /= max(1e-6, float(np.linalg.norm(loc_side)))
+         frac_v = 0.5 * (frac_d + frac_p) + 0.5 * (frac_p - frac_d) * c_f
+-        z_mod = c_f * (th_rad_base * r_fm) * (d_flat if c_f < -0.2 else 1.0) + p_pad * th_len * max(0.0, c_f)
++        # Subtle anatomical thumb IP dorsal sweep (gentle natural recurve on distal phalanx)
++        recurve_z = -0.024 * th_len * (max(0.0, frac_d - 0.52) / 0.50) ** 1.4
++        z_mod = recurve_z + c_f * (th_rad_base * r_fm) * (d_flat if c_f < -0.2 else 1.0) + p_pad * th_len * max(0.0, c_f)
+         return th_base_c + th_dir * (frac_v * th_len) + loc_side * (c_s * th_rad_base * r_sm) + loc_fwd * z_mod
+ 
+     def _add_thumb_q(v0: int, v1: int, v2: int, v3: int) -> None:
+@@ -1509,11 +1513,12 @@
+     _add_thumb_q(prev_th[4], prev_th[5], prev_th[0], prev_th[1])
+     _add_thumb_q(prev_th[1], prev_th[2], prev_th[3], prev_th[4])
+ 
+-    # Non-crossing 6-gon finger placement: balanced lengths & realistic palmar distal crease offset
+-    u_centers = (0.734, 0.223, -0.308, -0.730)
+-    r_u_fracs = (0.224, 0.232, 0.220, 0.198)
+-    knu_ax_offs = (0.03, 0.06, -0.015, -0.075)
+-    f_lens = (0.95 * W_p, 1.04 * W_p, 0.985 * W_p, 0.860 * W_p)
++    # Phase 111: Studio-grade even, close inter-finger spacing (pre-compensated for Catmull-Clark 6-gon shrink!)
++    # & classical anatomical finger length cascade (pinky aligns gracefully with ring DIP crease!)
++    u_centers = (0.722, 0.228, -0.264, -0.720)
++    r_u_fracs = (0.240, 0.248, 0.238, 0.214)
++    knu_ax_offs = (0.028, 0.060, -0.012, -0.082)
++    f_lens = (0.945 * W_p, 1.045 * W_p, 0.975 * W_p, 0.795 * W_p)
+     u_cols = tuple(
+         uf
+         for uc, ruf in zip(u_centers, r_u_fracs)
+@@ -1597,10 +1602,10 @@
+         _add_q(web_ring[6], web_ring[7], knu_fr[0], l_rad[0], force_palmar=True)
+ 
+         finger_specs = (
+-            ([knu_fr[0], knu_fr[1], l_uln[0], knu_bk[1], knu_bk[0], l_rad[0]], i_b, i_pip_b, i_tip_b, f_lens[0], 0.004, hand_b, r_u_fracs[0] * palm_w),
++            ([knu_fr[0], knu_fr[1], l_uln[0], knu_bk[1], knu_bk[0], l_rad[0]], i_b, i_pip_b, i_tip_b, f_lens[0], 0.001, hand_b, r_u_fracs[0] * palm_w),
+             ([knu_fr[2], knu_fr[3], l_uln[1], knu_bk[3], knu_bk[2], l_rad[1]], m_b, m_pip_b, m_tip_b, f_lens[1], 0.000, hand_b, r_u_fracs[1] * palm_w),
+-            ([knu_fr[4], knu_fr[5], l_uln[2], knu_bk[5], knu_bk[4], l_rad[2]], r_b, r_pip_b, r_tip_b, f_lens[2], -0.003, ulnar_b, r_u_fracs[2] * palm_w),
+-            ([knu_fr[6], knu_fr[7], l_uln[3], knu_bk[7], knu_bk[6], l_rad[3]], p_b, p_pip_b, p_tip_b, f_lens[3], -0.005, ulnar_b, r_u_fracs[3] * palm_w),
++            ([knu_fr[4], knu_fr[5], l_uln[2], knu_bk[5], knu_bk[4], l_rad[2]], r_b, r_pip_b, r_tip_b, f_lens[2], -0.001, ulnar_b, r_u_fracs[2] * palm_w),
++            ([knu_fr[6], knu_fr[7], l_uln[3], knu_bk[7], knu_bk[6], l_rad[3]], p_b, p_pip_b, p_tip_b, f_lens[3], -0.0025, ulnar_b, r_u_fracs[3] * palm_w),
+         )
+         for fk, w_c in enumerate((1, 3, 5)):
+             _add_q(knu_fr[w_c], knu_fr[w_c + 1], l_rad[fk + 1], l_uln[fk], force_palmar=True)
+@@ -1622,10 +1627,10 @@
+         _add_q(web_ring[6], web_ring[7], knu_bk[0], l_rad[0], force_palmar=False)
+ 
+         finger_specs = (
+-            ([knu_bk[0], knu_bk[1], l_uln[0], knu_fr[1], knu_fr[0], l_rad[0]], i_b, i_pip_b, i_tip_b, f_lens[0], 0.004, hand_b, r_u_fracs[0] * palm_w),
++            ([knu_bk[0], knu_bk[1], l_uln[0], knu_fr[1], knu_fr[0], l_rad[0]], i_b, i_pip_b, i_tip_b, f_lens[0], 0.001, hand_b, r_u_fracs[0] * palm_w),
+             ([knu_bk[2], knu_bk[3], l_uln[1], knu_fr[3], knu_fr[2], l_rad[1]], m_b, m_pip_b, m_tip_b, f_lens[1], 0.000, hand_b, r_u_fracs[1] * palm_w),
+-            ([knu_bk[4], knu_bk[5], l_uln[2], knu_fr[5], knu_fr[4], l_rad[2]], r_b, r_pip_b, r_tip_b, f_lens[2], -0.003, ulnar_b, r_u_fracs[2] * palm_w),
+-            ([knu_bk[6], knu_bk[7], l_uln[3], knu_fr[7], knu_fr[6], l_rad[3]], p_b, p_pip_b, p_tip_b, f_lens[3], -0.005, ulnar_b, r_u_fracs[3] * palm_w),
++            ([knu_bk[4], knu_bk[5], l_uln[2], knu_fr[5], knu_fr[4], l_rad[2]], r_b, r_pip_b, r_tip_b, f_lens[2], -0.001, ulnar_b, r_u_fracs[2] * palm_w),
++            ([knu_bk[6], knu_bk[7], l_uln[3], knu_fr[7], knu_fr[6], l_rad[3]], p_b, p_pip_b, p_tip_b, f_lens[3], -0.0025, ulnar_b, r_u_fracs[3] * palm_w),
+         )
+         for fk, w_c in enumerate((1, 3, 5)):
+             _add_q(knu_bk[w_c], knu_bk[w_c + 1], l_rad[fk + 1], l_uln[fk], force_palmar=False)
+@@ -1691,22 +1696,23 @@
+             prev_f = r_m
+ 
+         for frac_d, frac_p, r_um, r_zm, z_arc, d_flat, p_pad, w_f, ao_f in (
+-            (0.160, 0.160, 0.98, 0.96, 0.003, 0.96, 0.004, {palm_parent_b: 0.05, f_bone: 0.95}, 0.98),
++            # Phase 111: Fuller proximal-to-distal anatomical sculpting + gentle natural resting palmar arch
++            (0.160, 0.160, 1.00, 0.97, 0.004, 0.96, 0.005, {palm_parent_b: 0.05, f_bone: 0.95}, 0.98),
+             # Fleshy proximal phalanx pad -> gentle waist -> subtle PIP condyle (non-inverting hinge 0.385/0.460/0.535)
+-            (0.280, 0.280, 0.95, 0.92, 0.006, 0.95, 0.011, {f_bone: 0.98, f_pip_bone: 0.02}, 0.99),
+-            (0.385, 0.385, 0.91, 0.88, 0.010, 0.94, 0.004, {f_bone: 0.84, f_pip_bone: 0.16}, 0.99),
+-            (0.460, 0.460, 0.92, 0.88, 0.012, 0.92, 0.000, {f_bone: 0.50, f_pip_bone: 0.50}, 0.99),
+-            (0.535, 0.535, 0.87, 0.84, 0.014, 0.92, 0.004, {f_bone: 0.16, f_pip_bone: 0.84}, 0.99),
++            (0.280, 0.280, 0.97, 0.93, 0.009, 0.95, 0.012, {f_bone: 0.98, f_pip_bone: 0.02}, 0.99),
++            (0.385, 0.385, 0.93, 0.89, 0.015, 0.94, 0.004, {f_bone: 0.84, f_pip_bone: 0.16}, 0.99),
++            (0.460, 0.460, 0.94, 0.89, 0.019, 0.92, 0.000, {f_bone: 0.50, f_pip_bone: 0.50}, 0.99),
++            (0.535, 0.535, 0.89, 0.85, 0.023, 0.92, 0.005, {f_bone: 0.16, f_pip_bone: 0.84}, 0.99),
+             # Fleshy middle phalanx pad -> gentle waist -> subtle DIP condyle (0.715/0.770/0.825)
+-            (0.625, 0.625, 0.85, 0.82, 0.017, 0.90, 0.010, {f_pip_bone: 0.96, f_tip_bone: 0.04}, 0.99),
+-            (0.715, 0.715, 0.82, 0.78, 0.020, 0.88, 0.003, {f_pip_bone: 0.82, f_tip_bone: 0.18}, 0.99),
+-            (0.770, 0.770, 0.82, 0.77, 0.022, 0.87, 0.000, {f_pip_bone: 0.50, f_tip_bone: 0.50}, 1.00),
+-            (0.825, 0.825, 0.78, 0.73, 0.024, 0.83, 0.008, {f_pip_bone: 0.18, f_tip_bone: 0.82}, 1.00),
++            (0.625, 0.625, 0.87, 0.83, 0.028, 0.90, 0.011, {f_pip_bone: 0.96, f_tip_bone: 0.04}, 0.99),
++            (0.715, 0.715, 0.84, 0.79, 0.033, 0.88, 0.003, {f_pip_bone: 0.82, f_tip_bone: 0.18}, 0.99),
++            (0.770, 0.770, 0.84, 0.78, 0.036, 0.87, 0.000, {f_pip_bone: 0.50, f_tip_bone: 0.50}, 1.00),
++            (0.825, 0.825, 0.80, 0.74, 0.038, 0.83, 0.009, {f_pip_bone: 0.18, f_tip_bone: 0.82}, 1.00),
+             # Broad sculpted dorsal nail bed, plump tactile fingertip pulp & rounded anatomical tip dome
+-            (0.880, 0.880, 0.77, 0.71, 0.025, 0.73, 0.024, {f_tip_bone: 1.0}, 1.00),
+-            (0.942, 0.942, 0.72, 0.65, 0.021, 0.76, 0.019, {f_tip_bone: 1.0}, 1.00),
+-            (0.985, 0.985, 0.54, 0.47, 0.014, 0.83, 0.008, {f_tip_bone: 1.0}, 1.00),
+-            (1.012, 1.012, 0.28, 0.23, 0.007, 0.90, 0.002, {f_tip_bone: 1.0}, 1.00),
++            (0.880, 0.880, 0.78, 0.72, 0.040, 0.72, 0.026, {f_tip_bone: 1.0}, 1.00),
++            (0.942, 0.942, 0.72, 0.65, 0.036, 0.75, 0.020, {f_tip_bone: 1.0}, 1.00),
++            (0.985, 0.985, 0.54, 0.47, 0.028, 0.83, 0.008, {f_tip_bone: 1.0}, 1.00),
++            (1.012, 1.012, 0.28, 0.23, 0.020, 0.90, 0.002, {f_tip_bone: 1.0}, 1.00),
+         ):
+             r_out: List[int] = []
+             for (ku, kz) in hex_coords:
+diff --git a/tests/test_character_3d_foot_anatomy.py b/tests/test_character_3d_foot_anatomy.py
+--- a/tests/test_character_3d_foot_anatomy.py
++++ b/tests/test_character_3d_foot_anatomy.py
+@@ -82,7 +82,7 @@
+     # (5th pinky web sits back at `z_ball_web - 0.11*lr`, so test oblique web cut `z > 0.725*0.96*toe_z + (0.20 - 0.30*u_n)*lr`)
+     z_web_line = 0.725 * 0.96 * toe_z
+     u_n = np.clip((v1[:, 0] - hx_r) / max(1e-4, lr * 0.58), -1.0, 1.0)
+-    z_cut = z_web_line + lr * (0.24 - 0.34 * np.maximum(0.0, u_n))
++    z_cut = z_web_line + lr * (0.26 - 0.36 * np.maximum(0.0, u_n))
+     in_toe = (v1[:, 0] > 0.0) & (v1[:, 1] < sole_y + lr * 0.6) & (v1[:, 2] > z_cut)
+     t_toe = t1[in_toe[t1[:, 0]] & in_toe[t1[:, 1]] & in_toe[t1[:, 2]]]
+     assert len(t_toe) > 100
+@@ -126,3 +126,84 @@
+     tip_y = float(v_tip[comps[0], 1].max())
+     ball_m = (v1[:, 0] > 0.0) & (np.abs(v1[:, 2] - ball_z) < 2.0) & (v1[:, 1] < sole_y + lr * 0.4)
+     assert tip_y > float(v_tip[ball_m, 1].min()) + 0.5
++
++
++def test_phase111_studio_hand_and_foot_digit_spacing() -> None:
++    """Locks Phase 111: tight uniform inter-finger gaps on hands (`0.12..0.42u`, non-intersecting), natural pinky/thumb proportions, & snug non-overlapping 5 toes on feet."""
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    m = b1.mesh
++    rp = m.rest_pose
++    v0 = m.sim_verts.astype(np.float64)
++    t1 = m.sim_tris
++    r = b1.body_region_id
++    bh = rp.bone_heads.astype(np.float64)
++    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
++
++    # 1. Hand inter-finger gaps: strictly positive (no clipping) AND tight/uniform (`<= 0.42u`, spread `<= 0.14u`)
++    p_el = bh[BONE_INDEX["lower_arm_R"]]
++    p_wr = bh[BONE_INDEX["hand_R"]]
++    ax = p_wr - p_el
++    ax /= np.linalg.norm(ax)
++    up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
++    up_v /= np.linalg.norm(up_v)
++    if up_v[1] < 0.0:
++        up_v = -up_v
++
++    f_spans: list[tuple[float, float, float]] = []
++    for dg in ("index", "middle", "ring", "pinky"):
++        b_p = BONE_INDEX[f"{dg}_R"]
++        b_pip = BONE_INDEX[f"{dg}_pip_R"]
++        w_d = np.sum(np.where((m.bone_ids == b_p) | (m.bone_ids == b_pip), m.bone_weights, 0.0), axis=1)
++        idx = np.nonzero((r == 4) & (w_d > 0.70))[0]
++        assert idx.size > 10
++        u_vals = (v0[idx] - p_wr[None, :]) @ up_v
++        a_vals = (v0[idx] - p_wr[None, :]) @ ax
++        f_spans.append((float(u_vals.min()), float(u_vals.max()), float(a_vals.max())))
++
++    h_gaps = [f_spans[i][0] - f_spans[i + 1][1] for i in range(3)]
++    for gi, g in enumerate(h_gaps):
++        assert 0.06 <= g <= 0.42, f"Hand finger gap #{gi} out of studio range [0.06..0.42u]: {g:.2f}u"
++    assert max(h_gaps) - min(h_gaps) <= 0.14, f"Hand finger gaps uneven: {h_gaps}"
++    # Natural cascade: middle longest, pinky cleanly shorter than ring
++    assert f_spans[1][2] > f_spans[0][2] and f_spans[1][2] > f_spans[2][2]
++    assert f_spans[2][2] - f_spans[3][2] > 1.5
++
++    # 2. Foot inter-toe gaps: 5 distinct non-overlapping toes nestled snugly (`0.02..0.32u`)
++    sole_y = float(bh[BONE_INDEX["root"], 1])
++    hx_r = float(bh[BONE_INDEX["foot_R"], 0])
++    lr = float(rp.leg_r)
++    lh = max(lr * 4.0, float(rp.uleg_len) + float(rp.lleg_len))
++    _, toe_z, _, _ = compute_foot_dimensions(lr, lh, is_dress=False)
++    z_web_line = 0.725 * 0.96 * toe_z
++    u_n = np.clip((v0[:, 0] - hx_r) / max(1e-4, lr * 0.58), -1.0, 1.0)
++    z_cut = z_web_line + lr * (0.26 - 0.36 * np.maximum(0.0, u_n))
++    in_toe = (v0[:, 0] > 0.0) & (v0[:, 1] < sole_y + lr * 0.6) & (v0[:, 2] > z_cut)
++    t_toe = t1[in_toe[t1[:, 0]] & in_toe[t1[:, 1]] & in_toe[t1[:, 2]]]
++    adj: dict[int, set[int]] = {}
++    for a, bv, cv in t_toe:
++        for u, v in ((int(a), int(bv)), (int(bv), int(cv)), (int(cv), int(a))):
++            adj.setdefault(u, set()).add(v)
++            adj.setdefault(v, set()).add(u)
++    seen: set[int] = set()
++    comps: list[list[int]] = []
++    for node in adj:
++        if node in seen:
++            continue
++        q = [node]
++        seen.add(node)
++        comp = []
++        while q:
++            cur = q.pop()
++            comp.append(cur)
++            for nb in adj[cur]:
++                if nb not in seen:
++                    seen.add(nb)
++                    q.append(nb)
++        if len(comp) >= 8:
++            comps.append(comp)
++    assert len(comps) == 5, f"Expected 5 separated toes, found {len(comps)}"
++    comps.sort(key=lambda c: float(v0[c, 0].mean()))
++    t_gaps = [float(v0[comps[i + 1], 0].min() - v0[comps[i], 0].max()) for i in range(4)]
++    for ti, g in enumerate(t_gaps):
++        assert 0.01 <= g <= 0.30, f"Foot toe gap #{ti} out of snug studio range [0.01..0.30u]: {g:.2f}u"

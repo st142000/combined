@@ -97,6 +97,7 @@ from .volumetric_flesh import (
     build_body_volumetric_flesh,
     evaluate_live_volumetric_flesh_anchors,
 )
+from .nails import Nails3DData, build_nails_3d
 from .skinning import (
     compute_normals_numba,
     compute_rest_edge_avg_numba,
@@ -226,6 +227,7 @@ class BareBodyData:
     rbf_psd: Optional[RBFPoseSpaceData] = None
     bone_colliders: Optional[BoneColliderData] = None
     volumetric_flesh: Optional[VolumetricFleshData] = None
+    nails_data: Optional[Nails3DData] = None
 
 
 def _torso_ring_16_coords(
@@ -263,6 +265,143 @@ def _torso_ring_16_coords(
             rz += eval_posterior_glute_relief(c, abs(s), td_back, glute_amp, cleft_amp)
         pts.append((float(rx), float(y), float(rz + z_shift)))
     return pts
+
+
+def _apply_studio_upper_torso_sculpt(
+    sim_verts: np.ndarray,
+    body_region_id: np.ndarray,
+    rest: SkeletonRestPose,
+    config: Optional[Any],
+    sh_x_hyb: float,
+    y_sh_top: float,
+    y_nk_base: float,
+    td_base: float,
+) -> np.ndarray:
+    """
+    Phase 113 Studio-Grade Upper-Torso, Clavicle, Chest & Shoulder Anatomical Micro-Sculpt.
+
+    Adds subtle, Pixar/Disney-grade skeletal & muscular surface landmarks on L1/L2 bare torsos
+    while guaranteeing:
+      - Exact 0.000000u displacement on the welded 3D head/neck seam (`r == 5` or `y >= y_nk_base - 0.012*th`).
+      - Exact 0.000000u displacement below the ribcage (`y <= 0.0`) so waist, pelvis, & glutes stay untouched.
+      - Archetype-calibrated subtlety (crisp on `athlete`, balanced on `businessman`, delicate on `woman_leader`/`child`).
+    """
+    th = max(20.0, float(rest.torso_h))
+    tw = max(20.0, float(rest.torso_w))
+    ar = max(2.5, float(rest.arm_r))
+    ul = max(10.0, float(rest.uarm_len))
+
+    cid = str(getattr(config, "character_id", "") or "").lower() if config is not None else ""
+    bt_val = str(getattr(getattr(config, "body_type", None), "value", "")).lower() if config is not None else ""
+    gender_s = str(getattr(config, "gender", "") or "").lower() if config is not None else ""
+    is_child = (cid == "child") or (bt_val == "child")
+    is_fem = gender_s in ("female", "woman", "f") or cid in ("woman_leader", "flavia", "female")
+    is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
+
+    sc_a = 0.36 if is_child else (0.64 if is_fem else (1.22 if is_ath else 1.00))
+    sc_pec = 0.32 if is_child else (0.45 if is_fem else (1.26 if is_ath else 1.00))
+
+    v = sim_verts.astype(np.float64).copy()
+    x = v[:, 0]
+    y = v[:, 1]
+    z = v[:, 2]
+    ax_abs = np.abs(x)
+
+    y_cut_hi = y_nk_base - th * 0.012
+    u_hi = np.clip((y_cut_hi - y) / max(1e-4, th * 0.036), 0.0, 1.0)
+    w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
+    u_lo = np.clip(y / max(1e-4, th * 0.08), 0.0, 1.0)
+    w_lo = u_lo * u_lo * (3.0 - 2.0 * u_lo)
+    w_tor = np.where((body_region_id == 0) & (y > 0.0) & (y < y_cut_hi), w_hi * w_lo, 0.0)
+
+    dz = np.zeros(len(v), dtype=np.float64)
+    dy = np.zeros(len(v), dtype=np.float64)
+    dx = np.zeros(len(v), dtype=np.float64)
+
+    u_ant = np.clip((z - td_base * 0.04) / max(1e-4, td_base * 0.14), 0.0, 1.0)
+    w_ant = u_ant * u_ant * (3.0 - 2.0 * u_ant)
+    u_post = np.clip((-z - td_base * 0.04) / max(1e-4, td_base * 0.14), 0.0, 1.0)
+    w_post = u_post * u_post * (3.0 - 2.0 * u_post)
+
+    # 1. Suprasternal (Jugular) Notch Pit (`x = 0, y = 0.434*th, z > 0`)
+    g_notch = np.exp(-0.5 * ((x / max(1e-4, tw * 0.068)) ** 2 + ((y - th * 0.434) / max(1e-4, th * 0.030)) ** 2))
+    dz -= (td_base * 0.036 * sc_a) * g_notch * w_ant * w_tor
+
+    # 2. Sternocleidomastoid (SCM) V-Columns rising from suprasternal notch to lateral neck
+    t_scm = np.clip((y - th * 0.432) / max(1e-4, th * 0.072), 0.0, 1.0)
+    x_scm = tw * (0.028 + 0.098 * t_scm)
+    w_scm_y = np.sin(math.pi * t_scm) * np.where((y > th * 0.432) & (y < th * 0.504), 1.0, 0.0)
+    g_scm = np.exp(-0.5 * (((ax_abs - x_scm) / max(1e-4, tw * 0.036)) ** 2)) * w_scm_y
+    dz += (td_base * 0.022 * sc_a) * g_scm * w_ant * w_tor
+
+    # 3. S-Curved Clavicles + Supraclavicular Fossa + Subclavicular / Deltopectoral Groove
+    u_cl = np.clip((ax_abs - tw * 0.045) / max(1e-4, sh_x_hyb * 0.90 - tw * 0.045), 0.0, 1.0)
+    w_cl_x = np.sin(math.pi * u_cl) * np.where((ax_abs > tw * 0.045) & (ax_abs < sh_x_hyb * 0.94), 1.0, 0.0)
+    y_cl = th * 0.434 + (y_sh_top - th * 0.434) * (0.72 * (u_cl ** 1.12))
+    s_curve_m = 1.0 - 0.30 * (u_cl ** 1.5)
+    g_cl_ridge = np.exp(-0.5 * (((y - y_cl) / max(1e-4, th * 0.022)) ** 2)) * w_cl_x
+    dz += (td_base * 0.034 * sc_a) * s_curve_m * g_cl_ridge * w_ant * w_tor
+    dy += (th * 0.0045 * sc_a) * g_cl_ridge * w_ant * w_tor
+    g_suprac = np.exp(-0.5 * (((y - (y_cl + th * 0.032)) / max(1e-4, th * 0.024)) ** 2)) * w_cl_x
+    dz -= (td_base * 0.020 * sc_a) * g_suprac * w_ant * w_tor
+    t_dp = np.clip((y - th * 0.23) / max(1e-4, th * 0.21), 0.0, 1.0)
+    x_dp = sh_x_hyb * (0.94 - 0.28 * t_dp)
+    w_dp_y = np.sin(math.pi * t_dp) * np.where((y > th * 0.23) & (y < th * 0.44), 1.0, 0.0)
+    g_dp = np.exp(-0.5 * (((ax_abs - x_dp) / max(1e-4, tw * 0.055)) ** 2)) * w_dp_y
+    dz -= (td_base * 0.025 * sc_a) * g_dp * w_ant * w_tor
+
+    # 4. Pectoralis Major Plane, Subtle Sternal Valley & Soft Infrapectoral Border
+    g_stern = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.27) / max(1e-4, th * 0.115)) ** 2))
+    dz -= (td_base * 0.022 * sc_pec) * g_stern * w_ant * w_tor
+    g_pec_lobe = (
+        np.exp(-0.5 * (((ax_abs - tw * 0.205) / max(1e-4, tw * 0.125)) ** 2))
+        * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.088)) ** 2))
+    )
+    dz += (td_base * 0.032 * sc_pec) * g_pec_lobe * w_ant * w_tor
+    g_subpec = (
+        np.exp(-0.5 * (((ax_abs - tw * 0.19) / max(1e-4, tw * 0.135)) ** 2))
+        * np.exp(-0.5 * (((y - th * 0.145) / max(1e-4, th * 0.036)) ** 2))
+    )
+    dz -= (td_base * 0.019 * sc_pec) * g_subpec * w_ant * w_tor
+
+    # 5. Upper Back: Thoracic Spinal Furrow, Scapular Wing Planes & C7 Prominence
+    g_sp_fur = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.23) / max(1e-4, th * 0.165)) ** 2))
+    dz += (td_base * 0.022 * sc_a) * g_sp_fur * w_post * w_tor
+    g_scap = (
+        np.exp(-0.5 * (((ax_abs - tw * 0.20) / max(1e-4, tw * 0.105)) ** 2))
+        * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.105)) ** 2))
+    )
+    dz -= (td_base * 0.024 * sc_a) * g_scap * w_post * w_tor
+    g_c7 = np.exp(-0.5 * ((x / max(1e-4, tw * 0.058)) ** 2 + ((y - th * 0.476) / max(1e-4, th * 0.024)) ** 2))
+    dz -= (td_base * 0.013 * sc_a) * g_c7 * w_post * w_tor
+
+    v[:, 0] += dx
+    v[:, 1] += dy
+    v[:, 2] += dz
+
+    # 6. Teardrop Deltoid Cap Fullness on Proximal Upper Arms (`region 1/2`)
+    for is_l_d, reg_d, uk_d in ((True, 1, "upper_arm_L"), (False, 2, "upper_arm_R")):
+        m_arm_v = (body_region_id == reg_d)
+        if not np.any(m_arm_v):
+            continue
+        sh_p = rest.bone_heads[BONE_INDEX[uk_d]].astype(np.float64)
+        ax_u, up_u, _ = _arm_ring_frame(rest.bone_dirs[BONE_INDEX[uk_d]], is_left=is_l_d)
+        idx_a = np.nonzero(m_arm_v)[0]
+        rel = v[idx_a] - sh_p[None, :]
+        s_u = rel @ ax_u
+        u_u = rel @ up_u
+        g_ds = np.exp(-0.5 * (((s_u - ul * 0.19) / max(1e-4, ul * 0.12)) ** 2))
+        u_du = np.clip((u_u + ar * 0.15) / max(1e-4, ar * 0.90), 0.0, 1.0)
+        w_du = u_du * u_du * (3.0 - 2.0 * u_du)
+        u_p0 = np.clip((s_u - ul * 0.02) / max(1e-4, ul * 0.09), 0.0, 1.0)
+        w_p0 = u_p0 * u_p0 * (3.0 - 2.0 * u_p0)
+        w_delt = g_ds * w_du * w_p0 * sc_a
+        rad_dir = rel - s_u[:, None] * ax_u[None, :]
+        rad_n = np.linalg.norm(rad_dir, axis=1, keepdims=True)
+        rad_dir = rad_dir / np.maximum(1e-6, rad_n)
+        v[idx_a] += rad_dir * ((ar * 0.048) * w_delt)[:, None]
+
+    return v.astype(np.float32)
 
 
 def _arm_ring_12_angles(is_plus_x: bool) -> List[Tuple[float, float]]:
@@ -1428,8 +1567,8 @@ def build_bare_anatomical_body(
             smp = anat_profile.eval_at_y(y_s)
             torso_levels.append((smp.y, smp.rx, smp.z_front, smp.z_back, pec_s, yn_s, smp.z_shift))
             torso_glute_amps.append((smp.glute_amp, smp.cleft_amp))
-        torso_levels.append((sh_y_hyb, sh_x_hyb * 0.930 * cc_t, td_base * 0.460, td_base * 0.465, 0.26, 0.90, -td_base * 0.022))
-        torso_levels.append((y_sh_top, sh_x_hyb * 0.915 * cc_t, td_base * 0.365, td_base * 0.390, 0.00, 1.00, -td_base * 0.016))
+        torso_levels.append((sh_y_hyb, sh_x_hyb * 0.930 * cc_t, td_base * 0.440, td_base * 0.462, 0.20, 0.90, -td_base * 0.022))
+        torso_levels.append((y_sh_top, sh_x_hyb * 0.915 * cc_t, td_base * 0.320, td_base * 0.382, 0.00, 1.00, -td_base * 0.016))
         torso_glute_amps.extend([(0.0, 0.0), (0.0, 0.0)])
     else:
         torso_levels = [
@@ -1439,8 +1578,8 @@ def build_bare_anatomical_body(
             (-th * 0.14,  hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
             (th * 0.06,   hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
             (axilla_y,    sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
-            (sh_y_hyb,    sh_x_hyb * 0.930 * cc_t, td_base * 0.460,       td_base * 0.465,      0.26, 0.90, -td_base * 0.022),
-            (y_sh_top,    sh_x_hyb * 0.915 * cc_t, td_base * 0.365,       td_base * 0.390,      0.00, 1.00, -td_base * 0.016),
+            (sh_y_hyb,    sh_x_hyb * 0.930 * cc_t, td_base * 0.440,       td_base * 0.462,      0.20, 0.90, -td_base * 0.022),
+            (y_sh_top,    sh_x_hyb * 0.915 * cc_t, td_base * 0.320,       td_base * 0.382,      0.00, 1.00, -td_base * 0.016),
         ]
 
     builder = _QuadCageBuilder()
@@ -1480,18 +1619,31 @@ def build_bare_anatomical_body(
                     new_c.append((px, py, pz))
             coords = new_c
         elif r_i == 7:
-            z_top_d = ar * 0.68
+            # Phase 113: True ~20-deg forward-tilted thoracic inlet (suprasternal notch lower than C7!)
+            # Eliminates the convex balloon dome between chest & throat while anchoring the S-curved clavicles!
+            z_top_d = ar * 0.66
             z_top_s = ar * 0.42
+            y_notch_f = th * 0.436
+            y_clav_f = th * 0.448
+            y_c7_b = th * 0.476
+            y_trap_b = th * 0.468
             y_sh_mid = 0.50 * (col_side_y + y_sh_top)
             new_c = []
             for ci, (px, py, pz) in enumerate(coords):
-                if ci in (0, 8):
-                    new_c.append((px, top_c_y, td_base * (0.375 if ci == 0 else -0.395)))
-                elif ci in (1, 7, 9, 15):
-                    new_c.append((px, 0.55 * col_side_y + 0.45 * y_sh_mid, td_base * (0.345 if ci in (1, 15) else -0.360)))
-                elif ci in (2, 6, 10, 14):
-                    pz_n = math.copysign(min(max(abs(pz), z_top_d), td_base * 0.35), pz)
-                    new_c.append((px, 0.68 * py + 0.32 * y_sh_mid, pz_n))
+                if ci == 0:
+                    new_c.append((px, y_notch_f, td_base * 0.312))
+                elif ci == 8:
+                    new_c.append((px, y_c7_b, -td_base * 0.382))
+                elif ci in (1, 15):
+                    new_c.append((px, y_clav_f, td_base * 0.318))
+                elif ci in (7, 9):
+                    new_c.append((px, y_trap_b, -td_base * 0.354))
+                elif ci in (2, 14):
+                    pz_n = min(max(abs(pz), z_top_d), td_base * 0.335)
+                    new_c.append((px, 0.62 * py + 0.38 * y_clav_f, pz_n))
+                elif ci in (6, 10):
+                    pz_n = -min(max(abs(pz), z_top_d), td_base * 0.345)
+                    new_c.append((px, 0.66 * py + 0.34 * y_sh_mid, pz_n))
                 elif ci in (3, 5, 11, 13):
                     pz_n = math.copysign(min(abs(pz), z_top_s), pz)
                     new_c.append((px, py, pz_n))
@@ -1561,17 +1713,17 @@ def build_bare_anatomical_body(
     # Plumb-aligned anatomical cervical sweep (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`):
     # neck base sits slightly posterior over C7/upper thoracic spine and rises cleanly under the mandible!
     nk_zc_top = compute_neck_z_center(tw_2d, config)
-    trap_rx = min(sh_x_hyb * 0.60, nk_r_x * 1.32)
-    z_f_top = td_base * 0.375
-    z_b_top = td_base * 0.395
+    trap_rx = min(sh_x_hyb * 0.63, nk_r_x * 1.38)
+    z_f_top = td_base * 0.312
+    z_b_top = td_base * 0.382
     if config is not None and bool(getattr(config, "head_3d", False)):
         # Seat lower cervical C7 column posteriorly over the thoracic spine so anterior throat stays cleanly behind
         # the mandible/chin across all builds (including stocky athlete) with a crisp submental shelf!
         nk_zc_trap = nk_zc_top - nk_r_z * 0.48
         nk_zc_base = nk_zc_top - nk_r_z * 0.42
         nk_zc_mid = nk_zc_top - nk_r_z * 0.18
-        z_f_base_3d = min(z_f_top * 0.70, nk_zc_top + nk_r_z * 0.52)
-        z_f_trap_3d = 0.48 * z_f_top + 0.52 * z_f_base_3d
+        z_f_base_3d = min(td_base * 0.262, nk_zc_top + nk_r_z * 0.52)
+        z_f_trap_3d = 0.36 * z_f_top + 0.64 * z_f_base_3d
         trap_rz_f = max(nk_r_z * 0.94, z_f_trap_3d - nk_zc_trap)
         nb_zc_eff = min(nk_zc_base, z_f_base_3d - nk_r_z * 0.94)
         nb_rz_f = max(nk_r_z * 0.94, z_f_base_3d - nb_zc_eff)
@@ -1605,12 +1757,28 @@ def build_bare_anatomical_body(
         dtype=np.float32,
     )
 
-    ring_trap = [
-        builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.88, BONE_INDEX["neck"]: 0.12}, tether=1.00, ao=1.00)
-        for pt in _torso_ring_16_coords(
-            y_trap, trap_rx, trap_rz_f, trap_rz_b, pec=0.0, exp_p=2.0, z_shift=nk_zc_trap,
+    # Phase 113: Tilt `ring_trap` along the anterior-posterior thoracic inlet (`front=0.474*th, side=0.486*th, back=0.495*th`)
+    # and bridge lateral trapezius vertices smoothly to `clavicle_L/R` (14-24%) for crease-free overhead raises!
+    _trap_coords_raw = _torso_ring_16_coords(
+        y_trap, trap_rx, trap_rz_f, trap_rz_b, pec=0.0, exp_p=2.0, z_shift=nk_zc_trap,
+    )
+    ring_trap = []
+    for _ci_t, (_tx, _ty, _tz) in enumerate(_trap_coords_raw):
+        _c_t = math.cos(_ci_t * (2.0 * math.pi / 16.0))
+        _ty_tilt = th * (0.486 - 0.012 * _c_t)
+        if _ci_t in (3, 4, 5):
+            _w_tr_v = {BONE_INDEX["spine_chest"]: 0.64, BONE_INDEX["neck"]: 0.12, BONE_INDEX["clavicle_R"]: 0.24}
+        elif _ci_t in (2, 6):
+            _w_tr_v = {BONE_INDEX["spine_chest"]: 0.72, BONE_INDEX["neck"]: 0.14, BONE_INDEX["clavicle_R"]: 0.14}
+        elif _ci_t in (11, 12, 13):
+            _w_tr_v = {BONE_INDEX["spine_chest"]: 0.64, BONE_INDEX["neck"]: 0.12, BONE_INDEX["clavicle_L"]: 0.24}
+        elif _ci_t in (10, 14):
+            _w_tr_v = {BONE_INDEX["spine_chest"]: 0.72, BONE_INDEX["neck"]: 0.14, BONE_INDEX["clavicle_L"]: 0.14}
+        else:
+            _w_tr_v = {BONE_INDEX["spine_chest"]: 0.86, BONE_INDEX["neck"]: 0.14}
+        ring_trap.append(
+            builder.add_vert((_tx, _ty_tilt, _tz), _w_tr_v, tether=1.00, ao=1.00)
         )
-    ]
     ring_nk_base = [
         builder.add_vert(pt, {BONE_INDEX["spine_chest"]: 0.45, BONE_INDEX["neck"]: 0.55}, tether=1.00, ao=1.00)
         for pt in _torso_ring_16_coords(
@@ -1822,9 +1990,9 @@ def build_bare_anatomical_body(
         max_p_proj = max(float(np.dot(pt - sh_pos, ax)) for pt in portal_pts)
         d_delt = max(ul * 0.22, min(ul * 0.34, max_p_proj + ar * 0.28))
         delt_c = sh_pos + ax * d_delt
-        rt_d = ar * (0.98 + 0.03 * m_arm)
-        rb_d = ar * (0.87 + 0.015 * m_arm)
-        rz_d = ar * (0.92 + 0.02 * m_arm)
+        rt_d = ar * (1.01 + 0.04 * m_arm)
+        rb_d = ar * (0.88 + 0.018 * m_arm)
+        rz_d = ar * (0.94 + 0.025 * m_arm)
         delt_pts = [
             delt_c + up_v * (ku * (rt_d if ku >= 0.0 else rb_d)) + fwd_z * (kz * rz_d)
             for (ku, kz) in ang12
@@ -2109,6 +2277,29 @@ def build_bare_anatomical_body(
             nbr_flat.extend(sorted(s_nb))
         nbr_offsets[n_sv] = len(nbr_flat)
         nbr_indices = np.asarray(nbr_flat, dtype=np.int32)
+
+        # Phase 113: Studio upper-torso, clavicle, chest, SCM, & deltoid micro-sculpt on bare L1 cage
+        # (automatically inherited by OpenSubdiv L2 limit surface with exact 0.000000u Rest drift & untouched head seam!)
+        if compute_deform_state and lvl_i >= 1 and (include_legs or is_bare_body):
+            _v_reg_pre = np.zeros(n_sv, dtype=np.int32)
+            _sv_pre = mesh.sim_verts
+            _b0_pre = mesh.bone_ids[:, 0]
+            _l_arm_b = {BONE_INDEX[k] for k in ("upper_arm_L", "upper_arm_twist_L", "lower_arm_L", "forearm_twist_L", "forearm_twist_dist_L", "elbow_helper_L", "deltoid_helper_L")}
+            _r_arm_b = {BONE_INDEX[k] for k in ("upper_arm_R", "upper_arm_twist_R", "lower_arm_R", "forearm_twist_R", "forearm_twist_dist_R", "elbow_helper_R", "deltoid_helper_R")}
+            for _vi_s in range(n_sv):
+                _bi_s = int(_b0_pre[_vi_s])
+                if _bi_s in _l_arm_b and float(_sv_pre[_vi_s, 0]) < -sh_x_hyb * 0.88:
+                    _v_reg_pre[_vi_s] = 1
+                elif _bi_s in _r_arm_b and float(_sv_pre[_vi_s, 0]) > sh_x_hyb * 0.88:
+                    _v_reg_pre[_vi_s] = 2
+            if use_welded_head and np.any(is_head_tri):
+                _hd_vidx = np.unique(mesh.sim_tris[is_head_tri].reshape(-1))
+                _v_reg_pre[_hd_vidx] = 5
+            mesh.sim_verts = _apply_studio_upper_torso_sculpt(
+                mesh.sim_verts, _v_reg_pre, rest, config,
+                sh_x_hyb=sh_x_hyb, y_sh_top=y_sh_top, y_nk_base=y_nk_base, td_base=td_base,
+            )
+            mesh.sim_normals = compute_normals_numba(mesh.sim_verts, mesh.sim_tris)
 
         if compute_deform_state:
             h_ids, h_wts = _solve_harmonic_shoulder_weights(
@@ -2812,7 +3003,9 @@ def build_bare_anatomical_body(
     eff_lvl = max(0, min(3, int(subdiv_levels)))
     if eff_lvl <= 1:
         sub_c = _subdivide_catmull_clark(builder) if eff_lvl == 1 else builder
-        return _finalize_body_level(sub_c, eff_lvl, compute_deform_state=True, apply_limit_proj=(eff_lvl == 1))
+        out_b = _finalize_body_level(sub_c, eff_lvl, compute_deform_state=True, apply_limit_proj=(eff_lvl == 1))
+        out_b.nails_data = build_nails_3d(out_b, config, include_foot_nails=bool(include_legs))
+        return out_b
 
     # Phase 100: Pixar Cage-Deform (L1) + Single OpenSubdiv CSR Limit Surface Evaluation (L2+)
     sub_cage = _subdivide_catmull_clark(builder)
@@ -2868,6 +3061,7 @@ def build_bare_anatomical_body(
     fine_b.rbf_psd = osd_cage_b.rbf_psd
     fine_b.bone_colliders = osd_cage_b.bone_colliders
     fine_b.volumetric_flesh = osd_cage_b.volumetric_flesh
+    fine_b.nails_data = build_nails_3d(fine_b, config, include_foot_nails=bool(include_legs))
     return fine_b
 
 

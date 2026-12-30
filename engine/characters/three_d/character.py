@@ -29,6 +29,7 @@ from .head import (
     deform_head_3d_eye_accessories,
 )
 from .legs import ConnectedLegsData, build_connected_legs, deform_connected_legs
+from .nails import Nails3DData, build_nails_3d, deform_nails_3d
 from .ik import (
     ReverseFootTarget,
     solve_arm_ik_3d,
@@ -90,6 +91,8 @@ class DeformedCharacter3D:
     hair_cap_norms: Optional[np.ndarray] = None
     hair_cards_verts: Optional[np.ndarray] = None
     hair_cards_norms: Optional[np.ndarray] = None
+    nails_verts: Optional[np.ndarray] = None
+    nails_norms: Optional[np.ndarray] = None
 
 
 class Character3D:
@@ -853,6 +856,12 @@ class Character3D:
         if use_hair and self._hair is not None:
             hcap_v, hcap_n, hcrd_v, hcrd_n = deform_hair_3d(self._hair, dq_r, dq_d, posed_quats)
 
+        # Phase 112: Barycentric surface-locked 3D sculpted clearcoat fingernails & toenails (all 20 digits)
+        nails_v, nails_n = None, None
+        nd_cur = getattr(self._body, "nails_data", None)
+        if nd_cur is not None and len(nd_cur.rest_verts) > 0:
+            nails_v, nails_n = deform_nails_3d(nd_cur, s_verts, s_norms)
+
         ren_idx = self._body.mesh.render_sim_idx
         return DeformedCharacter3D(
             posed_heads=posed_heads,
@@ -886,6 +895,8 @@ class Character3D:
             hair_cap_norms=hcap_n,
             hair_cards_verts=hcrd_v,
             hair_cards_norms=hcrd_n,
+            nails_verts=nails_v,
+            nails_norms=nails_n,
         )
 
 

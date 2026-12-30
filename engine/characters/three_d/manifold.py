@@ -261,8 +261,9 @@ TILE_UVS: Dict[str, Tuple[float, float]] = {
     "hair_crown": (0.56, 0.80),
 }
 
-_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.82, 0.52, 0.24)
-_THUMB_REST_CANT_DEG: float = 28.0
+# Phase 111: Natural tucked thumb orientation & 34-deg pronated opposition cant
+_THUMB_REST_DIR_COEFFS: Tuple[float, float, float] = (0.86, 0.44, 0.25)
+_THUMB_REST_CANT_DEG: float = 34.0
 
 
 @dataclass(slots=True)
@@ -1413,8 +1414,9 @@ def _append_sculpted_3d_hand(
     th_cmc_pos = wri_pos + ax * (palm_len * 0.03) + up_v * (palm_w * 0.42) + fwd_z * (palm_t * 0.34)
     max_saddle_proj = max(float(np.dot(pv - th_portal_c, th_dir)) for pv in p_th0)
     th_base_c = th_portal_c + th_dir * (max_saddle_proj * 0.36) + fwd_z * (0.14 * palm_t)
-    th_len = 0.68 * W_p
-    th_rad_base = 0.138 * W_p
+    # Phase 111: Realistic anatomical thumb reach (~0.72*W_p) & fuller sculpted thenar/shaft volume
+    th_len = 0.72 * W_p
+    th_rad_base = 0.146 * W_p
 
     th_mcp_pos = th_base_c + th_dir * (0.04 * th_len) + th_fwd * (0.20 * th_rad_base)
     th_ip_pos = th_base_c + th_dir * (0.52 * th_len) + th_fwd * (0.20 * th_rad_base)
@@ -1439,7 +1441,9 @@ def _append_sculpted_3d_hand(
         loc_side = np.cross(th_dir, loc_fwd)
         loc_side /= max(1e-6, float(np.linalg.norm(loc_side)))
         frac_v = 0.5 * (frac_d + frac_p) + 0.5 * (frac_p - frac_d) * c_f
-        z_mod = c_f * (th_rad_base * r_fm) * (d_flat if c_f < -0.2 else 1.0) + p_pad * th_len * max(0.0, c_f)
+        # Subtle anatomical thumb IP dorsal sweep (gentle natural recurve on distal phalanx)
+        recurve_z = -0.024 * th_len * (max(0.0, frac_d - 0.52) / 0.50) ** 1.4
+        z_mod = recurve_z + c_f * (th_rad_base * r_fm) * (d_flat if c_f < -0.2 else 1.0) + p_pad * th_len * max(0.0, c_f)
         return th_base_c + th_dir * (frac_v * th_len) + loc_side * (c_s * th_rad_base * r_sm) + loc_fwd * z_mod
 
     def _add_thumb_q(v0: int, v1: int, v2: int, v3: int) -> None:
@@ -1509,11 +1513,12 @@ def _append_sculpted_3d_hand(
     _add_thumb_q(prev_th[4], prev_th[5], prev_th[0], prev_th[1])
     _add_thumb_q(prev_th[1], prev_th[2], prev_th[3], prev_th[4])
 
-    # Non-crossing 6-gon finger placement: balanced lengths & realistic palmar distal crease offset
-    u_centers = (0.734, 0.223, -0.308, -0.730)
-    r_u_fracs = (0.224, 0.232, 0.220, 0.198)
-    knu_ax_offs = (0.03, 0.06, -0.015, -0.075)
-    f_lens = (0.95 * W_p, 1.04 * W_p, 0.985 * W_p, 0.860 * W_p)
+    # Phase 111: Studio-grade even, close inter-finger spacing (pre-compensated for Catmull-Clark 6-gon shrink!)
+    # & classical anatomical finger length cascade (pinky aligns gracefully with ring DIP crease!)
+    u_centers = (0.722, 0.228, -0.264, -0.720)
+    r_u_fracs = (0.240, 0.248, 0.238, 0.214)
+    knu_ax_offs = (0.028, 0.060, -0.012, -0.082)
+    f_lens = (0.945 * W_p, 1.045 * W_p, 0.975 * W_p, 0.795 * W_p)
     u_cols = tuple(
         uf
         for uc, ruf in zip(u_centers, r_u_fracs)
@@ -1597,10 +1602,10 @@ def _append_sculpted_3d_hand(
         _add_q(web_ring[6], web_ring[7], knu_fr[0], l_rad[0], force_palmar=True)
 
         finger_specs = (
-            ([knu_fr[0], knu_fr[1], l_uln[0], knu_bk[1], knu_bk[0], l_rad[0]], i_b, i_pip_b, i_tip_b, f_lens[0], 0.004, hand_b, r_u_fracs[0] * palm_w),
+            ([knu_fr[0], knu_fr[1], l_uln[0], knu_bk[1], knu_bk[0], l_rad[0]], i_b, i_pip_b, i_tip_b, f_lens[0], 0.001, hand_b, r_u_fracs[0] * palm_w),
             ([knu_fr[2], knu_fr[3], l_uln[1], knu_bk[3], knu_bk[2], l_rad[1]], m_b, m_pip_b, m_tip_b, f_lens[1], 0.000, hand_b, r_u_fracs[1] * palm_w),
-            ([knu_fr[4], knu_fr[5], l_uln[2], knu_bk[5], knu_bk[4], l_rad[2]], r_b, r_pip_b, r_tip_b, f_lens[2], -0.003, ulnar_b, r_u_fracs[2] * palm_w),
-            ([knu_fr[6], knu_fr[7], l_uln[3], knu_bk[7], knu_bk[6], l_rad[3]], p_b, p_pip_b, p_tip_b, f_lens[3], -0.005, ulnar_b, r_u_fracs[3] * palm_w),
+            ([knu_fr[4], knu_fr[5], l_uln[2], knu_bk[5], knu_bk[4], l_rad[2]], r_b, r_pip_b, r_tip_b, f_lens[2], -0.001, ulnar_b, r_u_fracs[2] * palm_w),
+            ([knu_fr[6], knu_fr[7], l_uln[3], knu_bk[7], knu_bk[6], l_rad[3]], p_b, p_pip_b, p_tip_b, f_lens[3], -0.0025, ulnar_b, r_u_fracs[3] * palm_w),
         )
         for fk, w_c in enumerate((1, 3, 5)):
             _add_q(knu_fr[w_c], knu_fr[w_c + 1], l_rad[fk + 1], l_uln[fk], force_palmar=True)
@@ -1622,10 +1627,10 @@ def _append_sculpted_3d_hand(
         _add_q(web_ring[6], web_ring[7], knu_bk[0], l_rad[0], force_palmar=False)
 
         finger_specs = (
-            ([knu_bk[0], knu_bk[1], l_uln[0], knu_fr[1], knu_fr[0], l_rad[0]], i_b, i_pip_b, i_tip_b, f_lens[0], 0.004, hand_b, r_u_fracs[0] * palm_w),
+            ([knu_bk[0], knu_bk[1], l_uln[0], knu_fr[1], knu_fr[0], l_rad[0]], i_b, i_pip_b, i_tip_b, f_lens[0], 0.001, hand_b, r_u_fracs[0] * palm_w),
             ([knu_bk[2], knu_bk[3], l_uln[1], knu_fr[3], knu_fr[2], l_rad[1]], m_b, m_pip_b, m_tip_b, f_lens[1], 0.000, hand_b, r_u_fracs[1] * palm_w),
-            ([knu_bk[4], knu_bk[5], l_uln[2], knu_fr[5], knu_fr[4], l_rad[2]], r_b, r_pip_b, r_tip_b, f_lens[2], -0.003, ulnar_b, r_u_fracs[2] * palm_w),
-            ([knu_bk[6], knu_bk[7], l_uln[3], knu_fr[7], knu_fr[6], l_rad[3]], p_b, p_pip_b, p_tip_b, f_lens[3], -0.005, ulnar_b, r_u_fracs[3] * palm_w),
+            ([knu_bk[4], knu_bk[5], l_uln[2], knu_fr[5], knu_fr[4], l_rad[2]], r_b, r_pip_b, r_tip_b, f_lens[2], -0.001, ulnar_b, r_u_fracs[2] * palm_w),
+            ([knu_bk[6], knu_bk[7], l_uln[3], knu_fr[7], knu_fr[6], l_rad[3]], p_b, p_pip_b, p_tip_b, f_lens[3], -0.0025, ulnar_b, r_u_fracs[3] * palm_w),
         )
         for fk, w_c in enumerate((1, 3, 5)):
             _add_q(knu_bk[w_c], knu_bk[w_c + 1], l_rad[fk + 1], l_uln[fk], force_palmar=False)
@@ -1691,22 +1696,23 @@ def _append_sculpted_3d_hand(
             prev_f = r_m
 
         for frac_d, frac_p, r_um, r_zm, z_arc, d_flat, p_pad, w_f, ao_f in (
-            (0.160, 0.160, 0.98, 0.96, 0.003, 0.96, 0.004, {palm_parent_b: 0.05, f_bone: 0.95}, 0.98),
+            # Phase 111: Fuller proximal-to-distal anatomical sculpting + gentle natural resting palmar arch
+            (0.160, 0.160, 1.00, 0.97, 0.004, 0.96, 0.005, {palm_parent_b: 0.05, f_bone: 0.95}, 0.98),
             # Fleshy proximal phalanx pad -> gentle waist -> subtle PIP condyle (non-inverting hinge 0.385/0.460/0.535)
-            (0.280, 0.280, 0.95, 0.92, 0.006, 0.95, 0.011, {f_bone: 0.98, f_pip_bone: 0.02}, 0.99),
-            (0.385, 0.385, 0.91, 0.88, 0.010, 0.94, 0.004, {f_bone: 0.84, f_pip_bone: 0.16}, 0.99),
-            (0.460, 0.460, 0.92, 0.88, 0.012, 0.92, 0.000, {f_bone: 0.50, f_pip_bone: 0.50}, 0.99),
-            (0.535, 0.535, 0.87, 0.84, 0.014, 0.92, 0.004, {f_bone: 0.16, f_pip_bone: 0.84}, 0.99),
+            (0.280, 0.280, 0.97, 0.93, 0.009, 0.95, 0.012, {f_bone: 0.98, f_pip_bone: 0.02}, 0.99),
+            (0.385, 0.385, 0.93, 0.89, 0.015, 0.94, 0.004, {f_bone: 0.84, f_pip_bone: 0.16}, 0.99),
+            (0.460, 0.460, 0.94, 0.89, 0.019, 0.92, 0.000, {f_bone: 0.50, f_pip_bone: 0.50}, 0.99),
+            (0.535, 0.535, 0.89, 0.85, 0.023, 0.92, 0.005, {f_bone: 0.16, f_pip_bone: 0.84}, 0.99),
             # Fleshy middle phalanx pad -> gentle waist -> subtle DIP condyle (0.715/0.770/0.825)
-            (0.625, 0.625, 0.85, 0.82, 0.017, 0.90, 0.010, {f_pip_bone: 0.96, f_tip_bone: 0.04}, 0.99),
-            (0.715, 0.715, 0.82, 0.78, 0.020, 0.88, 0.003, {f_pip_bone: 0.82, f_tip_bone: 0.18}, 0.99),
-            (0.770, 0.770, 0.82, 0.77, 0.022, 0.87, 0.000, {f_pip_bone: 0.50, f_tip_bone: 0.50}, 1.00),
-            (0.825, 0.825, 0.78, 0.73, 0.024, 0.83, 0.008, {f_pip_bone: 0.18, f_tip_bone: 0.82}, 1.00),
+            (0.625, 0.625, 0.87, 0.83, 0.028, 0.90, 0.011, {f_pip_bone: 0.96, f_tip_bone: 0.04}, 0.99),
+            (0.715, 0.715, 0.84, 0.79, 0.033, 0.88, 0.003, {f_pip_bone: 0.82, f_tip_bone: 0.18}, 0.99),
+            (0.770, 0.770, 0.84, 0.78, 0.036, 0.87, 0.000, {f_pip_bone: 0.50, f_tip_bone: 0.50}, 1.00),
+            (0.825, 0.825, 0.80, 0.74, 0.038, 0.83, 0.009, {f_pip_bone: 0.18, f_tip_bone: 0.82}, 1.00),
             # Broad sculpted dorsal nail bed, plump tactile fingertip pulp & rounded anatomical tip dome
-            (0.880, 0.880, 0.77, 0.71, 0.025, 0.73, 0.024, {f_tip_bone: 1.0}, 1.00),
-            (0.942, 0.942, 0.72, 0.65, 0.021, 0.76, 0.019, {f_tip_bone: 1.0}, 1.00),
-            (0.985, 0.985, 0.54, 0.47, 0.014, 0.83, 0.008, {f_tip_bone: 1.0}, 1.00),
-            (1.012, 1.012, 0.28, 0.23, 0.007, 0.90, 0.002, {f_tip_bone: 1.0}, 1.00),
+            (0.880, 0.880, 0.78, 0.72, 0.040, 0.72, 0.026, {f_tip_bone: 1.0}, 1.00),
+            (0.942, 0.942, 0.72, 0.65, 0.036, 0.75, 0.020, {f_tip_bone: 1.0}, 1.00),
+            (0.985, 0.985, 0.54, 0.47, 0.028, 0.83, 0.008, {f_tip_bone: 1.0}, 1.00),
+            (1.012, 1.012, 0.28, 0.23, 0.020, 0.90, 0.002, {f_tip_bone: 1.0}, 1.00),
         ):
             r_out: List[int] = []
             for (ku, kz) in hex_coords:

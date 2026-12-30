@@ -1425,6 +1425,10 @@ def _draw_hybrid_atlas(
         unit_tip_shadow.cubicTo(0.96, -0.62, 1.06, -0.30, 1.06, 0.00)
         unit_tip_shadow.cubicTo(1.06, 0.30, 0.96, 0.62, 0.76, 0.82)
 
+        _has_3d_hand_nails = bool(
+            getattr(hyb_data, "nails_data", None) is not None
+            and getattr(hyb_data.nails_data, "n_hand_nails", 0) > 0
+        )
         for dname, base_f, tip_f, w_f in digit_nail_beds:
             frame = _fit_digit_nail_uv_frame(
                 ren_verts_uv, ren_uvs_uv, ren_bids_uv, ren_bws_uv, rest,
@@ -1525,6 +1529,9 @@ def _draw_hybrid_atlas(
                     AntiAlias=True,
                 ),
             )
+
+            if _has_3d_hand_nails:
+                continue
 
             # 1. Translucent living rose-peach/taupe keratin nail plate blending softly into fingertip skin
             plate_grad = skia.GradientShader.MakeLinear(

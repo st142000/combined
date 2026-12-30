@@ -638,6 +638,33 @@ class Character3DRenderer:
             m_data.render_tris, body_tri_mask, mat_skin,
         )
 
+        # Phase 112: Dedicated 3D Sculpted Clearcoat Living-Keratin Fingernails & Toenails (all 20 digits)
+        mesh_nails: Optional[GL3DMesh] = None
+        nd_body = getattr(body, "nails_data", None)
+        if nd_body is not None and len(nd_body.tris) > 0:
+            mat_nails = GL3DMaterial(
+                color=(1.0, 1.0, 1.0, 1.0),
+                shading_mode="studio_skin",
+                cull_backfaces=False,
+                roughness=0.18,
+                metallic=0.0,
+                ambient=0.22,
+                wrap_diffuse=0.38,
+                sss_strength=0.18,
+                specular_strength=0.56,
+                clearcoat=0.72,
+                clearcoat_roughness=0.12,
+                rim_strength=0.14,
+                rim_color=(1.0, 0.98, 0.95),
+                env_strength=0.12,
+                cast_shadows=False,
+                receive_shadows=False,
+            )
+            mesh_nails = GL3DMesh(
+                nd_body.rest_verts, nd_body.rest_norms, nd_body.colors,
+                nd_body.tris[:, [0, 2, 1]], material=mat_nails,
+            )
+
         # Layered garment mesh
         mesh_garment: Optional[GL3DMesh] = None
         if garment is not None and garment_atlas is not None:
@@ -1005,6 +1032,7 @@ class Character3DRenderer:
         orig_materials: Dict[str, GL3DMaterial] = {}
         for _mk, _mobj in (
             ("mesh_body_skin", mesh_body_skin),
+            ("mesh_nails", mesh_nails),
             ("mesh_garment", mesh_garment),
             ("mesh_legs", mesh_legs),
             ("mesh_head_skin", mesh_head_skin),
@@ -1037,6 +1065,7 @@ class Character3DRenderer:
             "is_welded": is_welded,
             "mesh_body_skin": mesh_body_skin,
             "body_skin_v_idx": body_skin_v_idx,
+            "mesh_nails": mesh_nails,
             "mesh_garment": mesh_garment,
             "mesh_legs": mesh_legs,
             "mesh_head_skin": mesh_head_skin,
@@ -1065,6 +1094,7 @@ class Character3DRenderer:
         orig_mats: Dict[str, GL3DMaterial] = st["orig_materials"]
         all_keys = (
             "mesh_body_skin",
+            "mesh_nails",
             "mesh_garment",
             "mesh_legs",
             "mesh_head_skin",
@@ -1302,6 +1332,8 @@ class Character3DRenderer:
                 st["mesh_hair_cap"].update_geometry(verts=d.hair_cap_verts, normals=d.hair_cap_norms)
             if st["mesh_hair_cards"] is not None and d.hair_cards_verts is not None:
                 st["mesh_hair_cards"].update_geometry(verts=d.hair_cards_verts, normals=d.hair_cards_norms)
+            if st.get("mesh_nails") is not None and getattr(d, "nails_verts", None) is not None:
+                st["mesh_nails"].update_geometry(verts=d.nails_verts, normals=d.nails_norms)
 
         meshes = self._apply_shading_audit_to_meshes(st, self._shading_audit)
         self._cached_meshes = meshes

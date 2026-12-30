@@ -384,9 +384,11 @@ def _append_studio_5toe_bare_foot(
             _emit_q(r_f[i], r_f[j], prev_f[j], prev_f[i])
         prev_f = r_f
 
+    # Phase 111: Snug, nestled studio toe spacing (pre-compensated for Catmull-Clark 6/8-gon radial shrink!)
+    # & compact anatomical human toe cascade (broad rounded Hallux + nestled toes 2-5, zero comb-like gaps!)
     w_tot = w_ball_med + w_ball_lat
-    toe_w_fracs = (0.315, 0.178, 0.165, 0.155, 0.165)
-    toe_gap_f = 0.0055
+    toe_w_fracs = (0.338, 0.178, 0.164, 0.155, 0.159)
+    toe_gap_f = 0.0014
     cur_u = -w_ball_med
     toe_centers: List[float] = []
     toe_r_u: List[float] = []
@@ -397,25 +399,25 @@ def _append_studio_5toe_bare_foot(
         cur_u += 2.0 * rw + toe_gap_f * w_tot
 
     toe_base_z = (
-        z_ball_web + lr * 0.18,
-        z_ball_web + lr * 0.21,
-        z_ball_web + lr * 0.14,
+        z_ball_web + lr * 0.20,
+        z_ball_web + lr * 0.22,
+        z_ball_web + lr * 0.15,
         z_ball_web + lr * 0.04,
         z_ball_web - lr * 0.11,
     )
     toe_lengths = (
-        lr * 0.48,
-        lr * 0.43,
+        lr * 0.42,
         lr * 0.37,
         lr * 0.31,
-        lr * 0.24,
+        lr * 0.25,
+        lr * 0.19,
     )
     toe_h_rad = (
-        lr * 0.145,
-        lr * 0.115,
+        lr * 0.148,
+        lr * 0.116,
         lr * 0.110,
         lr * 0.102,
-        lr * 0.095,
+        lr * 0.094,
     )
 
     top_p: List[int] = []
@@ -505,17 +507,19 @@ def _append_studio_5toe_bare_foot(
         n_t = len(root_loop)
         coords_t = oct_u_y if n_t == 8 else hex_u_y
         uc = toe_centers[d_i]
-        ru = toe_r_u[d_i] * 0.96
+        # Pre-compensate L0 lateral toe radius slightly so L1/L2 Catmull-Clark toes sit snugly nestled!
+        ru = toe_r_u[d_i] * (1.035 if d_i < 3 else (1.020 if d_i == 3 else 1.000))
         rh = toe_h_rad[d_i]
         zb = toe_base_z[d_i]
         tlen = toe_lengths[d_i]
-        u_drift = (0.00, -0.02, -0.04, -0.09, -0.20)[d_i] * ru
+        # Natural organic toe sweep: Hallux straight, toes 3-5 tuck gently medially into teardrop footprint!
+        u_drift = (0.05, -0.02, -0.08, -0.16, -0.30)[d_i] * ru
         stations_t = (
-            (0.24, 0.94, 0.92, +0.08 * rh, 0.00, 0.00),
-            (0.50, 0.92, 0.92, +0.12 * rh, 0.00, 0.05),
-            (0.75, 1.00, 0.92, +0.00 * rh, 0.16, 0.18),
-            (0.92, 0.88, 0.78, -0.06 * rh, 0.20, 0.14),
-            (1.00, 0.56, 0.46, -0.09 * rh, 0.10, 0.04),
+            (0.24, 0.97, 0.93, +0.08 * rh, 0.00, 0.00),
+            (0.50, 0.97, 0.93, +0.11 * rh, 0.00, 0.05),
+            (0.76, 1.02, 0.92, -0.01 * rh, 0.16, 0.18),
+            (0.92, 0.88, 0.77, -0.06 * rh, 0.20, 0.14),
+            (1.00, 0.54, 0.44, -0.09 * rh, 0.10, 0.04),
         )
         prev_t = root_loop
         for st_i, (zf, rum, rhm, yoff, nflat, pbulg) in enumerate(stations_t):
@@ -531,8 +535,10 @@ def _append_studio_5toe_bare_foot(
                     py_c = max(sole_y, y_ctr + ky * rh * rhm * (1.0 + pbulg))
                 else:
                     py_c = max(sole_y + rh * 0.16, y_ctr + ky * rh * rhm)
-                pz_c = z_cur + (0.04 * tlen if (st_i >= 3 and abs(ku) < 0.75) else 0.0)
-                ao_t = 0.88 if (st_i == 0 and abs(ku) > 0.8) else 1.0
+                # Asymmetric rounded Hallux tip (slightly fuller medially, smoothly bevelled laterally)
+                z_asym = (-0.06 * tlen * max(0.0, ku)) if (d_i == 0 and st_i >= 3) else 0.0
+                pz_c = z_cur + z_asym + (0.045 * tlen if (st_i >= 3 and abs(ku) < 0.75) else 0.0)
+                ao_t = 0.86 if (st_i == 0 and abs(ku) > 0.8) else 1.0
                 ring_t.append(_add_v(px_u, py_c, pz_c, ao=ao_t, s_prof=0.96 if ky >= 0.0 else 1.04))
             for i in range(n_t):
                 j = (i + 1) % n_t
