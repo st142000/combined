@@ -1,0 +1,484 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -82,6 +82,7 @@
+ from .bone_colliders import (
+     BoneColliderData,
+     apply_bone_collider_sliding_and_xpbd_skin_numba,
++    apply_masked_geodesic_strain_limit_numba,
+     build_body_bone_colliders,
+     evaluate_live_bone_colliders,
+ )
+@@ -1250,7 +1251,7 @@
+     # when the vertex also carries forearm weight, eliminating the 2.35u CoR pivot jump across a 0.14u wrist edge!
+     for h_b, la_b, cmc_k in ((h_l, la_l, "thumb_cmc_L"), (h_r, la_r, "thumb_cmc_R")):
+         cmc_b = BONE_INDEX[cmc_k]
+-        has_la = np.any(bids_m == la_b, axis=1)
++        has_la = np.sum(np.where(bids_m == la_b, bone_weights, 0.0), axis=1) > 0.05
+         m_w_cmc = has_la[:, None] & (bids_m == cmc_b)
+         bids_m[m_w_cmc] = h_b
+     bids_m[bids_m == BONE_INDEX["deltoid_helper_L"]] = BONE_INDEX["clavicle_L"]
+@@ -1271,6 +1272,22 @@
+         (nk_b, (sc_b, nk_lo_b), rest_pose.bone_heads[nk_b], 0.75),
+         (hd_b, (nk_b, nk_hi_b), rest_pose.bone_heads[hd_b], 0.75),
+     ]
++    # Phase 108: Anchor thumb-CMC, thumb MCP, and all 4 finger MCP + PIP joints cleanly to their true bone pivots
++    # (eliminates the 4.52x / 18.07x thumb-web CoR jump & stiff knuckle creases on fist curls!)
++    for _sfx_h, _hb_h in (("L", h_l), ("R", h_r)):
++        _tcmc = BONE_INDEX[f"thumb_cmc_{_sfx_h}"]
++        _tmcp = BONE_INDEX[f"thumb_{_sfx_h}"]
++        socket_anchors.append((_tcmc, (_hb_h,), rest_pose.bone_heads[_tcmc], 0.94))
++        socket_anchors.append((_tmcp, (_tcmc, _hb_h), rest_pose.bone_heads[_tmcp], 0.90))
++        if f"thumb_tip_{_sfx_h}" in BONE_INDEX:
++            _ttip = BONE_INDEX[f"thumb_tip_{_sfx_h}"]
++            socket_anchors.append((_ttip, (_tmcp,), rest_pose.bone_heads[_ttip], 0.88))
++        for _dg in ("index", "middle", "ring", "pinky"):
++            _bmcp = BONE_INDEX[f"{_dg}_{_sfx_h}"]
++            socket_anchors.append((_bmcp, (_hb_h,), rest_pose.bone_heads[_bmcp], 0.90))
++            if f"{_dg}_pip_{_sfx_h}" in BONE_INDEX:
++                _bpip = BONE_INDEX[f"{_dg}_pip_{_sfx_h}"]
++                socket_anchors.append((_bpip, (_bmcp,), rest_pose.bone_heads[_bpip], 0.90))
+     if include_legs:
+         t_l, t_r = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_R"]
+         s_l, s_r = BONE_INDEX["shin_L"], BONE_INDEX["shin_R"]
+@@ -2150,6 +2167,41 @@
+                         for _sl, (_bi_e, _bw_e) in enumerate(_ent[:4]):
+                             h_ids[_vi, _sl] = _bi_e
+                             h_wts[_vi, _sl] = np.float32(_bw_e / _es)
++                # Phase 108: Harmonic thumb-CMC / thenar web weight diffusion (smooths steep 0.19u web cliff!)
++                _b_th_w = BONE_INDEX[f"thumb_{_sfx_w}"]
++                _w_hd2 = np.sum(np.where(h_ids == _b_hd_w, h_wts, 0.0), axis=1).astype(np.float64)
++                _w_cmc2 = np.sum(np.where(h_ids == _b_cmc_w, h_wts, 0.0), axis=1).astype(np.float64)
++                _w_th2 = np.sum(np.where(h_ids == _b_th_w, h_wts, 0.0), axis=1).astype(np.float64)
++                _w_tw_tot = _w_hd2 + _w_cmc2 + _w_th2
++                _m_tw_free = (_w_tw_tot > 0.995) & (_w_cmc2 > 0.04) & (_w_cmc2 < 0.94)
++                _tw_idx = np.nonzero(_m_tw_free)[0]
++                if _tw_idx.size > 0:
++                    _W_tw = np.column_stack([_w_hd2, _w_cmc2, _w_th2])
++                    for _ in range(18):
++                        _W_tn = _W_tw.copy()
++                        for _vi in _tw_idx:
++                            _s0, _s1 = int(nbr_offsets[_vi]), int(nbr_offsets[_vi + 1])
++                            if _s1 > _s0:
++                                _W_tn[_vi] = _W_tw[nbr_indices[_s0:_s1]].mean(axis=0)
++                        _W_tw = _W_tn
++                    for _vi in _tw_idx:
++                        _wh2, _wc2, _wt2 = float(_W_tw[_vi, 0]), float(_W_tw[_vi, 1]), float(_W_tw[_vi, 2])
++                        _ws2 = max(1e-8, _wh2 + _wc2 + _wt2)
++                        _wh2, _wc2, _wt2 = _wh2 / _ws2, _wc2 / _ws2, _wt2 / _ws2
++                        _ent2 = []
++                        if _wh2 > 1e-4:
++                            _ent2.append((_b_hd_w, _wh2))
++                        if _wc2 > 1e-4:
++                            _ent2.append((_b_cmc_w, _wc2))
++                        if _wt2 > 1e-4:
++                            _ent2.append((_b_th_w, _wt2))
++                        _ent2.sort(key=lambda kv: kv[1], reverse=True)
++                        h_ids[_vi, :] = 0
++                        h_wts[_vi, :] = 0.0
++                        _es2 = sum(v for _, v in _ent2) or 1.0
++                        for _sl, (_bi_e, _bw_e) in enumerate(_ent2[:4]):
++                            h_ids[_vi, _sl] = _bi_e
++                            h_wts[_vi, _sl] = np.float32(_bw_e / _es2)
+             mesh.bone_ids = h_ids
+             mesh.bone_weights = h_wts
+         hip_smooth_weights: Optional[np.ndarray] = None
+@@ -3273,6 +3325,12 @@
+                 s_verts = taubin_smooth_numba(
+                     s_verts, body.nbr_offsets, body.nbr_indices, nk_fair_w, 12, 0.44, -0.40,
+                 )
++                # Phase 108: Cervical neck-shaft geodesic strain limiter (eliminates thin-strip throat ripples
++                # on combined 60 deg yaw + 25 deg pitch while keeping skull/face 100% locked at 0.0!)
++                s_verts = apply_masked_geodesic_strain_limit_numba(
++                    s_verts, m_data.sim_verts, body.nbr_offsets, body.nbr_indices,
++                    nk_fair_w, 1.44, 0.48, 12,
++                )
+ 
+         # (B) Carpal wrist-collar fairing on deep wrist flexion/extension (strictly 0.0 on fingers!)
+         wr_fair_w = np.zeros(len(s_verts), dtype=np.float32)
+@@ -3430,6 +3488,29 @@
+         s_verts = taubin_smooth_numba(
+             s_verts, body.nbr_offsets, body.nbr_indices, body.hand_fair_weights, 2, 0.20, -0.208,
+         )
++        # Phase 108: Pose-gated Thumb-CMC Web & Finger-Knuckle Geodesic Strain Limiter (runs AFTER hand fairing!)
++        # Strictly 0.000000u at Rest Pose and 0.0 on rigid fingertips!
++        max_dig_fl = float(joint_flex_sin.max()) if len(joint_flex_sin) > 0 else 0.0
++        max_th_opp = max(float(thenar_opp[0]), float(thenar_opp[1])) if len(thenar_opp) >= 2 else 0.0
++        if max(max_dig_fl, max_th_opp) > 0.16 and len(body.nbr_offsets) == len(s_verts) + 1:
++            _h_mob = np.zeros(len(s_verts), dtype=np.float32)
++            _u_df = min(1.0, (max(max_dig_fl, max_th_opp) - 0.16) / 0.50)
++            _w_df = _u_df * _u_df * (3.0 - 2.0 * _u_df)
++            _tip_bs_h = [
++                BONE_INDEX[f"{d}_tip_{s}"]
++                for s in ("L", "R")
++                for d in ("thumb", "index", "middle", "ring", "pinky")
++                if f"{d}_tip_{s}" in BONE_INDEX
++            ]
++            _is_ft_h = np.any(np.isin(m_data.bone_ids, _tip_bs_h), axis=1) if _tip_bs_h else np.zeros(len(s_verts), dtype=bool)
++            _mw_h = m_data.bone_weights.max(axis=1)
++            _m_hj = ((body.body_region_id == 3) | (body.body_region_id == 4)) & (~_is_ft_h) & (_mw_h < 0.96)
++            if np.any(_m_hj):
++                _h_mob[_m_hj] = (np.clip((0.96 - _mw_h[_m_hj]) / 0.28, 0.25, 1.0) * (0.85 * _w_df)).astype(np.float32)
++                s_verts = apply_masked_geodesic_strain_limit_numba(
++                    s_verts, m_data.sim_verts, body.nbr_offsets, body.nbr_indices,
++                    _h_mob, 1.46, 0.45, 24,
++                )
+ 
+     # Stage 4a-legs (Phase 99): Unified welded bare leg/hip anatomy (free-space rounded glutes + diagonal inguinal crease + knees)
+     if bool(getattr(body, "has_welded_legs", False)):
+diff --git a/engine/characters/three_d/bone_colliders.py b/engine/characters/three_d/bone_colliders.py
+--- a/engine/characters/three_d/bone_colliders.py
++++ b/engine/characters/three_d/bone_colliders.py
+@@ -868,7 +868,82 @@
+     return out
+ 
+ 
++@jit_fast(cache=True)
++def apply_masked_geodesic_strain_limit_numba(
++    verts: np.ndarray,
++    rest_verts: np.ndarray,
++    nbr_offsets: np.ndarray,
++    nbr_indices: np.ndarray,
++    mobility: np.ndarray,
++    max_stretch: float = 1.48,
++    min_squash: float = 0.44,
++    n_iters: int = 12,
++) -> np.ndarray:
++    """
++    Phase 108 Localized Geodesic Membrane Strain Limiter (exact 0.000000u Rest identity!).
++    Equalizes severe local edge tearing (`dist > max_stretch * l0`) or accordion compression
++    (`dist < min_squash * l0`) strictly over active vertices (`mobility > 0`), leaving all
++    other vertices (e.g. skull/face or fingertips) completely frozen.
++    """
++    n_v = verts.shape[0]
++    out = verts.copy()
++    for _it in range(n_iters):
++        any_viol = False
++        for u in range(n_v):
++            wu = mobility[u]
++            s0 = nbr_offsets[u]
++            s1 = nbr_offsets[u + 1]
++            for idx in range(s0, s1):
++                v = nbr_indices[idx]
++                if v <= u:
++                    continue
++                wv = mobility[v]
++                w_sum = wu + wv
++                if w_sum <= 1e-6:
++                    continue
++                r0x = rest_verts[v, 0] - rest_verts[u, 0]
++                r0y = rest_verts[v, 1] - rest_verts[u, 1]
++                r0z = rest_verts[v, 2] - rest_verts[u, 2]
++                l0 = math.sqrt(r0x * r0x + r0y * r0y + r0z * r0z)
++                if l0 <= 1e-6:
++                    continue
++                dx = out[v, 0] - out[u, 0]
++                dy = out[v, 1] - out[u, 1]
++                dz = out[v, 2] - out[u, 2]
++                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
++                if dist <= 1e-6:
++                    continue
++                hi_l = max_stretch * l0
++                lo_l = min_squash * l0
++                if dist > hi_l:
++                    c_ex = dist - hi_l
++                elif dist < lo_l:
++                    c_ex = dist - lo_l
++                else:
++                    continue
++                any_viol = True
++                inv_d = 1.0 / dist
++                nx = dx * inv_d
++                ny = dy * inv_d
++                nz = dz * inv_d
++                dlam = (0.72 * c_ex) / (w_sum + 0.004)
++                if wu > 1e-6:
++                    su = dlam * wu
++                    out[u, 0] += su * nx
++                    out[u, 1] += su * ny
++                    out[u, 2] += su * nz
++                if wv > 1e-6:
++                    sv_m = -dlam * wv
++                    out[v, 0] += sv_m * nx
++                    out[v, 1] += sv_m * ny
++                    out[v, 2] += sv_m * nz
++        if not any_viol:
++            break
++    return out
++
++
+ __all__ = [
++    "apply_masked_geodesic_strain_limit_numba",
+     "BoneColliderData",
+     "COLLIDER_ACROMION_L",
+     "COLLIDER_ACROMION_R",
+diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
+--- a/engine/characters/three_d/cor_skinning.py
++++ b/engine/characters/three_d/cor_skinning.py
+@@ -162,6 +162,12 @@
+                 b_fac = (b_fac * b_fac * (3.0 - 2.0 * b_fac)) * float(max_blend)
+                 p_cur = cor_pivots[m_sock].astype(np.float64)
+                 cor_pivots[m_sock] = ((1.0 - b_fac[:, None]) * p_cur + b_fac[:, None] * anc[None, :]).astype(np.float32)
++            # Phase 108: Any 2-bone socket vertex that lacked CoR triangle density (`has_cor == 0`)
++            # gets anchored directly to `anc` instead of falling back to DQS (eliminates 4.52x thumb-web seam jump!)
++            m_miss = (has_cor == 0) & (w_ch > 0.03) & (w_pa > 0.03)
++            if np.any(m_miss):
++                cor_pivots[m_miss] = anc.astype(np.float32)
++                has_cor[m_miss] = 1
+ 
+     return cor_pivots, has_cor
+ 
+@@ -1598,28 +1604,33 @@
+                                 out[i, 2] -= lift_q * ohz
+ 
+                             # Tangential crease unfolding: keeps abdomen & upper-thigh rings well-spaced around the bend
+-                            if abs(ds_ing) < 1.15 * leg_r:
+-                                u_bi = 1.0 - abs(ds_ing) / (1.15 * leg_r)
++                            # Phase 108: Deep-flexion (`>88 deg`, high kick 115 deg) smoothly widens the inguinal fillet!
++                            u_deep_fl = max(0.0, min(1.0, (hip_flex_fwd - 1.52) / 0.55))
++                            w_deep_fl = u_deep_fl * u_deep_fl * (3.0 - 2.0 * u_deep_fl)
++                            ing_span = (1.15 + 0.35 * w_deep_fl) * leg_r
++                            if abs(ds_ing) < ing_span:
++                                u_bi = 1.0 - abs(ds_ing) / ing_span
+                                 w_bi = u_bi * u_bi * (3.0 - 2.0 * u_bi) * w_fl * w_sd_ant * w_zq
+                                 grx2 = out[i, 0] - Hx
+                                 gry2 = out[i, 1] - Hy
+                                 grz2 = out[i, 2] - Hz
+                                 p_bi = grx2 * bi_x + gry2 * bi_y + grz2 * bi_z
+-                                bi_min = z0 * (1.24 + 0.04 * (1.0 - min(1.0, hip_flex_fwd / 1.57)))
++                                bi_min = z0 * (1.24 + 0.04 * (1.0 - min(1.0, hip_flex_fwd / 1.57)) + 0.14 * w_deep_fl)
+                                 if p_bi < bi_min and w_bi > 1e-4:
+-                                    push_bi = (bi_min - p_bi) * (0.82 * w_bi)
++                                    push_bi = (bi_min - p_bi) * ((0.82 + 0.10 * w_deep_fl) * w_bi)
+                                     out[i, 0] += push_bi * bi_x
+                                     out[i, 1] += push_bi * bi_y
+                                     out[i, 2] += push_bi * bi_z
+ 
+-                                spread_s = math.tanh(ds_ing / max(1e-4, 0.45 * leg_r))
++                                spread_s = math.tanh(ds_ing / max(1e-4, (0.45 + 0.12 * w_deep_fl) * leg_r))
++                                sp_amp = (0.22 + 0.10 * w_deep_fl) * leg_r
+                                 if ds_ing < 0.0:
+-                                    sh_up = (-spread_s) * (0.22 * leg_r) * w_bi
++                                    sh_up = (-spread_s) * sp_amp * w_bi
+                                     out[i, 0] -= sh_up * pel_down[0]
+                                     out[i, 1] -= sh_up * pel_down[1]
+                                     out[i, 2] -= sh_up * pel_down[2]
+                                 else:
+-                                    sh_fw = spread_s * (0.22 * leg_r) * w_bi
++                                    sh_fw = spread_s * sp_amp * w_bi
+                                     out[i, 0] += sh_fw * t1kx
+                                     out[i, 1] += sh_fw * t1ky
+                                     out[i, 2] += sh_fw * t1kz
+diff --git a/engine/characters/three_d/delta_mush.py b/engine/characters/three_d/delta_mush.py
+--- a/engine/characters/three_d/delta_mush.py
++++ b/engine/characters/three_d/delta_mush.py
+@@ -77,6 +77,15 @@
+     )
+     has_hand = np.any((bone_ids == b_hd_l) | (bone_ids == b_hd_r), axis=1)
+     is_wrist_carpal = ((breg == 3) | (breg == 4)) & (has_fore | (has_hand & (max_w < 0.94)))
++    # Phase 108: Smooth localized Delta Mush on thumb-CMC web & MCP/PIP finger knuckles (keeps fingertips crisp!)
++    _tip_bs = [
++        BONE_INDEX[f"{d}_tip_{s}"]
++        for s in ("L", "R")
++        for d in ("thumb", "index", "middle", "ring", "pinky")
++        if f"{d}_tip_{s}" in BONE_INDEX
++    ]
++    _is_ftip = np.any(np.isin(bone_ids, _tip_bs), axis=1) if _tip_bs else np.zeros(nv, dtype=bool)
++    is_hand_joint = ((breg == 3) | (breg == 4)) & (~_is_ftip) & (max_w < 0.93)
+ 
+     # Phase 107A: Smooth Delta Mush on the cervical neck shaft (`neck_lower`/`neck`/`neck_upper`)
+     # while strictly keeping `0.0` on skull/face (`w_head >= 0.88` or zero neck-chain weight)!
+@@ -97,6 +106,12 @@
+         np.clip((0.96 - max_w) / 0.28, 0.0, 1.0),
+         0.0,
+     ).astype(np.float32)
++    hand_j_seed = np.where(
++        is_hand_joint,
++        np.clip((0.93 - max_w) / 0.30, 0.0, 0.68),
++        0.0,
++    ).astype(np.float32)
++    seed = np.maximum(seed, hand_j_seed)
+     neck_seed = np.where(
+         is_neck_shaft,
+         np.clip(w_nk_chain * 1.15, 0.0, 0.84) * np.clip((0.88 - w_hd_only) / 0.45, 0.0, 1.0),
+diff --git a/engine/characters/three_d/volumetric_flesh.py b/engine/characters/three_d/volumetric_flesh.py
+--- a/engine/characters/three_d/volumetric_flesh.py
++++ b/engine/characters/three_d/volumetric_flesh.py
+@@ -133,18 +133,18 @@
+         (b_sl, b_sc, np.array([0.0, 0.0, 0.0], np.float32), np.array([0.0, th * 0.14, 0.0], np.float32), r_tor * 0.92, r_tor * 0.98),
+         # 1: CAP_TORSO_LO (lower abdomen / anterior belly)
+         (b_pel, b_sl, np.array([0.0, th * 0.05, lr * 0.06], np.float32), np.array([0.0, 0.0, lr * 0.08], np.float32), r_abd * 0.88, r_abd * 0.92),
+-        # 2, 3: CAP_THIGH_L/R
+-        (b_tl, b_shl, *_trim_off(b_tl, b_shl, 0.18, 0.10), lr * 0.94, lr * 0.72),
+-        (b_tr, b_shr, *_trim_off(b_tr, b_shr, 0.18, 0.10), lr * 0.94, lr * 0.72),
++        # 2, 3: CAP_THIGH_L/R (Phase 108: trimmed 0.24 away from knee hinge so 130 deg crouch glides ridge-free!)
++        (b_tl, b_shl, *_trim_off(b_tl, b_shl, 0.20, 0.24), lr * 0.92, lr * 0.68),
++        (b_tr, b_shr, *_trim_off(b_tr, b_shr, 0.20, 0.24), lr * 0.92, lr * 0.68),
+         # 4, 5: CAP_SHIN_L/R
+-        (b_shl, b_fl, *_trim_off(b_shl, b_fl, 0.14, 0.14), lr * 0.68, lr * 0.44),
+-        (b_shr, b_fr, *_trim_off(b_shr, b_fr, 0.14, 0.14), lr * 0.68, lr * 0.44),
+-        # 6, 7: CAP_UARM_L/R
+-        (b_ual, b_lal, *_trim_off(b_ual, b_lal, 0.18, 0.10), ar * 0.86, ar * 0.74),
+-        (b_uar, b_lar, *_trim_off(b_uar, b_lar, 0.18, 0.10), ar * 0.86, ar * 0.74),
++        (b_shl, b_fl, *_trim_off(b_shl, b_fl, 0.24, 0.14), lr * 0.64, lr * 0.44),
++        (b_shr, b_fr, *_trim_off(b_shr, b_fr, 0.24, 0.14), lr * 0.64, lr * 0.44),
++        # 6, 7: CAP_UARM_L/R (Phase 108: trimmed 0.24 away from elbow hinge so 130 deg flex glides ridge-free!)
++        (b_ual, b_lal, *_trim_off(b_ual, b_lal, 0.18, 0.24), ar * 0.84, ar * 0.70),
++        (b_uar, b_lar, *_trim_off(b_uar, b_lar, 0.18, 0.24), ar * 0.84, ar * 0.70),
+         # 8, 9: CAP_FARM_L/R
+-        (b_lal, b_hl, *_trim_off(b_lal, b_hl, 0.14, 0.14), ar * 0.72, ar * 0.48),
+-        (b_lar, b_hr, *_trim_off(b_lar, b_hr, 0.14, 0.14), ar * 0.72, ar * 0.48),
++        (b_lal, b_hl, *_trim_off(b_lal, b_hl, 0.24, 0.14), ar * 0.68, ar * 0.48),
++        (b_lar, b_hr, *_trim_off(b_lar, b_hr, 0.24, 0.14), ar * 0.68, ar * 0.48),
+     ]
+     ba = np.array([s[0] for s in specs], dtype=np.int32)
+     bb = np.array([s[1] for s in specs], dtype=np.int32)
+@@ -295,6 +295,23 @@
+                 wy_ig = (uy_lo * uy_lo * (3.0 - 2.0 * uy_lo)) * (uy_hi * uy_hi * (3.0 - 2.0 * uy_hi))
+                 stf *= max(0.0, 1.0 - wz_ig * wy_ig)
+ 
++        # Phase 108: Smoothly harmonize inner elbow & knee hinge collars (`< 1.45*ar` / `< 1.45*lr`)
++        # so volumetric tet pressure never clashes with flush bisector folds on 130 deg deep flex/crouch!
++        if ba in (b_ual, b_lal, b_uar, b_lar):
++            ar_t = max(1.5, float(rest_pose.arm_r))
++            p_elb_t = bh[b_lal] if ba in (b_ual, b_lal) else bh[b_lar]
++            d_elb_t = float(np.linalg.norm(ctr - p_elb_t))
++            if d_elb_t < 1.55 * ar_t:
++                u_eh = max(0.0, min(1.0, (d_elb_t - 0.85 * ar_t) / max(1e-4, 0.70 * ar_t)))
++                stf *= (u_eh * u_eh * (3.0 - 2.0 * u_eh))
++        elif ba in (b_tl, b_shl, b_tr, b_shr):
++            lr_k = max(2.0, float(rest_pose.leg_r))
++            p_kn_t = bh[b_shl] if ba in (b_tl, b_shl) else bh[b_shr]
++            d_kn_t = float(np.linalg.norm(ctr - p_kn_t))
++            if d_kn_t < 1.55 * lr_k:
++                u_kh = max(0.0, min(1.0, (d_kn_t - 0.85 * lr_k) / max(1e-4, 0.70 * lr_k)))
++                stf *= (u_kh * u_kh * (3.0 - 2.0 * u_kh))
++
+         t_tris.append((i0, i1, i2))
+         t_bone.append(ba)
+         t_loc.append((p_core - pa).astype(np.float32))
+@@ -403,8 +420,8 @@
+         ax_u = p_el - p_sh
+         ax_u /= max(1e-5, float(np.linalg.norm(ax_u)))
+         s_arm = (sv - p_sh[None, :]) @ ax_u
+-        m_farm = (body_region_id == reg_arm) & (s_arm > ua_l + ar * 0.65)
+-        m_uarm = (body_region_id == reg_arm) & (s_arm > ar * 0.70) & (s_arm < ua_l - ar * 0.65)
++        m_farm = (body_region_id == reg_arm) & (s_arm > ua_l + ar * 1.25)
++        m_uarm = (body_region_id == reg_arm) & (s_arm > ar * 0.75) & (s_arm < ua_l - ar * 1.25)
+         _add_sc_pairs(m_farm, cap_ua, 0.58)
+         _add_sc_pairs(m_uarm, cap_fa, 0.50)
+         _add_sc_pairs(m_farm, CAP_TORSO_UP, 0.62)
+@@ -420,8 +437,8 @@
+             (False, 7, 6, CAP_THIGH_R, CAP_THIGH_L, CAP_SHIN_R),
+         ):
+             sx = -1.0 if is_l else 1.0
+-            m_th_body = (body_region_id == reg_leg) & (sv[:, 1] < hip_y - ul * 0.26) & (sv[:, 1] > kn_y + lr * 0.55)
+-            m_sh_body = (body_region_id == reg_leg) & (sv[:, 1] < kn_y - lr * 0.65)
++            m_th_body = (body_region_id == reg_leg) & (sv[:, 1] < hip_y - ul * 0.26) & (sv[:, 1] > kn_y + lr * 1.25)
++            m_sh_body = (body_region_id == reg_leg) & (sv[:, 1] < kn_y - lr * 1.25)
+             # Thigh <-> Lower Abdomen / Torso (bidirectional soft cushion on 115 deg high kicks & deep squats!)
+             _add_sc_pairs(m_th_body & (sv[:, 2] > -lr * 0.10), CAP_TORSO_LO, 0.56)
+             _add_sc_pairs(m_th_body & (sv[:, 2] > -lr * 0.10), CAP_TORSO_UP, 0.52)
+@@ -514,8 +531,8 @@
+     ):
+         sx = -1.0 if is_l else 1.0
+         m_side = sx * sv[:, 0] > 0.25
+-        m_th = m_side & (sv[:, 1] < hip_y - ul * 0.18) & (sv[:, 1] > kn_y + lr * 0.55)
+-        m_sh = m_side & (sv[:, 1] < kn_y - lr * 0.65)
++        m_th = m_side & (sv[:, 1] < hip_y - ul * 0.26) & (sv[:, 1] > kn_y + lr * 1.25)
++        m_sh = m_side & (sv[:, 1] < kn_y - lr * 1.25)
+         _add_sc_pairs(m_th, cap_th_oth, 0.64)
+         _add_sc_pairs(m_sh & (sv[:, 2] < lr * 0.10), cap_th, 0.56)
+         _add_sc_pairs(m_th & (sv[:, 2] < lr * 0.10), cap_sh, 0.48)
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -2680,3 +2680,88 @@
+         assert np.all(np.isfinite(vd))
+         vol1 = float(np.sum(np.einsum("ij,ij->i", vd[t[:, 0]], np.cross(vd[t[:, 1]], vd[t[:, 2]]))) / 6.0)
+         assert abs(vol1 / vol0 - 1.0) < 0.015, f"Whole-body volume drift too large: {(vol1/vol0-1)*100:+.2f}%"
++
++
++def test_phase108_hand_elbow_knee_neck_and_high_kick_perfection() -> None:
++    """Locks Phase 108: thumb-CMC/finger CoR anchoring + web diffusion + strain limiting, elbow/knee volumetric hinge harmonization, neck-shaft strain limiting, & deep high-kick fillet."""
++    from collections import defaultdict
++    from dataclasses import replace
++    from types import SimpleNamespace
++    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++    from engine.characters.three_d.manifold import BONE_INDEX, BONE_NAMES
++    from engine.characters.three_d.pose import SkeletonPose3D
++
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    m = b.mesh
++    rp = m.rest_pose
++    v0 = m.sim_verts.astype(np.float64)
++    t = m.sim_tris
++    r = b.body_region_id
++    bh = rp.bone_heads.astype(np.float64)
++
++    # 1. Zero unanchored `has_cor == 0` gaps across thumb-CMC web (`hand_R` + `thumb_cmc_R`)
++    w_hr = np.sum(np.where(m.bone_ids == BONE_INDEX["hand_R"], m.bone_weights, 0.0), axis=1)
++    w_cmc = np.sum(np.where(m.bone_ids == BONE_INDEX["thumb_cmc_R"], m.bone_weights, 0.0), axis=1)
++    m_tw = (w_hr > 0.05) & (w_cmc > 0.05)
++    assert np.any(m_tw) and int(np.sum(b.has_cor[m_tw] == 0)) == 0, "Missing CoR pivots on thumb-CMC web!"
++
++    # 2. Exact Rest pose identity
++    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
++
++    # 3. Precompute edges/dihedrals for targeted studio gates
++    e_to_t = defaultdict(list)
++    for ti, (a, bv, cv) in enumerate(t):
++        for u, v in ((a, bv), (bv, cv), (cv, a)):
++            e_to_t[(min(u, v), max(u, v))].append(ti)
++    edges_all = np.array(list(e_to_t.keys()), dtype=np.int32)
++    l0_all = np.linalg.norm(v0[edges_all[:, 1]] - v0[edges_all[:, 0]], axis=1)
++    e_mid = 0.5 * (v0[edges_all[:, 0]] + v0[edges_all[:, 1]])
++    e_adj0 = np.array([e_to_t[(u, v)][0] if len(e_to_t[(u, v)]) == 2 else -1 for u, v in edges_all], dtype=np.int32)
++    e_adj1 = np.array([e_to_t[(u, v)][1] if len(e_to_t[(u, v)]) == 2 else -1 for u, v in edges_all], dtype=np.int32)
++
++    th = float(rp.torso_h)
++    nk_y = float(bh[BONE_INDEX["neck"], 1])
++    el_p = bh[BONE_INDEX["lower_arm_R"]]
++    wr_p = bh[BONE_INDEX["hand_R"]]
++    kn_p = bh[BONE_INDEX["shin_R"]]
++
++    def _eval(eulers: dict[str, tuple[float, float, float]], em: np.ndarray) -> tuple[float, float]:
++        p = SkeletonPose3D.identity()
++        for bk, (rx, ry, rz) in eulers.items():
++            if bk in BONE_INDEX:
++                p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
++        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
++        assert np.all(np.isfinite(vd))
++        rat = np.linalg.norm(vd[edges_all[em, 1]] - vd[edges_all[em, 0]], axis=1) / np.maximum(1e-5, l0_all[em])
++        fn = np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]])
++        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
++        dih = np.degrees(np.arccos(np.clip(np.sum(fn[e_adj0[em]] * fn[e_adj1[em]], axis=1), -1.0, 1.0)))
++        return float(rat.max()), float(np.percentile(dih, 95))
++
++    # (a) Neck Yaw 60 + Pitch 25 stretch stays <= 1.95x (was 2.09x / 2.92x!)
++    em_nk = (e_mid[:, 1] > th * 0.42) & (e_mid[:, 1] < nk_y + 10.0) & (np.abs(e_mid[:, 0]) < 14.0) & (e_adj0 >= 0)
++    st_nk, _ = _eval({"neck": (12, 30, 0), "head": (13, 30, 0)}, em_nk)
++    assert st_nk <= 1.95, f"Neck Yaw+Pitch stretch regressed: {st_nk:.2f}x"
++
++    # (b) Elbow Deep Flex 130 harmonized: p95 dihedral <= 48 deg (was 66.5 deg!)
++    em_el = (r[edges_all[:, 0]] == 2) & (np.linalg.norm(e_mid - el_p, axis=1) < 16.0) & (e_adj0 >= 0)
++    _, p95_el = _eval({"lower_arm_R": (0, -130, 0)}, em_el)
++    assert p95_el <= 48.0, f"Elbow 130 deg p95 dihedral regressed: {p95_el:.1f} deg"
++
++    # (c) Knee Deep Crouch 130 harmonized: p95 dihedral <= 33 deg (was 39.1 deg!)
++    em_kn = (r[edges_all[:, 0]] == 7) & (np.abs(e_mid[:, 1] - kn_p[1]) < 18.0) & (e_adj0 >= 0)
++    _, p95_kn = _eval({"thigh_R": (-105, 0, 0), "shin_R": (130, 0, 0)}, em_kn)
++    assert p95_kn <= 33.0, f"Knee 130 deg p95 dihedral regressed: {p95_kn:.1f} deg"
++
++    # (d) Fist Curl thumb-CMC web stretch cleanly strain-limited (`<= 2.65x`, down from `4.52x`!)
++    fist = {}
++    for fn_b in BONE_NAMES:
++        if fn_b.endswith("_R") and any(k in fn_b for k in ("thumb", "index", "middle", "ring", "pinky")):
++            if "tip" in fn_b or "metacarpal" in fn_b:
++                continue
++            fist[fn_b] = (15, 35, -35) if "thumb" in fn_b else (0, 0, -75)
++    em_fg = (r[edges_all[:, 0]] == 4) & (e_mid[:, 0] > wr_p[0] + 3.0) & (e_adj0 >= 0)
++    st_fg, _ = _eval(fist, em_fg)
++    assert st_fg <= 2.65, f"Fist curl thumb-web stretch too high: {st_fg:.2f}x"

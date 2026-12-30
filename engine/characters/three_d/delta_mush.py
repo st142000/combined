@@ -77,6 +77,15 @@ def build_body_delta_mush_weights(
     )
     has_hand = np.any((bone_ids == b_hd_l) | (bone_ids == b_hd_r), axis=1)
     is_wrist_carpal = ((breg == 3) | (breg == 4)) & (has_fore | (has_hand & (max_w < 0.94)))
+    # Phase 108: Smooth localized Delta Mush on thumb-CMC web & MCP/PIP finger knuckles (keeps fingertips crisp!)
+    _tip_bs = [
+        BONE_INDEX[f"{d}_tip_{s}"]
+        for s in ("L", "R")
+        for d in ("thumb", "index", "middle", "ring", "pinky")
+        if f"{d}_tip_{s}" in BONE_INDEX
+    ]
+    _is_ftip = np.any(np.isin(bone_ids, _tip_bs), axis=1) if _tip_bs else np.zeros(nv, dtype=bool)
+    is_hand_joint = ((breg == 3) | (breg == 4)) & (~_is_ftip) & (max_w < 0.93)
 
     # Phase 107A: Smooth Delta Mush on the cervical neck shaft (`neck_lower`/`neck`/`neck_upper`)
     # while strictly keeping `0.0` on skull/face (`w_head >= 0.88` or zero neck-chain weight)!
@@ -97,6 +106,12 @@ def build_body_delta_mush_weights(
         np.clip((0.96 - max_w) / 0.28, 0.0, 1.0),
         0.0,
     ).astype(np.float32)
+    hand_j_seed = np.where(
+        is_hand_joint,
+        np.clip((0.93 - max_w) / 0.30, 0.0, 0.68),
+        0.0,
+    ).astype(np.float32)
+    seed = np.maximum(seed, hand_j_seed)
     neck_seed = np.where(
         is_neck_shaft,
         np.clip(w_nk_chain * 1.15, 0.0, 0.84) * np.clip((0.88 - w_hd_only) / 0.45, 0.0, 1.0),

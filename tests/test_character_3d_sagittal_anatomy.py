@@ -2680,3 +2680,88 @@ def test_phase107b_volumetric_tetrahedral_flesh_and_self_collision() -> None:
         assert np.all(np.isfinite(vd))
         vol1 = float(np.sum(np.einsum("ij,ij->i", vd[t[:, 0]], np.cross(vd[t[:, 1]], vd[t[:, 2]]))) / 6.0)
         assert abs(vol1 / vol0 - 1.0) < 0.015, f"Whole-body volume drift too large: {(vol1/vol0-1)*100:+.2f}%"
+
+
+def test_phase108_hand_elbow_knee_neck_and_high_kick_perfection() -> None:
+    """Locks Phase 108: thumb-CMC/finger CoR anchoring + web diffusion + strain limiting, elbow/knee volumetric hinge harmonization, neck-shaft strain limiting, & deep high-kick fillet."""
+    from collections import defaultdict
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.manifold import BONE_INDEX, BONE_NAMES
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    rp = m.rest_pose
+    v0 = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+    r = b.body_region_id
+    bh = rp.bone_heads.astype(np.float64)
+
+    # 1. Zero unanchored `has_cor == 0` gaps across thumb-CMC web (`hand_R` + `thumb_cmc_R`)
+    w_hr = np.sum(np.where(m.bone_ids == BONE_INDEX["hand_R"], m.bone_weights, 0.0), axis=1)
+    w_cmc = np.sum(np.where(m.bone_ids == BONE_INDEX["thumb_cmc_R"], m.bone_weights, 0.0), axis=1)
+    m_tw = (w_hr > 0.05) & (w_cmc > 0.05)
+    assert np.any(m_tw) and int(np.sum(b.has_cor[m_tw] == 0)) == 0, "Missing CoR pivots on thumb-CMC web!"
+
+    # 2. Exact Rest pose identity
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    # 3. Precompute edges/dihedrals for targeted studio gates
+    e_to_t = defaultdict(list)
+    for ti, (a, bv, cv) in enumerate(t):
+        for u, v in ((a, bv), (bv, cv), (cv, a)):
+            e_to_t[(min(u, v), max(u, v))].append(ti)
+    edges_all = np.array(list(e_to_t.keys()), dtype=np.int32)
+    l0_all = np.linalg.norm(v0[edges_all[:, 1]] - v0[edges_all[:, 0]], axis=1)
+    e_mid = 0.5 * (v0[edges_all[:, 0]] + v0[edges_all[:, 1]])
+    e_adj0 = np.array([e_to_t[(u, v)][0] if len(e_to_t[(u, v)]) == 2 else -1 for u, v in edges_all], dtype=np.int32)
+    e_adj1 = np.array([e_to_t[(u, v)][1] if len(e_to_t[(u, v)]) == 2 else -1 for u, v in edges_all], dtype=np.int32)
+
+    th = float(rp.torso_h)
+    nk_y = float(bh[BONE_INDEX["neck"], 1])
+    el_p = bh[BONE_INDEX["lower_arm_R"]]
+    wr_p = bh[BONE_INDEX["hand_R"]]
+    kn_p = bh[BONE_INDEX["shin_R"]]
+
+    def _eval(eulers: dict[str, tuple[float, float, float]], em: np.ndarray) -> tuple[float, float]:
+        p = SkeletonPose3D.identity()
+        for bk, (rx, ry, rz) in eulers.items():
+            if bk in BONE_INDEX:
+                p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
+        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        assert np.all(np.isfinite(vd))
+        rat = np.linalg.norm(vd[edges_all[em, 1]] - vd[edges_all[em, 0]], axis=1) / np.maximum(1e-5, l0_all[em])
+        fn = np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]])
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        dih = np.degrees(np.arccos(np.clip(np.sum(fn[e_adj0[em]] * fn[e_adj1[em]], axis=1), -1.0, 1.0)))
+        return float(rat.max()), float(np.percentile(dih, 95))
+
+    # (a) Neck Yaw 60 + Pitch 25 stretch stays <= 1.95x (was 2.09x / 2.92x!)
+    em_nk = (e_mid[:, 1] > th * 0.42) & (e_mid[:, 1] < nk_y + 10.0) & (np.abs(e_mid[:, 0]) < 14.0) & (e_adj0 >= 0)
+    st_nk, _ = _eval({"neck": (12, 30, 0), "head": (13, 30, 0)}, em_nk)
+    assert st_nk <= 1.95, f"Neck Yaw+Pitch stretch regressed: {st_nk:.2f}x"
+
+    # (b) Elbow Deep Flex 130 harmonized: p95 dihedral <= 48 deg (was 66.5 deg!)
+    em_el = (r[edges_all[:, 0]] == 2) & (np.linalg.norm(e_mid - el_p, axis=1) < 16.0) & (e_adj0 >= 0)
+    _, p95_el = _eval({"lower_arm_R": (0, -130, 0)}, em_el)
+    assert p95_el <= 48.0, f"Elbow 130 deg p95 dihedral regressed: {p95_el:.1f} deg"
+
+    # (c) Knee Deep Crouch 130 harmonized: p95 dihedral <= 33 deg (was 39.1 deg!)
+    em_kn = (r[edges_all[:, 0]] == 7) & (np.abs(e_mid[:, 1] - kn_p[1]) < 18.0) & (e_adj0 >= 0)
+    _, p95_kn = _eval({"thigh_R": (-105, 0, 0), "shin_R": (130, 0, 0)}, em_kn)
+    assert p95_kn <= 33.0, f"Knee 130 deg p95 dihedral regressed: {p95_kn:.1f} deg"
+
+    # (d) Fist Curl thumb-CMC web stretch cleanly strain-limited (`<= 2.65x`, down from `4.52x`!)
+    fist = {}
+    for fn_b in BONE_NAMES:
+        if fn_b.endswith("_R") and any(k in fn_b for k in ("thumb", "index", "middle", "ring", "pinky")):
+            if "tip" in fn_b or "metacarpal" in fn_b:
+                continue
+            fist[fn_b] = (15, 35, -35) if "thumb" in fn_b else (0, 0, -75)
+    em_fg = (r[edges_all[:, 0]] == 4) & (e_mid[:, 0] > wr_p[0] + 3.0) & (e_adj0 >= 0)
+    st_fg, _ = _eval(fist, em_fg)
+    assert st_fg <= 2.65, f"Fist curl thumb-web stretch too high: {st_fg:.2f}x"

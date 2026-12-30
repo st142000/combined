@@ -162,6 +162,12 @@ def precompute_cor_pivots(
                 b_fac = (b_fac * b_fac * (3.0 - 2.0 * b_fac)) * float(max_blend)
                 p_cur = cor_pivots[m_sock].astype(np.float64)
                 cor_pivots[m_sock] = ((1.0 - b_fac[:, None]) * p_cur + b_fac[:, None] * anc[None, :]).astype(np.float32)
+            # Phase 108: Any 2-bone socket vertex that lacked CoR triangle density (`has_cor == 0`)
+            # gets anchored directly to `anc` instead of falling back to DQS (eliminates 4.52x thumb-web seam jump!)
+            m_miss = (has_cor == 0) & (w_ch > 0.03) & (w_pa > 0.03)
+            if np.any(m_miss):
+                cor_pivots[m_miss] = anc.astype(np.float32)
+                has_cor[m_miss] = 1
 
     return cor_pivots, has_cor
 
@@ -1598,28 +1604,33 @@ def apply_leg_anatomy_numba(
                                 out[i, 2] -= lift_q * ohz
 
                             # Tangential crease unfolding: keeps abdomen & upper-thigh rings well-spaced around the bend
-                            if abs(ds_ing) < 1.15 * leg_r:
-                                u_bi = 1.0 - abs(ds_ing) / (1.15 * leg_r)
+                            # Phase 108: Deep-flexion (`>88 deg`, high kick 115 deg) smoothly widens the inguinal fillet!
+                            u_deep_fl = max(0.0, min(1.0, (hip_flex_fwd - 1.52) / 0.55))
+                            w_deep_fl = u_deep_fl * u_deep_fl * (3.0 - 2.0 * u_deep_fl)
+                            ing_span = (1.15 + 0.35 * w_deep_fl) * leg_r
+                            if abs(ds_ing) < ing_span:
+                                u_bi = 1.0 - abs(ds_ing) / ing_span
                                 w_bi = u_bi * u_bi * (3.0 - 2.0 * u_bi) * w_fl * w_sd_ant * w_zq
                                 grx2 = out[i, 0] - Hx
                                 gry2 = out[i, 1] - Hy
                                 grz2 = out[i, 2] - Hz
                                 p_bi = grx2 * bi_x + gry2 * bi_y + grz2 * bi_z
-                                bi_min = z0 * (1.24 + 0.04 * (1.0 - min(1.0, hip_flex_fwd / 1.57)))
+                                bi_min = z0 * (1.24 + 0.04 * (1.0 - min(1.0, hip_flex_fwd / 1.57)) + 0.14 * w_deep_fl)
                                 if p_bi < bi_min and w_bi > 1e-4:
-                                    push_bi = (bi_min - p_bi) * (0.82 * w_bi)
+                                    push_bi = (bi_min - p_bi) * ((0.82 + 0.10 * w_deep_fl) * w_bi)
                                     out[i, 0] += push_bi * bi_x
                                     out[i, 1] += push_bi * bi_y
                                     out[i, 2] += push_bi * bi_z
 
-                                spread_s = math.tanh(ds_ing / max(1e-4, 0.45 * leg_r))
+                                spread_s = math.tanh(ds_ing / max(1e-4, (0.45 + 0.12 * w_deep_fl) * leg_r))
+                                sp_amp = (0.22 + 0.10 * w_deep_fl) * leg_r
                                 if ds_ing < 0.0:
-                                    sh_up = (-spread_s) * (0.22 * leg_r) * w_bi
+                                    sh_up = (-spread_s) * sp_amp * w_bi
                                     out[i, 0] -= sh_up * pel_down[0]
                                     out[i, 1] -= sh_up * pel_down[1]
                                     out[i, 2] -= sh_up * pel_down[2]
                                 else:
-                                    sh_fw = spread_s * (0.22 * leg_r) * w_bi
+                                    sh_fw = spread_s * sp_amp * w_bi
                                     out[i, 0] += sh_fw * t1kx
                                     out[i, 1] += sh_fw * t1ky
                                     out[i, 2] += sh_fw * t1kz

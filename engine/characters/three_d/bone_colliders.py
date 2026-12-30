@@ -868,7 +868,82 @@ def apply_bone_collider_sliding_and_xpbd_skin_numba(
     return out
 
 
+@jit_fast(cache=True)
+def apply_masked_geodesic_strain_limit_numba(
+    verts: np.ndarray,
+    rest_verts: np.ndarray,
+    nbr_offsets: np.ndarray,
+    nbr_indices: np.ndarray,
+    mobility: np.ndarray,
+    max_stretch: float = 1.48,
+    min_squash: float = 0.44,
+    n_iters: int = 12,
+) -> np.ndarray:
+    """
+    Phase 108 Localized Geodesic Membrane Strain Limiter (exact 0.000000u Rest identity!).
+    Equalizes severe local edge tearing (`dist > max_stretch * l0`) or accordion compression
+    (`dist < min_squash * l0`) strictly over active vertices (`mobility > 0`), leaving all
+    other vertices (e.g. skull/face or fingertips) completely frozen.
+    """
+    n_v = verts.shape[0]
+    out = verts.copy()
+    for _it in range(n_iters):
+        any_viol = False
+        for u in range(n_v):
+            wu = mobility[u]
+            s0 = nbr_offsets[u]
+            s1 = nbr_offsets[u + 1]
+            for idx in range(s0, s1):
+                v = nbr_indices[idx]
+                if v <= u:
+                    continue
+                wv = mobility[v]
+                w_sum = wu + wv
+                if w_sum <= 1e-6:
+                    continue
+                r0x = rest_verts[v, 0] - rest_verts[u, 0]
+                r0y = rest_verts[v, 1] - rest_verts[u, 1]
+                r0z = rest_verts[v, 2] - rest_verts[u, 2]
+                l0 = math.sqrt(r0x * r0x + r0y * r0y + r0z * r0z)
+                if l0 <= 1e-6:
+                    continue
+                dx = out[v, 0] - out[u, 0]
+                dy = out[v, 1] - out[u, 1]
+                dz = out[v, 2] - out[u, 2]
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if dist <= 1e-6:
+                    continue
+                hi_l = max_stretch * l0
+                lo_l = min_squash * l0
+                if dist > hi_l:
+                    c_ex = dist - hi_l
+                elif dist < lo_l:
+                    c_ex = dist - lo_l
+                else:
+                    continue
+                any_viol = True
+                inv_d = 1.0 / dist
+                nx = dx * inv_d
+                ny = dy * inv_d
+                nz = dz * inv_d
+                dlam = (0.72 * c_ex) / (w_sum + 0.004)
+                if wu > 1e-6:
+                    su = dlam * wu
+                    out[u, 0] += su * nx
+                    out[u, 1] += su * ny
+                    out[u, 2] += su * nz
+                if wv > 1e-6:
+                    sv_m = -dlam * wv
+                    out[v, 0] += sv_m * nx
+                    out[v, 1] += sv_m * ny
+                    out[v, 2] += sv_m * nz
+        if not any_viol:
+            break
+    return out
+
+
 __all__ = [
+    "apply_masked_geodesic_strain_limit_numba",
     "BoneColliderData",
     "COLLIDER_ACROMION_L",
     "COLLIDER_ACROMION_R",

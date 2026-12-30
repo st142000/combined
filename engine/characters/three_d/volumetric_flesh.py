@@ -133,18 +133,18 @@ def _build_capsule_specs(
         (b_sl, b_sc, np.array([0.0, 0.0, 0.0], np.float32), np.array([0.0, th * 0.14, 0.0], np.float32), r_tor * 0.92, r_tor * 0.98),
         # 1: CAP_TORSO_LO (lower abdomen / anterior belly)
         (b_pel, b_sl, np.array([0.0, th * 0.05, lr * 0.06], np.float32), np.array([0.0, 0.0, lr * 0.08], np.float32), r_abd * 0.88, r_abd * 0.92),
-        # 2, 3: CAP_THIGH_L/R
-        (b_tl, b_shl, *_trim_off(b_tl, b_shl, 0.18, 0.10), lr * 0.94, lr * 0.72),
-        (b_tr, b_shr, *_trim_off(b_tr, b_shr, 0.18, 0.10), lr * 0.94, lr * 0.72),
+        # 2, 3: CAP_THIGH_L/R (Phase 108: trimmed 0.24 away from knee hinge so 130 deg crouch glides ridge-free!)
+        (b_tl, b_shl, *_trim_off(b_tl, b_shl, 0.20, 0.24), lr * 0.92, lr * 0.68),
+        (b_tr, b_shr, *_trim_off(b_tr, b_shr, 0.20, 0.24), lr * 0.92, lr * 0.68),
         # 4, 5: CAP_SHIN_L/R
-        (b_shl, b_fl, *_trim_off(b_shl, b_fl, 0.14, 0.14), lr * 0.68, lr * 0.44),
-        (b_shr, b_fr, *_trim_off(b_shr, b_fr, 0.14, 0.14), lr * 0.68, lr * 0.44),
-        # 6, 7: CAP_UARM_L/R
-        (b_ual, b_lal, *_trim_off(b_ual, b_lal, 0.18, 0.10), ar * 0.86, ar * 0.74),
-        (b_uar, b_lar, *_trim_off(b_uar, b_lar, 0.18, 0.10), ar * 0.86, ar * 0.74),
+        (b_shl, b_fl, *_trim_off(b_shl, b_fl, 0.24, 0.14), lr * 0.64, lr * 0.44),
+        (b_shr, b_fr, *_trim_off(b_shr, b_fr, 0.24, 0.14), lr * 0.64, lr * 0.44),
+        # 6, 7: CAP_UARM_L/R (Phase 108: trimmed 0.24 away from elbow hinge so 130 deg flex glides ridge-free!)
+        (b_ual, b_lal, *_trim_off(b_ual, b_lal, 0.18, 0.24), ar * 0.84, ar * 0.70),
+        (b_uar, b_lar, *_trim_off(b_uar, b_lar, 0.18, 0.24), ar * 0.84, ar * 0.70),
         # 8, 9: CAP_FARM_L/R
-        (b_lal, b_hl, *_trim_off(b_lal, b_hl, 0.14, 0.14), ar * 0.72, ar * 0.48),
-        (b_lar, b_hr, *_trim_off(b_lar, b_hr, 0.14, 0.14), ar * 0.72, ar * 0.48),
+        (b_lal, b_hl, *_trim_off(b_lal, b_hl, 0.24, 0.14), ar * 0.68, ar * 0.48),
+        (b_lar, b_hr, *_trim_off(b_lar, b_hr, 0.24, 0.14), ar * 0.68, ar * 0.48),
     ]
     ba = np.array([s[0] for s in specs], dtype=np.int32)
     bb = np.array([s[1] for s in specs], dtype=np.int32)
@@ -295,6 +295,23 @@ def _build_volumetric_tets(
                 wy_ig = (uy_lo * uy_lo * (3.0 - 2.0 * uy_lo)) * (uy_hi * uy_hi * (3.0 - 2.0 * uy_hi))
                 stf *= max(0.0, 1.0 - wz_ig * wy_ig)
 
+        # Phase 108: Smoothly harmonize inner elbow & knee hinge collars (`< 1.45*ar` / `< 1.45*lr`)
+        # so volumetric tet pressure never clashes with flush bisector folds on 130 deg deep flex/crouch!
+        if ba in (b_ual, b_lal, b_uar, b_lar):
+            ar_t = max(1.5, float(rest_pose.arm_r))
+            p_elb_t = bh[b_lal] if ba in (b_ual, b_lal) else bh[b_lar]
+            d_elb_t = float(np.linalg.norm(ctr - p_elb_t))
+            if d_elb_t < 1.55 * ar_t:
+                u_eh = max(0.0, min(1.0, (d_elb_t - 0.85 * ar_t) / max(1e-4, 0.70 * ar_t)))
+                stf *= (u_eh * u_eh * (3.0 - 2.0 * u_eh))
+        elif ba in (b_tl, b_shl, b_tr, b_shr):
+            lr_k = max(2.0, float(rest_pose.leg_r))
+            p_kn_t = bh[b_shl] if ba in (b_tl, b_shl) else bh[b_shr]
+            d_kn_t = float(np.linalg.norm(ctr - p_kn_t))
+            if d_kn_t < 1.55 * lr_k:
+                u_kh = max(0.0, min(1.0, (d_kn_t - 0.85 * lr_k) / max(1e-4, 0.70 * lr_k)))
+                stf *= (u_kh * u_kh * (3.0 - 2.0 * u_kh))
+
         t_tris.append((i0, i1, i2))
         t_bone.append(ba)
         t_loc.append((p_core - pa).astype(np.float32))
@@ -403,8 +420,8 @@ def build_body_volumetric_flesh(
         ax_u = p_el - p_sh
         ax_u /= max(1e-5, float(np.linalg.norm(ax_u)))
         s_arm = (sv - p_sh[None, :]) @ ax_u
-        m_farm = (body_region_id == reg_arm) & (s_arm > ua_l + ar * 0.65)
-        m_uarm = (body_region_id == reg_arm) & (s_arm > ar * 0.70) & (s_arm < ua_l - ar * 0.65)
+        m_farm = (body_region_id == reg_arm) & (s_arm > ua_l + ar * 1.25)
+        m_uarm = (body_region_id == reg_arm) & (s_arm > ar * 0.75) & (s_arm < ua_l - ar * 1.25)
         _add_sc_pairs(m_farm, cap_ua, 0.58)
         _add_sc_pairs(m_uarm, cap_fa, 0.50)
         _add_sc_pairs(m_farm, CAP_TORSO_UP, 0.62)
@@ -420,8 +437,8 @@ def build_body_volumetric_flesh(
             (False, 7, 6, CAP_THIGH_R, CAP_THIGH_L, CAP_SHIN_R),
         ):
             sx = -1.0 if is_l else 1.0
-            m_th_body = (body_region_id == reg_leg) & (sv[:, 1] < hip_y - ul * 0.26) & (sv[:, 1] > kn_y + lr * 0.55)
-            m_sh_body = (body_region_id == reg_leg) & (sv[:, 1] < kn_y - lr * 0.65)
+            m_th_body = (body_region_id == reg_leg) & (sv[:, 1] < hip_y - ul * 0.26) & (sv[:, 1] > kn_y + lr * 1.25)
+            m_sh_body = (body_region_id == reg_leg) & (sv[:, 1] < kn_y - lr * 1.25)
             # Thigh <-> Lower Abdomen / Torso (bidirectional soft cushion on 115 deg high kicks & deep squats!)
             _add_sc_pairs(m_th_body & (sv[:, 2] > -lr * 0.10), CAP_TORSO_LO, 0.56)
             _add_sc_pairs(m_th_body & (sv[:, 2] > -lr * 0.10), CAP_TORSO_UP, 0.52)
@@ -514,8 +531,8 @@ def build_legs_volumetric_flesh(
     ):
         sx = -1.0 if is_l else 1.0
         m_side = sx * sv[:, 0] > 0.25
-        m_th = m_side & (sv[:, 1] < hip_y - ul * 0.18) & (sv[:, 1] > kn_y + lr * 0.55)
-        m_sh = m_side & (sv[:, 1] < kn_y - lr * 0.65)
+        m_th = m_side & (sv[:, 1] < hip_y - ul * 0.26) & (sv[:, 1] > kn_y + lr * 1.25)
+        m_sh = m_side & (sv[:, 1] < kn_y - lr * 1.25)
         _add_sc_pairs(m_th, cap_th_oth, 0.64)
         _add_sc_pairs(m_sh & (sv[:, 2] < lr * 0.10), cap_th, 0.56)
         _add_sc_pairs(m_th & (sv[:, 2] < lr * 0.10), cap_sh, 0.48)
