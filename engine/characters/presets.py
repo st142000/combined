@@ -19,7 +19,8 @@ class CharacterPresets:
         """Returns a suited businessman preset with glasses and classic tie."""
         return CharacterConfig(
             character_id="businessman",
-            body_type=BodyType.AVERAGE, face_shape=FaceShape.SQUARE,
+            body_type=BodyType.AVERAGE, body_sex="male",
+            face_shape=FaceShape.SQUARE,
             head_scale=0.92, face_width=0.94, face_height=0.94,
             skin_tone="medium", shirt_style=ShirtStyle.SUIT,
             shirt_color=(45, 95, 180), pants_color=(35, 75, 150),
@@ -193,12 +194,13 @@ class CharacterPresets:
         """Returns a female leader preset with slim suit and long dark brown hair."""
         return CharacterConfig(
             character_id="woman_leader",
-            body_type=BodyType.SLIM, face_shape=FaceShape.OVAL,
-            head_scale=0.93,
+            body_type=BodyType.SLIM, body_sex="female", bust_size=0.56,
+            face_shape=FaceShape.OVAL,
+            head_scale=0.90,
             skin_tone="light", shirt_style=ShirtStyle.SUIT,
             shirt_color=(35, 45, 85), pants_color=(25, 30, 60),
             hair_style=HairStyle.LONG, hair_color="dark_brown",
-            width_factor=1.08, limb_thickness=1.04,
+            width_factor=1.00, limb_thickness=0.96,
             glasses=False, glasses_style="round",
             glasses_scale=1.12, glasses_height_scale=0.94,
             glasses_color=(95, 45, 25),
@@ -211,7 +213,8 @@ class CharacterPresets:
         """Returns a classic male preset with square jaw and blue t-shirt."""
         return CharacterConfig(
             character_id="classic_man",
-            body_type=BodyType.AVERAGE, face_shape=FaceShape.SQUARE,
+            body_type=BodyType.AVERAGE, body_sex="male",
+            face_shape=FaceShape.SQUARE,
             head_scale=0.92,
             skin_tone="medium", shirt_style=ShirtStyle.T_SHIRT,
             shirt_color=(50, 95, 185), pants_color=(35, 40, 65),

@@ -485,7 +485,11 @@ def _cluster_foot_toes(
     ml = -1.0 if is_left else 1.0
     lr = max(2.0, float(rest_pose.leg_r))
     lh = max(lr * 4.0, float(rest_pose.uleg_len) + float(rest_pose.lleg_len))
-    _, tz, _, _ = compute_foot_dimensions(lr, lh, is_dress=False)
+    toe_ball_z = float(rest_pose.bone_heads[BONE_INDEX["toe_L" if is_left else "toe_R"], 2])
+    if toe_ball_z > lr * 0.6:
+        tz = toe_ball_z / 0.58
+    else:
+        _, tz, _, _ = compute_foot_dimensions(lr, lh, is_dress=False)
     z_web = 0.725 * 0.96 * tz
 
     tc = (verts[tris[:, 0]] + verts[tris[:, 1]] + verts[tris[:, 2]]) / 3.0

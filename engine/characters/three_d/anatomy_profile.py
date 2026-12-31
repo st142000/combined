@@ -27,6 +27,7 @@ from typing import Any, Optional, Sequence, Tuple
 
 import numpy as np
 
+from ..config import resolve_body_sex
 from ..types import BodyType
 
 
@@ -178,15 +179,16 @@ def build_anatomical_profile_spline(
     cid = str(getattr(config, "character_id", "") or "").lower() if config is not None else ""
     bt_val = str(getattr(body_type, "value", body_type or "")).lower()
     is_child = (body_type == BodyType.CHILD) or (cid == "child") or (bt_val == "child")
+    is_fem = (resolve_body_sex(config) == "female") and (not is_child)
     is_slim = (body_type == BodyType.SLIM and cid != "punk") or (bt_val == "slim" and cid != "punk")
     is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
 
-    # Archetype-calibrated posterior glute fullness & lumbar depth ratios (all smooth & anatomically grounded!)
+    # Archetype- and sex-calibrated posterior glute fullness & lumbar lordosis (strictly monotone!)
     # Notice: every knot strictly satisfies `z_lumbar < z_iliac < z_sacrum < z_gl_up < z_gl_apex`!
-    glute_peak_scale = 1.015 if is_child else (1.078 if is_slim else (1.062 if is_ath else 1.052))
-    glute_lobe_peak = 0.064 if is_child else (0.118 if is_slim else (0.112 if is_ath else 0.104))
-    cleft_peak = 0.036 if is_child else (0.062 if is_slim else (0.056 if is_ath else 0.054))
-    lumbar_depth_ratio = 0.80 if is_child else (0.68 if is_slim else (0.71 if is_ath else 0.73))
+    glute_peak_scale = 1.015 if is_child else (1.112 if is_fem else (1.078 if is_slim else (1.062 if is_ath else 1.052)))
+    glute_lobe_peak = 0.064 if is_child else (0.138 if is_fem else (0.118 if is_slim else (0.112 if is_ath else 0.104)))
+    cleft_peak = 0.036 if is_child else (0.068 if is_fem else (0.062 if is_slim else (0.056 if is_ath else 0.054)))
+    lumbar_depth_ratio = 0.80 if is_child else (0.62 if is_fem else (0.68 if is_slim else (0.71 if is_ath else 0.73)))
 
     # Anchor posterior base depths (all positive magnitudes representing world `-Z`)
     zb_axilla = td_base * 0.480 + td_base * 0.014
@@ -206,27 +208,39 @@ def build_anatomical_profile_spline(
     zb_sub_gl = z_jeans_b * 0.905             # -0.614*th: smooth infragluteal under-curve
     zb_thigh_hi = z_jeans_b * 0.820           # -0.660*th: flows directly into upper hamstring
 
-    # Anchor anterior base depths (positive world `+Z`, smooth flat-to-athletic abdomen straight into front thigh!)
+    # Anchor anterior base depths (positive world `+Z`)
+    # Phase 135: Organic female anterior S-rhythm (tucked upper waist -> soft lower-abdomen/pelvis fullness -> upper thigh)
     zf_axilla = td_base * 0.495 - td_base * 0.014
-    zf_rib = chest_td_f * 0.93 + td_base * 0.022
-    zf_lumbar = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
-    zf_pel_base = z_jeans_f * 0.965 - td_base * 0.020
-    zf_iliac = zf_lumbar * 0.62 + zf_pel_base * 0.38
-    zf_sacrum = zf_lumbar * 0.26 + zf_pel_base * 0.74
-    zf_weld = zf_pel_base * 1.008
-    zf_pel_hi = zf_pel_base * 1.002
-    zf_gl_apex = zf_pel_base * 0.998
-    zf_gl_lo = zf_pel_base * 0.994
-    zf_sub_gl = zf_pel_base * 1.004
-    zf_thigh_hi = zf_pel_base * 0.990
+    zf_rib = chest_td_f * (0.90 if is_fem else 0.93) + td_base * 0.022
+    zf_lumbar_raw = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
+    zf_lumbar = zf_lumbar_raw * (0.915 if is_fem else 1.00)
+    zf_pel_base = z_jeans_f * (0.995 if is_fem else 0.965) - td_base * 0.020
+    if is_fem:
+        zf_iliac = zf_lumbar * 0.46 + zf_pel_base * 0.54
+        zf_sacrum = zf_pel_base * 1.032
+        zf_weld = zf_pel_base * 1.044
+        zf_pel_hi = zf_pel_base * 1.026
+        zf_gl_apex = zf_pel_base * 1.005
+        zf_gl_lo = zf_pel_base * 0.986
+        zf_sub_gl = zf_pel_base * 0.998
+        zf_thigh_hi = zf_pel_base * 1.012
+    else:
+        zf_iliac = zf_lumbar * 0.62 + zf_pel_base * 0.38
+        zf_sacrum = zf_lumbar * 0.26 + zf_pel_base * 0.74
+        zf_weld = zf_pel_base * 1.008
+        zf_pel_hi = zf_pel_base * 1.002
+        zf_gl_apex = zf_pel_base * 0.998
+        zf_gl_lo = zf_pel_base * 0.994
+        zf_sub_gl = zf_pel_base * 1.004
+        zf_thigh_hi = zf_pel_base * 0.990
 
-    # Anchor lateral half-widths `rx(y)` (smooth waist -> iliac -> trochanter -> thigh flow)
-    rx_axilla = sh_x_hyb * 0.915 * cc_t
-    rx_hip_full = hw_jeans * 1.012
-    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * 0.36
-    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * 0.72
-    rx_weld = hw_jeans * 0.985
-    rx_pel_hi = hw_jeans * 1.002
+    # Anchor lateral half-widths `rx(y)` (smooth hourglass waist -> iliac -> fuller female trochanter -> thigh flow)
+    rx_axilla = sh_x_hyb * (0.885 if is_fem else 0.915) * cc_t
+    rx_hip_full = hw_jeans * (1.052 if is_fem else 1.012)
+    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.44 if is_fem else 0.36)
+    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.78 if is_fem else 0.72)
+    rx_weld = hw_jeans * (1.015 if is_fem else 0.985)
+    rx_pel_hi = hw_jeans * (1.038 if is_fem else 1.002)
 
     # Knots in strictly increasing Y order (bottom -> top)
     y_knots = (

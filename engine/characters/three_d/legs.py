@@ -73,6 +73,7 @@ from .manifold import (
 )
 from .._opts import clamp_u8, rgb_luminance, shade_rgb
 from .._anatomy_specs import _get_shoulder_specs
+from ..config import resolve_body_sex
 from ..types import BodyType, ShirtStyle
 
 _LEGS_ATLAS_SIZE = 1024
@@ -858,6 +859,7 @@ def _build_single_leg_and_shoe(
     ang_16: Sequence[Tuple[float, float]],
     fit_contour: float = 0.65,
     bare_mode: bool = False,
+    is_female: bool = False,
 ) -> None:
     """Extends a shared 16-gon pelvis leg portal into trouser thigh/knee/calf, cuff, sculpted shoe, and flat outsole."""
     t_b = BONE_INDEX["thigh_L" if is_left else "thigh_R"]
@@ -876,7 +878,9 @@ def _build_single_leg_and_shoe(
     kp_y = float(hp[1]) - ul
     ap_y = kp_y - ll
     leg_h = max(lr * 4.0, ul + ll)
-    ankle_h, toe_z, ball_z_foot, heel_z = compute_foot_dimensions(lr, leg_h, is_dress=is_dress)
+    ankle_h, toe_z, ball_z_foot, heel_z = compute_foot_dimensions(
+        lr, leg_h, is_dress=is_dress, is_female=is_female,
+    )
     hem_raise = min(ll * 0.15, lr * 0.38)
     hem_y = ap_y + hem_raise
     sole_y = ap_y - ankle_h
@@ -2122,15 +2126,16 @@ def build_connected_legs(
     fit_contour = 1.00 if bare_mode else (0.60 if is_dress else (0.78 if is_hoodie else 0.96))
     # Mathematically couple femur hip spacing `hip_x` directly to shoulder-matched pelvis width so
     # legs always align realistically underneath the hips with a natural V-inseam (never splayed stovepipes!)
+    is_fem_cl = (resolve_body_sex(config) == "female") and (not is_child)
     hw_hem_eff = hw_hem_e * hem_turn_e
     hw_pelvis_ref = hw_hem_eff * 0.945
-    hip_x = hw_pelvis_ref * (0.502 if is_child else 0.495)
+    hip_x = hw_pelvis_ref * (0.502 if is_child else (0.446 if is_fem_cl else 0.495))
     hip_y = -th * 0.44
 
     ap_y_root = hip_y - float(rest.uleg_len) - float(rest.lleg_len)
     leg_h_root = max(float(rest.leg_r) * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
     ankle_h_root, toe_z_root, ball_z_root, _ = compute_foot_dimensions(
-        float(rest.leg_r), leg_h_root, is_dress=is_dress,
+        float(rest.leg_r), leg_h_root, is_dress=is_dress, is_female=is_fem_cl,
     )
     sole_y_root = ap_y_root - ankle_h_root
     rest.bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_root, 0.0)
@@ -2174,8 +2179,8 @@ def build_connected_legs(
         fit_contour=fit_contour,
         bare_mode=bare_mode,
     )
-    _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l, fit_contour=fit_contour, bare_mode=bare_mode)
-    _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r, fit_contour=fit_contour, bare_mode=bare_mode)
+    _build_single_leg_and_shoe(builder, rest, is_left=True, is_dress=is_dress, portal_ring=portal_l, ang_16=ang_l, fit_contour=fit_contour, bare_mode=bare_mode, is_female=is_fem_cl)
+    _build_single_leg_and_shoe(builder, rest, is_left=False, is_dress=is_dress, portal_ring=portal_r, ang_16=ang_r, fit_contour=fit_contour, bare_mode=bare_mode, is_female=is_fem_cl)
     def _finalize_legs_level(
         sub_b: _QuadCageBuilder,
         lvl_i: int,
@@ -2956,15 +2961,20 @@ def append_welded_bare_legs_and_feet_l0(
     ul = float(rest.uleg_len)
     ll = float(rest.lleg_len)
     is_child = getattr(config, "character_id", "") == "child" or getattr(config, "body_type", BodyType.AVERAGE) == BodyType.CHILD
+    is_fem = (resolve_body_sex(config) == "female") and (not is_child)
     pel_b = BONE_INDEX["pelvis"]
     tl_b, twl_b, sl_b, fl_b, toel_b = BONE_INDEX["thigh_L"], BONE_INDEX["thigh_twist_L"], BONE_INDEX["shin_L"], BONE_INDEX["foot_L"], BONE_INDEX["toe_L"]
     tr_b, twr_b, sr_b, fr_b, toer_b = BONE_INDEX["thigh_R"], BONE_INDEX["thigh_twist_R"], BONE_INDEX["shin_R"], BONE_INDEX["foot_R"], BONE_INDEX["toe_R"]
 
-    hip_x = hw_jeans * (0.502 if is_child else 0.495)
+    # Phase 135: Closer anatomical female femoral spacing relative to fuller outer hip curve
+    # (eliminates the wide parallel 'inverted-U' mannequin thigh gap while amplifying outer hip curvature!)
+    hip_x = hw_jeans * (0.502 if is_child else (0.446 if is_fem else 0.495))
     hip_y = -th * 0.44
     ap_y_root = hip_y - ul - ll
     leg_h_root = max(lr * 4.0, ul + ll)
-    ankle_h_root, toe_z_root, ball_z_root, heel_z_root = compute_foot_dimensions(lr, leg_h_root, is_dress=False)
+    ankle_h_root, toe_z_root, ball_z_root, heel_z_root = compute_foot_dimensions(
+        lr, leg_h_root, is_dress=False, is_female=is_fem,
+    )
     sole_y = ap_y_root - ankle_h_root
     rest.bone_heads[BONE_INDEX["root"]] = np.array([0.0, sole_y, 0.0], dtype=np.float32)
     rest.bone_dirs[BONE_INDEX["root"]] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
@@ -2993,8 +3003,8 @@ def append_welded_bare_legs_and_feet_l0(
     # Phase 104: Exact waist-to-pelvis cross-section parity (`exp_p = 2.14` matching `body.py:_torso_ring_16_coords`)
     # + 3-ring D-shaped studio gluteus maximus dome + curved U-shaped perineal arch!
     inv_p_pel = 2.0 / 2.14
-    x_hip = hw_jeans * 1.010
-    x_mid = max(x_hip * 0.095, min(hip_x * 0.24, x_hip * 0.14))
+    x_hip = hw_jeans * (1.050 if is_fem else 1.010)
+    x_mid = max(x_hip * (0.072 if is_fem else 0.095), min(hip_x * (0.19 if is_fem else 0.24), x_hip * (0.095 if is_fem else 0.14)))
     zf_hip = z_jeans_f * 0.968
     zb_hip = z_jeans_b * 1.018
 
@@ -3085,8 +3095,8 @@ def append_welded_bare_legs_and_feet_l0(
         is_f = i in (16, 17, 18, 19, 0, 1, 2, 3)
         _add_q(r_gl[i], r_gl[j], r_gl_mid[j], r_gl_mid[i], is_f)
 
-    # Phase 104: Smooth monotonic U-arch perineal bridge (`0 -> xs_sad -> inner thigh`, ZERO inward overhang!)
-    xs_sad = x_mid * 0.54
+    # Phase 104 / 135: Smooth monotonic perineal bridge (sleeker, closer medial thigh arch on female builds)
+    xs_sad = x_mid * (0.44 if is_fem else 0.54)
     saddle_rows: List[Tuple[int, int, int]] = [(r_gl[19], r_gl[0], r_gl[1])]
     for z_s, y_s, t_leg in (
         (zf_hip * 0.66 + pel_z_shift, -th * 0.579, 0.22),
@@ -3117,7 +3127,7 @@ def append_welded_bare_legs_and_feet_l0(
         p_outer_x = max(abs(float(builder.verts[v][0])) for v in portal)
         rx_lat_hip = max(hip_abs * 0.85, p_outer_x - hip_abs)
         r_leg_ref = 0.5 * (rx_lat_hip + hip_abs)
-        gap_half_top = max(r_leg_ref * 0.055, hip_abs * 0.060)
+        gap_half_top = max(r_leg_ref * (0.026 if is_fem else 0.055), hip_abs * (0.030 if is_fem else 0.060))
         max_med_safe = max(hip_abs * 0.45, (hip_abs - gap_half_top) / cc_c)
         zf_base = zf_hip * 0.96
         zb_base = zb_hip * 0.92
@@ -3151,7 +3161,7 @@ def append_welded_bare_legs_and_feet_l0(
         # Phase 104: Sub-gluteal & inner-thigh adductor collar ring (`-0.594*th`) eases the glute-to-hamstring
         # & crotch-to-thigh curve smoothly without any 4.4u cliff drop!
         # Ensure sub-gluteal inner thigh sits strictly outward of `xs_sad` so crotch curves smoothly down & out!
-        rx_med_sub = min(max_med_safe * 0.90, max(hip_abs * 0.55, hip_abs - xs_sad - lr * 0.07))
+        rx_med_sub = min(max_med_safe * (0.96 if is_fem else 0.90), max(hip_abs * (0.64 if is_fem else 0.55), hip_abs - xs_sad - lr * (0.04 if is_fem else 0.07)))
         if profile_spline is not None:
             s_sub = profile_spline.eval_at_y(-th * 0.614)
             s_gt = profile_spline.eval_at_y(min(-th * 0.660, hp[1] - ul * 0.26))
@@ -3160,26 +3170,45 @@ def append_welded_bare_legs_and_feet_l0(
         else:
             zf_sub, zb_sub = zf_base * 0.93, zb_base * 0.99
             zf_gt, zb_gt = zf_base * 0.93, zb_base * 0.92
-        # Phase 114: Studio-Grade Rhythmic Leg Proportions:
-        #   - Graceful thigh-to-knee sweep -> slimmer bony knee waist (~0.66x vs calf ~0.75x)
-        #   - Staggered asymmetric gastrocnemius calf (outer head peaks higher @ -0.27*ll, inner belly sits lower @ -0.42*ll)
-        #   - Slender lower shin & true oval supramalleolar ankle neck (`W_x ~ 7.9u, D_z ~ 9.6u, D/W ~ 1.21`)!
-        leg_stations = [
-            (-th * 0.614,                        rx_lat_hip * 0.985, rx_med_sub,                           zf_sub, zb_sub, -lr * 0.02, {t_b: 0.20, tw_b: 0.46, pel_b: 0.34}, "sub_glute"),
-            (min(-th * 0.660, hp[1] - ul * 0.26),rx_lat_hip * 0.955, min(max_med_safe * 0.92, rx_lat_hip * 0.88), zf_gt,  zb_gt,  0.0,        {t_b: 0.32, tw_b: 0.56, pel_b: 0.12}, "glute_tuck"),
-            (hp[1] - ul * 0.44,                  rx_lat_hip * 0.885, min(max_med_safe * 0.86, rx_lat_hip * 0.820), zf_base * 0.92, zb_base * 0.86, lr * 0.05, {t_b: 0.68, tw_b: 0.32}, ""),
-            (hp[1] - ul * 0.72,                  rx_lat_hip * 0.775, min(max_med_safe * 0.77, rx_lat_hip * 0.730), zf_base * 0.80, zb_base * 0.73, lr * 0.03, {t_b: 0.92, tw_b: 0.08}, "dist_thigh"),
-            (kp_y + ul * 0.14,                   rx_lat_hip * 0.695, min(max_med_safe * 0.71, rx_lat_hip * 0.670), zf_base * 0.74, zb_base * 0.68, lr * 0.02, {t_b: 0.84, s_b: 0.16}, ""),
-            (kp_y + ul * 0.062,                  rx_lat_hip * 0.675, min(max_med_safe * 0.69, rx_lat_hip * 0.655), zf_base * 0.73, zb_base * 0.66, lr * 0.02, {t_b: 0.67, s_b: 0.33}, ""),
-            (kp_y,                               rx_lat_hip * 0.665, min(max_med_safe * 0.68, rx_lat_hip * 0.645), zf_base * 0.725, zb_base * 0.645, lr * 0.015, {t_b: 0.50, s_b: 0.50}, "knee"),
-            (kp_y - ll * 0.065,                  rx_lat_hip * 0.655, min(max_med_safe * 0.67, rx_lat_hip * 0.635), zf_base * 0.695, zb_base * 0.655, lr * 0.01,  {t_b: 0.33, s_b: 0.67}, ""),
-            (kp_y - ll * 0.145,                  rx_lat_hip * 0.670, min(max_med_safe * 0.67, rx_lat_hip * 0.640), zf_base * 0.670, zb_base * 0.675, 0.0,        {t_b: 0.16, s_b: 0.84}, ""),
-            (kp_y - ll * 0.27,                   rx_lat_hip * 0.750, min(max_med_safe * 0.72, rx_lat_hip * 0.685), zf_base * 0.630, zb_base * 0.755, 0.0,        {s_b: 1.00}, "calf_up"),
-            (kp_y - ll * 0.42,                   rx_lat_hip * 0.665, min(max_med_safe * 0.73, rx_lat_hip * 0.715), zf_base * 0.590, zb_base * 0.705, 0.0,        {s_b: 1.00}, "calf_lo"),
-            (kp_y - ll * 0.67,                   rx_lat_hip * 0.515, min(max_med_safe * 0.56, rx_lat_hip * 0.505), zf_base * 0.520, zb_base * 0.525, 0.0,        {s_b: 1.00}, "shin_low"),
-            (kp_y - ll * 0.84,                   rx_lat_hip * 0.392, min(max_med_safe * 0.44, rx_lat_hip * 0.382), zf_base * 0.415, zb_base * 0.432, 0.0,        {s_b: 0.94, f_b: 0.06}, "ankle_waist"),
-            (ap_y + lr * 0.14,                   rx_lat_hip * 0.384, min(max_med_safe * 0.43, rx_lat_hip * 0.376), zf_base * 0.422, zb_base * 0.435, 0.0,        {s_b: 0.82, f_b: 0.18}, "ankle_neck"),
-        ]
+        if is_fem:
+            # Phase 135: Pixar Female Rhythmic Leg Proportions:
+            #   - Soft medial adductor fullness (narrow natural upper-thigh teardrop gap, zero inverted-U!)
+            #   - Lush outer hip/thigh sweep + subtle anterior quad curve -> sleek tapered knee (~0.56x)
+            #   - Graceful asymmetric gastrocnemius calf flare (~0.66x) -> ultra-slender ankle neck (~0.32x)
+            leg_stations = [
+                (-th * 0.614,                        rx_lat_hip * 0.995, rx_med_sub,                                    zf_sub,         zb_sub,         -lr * 0.01, {t_b: 0.20, tw_b: 0.46, pel_b: 0.34}, "sub_glute"),
+                (min(-th * 0.660, hp[1] - ul * 0.26),rx_lat_hip * 0.955, min(max_med_safe * 0.95, rx_lat_hip * 0.86),   zf_gt * 1.02,   zb_gt,          lr * 0.02,  {t_b: 0.32, tw_b: 0.56, pel_b: 0.12}, "glute_tuck"),
+                (hp[1] - ul * 0.44,                  rx_lat_hip * 0.845, min(max_med_safe * 0.86, rx_lat_hip * 0.740),  zf_base * 0.97, zb_base * 0.86, lr * 0.07,  {t_b: 0.68, tw_b: 0.32}, ""),
+                (hp[1] - ul * 0.72,                  rx_lat_hip * 0.695, min(max_med_safe * 0.74, rx_lat_hip * 0.635),  zf_base * 0.81, zb_base * 0.71, lr * 0.04,  {t_b: 0.92, tw_b: 0.08}, "dist_thigh"),
+                (kp_y + ul * 0.14,                   rx_lat_hip * 0.605, min(max_med_safe * 0.66, rx_lat_hip * 0.575),  zf_base * 0.73, zb_base * 0.65, lr * 0.025, {t_b: 0.84, s_b: 0.16}, ""),
+                (kp_y + ul * 0.062,                  rx_lat_hip * 0.580, min(max_med_safe * 0.64, rx_lat_hip * 0.558),  zf_base * 0.71, zb_base * 0.63, lr * 0.02,  {t_b: 0.67, s_b: 0.33}, ""),
+                (kp_y,                               rx_lat_hip * 0.570, min(max_med_safe * 0.63, rx_lat_hip * 0.548),  zf_base * 0.70, zb_base * 0.615,lr * 0.015, {t_b: 0.50, s_b: 0.50}, "knee"),
+                (kp_y - ll * 0.065,                  rx_lat_hip * 0.562, min(max_med_safe * 0.62, rx_lat_hip * 0.540),  zf_base * 0.665,zb_base * 0.630,lr * 0.01,  {t_b: 0.33, s_b: 0.67}, ""),
+                (kp_y - ll * 0.145,                  rx_lat_hip * 0.585, min(max_med_safe * 0.63, rx_lat_hip * 0.552),  zf_base * 0.640,zb_base * 0.670,0.0,        {t_b: 0.16, s_b: 0.84}, ""),
+                (kp_y - ll * 0.27,                   rx_lat_hip * 0.675, min(max_med_safe * 0.68, rx_lat_hip * 0.610),  zf_base * 0.595,zb_base * 0.785,0.0,        {s_b: 1.00}, "calf_up"),
+                (kp_y - ll * 0.42,                   rx_lat_hip * 0.585, min(max_med_safe * 0.69, rx_lat_hip * 0.645),  zf_base * 0.555,zb_base * 0.725,0.0,        {s_b: 1.00}, "calf_lo"),
+                (kp_y - ll * 0.67,                   rx_lat_hip * 0.435, min(max_med_safe * 0.50, rx_lat_hip * 0.425),  zf_base * 0.480,zb_base * 0.500,0.0,        {s_b: 1.00}, "shin_low"),
+                (kp_y - ll * 0.84,                   rx_lat_hip * 0.332, min(max_med_safe * 0.39, rx_lat_hip * 0.324),  zf_base * 0.388,zb_base * 0.408,0.0,        {s_b: 0.94, f_b: 0.06}, "ankle_waist"),
+                (ap_y + lr * 0.14,                   rx_lat_hip * 0.326, min(max_med_safe * 0.38, rx_lat_hip * 0.318),  zf_base * 0.394,zb_base * 0.412,0.0,        {s_b: 0.82, f_b: 0.18}, "ankle_neck"),
+            ]
+        else:
+            # Phase 114: Studio-Grade Rhythmic Leg Proportions:
+            leg_stations = [
+                (-th * 0.614,                        rx_lat_hip * 0.985, rx_med_sub,                           zf_sub, zb_sub, -lr * 0.02, {t_b: 0.20, tw_b: 0.46, pel_b: 0.34}, "sub_glute"),
+                (min(-th * 0.660, hp[1] - ul * 0.26),rx_lat_hip * 0.955, min(max_med_safe * 0.92, rx_lat_hip * 0.88), zf_gt,  zb_gt,  0.0,        {t_b: 0.32, tw_b: 0.56, pel_b: 0.12}, "glute_tuck"),
+                (hp[1] - ul * 0.44,                  rx_lat_hip * 0.885, min(max_med_safe * 0.86, rx_lat_hip * 0.820), zf_base * 0.92, zb_base * 0.86, lr * 0.05, {t_b: 0.68, tw_b: 0.32}, ""),
+                (hp[1] - ul * 0.72,                  rx_lat_hip * 0.775, min(max_med_safe * 0.77, rx_lat_hip * 0.730), zf_base * 0.80, zb_base * 0.73, lr * 0.03, {t_b: 0.92, tw_b: 0.08}, "dist_thigh"),
+                (kp_y + ul * 0.14,                   rx_lat_hip * 0.695, min(max_med_safe * 0.71, rx_lat_hip * 0.670), zf_base * 0.74, zb_base * 0.68, lr * 0.02, {t_b: 0.84, s_b: 0.16}, ""),
+                (kp_y + ul * 0.062,                  rx_lat_hip * 0.675, min(max_med_safe * 0.69, rx_lat_hip * 0.655), zf_base * 0.73, zb_base * 0.66, lr * 0.02, {t_b: 0.67, s_b: 0.33}, ""),
+                (kp_y,                               rx_lat_hip * 0.665, min(max_med_safe * 0.68, rx_lat_hip * 0.645), zf_base * 0.725, zb_base * 0.645, lr * 0.015, {t_b: 0.50, s_b: 0.50}, "knee"),
+                (kp_y - ll * 0.065,                  rx_lat_hip * 0.655, min(max_med_safe * 0.67, rx_lat_hip * 0.635), zf_base * 0.695, zb_base * 0.655, lr * 0.01,  {t_b: 0.33, s_b: 0.67}, ""),
+                (kp_y - ll * 0.145,                  rx_lat_hip * 0.670, min(max_med_safe * 0.67, rx_lat_hip * 0.640), zf_base * 0.670, zb_base * 0.675, 0.0,        {t_b: 0.16, s_b: 0.84}, ""),
+                (kp_y - ll * 0.27,                   rx_lat_hip * 0.750, min(max_med_safe * 0.72, rx_lat_hip * 0.685), zf_base * 0.630, zb_base * 0.755, 0.0,        {s_b: 1.00}, "calf_up"),
+                (kp_y - ll * 0.42,                   rx_lat_hip * 0.665, min(max_med_safe * 0.73, rx_lat_hip * 0.715), zf_base * 0.590, zb_base * 0.705, 0.0,        {s_b: 1.00}, "calf_lo"),
+                (kp_y - ll * 0.67,                   rx_lat_hip * 0.515, min(max_med_safe * 0.56, rx_lat_hip * 0.505), zf_base * 0.520, zb_base * 0.525, 0.0,        {s_b: 1.00}, "shin_low"),
+                (kp_y - ll * 0.84,                   rx_lat_hip * 0.392, min(max_med_safe * 0.44, rx_lat_hip * 0.382), zf_base * 0.415, zb_base * 0.432, 0.0,        {s_b: 0.94, f_b: 0.06}, "ankle_waist"),
+                (ap_y + lr * 0.14,                   rx_lat_hip * 0.384, min(max_med_safe * 0.43, rx_lat_hip * 0.376), zf_base * 0.422, zb_base * 0.435, 0.0,        {s_b: 0.82, f_b: 0.18}, "ankle_neck"),
+            ]
         # Phase 103B/104: Asymmetric Knee Fan Loops (stations 4, 5 proximal & 7, 8 distal around `kp_y` at idx 6)
         _kn_fan_map_b = {
             4: +min(lr * 0.14, ul * 0.062 * 0.30),

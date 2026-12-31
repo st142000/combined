@@ -360,6 +360,7 @@ def build_body_volumetric_flesh(
     sdf_torso_radii: np.ndarray,
     *,
     include_legs: bool = False,
+    bust_sdf_params: Optional[np.ndarray] = None,
 ) -> VolumetricFleshData:
     """
     Phase 107B: Builds volumetric tetrahedral flesh + rest-calibrated general skin-on-skin
@@ -397,6 +398,36 @@ def build_body_volumetric_flesh(
     )
 
     cap_ba, cap_bb, cap_oa, cap_ob, cap_ra, cap_rb = _build_capsule_specs(rest_pose, sdf_torso_radii)
+
+    # Phase 134: Optional bilateral anterior bust collision capsules anchored to `spine_chest`
+    cap_bust_l = -1
+    cap_bust_r = -1
+    if bust_sdf_params is not None and len(bust_sdf_params) >= 6 and float(bust_sdf_params[5]) > 0.25:
+        b_sc = BONE_INDEX["spine_chest"]
+        bx_c, by_c, bz_c, brx, bry, brz = [float(bust_sdf_params[k]) for k in range(6)]
+        r_cap_b = max(1.0, min(brx, bry, brz) * 0.88)
+        dy_b = max(0.25, bry * 0.22)
+        sc_h = bh[b_sc]
+        b_ba = np.array([b_sc, b_sc], dtype=np.int32)
+        b_bb = np.array([b_sc, b_sc], dtype=np.int32)
+        b_oa = np.array([
+            [-bx_c - sc_h[0], (by_c - dy_b) - sc_h[1], bz_c - sc_h[2]],
+            [+bx_c - sc_h[0], (by_c - dy_b) - sc_h[1], bz_c - sc_h[2]],
+        ], dtype=np.float32)
+        b_ob = np.array([
+            [-bx_c - sc_h[0], (by_c + dy_b) - sc_h[1], bz_c - sc_h[2]],
+            [+bx_c - sc_h[0], (by_c + dy_b) - sc_h[1], bz_c - sc_h[2]],
+        ], dtype=np.float32)
+        b_ra = np.array([r_cap_b, r_cap_b], dtype=np.float32)
+        b_rb = np.array([r_cap_b * 0.92, r_cap_b * 0.92], dtype=np.float32)
+        cap_bust_l = len(cap_ba)
+        cap_bust_r = len(cap_ba) + 1
+        cap_ba = np.concatenate([cap_ba, b_ba])
+        cap_bb = np.concatenate([cap_bb, b_bb])
+        cap_oa = np.vstack([cap_oa, b_oa])
+        cap_ob = np.vstack([cap_ob, b_ob])
+        cap_ra = np.concatenate([cap_ra, b_ra])
+        cap_rb = np.concatenate([cap_rb, b_rb])
 
     # Precompute rest capsule endpoints for exact Rest-Pose calibration (`0.000000u` Rest drift!)
     cap_p0 = bh[cap_ba] + cap_oa.astype(np.float64)
@@ -436,6 +467,9 @@ def build_body_volumetric_flesh(
         _add_sc_pairs(m_uarm, cap_fa, 0.50)
         _add_sc_pairs(m_farm, CAP_TORSO_UP, 0.62)
         _add_sc_pairs(m_farm, CAP_TORSO_LO, 0.62)
+        if cap_bust_l >= 0 and cap_bust_r >= 0:
+            _add_sc_pairs(m_farm, cap_bust_l, 0.64)
+            _add_sc_pairs(m_farm, cap_bust_r, 0.64)
 
     # 2. Welded Lower-Body Self-Collision (Thigh <-> Abdomen, Thigh_L <-> Thigh_R, Shin <-> Hamstring)
     if include_legs:

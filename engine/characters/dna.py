@@ -41,6 +41,9 @@ DNA_FLOAT_BOUNDS: Dict[str, Tuple[float, float, float, str]] = {
     "body.arm_length":        (0.85, 1.20, 1.00, "Independent arm length multiplier."),
     "body.leg_length":        (0.85, 1.20, 1.00, "Independent leg length multiplier."),
     "body.muscle_definition": (0.00, 1.00, 0.00, "Subtle anatomical muscle sculpting intensity (0..1)."),
+    "body.bust_size":         (0.00, 1.00, 0.48, "Optional female bust projection (0=flat, 0.48=natural studio baseline, 1=full; null=auto)."),
+    "body.bust_fullness":     (0.00, 1.00, 0.50, "Female bust vertical fullness distribution (0=tapered teardrop, 1=fuller upper pole)."),
+    "body.bust_spacing":      (0.00, 1.00, 0.50, "Female bust medial-to-lateral splay (0=closer sternal valley, 1=wider lateral splay)."),
     # Face proportions & identity sliders
     "face.head_scale":          (0.75, 1.25, 1.00, "Overall head scale relative to torso."),
     "face.face_width":          (0.78, 1.25, 1.00, "Horizontal facial breadth multiplier."),
@@ -88,6 +91,7 @@ DNA_FLOAT_BOUNDS: Dict[str, Tuple[float, float, float, str]] = {
 
 DNA_ENUM_CHOICES: Dict[str, Tuple[str, ...]] = {
     "body.body_type":             tuple(m.value for m in BodyType),
+    "body.body_sex":              ("auto", "male", "female", "neutral"),
     "face.face_shape":            tuple(m.value for m in FaceShape),
     "face.nose_style":            ("sculpted", "button"),
     "face.facial_hair_style":     ("none", "stubble", "mustache", "goatee", "short_beard", "full_beard"),
@@ -172,6 +176,10 @@ class BodyDNA:
     arm_length: float = 1.0
     leg_length: float = 1.0
     muscle_definition: float = 0.0
+    body_sex: str = "auto"
+    bust_size: Optional[float] = None
+    bust_fullness: float = 0.50
+    bust_spacing: float = 0.50
 
 
 @dataclass(frozen=True)
@@ -348,6 +356,12 @@ class CharacterDNA:
                 arm_length=float(getattr(cfg, "arm_length", 1.0)),
                 leg_length=float(getattr(cfg, "leg_length", 1.0)),
                 muscle_definition=float(getattr(cfg, "muscle_definition", 0.0)),
+                body_sex=str(getattr(cfg, "body_sex", "auto")),
+                bust_size=(
+                    None if getattr(cfg, "bust_size", None) is None else float(getattr(cfg, "bust_size"))
+                ),
+                bust_fullness=float(getattr(cfg, "bust_fullness", 0.50)),
+                bust_spacing=float(getattr(cfg, "bust_spacing", 0.50)),
             ),
             face=FaceDNA(
                 face_shape=cfg.face_shape,
@@ -516,6 +530,10 @@ class CharacterDNA:
             arm_length=src.body.arm_length,
             leg_length=src.body.leg_length,
             muscle_definition=src.body.muscle_definition,
+            body_sex=src.body.body_sex,
+            bust_size=src.body.bust_size,
+            bust_fullness=src.body.bust_fullness,
+            bust_spacing=src.body.bust_spacing,
             # Face
             face_shape=src.face.face_shape,
             head_scale=src.face.head_scale,
@@ -754,6 +772,7 @@ _OPTIONAL_RGB_FIELDS = frozenset({
 })
 
 _STRING_CHOICE_FIELDS = frozenset({
+    "body_sex",
     "nose_style", "facial_hair_style", "skin_tone", "hair_color", "texture", "bangs",
     "inner_top_neckline", "inner_top_pattern", "outer_layer", "sleeve_length",
     "bottom_style", "shoe_style", "glasses_style", "hat_style", "tie_style",
@@ -790,6 +809,8 @@ def _parse_section(section_cls: Any, raw: Any, seed_obj: Any) -> Any:
                 raise ValueError(f"Invalid chest_logo_offset value: {val!r}")
         elif key == "length":
             updates[key] = None if val is None else _coerce_finite_float(val, 0.35)
+        elif key == "bust_size":
+            updates[key] = None if val is None else _coerce_finite_float(val, 0.48)
         elif key == "chest_logo_path":
             updates[key] = None if val is None or not str(val).strip() else str(val).strip()
         elif key in _STRING_CHOICE_FIELDS:
@@ -871,7 +892,7 @@ def validate_dna(dna: CharacterDNA, *, strict: bool = False) -> DNAValidationRep
             val = sec.chest_logo_offset[1]
         else:
             val = getattr(sec, field_name)
-        if val is None and path == "hair.length":
+        if val is None and path in ("hair.length", "body.bust_size"):
             continue
         if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(float(val)):
             issues.append(DNAValidationIssue(path, "error", f"Expected finite number, got {val!r}."))
@@ -986,6 +1007,7 @@ def clamp_dna(dna: CharacterDNA) -> Tuple[CharacterDNA, List[str]]:
             adjustments.append(f"{path}: {val!r} -> {nv}")
         return nv
 
+    bust_sz = None if dna.body.bust_size is None else _cf("body.bust_size", dna.body.bust_size)
     body = replace(
         dna.body,
         body_type=_coerce_enum(BodyType, dna.body.body_type, BodyType.AVERAGE),
@@ -1003,6 +1025,10 @@ def clamp_dna(dna: CharacterDNA) -> Tuple[CharacterDNA, List[str]]:
         arm_length=_cf("body.arm_length", dna.body.arm_length),
         leg_length=_cf("body.leg_length", dna.body.leg_length),
         muscle_definition=_cf("body.muscle_definition", dna.body.muscle_definition),
+        body_sex=_ce("body.body_sex", dna.body.body_sex, "auto"),
+        bust_size=bust_sz,
+        bust_fullness=_cf("body.bust_fullness", dna.body.bust_fullness),
+        bust_spacing=_cf("body.bust_spacing", dna.body.bust_spacing),
     )
 
     face = replace(
@@ -1186,6 +1212,10 @@ def dna_json_schema() -> Dict[str, Any]:
                     "arm_length": _float_schema("body.arm_length"),
                     "leg_length": _float_schema("body.leg_length"),
                     "muscle_definition": _float_schema("body.muscle_definition"),
+                    "body_sex": _enum_schema("body.body_sex", "auto"),
+                    "bust_size": _float_schema("body.bust_size", nullable=True),
+                    "bust_fullness": _float_schema("body.bust_fullness"),
+                    "bust_spacing": _float_schema("body.bust_spacing"),
                 },
             },
             "face": {

@@ -79,6 +79,10 @@ class CharacterConfig:
     arm_length: float = 1.0           # independent arm length multiplier
     leg_length: float = 1.0           # independent leg length multiplier
     muscle_definition: float = 0.0    # anatomical muscle sculpting boost (0.0 = archetype default)
+    body_sex: str = "auto"            # "auto", "male", "female", "neutral" (anatomical body morphology)
+    bust_size: Optional[float] = None # None = auto (0.48 adult female, 0.0 male/child); 0.0..1.0 explicit override
+    bust_fullness: float = 0.50       # female bust vertical fullness (0.0 = tapered teardrop, 1.0 = fuller upper pole)
+    bust_spacing: float = 0.50        # female bust medial-to-lateral splay (0.0 = closer sternum, 1.0 = wider splay)
 
     # Face
     face_shape: FaceShape = FaceShape.OVAL
@@ -374,6 +378,7 @@ class CharacterConfig:
         rgb_fields = optional_rgb_fields | required_rgb_fields
         layer_fields = {"custom_face_layers", "custom_head_layers", "custom_torso_layers"}
         lower_str_fields = {
+            "body_sex",
             "skin_tone", "hair_color", "glasses_style", "hat_style", "nose_style", "tie_style",
             "facial_hair_style", "hair_texture", "hair_bangs",
             "inner_top_neckline", "inner_top_pattern", "outer_layer", "sleeve_length",
@@ -405,7 +410,7 @@ class CharacterConfig:
                     raise ValueError(f"Invalid chest_logo_offset value: {val!r}")
             elif key in layer_fields:
                 cfg_dict[key] = _coerce_str_tuple(val)
-            elif key == "hair_length":
+            elif key in ("hair_length", "bust_size"):
                 cfg_dict[key] = None if val is None else float(val)
             elif key in lower_str_fields:
                 if val is not None and str(val).strip():
@@ -424,4 +429,55 @@ class CharacterConfig:
         return cls(**cfg_dict)
 
 
-__all__ = ["CharacterConfig"]
+def resolve_body_sex(config: Optional[Any]) -> str:
+    """
+    Resolves canonical anatomical body sex (`'male'`, `'female'`, or `'neutral'`) from `config`.
+
+    Always returns `'neutral'` for child builds. When `body_sex == 'auto'`, falls back cleanly to
+    any legacy `gender` attribute or known female preset IDs (`woman_leader`, `flavia`, `female`).
+    """
+    if config is None:
+        return "male"
+    bt = getattr(config, "body_type", None)
+    bt_val = str(getattr(bt, "value", bt or "")).strip().lower()
+    cid = str(getattr(config, "character_id", "") or "").strip().lower()
+    if bt == BodyType.CHILD or bt_val == "child" or cid == "child":
+        return "neutral"
+
+    bs = str(getattr(config, "body_sex", "auto") or "auto").strip().lower()
+    if bs in ("female", "woman", "f"):
+        return "female"
+    if bs in ("male", "man", "m"):
+        return "male"
+    if bs == "neutral":
+        return "neutral"
+
+    g_raw = str(getattr(config, "gender", "") or "").strip().lower()
+    if g_raw in ("female", "woman", "f"):
+        return "female"
+    if g_raw in ("male", "man", "m"):
+        return "male"
+    if g_raw == "neutral":
+        return "neutral"
+    if cid in ("woman_leader", "flavia", "female"):
+        return "female"
+    return "male"
+
+
+def resolve_bust_params(config: Optional[Any]) -> Tuple[float, float, float]:
+    """
+    Returns `(bust_size, bust_fullness, bust_spacing)` clamped to `[0.0, 1.0]`.
+
+    Non-female and child characters always resolve to `(0.0, 0.50, 0.50)`.
+    Adult female characters with `bust_size=None` default to a natural studio baseline (`0.48`).
+    """
+    if resolve_body_sex(config) != "female":
+        return (0.0, 0.50, 0.50)
+    raw_sz = getattr(config, "bust_size", None)
+    sz = 0.48 if raw_sz is None else max(0.0, min(1.0, float(raw_sz)))
+    full = max(0.0, min(1.0, float(getattr(config, "bust_fullness", 0.50))))
+    spc = max(0.0, min(1.0, float(getattr(config, "bust_spacing", 0.50))))
+    return (sz, full, spc)
+
+
+__all__ = ["CharacterConfig", "resolve_body_sex", "resolve_bust_params"]

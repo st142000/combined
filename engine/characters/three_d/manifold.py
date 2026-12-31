@@ -15,6 +15,7 @@ import numpy as np
 from .._geom_math import _eval_face_shape_mod
 from .._anatomy_specs import _get_shoulder_specs
 from ..palettes import derive_skin_triad
+from ..config import resolve_body_sex
 from ..types import BodyType, FaceShape, ShirtStyle
 
 # Canonical 60-bone locomotion skeleton shared across `three_d` (indices 0..52 preserved for compatibility)
@@ -723,13 +724,19 @@ def compute_foot_dimensions(
     leg_r: float,
     leg_h: float,
     is_dress: bool = False,
+    is_female: bool = False,
 ) -> Tuple[float, float, float, float]:
-    """Returns unified `(ankle_h, toe_z, ball_z, heel_z)` (~15.5-16.2% stature, 25/75 heel-toe split)."""
+    """Returns unified `(ankle_h, toe_z, ball_z, heel_z)` (~14.5-16.2% stature, 25/75 heel-toe split)."""
     lr = float(leg_r)
     lh = max(lr * 4.0, float(leg_h))
-    ankle_h = lr * 0.94
-    toe_z = max(lr * (2.55 if is_dress else 2.40), lh * (0.268 if is_dress else 0.252))
-    heel_z = -max(lr * (0.88 if is_dress else 0.86), lh * (0.092 if is_dress else 0.090))
+    ankle_h = lr * (0.88 if is_female else 0.94)
+    if is_female and not is_dress:
+        # Phase 135: Sleeker, anatomically proportionate female foot matching longer female legs
+        toe_z = max(lr * 2.22, lh * 0.212)
+        heel_z = -max(lr * 0.80, lh * 0.078)
+    else:
+        toe_z = max(lr * (2.55 if is_dress else 2.40), lh * (0.268 if is_dress else 0.252))
+        heel_z = -max(lr * (0.88 if is_dress else 0.86), lh * (0.092 if is_dress else 0.090))
     ball_z = toe_z * 0.58
     return ankle_h, toe_z, ball_z, heel_z
 
@@ -746,26 +753,30 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
 
     limb_thick = 0.172 * sf * float(getattr(config, "limb_thickness", 1.0)) * float(bp.get("limb_thick", 1.0))
     is_child = getattr(config, "character_id", "") == "child" or getattr(config, "body_type", BodyType.AVERAGE) == BodyType.CHILD
+    is_fem = (resolve_body_sex(config) == "female") and (not is_child)
+    if is_fem:
+        # Phase 135: Pixar adult female vertical proportion canon (trimmer torso, longer legs -> hip at ~50% stature!)
+        th *= 0.885
     arm_mul = float(getattr(config, "arm_thickness", 1.0))
     leg_mul = float(getattr(config, "leg_thickness", 1.0))
     if is_child and arm_mul == 1.0:
         arm_mul = 0.84
     if is_child and leg_mul == 1.0:
         leg_mul = 0.80
-    arm_r = limb_thick * 1.02 * arm_mul * 0.5
-    leg_r = limb_thick * 1.14 * leg_mul * 0.5
+    arm_r = limb_thick * (0.90 if is_fem else 1.02) * arm_mul * 0.5
+    leg_r = limb_thick * (1.09 if is_fem else 1.14) * leg_mul * 0.5
 
-    # Phase 117: Realistic anatomical arm segment ratio (upper arm slightly longer than forearm, total reach 0.70*sf unchanged!)
-    uarm_len = 0.365 * sf * float(bp.get("arm_len", 1.0))
-    larm_len_raw = 0.335 * sf * float(bp.get("arm_len", 1.0))
+    # Phase 117 / Phase 135: Anatomical arm & leg segment lengths (graceful female arm reach & longer female legs)
+    uarm_len = (0.332 if is_fem else 0.365) * sf * float(bp.get("arm_len", 1.0))
+    larm_len_raw = (0.302 if is_fem else 0.335) * sf * float(bp.get("arm_len", 1.0))
     # Shift wrist boundary cleanly into proximal thumb heel (+delta_wri on forearm, -delta_wri on palm) keeping reach unchanged
     W_p_raw = _compute_hand_width_wp(larm_len_raw, arm_r * 1.03)
     palm_len_raw = 0.980 * W_p_raw
     delta_wri = 0.16 * palm_len_raw
     larm_len = larm_len_raw + delta_wri
     palm_len = palm_len_raw - delta_wri
-    uleg_len = 0.50 * sf * float(bp.get("leg_len", 1.0))
-    lleg_len = 0.48 * sf * float(bp.get("leg_len", 1.0))
+    uleg_len = (0.562 if is_fem else 0.500) * sf * float(bp.get("leg_len", 1.0))
+    lleg_len = (0.548 if is_fem else 0.480) * sf * float(bp.get("leg_len", 1.0))
 
     bone_heads = np.zeros((NUM_BONES, 3), dtype=np.float32)
     bone_dirs = np.zeros((NUM_BONES, 3), dtype=np.float32)
@@ -897,13 +908,15 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
     _, _, _, hw_hem_r, hem_turn_r, _, _, _, _, _, _, _ = _compute_torso_profile_envelope(
         config, sh_x_2d_r, td_base_r, cc_t=1.055,
     )
-    hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else 0.495)
+    hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else (0.446 if is_fem else 0.495))
     hip_y = -th * 0.44
     ap_y_est = hip_y - uleg_len - lleg_len
     shirt_s_r = getattr(config, "shirt_style", ShirtStyle.T_SHIRT) if config is not None else ShirtStyle.T_SHIRT
     is_dress_r = shirt_s_r in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
     leg_h_est = max(leg_r * 4.0, uleg_len + lleg_len)
-    ankle_h_est, toe_z_est, ball_z_est, _ = compute_foot_dimensions(leg_r, leg_h_est, is_dress=is_dress_r)
+    ankle_h_est, toe_z_est, ball_z_est, _ = compute_foot_dimensions(
+        leg_r, leg_h_est, is_dress=is_dress_r, is_female=is_fem,
+    )
     sole_y_est = ap_y_est - ankle_h_est
 
     bone_heads[BONE_INDEX["root"]] = (0.0, sole_y_est, 0.0)
@@ -2587,6 +2600,7 @@ def _compute_torso_profile_envelope(
     cid = getattr(config, "character_id", "")
     is_slim = (body_type == BodyType.SLIM and cid != "punk")
     is_child = (body_type == BodyType.CHILD or cid == "child")
+    is_fem = (resolve_body_sex(config) == "female")
     is_hoodie = (shirt_style == ShirtStyle.HOODIE)
     is_tank = (shirt_style == ShirtStyle.TANK_TOP)
     is_tailored = shirt_style in (ShirtStyle.SUIT, ShirtStyle.DRESS_SHIRT)
@@ -2632,6 +2646,13 @@ def _compute_torso_profile_envelope(
         zf_h, zb_h = 0.442, 0.482
         zf_b, zb_b = 0.446, 0.486
 
+    # Phase 134 / 135: Pixar female hourglass silhouette (distinct cinched waist + fuller iliac/hip curve)
+    if is_fem and not is_child:
+        r_chest *= 0.980
+        r_waist *= 0.905
+        r_hip *= 1.062
+        r_hem *= 1.052
+
     # Apply independent Phase 2 torso proportion ratios relative to shoulder_width (already baked into sh_x_2d)
     sh_mul = max(0.75, min(1.35, float(getattr(config, "shoulder_width", 1.0))))
     ch_mul = max(0.75, min(1.35, float(getattr(config, "chest_width", 1.0))))
@@ -2639,12 +2660,12 @@ def _compute_torso_profile_envelope(
     hi_mul = max(0.75, min(1.35, float(getattr(config, "hip_width", 1.0))))
     # Keep chest/waist/hip strictly within fold-free anatomical bounds relative to shoulder portal width
     # (100% identity when ch_mul == wa_mul == hi_mul == sh_mul == 1.0; prevents ribcage-to-axilla shelf folds)
-    ch_lo = 0.86 if is_tank else 0.85
+    ch_lo = 0.84 if is_fem else (0.86 if is_tank else 0.85)
     ch_hi = 0.965
     r_ch_eff = max(ch_lo, min(ch_hi, r_chest * (ch_mul / sh_mul)))
-    r_wa_eff = max(0.72, min(1.06, r_waist * (wa_mul / sh_mul)))
-    r_hi_eff = max(0.74, min(1.12, r_hip * (hi_mul / sh_mul)))
-    r_he_eff = max(0.74, min(1.12, r_hem * (hi_mul / sh_mul)))
+    r_wa_eff = max(0.65 if is_fem else 0.72, min(1.06, r_waist * (wa_mul / sh_mul)))
+    r_hi_eff = max(0.74, min(1.19 if is_fem else 1.15, r_hip * (hi_mul / sh_mul)))
+    r_he_eff = max(0.74, min(1.18 if is_fem else 1.15, r_hem * (hi_mul / sh_mul)))
     hw_chest = sh_x_2d * r_ch_eff * cc_t
     hw_waist = sh_x_2d * r_wa_eff * cc_t
     hw_hip = sh_x_2d * r_hi_eff * cc_t

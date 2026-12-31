@@ -121,6 +121,7 @@ from .skinning import (
     skin_dqs_numba,
     taubin_smooth_numba,
 )
+from ..config import resolve_body_sex, resolve_bust_params
 from ..types import BodyType
 
 
@@ -230,6 +231,7 @@ class BareBodyData:
     bone_colliders: Optional[BoneColliderData] = None
     volumetric_flesh: Optional[VolumetricFleshData] = None
     nails_data: Optional[Nails3DData] = None
+    bust_sdf_params: Optional[np.ndarray] = None
 
 
 def _torso_ring_16_coords(
@@ -295,13 +297,15 @@ def _apply_studio_upper_torso_sculpt(
 
     cid = str(getattr(config, "character_id", "") or "").lower() if config is not None else ""
     bt_val = str(getattr(getattr(config, "body_type", None), "value", "")).lower() if config is not None else ""
-    gender_s = str(getattr(config, "gender", "") or "").lower() if config is not None else ""
-    is_child = (cid == "child") or (bt_val == "child")
-    is_fem = gender_s in ("female", "woman", "f") or cid in ("woman_leader", "flavia", "female")
+    body_sex = resolve_body_sex(config)
+    bust_size, bust_fullness, bust_spacing = resolve_bust_params(config)
+    is_child = (cid == "child") or (bt_val == "child") or (body_sex == "neutral" and bt_val == "child")
+    is_fem = (body_sex == "female") and (not is_child)
     is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
+    musc_def = max(0.0, min(1.0, float(getattr(config, "muscle_definition", 0.0)))) if config is not None else 0.0
 
-    sc_a = 0.36 if is_child else (0.64 if is_fem else (1.22 if is_ath else 1.00))
-    sc_pec = 0.32 if is_child else (0.45 if is_fem else (1.26 if is_ath else 1.00))
+    sc_a = 0.36 if is_child else (0.58 if is_fem else (1.22 if is_ath else 1.00))
+    sc_pec = (0.32 if is_child else (1.26 if is_ath else 1.00)) * (1.0 + 0.32 * musc_def)
 
     v = sim_verts.astype(np.float64).copy()
     x = v[:, 0]
@@ -352,19 +356,81 @@ def _apply_studio_upper_torso_sculpt(
     g_dp = np.exp(-0.5 * (((ax_abs - x_dp) / max(1e-4, tw * 0.055)) ** 2)) * w_dp_y
     dz -= (td_base * 0.025 * sc_a) * g_dp * w_ant * w_tor
 
-    # 4. Pectoralis Major Plane, Subtle Sternal Valley & Soft Infrapectoral Border
-    g_stern = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.27) / max(1e-4, th * 0.115)) ** 2))
-    dz -= (td_base * 0.022 * sc_pec) * g_stern * w_ant * w_tor
-    g_pec_lobe = (
-        np.exp(-0.5 * (((ax_abs - tw * 0.205) / max(1e-4, tw * 0.125)) ** 2))
-        * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.088)) ** 2))
-    )
-    dz += (td_base * 0.032 * sc_pec) * g_pec_lobe * w_ant * w_tor
-    g_subpec = (
-        np.exp(-0.5 * (((ax_abs - tw * 0.19) / max(1e-4, tw * 0.135)) ** 2))
-        * np.exp(-0.5 * (((y - th * 0.145) / max(1e-4, th * 0.036)) ** 2))
-    )
-    dz -= (td_base * 0.019 * sc_pec) * g_subpec * w_ant * w_tor
+    # 4. Dimorphic Anterior Chest Sculpt: Female Anatomical Teardrop Breasts vs. Male Pectoralis Major Plates
+    if is_fem and bust_size > 1e-4:
+        # Phase 134: Studio-grade female teardrop bust sculpt (NOT spheres!)
+        # Phase 135: Pixar female teardrop bust — lowered anatomical apex, closer front-readable medial contour,
+        # smooth rounded dome plateau, fuller curved lower pole & soft C2 inframammary crease!
+        x_c = tw * (0.160 + 0.036 * bust_spacing)
+        y_apex = th * (0.178 - 0.020 * bust_size + 0.014 * (bust_fullness - 0.50))
+        sig_up = th * (0.104 + 0.022 * bust_fullness)
+        sig_lo = th * (0.072 + 0.014 * bust_size)
+        sig_med = tw * (0.098 + 0.014 * bust_size)
+        sig_lat = tw * (0.136 + 0.018 * bust_size)
+
+        u_b_hi = np.clip((th * 0.395 - y) / max(1e-4, th * 0.085), 0.0, 1.0)
+        w_b_hi = u_b_hi * u_b_hi * (3.0 - 2.0 * u_b_hi)
+        u_b_lo = np.clip((y - (-th * 0.015)) / max(1e-4, th * 0.055), 0.0, 1.0)
+        w_b_lo = u_b_lo * u_b_lo * (3.0 - 2.0 * u_b_lo)
+        w_bust_band = w_ant * w_tor * w_b_hi * w_b_lo
+
+        dy_ap = y - y_apex
+        sig_y = np.where(dy_ap >= 0.0, sig_up, sig_lo)
+        dx_ap = ax_abs - x_c
+        sig_x = np.where(dx_ap < 0.0, sig_med, sig_lat)
+
+        r2_b = (dx_ap / np.maximum(1e-4, sig_x)) ** 2 + (dy_ap / np.maximum(1e-4, sig_y)) ** 2
+        g_bust = np.exp(-0.5 * (r2_b ** 1.18))
+
+        u_med_sep = np.clip(ax_abs / max(1e-4, tw * (0.058 + 0.016 * bust_spacing)), 0.0, 1.0)
+        w_med_sep = u_med_sep * u_med_sep * (3.0 - 2.0 * u_med_sep)
+        g_bust_sep = g_bust * (0.15 + 0.85 * w_med_sep)
+
+        proj_z = td_base * (0.118 + 0.222 * bust_size)
+        dz += proj_z * g_bust_sep * w_bust_band
+
+        # Soft natural lower-pole gravity fullness (teardrop curvature)
+        g_lo_pole = np.exp(-0.5 * ((dx_ap / np.maximum(1e-4, sig_x * 0.98)) ** 2 + ((y - (y_apex - sig_lo * 0.42)) / max(1e-4, sig_lo * 0.84)) ** 2))
+        dy -= (proj_z * (0.15 + 0.08 * (1.0 - bust_fullness))) * g_lo_pole * w_med_sep * w_bust_band
+
+        # Gentle lateral fullness so bust silhouette is subtly readable from 0-deg Front view too
+        sgn_x = np.where(x >= 0.0, 1.0, -1.0)
+        dx += sgn_x * (proj_z * (0.14 + 0.07 * bust_spacing)) * g_bust_sep * w_med_sep * w_bust_band
+
+        # Soft upper-outer Tail of Spence feathering smoothly into anterior axillary fold
+        g_tail = np.exp(-0.5 * (
+            ((ax_abs - (x_c + tw * 0.10)) / max(1e-4, tw * 0.095)) ** 2
+            + ((y - (y_apex + th * 0.092)) / max(1e-4, th * 0.062)) ** 2
+        ))
+        dz += (proj_z * 0.19) * g_tail * w_bust_band
+
+        # Soft curved Inframammary Fold (IMF) tuck beneath the lower pole (clean front-view shadow cue)
+        y_imf_c = (y_apex - sig_lo * 1.44) + th * 0.025 * np.minimum(1.8, ((ax_abs - x_c) / max(1e-4, tw * 0.135)) ** 2)
+        g_imf = (
+            np.exp(-0.5 * (((ax_abs - x_c) / max(1e-4, tw * 0.145)) ** 2))
+            * np.exp(-0.5 * (((y - y_imf_c) / max(1e-4, th * 0.044)) ** 2))
+        )
+        dz -= (td_base * (0.014 + 0.018 * bust_size)) * g_imf * w_med_sep * w_bust_band
+
+        # Gentle concave sternal valley separating left & right breasts cleanly
+        g_stern_f = np.exp(-0.5 * (
+            (x / max(1e-4, tw * (0.054 + 0.012 * bust_spacing))) ** 2
+            + ((y - y_apex) / max(1e-4, th * 0.112)) ** 2
+        ))
+        dz -= (td_base * (0.020 + 0.032 * bust_size)) * g_stern_f * w_bust_band
+    else:
+        g_stern = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.27) / max(1e-4, th * 0.115)) ** 2))
+        dz -= (td_base * 0.022 * sc_pec) * g_stern * w_ant * w_tor
+        g_pec_lobe = (
+            np.exp(-0.5 * (((ax_abs - tw * 0.205) / max(1e-4, tw * 0.125)) ** 2))
+            * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.088)) ** 2))
+        )
+        dz += (td_base * 0.034 * sc_pec) * g_pec_lobe * w_ant * w_tor
+        g_subpec = (
+            np.exp(-0.5 * (((ax_abs - tw * 0.19) / max(1e-4, tw * 0.135)) ** 2))
+            * np.exp(-0.5 * (((y - th * 0.145) / max(1e-4, th * 0.036)) ** 2))
+        )
+        dz -= (td_base * 0.020 * sc_pec) * g_subpec * w_ant * w_tor
 
     # 5. Upper Back: Thoracic Spinal Furrow, Scapular Wing Planes & C7 Prominence
     g_sp_fur = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.23) / max(1e-4, th * 0.165)) ** 2))
@@ -427,11 +493,11 @@ def _apply_studio_lower_limb_sculpt(
     ll = max(12.0, float(rest.lleg_len))
     cid = str(getattr(config, "character_id", "") or "").lower() if config is not None else ""
     bt_val = str(getattr(getattr(config, "body_type", None), "value", "")).lower() if config is not None else ""
-    gender_s = str(getattr(config, "gender", "") or "").lower() if config is not None else ""
+    body_sex = resolve_body_sex(config)
     is_child = (cid == "child") or (bt_val == "child")
-    is_fem = gender_s in ("female", "woman", "f") or cid in ("woman_leader", "flavia", "female")
+    is_fem = (body_sex == "female") and (not is_child)
     is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
-    sc = 0.36 if is_child else (0.68 if is_fem else (1.22 if is_ath else 1.00))
+    sc = 0.36 if is_child else (0.64 if is_fem else (1.22 if is_ath else 1.00))
 
     v = sim_verts.astype(np.float64).copy()
     x = v[:, 0]
@@ -479,10 +545,16 @@ def _apply_studio_lower_limb_sculpt(
         g_pop = np.exp(-0.5 * (((vy - kp_y) / max(1e-4, lr * 0.42)) ** 2 + (ux / 0.42) ** 2)) * np.clip((-uz - 0.45) / 0.55, 0.0, 1.0)
         dz_l += (lr * 0.032 * sc) * g_pop * w_env
 
-        # 2. Vastus Medialis Teardrop (inner distal thigh) & Vastus Lateralis Outer Sweep
+        # 2. Vastus Medialis Teardrop (inner distal thigh), Anterior Rectus Femoris Curve & Outer Sweep
         g_vm = np.exp(-0.5 * (((vy - (kp_y + ul * 0.19)) / max(1e-4, ul * 0.11)) ** 2 + ((ux + 0.62) / 0.30) ** 2)) * np.clip((uz + 0.15) / 0.85, 0.0, 1.0)
         dx_l -= (lr * 0.028 * sc) * g_vm * w_env  # medial (`-u_lat`)
         dz_l += (lr * 0.026 * sc) * g_vm * w_env
+        if is_fem:
+            # Phase 135: Gentle female anterior quadriceps arch & soft outer-thigh sweep (breaks straight vertical profile!)
+            g_rf = np.exp(-0.5 * (((vy - (kp_y + ul * 0.50)) / max(1e-4, ul * 0.22)) ** 2 + (ux / 0.58) ** 2)) * np.clip((uz - 0.15) / 0.85, 0.0, 1.0)
+            dz_l += (lr * 0.058) * g_rf * w_env
+            g_vl_f = np.exp(-0.5 * (((vy - (kp_y + ul * 0.58)) / max(1e-4, ul * 0.22)) ** 2 + ((ux - 0.78) / 0.34) ** 2))
+            dx_l += (lr * 0.042) * g_vl_f * w_env
 
         # 3. Crisp Anterior Tibial Shin Crest (`y in [kp_y - 0.18*ll .. ap_y + 0.35*lr]`, slightly medial)
         t_sh = np.clip((kp_y - ll * 0.16 - vy) / max(1e-4, (kp_y - ll * 0.16) - (ap_y + lr * 0.25)), 0.0, 1.0)
@@ -598,6 +670,8 @@ def _solve_harmonic_shoulder_weights(
     sh_y_hyb: float,
     axilla_y: float,
     n_iters: int = 240,
+    bust_size: float = 0.0,
+    td_base: float = 20.0,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Phase 96 Broad-Muscle Discrete Harmonic Laplace Solve (`L W = 0`) across the entire
@@ -666,6 +740,9 @@ def _solve_harmonic_shoulder_weights(
     # Keep sternum/spine core (`abs_x <= 0.38 * sh_x`), lower waist (`vy <= axilla_y - 1.50 * ar`),
     # and neck column (`vy >= th * 0.488`) pinned while letting trapezius, pec & latissimus flex smoothly!
     torso_core = (abs_x <= sh_x_hyb * 0.38) | (vy <= axilla_y - ar * 1.50) | (vy >= th * 0.488)
+    if bust_size > 1e-4:
+        bust_pin = (~has_distal) & (sim_verts[:, 2] > td_base * 0.14) & (vy >= th * 0.04) & (vy <= th * 0.275) & (abs_x <= sh_x_hyb * 0.72)
+        torso_core = torso_core | bust_pin
     pinned |= torso_core
 
     # Pin upper-arm shaft past the deltoid insertion (`s >= 0.38 * ul`) to 100% arm
@@ -836,6 +913,7 @@ def _apply_upper_body_helper_weights(
     bone_ids: np.ndarray,
     bone_weights: np.ndarray,
     rest: SkeletonRestPose,
+    bust_size: float = 0.0,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """
     Phase 101: Smoothly blends half-angle volume helper joints (`deltoid_helper_L/R`,
@@ -917,11 +995,15 @@ def _apply_upper_body_helper_weights(
             & (sim_verts[:, 2] > ar * 0.35)
             & (np.abs(sim_verts[:, 1] - p_ph[1]) < ar * 1.35)
         )[0]
+        th_h = max(15.0, float(rest.torso_h))
         for vi in cand_ph:
             dx_p = (float(sim_verts[vi, 0]) - p_ph[0]) / max(1e-4, 0.95 * ar)
             dy_p = (float(sim_verts[vi, 1]) - p_ph[1]) / max(1e-4, 0.85 * ar)
             u_zp = max(0.0, min(1.0, (float(sim_verts[vi, 2]) - 0.35 * ar) / max(1e-4, 0.65 * ar)))
             w_p = 0.28 * math.exp(-0.5 * (dx_p * dx_p + dy_p * dy_p)) * (u_zp * u_zp * (3.0 - 2.0 * u_zp))
+            if bust_size > 1e-4:
+                u_up_b = max(0.0, min(1.0, (float(sim_verts[vi, 1]) - th_h * 0.23) / max(1e-4, th_h * 0.09)))
+                w_p *= (0.15 + 0.85 * (u_up_b * u_up_b * (3.0 - 2.0 * u_up_b)))
             _blend_in(int(vi), b_ph, w_p)
 
         # 3. Elbow olecranon helper (`elbow_helper`): posterior elbow cap strictly around `elb_pos`
@@ -1468,6 +1550,71 @@ def project_bare_arms_outside_ribcage_numba(
     return out
 
 
+@jit_fast(cache=True)
+def project_bare_arms_outside_bust_numba(
+    verts: np.ndarray,
+    region_id: np.ndarray,
+    t_pos: np.ndarray,
+    chest_right: np.ndarray,
+    chest_up: np.ndarray,
+    chest_fwd: np.ndarray,
+    bust_params: np.ndarray,
+    arm_r: float,
+) -> np.ndarray:
+    """
+    Phase 134: Smoothly keeps bare arm & hand vertices (`region_id in (1, 2, 3, 4)`) outside
+    bilateral anterior female bust ellipsoids in posed chest-local coordinates (`0.0000u` at Rest).
+    """
+    out = verts.copy()
+    if bust_params.shape[0] < 6 or bust_params[5] <= 1e-3:
+        return out
+    n = verts.shape[0]
+    xc, yc, zc = bust_params[0], bust_params[1], bust_params[2]
+    rx, ry, rz = max(1e-3, bust_params[3]), max(1e-3, bust_params[4]), max(1e-3, bust_params[5])
+    margin = arm_r * 0.08
+    band = max(margin * 2.4, arm_r * 0.20)
+    for i in range(n):
+        r_i = region_id[i]
+        if r_i != 1 and r_i != 2 and r_i != 3 and r_i != 4:
+            continue
+        dx = out[i, 0] - t_pos[0]
+        dy = out[i, 1] - t_pos[1]
+        dz = out[i, 2] - t_pos[2]
+        lx = dx * chest_right[0] + dy * chest_right[1] + dz * chest_right[2]
+        ly = dx * chest_up[0] + dy * chest_up[1] + dz * chest_up[2]
+        lz = dx * chest_fwd[0] + dy * chest_fwd[1] + dz * chest_fwd[2]
+        if lz < zc - rz * 0.65:
+            continue
+        sx = -1.0 if lx < 0.0 else 1.0
+        ex, ey, ez = lx - sx * xc, ly - yc, lz - zc
+        qx, qy, qz = ex / rx, ey / ry, ez / rz
+        k0 = math.sqrt(qx * qx + qy * qy + qz * qz)
+        if k0 >= 1.18 or k0 < 1e-5:
+            continue
+        gx, gy, gz = ex / (rx * rx), ey / (ry * ry), ez / (rz * rz)
+        k1 = max(1e-6, math.sqrt(gx * gx + gy * gy + gz * gz))
+        phi = k0 * (k0 - 1.0) / k1
+        if phi < band:
+            d_pen = margin - phi
+            if d_pen > 0.0:
+                s_c = (band - phi) / max(1e-5, band - margin)
+                if s_c > 1.0:
+                    s_c = 1.0
+                w_c = s_c * s_c * s_c * (10.0 + s_c * (-15.0 + 6.0 * s_c))
+                push = d_pen * 0.88 * (0.35 + 0.65 * w_c)
+            else:
+                t_b = (band - phi) / max(1e-5, band - margin)
+                push = (t_b * t_b * t_b) * (margin * 0.24)
+            if push > 1e-6:
+                nx = (gx * chest_right[0] + gy * chest_up[0] + gz * chest_fwd[0]) / k1
+                ny = (gx * chest_right[1] + gy * chest_up[1] + gz * chest_fwd[1]) / k1
+                nz = (gx * chest_right[2] + gy * chest_up[2] + gz * chest_fwd[2]) / k1
+                out[i, 0] += nx * push
+                out[i, 1] += ny * push
+                out[i, 2] += nz * push
+    return out
+
+
 def _precompute_body_cor_pivots(
     rest_verts: np.ndarray,
     sim_tris: np.ndarray,
@@ -1588,9 +1735,15 @@ def build_bare_anatomical_body(
     rest.arm_r = max(min(ar_lo, ar_hi), min(ar_hi, ar_raw))
     ar = float(rest.arm_r)
 
+    body_sex = resolve_body_sex(config)
+    bust_size, bust_fullness, bust_spacing = resolve_bust_params(config)
+    is_child = (getattr(config, "body_type", None) == BodyType.CHILD) or (getattr(config, "character_id", "") == "child")
+    is_fem = (body_sex == "female") and (not is_child)
+
     # Anatomical glenohumeral ball center tucked cleanly inside the rounded shoulder dome
-    sh_x_hyb = float(sh_x_2d) * 0.955
-    sh_y_hyb = float(th) * 0.348
+    # Phase 134/135: Graceful narrower biacromial shoulder span on female builds
+    sh_x_hyb = float(sh_x_2d) * (0.892 if is_fem else 0.955)
+    sh_y_hyb = float(th) * (0.342 if is_fem else 0.348)
     for is_l_s, ck, uk, lk, hk, d_keys in (
         (
             True, "clavicle_L", "upper_arm_L", "lower_arm_L", "hand_L",
@@ -1635,26 +1788,30 @@ def build_bare_anatomical_body(
     z_jeans_f = min(float(rest.leg_r) * 1.48 * 1.016, hem_td_f * hem_turn * 0.915)
     z_jeans_b = min(float(rest.leg_r) * 1.56 * 1.016, hem_td_b * hem_turn * 0.925)
 
-    # Natural athletic/average human V-taper (broad chest -> trimmer ribcage -> natural waist -> iliac -> tucked pelvis)
-    is_child = (getattr(config, "body_type", None) == BodyType.CHILD) or (getattr(config, "character_id", "") == "child")
-    waist_taper = 0.93 if is_child else 0.855
-    hw_chest_b = max(hw_chest * 0.95, sh_x_hyb * 0.88 * cc_t)
-    hw_rib_b = hw_chest_b * 0.925
-    hw_waist_b = min(hw_jeans * 0.95, hw_chest_b * waist_taper)
-    hw_iliac_b = min(hw_jeans * 0.93, hw_waist_b * 1.03)
+    # Phase 135: True Pixar female hourglass taper (trim ribcage -> cinched waist -> full rounded iliac/hips)
+    waist_taper = 0.93 if is_child else (0.775 if is_fem else 0.855)
+    hw_chest_b = max(hw_chest * (0.90 if is_fem else 0.95), sh_x_hyb * (0.855 if is_fem else 0.88) * cc_t)
+    hw_rib_b = hw_chest_b * (0.865 if is_fem else 0.925)
+    hw_waist_b = min(hw_jeans * (0.81 if is_fem else 0.95), hw_chest_b * waist_taper)
+    hw_iliac_b = min(hw_jeans * (1.00 if is_fem else 0.93), hw_waist_b * (1.16 if is_fem else 1.03))
     hw_tuck_b = hw_jeans * 0.84
     hw_bot_b = hw_jeans * 0.78
 
     y_hem = -th * 0.50
     axilla_y = max(th * 0.14, sh_y_hyb - ar * 0.88)
-    # Broad, level anatomical acromion shelf (prevents bottle-sloped shoulders in Idle!)
-    y_sh_top = min(th * 0.474, max(th * 0.425, sh_y_hyb + ar * 0.92))
+    y_rib_low = th * 0.025
+    y_imf = y_rib_low + (axilla_y - y_rib_low) * 0.34
+    y_bust = y_rib_low + (axilla_y - y_rib_low) * 0.64
+    # Gentler feminine shoulder/acromion slope vs broader level male acromion shelf
+    y_sh_top = min(th * (0.462 if is_fem else 0.474), max(th * 0.415, sh_y_hyb + ar * (0.82 if is_fem else 0.92)))
 
-    # 8 anatomical torso levels with real human sagittal S-curve (gluteal pelvis -> lumbar hollow -> ribcage/scapulae)
-    # Phase 105: When `include_legs=True` (welded bare full-body manifold), evaluate EVERY torso/pelvis/glute ring
-    # from ONE unified shape-preserving C2 PCHIP `AnatomicalProfileSpline` (ZERO sacrum bump or inward buttock dent!).
     anat_profile: Optional[AnatomicalProfileSpline] = None
-    torso_glute_amps: List[Tuple[float, float]] = [(0.0, 0.0)] * 8
+    torso_glute_amps: List[Tuple[float, float]] = [(0.0, 0.0)] * 10
+    pec_r4 = 0.14 if (is_fem and bust_size > 1e-4) else 0.24
+    pec_r5 = 0.20 if (is_fem and bust_size > 1e-4) else 0.34
+    pec_r6 = 0.26 if (is_fem and bust_size > 1e-4) else 0.42
+    pec_r7 = 0.24 if (is_fem and bust_size > 1e-4) else 0.44
+    pec_r8 = 0.14 if (is_fem and bust_size > 1e-4) else 0.20
     if include_legs:
         anat_profile = build_anatomical_profile_spline(
             config, th, axilla_y, sh_x_hyb, td_base, cc_t,
@@ -1662,12 +1819,14 @@ def build_bare_anatomical_body(
             chest_td_f, waist_td_f, waist_td_b, z_jeans_f, z_jeans_b,
         )
         _sp_specs = (
-            (-th * 0.440, 0.00, 0.00),
-            (-th * 0.365, 0.00, 0.10),
-            (-th * 0.265, 0.00, 0.25),
-            (-th * 0.140, 0.00, 0.44),
-            (th * 0.060,  0.32, 0.66),
-            (axilla_y,    0.44, 0.80),
+            (-th * 0.440, 0.00,   0.00),
+            (-th * 0.365, 0.00,   0.10),
+            (-th * 0.265, 0.00,   0.25),
+            (-th * 0.140, 0.00,   0.44),
+            (y_rib_low,   pec_r4, 0.64),
+            (y_imf,       pec_r5, 0.70),
+            (y_bust,      pec_r6, 0.75),
+            (axilla_y,    pec_r7, 0.80),
         )
         torso_levels = []
         torso_glute_amps = []
@@ -1675,31 +1834,61 @@ def build_bare_anatomical_body(
             smp = anat_profile.eval_at_y(y_s)
             torso_levels.append((smp.y, smp.rx, smp.z_front, smp.z_back, pec_s, yn_s, smp.z_shift))
             torso_glute_amps.append((smp.glute_amp, smp.cleft_amp))
-        torso_levels.append((sh_y_hyb, sh_x_hyb * 0.930 * cc_t, td_base * 0.440, td_base * 0.462, 0.20, 0.90, -td_base * 0.022))
+        torso_levels.append((sh_y_hyb, sh_x_hyb * 0.930 * cc_t, td_base * 0.440, td_base * 0.462, pec_r8, 0.90, -td_base * 0.022))
         torso_levels.append((y_sh_top, sh_x_hyb * 0.915 * cc_t, td_base * 0.320, td_base * 0.382, 0.00, 1.00, -td_base * 0.016))
         torso_glute_amps.extend([(0.0, 0.0), (0.0, 0.0)])
     else:
+        hw_ax_b = sh_x_hyb * (0.895 if is_fem else 0.915) * cc_t
         torso_levels = [
-            (y_hem,       hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00, 0.00, -td_base * 0.024),
-            (-th * 0.445, hw_tuck_b,               z_jeans_f * 0.84,      z_jeans_b * 0.84,     0.00, 0.05, -td_base * 0.020),
-            (-th * 0.34,  hw_iliac_b,              hip_td_f * 0.86,       hip_td_b * 0.90,      0.00, 0.22, -td_base * 0.010),
-            (-th * 0.14,  hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00, 0.44,  td_base * 0.068),
-            (th * 0.06,   hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       0.32, 0.66,  td_base * 0.022),
-            (axilla_y,    sh_x_hyb * 0.915 * cc_t, td_base * 0.495,       td_base * 0.480,      0.44, 0.80, -td_base * 0.014),
-            (sh_y_hyb,    sh_x_hyb * 0.930 * cc_t, td_base * 0.440,       td_base * 0.462,      0.20, 0.90, -td_base * 0.022),
-            (y_sh_top,    sh_x_hyb * 0.915 * cc_t, td_base * 0.320,       td_base * 0.382,      0.00, 1.00, -td_base * 0.016),
+            (y_hem,       hw_bot_b,                z_jeans_f * 0.78,      z_jeans_b * 0.78,     0.00,   0.00, -td_base * 0.024),
+            (-th * 0.445, hw_tuck_b,               z_jeans_f * 0.84,      z_jeans_b * 0.84,     0.00,   0.05, -td_base * 0.020),
+            (-th * 0.34,  hw_iliac_b,              hip_td_f * 0.86,       hip_td_b * 0.90,      0.00,   0.22, -td_base * 0.010),
+            (-th * 0.14,  hw_waist_b,              waist_td_f * 0.85,     waist_td_b * 0.82,    0.00,   0.44,  td_base * 0.068),
+            (y_rib_low,   hw_rib_b,                chest_td_f * 0.93,     td_base * 0.46,       pec_r4, 0.64,  td_base * 0.024),
+            (y_imf,       hw_rib_b * 0.66 + hw_ax_b * 0.34, chest_td_f * 0.93 * 0.66 + td_base * 0.495 * 0.34, td_base * 0.467, pec_r5, 0.70, td_base * 0.010),
+            (y_bust,      hw_rib_b * 0.36 + hw_ax_b * 0.64, chest_td_f * 0.93 * 0.36 + td_base * 0.495 * 0.64, td_base * 0.474, pec_r6, 0.75, -td_base * 0.002),
+            (axilla_y,    hw_ax_b,                 td_base * 0.495,       td_base * 0.480,      pec_r7, 0.80, -td_base * 0.014),
+            (sh_y_hyb,    sh_x_hyb * 0.930 * cc_t, td_base * 0.440,       td_base * 0.462,      pec_r8, 0.90, -td_base * 0.022),
+            (y_sh_top,    sh_x_hyb * 0.915 * cc_t, td_base * 0.320,       td_base * 0.382,      0.00,   1.00, -td_base * 0.016),
         ]
 
     builder = _QuadCageBuilder()
     rings: List[List[int]] = []
-    skip_set = {(6, 3), (6, 4), (6, 5), (6, 11), (6, 12), (6, 13)}
+    skip_set = {(8, 3), (8, 4), (8, 5), (8, 11), (8, 12), (8, 13)}
 
     top_c_y = th * 0.468
     col_side_y = th * 0.472
+    dz_bust_l0 = (td_base * (0.052 + 0.102 * bust_size)) if (is_fem and bust_size > 1e-4) else 0.0
     for r_i, (y_v, hw_x, tdf, tdb, pec, yn, z_sh) in enumerate(torso_levels):
         gl_a, cl_a = torso_glute_amps[r_i]
         coords = _torso_ring_16_coords(y_v, hw_x, tdf, tdb, pec=pec, z_shift=z_sh, glute_amp=gl_a, cleft_amp=cl_a)
-        if r_i == 5:
+        if dz_bust_l0 > 1e-4 and r_i in (5, 6, 7):
+            ring_scale = 0.56 if r_i == 5 else (0.94 if r_i == 6 else 0.44)
+            dz_r = dz_bust_l0 * ring_scale
+            dy_r = (-dz_r * (0.12 + 0.06 * (1.0 - bust_fullness))) if r_i in (5, 6) else 0.0
+            dx_splay = dz_r * (0.12 + 0.08 * bust_spacing)
+            new_b = []
+            for ci, (px, py, pz) in enumerate(coords):
+                if ci in (1, 15):
+                    sx_b = 1.0 if ci == 1 else -1.0
+                    new_b.append((px + sx_b * dx_splay, py + dy_r, pz + dz_r))
+                elif ci in (2, 14):
+                    sx_b = 1.0 if ci == 2 else -1.0
+                    new_b.append((px + sx_b * dx_splay * 0.50, py + dy_r * 0.55, pz + dz_r * 0.50))
+                elif ci == 0:
+                    new_b.append((px, py, pz - dz_r * 0.10))
+                else:
+                    new_b.append((px, py, pz))
+            coords = new_b
+        if r_i == 6:
+            # Sweep lateral flank downward below the axillary pole (rings 6 -> 7) so overhead arm raises stay < 2.25x
+            coords = [
+                (px * 0.978, py - ar * 0.58, pz) if ci in (4, 12) else (
+                    (px * 0.986, py - ar * 0.40, pz) if ci in (3, 5, 11, 13) else (px, py, pz)
+                )
+                for ci, (px, py, pz) in enumerate(coords)
+            ]
+        elif r_i == 7:
             # Phase 104: Rounded anatomical axillary radius fillet (eliminates sharp 64 deg right-angle armpit notch!)
             z_diag = ar * 0.72
             z_side = ar * 0.46
@@ -1716,7 +1905,7 @@ def build_bare_anatomical_body(
                 else:
                     new_c.append((px, py, pz))
             coords = new_c
-        elif r_i == 6:
+        elif r_i == 8:
             z_mid = ar * 0.84
             new_c = []
             for ci, (px, py, pz) in enumerate(coords):
@@ -1726,7 +1915,7 @@ def build_bare_anatomical_body(
                 else:
                     new_c.append((px, py, pz))
             coords = new_c
-        elif r_i == 7:
+        elif r_i == 9:
             # Phase 113: True ~20-deg forward-tilted thoracic inlet (suprasternal notch lower than C7!)
             # Eliminates the convex balloon dome between chest & throat while anchoring the S-curved clavicles!
             z_top_d = ar * 0.66
@@ -1790,7 +1979,7 @@ def build_bare_anatomical_body(
         ra, rb = rings[r_i], rings[r_i + 1]
         for i in range(16):
             j = (i + 1) % 16
-            if r_i in (5, 6) and i in (2, 3, 4, 5, 10, 11, 12, 13):
+            if r_i in (7, 8) and i in (2, 3, 4, 5, 10, 11, 12, 13):
                 continue
             is_f = i in (14, 15, 0, 1, 2, 3, 12, 13)
             zn = "hyb_torso_front" if is_f else "hyb_torso_back"
@@ -1809,10 +1998,7 @@ def build_bare_anatomical_body(
         _cid_nk = str(getattr(config, "character_id", "") or "").lower()
         _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
         _is_ch_nk = (_cid_nk == "child") or (_bt_nk == "child")
-        _is_fem_nk = (
-            str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
-            or _cid_nk in ("woman_leader", "flavia", "female")
-        )
+        _is_fem_nk = (resolve_body_sex(config) == "female") and (not _is_ch_nk)
         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
         _rx_mul = 0.92 if _is_ch_nk else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
         _rz_mul = 1.08 if _is_ch_nk else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
@@ -1821,7 +2007,7 @@ def build_bare_anatomical_body(
     # Plumb-aligned anatomical cervical sweep (`r_top -> ring_trap -> ring_nk_base -> ring_nk_mid -> ring_nk_top`):
     # neck base sits slightly posterior over C7/upper thoracic spine and rises cleanly under the mandible!
     nk_zc_top = compute_neck_z_center(tw_2d, config)
-    trap_rx = min(sh_x_hyb * 0.63, nk_r_x * 1.38)
+    trap_rx = min(sh_x_hyb * (0.58 if is_fem else 0.63), nk_r_x * (1.28 if is_fem else 1.38))
     z_f_top = td_base * 0.312
     z_b_top = td_base * 0.382
     if config is not None and bool(getattr(config, "head_3d", False)):
@@ -1988,12 +2174,12 @@ def build_bare_anatomical_body(
     arm_uv_sh_frac = 0.10
 
     portal_r = [
-        rings[5][2], rings[5][3], rings[5][4], rings[5][5], rings[5][6],
-        rings[6][6], rings[7][6], rings[7][5], rings[7][4], rings[7][3], rings[7][2], rings[6][2],
+        rings[7][2], rings[7][3], rings[7][4], rings[7][5], rings[7][6],
+        rings[8][6], rings[9][6], rings[9][5], rings[9][4], rings[9][3], rings[9][2], rings[8][2],
     ]
     portal_l = [
-        rings[5][10], rings[5][11], rings[5][12], rings[5][13], rings[5][14],
-        rings[6][14], rings[7][14], rings[7][13], rings[7][12], rings[7][11], rings[7][10], rings[6][10],
+        rings[7][10], rings[7][11], rings[7][12], rings[7][13], rings[7][14],
+        rings[8][14], rings[9][14], rings[9][13], rings[9][12], rings[9][11], rings[9][10], rings[8][10],
     ]
 
     # Phase 117: Slender oval anatomical wrist & seamless carpal heel (eliminates thick pipe wrist & dorsal step!)
@@ -2417,8 +2603,13 @@ def build_bare_anatomical_body(
                 mesh.bone_ids, mesh.bone_weights,
                 rest, sh_x_hyb, sh_y_hyb, axilla_y,
                 n_iters=220,
+                bust_size=float(bust_size if is_fem else 0.0),
+                td_base=float(td_base),
             )
-            h_ids, h_wts = _apply_upper_body_helper_weights(mesh.sim_verts, h_ids, h_wts, rest)
+            h_ids, h_wts = _apply_upper_body_helper_weights(
+                mesh.sim_verts, h_ids, h_wts, rest,
+                bust_size=float(bust_size if is_fem else 0.0),
+            )
             # Phase 107A: Smooth harmonic carpal wrist-collar weight diffusion (`s_wr in [-1.45*ar .. +0.72*ar]`)
             # Eliminates steep radial thumb-base/wrist weight cliffs without touching distal fingers!
             for _sfx_w in ("L", "R"):
@@ -2521,7 +2712,7 @@ def build_bare_anatomical_body(
             # Post-subdivision ball-of-foot crease weights for welded bare feet
             _lr_f = float(rest.leg_r)
             _lh_f = max(_lr_f * 4.0, float(rest.uleg_len) + float(rest.lleg_len))
-            _, _, _ball_z_f, _ = compute_foot_dimensions(_lr_f, _lh_f, is_dress=False)
+            _, _, _ball_z_f, _ = compute_foot_dimensions(_lr_f, _lh_f, is_dress=False, is_female=is_fem)
             for _is_lf, _fk, _tk in ((True, "foot_L", "toe_L"), (False, "foot_R", "toe_R")):
                 _fbi, _tbi = BONE_INDEX[_fk], BONE_INDEX[_tk]
                 _wft = np.sum(np.where((mesh.bone_ids == _fbi) | (mesh.bone_ids == _tbi), mesh.bone_weights, 0.0), axis=1)
@@ -2902,6 +3093,16 @@ def build_bare_anatomical_body(
             [max(hw_chest_b, hw_rib_b) * 0.94, th * 0.48, max(chest_td_f * 0.92, td_base * 0.46) * 0.98],
             dtype=np.float32,
         )
+        bust_sdf_params: Optional[np.ndarray] = None
+        if is_fem and bust_size > 1e-4:
+            _b_xc = tw_2d * (0.160 + 0.036 * bust_spacing)
+            _b_yc = th * (0.176 - 0.020 * bust_size + 0.014 * (bust_fullness - 0.50))
+            _b_proj = td_base * (0.16 + 0.30 * bust_size)
+            _b_zc = td_base * 0.46 + _b_proj * 0.46
+            _b_rx = tw_2d * (0.118 + 0.022 * bust_size)
+            _b_ry = th * (0.078 + 0.016 * bust_size)
+            _b_rz = max(1.8, _b_proj * 0.74)
+            bust_sdf_params = np.array([_b_xc, _b_yc, _b_zc, _b_rx, _b_ry, _b_rz], dtype=np.float32)
 
         empty_i32 = np.zeros(0, dtype=np.int32)
         empty_f32 = np.zeros(0, dtype=np.float32)
@@ -2968,6 +3169,7 @@ def build_bare_anatomical_body(
                 fallback_arm_scale=float(0.65 + 0.35 * m_arm),
                 nbr_offsets=nbr_offsets,
                 nbr_indices=nbr_indices,
+                pec_psd_scale=float(0.28 if (is_fem and bust_size > 1e-4) else 1.0),
             )
             rbf_psd = build_body_rbf_psd_data(
                 mesh.sim_verts,
@@ -3001,6 +3203,7 @@ def build_bare_anatomical_body(
                 mesh.rest_pose,
                 sdf_torso_radii,
                 include_legs=bool(include_legs),
+                bust_sdf_params=bust_sdf_params,
             )
         else:
             cor_pivots, has_cor = None, None
@@ -3123,6 +3326,7 @@ def build_bare_anatomical_body(
             rbf_psd=rbf_psd,
             bone_colliders=bone_colliders,
             volumetric_flesh=volumetric_flesh,
+            bust_sdf_params=bust_sdf_params,
         )
 
     eff_lvl = max(0, min(3, int(subdiv_levels)))
@@ -3587,6 +3791,7 @@ def deform_bare_body_3d(
         q_nk,
         float(head_yaw_rad),
         float(head_pitch_rad),
+        float(getattr(t_data, "pec_psd_scale", 1.0)),
     )
 
     # Stage 3d (Phase 88): Re-wired Articulated Hand Knuckle, Palmar Crease & Thenar Pad PSD
@@ -3808,6 +4013,12 @@ def deform_bare_body_3d(
         chest_right, chest_up, chest_fwd,
         body.sdf_torso_center_y, body.sdf_torso_radii, ar,
     )
+    if body.bust_sdf_params is not None and len(body.bust_sdf_params) >= 6:
+        s_verts = project_bare_arms_outside_bust_numba(
+            s_verts, body.body_region_id, t_pos,
+            chest_right, chest_up, chest_fwd,
+            body.bust_sdf_params, ar,
+        )
     if apply_hand_psd and len(body.hand_fair_weights) > 0:
         s_verts = taubin_smooth_numba(
             s_verts, body.nbr_offsets, body.nbr_indices, body.hand_fair_weights, 2, 0.20, -0.208,

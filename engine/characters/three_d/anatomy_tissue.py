@@ -72,6 +72,7 @@ class BodyTissueData:
     fascia_rest_edge_len: Optional[np.ndarray] = None
     soft_tissue_mass: Optional[np.ndarray] = None
     soft_active_idx: Optional[np.ndarray] = None
+    pec_psd_scale: float = 1.0
 
 
 @dataclass
@@ -176,6 +177,7 @@ def precompute_body_tissue_data(
     fallback_arm_scale: float = 0.75,
     nbr_offsets: Optional[np.ndarray] = None,
     nbr_indices: Optional[np.ndarray] = None,
+    pec_psd_scale: float = 1.0,
 ) -> BodyTissueData:
     """
     Precomputes Sternocleidomastoid (SCM) neck tendon descriptors and articulated Hand PSD
@@ -453,6 +455,7 @@ def precompute_body_tissue_data(
         fascia_rest_edge_len=rest_edge_len,
         soft_tissue_mass=soft_mass,
         soft_active_idx=soft_act,
+        pec_psd_scale=float(max(0.0, min(1.5, pec_psd_scale))),
     )
 
 
@@ -582,6 +585,7 @@ def apply_scapula_and_torso_muscle_psd_numba(
     neck_quat: np.ndarray,
     head_yaw_rad: float,
     head_pitch_rad: float,
+    pec_psd_scale: float = 1.0,
 ) -> np.ndarray:
     """
     Studio Anatomical Pose-Space Sculpting (Phase 88):
@@ -675,12 +679,12 @@ def apply_scapula_and_torso_muscle_psd_numba(
                 out[i, 2] += trap_up * cuz
 
             # 3. Pectoralis Major & Anterior Axillary Fold (`zn > 0.12`, upper anterior chest)
-            if zn > 0.12 and yn > 0.04 and yn < 0.42:
+            if pec_psd_scale > 1e-4 and zn > 0.12 and yn > 0.04 and yn < 0.42:
                 u_fr = min(1.0, (zn - 0.12) / 0.55)
                 w_fr = u_fr * u_fr * (3.0 - 2.0 * u_fr)
                 q_py = (yn - 0.24) / 0.105
                 q_px = (abs(xn) - 0.54) / 0.30
-                w_pec = math.exp(-0.5 * (q_py * q_py + q_px * q_px)) * w_fr * w_mid
+                w_pec = math.exp(-0.5 * (q_py * q_py + q_px * q_px)) * w_fr * w_mid * pec_psd_scale
                 pec_fwd = (0.052 * arm_r * muscle_scale) * (0.85 * pro_s + 0.30 * el_s) * w_pec
                 pec_up = (0.062 * arm_r * muscle_scale) * el_s * w_pec
                 pec_lat = sx * (0.040 * arm_r * muscle_scale) * (0.65 * el_s - 0.55 * pro_s) * w_pec
