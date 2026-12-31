@@ -2974,3 +2974,148 @@ def test_phase130_studio_side_lift_fillet_and_crease_opener() -> None:
     assert max_c88 <= 52.0, f"SideLift 88 V-notch pinch too sharp: {max_c88:.1f} deg > 52.0 deg"
     assert bump_ex <= 0.95, f"SideLift 88 outer-thigh balloon too high: +{bump_ex:.2f}u > +0.95u"
     assert ar_min88 >= 0.28, f"SideLift 88 hip triangle area too crushed: {ar_min88:.2f}x < 0.28x"
+
+
+def test_phase131_pixar_anterior_lateral_hip_polish() -> None:
+    """
+    Locks Phase 131 (Pixar Anterior-Lateral Hip & Inguinal Fold Polish):
+      1. Lateral-Anterior Hip X-Volume Preservation (`cor_skinning.py`) + pure-outward lateral
+         TFL/gluteus medius RBF cushion (`rbf_psd.py`) slash the `-0.54u` inward lateral side-hip
+         dent down to `>= -0.22u` on straight 90-deg forward leg lifts and sitting poses.
+      2. Winding-invariant concave-only crease opener (`relax_concave_joint_creases_numba` in
+         `delta_mush.py`) + C1-feathered lateral-anterior Taubin polish (`body.py`) soften the
+         diagonal side-hip slash (`<= 35.5 deg` on FwdLift 90 deg, `<= 33.5 deg` on Sitting 90 deg)
+         while preserving `Sitting 90 min_area >= 0.28x` and exact Rest pose identity (`< 5e-3u`).
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    v0 = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+    r = b.body_region_id
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    # 1. Exact Rest pose identity
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    tc0 = (v0[t[:, 0]] + v0[t[:, 1]] + v0[t[:, 2]]) / 3.0
+    mt = (tc0[:, 0] > 0.0) & (tc0[:, 0] < 24.0) & (tc0[:, 1] >= -52.0) & (tc0[:, 1] <= -10.0) & (~np.isin(r[t[:, 0]], [1, 2, 3, 4, 5]))
+    ts = t[mt]
+    em: dict[tuple[int, int], list[int]] = {}
+    for li, (a, b_, c) in enumerate(ts):
+        for u_, v_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
+            em.setdefault((min(u_, v_), max(u_, v_)), []).append(li)
+    m_lx = (v0[:, 0] > 16.5) & (v0[:, 2] >= 1.5) & (v0[:, 2] <= 6.5) & (v0[:, 1] >= -36.5) & (v0[:, 1] <= -29.5) & (~np.isin(r, [1, 2, 3, 4, 5]))
+    areas0 = 0.5 * np.linalg.norm(np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]]), axis=1)
+    tri_y0 = v0[t, 1].mean(axis=1)
+    hm_t = (tri_y0 > -68.0) & (tri_y0 < -18.0) & (r[t[:, 0]] != 5)
+
+    for lbl, eulers, max_lat_slash, min_dx_lim, min_area_lim in (
+        ("FwdLift90", {"thigh_R": (-90, 0, 0)}, 35.5, -0.22, 0.21),
+        ("Sitting90", {"thigh_L": (-90, 0, 0), "shin_L": (90, 0, 0), "thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 33.5, -0.22, 0.28),
+    ):
+        p = SkeletonPose3D.identity()
+        for bk, (rx, ry, rz) in eulers.items():
+            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
+        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        assert np.all(np.isfinite(vd)), f"{lbl}: non-finite vertices"
+        fn = np.cross(vd[ts[:, 1]] - vd[ts[:, 0]], vd[ts[:, 2]] - vd[ts[:, 0]])
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        tc = (vd[ts[:, 0]] + vd[ts[:, 1]] + vd[ts[:, 2]]) / 3.0
+        lat_max = 0.0
+        for (u_, v_), lis in em.items():
+            if len(lis) == 2:
+                f0, f1 = lis
+                if float(np.dot(tc[f1] - tc[f0], fn[f0])) > 1e-3:
+                    pr = 0.5 * (v0[u_] + v0[v_])
+                    if pr[0] > 12.5 and -4.0 <= pr[2] <= 8.5:
+                        ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn[f0], fn[f1])), -1.0, 1.0))))
+                        if ang > lat_max:
+                            lat_max = ang
+        min_dx = float((vd[m_lx, 0] - v0[m_lx, 0]).min())
+        areas = 0.5 * np.linalg.norm(np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]]), axis=1)
+        ar_min = float((areas[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
+        assert lat_max <= max_lat_slash, f"{lbl}: lateral side-hip slash too sharp ({lat_max:.1f} deg > {max_lat_slash:.1f} deg)"
+        assert min_dx >= min_dx_lim, f"{lbl}: lateral side-hip inward dent too deep ({min_dx:+.2f}u < {min_dx_lim:+.2f}u)"
+        assert ar_min >= min_area_lim, f"{lbl}: hip min area too crushed ({ar_min:.2f}x < {min_area_lim:.2f}x)"
+
+
+def test_phase132_pixar_hip_upocket_cushion() -> None:
+    """
+    Locks Phase 132 (Post-Fascia Pixar Soft U-Pocket Proximal Thigh & Abdominal-Lip Cushion):
+      1. Restores proximal quadriceps fullness right into the 90-deg forward lift bend
+         (chamfer drop-off improved from `-2.62u -> >= -2.25u`) while keeping exact Rest identity (`< 5e-3u`).
+      2. Softens BOTH the front V-notch (`41.5 deg -> <= 39.0 deg` on FwdLift 90 deg;
+         `36.7 deg -> <= 34.5 deg` on Sitting 90 deg) AND the lateral side-hip slash
+         (`<= 32.5 deg`), with gentle lower-abdominal lip cushion and zero inner-groin crush
+         (`Sitting 90 min_area >= 0.28x`, `FwdLift 90 min_area >= 0.20x`).
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    rp = m.rest_pose
+    v0 = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+    r = b.body_region_id
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    tc0 = (v0[t[:, 0]] + v0[t[:, 1]] + v0[t[:, 2]]) / 3.0
+    mt = (tc0[:, 0] > 0.0) & (tc0[:, 0] < 24.0) & (tc0[:, 1] >= -52.0) & (tc0[:, 1] <= -10.0) & (~np.isin(r[t[:, 0]], [1, 2, 3, 4, 5]))
+    ts = t[mt]
+    em: dict[tuple[int, int], list[int]] = {}
+    for li, (a, b_, c) in enumerate(ts):
+        for u_, v_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
+            em.setdefault((min(u_, v_), max(u_, v_)), []).append(li)
+    areas0 = 0.5 * np.linalg.norm(np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]]), axis=1)
+    tri_y0 = v0[t, 1].mean(axis=1)
+    hm_t = (tri_y0 > -68.0) & (tri_y0 < -18.0) & (r[t[:, 0]] != 5)
+    hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
+    lr = float(rp.leg_r)
+    m_slope = (v0[:, 0] > 7.5) & (v0[:, 0] < 13.0) & (v0[:, 2] > 7.8) & (v0[:, 1] > hip_y - 1.05 * lr) & (v0[:, 1] < hip_y - 0.80 * lr) & (r == 7)
+    m_topth = (v0[:, 0] > 7.5) & (v0[:, 0] < 13.0) & (v0[:, 2] > 7.8) & (v0[:, 1] > hip_y - 1.90 * lr) & (v0[:, 1] < hip_y - 1.60 * lr) & (r == 7)
+
+    for lbl, eulers, max_lat, max_front, min_chamfer, min_area in (
+        ("FwdLift90", {"thigh_R": (-90, 0, 0)}, 32.5, 39.0, -2.25, 0.20),
+        ("Sitting90", {"thigh_L": (-90, 0, 0), "shin_L": (90, 0, 0), "thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 32.5, 34.5, -1.35, 0.28),
+    ):
+        p = SkeletonPose3D.identity()
+        for bk, (rx, ry, rz) in eulers.items():
+            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
+        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        assert np.all(np.isfinite(vd)), f"{lbl}: non-finite vertices"
+        fn = np.cross(vd[ts[:, 1]] - vd[ts[:, 0]], vd[ts[:, 2]] - vd[ts[:, 0]])
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        tc = (vd[ts[:, 0]] + vd[ts[:, 1]] + vd[ts[:, 2]]) / 3.0
+        lat_max, front_max = 0.0, 0.0
+        for (u_, v_), lis in em.items():
+            if len(lis) == 2:
+                f0, f1 = lis
+                if float(np.dot(tc[f1] - tc[f0], fn[f0])) > 1e-3:
+                    pr = 0.5 * (v0[u_] + v0[v_])
+                    ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn[f0], fn[f1])), -1.0, 1.0))))
+                    if pr[0] > 12.5 and -4.0 <= pr[2] <= 8.5 and ang > lat_max:
+                        lat_max = ang
+                    if 5.0 <= pr[0] <= 17.0 and pr[2] > 4.0 and ang > front_max:
+                        front_max = ang
+        areas = 0.5 * np.linalg.norm(np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]]), axis=1)
+        ar_min = float((areas[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
+        chamfer = float(vd[m_slope, 1].max() - vd[m_topth, 1].max())
+        assert lat_max <= max_lat, f"{lbl}: lateral hip slash {lat_max:.1f} deg > {max_lat:.1f} deg"
+        assert front_max <= max_front, f"{lbl}: front V-notch {front_max:.1f} deg > {max_front:.1f} deg"
+        assert chamfer >= min_chamfer, f"{lbl}: proximal quad chamfer {chamfer:+.2f}u < {min_chamfer:+.2f}u"
+        assert ar_min >= min_area, f"{lbl}: min triangle area {ar_min:.2f}x < {min_area:.2f}x"

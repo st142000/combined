@@ -698,11 +698,146 @@ def relax_sharp_joint_creases_numba(
     return out
 
 
+@jit_fast(cache=True)
+def relax_concave_joint_creases_numba(
+    verts: np.ndarray,
+    surf_normals: np.ndarray,
+    crease_edges: np.ndarray,
+    thresh_cos: float = 0.9272,
+    n_passes: int = 16,
+    step: float = 0.40,
+) -> np.ndarray:
+    """
+    Phase 131: Winding-invariant concave-only dihedral crease opener.
+    Orients each edge's average face normal `nb` strictly outward against `surf_normals[u] + surf_normals[w]`
+    so `delta_n > 0` targets 100% of inward concave valleys (e.g. lateral-anterior hip slash & inguinal V-notch)
+    while leaving every convex curve (buttock, thigh, iliac) strictly untouched and guaranteed `0.0000u` at Rest!
+    """
+    k_e = crease_edges.shape[0]
+    nv = verts.shape[0]
+    if k_e <= 0 or n_passes <= 0 or step <= 1e-6:
+        return verts
+    out = verts.copy()
+    acc = np.zeros((nv, 3), dtype=np.float32)
+    cnt = np.zeros(nv, dtype=np.float32)
+    touched = np.empty(k_e * 4, dtype=np.int32)
+
+    for _p in range(n_passes):
+        n_touch = 0
+        for e in range(k_e):
+            u = crease_edges[e, 0]
+            w = crease_edges[e, 1]
+            o1 = crease_edges[e, 2]
+            o2 = crease_edges[e, 3]
+
+            ux, uy, uz = out[u, 0], out[u, 1], out[u, 2]
+            wx, wy, wz = out[w, 0], out[w, 1], out[w, 2]
+            ex, ey, ez = wx - ux, wy - uy, wz - uz
+
+            a1x, a1y, a1z = out[o1, 0] - ux, out[o1, 1] - uy, out[o1, 2] - uz
+            n1x = ey * a1z - ez * a1y
+            n1y = ez * a1x - ex * a1z
+            n1z = ex * a1y - ey * a1x
+            l1 = math.sqrt(n1x * n1x + n1y * n1y + n1z * n1z)
+            if l1 <= 1e-8:
+                continue
+            inv1 = 1.0 / l1
+            n1x *= inv1
+            n1y *= inv1
+            n1z *= inv1
+
+            a2x, a2y, a2z = out[o2, 0] - ux, out[o2, 1] - uy, out[o2, 2] - uz
+            n2x = a2y * ez - a2z * ey
+            n2y = a2z * ex - a2x * ez
+            n2z = a2x * ey - a2y * ex
+            l2 = math.sqrt(n2x * n2x + n2y * n2y + n2z * n2z)
+            if l2 <= 1e-8:
+                continue
+            inv2 = 1.0 / l2
+            n2x *= inv2
+            n2y *= inv2
+            n2z *= inv2
+
+            dot_n = n1x * n2x + n1y * n2y + n1z * n2z
+            if dot_n >= thresh_cos:
+                continue
+
+            nbx = n1x + n2x
+            nby = n1y + n2y
+            nbz = n1z + n2z
+            nbn = math.sqrt(nbx * nbx + nby * nby + nbz * nbz)
+            if nbn <= 1e-6:
+                continue
+            inv_nb = 1.0 / nbn
+            nbx *= inv_nb
+            nby *= inv_nb
+            nbz *= inv_nb
+
+            # Orient `nb` strictly outward using live vertex normals so `delta_n > 0` == true concave valley!
+            vnx = surf_normals[u, 0] + surf_normals[w, 0]
+            vny = surf_normals[u, 1] + surf_normals[w, 1]
+            vnz = surf_normals[u, 2] + surf_normals[w, 2]
+            if (nbx * vnx + nby * vny + nbz * vnz) < 0.0:
+                nbx = -nbx
+                nby = -nby
+                nbz = -nbz
+
+            mid_ex = 0.5 * (ux + wx)
+            mid_ey = 0.5 * (uy + wy)
+            mid_ez = 0.5 * (uz + wz)
+            mid_ox = 0.5 * (out[o1, 0] + out[o2, 0])
+            mid_oy = 0.5 * (out[o1, 1] + out[o2, 1])
+            mid_oz = 0.5 * (out[o1, 2] + out[o2, 2])
+            delta_n = (mid_ox - mid_ex) * nbx + (mid_oy - mid_ey) * nby + (mid_oz - mid_ez) * nbz
+            if delta_n <= 1e-5:
+                continue
+
+            ang_w = (thresh_cos - dot_n) / max(0.18, thresh_cos - 0.55)
+            if ang_w > 1.0:
+                ang_w = 1.0
+            s_mag = step * ang_w * delta_n
+            sx = s_mag * nbx
+            sy = s_mag * nby
+            sz = s_mag * nbz
+
+            if cnt[u] == 0.0:
+                touched[n_touch] = u
+                n_touch += 1
+            acc[u, 0] += sx
+            acc[u, 1] += sy
+            acc[u, 2] += sz
+            cnt[u] += 1.0
+
+            if cnt[w] == 0.0:
+                touched[n_touch] = w
+                n_touch += 1
+            acc[w, 0] += sx
+            acc[w, 1] += sy
+            acc[w, 2] += sz
+            cnt[w] += 1.0
+
+        if n_touch == 0:
+            break
+        for ti in range(n_touch):
+            vi = touched[ti]
+            inv_c = 1.0 / cnt[vi]
+            out[vi, 0] += acc[vi, 0] * inv_c
+            out[vi, 1] += acc[vi, 1] * inv_c
+            out[vi, 2] += acc[vi, 2] * inv_c
+            acc[vi, 0] = 0.0
+            acc[vi, 1] = 0.0
+            acc[vi, 2] = 0.0
+            cnt[vi] = 0.0
+
+    return out
+
+
 __all__ = [
     "DeltaMushData",
     "apply_delta_mush_numba",
     "build_body_delta_mush_weights",
     "build_legs_delta_mush_weights",
     "precompute_delta_mush",
+    "relax_concave_joint_creases_numba",
     "relax_sharp_joint_creases_numba",
 ]

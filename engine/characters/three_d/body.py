@@ -58,6 +58,7 @@ from .cor_skinning import (
     apply_csr_stencil_numba,
     apply_elbow_bisector_contact_numba,
     apply_fine_detail_residual_numba,
+    apply_hip_upocket_cushion_numba,
     apply_leg_anatomy_numba,
     apply_shoulder_ball_socket_numba,
     build_catmull_clark_limit_stencil_csr,
@@ -72,6 +73,7 @@ from .delta_mush import (
     apply_delta_mush_numba,
     build_body_delta_mush_weights,
     precompute_delta_mush,
+    relax_concave_joint_creases_numba,
     relax_sharp_joint_creases_numba,
 )
 from .anatomy_profile import (
@@ -4069,6 +4071,71 @@ def deform_bare_body_3d(
             0.08,
         )
 
+    # Phase 131: Post-collider Winding-Invariant Lateral-Anterior Hip Slash Eraser (`max_hip_fl > 0.65`, 0.0000u at Rest!)
+    # 1. Pure outward concave-only valley lift (`relax_concave_joint_creases_numba`) strictly on the lateral-anterior
+    #    hip flank (`|x0| > 1.12*lr`, `z0 in [-0.20..+0.84]*lr`) — keeps medial/front crease triangle area `>= 0.28x`
+    #    while lifting the diagonal side-hip slash cleanly out of its shadow trough!
+    # 2. Smooth C1-feathered volume-preserving Taubin polish across the same lateral-anterior flank (`0.0` at `|x| <= 1.05*lr`,
+    #    `0.76` on the outer side-hip) eliminates any step edge and creates a silky Pixar lateral hip contour!
+    if bool(getattr(body, "has_welded_legs", False)) and len(dm_data.crease_edges) > 0:
+        if max_hip_fl > 0.65:
+            _u_cf = min(1.0, (max_hip_fl - 0.65) / 0.65)
+            _w_cf = _u_cf * _u_cf * (3.0 - 2.0 * _u_cf)
+            if _w_cf > 1e-3:
+                _hy_cf = float(rp.bone_heads[BONE_INDEX["thigh_L"], 1])
+                _lr_cf = float(rp.leg_r)
+                _th_cf = float(rp.torso_h)
+                _ul_cf = float(rp.uleg_len)
+                _ce_all = dm_data.crease_edges
+                _p0_ce = 0.5 * (m_data.sim_verts[_ce_all[:, 0]] + m_data.sim_verts[_ce_all[:, 1]])
+                _ce_hip = _ce_all[
+                    (_p0_ce[:, 1] < -_th_cf * 0.24)
+                    & (_p0_ce[:, 1] > _hy_cf - _ul_cf * 0.30)
+                    & (np.abs(_p0_ce[:, 0]) > _lr_cf * 1.12)
+                    & (_p0_ce[:, 2] > -_lr_cf * 0.20)
+                    & (_p0_ce[:, 2] < _lr_cf * 0.85)
+                ]
+                if len(_ce_hip) > 0:
+                    _n_cf = compute_normals_numba(s_verts, m_data.sim_tris)
+                    s_verts = relax_concave_joint_creases_numba(
+                        s_verts, _n_cf, _ce_hip, 0.9397, 14, float(0.36 * _w_cf),
+                    )
+                _sv_cf = m_data.sim_verts.astype(np.float64)
+                _m_lfl = (
+                    (body.body_region_id != 5)
+                    & (body.body_region_id != 1)
+                    & (body.body_region_id != 2)
+                    & (body.body_region_id != 3)
+                    & (body.body_region_id != 4)
+                    & (np.abs(_sv_cf[:, 0]) > _lr_cf * 1.05)
+                    & (_sv_cf[:, 1] < -_th_cf * 0.22)
+                    & (_sv_cf[:, 1] > _hy_cf - _ul_cf * 0.34)
+                    & (_sv_cf[:, 2] > -_lr_cf * 0.28)
+                    & (_sv_cf[:, 2] < _lr_cf * 0.88)
+                )
+                if np.any(_m_lfl):
+                    _ix_l = np.nonzero(_m_lfl)[0]
+                    _ux_l = np.clip((np.abs(_sv_cf[_ix_l, 0]) - _lr_cf * 1.05) / max(1e-4, _lr_cf * 0.55), 0.0, 1.0)
+                    _uy_l = np.clip(
+                        (_sv_cf[_ix_l, 1] - (_hy_cf - _ul_cf * 0.34))
+                        / max(1e-4, (-_th_cf * 0.22) - (_hy_cf - _ul_cf * 0.34)),
+                        0.0, 1.0,
+                    )
+                    _uz1_l = np.clip((_sv_cf[_ix_l, 2] + _lr_cf * 0.28) / max(1e-4, _lr_cf * 0.42), 0.0, 1.0)
+                    _uz2_l = np.clip((_lr_cf * 0.88 - _sv_cf[_ix_l, 2]) / max(1e-4, _lr_cf * 0.36), 0.0, 1.0)
+                    _w_lfl = np.zeros(len(s_verts), dtype=np.float32)
+                    _w_lfl[_ix_l] = (
+                        0.76 * _w_cf
+                        * (_ux_l * _ux_l * (3.0 - 2.0 * _ux_l))
+                        * np.sin(math.pi * _uy_l)
+                        * (_uz1_l * _uz1_l * (3.0 - 2.0 * _uz1_l))
+                        * (_uz2_l * _uz2_l * (3.0 - 2.0 * _uz2_l))
+                    ).astype(np.float32)
+                    if float(_w_lfl.max()) > 1e-3:
+                        s_verts = taubin_smooth_numba(
+                            s_verts, body.nbr_offsets, body.nbr_indices, _w_lfl, 10, 0.40, -0.39,
+                        )
+
     # Stage 4b (Phase 89): Tangent-Plane Membrane Strain-Equalizing Fascia Skin Slide (0.0000u at Rest!)
     if (
         t_data.fascia_active_idx is not None
@@ -4089,6 +4156,73 @@ def deform_bare_body_3d(
             3,
             0.28,
         )
+
+    # Phase 132: Post-Fascia Pixar Soft U-Pocket Proximal Thigh & Abdominal-Lip Cushion (`max_hip_fl > 0.35`, 0.0000u at Rest!)
+    if bool(getattr(body, "has_welded_legs", False)) and max_hip_fl > 0.35:
+        s_verts = apply_hip_upocket_cushion_numba(
+            s_verts,
+            m_data.sim_verts,
+            body.body_region_id,
+            leg_frames,
+            pel_down.astype(np.float32),
+            pel_back.astype(np.float32),
+            float(rp.leg_r),
+            float(rp.torso_h),
+        )
+        if max_hip_fl > 0.65 and len(body.nbr_offsets) == len(s_verts) + 1:
+            _u_upk = min(1.0, (max_hip_fl - 0.65) / 0.65)
+            _w_upk = _u_upk * _u_upk * (3.0 - 2.0 * _u_upk)
+            _hy_u = float(rp.bone_heads[BONE_INDEX["thigh_L"], 1])
+            _lr_u = float(rp.leg_r)
+            _th_u = float(rp.torso_h)
+            _ul_u = float(rp.uleg_len)
+            if len(dm_data.crease_edges) > 0:
+                _ce_u = dm_data.crease_edges
+                _p0_u = 0.5 * (m_data.sim_verts[_ce_u[:, 0]] + m_data.sim_verts[_ce_u[:, 1]])
+                _ce_upk = _ce_u[
+                    (_p0_u[:, 1] < -_th_u * 0.22)
+                    & (_p0_u[:, 1] > _hy_u - _ul_u * 0.38)
+                    & (np.abs(_p0_u[:, 0]) > _lr_u * 0.82)
+                    & (_p0_u[:, 2] > -_lr_u * 0.18)
+                ]
+                if len(_ce_upk) > 0:
+                    _n_upk = compute_normals_numba(s_verts, m_data.sim_tris)
+                    _st_ce_u = 0.18 if asym_hip_fl < 0.30 else 0.38
+                    s_verts = relax_concave_joint_creases_numba(
+                        s_verts, _n_upk, _ce_upk, 0.9455, 14, float(_st_ce_u * _w_upk),
+                    )
+            _sv_u = m_data.sim_verts.astype(np.float64)
+            _m_upk = (
+                (body.body_region_id != 5)
+                & (body.body_region_id != 1)
+                & (body.body_region_id != 2)
+                & (body.body_region_id != 3)
+                & (body.body_region_id != 4)
+                & (np.abs(_sv_u[:, 0]) > _lr_u * 0.98)
+                & (_sv_u[:, 1] < -_th_u * 0.20)
+                & (_sv_u[:, 1] > _hy_u - _ul_u * 0.42)
+                & (_sv_u[:, 2] > -_lr_u * 0.22)
+            )
+            if np.any(_m_upk):
+                _ix_u = np.nonzero(_m_upk)[0]
+                _ux_u = np.clip((np.abs(_sv_u[_ix_u, 0]) - _lr_u * 0.98) / max(1e-4, _lr_u * 0.50), 0.0, 1.0)
+                _uy_u = np.clip(
+                    (_sv_u[_ix_u, 1] - (_hy_u - _ul_u * 0.42))
+                    / max(1e-4, (-_th_u * 0.20) - (_hy_u - _ul_u * 0.42)),
+                    0.0, 1.0,
+                )
+                _uz_u = np.clip((_sv_u[_ix_u, 2] + _lr_u * 0.22) / max(1e-4, _lr_u * 0.45), 0.0, 1.0)
+                _wt_u = np.zeros(len(s_verts), dtype=np.float32)
+                _wt_u[_ix_u] = (
+                    0.62 * _w_upk
+                    * (_ux_u * _ux_u * (3.0 - 2.0 * _ux_u))
+                    * np.sin(math.pi * _uy_u)
+                    * (_uz_u * _uz_u * (3.0 - 2.0 * _uz_u))
+                ).astype(np.float32)
+                if float(_wt_u.max()) > 1e-3:
+                    s_verts = taubin_smooth_numba(
+                        s_verts, body.nbr_offsets, body.nbr_indices, _wt_u, 6, 0.36, -0.35,
+                    )
 
     # Stage 4c (Phase 89): Critically-Damped Soft-Tissue Dynamics (active ONLY when dt > 0.0!)
     if (

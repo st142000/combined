@@ -420,6 +420,21 @@ def _build_hip_and_knee_drivers(
                         _add_delta(hd[2], int(vi), nx * 0.20 * a_ab, 0.10 * a_ab, 1.04 * a_ab)
                         _add_delta(hd[6], int(vi), sx * 0.18 * a_ab, 0.08 * a_ab, 0.88 * a_ab)
 
+            # (b2) Phase 131: Pure outward lateral-anterior TFL / gluteus medius fullness on forward flexion
+            #      Eliminates the inward lateral hip hollowing (`-0.54u` diagonal slash) with zero front crease pinch!
+            lat_f = sx * (vx - hp[0])
+            if lat_f > 0.18 * lr and -0.20 * lr < vz < 0.82 * lr and -0.80 * lr < s_dn < 0.90 * lr:
+                u_lf = min(1.0, (lat_f - 0.18 * lr) / max(1e-4, 0.55 * lr))
+                w_lf = u_lf * u_lf * (3.0 - 2.0 * u_lf)
+                dz_lf = (vz - 0.36 * lr) / max(1e-4, 0.38 * lr)
+                dy_lf = (s_dn + 0.05 * lr) / max(1e-4, 0.58 * lr)
+                w_tfl_r = w_sd * w_lf * math.exp(-0.5 * (dz_lf * dz_lf + dy_lf * dy_lf))
+                if w_tfl_r > 0.02:
+                    a_tfl = 0.072 * lr * w_tfl_r * m_sc
+                    _add_delta(hd[1], int(vi), sx * 0.98 * a_tfl, 0.06 * a_tfl, 0.12 * a_tfl)
+                    _add_delta(hd[2], int(vi), sx * 1.04 * a_tfl, 0.08 * a_tfl, 0.14 * a_tfl)
+                    _add_delta(hd[6], int(vi), sx * 0.82 * a_tfl, 0.05 * a_tfl, 0.10 * a_tfl)
+
             # (c) Phase 130: Sleek, rotation-aware lateral hip abduction (ZERO waist shelf, ZERO outer-thigh balloon!)
             lat_d = sx * (vx - hp[0])
             dz_t = vz / max(1e-4, 0.90 * lr)
