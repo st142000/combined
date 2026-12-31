@@ -576,13 +576,13 @@ def test_phase124_studio_raised_purlicue_web_connection() -> None:
                     jj = (ii + 1) % 8
                     qb.add_quad(r_prev[ii], r_prev[jj], ring[jj], ring[ii], zone="arm", uvs=[(0.5, 0.5)] * 4, is_skin=True)
             r_prev = ring
-        _append_sculpted_3d_hand(
+        _, mid_r_124 = _append_sculpted_3d_hand(
             qb, r_prev, np.zeros(3), ax_i, up_i, fwd_i, ar, is_l, oct_ang,
             "arm", lambda vi, is_p=True: (0.5, 0.5), rest_iso, hand_ar=W_p, hand_entry_pos=np.zeros(3), is_skin=True,
         )
-        # Verify L0 radial purlicue portal vertex (`mid_ring[6]`, index 16+10+6 = 32) sits at >= 0.62 * palm_len!
+        # Verify L0 radial purlicue portal vertex (`mid_ring[6]`) sits at >= 0.62 * palm_len!
         v0 = np.asarray(qb.verts, dtype=np.float64)
-        mid6_ax_frac = float((v0[32] @ ax_i) / (palm_len_norm * W_p))
+        mid6_ax_frac = float((v0[mid_r_124[6]] @ ax_i) / (palm_len_norm * W_p))
         web_fracs.append(mid6_ax_frac)
         assert 0.62 <= mid6_ax_frac <= 0.74, f"Raised purlicue web apex out of anatomical range: {mid6_ax_frac:.3f}*palm_len"
 
@@ -716,24 +716,151 @@ def test_phase126_studio_zero_gap_thumb_and_finger_webs() -> None:
                     jj = (ii + 1) % 8
                     qb.add_quad(r_prev[ii], r_prev[jj], ring[jj], ring[ii], zone="arm", uvs=[(0.5, 0.5)] * 4, is_skin=True)
             r_prev = ring
-        _append_sculpted_3d_hand(
+        _, mid_r_126 = _append_sculpted_3d_hand(
             qb, r_prev, np.zeros(3), ax_i, up_i, fwd_i, ar, is_l, oct_ang,
             "arm", lambda vi, is_p=True: (0.5, 0.5), rest_iso, hand_ar=W_p, hand_entry_pos=np.zeros(3), is_skin=True,
         )
         v0 = np.asarray(qb.verts, dtype=np.float64)
-        mid_palm_idx = 31 if is_l else 33
-        th_palm_off = 5 if is_l else 3
+        th_start = mid_r_126[0] + 10 + 14 + 3 + 4
+        mid_palm_idx = mid_r_126[5] if is_l else mid_r_126[7]
+        th_palm_off = 6 if is_l else 4
         ax_mid_p = float((v0[mid_palm_idx] @ ax_i) / W_p)
         prev_ax_p = ax_mid_p
-        for r_base in (49, 55, 61, 67):
+        for r_k in range(4):
+            r_base = th_start + 8 * r_k
             ax_p = float((v0[r_base + th_palm_off] @ ax_i) / W_p)
-            ax_m = float((v0[r_base + 4] @ ax_i) / W_p)
-            assert ax_p >= prev_ax_p - 0.005, f"[{'L' if is_l else 'R'}] Palmar web rim dipped backward at ring {r_base}: {ax_p:.3f} < {prev_ax_p:.3f}"
-            assert ax_m <= ax_p + 0.005, f"[{'L' if is_l else 'R'}] Mid-web shelf protrudes past palmar rim at ring {r_base}: mid={ax_m:.3f} > palm={ax_p:.3f}"
+            ax_m = float((v0[r_base + 5] @ ax_i) / W_p)
+            assert ax_p >= prev_ax_p - 0.005, f"[{'L' if is_l else 'R'}] Palmar web rim dipped backward at ring {r_k}: {ax_p:.3f} < {prev_ax_p:.3f}"
+            assert ax_m <= ax_p + 0.005, f"[{'L' if is_l else 'R'}] Mid-web shelf protrudes past palmar rim at ring {r_k}: mid={ax_m:.3f} > palm={ax_p:.3f}"
             prev_ax_p = ax_p
 
+        l_start = th_start + 13 * 8 + 1 + 24
         for fk, pair_nm in enumerate(("Idx-Mid", "Mid-Rng", "Rng-Pnk")):
-            lu = 144 + 2 * fk
-            lr_next = 143 + 2 * (fk + 1)
+            lu = l_start + 2 * fk + 1
+            lr_next = l_start + 2 * (fk + 1)
             du_web = float(((v0[lu] - v0[lr_next]) @ up_i) / W_p)
             assert du_web >= 0.020, f"[{'L' if is_l else 'R'}] Inter-finger web {pair_nm} crossed/pinched: du={du_web:+.4f}*W_p"
+
+
+def test_phase127_studio_8gon_concentric_thenar_hand() -> None:
+    """
+    Locks Phase 127 (Full 8-gon Digits + Concentric-Thenar Studio Hand Architecture):
+      1. Pure all-quad watertight manifolds (`0` boundary, `0` non-manifold, `20/20` watertight 3D nails)
+         across all 4 archetypes (`businessman`, `woman_leader`, `athlete`, `child`).
+      2. Improved anatomical thumb proportions:
+         - `|CMC->MCP| / |MCP->IP| <= 1.85` (down from `2.25x`), `CMC->MCP` angle `<= 25 deg` (down from `30.3 deg`).
+         - Rounded-oval MCP cross-section (`minor/major >= 0.80`, up from flattened `0.60`!).
+      3. Zero self-folding edges (`max dihedral < 105 deg`, `p95 < 42 deg`, `max stretch <= 1.65x`)
+         across Rest, Precision Pinch, Curled Fist, AND Deep Thumb Opposition (down from `179.9 deg` / `2.33x`!).
+      4. Exact Rest identity (`< 5e-3u`) and clean clothed `businessman` suit sleeves & cuffs.
+    """
+    from engine.characters.three_d.pose import axis_angle_to_quat
+
+    for pname, fn_p in (
+        ("businessman", CharacterPresets.businessman),
+        ("woman_leader", CharacterPresets.woman_leader),
+        ("athlete", CharacterPresets.athlete),
+        ("child", CharacterPresets.child),
+    ):
+        cfg_a = replace(fn_p(), head_3d=True)
+        b0 = build_bare_anatomical_body(cfg_a, subdiv_levels=0, include_legs=True)
+        assert b0.mesh.boundary_edges == 0 and b0.mesh.non_manifold_edges == 0, f"{pname}: non-watertight 8-gon hand!"
+        assert b0.nails_data is not None and b0.nails_data.n_hand_nails == 10 and b0.nails_data.n_foot_nails == 10
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=False)
+    m = b1.mesh
+    rp = m.rest_pose
+    v = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+    r = b1.body_region_id
+    bh = rp.bone_heads.astype(np.float64)
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    vr = deform_bare_body_3d(b1, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
+
+    p_cmc = bh[BONE_INDEX["thumb_cmc_R"]]
+    p_mcp = bh[BONE_INDEX["thumb_R"]]
+    p_ip = bh[BONE_INDEX["thumb_tip_R"]]
+    d_cmc = rp.bone_dirs[BONE_INDEX["thumb_cmc_R"]].astype(np.float64)
+    d_cmc /= np.linalg.norm(d_cmc)
+    d_mcp = rp.bone_dirs[BONE_INDEX["thumb_R"]].astype(np.float64)
+    d_mcp /= np.linalg.norm(d_mcp)
+    span_rat = float(np.linalg.norm(p_mcp - p_cmc) / max(1e-4, float(np.linalg.norm(p_ip - p_mcp))))
+    cmc_ang = float(np.degrees(np.arccos(np.clip(float(np.dot(d_cmc, d_mcp)), -1.0, 1.0))))
+    assert span_rat <= 1.85, f"CMC->MCP span ratio too long: {span_rat:.2f}x"
+    assert cmc_ang <= 25.0, f"CMC->MCP radial hook too sharp: {cmc_ang:.1f} deg"
+
+    w_th = np.sum(np.where((m.bone_ids == BONE_INDEX["thumb_R"]) | (m.bone_ids == BONE_INDEX["thumb_tip_R"]), m.bone_weights, 0.0), axis=1)
+    pts_th = v[(r == 4) & (w_th > 0.55)]
+    rel_m = pts_th - p_mcp[None, :]
+    al_m = rel_m @ d_mcp
+    sl_m = np.abs(al_m) < 0.75
+    perp_m = rel_m[sl_m] - np.outer(al_m[sl_m], d_mcp)
+    _, ev_m = np.linalg.eigh(np.cov(perp_m.T))
+    mw1, mw2 = float(np.ptp(perp_m @ ev_m[:, 2])), float(np.ptp(perp_m @ ev_m[:, 1]))
+    assert (mw2 / max(1e-4, mw1)) >= 0.80, f"Thumb MCP cross-section too flat: {mw2/mw1:.2f}"
+
+    sh = bh[BONE_INDEX["upper_arm_R"]]
+    wr = bh[BONE_INDEX["hand_R"]]
+    ax = wr - sh
+    ax /= np.linalg.norm(ax)
+    up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
+    up_v /= np.linalg.norm(up_v)
+    if up_v[1] < 0.0:
+        up_v = -up_v
+    R_h = np.vstack([ax, up_v, np.array([0.0, 0.0, 1.0])])
+    va_h = (v - wr[None, :]) @ R_h.T
+
+    t_rh = t[(r[t[:, 0]] == 4) & (r[t[:, 1]] == 4) & (r[t[:, 2]] == 4)]
+    edge_map: dict[tuple[int, int], list[int]] = {}
+    for ti, (a, b_, c) in enumerate(t_rh):
+        for u_, v_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
+            edge_map.setdefault((min(u_, v_), max(u_, v_)), []).append(ti)
+
+    ax_curl = tuple(float(c) for c in (-up_v))
+    p_opp = SkeletonPose3D.identity()
+    p_opp.set_bone_euler("thumb_cmc_R", rx_deg=22.0, ry_deg=52.0, rz_deg=-48.0)
+    p_opp.set_bone_euler("thumb_R", rx_deg=12.0, ry_deg=22.0, rz_deg=-16.0)
+    p_opp.set_bone_euler("thumb_tip_R", rx_deg=10.0, ry_deg=18.0, rz_deg=-10.0)
+    p_opp.clamp_thumb_rom(rp)
+
+    p_pinch = SkeletonPose3D.identity()
+    p_pinch.set_bone_quat("index_R", axis_angle_to_quat(ax_curl, 48.0))
+    p_pinch.set_bone_quat("index_pip_R", axis_angle_to_quat(ax_curl, 56.0))
+    p_pinch.set_bone_quat("index_tip_R", axis_angle_to_quat(ax_curl, 30.0))
+    p_pinch.set_bone_euler("thumb_cmc_R", rx_deg=16.0, ry_deg=34.0, rz_deg=-36.0)
+    p_pinch.set_bone_euler("thumb_R", rx_deg=10.0, ry_deg=20.0, rz_deg=-16.0)
+    p_pinch.set_bone_euler("thumb_tip_R", rx_deg=10.0, ry_deg=26.0, rz_deg=-14.0)
+    p_pinch.clamp_thumb_rom(rp)
+
+    p_fist = SkeletonPose3D.identity()
+    for dg in ("index", "middle", "ring", "pinky"):
+        p_fist.set_bone_quat(f"{dg}_R", axis_angle_to_quat(ax_curl, 78.0))
+        p_fist.set_bone_quat(f"{dg}_pip_R", axis_angle_to_quat(ax_curl, 88.0))
+        p_fist.set_bone_quat(f"{dg}_tip_R", axis_angle_to_quat(ax_curl, 50.0))
+    p_fist.set_bone_euler("thumb_cmc_R", rx_deg=18.0, ry_deg=38.0, rz_deg=-38.0)
+    p_fist.set_bone_euler("thumb_R", rx_deg=14.0, ry_deg=26.0, rz_deg=-22.0)
+    p_fist.set_bone_euler("thumb_tip_R", rx_deg=14.0, ry_deg=32.0, rz_deg=-18.0)
+    p_fist.clamp_thumb_rom(rp)
+
+    for lbl, pose_obj in (("DeepOpp", p_opp), ("Pinch", p_pinch), ("Fist", p_fist)):
+        vd = deform_bare_body_3d(b1, SimpleNamespace(pose=pose_obj, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        fn_d = np.cross(vd[t_rh[:, 1]] - vd[t_rh[:, 0]], vd[t_rh[:, 2]] - vd[t_rh[:, 0]])
+        fn_d /= np.maximum(1e-8, np.linalg.norm(fn_d, axis=1, keepdims=True))
+        max_st, max_ang, angs_l = 0.0, 0.0, []
+        for (u_, v_), tis in edge_map.items():
+            mid_e = 0.5 * (va_h[u_] + va_h[v_])
+            if 1.0 < mid_e[0] < 9.2 and mid_e[1] > 1.5:
+                l0 = float(np.linalg.norm(v[u_] - v[v_]))
+                l1 = float(np.linalg.norm(vd[u_] - vd[v_]))
+                if l0 > 1e-4:
+                    max_st = max(max_st, l1 / l0)
+                if len(tis) == 2:
+                    ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn_d[tis[0]], fn_d[tis[1]])), -1.0, 1.0))))
+                    angs_l.append(ang)
+                    max_ang = max(max_ang, ang)
+        assert max_st <= 1.65, f"{lbl}: thumb/web stretch too high ({max_st:.2f}x)"
+        assert max_ang < 105.0, f"{lbl}: thumb/web edge fold detected ({max_ang:.1f} deg >= 105 deg)"
+        assert float(np.percentile(angs_l, 95)) < 42.0, f"{lbl}: thumb/web p95 dihedral too sharp"

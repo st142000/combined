@@ -806,8 +806,15 @@ def build_body_rbf_psd_data(
                     dv_w2 = (-ax_h_r * 0.032 - fwd_h_r * 0.018 * (1.0 if nz_h > 0.0 else -1.0)) * ar * g_w
                     _add_delta(thd[2], int(vi), float(dv_w2[0]), float(dv_w2[1]), float(dv_w2[2]))
                     if nz_h < -0.15:
-                        dv_w1 = (-fwd_h_r * 0.038 * ar * g_w * min(1.0, (-nz_h - 0.15) / 0.55))
+                        # 1st dorsal interosseous mound relief during palmar opposition / pinch
+                        dv_w1 = (-fwd_h_r * 0.044 * ar * g_w * min(1.0, (-nz_h - 0.15) / 0.55))
                         _add_delta(thd[1], int(vi), float(dv_w1[0]), float(dv_w1[1]), float(dv_w1[2]))
+                    elif nz_h > -0.10:
+                        # Phase 127: Smooth continuous purlicue anti-fold relief (rolls web skin gently forward & distally!)
+                        w_pw = min(1.0, (nz_h + 0.10) / 0.70)
+                        w_pw = w_pw * w_pw * (3.0 - 2.0 * w_pw)
+                        dv_pw1 = (fwd_h_r * 0.052 + ax_h_r * 0.032) * (ar * g_w * w_pw)
+                        _add_delta(thd[1], int(vi), float(dv_pw1[0]), float(dv_pw1[1]), float(dv_pw1[2]))
         raw_drivers.append((f"thumb_cmc_{sfx_th}", b_hd_t, b_cmc_t, kq_th, sig_th, ig_th, thd))
 
     return _pack_rbf_psd(raw_drivers)
