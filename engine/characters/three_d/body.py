@@ -2558,13 +2558,13 @@ def build_bare_anatomical_body(
                 mesh.bone_ids = _hi
                 mesh.bone_weights = _hw
 
-            # Build smooth hip fairing mask strictly inside pelvis/upper-thigh bend zone
+            # Phase 130: Smooth hip & lower-oblique fairing mask covering iliac-to-thigh bend zone
             _hy_s = float(rest.bone_heads[BONE_INDEX["thigh_L"], 1])
             _ul_s = float(rest.uleg_len)
             _vy_s = mesh.sim_verts[:, 1]
-            _u_up = np.clip(((-th * 0.28) - _vy_s) / max(1e-4, th * 0.10), 0.0, 1.0)
+            _u_up = np.clip(((-th * 0.22) - _vy_s) / max(1e-4, th * 0.12), 0.0, 1.0)
             _u_dn = np.clip((_vy_s - (_hy_s - _ul_s * 0.48)) / max(1e-4, _ul_s * 0.16), 0.0, 1.0)
-            _w_mid = np.where((_vy_s < -th * 0.28) & (_vy_s > _hy_s - _ul_s * 0.48), 1.0, 0.0)
+            _w_mid = np.where((_vy_s < -th * 0.22) & (_vy_s > _hy_s - _ul_s * 0.48), 1.0, 0.0)
             _hsw = np.minimum(_u_up, _u_dn) * _w_mid
             _hsw = (_hsw * _hsw * (3.0 - 2.0 * _hsw) * 0.58).astype(np.float32)
             _b_ft_all = [BONE_INDEX["foot_L"], BONE_INDEX["foot_R"], BONE_INDEX["toe_L"], BONE_INDEX["toe_R"]]
@@ -2942,6 +2942,13 @@ def build_bare_anatomical_body(
                 | ((body_region_id == 1) & (s_l_dm < ul_dm * 0.62))
                 | ((body_region_id == 2) & (s_r_dm < ul_dm * 0.62))
             )
+            if include_legs:
+                _hy_dm = float(mesh.rest_pose.bone_heads[BONE_INDEX["thigh_L"], 1])
+                _ul_dm = float(mesh.rest_pose.uleg_len)
+                crease_mask = crease_mask | (
+                    ((body_region_id == 6) | (body_region_id == 7))
+                    & (mesh.sim_verts[:, 1] > _hy_dm - _ul_dm * 0.46)
+                )
             delta_mush = precompute_delta_mush(
                 mesh.sim_verts, mesh.sim_tris, nbr_offsets, nbr_indices, dm_weights,
                 n_iters=8, lam=0.50, crease_vert_mask=crease_mask,
@@ -3926,23 +3933,38 @@ def deform_bare_body_3d(
         )
         max_hip_fl = max(float(leg_frames[0, 9, 0]), float(leg_frames[1, 9, 0]))
         asym_hip_fl = abs(float(leg_frames[0, 9, 0]) - float(leg_frames[1, 9, 0]))
-        if max_hip_fl > 0.14 and body.hip_smooth_weights is not None and len(body.hip_smooth_weights) == len(s_verts):
+        # Phase 129: Measure lateral hip abduction alongside forward flexion for pose-adaptive hip & flank fairing!
+        pel_lat_vec = np.cross(pel_down, pel_back)
+        pl_n = float(np.linalg.norm(pel_lat_vec))
+        if pl_n > 1e-6:
+            pel_lat_vec = pel_lat_vec / pl_n
+        max_hip_abd = 0.0
+        for sd_a, sx_a in ((0, -1.0), (1, 1.0)):
+            t1_a = leg_frames[sd_a, 3].astype(np.float64) - leg_frames[sd_a, 2].astype(np.float64)
+            t1_an = float(np.linalg.norm(t1_a))
+            if t1_an > 1e-5:
+                t1_a /= t1_an
+                abd_rad = max(0.0, math.atan2(float(sx_a * np.dot(t1_a, pel_lat_vec)), max(1e-4, float(np.dot(t1_a, pel_down)))))
+                if abd_rad > max_hip_abd:
+                    max_hip_abd = abd_rad
+        max_hip_bend = max(max_hip_fl, max_hip_abd)
+        if max_hip_bend > 0.14 and body.hip_smooth_weights is not None and len(body.hip_smooth_weights) == len(s_verts):
             s_verts = taubin_smooth_numba(
                 s_verts, body.nbr_offsets, body.nbr_indices,
-                body.hip_smooth_weights, 10 if max_hip_fl > 0.55 else 4, 0.34, -0.354,
+                body.hip_smooth_weights, 12 if max_hip_bend > 0.55 else 4, 0.34, -0.354,
             )
-            # Tangential-only hip/groin triangle equalization on deep flexion (`max_hip_fl > 0.45`):
-            # Unfolds compressed groin/glute triangles along the surface tangent with ZERO inward shrinkage!
-            if max_hip_fl > 0.45:
-                u_hg = min(1.0, (max_hip_fl - 0.45) / 0.55)
+            # Tangential-only hip/groin/flank triangle equalization on deep flexion OR lateral abduction (`max_hip_bend > 0.42`):
+            if max_hip_bend > 0.42:
+                u_hg = min(1.0, (max_hip_bend - 0.42) / 0.55)
                 w_hg_act = u_hg * u_hg * (3.0 - 2.0 * u_hg)
                 act_hg = np.nonzero(body.hip_smooth_weights > 0.04)[0].astype(np.int32)
                 if act_hg.size > 0:
-                    w_hg = (body.hip_smooth_weights * (1.25 * w_hg_act)).astype(np.float32)
+                    n_lap_hg = 10 if max_hip_abd > 0.65 else 6
+                    w_hg = (body.hip_smooth_weights * ((1.45 if max_hip_abd > 0.65 else 1.25) * w_hg_act)).astype(np.float32)
                     n_hg = compute_normals_numba(s_verts, m_data.sim_tris)
                     s_lap_h = _laplacian_smooth_sparse_numba(
                         s_verts, body.nbr_offsets, body.nbr_indices,
-                        act_hg, w_hg, 6, 0.44,
+                        act_hg, w_hg, n_lap_hg, 0.46,
                     )
                     dv_h = s_lap_h[act_hg] - s_verts[act_hg]
                     n_ah = n_hg[act_hg]
@@ -3951,6 +3973,10 @@ def deform_bare_body_3d(
                     dv_ht = dv_h - np.minimum(0.0, dn_h) * n_ah
                     s_verts = s_verts.copy()
                     s_verts[act_hg] = s_verts[act_hg] + dv_ht
+            # Phase 130: Post-leg dihedral-guided crease opener (`max_hip_bend > 0.45`, exact 0.0000u at Rest!)
+            # Opens any razor-thin diagonal hip/flank pinch into a soft anatomical U-furrow at both L1 and L2!
+            if max_hip_bend > 0.45 and len(dm_data.crease_edges) > 0:
+                s_verts = relax_sharp_joint_creases_numba(s_verts, dm_data.crease_edges, 0.7071, 8, 0.34)
             # Phase 109: Asymmetric Posterior Gluteal-Fold & Inter-Leg Perineal Saddle Fairing (`asym_hip_fl > 0.28`):
             # Smoothly blends the raised buttock cheek across the inter-gluteal cleft & perineal bridge into the
             # standing leg with ZERO inward volume loss and exact 0.000000u Rest identity!

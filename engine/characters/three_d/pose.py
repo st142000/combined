@@ -765,9 +765,10 @@ def evaluate_spline_and_helper_bones(
             p_hf = p_th + quat_rotate_vec(q_hf, rest.bone_heads[b_hf] - rest.bone_heads[b_th])
             hf_loc = np.zeros(3, dtype=np.float32)
             if hip_abd_lat > 0.12:
-                s_ab = math.sin(min(1.2, hip_abd_lat))
-                hf_loc[0] += sx_l * 0.10 * lr * s_ab
-                hf_loc[1] += 0.16 * lr * s_ab
+                # Phase 130: Balanced coronal fillet shift filling the V-notch cleanly without ballooning the thigh!
+                s_ab = math.sin(min(1.35, hip_abd_lat))
+                hf_loc[0] += sx_l * 0.14 * lr * s_ab
+                hf_loc[1] += 0.14 * lr * s_ab
             if hip_flex_fwd > 0.14:
                 s_fl = math.sin(0.5 * min(2.2, hip_flex_fwd))
                 hf_loc[1] += 0.08 * lr * s_fl

@@ -1652,7 +1652,7 @@ def apply_leg_anatomy_numba(
                                 if u_ab > 1.0:
                                     u_ab = 1.0
                                 w_ab = u_ab * u_ab * (3.0 - 2.0 * u_ab) * w_fl * w_sd_ant * w_lo * w_zq
-                                ab_min = z0 * (0.94 - 0.05 * math.exp(-0.5 * q_crease * q_crease))
+                                ab_min = z0 * (0.950 - 0.045 * math.exp(-0.5 * q_crease * q_crease))
                                 if fwd_p < ab_min and w_ab > 1e-4:
                                     push_ab = (ab_min - fwd_p) * (0.76 * w_ab)
                                     out[i, 0] += push_ab * pf_x
@@ -1764,29 +1764,88 @@ def apply_leg_anatomy_numba(
                             out[i, 1] += dy_s * ohy + bulge_back * pby
                             out[i, 2] += dy_s * ohz + bulge_back * pbz
 
-            # 3. Phase 102: Lateral Hip Abduction (Side Split) Outer-Trochanter Spherical Fullness
-            #    is now owned continuously across all multi-axis angles by `rbf_psd.py` (rest-space SO(3) RBF);
-            #    keep only a subtle deep-collapse safety floor (`0.84 * r0_h`) for extreme >60 deg splits!
-            if abd_act and y0 < y_gl_hi and s_r < L1 * 0.375 and s_r > -leg_r * 1.10:
-                if sx * (x0 - H0x) > 0.10 * leg_r:
-                    u_a_hi = (L1 * 0.375 - s_r) / max(1e-4, L1 * 0.10)
-                    if u_a_hi > 1.0:
-                        u_a_hi = 1.0
-                    u_a_lo = (s_r + leg_r * 1.10) / max(1e-4, leg_r * 0.70)
-                    if u_a_lo > 1.0:
-                        u_a_lo = 1.0
-                    w_tr_a = (u_a_hi * u_a_hi * (3.0 - 2.0 * u_a_hi)) * (u_a_lo * u_a_lo * (3.0 - 2.0 * u_a_lo)) * w_abd
-                    dx0_h, dy0_h, dz0_h = x0 - H0x, y0 - H0y, z0 - H0z
-                    r0_h = math.sqrt(dx0_h * dx0_h + dy0_h * dy0_h + dz0_h * dz0_h)
-                    grx_a, gry_a, grz_a = out[i, 0] - Hx, out[i, 1] - Hy, out[i, 2] - Hz
-                    r_cur_h = math.sqrt(grx_a * grx_a + gry_a * gry_a + grz_a * grz_a)
-                    r_tgt_h = r0_h * 0.84
-                    if r_cur_h > 1e-4 and r_cur_h < r_tgt_h and w_tr_a > 1e-4:
-                        dr_h = (r_tgt_h - r_cur_h) * (0.48 * w_tr_a)
-                        inv_rh = 1.0 / r_cur_h
-                        out[i, 0] += dr_h * (grx_a * inv_rh)
-                        out[i, 1] += dr_h * (gry_a * inv_rh)
-                        out[i, 2] += dr_h * (grz_a * inv_rh)
+            # 3. Phase 130: Studio Lateral Hip Abduction (45-90 deg Side Lift):
+            #    (A) Sleek Top-of-Thigh Athletic Contour: trims excessive upward trochanter balloon on >55-deg
+            #        side lifts so the lifted thigh flows smoothly instead of popping up into an isolated hill!
+            #    (B) Smooth Quarter-Circle Coronal Fillet: gently lifts the deep V-notch valley (`s_r ~ 0.45..1.15*leg_r`)
+            #        and opens the diagonal hip fold with ZERO overhanging waist shelf!
+            #    (C) Graceful Medial Adductor/Gracilis Underside Curve: softens the underside crotch corner!
+            #    Exact 0.0000u displacement at Rest (`abd_act == False`).
+            if abd_act and y0 < -torso_h * 0.18 and s_r < L1 * 0.64 and s_r > -leg_r * 1.45:
+                lat_x_a = sx * (x0 - H0x)
+                dot_up_t = (-pel_down[0]) * t1kx + (-pel_down[1]) * t1ky + (-pel_down[2]) * t1kz
+                up_tx = -pel_down[0] - dot_up_t * t1kx
+                up_ty = -pel_down[1] - dot_up_t * t1ky
+                up_tz = -pel_down[2] - dot_up_t * t1kz
+                up_tn = max(1e-5, math.sqrt(up_tx * up_tx + up_ty * up_ty + up_tz * up_tz))
+                up_tx /= up_tn; up_ty /= up_tn; up_tz /= up_tn
+
+                # (A) Sleek Top-of-Thigh Athletic Ceiling + Smooth Quarter-Circle U-Fillet (`lat_x_a > -0.20*leg_r`)
+                if lat_x_a > -0.20 * leg_r and s_r > -0.95 * leg_r and s_r < L1 * 0.64:
+                    u_lx = min(1.0, (lat_x_a + 0.20 * leg_r) / max(1e-4, 0.95 * leg_r))
+                    w_lx = u_lx * u_lx * (3.0 - 2.0 * u_lx)
+                    u_slo = min(1.0, (s_r + 0.95 * leg_r) / max(1e-4, 0.85 * leg_r))
+                    u_shi = min(1.0, (L1 * 0.64 - s_r) / max(1e-4, L1 * 0.22))
+                    w_fil_s = (u_slo * u_slo * (3.0 - 2.0 * u_slo)) * (u_shi * u_shi * (3.0 - 2.0 * u_shi))
+
+                    # (A1) Trim isolated outer-thigh balloon dome across `[0.12..0.64]*L1` so lifted thigh flows in one sleek line!
+                    if s_r > 0.12 * L1 and lat_x_a > 0.20 * leg_r and hip_abd > 0.35:
+                        u_ab_hi = min(1.0, (hip_abd - 0.35) / 0.38)
+                        w_ab_hi = u_ab_hi * u_ab_hi * (3.0 - 2.0 * u_ab_hi)
+                        u_s_cap = min(1.0, (s_r - 0.12 * L1) / max(1e-4, 0.14 * L1))
+                        w_s_cap = (u_s_cap * u_s_cap * (3.0 - 2.0 * u_s_cap)) * (u_shi * u_shi * (3.0 - 2.0 * u_shi))
+                        h_cur_t = (out[i, 0] - Hx) * up_tx + (out[i, 1] - Hy) * up_ty + (out[i, 2] - Hz) * up_tz
+                        h_cap_a = leg_r * 0.66
+                        if h_cur_t > h_cap_a:
+                            trim_a = (h_cur_t - h_cap_a) * (0.68 * w_ab_hi * w_s_cap * w_lx)
+                            out[i, 0] -= trim_a * up_tx
+                            out[i, 1] -= trim_a * up_ty
+                            out[i, 2] -= trim_a * up_tz
+
+                    # (A2) Smooth U-fillet valley lift (`s_r in [0.15..1.85]*leg_r`, strictly below iliac crest -> zero overhang!)
+                    if s_r > 0.15 * leg_r and s_r < 1.85 * leg_r and lat_x_a > 0.05 * leg_r:
+                        u_vn1 = min(1.0, (s_r - 0.15 * leg_r) / max(1e-4, 0.45 * leg_r))
+                        u_vn2 = min(1.0, (1.85 * leg_r - s_r) / max(1e-4, 0.65 * leg_r))
+                        w_vn = (u_vn1 * u_vn1 * (3.0 - 2.0 * u_vn1)) * (u_vn2 * u_vn2 * (3.0 - 2.0 * u_vn2)) * w_abd * w_lx
+                        h_vn = (out[i, 0] - Hx) * up_tx + (out[i, 1] - Hy) * up_ty + (out[i, 2] - Hz) * up_tz
+                        h_vn_req = lat_x_a * 0.60
+                        if h_vn < h_vn_req and w_vn > 1e-4:
+                            lift_v = (h_vn_req - h_vn) * (0.66 * w_vn)
+                            out[i, 0] += lift_v * (up_tx * 0.90 + t1kx * 0.22)
+                            out[i, 1] += lift_v * (up_ty * 0.90 + t1ky * 0.22)
+                            out[i, 2] += lift_v * (up_tz * 0.90 + t1kz * 0.22)
+
+                    # (A3) Subtle deep-collapse trochanter safety floor (`0.84*r0_h`)
+                    if lat_x_a > 0.10 * leg_r and s_r < L1 * 0.44 and w_fil_s > 1e-4:
+                        dx0_h, dy0_h, dz0_h = x0 - H0x, y0 - H0y, z0 - H0z
+                        r0_h = math.sqrt(dx0_h * dx0_h + dy0_h * dy0_h + dz0_h * dz0_h)
+                        grx_a, gry_a, grz_a = out[i, 0] - Hx, out[i, 1] - Hy, out[i, 2] - Hz
+                        r_cur_h = math.sqrt(grx_a * grx_a + gry_a * gry_a + grz_a * grz_a)
+                        r_tgt_h = r0_h * 0.84
+                        if r_cur_h > 1e-4 and r_cur_h < r_tgt_h:
+                            dr_h = (r_tgt_h - r_cur_h) * (0.42 * w_abd * w_lx * w_fil_s)
+                            inv_rh = 1.0 / r_cur_h
+                            out[i, 0] += dr_h * (grx_a * inv_rh)
+                            out[i, 1] += dr_h * (gry_a * inv_rh)
+                            out[i, 2] += dr_h * (grz_a * inv_rh)
+
+                # (B) Smooth Medial Adductor/Gracilis Underside Curve (`lat_x_a < -0.05*leg_r`, `s_r in [0.04..0.54]*L1`):
+                #     Rounds the sharp underside crotch corner into a graceful taut concave athletic arc!
+                if lat_x_a < -0.05 * leg_r and s_r > 0.04 * L1 and s_r < 0.54 * L1:
+                    u_mx = min(1.0, (-lat_x_a - 0.05 * leg_r) / max(1e-4, 0.65 * leg_r))
+                    u_ms1 = min(1.0, (s_r - 0.04 * L1) / max(1e-4, 0.14 * L1))
+                    u_ms2 = min(1.0, (0.54 * L1 - s_r) / max(1e-4, 0.18 * L1))
+                    w_add_c = (
+                        (u_mx * u_mx * (3.0 - 2.0 * u_mx))
+                        * (u_ms1 * u_ms1 * (3.0 - 2.0 * u_ms1))
+                        * (u_ms2 * u_ms2 * (3.0 - 2.0 * u_ms2))
+                        * w_abd
+                    )
+                    if w_add_c > 1e-4:
+                        sh_ad = 0.28 * leg_r * w_add_c
+                        out[i, 0] -= sh_ad * (up_tx * 0.86 + t1kx * 0.28)
+                        out[i, 1] -= sh_ad * (up_ty * 0.86 + t1ky * 0.28)
+                        out[i, 2] -= sh_ad * (up_tz * 0.86 + t1kz * 0.28)
 
     return out
 

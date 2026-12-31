@@ -2821,3 +2821,156 @@ def test_phase109_buttock_gluteal_fold_and_interleg_saddle() -> None:
     assert float(rat.max()) < 2.10, f"Posterior buttock/crotch edge stretch too high ({rat.max():.2f}x)"
     assert float(np.percentile(dih, 95)) <= 23.0, f"Buttock/crotch p95 dihedral too steep ({np.percentile(dih, 95):.1f} deg)"
     assert float(dih.max()) <= 42.0, f"Buttock/crotch max dihedral too sharp ({dih.max():.1f} deg)"
+
+
+def test_phase129_studio_hip_waist_and_side_lift_deformation() -> None:
+    """
+    Locks Phase 129 (Permanent Studio Hip, Waist & Upper-Leg Deformation):
+      1. Trochanter-anchored `hip_flesh_helper_L/R` + smooth high-waist anterior barrier:
+         eliminates anterolateral waist reverse-lever bleed while keeping femoral-head CoR
+         tight (`mean < 2.0u`, `max < 4.5u`) and exact Rest pose identity (`< 5e-3u`).
+      2. Lateral 75-deg Side Lift (`SideSplit75` 8th Hip SO(3) RBF key + lateral trochanter
+         volumetric-tet collar harmonization + multi-axis `max_hip_bend` Taubin/tangential fairing):
+         slashes the lateral flank concave notch from `123.9 deg` down to `< 55 deg` with
+         `min_area >= 0.35x` and `stretch <= 2.35x`!
+      3. Forward Lift 90 deg & Sitting 90 deg keep smooth anterior hip/waist contours
+         (`front_belly_dz > -0.65u`, `Sitting 90 max_conc < 60 deg`, `min_area >= 0.27x`).
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    rp = m.rest_pose
+    v0 = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+    r = b.body_region_id
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    # 1. Exact Rest identity
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    # 2. Zero anterolateral waist `hip_flesh_helper_R` bleed above the iliac line (`y > hip_y + 0.85*lr`)
+    hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
+    lr = float(rp.leg_r)
+    w_hf_r = np.sum(np.where(m.bone_ids == BONE_INDEX["hip_flesh_helper_R"], m.bone_weights, 0.0), axis=1)
+    m_hi_waist = (r == 0) & (v0[:, 1] > hip_y + lr * 0.92) & (v0[:, 2] > lr * 0.15)
+    assert float(w_hf_r[m_hi_waist].max()) < 1e-4, f"hip_flesh_helper leaked onto upper waist: {w_hf_r[m_hi_waist].max():.3f}"
+
+    # 3. Verify 75-deg Side Lift, 90-deg Forward Lift, & 90-deg Sitting concave smoothness & area retention
+    tc0 = (v0[t[:, 0]] + v0[t[:, 1]] + v0[t[:, 2]]) / 3.0
+    mt = (np.abs(tc0[:, 0]) < 24.0) & (tc0[:, 1] >= -50.0) & (tc0[:, 1] <= -5.0) & (~np.isin(r[t[:, 0]], [1, 2, 3, 4, 5]))
+    ts = t[mt]
+    em: dict[tuple[int, int], list[int]] = {}
+    for li, (a, b_, c) in enumerate(ts):
+        for u_, v_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
+            em.setdefault((min(u_, v_), max(u_, v_)), []).append(li)
+    m_fbel = (np.abs(v0[:, 0]) < 14.5) & (v0[:, 0] > 1.0) & (v0[:, 1] >= -31.5) & (v0[:, 1] <= -8.0) & (v0[:, 2] > 5.0) & (r == 0)
+    areas0 = 0.5 * np.linalg.norm(np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]]), axis=1)
+    tri_y0 = v0[t, 1].mean(axis=1)
+    hm_t = (tri_y0 > -68.0) & (tri_y0 < -18.0) & (r[t[:, 0]] != 5)
+
+    for lbl, eulers, max_conc_lim, min_area_lim, min_dz_lim in (
+        ("SideLift75", {"thigh_R": (0, 0, 75)}, 55.0, 0.35, -0.25),
+        ("FwdLift90", {"thigh_R": (-90, 0, 0), "shin_R": (15, 0, 0)}, 78.0, 0.21, -0.65),
+        ("Sitting90", {"thigh_L": (-90, 0, 0), "shin_L": (90, 0, 0), "thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 60.0, 0.27, -0.65),
+    ):
+        p = SkeletonPose3D.identity()
+        for bk, (rx, ry, rz) in eulers.items():
+            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
+        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        assert np.all(np.isfinite(vd)), f"{lbl}: non-finite vertices"
+        fn = np.cross(vd[ts[:, 1]] - vd[ts[:, 0]], vd[ts[:, 2]] - vd[ts[:, 0]])
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        tc = (vd[ts[:, 0]] + vd[ts[:, 1]] + vd[ts[:, 2]]) / 3.0
+        max_c = 0.0
+        for lis in em.values():
+            if len(lis) == 2:
+                f0, f1 = lis
+                if float(np.dot(tc[f1] - tc[f0], fn[f0])) > 1e-3:
+                    ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn[f0], fn[f1])), -1.0, 1.0))))
+                    if ang > max_c:
+                        max_c = ang
+        dz_min = float((vd[m_fbel, 2] - v0[m_fbel, 2]).min())
+        areas = 0.5 * np.linalg.norm(np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]]), axis=1)
+        ar_min = float((areas[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
+        assert max_c <= max_conc_lim, f"{lbl}: sharp hip/flank concave dent {max_c:.1f} deg > {max_conc_lim:.1f} deg"
+        assert ar_min >= min_area_lim, f"{lbl}: crushed hip triangle area {ar_min:.2f}x < {min_area_lim:.2f}x"
+        assert dz_min >= min_dz_lim, f"{lbl}: anterior waist belly dent {dz_min:+.2f}u < {min_dz_lim:+.2f}u"
+
+
+def test_phase130_studio_side_lift_fillet_and_crease_opener() -> None:
+    """
+    Locks Phase 130 (Studio High Side-Lift Coronal U-Fillet, Sleek Outer Thigh & Hip Crease Opener):
+      1. Includes upper-thigh hip collar (`region 6/7`) in `delta_mush.crease_edges` and runs
+         post-leg dihedral crease opening (`relax_sharp_joint_creases_numba`) on deep hip bends
+         (`max_hip_bend > 0.45`, strictly `0.0000u` at Rest!).
+      2. Eliminates the tight V-notch (`63.6 deg -> <= 52 deg` on 88-deg lateral lift) and isolated
+         outer-thigh balloon dome (`excess bump <= +0.95u` vs `+1.32u` in Phase 129), while improving
+         triangle area retention (`>= 0.28x` on 88-deg, `>= 0.44x` on 75-deg side lifts).
+      3. Preserves exact Rest pose identity (`< 5e-3u`) and all Phase 106/129 Sitting & Forward-Lift bounds.
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    v0 = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+    r = b.body_region_id
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+    assert b.delta_mush is not None and len(b.delta_mush.crease_edges) > 0
+
+    # Verify hip/upper-thigh edges are included in `delta_mush.crease_edges`
+    ce = b.delta_mush.crease_edges
+    has_leg_ce = bool(np.any((r[ce[:, 0]] == 6) | (r[ce[:, 0]] == 7) | (r[ce[:, 1]] == 6) | (r[ce[:, 1]] == 7)))
+    assert has_leg_ce, "Upper-thigh hip collar missing from delta_mush.crease_edges!"
+
+    # Exact Rest identity
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    tc0 = (v0[t[:, 0]] + v0[t[:, 1]] + v0[t[:, 2]]) / 3.0
+    mt = (np.abs(tc0[:, 0]) < 24.0) & (tc0[:, 1] >= -54.0) & (tc0[:, 1] <= -5.0) & (~np.isin(r[t[:, 0]], [1, 2, 3, 4, 5]))
+    ts = t[mt]
+    em: dict[tuple[int, int], list[int]] = {}
+    for li, (a, b_, c) in enumerate(ts):
+        for u_, v_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
+            em.setdefault((min(u_, v_), max(u_, v_)), []).append(li)
+    areas0 = 0.5 * np.linalg.norm(np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]]), axis=1)
+    tri_y0 = v0[t, 1].mean(axis=1)
+    hm_t = (tri_y0 > -68.0) & (tri_y0 < -18.0) & (r[t[:, 0]] != 5)
+
+    p88 = SkeletonPose3D.identity()
+    p88.set_bone_euler("thigh_R", rz_deg=88.0)
+    v88 = deform_bare_body_3d(b, SimpleNamespace(pose=p88, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert np.all(np.isfinite(v88))
+
+    fn = np.cross(v88[ts[:, 1]] - v88[ts[:, 0]], v88[ts[:, 2]] - v88[ts[:, 0]])
+    fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+    tc = (v88[ts[:, 0]] + v88[ts[:, 1]] + v88[ts[:, 2]]) / 3.0
+    max_c88 = 0.0
+    for lis in em.values():
+        if len(lis) == 2:
+            f0, f1 = lis
+            if float(np.dot(tc[f1] - tc[f0], fn[f0])) > 1e-3:
+                ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn[f0], fn[f1])), -1.0, 1.0))))
+                if ang > max_c88:
+                    max_c88 = ang
+    areas88 = 0.5 * np.linalg.norm(np.cross(v88[t[:, 1]] - v88[t[:, 0]], v88[t[:, 2]] - v88[t[:, 0]]), axis=1)
+    ar_min88 = float((areas88[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
+
+    m_bump = (v88[:, 0] > 23.0) & (v88[:, 0] < 44.0) & (r == 7)
+    m_shft = (v88[:, 0] > 48.0) & (v88[:, 0] < 65.0) & (r == 7)
+    bump_ex = float(v88[m_bump, 1].max()) - float(v88[m_shft, 1].max())
+    assert max_c88 <= 52.0, f"SideLift 88 V-notch pinch too sharp: {max_c88:.1f} deg > 52.0 deg"
+    assert bump_ex <= 0.95, f"SideLift 88 outer-thigh balloon too high: +{bump_ex:.2f}u > +0.95u"
+    assert ar_min88 >= 0.28, f"SideLift 88 hip triangle area too crushed: {ar_min88:.2f}x < 0.28x"

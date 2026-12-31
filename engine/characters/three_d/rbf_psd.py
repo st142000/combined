@@ -351,6 +351,7 @@ def _build_hip_and_knee_drivers(
 
         # ── 1. HIP SO(3) DRIVER (7 well-spaced canonical sphere keys, cond(G) ~ 12) ──
         # Keys: 0:Rest, 1:Sit90, 2:DeepFlex122 (Crouch/Kick), 3:BackExt38, 4:SideSplit45, 5:CrossAdd, 6:DiagFlexAbd
+        # Phase 129: Full-envelope 8-key Hip SO(3) RBF (adds 75-deg SideSplit75 + anterior anti-dent!)
         hip_quats = [
             np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
             euler_xyz_to_quat(-88.0, 0.0, 0.0),
@@ -359,15 +360,16 @@ def _build_hip_and_knee_drivers(
             euler_xyz_to_quat(0.0, 0.0, 45.0 * sx),
             euler_xyz_to_quat(-38.0, 0.0, -26.0 * sx),
             euler_xyz_to_quat(-78.0, 0.0, 38.0 * sx),
+            euler_xyz_to_quat(0.0, 0.0, 75.0 * sx),
         ]
-        hip_sigmas = [0.65, 0.65, 0.65, 0.65, 0.65, 0.65, 0.65]
+        hip_sigmas = [0.65, 0.65, 0.65, 0.65, 0.62, 0.65, 0.65, 0.62]
         kq_h, sig_h, ig_h = _make_driver_gram(hip_quats, hip_sigmas)
         hd: List[Dict[int, Tuple[float, float, float]]] = [{} for _ in range(len(hip_quats))]
 
         cand_h = np.nonzero(
             leg_ok
             & (sx * sv[:, 0] > -0.15 * lr)
-            & (sv[:, 1] < hp[1] + 1.35 * lr)
+            & (sv[:, 1] < hp[1] + 1.80 * lr)
             & (sv[:, 1] > hp[1] - ul * 0.62)
         )[0]
         for vi in cand_h:
@@ -394,29 +396,45 @@ def _build_hip_and_knee_drivers(
                     _add_delta(hd[3], int(vi), 0.0, 0.45 * a_e, -0.88 * a_e)
                     _add_delta(hd[6], int(vi), sx * 0.38 * a_s, -0.16 * a_s, -0.85 * a_s)
 
-            # (b) Anterior proximal quadriceps / inguinal smooth round-out (Sit, DeepFlex, DiagFlexAbd)
-            if vz > 0.20 * lr and s_dn > -0.35 * lr and s_dn < ul * 0.56:
-                dy_q = (s_dn - 0.24 * ul) / max(1e-4, 0.22 * ul)
-                dx_q = (vx - hp[0]) / max(1e-4, 0.90 * lr)
-                u_zq = max(0.0, min(1.0, (vz - 0.20 * lr) / max(1e-4, 0.58 * lr)))
-                w_q = w_sd * math.exp(-0.5 * (dy_q * dy_q + dx_q * dx_q)) * (u_zq * u_zq * (3.0 - 2.0 * u_zq))
-                if w_q > 0.02:
-                    a_q = 0.068 * lr * w_q * m_sc
-                    _add_delta(hd[1], int(vi), nx * a_q * 0.20, 0.14 * a_q, 0.92 * a_q)
-                    _add_delta(hd[2], int(vi), nx * a_q * 0.24, 0.18 * a_q, 1.08 * a_q)
-                    _add_delta(hd[6], int(vi), sx * 0.28 * a_q, 0.14 * a_q, 0.85 * a_q)
+            # (b) Anterior proximal quadriceps + lower-abdominal anti-dent cushion (Sit88, DeepFlex122, DiagFlexAbd)
+            if vz > 0.18 * lr and s_dn > -1.45 * lr and s_dn < ul * 0.56:
+                u_zq = max(0.0, min(1.0, (vz - 0.18 * lr) / max(1e-4, 0.56 * lr)))
+                w_zq = u_zq * u_zq * (3.0 - 2.0 * u_zq)
+                if s_dn > -0.35 * lr:
+                    dy_q = (s_dn - 0.24 * ul) / max(1e-4, 0.22 * ul)
+                    dx_q = (vx - hp[0]) / max(1e-4, 0.90 * lr)
+                    w_q = w_sd * math.exp(-0.5 * (dy_q * dy_q + dx_q * dx_q)) * w_zq
+                    if w_q > 0.02:
+                        a_q = 0.072 * lr * w_q * m_sc
+                        _add_delta(hd[1], int(vi), nx * a_q * 0.20, 0.15 * a_q, 0.94 * a_q)
+                        _add_delta(hd[2], int(vi), nx * a_q * 0.24, 0.20 * a_q, 1.10 * a_q)
+                        _add_delta(hd[6], int(vi), sx * 0.28 * a_q, 0.14 * a_q, 0.88 * a_q)
+                # Phase 129: Soft lower-belly & iliac anti-dent fullness strictly above the inguinal fold
+                if s_dn < -0.10 * lr:
+                    dy_ab = (s_dn + 0.82 * lr) / max(1e-4, 0.55 * lr)
+                    dx_ab = (vx - hp[0] * 0.95) / max(1e-4, 1.25 * lr)
+                    w_ab = w_sd * math.exp(-0.5 * (dy_ab * dy_ab + dx_ab * dx_ab)) * w_zq
+                    if w_ab > 0.02:
+                        a_ab = 0.052 * lr * w_ab * m_sc
+                        _add_delta(hd[1], int(vi), nx * 0.18 * a_ab, 0.08 * a_ab, 0.96 * a_ab)
+                        _add_delta(hd[2], int(vi), nx * 0.20 * a_ab, 0.10 * a_ab, 1.04 * a_ab)
+                        _add_delta(hd[6], int(vi), sx * 0.18 * a_ab, 0.08 * a_ab, 0.88 * a_ab)
 
-            # (c) Lateral greater-trochanter spherical fullness (SideSplit45, DiagFlexAbd, CrossAdd)
+            # (c) Phase 130: Sleek, rotation-aware lateral hip abduction (ZERO waist shelf, ZERO outer-thigh balloon!)
             lat_d = sx * (vx - hp[0])
-            if lat_d > 0.20 * lr and s_dn > -0.75 * lr and s_dn < ul * 0.38:
-                dy_t = (s_dn - 0.02 * lr) / max(1e-4, 0.78 * lr)
-                dz_t = vz / max(1e-4, 0.85 * lr)
-                u_lt = max(0.0, min(1.0, (lat_d - 0.20 * lr) / max(1e-4, 0.65 * lr)))
-                w_t = w_sd * math.exp(-0.5 * (dy_t * dy_t + dz_t * dz_t)) * (u_lt * u_lt * (3.0 - 2.0 * u_lt))
+            dz_t = vz / max(1e-4, 0.90 * lr)
+            if lat_d > 0.12 * lr and s_dn > -1.05 * lr and s_dn < ul * 0.38:
+                u_lt = max(0.0, min(1.0, (lat_d - 0.12 * lr) / max(1e-4, 0.62 * lr)))
+                w_lt = u_lt * u_lt * (3.0 - 2.0 * u_lt)
+                dy_t = (s_dn - 0.12 * lr) / max(1e-4, 0.88 * lr)
+                w_t = w_sd * math.exp(-0.5 * (dy_t * dy_t + dz_t * dz_t)) * w_lt
                 if w_t > 0.02:
-                    a_sp = 0.145 * lr * w_t * m_sc
-                    _add_delta(hd[4], int(vi), sx * a_sp, 0.24 * a_sp, nz * 0.18 * a_sp)
-                    _add_delta(hd[6], int(vi), sx * 0.75 * a_sp, 0.16 * a_sp, nz * 0.14 * a_sp)
+                    # Gentle trochanter fullness on 45-deg split; sleek & distally-unfolded (-Y -> +X) on 75-90 deg!
+                    a_sp = 0.085 * lr * w_t * m_sc
+                    _add_delta(hd[4], int(vi), sx * 0.88 * a_sp, -0.18 * a_sp, nz * 0.14 * a_sp)
+                    _add_delta(hd[6], int(vi), sx * 0.85 * a_sp, 0.05 * a_sp, nz * 0.14 * a_sp)
+                    a_sp75 = 0.095 * lr * w_t * m_sc
+                    _add_delta(hd[7], int(vi), sx * 0.42 * a_sp75, -0.62 * a_sp75, nz * 0.16 * a_sp75)
                     a_ad = 0.065 * lr * w_t * m_sc
                     _add_delta(hd[5], int(vi), sx * a_ad, -0.10 * a_ad, 0.12 * a_ad)
 

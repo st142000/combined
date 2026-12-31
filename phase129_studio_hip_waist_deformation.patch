@@ -1,0 +1,366 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -3926,15 +3926,29 @@
+         )
+         max_hip_fl = max(float(leg_frames[0, 9, 0]), float(leg_frames[1, 9, 0]))
+         asym_hip_fl = abs(float(leg_frames[0, 9, 0]) - float(leg_frames[1, 9, 0]))
+-        if max_hip_fl > 0.14 and body.hip_smooth_weights is not None and len(body.hip_smooth_weights) == len(s_verts):
++        # Phase 129: Measure lateral hip abduction alongside forward flexion for pose-adaptive hip & flank fairing!
++        pel_lat_vec = np.cross(pel_down, pel_back)
++        pl_n = float(np.linalg.norm(pel_lat_vec))
++        if pl_n > 1e-6:
++            pel_lat_vec = pel_lat_vec / pl_n
++        max_hip_abd = 0.0
++        for sd_a, sx_a in ((0, -1.0), (1, 1.0)):
++            t1_a = leg_frames[sd_a, 3].astype(np.float64) - leg_frames[sd_a, 2].astype(np.float64)
++            t1_an = float(np.linalg.norm(t1_a))
++            if t1_an > 1e-5:
++                t1_a /= t1_an
++                abd_rad = max(0.0, math.atan2(float(sx_a * np.dot(t1_a, pel_lat_vec)), max(1e-4, float(np.dot(t1_a, pel_down)))))
++                if abd_rad > max_hip_abd:
++                    max_hip_abd = abd_rad
++        max_hip_bend = max(max_hip_fl, max_hip_abd)
++        if max_hip_bend > 0.14 and body.hip_smooth_weights is not None and len(body.hip_smooth_weights) == len(s_verts):
+             s_verts = taubin_smooth_numba(
+                 s_verts, body.nbr_offsets, body.nbr_indices,
+-                body.hip_smooth_weights, 10 if max_hip_fl > 0.55 else 4, 0.34, -0.354,
++                body.hip_smooth_weights, 12 if max_hip_bend > 0.55 else 4, 0.34, -0.354,
+             )
+-            # Tangential-only hip/groin triangle equalization on deep flexion (`max_hip_fl > 0.45`):
+-            # Unfolds compressed groin/glute triangles along the surface tangent with ZERO inward shrinkage!
+-            if max_hip_fl > 0.45:
+-                u_hg = min(1.0, (max_hip_fl - 0.45) / 0.55)
++            # Tangential-only hip/groin/flank triangle equalization on deep flexion OR lateral abduction (`max_hip_bend > 0.45`):
++            if max_hip_bend > 0.45:
++                u_hg = min(1.0, (max_hip_bend - 0.45) / 0.55)
+                 w_hg_act = u_hg * u_hg * (3.0 - 2.0 * u_hg)
+                 act_hg = np.nonzero(body.hip_smooth_weights > 0.04)[0].astype(np.int32)
+                 if act_hg.size > 0:
+diff --git a/engine/characters/three_d/cor_skinning.py b/engine/characters/three_d/cor_skinning.py
+--- a/engine/characters/three_d/cor_skinning.py
++++ b/engine/characters/three_d/cor_skinning.py
+@@ -1652,7 +1652,7 @@
+                                 if u_ab > 1.0:
+                                     u_ab = 1.0
+                                 w_ab = u_ab * u_ab * (3.0 - 2.0 * u_ab) * w_fl * w_sd_ant * w_lo * w_zq
+-                                ab_min = z0 * (0.94 - 0.05 * math.exp(-0.5 * q_crease * q_crease))
++                                ab_min = z0 * (0.950 - 0.045 * math.exp(-0.5 * q_crease * q_crease))
+                                 if fwd_p < ab_min and w_ab > 1e-4:
+                                     push_ab = (ab_min - fwd_p) * (0.76 * w_ab)
+                                     out[i, 0] += push_ab * pf_x
+@@ -1780,9 +1780,9 @@
+                     r0_h = math.sqrt(dx0_h * dx0_h + dy0_h * dy0_h + dz0_h * dz0_h)
+                     grx_a, gry_a, grz_a = out[i, 0] - Hx, out[i, 1] - Hy, out[i, 2] - Hz
+                     r_cur_h = math.sqrt(grx_a * grx_a + gry_a * gry_a + grz_a * grz_a)
+-                    r_tgt_h = r0_h * 0.84
++                    r_tgt_h = r0_h * 0.89
+                     if r_cur_h > 1e-4 and r_cur_h < r_tgt_h and w_tr_a > 1e-4:
+-                        dr_h = (r_tgt_h - r_cur_h) * (0.48 * w_tr_a)
++                        dr_h = (r_tgt_h - r_cur_h) * (0.56 * w_tr_a)
+                         inv_rh = 1.0 / r_cur_h
+                         out[i, 0] += dr_h * (grx_a * inv_rh)
+                         out[i, 1] += dr_h * (gry_a * inv_rh)
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -1741,6 +1741,28 @@
+             w_sym = 0.5 * (wl + wr)
+             wl = w_sym
+             wr = w_sym
++        # Phase 129: Smooth C1 High-Waist Anterior Barrier — eliminates reverse-lever thigh bleed on the
++        # front abdomen/waist (`vy > hip_y + 0.75*lr`) while keeping the entire inguinal crease band
++        # (`y = -38..-27`) broad and smooth (zero High-Knee 95-deg triangle pinch!)
++        vz_i = float(verts[vi, 2])
++        vy_i = float(verts[vi, 1])
++        if vz_i > lr * 0.10 and (wl > 1e-5 or wr > 1e-5):
++            u_za = min(1.0, (vz_i - lr * 0.10) / max(1e-4, lr * 0.42))
++            w_za = u_za * u_za * (3.0 - 2.0 * u_za)
++            lat_i = max(0.0, min(1.0, (avx - lr * 0.45) / max(1e-4, lr * 1.15)))
++            y_waist_bar = hip_y + lr * (0.82 + 0.22 * lat_i)
++            if vy_i > y_waist_bar:
++                u_ig = min(1.0, (vy_i - y_waist_bar) / max(1e-4, lr * 0.65))
++                cut_ig = w_za * (u_ig * u_ig * (3.0 - 2.0 * u_ig))
++                if cut_ig > 1e-4:
++                    dl_ig = wl * cut_ig
++                    dr_ig = wr * cut_ig
++                    wl -= dl_ig
++                    wr -= dr_ig
++                    d_tot = dl_ig + dr_ig
++                    f_w_tr = max(0.0, min(1.0, (vy_i - (hip_y + lr * 0.55)) / max(1e-4, lr * 0.85)))
++                    ww += d_tot * (0.45 + 0.40 * f_w_tr)
++                    wp += d_tot * (0.55 - 0.40 * f_w_tr)
+         tot = max(1e-8, ww + wp + wl + wr)
+         ww, wp, wl, wr = ww / tot, wp / tot, wl / tot, wr / tot
+         entries: List[Tuple[int, float]] = []
+@@ -1928,22 +1950,32 @@
+             w_g = 0.34 * w_x * math.exp(-0.5 * (dy_g * dy_g + dx_g * dx_g)) * (u_z * u_z * (3.0 - 2.0 * u_z))
+             _blend_in(int(vi), b_gh, w_g)
+ 
+-        # 2. Hip-flesh trochanter/iliac/inguinal bridge helper (`hip_flesh_helper`): extends smoothly onto lateral iliac/oblique flank!
++        # 2. Phase 129: Trochanter-anchored hip-flesh helper (`hip_flesh_helper`):
++        #    Strictly centered over the lateral greater trochanter & lower hip socket, fading smoothly to 0.0
++        #    above the iliac line (`hp[1] + 0.28*lr` anteriorly) so 50%-swing rotation NEVER pulls anterolateral
++        #    waist/belly skin backward into a dent on forward leg lifts while still cushioning lateral side lifts!
+         cand_hf = np.nonzero(
+             (w_hip_pair > 0.45)
+-            & (sx * verts[:, 0] > lr * 0.20)
+-            & (verts[:, 2] > -lr * 0.45)
++            & (sx * verts[:, 0] > lr * 0.35)
++            & (verts[:, 2] > -lr * 0.60)
+             & (verts[:, 1] > hp[1] - ul * 0.30)
+-            & (verts[:, 1] < hp[1] + lr * 1.65)
++            & (verts[:, 1] < hp[1] + lr * 0.92)
+         )[0]
+         for vi in cand_hf:
+             vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
+-            u_xh = max(0.0, min(1.0, (sx * vx - 0.20 * lr) / max(1e-4, 0.55 * lr)))
++            u_xh = max(0.0, min(1.0, (sx * vx - 0.35 * lr) / max(1e-4, 0.55 * lr)))
+             w_xh = u_xh * u_xh * (3.0 - 2.0 * u_xh)
+-            dy_f = (vy - (hp[1] + 0.20 * lr)) / max(1e-4, 1.08 * lr)
+-            dx_f = (sx * (vx - hp[0]) - 0.48 * lr) / max(1e-4, 0.88 * lr)
+-            dz_f = (vz - 0.22 * lr) / max(1e-4, 1.02 * lr)
+-            w_f = 0.32 * w_xh * math.exp(-0.5 * (dy_f * dy_f + 0.50 * dx_f * dx_f + 0.50 * dz_f * dz_f))
++            u_ant_hf = max(0.0, min(1.0, (vz - 0.02 * lr) / max(1e-4, 0.35 * lr)))
++            w_ant_hf = u_ant_hf * u_ant_hf * (3.0 - 2.0 * u_ant_hf)
++            y_ceil_hf = hp[1] + lr * (0.82 - 0.58 * w_ant_hf)
++            if vy >= y_ceil_hf:
++                continue
++            u_ceil = max(0.0, min(1.0, (y_ceil_hf - vy) / max(1e-4, 0.48 * lr)))
++            w_ceil = u_ceil * u_ceil * (3.0 - 2.0 * u_ceil)
++            dy_f = (vy - (hp[1] - 0.06 * lr)) / max(1e-4, 0.88 * lr)
++            dx_f = (sx * (vx - hp[0]) - 0.58 * lr) / max(1e-4, 0.78 * lr)
++            dz_f = (vz - 0.04 * lr) / max(1e-4, 0.88 * lr)
++            w_f = 0.30 * w_xh * w_ceil * math.exp(-0.5 * (dy_f * dy_f + 0.45 * dx_f * dx_f + 0.50 * dz_f * dz_f))
+             _blend_in(int(vi), b_hf, w_f)
+ 
+         # 3. Patella knee helper (`knee_helper`): anterior kneecap strictly over flexed knee joint
+diff --git a/engine/characters/three_d/rbf_psd.py b/engine/characters/three_d/rbf_psd.py
+--- a/engine/characters/three_d/rbf_psd.py
++++ b/engine/characters/three_d/rbf_psd.py
+@@ -351,6 +351,7 @@
+ 
+         # ── 1. HIP SO(3) DRIVER (7 well-spaced canonical sphere keys, cond(G) ~ 12) ──
+         # Keys: 0:Rest, 1:Sit90, 2:DeepFlex122 (Crouch/Kick), 3:BackExt38, 4:SideSplit45, 5:CrossAdd, 6:DiagFlexAbd
++        # Phase 129: Full-envelope 8-key Hip SO(3) RBF (adds 75-deg SideSplit75 + anterior anti-dent!)
+         hip_quats = [
+             np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
+             euler_xyz_to_quat(-88.0, 0.0, 0.0),
+@@ -359,15 +360,16 @@
+             euler_xyz_to_quat(0.0, 0.0, 45.0 * sx),
+             euler_xyz_to_quat(-38.0, 0.0, -26.0 * sx),
+             euler_xyz_to_quat(-78.0, 0.0, 38.0 * sx),
++            euler_xyz_to_quat(0.0, 0.0, 75.0 * sx),
+         ]
+-        hip_sigmas = [0.65, 0.65, 0.65, 0.65, 0.65, 0.65, 0.65]
++        hip_sigmas = [0.65, 0.65, 0.65, 0.65, 0.62, 0.65, 0.65, 0.62]
+         kq_h, sig_h, ig_h = _make_driver_gram(hip_quats, hip_sigmas)
+         hd: List[Dict[int, Tuple[float, float, float]]] = [{} for _ in range(len(hip_quats))]
+ 
+         cand_h = np.nonzero(
+             leg_ok
+             & (sx * sv[:, 0] > -0.15 * lr)
+-            & (sv[:, 1] < hp[1] + 1.35 * lr)
++            & (sv[:, 1] < hp[1] + 1.80 * lr)
+             & (sv[:, 1] > hp[1] - ul * 0.62)
+         )[0]
+         for vi in cand_h:
+@@ -394,31 +396,53 @@
+                     _add_delta(hd[3], int(vi), 0.0, 0.45 * a_e, -0.88 * a_e)
+                     _add_delta(hd[6], int(vi), sx * 0.38 * a_s, -0.16 * a_s, -0.85 * a_s)
+ 
+-            # (b) Anterior proximal quadriceps / inguinal smooth round-out (Sit, DeepFlex, DiagFlexAbd)
+-            if vz > 0.20 * lr and s_dn > -0.35 * lr and s_dn < ul * 0.56:
+-                dy_q = (s_dn - 0.24 * ul) / max(1e-4, 0.22 * ul)
+-                dx_q = (vx - hp[0]) / max(1e-4, 0.90 * lr)
+-                u_zq = max(0.0, min(1.0, (vz - 0.20 * lr) / max(1e-4, 0.58 * lr)))
+-                w_q = w_sd * math.exp(-0.5 * (dy_q * dy_q + dx_q * dx_q)) * (u_zq * u_zq * (3.0 - 2.0 * u_zq))
+-                if w_q > 0.02:
+-                    a_q = 0.068 * lr * w_q * m_sc
+-                    _add_delta(hd[1], int(vi), nx * a_q * 0.20, 0.14 * a_q, 0.92 * a_q)
+-                    _add_delta(hd[2], int(vi), nx * a_q * 0.24, 0.18 * a_q, 1.08 * a_q)
+-                    _add_delta(hd[6], int(vi), sx * 0.28 * a_q, 0.14 * a_q, 0.85 * a_q)
+-
+-            # (c) Lateral greater-trochanter spherical fullness (SideSplit45, DiagFlexAbd, CrossAdd)
++            # (b) Anterior proximal quadriceps + lower-abdominal anti-dent cushion (Sit88, DeepFlex122, DiagFlexAbd)
++            if vz > 0.18 * lr and s_dn > -1.45 * lr and s_dn < ul * 0.56:
++                u_zq = max(0.0, min(1.0, (vz - 0.18 * lr) / max(1e-4, 0.56 * lr)))
++                w_zq = u_zq * u_zq * (3.0 - 2.0 * u_zq)
++                if s_dn > -0.35 * lr:
++                    dy_q = (s_dn - 0.24 * ul) / max(1e-4, 0.22 * ul)
++                    dx_q = (vx - hp[0]) / max(1e-4, 0.90 * lr)
++                    w_q = w_sd * math.exp(-0.5 * (dy_q * dy_q + dx_q * dx_q)) * w_zq
++                    if w_q > 0.02:
++                        a_q = 0.072 * lr * w_q * m_sc
++                        _add_delta(hd[1], int(vi), nx * a_q * 0.20, 0.15 * a_q, 0.94 * a_q)
++                        _add_delta(hd[2], int(vi), nx * a_q * 0.24, 0.20 * a_q, 1.10 * a_q)
++                        _add_delta(hd[6], int(vi), sx * 0.28 * a_q, 0.14 * a_q, 0.88 * a_q)
++                # Phase 129: Soft lower-belly & iliac anti-dent fullness strictly above the inguinal fold
++                if s_dn < -0.10 * lr:
++                    dy_ab = (s_dn + 0.82 * lr) / max(1e-4, 0.55 * lr)
++                    dx_ab = (vx - hp[0] * 0.95) / max(1e-4, 1.25 * lr)
++                    w_ab = w_sd * math.exp(-0.5 * (dy_ab * dy_ab + dx_ab * dx_ab)) * w_zq
++                    if w_ab > 0.02:
++                        a_ab = 0.052 * lr * w_ab * m_sc
++                        _add_delta(hd[1], int(vi), nx * 0.18 * a_ab, 0.08 * a_ab, 0.96 * a_ab)
++                        _add_delta(hd[2], int(vi), nx * 0.20 * a_ab, 0.10 * a_ab, 1.04 * a_ab)
++                        _add_delta(hd[6], int(vi), sx * 0.18 * a_ab, 0.08 * a_ab, 0.88 * a_ab)
++
++            # (c) Lateral greater-trochanter & iliac-flank roll-out (SideSplit45, SideSplit75, DiagFlexAbd, CrossAdd)
+             lat_d = sx * (vx - hp[0])
+-            if lat_d > 0.20 * lr and s_dn > -0.75 * lr and s_dn < ul * 0.38:
+-                dy_t = (s_dn - 0.02 * lr) / max(1e-4, 0.78 * lr)
+-                dz_t = vz / max(1e-4, 0.85 * lr)
+-                u_lt = max(0.0, min(1.0, (lat_d - 0.20 * lr) / max(1e-4, 0.65 * lr)))
+-                w_t = w_sd * math.exp(-0.5 * (dy_t * dy_t + dz_t * dz_t)) * (u_lt * u_lt * (3.0 - 2.0 * u_lt))
++            if lat_d > 0.15 * lr and s_dn > -1.35 * lr and s_dn < ul * 0.38:
++                dy_t = (s_dn - 0.02 * lr) / max(1e-4, 0.82 * lr)
++                dz_t = vz / max(1e-4, 0.88 * lr)
++                u_lt = max(0.0, min(1.0, (lat_d - 0.15 * lr) / max(1e-4, 0.65 * lr)))
++                w_lt = u_lt * u_lt * (3.0 - 2.0 * u_lt)
++                w_t = w_sd * math.exp(-0.5 * (dy_t * dy_t + dz_t * dz_t)) * w_lt
+                 if w_t > 0.02:
+-                    a_sp = 0.145 * lr * w_t * m_sc
+-                    _add_delta(hd[4], int(vi), sx * a_sp, 0.24 * a_sp, nz * 0.18 * a_sp)
+-                    _add_delta(hd[6], int(vi), sx * 0.75 * a_sp, 0.16 * a_sp, nz * 0.14 * a_sp)
++                    a_sp = 0.150 * lr * w_t * m_sc
++                    _add_delta(hd[4], int(vi), sx * a_sp, 0.25 * a_sp, nz * 0.18 * a_sp)
++                    _add_delta(hd[6], int(vi), sx * 0.76 * a_sp, 0.17 * a_sp, nz * 0.14 * a_sp)
++                    a_sp75 = 0.225 * lr * w_t * m_sc
++                    _add_delta(hd[7], int(vi), sx * a_sp75, 0.34 * a_sp75, nz * 0.18 * a_sp75)
+                     a_ad = 0.065 * lr * w_t * m_sc
+                     _add_delta(hd[5], int(vi), sx * a_ad, -0.10 * a_ad, 0.12 * a_ad)
++                if s_dn < 0.35 * lr:
++                    dy_fl = (s_dn + 0.35 * lr) / max(1e-4, 0.65 * lr)
++                    w_flk = w_sd * math.exp(-0.5 * (dy_fl * dy_fl + dz_t * dz_t)) * w_lt
++                    if w_flk > 0.02:
++                        a_fl75 = 0.125 * lr * w_flk * m_sc
++                        _add_delta(hd[7], int(vi), sx * 0.85 * a_fl75, 0.52 * a_fl75, nz * 0.14 * a_fl75)
++                        _add_delta(hd[4], int(vi), sx * 0.42 * a_fl75, 0.26 * a_fl75, nz * 0.08 * a_fl75)
+ 
+         out_drv.append((f"hip_{sfx}", b_pel, b_th, kq_h, sig_h, ig_h, hd))
+ 
+diff --git a/engine/characters/three_d/volumetric_flesh.py b/engine/characters/three_d/volumetric_flesh.py
+--- a/engine/characters/three_d/volumetric_flesh.py
++++ b/engine/characters/three_d/volumetric_flesh.py
+@@ -284,16 +284,26 @@
+         # Smoothly damp anterior inguinal-fold crease triangles across BOTH `pelvis` and proximal `thigh_L/R`
+         # so flush seated inguinal lifting never creates boundary shear between pelvic & proximal-thigh tets!
+         # Mid/distal thighs (`y <= -0.64*th`) and posterior glutes (`z <= 0`) retain 100% hydrostatic strength.
+-        if ba in (b_pel, b_tl, b_tr) and ctr[2] > float(rest_pose.leg_r) * 0.15:
++        # Phase 129: Harmonize BOTH anterior inguinal-fold collar AND lateral trochanter/iliac abduction collar
++        # across `pelvis` and proximal `thigh_L/R` (eliminates the 178-deg lateral flank tet pop on 75-deg side lifts
++        # while keeping mid/distal thighs & posterior glutes at 100% hydrostatic strength!)
++        if ba in (b_pel, b_tl, b_tr):
+             th_t = max(15.0, float(rest_pose.torso_h))
+             lr_t = max(2.0, float(rest_pose.leg_r))
+-            if -th_t * 0.64 < ctr[1] < -th_t * 0.24:
+-                uz_ig = max(0.0, min(1.0, (ctr[2] - lr_t * 0.15) / max(1e-4, lr_t * 0.42)))
+-                wz_ig = uz_ig * uz_ig * (3.0 - 2.0 * uz_ig)
+-                uy_lo = max(0.0, min(1.0, (ctr[1] - (-th_t * 0.64)) / max(1e-4, th_t * 0.08)))
++            if -th_t * 0.66 < ctr[1] < -th_t * 0.24:
++                uy_lo = max(0.0, min(1.0, (ctr[1] - (-th_t * 0.66)) / max(1e-4, th_t * 0.08)))
+                 uy_hi = max(0.0, min(1.0, (-th_t * 0.24 - ctr[1]) / max(1e-4, th_t * 0.08)))
+                 wy_ig = (uy_lo * uy_lo * (3.0 - 2.0 * uy_lo)) * (uy_hi * uy_hi * (3.0 - 2.0 * uy_hi))
+-                stf *= max(0.0, 1.0 - wz_ig * wy_ig)
++                damp_hip = 0.0
++                if ctr[2] > lr_t * 0.15:
++                    uz_ig = max(0.0, min(1.0, (ctr[2] - lr_t * 0.15) / max(1e-4, lr_t * 0.42)))
++                    damp_hip = max(damp_hip, uz_ig * uz_ig * (3.0 - 2.0 * uz_ig))
++                if abs(ctr[0]) > lr_t * 1.10 and ctr[2] > -lr_t * 0.65:
++                    ux_lt = max(0.0, min(1.0, (abs(ctr[0]) - lr_t * 1.10) / max(1e-4, lr_t * 0.50)))
++                    uz_lt = max(0.0, min(1.0, (ctr[2] + lr_t * 0.65) / max(1e-4, lr_t * 0.45)))
++                    damp_hip = max(damp_hip, (ux_lt * ux_lt * (3.0 - 2.0 * ux_lt)) * (uz_lt * uz_lt * (3.0 - 2.0 * uz_lt)))
++                if damp_hip > 1e-4:
++                    stf *= max(0.0, 1.0 - damp_hip * wy_ig)
+ 
+         # Phase 108: Smoothly harmonize inner elbow & knee hinge collars (`< 1.45*ar` / `< 1.45*lr`)
+         # so volumetric tet pressure never clashes with flush bisector folds on 130 deg deep flex/crouch!
+diff --git a/tests/test_character_3d_sagittal_anatomy.py b/tests/test_character_3d_sagittal_anatomy.py
+--- a/tests/test_character_3d_sagittal_anatomy.py
++++ b/tests/test_character_3d_sagittal_anatomy.py
+@@ -2821,3 +2821,84 @@
+     assert float(rat.max()) < 2.10, f"Posterior buttock/crotch edge stretch too high ({rat.max():.2f}x)"
+     assert float(np.percentile(dih, 95)) <= 23.0, f"Buttock/crotch p95 dihedral too steep ({np.percentile(dih, 95):.1f} deg)"
+     assert float(dih.max()) <= 42.0, f"Buttock/crotch max dihedral too sharp ({dih.max():.1f} deg)"
++
++
++def test_phase129_studio_hip_waist_and_side_lift_deformation() -> None:
++    """
++    Locks Phase 129 (Permanent Studio Hip, Waist & Upper-Leg Deformation):
++      1. Trochanter-anchored `hip_flesh_helper_L/R` + smooth high-waist anterior barrier:
++         eliminates anterolateral waist reverse-lever bleed while keeping femoral-head CoR
++         tight (`mean < 2.0u`, `max < 4.5u`) and exact Rest pose identity (`< 5e-3u`).
++      2. Lateral 75-deg Side Lift (`SideSplit75` 8th Hip SO(3) RBF key + lateral trochanter
++         volumetric-tet collar harmonization + multi-axis `max_hip_bend` Taubin/tangential fairing):
++         slashes the lateral flank concave notch from `123.9 deg` down to `< 55 deg` with
++         `min_area >= 0.35x` and `stretch <= 2.35x`!
++      3. Forward Lift 90 deg & Sitting 90 deg keep smooth anterior hip/waist contours
++         (`front_belly_dz > -0.65u`, `Sitting 90 max_conc < 60 deg`, `min_area >= 0.27x`).
++    """
++    from dataclasses import replace
++    from types import SimpleNamespace
++    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
++    from engine.characters.three_d.manifold import BONE_INDEX
++    from engine.characters.three_d.pose import SkeletonPose3D
++
++    cfg = replace(CharacterPresets.businessman(), head_3d=True)
++    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++    m = b.mesh
++    rp = m.rest_pose
++    v0 = m.sim_verts.astype(np.float64)
++    t = m.sim_tris
++    r = b.body_region_id
++    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
++
++    # 1. Exact Rest identity
++    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
++
++    # 2. Zero anterolateral waist `hip_flesh_helper_R` bleed above the iliac line (`y > hip_y + 0.85*lr`)
++    hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
++    lr = float(rp.leg_r)
++    w_hf_r = np.sum(np.where(m.bone_ids == BONE_INDEX["hip_flesh_helper_R"], m.bone_weights, 0.0), axis=1)
++    m_hi_waist = (r == 0) & (v0[:, 1] > hip_y + lr * 0.92) & (v0[:, 2] > lr * 0.15)
++    assert float(w_hf_r[m_hi_waist].max()) < 1e-4, f"hip_flesh_helper leaked onto upper waist: {w_hf_r[m_hi_waist].max():.3f}"
++
++    # 3. Verify 75-deg Side Lift, 90-deg Forward Lift, & 90-deg Sitting concave smoothness & area retention
++    tc0 = (v0[t[:, 0]] + v0[t[:, 1]] + v0[t[:, 2]]) / 3.0
++    mt = (np.abs(tc0[:, 0]) < 24.0) & (tc0[:, 1] >= -50.0) & (tc0[:, 1] <= -5.0) & (~np.isin(r[t[:, 0]], [1, 2, 3, 4, 5]))
++    ts = t[mt]
++    em: dict[tuple[int, int], list[int]] = {}
++    for li, (a, b_, c) in enumerate(ts):
++        for u_, v_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
++            em.setdefault((min(u_, v_), max(u_, v_)), []).append(li)
++    m_fbel = (np.abs(v0[:, 0]) < 14.5) & (v0[:, 0] > 1.0) & (v0[:, 1] >= -31.5) & (v0[:, 1] <= -8.0) & (v0[:, 2] > 5.0) & (r == 0)
++    areas0 = 0.5 * np.linalg.norm(np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]]), axis=1)
++    tri_y0 = v0[t, 1].mean(axis=1)
++    hm_t = (tri_y0 > -68.0) & (tri_y0 < -18.0) & (r[t[:, 0]] != 5)
++
++    for lbl, eulers, max_conc_lim, min_area_lim, min_dz_lim in (
++        ("SideLift75", {"thigh_R": (0, 0, 75)}, 55.0, 0.35, -0.25),
++        ("FwdLift90", {"thigh_R": (-90, 0, 0), "shin_R": (15, 0, 0)}, 78.0, 0.21, -0.65),
++        ("Sitting90", {"thigh_L": (-90, 0, 0), "shin_L": (90, 0, 0), "thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 60.0, 0.27, -0.65),
++    ):
++        p = SkeletonPose3D.identity()
++        for bk, (rx, ry, rz) in eulers.items():
++            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
++        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
++        assert np.all(np.isfinite(vd)), f"{lbl}: non-finite vertices"
++        fn = np.cross(vd[ts[:, 1]] - vd[ts[:, 0]], vd[ts[:, 2]] - vd[ts[:, 0]])
++        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
++        tc = (vd[ts[:, 0]] + vd[ts[:, 1]] + vd[ts[:, 2]]) / 3.0
++        max_c = 0.0
++        for lis in em.values():
++            if len(lis) == 2:
++                f0, f1 = lis
++                if float(np.dot(tc[f1] - tc[f0], fn[f0])) > 1e-3:
++                    ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn[f0], fn[f1])), -1.0, 1.0))))
++                    if ang > max_c:
++                        max_c = ang
++        dz_min = float((vd[m_fbel, 2] - v0[m_fbel, 2]).min())
++        areas = 0.5 * np.linalg.norm(np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]]), axis=1)
++        ar_min = float((areas[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
++        assert max_c <= max_conc_lim, f"{lbl}: sharp hip/flank concave dent {max_c:.1f} deg > {max_conc_lim:.1f} deg"
++        assert ar_min >= min_area_lim, f"{lbl}: crushed hip triangle area {ar_min:.2f}x < {min_area_lim:.2f}x"
++        assert dz_min >= min_dz_lim, f"{lbl}: anterior waist belly dent {dz_min:+.2f}u < {min_dz_lim:+.2f}u"

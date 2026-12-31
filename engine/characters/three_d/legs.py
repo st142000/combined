@@ -1741,6 +1741,28 @@ def _solve_harmonic_hip_weights(
             w_sym = 0.5 * (wl + wr)
             wl = w_sym
             wr = w_sym
+        # Phase 129: Smooth C1 High-Waist Anterior Barrier — eliminates reverse-lever thigh bleed on the
+        # front abdomen/waist (`vy > hip_y + 0.75*lr`) while keeping the entire inguinal crease band
+        # (`y = -38..-27`) broad and smooth (zero High-Knee 95-deg triangle pinch!)
+        vz_i = float(verts[vi, 2])
+        vy_i = float(verts[vi, 1])
+        if vz_i > lr * 0.10 and (wl > 1e-5 or wr > 1e-5):
+            u_za = min(1.0, (vz_i - lr * 0.10) / max(1e-4, lr * 0.42))
+            w_za = u_za * u_za * (3.0 - 2.0 * u_za)
+            lat_i = max(0.0, min(1.0, (avx - lr * 0.45) / max(1e-4, lr * 1.15)))
+            y_waist_bar = hip_y + lr * (0.82 + 0.22 * lat_i)
+            if vy_i > y_waist_bar:
+                u_ig = min(1.0, (vy_i - y_waist_bar) / max(1e-4, lr * 0.65))
+                cut_ig = w_za * (u_ig * u_ig * (3.0 - 2.0 * u_ig))
+                if cut_ig > 1e-4:
+                    dl_ig = wl * cut_ig
+                    dr_ig = wr * cut_ig
+                    wl -= dl_ig
+                    wr -= dr_ig
+                    d_tot = dl_ig + dr_ig
+                    f_w_tr = max(0.0, min(1.0, (vy_i - (hip_y + lr * 0.55)) / max(1e-4, lr * 0.85)))
+                    ww += d_tot * (0.45 + 0.40 * f_w_tr)
+                    wp += d_tot * (0.55 - 0.40 * f_w_tr)
         tot = max(1e-8, ww + wp + wl + wr)
         ww, wp, wl, wr = ww / tot, wp / tot, wl / tot, wr / tot
         entries: List[Tuple[int, float]] = []
@@ -1928,22 +1950,32 @@ def apply_lower_body_helper_weights(
             w_g = 0.34 * w_x * math.exp(-0.5 * (dy_g * dy_g + dx_g * dx_g)) * (u_z * u_z * (3.0 - 2.0 * u_z))
             _blend_in(int(vi), b_gh, w_g)
 
-        # 2. Hip-flesh trochanter/iliac/inguinal bridge helper (`hip_flesh_helper`): extends smoothly onto lateral iliac/oblique flank!
+        # 2. Phase 129: Trochanter-anchored hip-flesh helper (`hip_flesh_helper`):
+        #    Strictly centered over the lateral greater trochanter & lower hip socket, fading smoothly to 0.0
+        #    above the iliac line (`hp[1] + 0.28*lr` anteriorly) so 50%-swing rotation NEVER pulls anterolateral
+        #    waist/belly skin backward into a dent on forward leg lifts while still cushioning lateral side lifts!
         cand_hf = np.nonzero(
             (w_hip_pair > 0.45)
-            & (sx * verts[:, 0] > lr * 0.20)
-            & (verts[:, 2] > -lr * 0.45)
+            & (sx * verts[:, 0] > lr * 0.35)
+            & (verts[:, 2] > -lr * 0.60)
             & (verts[:, 1] > hp[1] - ul * 0.30)
-            & (verts[:, 1] < hp[1] + lr * 1.65)
+            & (verts[:, 1] < hp[1] + lr * 0.92)
         )[0]
         for vi in cand_hf:
             vx, vy, vz = float(verts[vi, 0]), float(verts[vi, 1]), float(verts[vi, 2])
-            u_xh = max(0.0, min(1.0, (sx * vx - 0.20 * lr) / max(1e-4, 0.55 * lr)))
+            u_xh = max(0.0, min(1.0, (sx * vx - 0.35 * lr) / max(1e-4, 0.55 * lr)))
             w_xh = u_xh * u_xh * (3.0 - 2.0 * u_xh)
-            dy_f = (vy - (hp[1] + 0.20 * lr)) / max(1e-4, 1.08 * lr)
-            dx_f = (sx * (vx - hp[0]) - 0.48 * lr) / max(1e-4, 0.88 * lr)
-            dz_f = (vz - 0.22 * lr) / max(1e-4, 1.02 * lr)
-            w_f = 0.32 * w_xh * math.exp(-0.5 * (dy_f * dy_f + 0.50 * dx_f * dx_f + 0.50 * dz_f * dz_f))
+            u_ant_hf = max(0.0, min(1.0, (vz - 0.02 * lr) / max(1e-4, 0.35 * lr)))
+            w_ant_hf = u_ant_hf * u_ant_hf * (3.0 - 2.0 * u_ant_hf)
+            y_ceil_hf = hp[1] + lr * (0.82 - 0.58 * w_ant_hf)
+            if vy >= y_ceil_hf:
+                continue
+            u_ceil = max(0.0, min(1.0, (y_ceil_hf - vy) / max(1e-4, 0.48 * lr)))
+            w_ceil = u_ceil * u_ceil * (3.0 - 2.0 * u_ceil)
+            dy_f = (vy - (hp[1] - 0.06 * lr)) / max(1e-4, 0.88 * lr)
+            dx_f = (sx * (vx - hp[0]) - 0.58 * lr) / max(1e-4, 0.78 * lr)
+            dz_f = (vz - 0.04 * lr) / max(1e-4, 0.88 * lr)
+            w_f = 0.30 * w_xh * w_ceil * math.exp(-0.5 * (dy_f * dy_f + 0.45 * dx_f * dx_f + 0.50 * dz_f * dz_f))
             _blend_in(int(vi), b_hf, w_f)
 
         # 3. Patella knee helper (`knee_helper`): anterior kneecap strictly over flexed knee joint

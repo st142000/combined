@@ -284,16 +284,26 @@ def _build_volumetric_tets(
         # Smoothly damp anterior inguinal-fold crease triangles across BOTH `pelvis` and proximal `thigh_L/R`
         # so flush seated inguinal lifting never creates boundary shear between pelvic & proximal-thigh tets!
         # Mid/distal thighs (`y <= -0.64*th`) and posterior glutes (`z <= 0`) retain 100% hydrostatic strength.
-        if ba in (b_pel, b_tl, b_tr) and ctr[2] > float(rest_pose.leg_r) * 0.15:
+        # Phase 129: Harmonize BOTH anterior inguinal-fold collar AND lateral trochanter/iliac abduction collar
+        # across `pelvis` and proximal `thigh_L/R` (eliminates the 178-deg lateral flank tet pop on 75-deg side lifts
+        # while keeping mid/distal thighs & posterior glutes at 100% hydrostatic strength!)
+        if ba in (b_pel, b_tl, b_tr):
             th_t = max(15.0, float(rest_pose.torso_h))
             lr_t = max(2.0, float(rest_pose.leg_r))
-            if -th_t * 0.64 < ctr[1] < -th_t * 0.24:
-                uz_ig = max(0.0, min(1.0, (ctr[2] - lr_t * 0.15) / max(1e-4, lr_t * 0.42)))
-                wz_ig = uz_ig * uz_ig * (3.0 - 2.0 * uz_ig)
-                uy_lo = max(0.0, min(1.0, (ctr[1] - (-th_t * 0.64)) / max(1e-4, th_t * 0.08)))
+            if -th_t * 0.66 < ctr[1] < -th_t * 0.24:
+                uy_lo = max(0.0, min(1.0, (ctr[1] - (-th_t * 0.66)) / max(1e-4, th_t * 0.08)))
                 uy_hi = max(0.0, min(1.0, (-th_t * 0.24 - ctr[1]) / max(1e-4, th_t * 0.08)))
                 wy_ig = (uy_lo * uy_lo * (3.0 - 2.0 * uy_lo)) * (uy_hi * uy_hi * (3.0 - 2.0 * uy_hi))
-                stf *= max(0.0, 1.0 - wz_ig * wy_ig)
+                damp_hip = 0.0
+                if ctr[2] > lr_t * 0.15:
+                    uz_ig = max(0.0, min(1.0, (ctr[2] - lr_t * 0.15) / max(1e-4, lr_t * 0.42)))
+                    damp_hip = max(damp_hip, uz_ig * uz_ig * (3.0 - 2.0 * uz_ig))
+                if abs(ctr[0]) > lr_t * 1.10 and ctr[2] > -lr_t * 0.65:
+                    ux_lt = max(0.0, min(1.0, (abs(ctr[0]) - lr_t * 1.10) / max(1e-4, lr_t * 0.50)))
+                    uz_lt = max(0.0, min(1.0, (ctr[2] + lr_t * 0.65) / max(1e-4, lr_t * 0.45)))
+                    damp_hip = max(damp_hip, (ux_lt * ux_lt * (3.0 - 2.0 * ux_lt)) * (uz_lt * uz_lt * (3.0 - 2.0 * uz_lt)))
+                if damp_hip > 1e-4:
+                    stf *= max(0.0, 1.0 - damp_hip * wy_ig)
 
         # Phase 108: Smoothly harmonize inner elbow & knee hinge collars (`< 1.45*ar` / `< 1.45*lr`)
         # so volumetric tet pressure never clashes with flush bisector folds on 130 deg deep flex/crouch!
