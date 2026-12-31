@@ -739,6 +739,31 @@ def _draw_hybrid_atlas(
             )
             canvas.restore()
 
+        def _build_smooth_crease_path(pts_in: Tuple[Tuple[float, float], ...]) -> Any:
+            """Phase 128: Builds a true C1 smooth spline path for any `len(pts_in) >= 2` (fixes 5-pt straight lines!)."""
+            p_out = skia.Path()
+            n_p = len(pts_in)
+            if n_p == 0:
+                return p_out
+            p_out.moveTo(pts_in[0][0], pts_in[0][1])
+            if n_p == 2:
+                p_out.lineTo(pts_in[1][0], pts_in[1][1])
+            elif n_p == 3:
+                p_out.quadTo(pts_in[1][0], pts_in[1][1], pts_in[2][0], pts_in[2][1])
+            elif n_p == 4:
+                p_out.cubicTo(
+                    pts_in[1][0], pts_in[1][1],
+                    pts_in[2][0], pts_in[2][1],
+                    pts_in[3][0], pts_in[3][1],
+                )
+            else:
+                for k_pt in range(1, n_p - 2):
+                    mx = 0.5 * (pts_in[k_pt][0] + pts_in[k_pt + 1][0])
+                    my = 0.5 * (pts_in[k_pt][1] + pts_in[k_pt + 1][1])
+                    p_out.quadTo(pts_in[k_pt][0], pts_in[k_pt][1], mx, my)
+                p_out.quadTo(pts_in[-2][0], pts_in[-2][1], pts_in[-1][0], pts_in[-1][1])
+            return p_out
+
         def _skin_crease_px(
             pts_px: Tuple[Tuple[float, float], ...],
             width_mul: float,
@@ -746,26 +771,20 @@ def _draw_hybrid_atlas(
             valley_alpha: int = 0,
             lip_off_px: Tuple[float, float] = (0.0, 0.0),
             end_fade_mul: float = 1.0,
+            fade_frac: float = 0.17,
         ) -> None:
-            """Draws an organic dissolved skin fold: broad soft shadow trough + feathered faint inner crease."""
-            p = skia.Path()
-            p.moveTo(pts_px[0][0], pts_px[0][1])
-            if len(pts_px) == 4:
-                p.cubicTo(pts_px[1][0], pts_px[1][1], pts_px[2][0], pts_px[2][1], pts_px[3][0], pts_px[3][1])
-            elif len(pts_px) == 3:
-                p.quadTo(pts_px[1][0], pts_px[1][1], pts_px[2][0], pts_px[2][1])
-            else:
-                p.lineTo(pts_px[-1][0], pts_px[-1][1])
-
+            """Draws an organic dissolved skin fold: broad soft shadow trough + feathered inner crease + optional lit lip."""
+            p = _build_smooth_crease_path(pts_px)
             p0, p1 = skia.Point(pts_px[0][0], pts_px[0][1]), skia.Point(pts_px[-1][0], pts_px[-1][1])
             w_core = max(0.85, h_span_abs * width_mul)
             eff_core_a = max(0, min(255, int(round(core_alpha * crease_a_mul))))
             end_a = max(0, min(255, int(round(eff_core_a * end_fade_mul))))
+            ff = max(0.08, min(0.32, float(fade_frac)))
 
             # 1. Broad feathered ambient fold shadow so the crease dissolves smoothly into surrounding skin
             val_raw = valley_alpha if valley_alpha > 0 else int(round(core_alpha * 0.36))
             val_a = max(0, min(255, int(round(val_raw * crease_a_mul))))
-            if val_a >= 4:
+            if val_a >= 3:
                 val_end_a = max(0, min(255, int(round(val_a * end_fade_mul))))
                 val_grad = skia.GradientShader.MakeLinear(
                     points=[p0, p1],
@@ -775,16 +794,16 @@ def _draw_hybrid_atlas(
                         skia.ColorSetARGB(val_end_a, sh_cr_r, sh_cr_g, sh_cr_b),
                         skia.ColorSetARGB(0, sh_cr_r, sh_cr_g, sh_cr_b),
                     ],
-                    positions=[0.0, 0.24, 0.76, 1.0],
+                    positions=[0.0, min(0.42, ff + 0.03), max(0.58, 1.0 - ff - 0.03), 1.0],
                 )
                 canvas.drawPath(
                     p,
                     skia.Paint(
                         Shader=val_grad,
                         Style=skia.Paint.kStroke_Style,
-                        StrokeWidth=w_core * 3.10,
+                        StrokeWidth=w_core * 2.95,
                         StrokeCap=skia.Paint.kRound_Cap,
-                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.10, w_core * 1.15)),
+                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(1.05, w_core * 1.10)),
                         AntiAlias=True,
                     ),
                 )
@@ -798,7 +817,7 @@ def _draw_hybrid_atlas(
                     skia.ColorSetARGB(end_a, lc_r, lc_g, lc_b),
                     skia.ColorSetARGB(0, lc_r, lc_g, lc_b),
                 ],
-                positions=[0.0, 0.22, 0.78, 1.0],
+                positions=[0.0, ff, 1.0 - ff, 1.0],
             )
             canvas.drawPath(
                 p,
@@ -807,22 +826,15 @@ def _draw_hybrid_atlas(
                     Style=skia.Paint.kStroke_Style,
                     StrokeWidth=w_core,
                     StrokeCap=skia.Paint.kRound_Cap,
-                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.42, w_core * 0.42)),
+                    MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.40, w_core * 0.40)),
                     AntiAlias=True,
                 ),
             )
 
             if abs(lip_off_px[0]) > 1e-3 or abs(lip_off_px[1]) > 1e-3:
                 l_pts = [(px + lip_off_px[0], py + lip_off_px[1]) for px, py in pts_px]
-                pl = skia.Path()
-                pl.moveTo(l_pts[0][0], l_pts[0][1])
-                if len(l_pts) == 4:
-                    pl.cubicTo(l_pts[1][0], l_pts[1][1], l_pts[2][0], l_pts[2][1], l_pts[3][0], l_pts[3][1])
-                elif len(l_pts) == 3:
-                    pl.quadTo(l_pts[1][0], l_pts[1][1], l_pts[2][0], l_pts[2][1])
-                else:
-                    pl.lineTo(l_pts[-1][0], l_pts[-1][1])
-                lip_a = max(6, int(round(core_alpha * 0.35)))
+                pl = _build_smooth_crease_path(l_pts)
+                lip_a = max(6, int(round(core_alpha * 0.34)))
                 lip_end_a = max(0, min(255, int(round(lip_a * end_fade_mul))))
                 lip_grad = skia.GradientShader.MakeLinear(
                     points=[skia.Point(l_pts[0][0], l_pts[0][1]), skia.Point(l_pts[-1][0], l_pts[-1][1])],
@@ -832,15 +844,16 @@ def _draw_hybrid_atlas(
                         skia.ColorSetARGB(lip_end_a, lit_r, lit_g, lit_b),
                         skia.ColorSetARGB(0, lit_r, lit_g, lit_b),
                     ],
-                    positions=[0.0, 0.22, 0.78, 1.0],
+                    positions=[0.0, ff, 1.0 - ff, 1.0],
                 )
                 canvas.drawPath(
                     pl,
                     skia.Paint(
                         Shader=lip_grad,
                         Style=skia.Paint.kStroke_Style,
-                        StrokeWidth=w_core * 0.95,
+                        StrokeWidth=w_core * 0.92,
                         StrokeCap=skia.Paint.kRound_Cap,
+                        MaskFilter=skia.MaskFilter.MakeBlur(skia.kNormal_BlurStyle, max(0.35, w_core * 0.35)),
                         AntiAlias=True,
                     ),
                 )
@@ -863,7 +876,7 @@ def _draw_hybrid_atlas(
         hand_b_h = BONE_INDEX[f"hand_{sfx_h}"]
         wri_pos_h = rest.bone_heads[hand_b_h].astype(np.float64)
         ax_h, up_h, _ = _arm_ring_frame(rest.bone_dirs[uarm_b_h], is_l)
-        hand_ar_h = _compute_hand_ref_radius(rest, float(rest.arm_r) / (1.03 if long_sleeve else 0.98) * 1.03)
+        hand_ar_h = _compute_hand_ref_radius(rest, float(rest.arm_r) * 1.04) if is_bare_body else _compute_hand_ref_radius(rest, float(rest.arm_r) / (1.03 if long_sleeve else 0.98) * 1.03)
 
         def _b_uv_px(p3d: np.ndarray, is_palmar: bool) -> Tuple[float, float]:
             rel = p3d.astype(np.float64) - wri_pos_h
@@ -1021,46 +1034,62 @@ def _draw_hybrid_atlas(
             width_mul=0.0020, core_alpha=8, valley_alpha=4,
         )
 
-        # Thumb base (palmar + dorsal MCP knuckle, web cleft, radial extensor tendon) & thumb IP creases
+        # Phase 128: Exact Phase-127 8-gon thumb MCP & IP frames (50-deg cant, full palmar wrap, twin IP & nested dorsal arcs!)
+        th_mcp_dir_h = np.asarray(rest.bone_dirs[BONE_INDEX[f"thumb_{sfx_h}"]], dtype=np.float64)
+        th_mcp_dir_h /= max(1e-6, float(np.linalg.norm(th_mcp_dir_h)))
         th_dir_h = np.asarray(rest.bone_dirs[BONE_INDEX[f"thumb_tip_{sfx_h}"]], dtype=np.float64)
         th_dir_h /= max(1e-6, float(np.linalg.norm(th_dir_h)))
         fwd_h = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-        th_f0_h = fwd_h - th_dir_h * float(np.dot(fwd_h, th_dir_h))
-        th_f0_h /= max(1e-6, float(np.linalg.norm(th_f0_h)))
-        th_u0_h = -up_h + th_dir_h * float(np.dot(up_h, th_dir_h))
-        th_u0_h /= max(1e-6, float(np.linalg.norm(th_u0_h)))
-        cant_h = math.radians(44.0)
-        th_fwd_h = th_f0_h * math.cos(cant_h) + th_u0_h * math.sin(cant_h)
-        th_fwd_h /= max(1e-6, float(np.linalg.norm(th_fwd_h)))
-        th_side_h = np.cross(th_dir_h, th_fwd_h)
-        th_side_h /= max(1e-6, float(np.linalg.norm(th_side_h)))
-        if float(np.dot(th_side_h, up_h)) < 0.0:
-            th_side_h = -th_side_h
+        cant_h = math.radians(50.0)
+
+        def _make_th_local_frame(d_ax_t: np.ndarray, cant_blend: float) -> Tuple[np.ndarray, np.ndarray]:
+            f0 = fwd_h - d_ax_t * float(np.dot(fwd_h, d_ax_t))
+            f0 /= max(1e-6, float(np.linalg.norm(f0)))
+            u0 = -up_h + d_ax_t * float(np.dot(up_h, d_ax_t))
+            u0 /= max(1e-6, float(np.linalg.norm(u0)))
+            fc = f0 * math.cos(cant_h) + u0 * math.sin(cant_h)
+            fc /= max(1e-6, float(np.linalg.norm(fc)))
+            lf = f0 * (1.0 - cant_blend) + fc * cant_blend
+            lf -= d_ax_t * float(np.dot(lf, d_ax_t))
+            lf /= max(1e-6, float(np.linalg.norm(lf)))
+            ls = np.cross(d_ax_t, lf)
+            ls /= max(1e-6, float(np.linalg.norm(ls)))
+            if float(np.dot(ls, up_h)) < 0.0:
+                ls = -ls
+            return lf, ls
+
+        th_fwd_h, th_side_h = _make_th_local_frame(th_dir_h, 1.0)
+        # Match manifold.py `_th_frame(0.32)` smoothstep cant onset (`(0.32-0.18)/0.42 = 0.333`)
+        _cw_t = 0.333
+        loc_fwd_mcp, loc_side_mcp = _make_th_local_frame(th_mcp_dir_h, _cw_t * _cw_t * (3.0 - 2.0 * _cw_t))
         p_mcp_3d = rest.bone_heads[BONE_INDEX[f"thumb_{sfx_h}"]].astype(np.float64)
         p_ip_3d = rest.bone_heads[BONE_INDEX[f"thumb_tip_{sfx_h}"]].astype(np.float64)
-        r_th_base = 0.138 * hand_ar_h
-        r_th_ip = r_th_base * 0.95
+        r_th_base = 0.146 * hand_ar_h
+        r_th_ip = r_th_base * 0.94
 
-        # Exact 3D thumb MCP surface frame at true free-thumb neck (frac~0.25, zero UV clamp kink!)
-        cant_w_mcp = max(0.0, min(1.0, (0.25 - 0.18) / 0.18))
-        loc_fwd_mcp = th_f0_h * (1.0 - cant_w_mcp) + th_fwd_h * cant_w_mcp
-        loc_fwd_mcp /= max(1e-6, float(np.linalg.norm(loc_fwd_mcp)))
-        loc_side_mcp = np.cross(th_dir_h, loc_fwd_mcp)
-        loc_side_mcp /= max(1e-6, float(np.linalg.norm(loc_side_mcp)))
-        if float(np.dot(loc_side_mcp, up_h)) < 0.0:
-            loc_side_mcp = -loc_side_mcp
-        p_tmcp_cl = p_mcp_3d + (p_ip_3d - p_mcp_3d) * 0.08 - th_fwd_h * (0.14 * r_th_base)
-        p_tmcp_palm = p_tmcp_cl + loc_fwd_mcp * (r_th_base * 1.10)
-        p_tmcp_dors = p_tmcp_cl - loc_fwd_mcp * (r_th_base * 0.96)
+        p_tmcp_cl = p_mcp_3d + (p_ip_3d - p_mcp_3d) * 0.16 - loc_fwd_mcp * (0.12 * r_th_base)
+        p_tmcp_palm = p_tmcp_cl + loc_fwd_mcp * (r_th_base * 1.04)
+        p_tmcp_dors = p_tmcp_cl - loc_fwd_mcp * (r_th_base * 0.94)
 
-        # Palmar thumb MCP basal crease (unclamped smooth arc purely on free thumb base -> fades cleanly into web)
+        # Full-width palmar thumb MCP basal crease (wraps cleanly across full thumb width into the purlicue web!)
+        _lip_tmcp = tuple(a - b for a, b in zip(_b_uv_px(p_tmcp_palm + th_mcp_dir_h * (r_th_base * 0.14), True), _b_uv_px(p_tmcp_palm, True)))
         _skin_crease_px(
             (
-                _b_uv_px(p_tmcp_palm + loc_side_mcp * (r_th_base * 0.56), True),
-                _b_uv_px(p_tmcp_palm + loc_side_mcp * (r_th_base * 0.28) + th_dir_h * (r_th_base * 0.05), True),
-                _b_uv_px(p_tmcp_palm + loc_side_mcp * (r_th_base * 0.02), True),
+                _b_uv_px(p_tmcp_palm + loc_side_mcp * (r_th_base * 0.68) - th_mcp_dir_h * (r_th_base * 0.08), True),
+                _b_uv_px(p_tmcp_palm + th_mcp_dir_h * (r_th_base * 0.06), True),
+                _b_uv_px(p_tmcp_palm - loc_side_mcp * (r_th_base * 0.62) + th_mcp_dir_h * (r_th_base * 0.14), True),
             ),
-            width_mul=0.0036, core_alpha=40, valley_alpha=16,
+            width_mul=0.0036, core_alpha=42, valley_alpha=17, lip_off_px=_lip_tmcp, fade_frac=0.15,
+        )
+        # Subtle proximal twin fold hugging the thenar dome transition
+        p_tmcp_tw = p_tmcp_palm - th_mcp_dir_h * (r_th_base * 0.24)
+        _skin_crease_px(
+            (
+                _b_uv_px(p_tmcp_tw + loc_side_mcp * (r_th_base * 0.56) - th_mcp_dir_h * (r_th_base * 0.06), True),
+                _b_uv_px(p_tmcp_tw + th_mcp_dir_h * (r_th_base * 0.04), True),
+                _b_uv_px(p_tmcp_tw - loc_side_mcp * (r_th_base * 0.46) + th_mcp_dir_h * (r_th_base * 0.10), True),
+            ),
+            width_mul=0.0028, core_alpha=24, valley_alpha=9, fade_frac=0.16,
         )
 
         # Dorsal thumb base: sculpted 1st dorsal interosseous cushion, paired EPL/EPB tendons with flank shadows & soft MCP dome
@@ -1182,99 +1211,178 @@ def _draw_hybrid_atlas(
                 AntiAlias=True,
             ),
         )
-        # Dorsal thumb MCP knuckle warm subsurface glow, crown highlight & ultra-delicate curved skin fold
-        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.050, (warm_r, warm_g, warm_b, 9))
-        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.040, (lit_r, lit_g, lit_b, 5))
-        _skin_crease_px(
-            (
-                _b_uv_px(p_tmcp_dors + loc_side_mcp * (r_th_base * 0.46), False),
-                _b_uv_px(p_tmcp_dors + th_dir_h * (r_th_base * 0.05), False),
-                _b_uv_px(p_tmcp_dors - loc_side_mcp * (r_th_base * 0.46), False),
-            ),
-            width_mul=0.0028, core_alpha=18, valley_alpha=8,
-        )
-
-        # Palmar & dorsal thumb IP joint creases (+ warm vascular subsurface blush & fleshy distal thumb pad highlight)
-        p_th_pad_px = _b_uv_px(p_ip_3d + th_dir_h * (0.24 * 0.68 * hand_ar_h) + th_fwd_h * (r_th_ip * 0.65), True)
-        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.048, u_px_span * 0.125, (warm_r, warm_g, warm_b, 11))
-        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.036, u_px_span * 0.10, (lit_r, lit_g, lit_b, 5))
-        for is_p_th, ca_th, va_th, w_th, surf_k, hw_k in (
-            (True, 54, 22, 0.0042, (r_th_ip - 0.20 * r_th_base), 0.68),
-            (False, 10, 4, 0.0026, (-r_th_ip * 0.88 - 0.20 * r_th_base), 0.48),
+        # Dorsal thumb MCP knuckle warm subsurface glow, crown highlight & nested elliptical skin folds
+        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.052, (warm_r, warm_g, warm_b, 12))
+        _soft_blob(dmcp_px[0], dmcp_px[1], h_span_abs * 0.038, (lit_r, lit_g, lit_b, 8))
+        for d_ax_m, bow_m, hw_m, ca_m, va_m in (
+            (-0.18, -0.07, 0.56, 15, 6),
+            ( 0.04,  0.07, 0.62, 18, 7),
         ):
-            p_ctr_3d = p_ip_3d + th_fwd_h * surf_k
+            p_dm_c = p_tmcp_dors + th_mcp_dir_h * (r_th_base * d_ax_m)
             _skin_crease_px(
                 (
-                    _b_uv_px(p_ctr_3d - th_side_h * (r_th_ip * hw_k), is_p_th),
-                    _b_uv_px(p_ctr_3d + th_dir_h * (r_th_ip * 0.05), is_p_th),
-                    _b_uv_px(p_ctr_3d + th_side_h * (r_th_ip * hw_k), is_p_th),
+                    _b_uv_px(p_dm_c + loc_side_mcp * (r_th_base * hw_m), False),
+                    _b_uv_px(p_dm_c + th_mcp_dir_h * (r_th_base * bow_m), False),
+                    _b_uv_px(p_dm_c - loc_side_mcp * (r_th_base * hw_m), False),
                 ),
-                width_mul=w_th, core_alpha=ca_th, valley_alpha=va_th,
+                width_mul=0.0026, core_alpha=ca_m, valley_alpha=va_m, fade_frac=0.16,
             )
-            if is_p_th:
-                p_twin = p_ctr_3d - th_dir_h * (r_th_ip * 0.24)
-                _skin_crease_px(
-                    (
-                        _b_uv_px(p_twin - th_side_h * (r_th_ip * hw_k * 0.78), True),
-                        _b_uv_px(p_twin + th_dir_h * (r_th_ip * 0.03), True),
-                        _b_uv_px(p_twin + th_side_h * (r_th_ip * hw_k * 0.78), True),
-                    ),
-                    width_mul=0.0030, core_alpha=24, valley_alpha=8,
-                )
 
-        # Palmar finger creases (MCP, PIP, DIP) + soft phalanx pad highlights & ultra-subtle dorsal knuckle folds
-        for dname, half_u_f in (("index", 0.118), ("middle", 0.124), ("ring", 0.116), ("pinky", 0.100)):
+        # Palmar & dorsal thumb IP joint creases (+ warm vascular subsurface blush & fleshy distal thumb pad highlight)
+        p_th_pad_px = _b_uv_px(p_ip_3d + th_dir_h * (0.24 * 0.72 * hand_ar_h) + th_fwd_h * (r_th_ip * 0.65), True)
+        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.050, u_px_span * 0.135, (warm_r, warm_g, warm_b, 12))
+        _soft_oval(p_th_pad_px[0], p_th_pad_px[1], h_span_abs * 0.036, u_px_span * 0.105, (lit_r, lit_g, lit_b, 6))
+        p_tip_palm_c = p_ip_3d + th_fwd_h * (r_th_ip - 0.13 * r_th_base)
+        p_tip_dors_c = p_ip_3d - th_fwd_h * (r_th_ip * 0.86 + 0.13 * r_th_base)
+        _lip_tip = tuple(a - b for a, b in zip(_b_uv_px(p_tip_palm_c + th_dir_h * (r_th_ip * 0.13), True), _b_uv_px(p_tip_palm_c, True)))
+        # Full-width palmar thumb IP primary + crisp proximal twin with soft lit pillow ridge between!
+        _skin_crease_px(
+            (
+                _b_uv_px(p_tip_palm_c - th_side_h * (r_th_ip * 0.82), True),
+                _b_uv_px(p_tip_palm_c + th_dir_h * (r_th_ip * 0.09), True),
+                _b_uv_px(p_tip_palm_c + th_side_h * (r_th_ip * 0.82), True),
+            ),
+            width_mul=0.0038, core_alpha=46, valley_alpha=18, lip_off_px=_lip_tip, fade_frac=0.14,
+        )
+        p_tip_twin = p_tip_palm_c - th_dir_h * (r_th_ip * 0.24)
+        _skin_crease_px(
+            (
+                _b_uv_px(p_tip_twin - th_side_h * (r_th_ip * 0.72), True),
+                _b_uv_px(p_tip_twin + th_dir_h * (r_th_ip * 0.05), True),
+                _b_uv_px(p_tip_twin + th_side_h * (r_th_ip * 0.72), True),
+            ),
+            width_mul=0.0029, core_alpha=30, valley_alpha=11, fade_frac=0.15,
+        )
+        # Dorsal thumb IP knuckle SSS blush + bony crown highlight + 3 nested concentric curved folds!
+        dip_th_px = _b_uv_px(p_tip_dors_c, False)
+        _soft_blob(dip_th_px[0], dip_th_px[1], h_span_abs * 0.042, (warm_r, warm_g, warm_b, 14))
+        _soft_blob(dip_th_px[0], dip_th_px[1], h_span_abs * 0.028, (lit_r, lit_g, lit_b, 9))
+        for d_ax_i, bow_i, hw_i, ca_i, va_i in (
+            (-0.22, -0.09, 0.54, 15, 6),
+            ( 0.00,  0.03, 0.64, 18, 7),
+            ( 0.20,  0.09, 0.52, 13, 5),
+        ):
+            p_di_c = p_tip_dors_c + th_dir_h * (r_th_ip * d_ax_i)
+            _skin_crease_px(
+                (
+                    _b_uv_px(p_di_c - th_side_h * (r_th_ip * hw_i), False),
+                    _b_uv_px(p_di_c + th_dir_h * (r_th_ip * bow_i), False),
+                    _b_uv_px(p_di_c + th_side_h * (r_th_ip * hw_i), False),
+                ),
+                width_mul=0.0024, core_alpha=ca_i, valley_alpha=va_i, fade_frac=0.16,
+            )
+
+        # Phase 128: Full-width anatomically authentic palmar finger creases (MCP oblique/double, PIP twin+pillow,
+        # DIP curved) & nested concentric oval dorsal PIP/DIP knuckle folds synced 1:1 to 8-gon finger widths!
+        for dname, half_u_f, mcp_tilt in (
+            ("index",  0.166, -0.009),
+            ("middle", 0.172, -0.002),
+            ("ring",   0.164,  0.002),
+            ("pinky",  0.144,  0.010),
+        ):
             fu_m, uf_m = _b_fu_uf(f"{dname}_{sfx_h}")
             fu_p, uf_p = _b_fu_uf(f"{dname}_pip_{sfx_h}")
             fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx_h}")
-            fu_mc = fu_m + 0.16 * (fu_p - fu_m)
+            fu_mc = fu_m + 0.19 * (fu_p - fu_m)
             # Soft fleshy phalanx pad highlights & warm vascular fingertip subsurface blush
-            _soft_oval(_hx(0.50 * (fu_mc + fu_p)), _hy(palmar_cy, uf_m), h_span_abs * 0.036, u_px_span * (half_u_f * 0.78), (lit_r, lit_g, lit_b, 4))
-            _soft_oval(_hx(0.50 * (fu_p + fu_d)), _hy(palmar_cy, uf_p), h_span_abs * 0.030, u_px_span * (half_u_f * 0.72), (lit_r, lit_g, lit_b, 4))
-            _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.042, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 11))
-            _soft_oval(_hx(fu_d + 0.45 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.030, u_px_span * (half_u_f * 0.68), (lit_r, lit_g, lit_b, 5))
-            # Palmar MCP crease
+            _soft_oval(_hx(0.50 * (fu_mc + fu_p)), _hy(palmar_cy, 0.5 * (uf_m + uf_p)), h_span_abs * 0.040, u_px_span * (half_u_f * 0.78), (lit_r, lit_g, lit_b, 6))
+            _soft_oval(_hx(0.50 * (fu_p + fu_d)), _hy(palmar_cy, 0.5 * (uf_p + uf_d)), h_span_abs * 0.034, u_px_span * (half_u_f * 0.72), (lit_r, lit_g, lit_b, 6))
+            _soft_oval(_hx(fu_d + 0.46 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.044, u_px_span * (half_u_f * 0.86), (warm_r, warm_g, warm_b, 12))
+            _soft_oval(_hx(fu_d + 0.46 * (fu_d - fu_p)), _hy(palmar_cy, uf_d), h_span_abs * 0.032, u_px_span * (half_u_f * 0.66), (lit_r, lit_g, lit_b, 6))
+
+            # 1) Palmar MCP basal crease (single slightly oblique arc on Index/Pinky; close double fold on Middle/Ring!)
+            hw_mc = half_u_f * 0.88
             _skin_crease(
-                ((fu_mc, uf_m - half_u_f), (fu_mc + 0.004, uf_m), (fu_mc, uf_m + half_u_f)),
-                width_mul=0.0042, core_alpha=52, valley_alpha=20,
-            )
-            # Palmar PIP primary + whisper-soft secondary fold
-            _skin_crease(
-                ((fu_p, uf_p - half_u_f * 0.86), (fu_p + 0.004, uf_p), (fu_p, uf_p + half_u_f * 0.86)),
-                width_mul=0.0042, core_alpha=56, valley_alpha=22,
-            )
-            _skin_crease(
-                ((fu_p - 0.011, uf_p - half_u_f * 0.68), (fu_p - 0.008, uf_p), (fu_p - 0.011, uf_p + half_u_f * 0.68)),
-                width_mul=0.0030, core_alpha=24, valley_alpha=8,
-            )
-            # Palmar DIP crease
-            _skin_crease(
-                ((fu_d, uf_d - half_u_f * 0.72), (fu_d + 0.003, uf_d), (fu_d, uf_d + half_u_f * 0.72)),
-                width_mul=0.0036, core_alpha=44, valley_alpha=16,
-            )
-            # Phase 121: Pixar dorsal PIP/DIP knuckle SSS blush + taut bony crown highlight + warm cuticle rim!
-            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.034, u_px_span * (half_u_f * 0.96), (warm_r, warm_g, warm_b, 17))
-            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.66), (lit_r, lit_g, lit_b, 10))
-            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.026, u_px_span * (half_u_f * 0.82), (warm_r, warm_g, warm_b, 14))
-            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.56), (lit_r, lit_g, lit_b, 8))
-            _soft_oval(_hx(fu_d + 0.36 * (fu_d - fu_p)), _hy(dorsal_cy, uf_d), h_span_abs * 0.032, u_px_span * (half_u_f * 0.88), (warm_r, warm_g, warm_b, 15))
-            # Ultra-delicate dorsal joint skin texture (stays natural on open hands, never leaves dark bands across curled fists/thinking)
-            _skin_crease_px(
                 (
-                    (_hx(fu_p), _hy(dorsal_cy, uf_p - half_u_f * 0.56)),
-                    (_hx(fu_p + 0.003), _hy(dorsal_cy, uf_p)),
-                    (_hx(fu_p), _hy(dorsal_cy, uf_p + half_u_f * 0.56)),
+                    (fu_mc - mcp_tilt, uf_m - hw_mc),
+                    (fu_mc + 0.005, uf_m),
+                    (fu_mc + mcp_tilt, uf_m + hw_mc),
                 ),
-                width_mul=0.0024, core_alpha=7, valley_alpha=3,
+                width_mul=0.0036, core_alpha=44, valley_alpha=17, lip_dfu=0.005,
             )
-            _skin_crease_px(
+            if dname in ("middle", "ring"):
+                _skin_crease(
+                    (
+                        (fu_mc - 0.011 - mcp_tilt * 0.7, uf_m - hw_mc * 0.82),
+                        (fu_mc - 0.007, uf_m),
+                        (fu_mc - 0.011 + mcp_tilt * 0.7, uf_m + hw_mc * 0.82),
+                    ),
+                    width_mul=0.0028, core_alpha=28, valley_alpha=10,
+                )
+
+            # 2) Palmar PIP double parallel curved crease + soft lit skin pillow caught between the twin folds!
+            hw_p = half_u_f * 0.87
+            _soft_oval(_hx(fu_p - 0.002), _hy(palmar_cy, uf_p), h_span_abs * 0.009, u_px_span * (hw_p * 0.78), (lit_r, lit_g, lit_b, 8))
+            _skin_crease(
                 (
-                    (_hx(fu_d), _hy(dorsal_cy, uf_d - half_u_f * 0.48)),
-                    (_hx(fu_d + 0.002), _hy(dorsal_cy, uf_d)),
-                    (_hx(fu_d), _hy(dorsal_cy, uf_d + half_u_f * 0.48)),
+                    (fu_p + 0.004, uf_p - hw_p),
+                    (fu_p + 0.010, uf_p),
+                    (fu_p + 0.004, uf_p + hw_p),
                 ),
-                width_mul=0.0020, core_alpha=5, valley_alpha=2,
+                width_mul=0.0037, core_alpha=46, valley_alpha=18, lip_dfu=0.005,
             )
+            _skin_crease(
+                (
+                    (fu_p - 0.009, uf_p - hw_p * 0.86),
+                    (fu_p - 0.004, uf_p),
+                    (fu_p - 0.009, uf_p + hw_p * 0.86),
+                ),
+                width_mul=0.0029, core_alpha=33, valley_alpha=12,
+            )
+
+            # 3) Palmar DIP curved crease (wrapping ~84% of tapered distal phalanx + whisper proximal echo on mid/ring)
+            hw_d = half_u_f * 0.80
+            _skin_crease(
+                (
+                    (fu_d - 0.001, uf_d - hw_d),
+                    (fu_d + 0.005, uf_d),
+                    (fu_d - 0.001, uf_d + hw_d),
+                ),
+                width_mul=0.0033, core_alpha=40, valley_alpha=15, lip_dfu=0.004,
+            )
+            if dname in ("middle", "ring"):
+                _skin_crease(
+                    (
+                        (fu_d - 0.010, uf_d - hw_d * 0.68),
+                        (fu_d - 0.006, uf_d),
+                        (fu_d - 0.010, uf_d + hw_d * 0.68),
+                    ),
+                    width_mul=0.0024, core_alpha=18, valley_alpha=6,
+                )
+
+            # 4) Dorsal PIP/DIP knuckle SSS blush + bony crown highlight + 3/2 nested concentric elliptical skin folds!
+            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.036, u_px_span * (half_u_f * 0.84), (warm_r, warm_g, warm_b, 17))
+            _soft_oval(_hx(fu_p), _hy(dorsal_cy, uf_p), h_span_abs * 0.022, u_px_span * (half_u_f * 0.56), (lit_r, lit_g, lit_b, 11))
+            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.028, u_px_span * (half_u_f * 0.72), (warm_r, warm_g, warm_b, 14))
+            _soft_oval(_hx(fu_d), _hy(dorsal_cy, uf_d), h_span_abs * 0.018, u_px_span * (half_u_f * 0.48), (lit_r, lit_g, lit_b, 9))
+            _soft_oval(_hx(fu_d + 0.36 * (fu_d - fu_p)), _hy(dorsal_cy, uf_d), h_span_abs * 0.032, u_px_span * (half_u_f * 0.76), (warm_r, warm_g, warm_b, 15))
+            # 3 nested concentric elliptical arcs over dorsal PIP knuckle (concave proximal, central crest, convex distal)
+            for df_end, df_mid, hw_k, ca_k, va_k in (
+                (-0.006, -0.012, 0.54, 17, 7),
+                (-0.001,  0.003, 0.63, 21, 8),
+                ( 0.007,  0.013, 0.52, 16, 6),
+            ):
+                _skin_crease_px(
+                    (
+                        (_hx(fu_p + df_end), _hy(dorsal_cy, uf_p - half_u_f * hw_k)),
+                        (_hx(fu_p + df_mid), _hy(dorsal_cy, uf_p)),
+                        (_hx(fu_p + df_end), _hy(dorsal_cy, uf_p + half_u_f * hw_k)),
+                    ),
+                    width_mul=0.0023, core_alpha=ca_k, valley_alpha=va_k, fade_frac=0.16,
+                )
+            # 2 delicate nested curved arcs over dorsal DIP knuckle
+            for df_end, df_mid, hw_k, ca_k, va_k in (
+                (-0.004, -0.009, 0.50, 15, 5),
+                ( 0.004,  0.008, 0.48, 14, 5),
+            ):
+                _skin_crease_px(
+                    (
+                        (_hx(fu_d + df_end), _hy(dorsal_cy, uf_d - half_u_f * hw_k)),
+                        (_hx(fu_d + df_mid), _hy(dorsal_cy, uf_d)),
+                        (_hx(fu_d + df_end), _hy(dorsal_cy, uf_d + half_u_f * hw_k)),
+                    ),
+                    width_mul=0.0020, core_alpha=ca_k, valley_alpha=va_k, fade_frac=0.16,
+                )
 
         # ── B. Complexion-Matched Soft Web Clefts (Real 3D Contact AO Separates Fingers Dynamically) ──
         mcp_pairs = (
@@ -1911,44 +2019,171 @@ def build_body_3d_normal_map(
         _draw_oval_field(h_map, hx(0.062), hy(dorsal_cy, -0.60), rx=h_span * 0.032, ry=u_px_span * 0.11, amp=0.20)
         _draw_oval_field(h_map, hx(0.095), hy(dorsal_cy, 0.62), rx=h_span * 0.040, ry=u_px_span * 0.13, amp=-0.16)
 
-        # 2. Concentric dorsal PIP/DIP knuckle micro-folds & palmar flexion creases
-        for dname, hw in (("index", 0.115), ("middle", 0.122), ("ring", 0.114), ("pinky", 0.098)):
+        def _draw_quad_curve_height(
+            p0_xy: Tuple[float, float], p1_xy: Tuple[float, float], p2_xy: Tuple[float, float],
+            sigma_px: float, amp: float, n_seg: int = 4,
+        ) -> None:
+            pts_c = []
+            for ki in range(n_seg + 1):
+                tt = ki / float(n_seg)
+                om = 1.0 - tt
+                qx = om * om * p0_xy[0] + 2.0 * om * tt * p1_xy[0] + tt * tt * p2_xy[0]
+                qy = om * om * p0_xy[1] + 2.0 * om * tt * p1_xy[1] + tt * tt * p2_xy[1]
+                pts_c.append((qx, qy))
+            for (xa, ya), (xb, yb) in zip(pts_c[:-1], pts_c[1:]):
+                _draw_segment_ridge_height(h_map, xa, ya, xb, yb, sigma_px=sigma_px, amp=amp)
+
+        # 2. Phase 128: Full-width curved palmar finger creases (true per-joint `uf_m/uf_p/uf_d`, twin PIP + lip ridge!)
+        #    & concentric oval dorsal PIP/DIP knuckle micro-folds synced 1:1 with the albedo atlas!
+        for dname, hw, mcp_tilt in (
+            ("index",  0.166, -0.009),
+            ("middle", 0.172, -0.002),
+            ("ring",   0.164,  0.002),
+            ("pinky",  0.144,  0.010),
+        ):
             fu_m, uf_m = _b_fu_uf(f"{dname}_{sfx}")
             fu_p, uf_p = _b_fu_uf(f"{dname}_pip_{sfx}")
             fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx}")
-            for df_k, a_k in ((-0.008, -0.09), (0.0, -0.14), (0.008, -0.09)):
-                _draw_segment_ridge_height(
-                    h_map, hx(fu_p + df_k), hy(dorsal_cy, uf_p - hw * 0.62),
-                    hx(fu_p + df_k), hy(dorsal_cy, uf_p + hw * 0.62),
-                    sigma_px=max(0.85, h_span * 0.0055), amp=a_k,
+            # 3 nested curved dorsal PIP knuckle micro-folds + subtle bony crown bump
+            _draw_oval_field(h_map, hx(fu_p), hy(dorsal_cy, uf_p), rx=h_span * 0.018, ry=u_px_span * hw * 0.45, amp=0.06)
+            for df_end, df_mid, hw_k, a_k in (
+                (-0.006, -0.012, 0.54, -0.11),
+                (-0.001,  0.003, 0.63, -0.15),
+                ( 0.007,  0.013, 0.52, -0.10),
+            ):
+                _draw_quad_curve_height(
+                    (hx(fu_p + df_end), hy(dorsal_cy, uf_p - hw * hw_k)),
+                    (hx(fu_p + df_mid), hy(dorsal_cy, uf_p)),
+                    (hx(fu_p + df_end), hy(dorsal_cy, uf_p + hw * hw_k)),
+                    sigma_px=max(0.80, h_span * 0.0048), amp=a_k,
                 )
-            for df_k, a_k in ((-0.005, -0.07), (0.004, -0.10)):
-                _draw_segment_ridge_height(
-                    h_map, hx(fu_d + df_k), hy(dorsal_cy, uf_d - hw * 0.52),
-                    hx(fu_d + df_k), hy(dorsal_cy, uf_d + hw * 0.52),
-                    sigma_px=max(0.80, h_span * 0.0050), amp=a_k,
+            # 2 nested curved dorsal DIP knuckle micro-folds
+            for df_end, df_mid, hw_k, a_k in ((-0.004, -0.009, 0.50, -0.09), (0.004, 0.008, 0.48, -0.09)):
+                _draw_quad_curve_height(
+                    (hx(fu_d + df_end), hy(dorsal_cy, uf_d - hw * hw_k)),
+                    (hx(fu_d + df_mid), hy(dorsal_cy, uf_d)),
+                    (hx(fu_d + df_end), hy(dorsal_cy, uf_d + hw * hw_k)),
+                    sigma_px=max(0.75, h_span * 0.0044), amp=a_k,
                 )
-            fu_mc = fu_m + 0.16 * (fu_p - fu_m)
-            for fc_p, hw_p, amp_p in ((fu_mc, hw * 0.90, -0.16), (fu_p, hw * 0.85, -0.18), (fu_d, hw * 0.72, -0.14)):
-                _draw_segment_ridge_height(
-                    h_map, hx(fc_p), hy(palmar_cy, uf_p - hw_p),
-                    hx(fc_p), hy(palmar_cy, uf_p + hw_p),
-                    sigma_px=max(0.95, h_span * 0.0065), amp=amp_p,
+            # Full-width palmar MCP (aligned to `uf_m`), twin PIP + raised pillow (`uf_p`), & DIP (`uf_d`)!
+            fu_mc = fu_m + 0.19 * (fu_p - fu_m)
+            hw_mc = hw * 0.88
+            _draw_quad_curve_height(
+                (hx(fu_mc - mcp_tilt), hy(palmar_cy, uf_m - hw_mc)),
+                (hx(fu_mc + 0.005), hy(palmar_cy, uf_m)),
+                (hx(fu_mc + mcp_tilt), hy(palmar_cy, uf_m + hw_mc)),
+                sigma_px=max(0.90, h_span * 0.0058), amp=-0.16,
+            )
+            if dname in ("middle", "ring"):
+                _draw_quad_curve_height(
+                    (hx(fu_mc - 0.011 - mcp_tilt * 0.7), hy(palmar_cy, uf_m - hw_mc * 0.82)),
+                    (hx(fu_mc - 0.007), hy(palmar_cy, uf_m)),
+                    (hx(fu_mc - 0.011 + mcp_tilt * 0.7), hy(palmar_cy, uf_m + hw_mc * 0.82)),
+                    sigma_px=max(0.80, h_span * 0.0048), amp=-0.10,
                 )
+            hw_p = hw * 0.87
+            _draw_oval_field(h_map, hx(fu_p - 0.002), hy(palmar_cy, uf_p), rx=h_span * 0.008, ry=u_px_span * hw_p * 0.72, amp=0.055)
+            _draw_quad_curve_height(
+                (hx(fu_p + 0.004), hy(palmar_cy, uf_p - hw_p)),
+                (hx(fu_p + 0.010), hy(palmar_cy, uf_p)),
+                (hx(fu_p + 0.004), hy(palmar_cy, uf_p + hw_p)),
+                sigma_px=max(0.90, h_span * 0.0058), amp=-0.18,
+            )
+            _draw_quad_curve_height(
+                (hx(fu_p - 0.009), hy(palmar_cy, uf_p - hw_p * 0.86)),
+                (hx(fu_p - 0.004), hy(palmar_cy, uf_p)),
+                (hx(fu_p - 0.009), hy(palmar_cy, uf_p + hw_p * 0.86)),
+                sigma_px=max(0.82, h_span * 0.0050), amp=-0.12,
+            )
+            hw_d = hw * 0.80
+            _draw_quad_curve_height(
+                (hx(fu_d - 0.001), hy(palmar_cy, uf_d - hw_d)),
+                (hx(fu_d + 0.005), hy(palmar_cy, uf_d)),
+                (hx(fu_d - 0.001), hy(palmar_cy, uf_d + hw_d)),
+                sigma_px=max(0.85, h_span * 0.0052), amp=-0.15,
+            )
 
-        # 3. Palmar major life/head/heart creases & plump thenar/hypothenar domes
+        # 2b. Phase 128: Full-width Thumb MCP & IP palmar + dorsal knuckle relief in normal map!
+        rest_n = body.mesh.rest_pose
+        wri_p_n = rest_n.bone_heads[BONE_INDEX[f"hand_{sfx}"]].astype(np.float64)
+        ax_n, up_n, fwd_n = _arm_ring_frame(rest_n.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l)
+        hand_ar_n = _compute_hand_ref_radius(rest_n, float(rest_n.arm_r) * 1.04)
+        def _pt3_uv(p3: np.ndarray, is_palm_n: bool) -> Tuple[float, float]:
+            rel = p3 - wri_p_n
+            fu_n = max(0.0, min(1.0, float(np.dot(rel, ax_n)) / max(1e-4, 2.08 * hand_ar_n)))
+            uf_n = float(np.dot(rel, up_n)) / max(1e-4, 0.540 * hand_ar_n)
+            return (hx(fu_n), hy(palmar_cy if is_palm_n else dorsal_cy, uf_n))
+        cant_n = math.radians(50.0)
+        def _th_fr_n(d_t: np.ndarray, cb: float) -> Tuple[np.ndarray, np.ndarray]:
+            f0 = fwd_n - d_t * float(np.dot(fwd_n, d_t)); f0 /= max(1e-6, float(np.linalg.norm(f0)))
+            u0 = -up_n + d_t * float(np.dot(up_n, d_t)); u0 /= max(1e-6, float(np.linalg.norm(u0)))
+            fc = f0 * math.cos(cant_n) + u0 * math.sin(cant_n); fc /= max(1e-6, float(np.linalg.norm(fc)))
+            lf = f0 * (1.0 - cb) + fc * cb; lf -= d_t * float(np.dot(lf, d_t)); lf /= max(1e-6, float(np.linalg.norm(lf)))
+            ls = np.cross(d_t, lf); ls /= max(1e-6, float(np.linalg.norm(ls)))
+            if float(np.dot(ls, up_n)) < 0.0: ls = -ls
+            return lf, ls
+        d_tmcp_n = rest_n.bone_dirs[BONE_INDEX[f"thumb_{sfx}"]].astype(np.float64); d_tmcp_n /= max(1e-6, float(np.linalg.norm(d_tmcp_n)))
+        d_tip_n = rest_n.bone_dirs[BONE_INDEX[f"thumb_tip_{sfx}"]].astype(np.float64); d_tip_n /= max(1e-6, float(np.linalg.norm(d_tip_n)))
+        p_tmcp_n = rest_n.bone_heads[BONE_INDEX[f"thumb_{sfx}"]].astype(np.float64)
+        p_tip_n = rest_n.bone_heads[BONE_INDEX[f"thumb_tip_{sfx}"]].astype(np.float64)
+        r_th_n = 0.146 * hand_ar_n; r_tip_n = r_th_n * 0.94
+        lf_m, ls_m = _th_fr_n(d_tmcp_n, 0.26)
+        lf_i, ls_i = _th_fr_n(d_tip_n, 1.0)
+        p_mc_cl = p_tmcp_n + (p_tip_n - p_tmcp_n) * 0.16 - lf_m * (0.12 * r_th_n)
+        p_mc_p = p_mc_cl + lf_m * (r_th_n * 1.04)
+        p_mc_d = p_mc_cl - lf_m * (r_th_n * 0.94)
+        _draw_quad_curve_height(
+            _pt3_uv(p_mc_p + ls_m * (r_th_n * 0.68) - d_tmcp_n * (r_th_n * 0.08), True),
+            _pt3_uv(p_mc_p + d_tmcp_n * (r_th_n * 0.06), True),
+            _pt3_uv(p_mc_p - ls_m * (r_th_n * 0.62) + d_tmcp_n * (r_th_n * 0.14), True),
+            sigma_px=max(0.90, h_span * 0.0056), amp=-0.15,
+        )
+        for d_am, bm, hwm, am in ((-0.18, -0.07, 0.56, -0.09), (0.04, 0.07, 0.62, -0.11)):
+            pmc = p_mc_d + d_tmcp_n * (r_th_n * d_am)
+            _draw_quad_curve_height(
+                _pt3_uv(pmc + ls_m * (r_th_n * hwm), False),
+                _pt3_uv(pmc + d_tmcp_n * (r_th_n * bm), False),
+                _pt3_uv(pmc - ls_m * (r_th_n * hwm), False),
+                sigma_px=max(0.80, h_span * 0.0046), amp=am,
+            )
+        p_ip_p = p_tip_n + lf_i * (r_tip_n - 0.13 * r_th_n)
+        p_ip_d = p_tip_n - lf_i * (r_tip_n * 0.86 + 0.13 * r_th_n)
+        _draw_quad_curve_height(
+            _pt3_uv(p_ip_p - ls_i * (r_tip_n * 0.82), True),
+            _pt3_uv(p_ip_p + d_tip_n * (r_tip_n * 0.09), True),
+            _pt3_uv(p_ip_p + ls_i * (r_tip_n * 0.82), True),
+            sigma_px=max(0.90, h_span * 0.0058), amp=-0.18,
+        )
+        p_ip_tw = p_ip_p - d_tip_n * (r_tip_n * 0.24)
+        _draw_quad_curve_height(
+            _pt3_uv(p_ip_tw - ls_i * (r_tip_n * 0.72), True),
+            _pt3_uv(p_ip_tw + d_tip_n * (r_tip_n * 0.05), True),
+            _pt3_uv(p_ip_tw + ls_i * (r_tip_n * 0.72), True),
+            sigma_px=max(0.80, h_span * 0.0048), amp=-0.11,
+        )
+        for d_ai, bi, hwi, ai in ((-0.22, -0.09, 0.54, -0.10), (0.00, 0.03, 0.64, -0.13), (0.20, 0.09, 0.52, -0.09)):
+            pic = p_ip_d + d_tip_n * (r_tip_n * d_ai)
+            _draw_quad_curve_height(
+                _pt3_uv(pic - ls_i * (r_tip_n * hwi), False),
+                _pt3_uv(pic + d_tip_n * (r_tip_n * bi), False),
+                _pt3_uv(pic + ls_i * (r_tip_n * hwi), False),
+                sigma_px=max(0.78, h_span * 0.0046), amp=ai,
+            )
+
+        # 3. Smooth curved palmar major life/head/heart creases & plump thenar/hypothenar domes
         _draw_oval_field(h_map, hx(0.40 * mid_fu), hy(palmar_cy, 0.56), rx=h_span * 0.11, ry=u_px_span * 0.28, amp=0.18)
         _draw_oval_field(h_map, hx(0.38 * pnk_fu), hy(palmar_cy, 0.78 * pnk_uf), rx=h_span * 0.095, ry=u_px_span * 0.22, amp=0.14)
-        for segs in (
-            ((0.72 * idx_fu, 0.82 * idx_uf), (0.50 * mid_fu, 0.34), (0.12, 0.06)),
-            ((0.74 * idx_fu, 0.82 * idx_uf), (0.64 * mid_fu, 0.06), (0.50 * pnk_fu, 0.74 * pnk_uf)),
-            ((0.69 * pnk_fu, 0.90 * pnk_uf), (0.79 * mid_fu, -0.06), (0.87 * idx_fu, 0.50 * idx_uf)),
+        for p0_f, p1_f, p2_f in (
+            ((0.74 * idx_fu, 0.86 * idx_uf), (0.50 * mid_fu, 0.34), (0.068, 0.05)),
+            ((0.75 * idx_fu, 0.85 * idx_uf), (0.64 * mid_fu, 0.06), (0.49 * pnk_fu, 0.74 * pnk_uf)),
+            ((0.69 * pnk_fu, 0.92 * pnk_uf), (0.79 * mid_fu, -0.06), (0.88 * idx_fu, 0.52 * idx_uf)),
         ):
-            for (fa, ua), (fb, ub) in zip(segs[:-1], segs[1:]):
-                _draw_segment_ridge_height(
-                    h_map, hx(fa), hy(palmar_cy, ua), hx(fb), hy(palmar_cy, ub),
-                    sigma_px=max(1.1, h_span * 0.0075), amp=-0.16,
-                )
+            _draw_quad_curve_height(
+                (hx(p0_f[0]), hy(palmar_cy, p0_f[1])),
+                (hx(p1_f[0]), hy(palmar_cy, p1_f[1])),
+                (hx(p2_f[0]), hy(palmar_cy, p2_f[1])),
+                sigma_px=max(1.05, h_span * 0.0070), amp=-0.16, n_seg=6,
+            )
 
         # 4. Ultra-fine deterministic micro-skin grain strictly clipped inside each hand UV sub-rect
         au0, av0, au1, av1 = UV_HYB_ARM_L if is_l else UV_HYB_ARM_R
@@ -2022,12 +2257,27 @@ def build_body_3d_roughness_map(
             )
         _draw_oval_field(rough, hx(0.062), hy(dorsal_cy, -0.60), rx=h_span * 0.036, ry=u_px_span * 0.12, amp=-0.085)
 
-        for dname, hw in (("index", 0.115), ("middle", 0.122), ("ring", 0.114), ("pinky", 0.098)):
+        for dname, hw in (("index", 0.166), ("middle", 0.172), ("ring", 0.164), ("pinky", 0.144)):
+            fu_m, uf_m = _b_fu_uf(f"{dname}_{sfx}")
             fu_p, uf_p = _b_fu_uf(f"{dname}_pip_{sfx}")
             fu_d, uf_d = _b_fu_uf(f"{dname}_tip_{sfx}")
-            _draw_oval_field(rough, hx(fu_p), hy(dorsal_cy, uf_p), rx=h_span * 0.030, ry=u_px_span * hw * 0.85, amp=-0.095)
-            _draw_oval_field(rough, hx(fu_d), hy(dorsal_cy, uf_d), rx=h_span * 0.024, ry=u_px_span * hw * 0.72, amp=-0.085)
-            _draw_oval_field(rough, hx(fu_d + 0.44 * (fu_d - fu_p)), hy(palmar_cy, uf_d), rx=h_span * 0.036, ry=u_px_span * hw * 0.82, amp=-0.060)
+            # Satin sheen on taut dorsal PIP/DIP knuckle crowns & fingertip pads; slightly matte inside palmar flexion folds
+            _draw_oval_field(rough, hx(fu_p), hy(dorsal_cy, uf_p), rx=h_span * 0.028, ry=u_px_span * hw * 0.68, amp=-0.105)
+            _draw_oval_field(rough, hx(fu_d), hy(dorsal_cy, uf_d), rx=h_span * 0.022, ry=u_px_span * hw * 0.60, amp=-0.090)
+            _draw_oval_field(rough, hx(fu_d + 0.44 * (fu_d - fu_p)), hy(palmar_cy, uf_d), rx=h_span * 0.038, ry=u_px_span * hw * 0.72, amp=-0.065)
+            fu_mc = fu_m + 0.19 * (fu_p - fu_m)
+            for fc_r, uf_r, hw_r in ((fu_mc, uf_m, hw * 0.85), (fu_p, uf_p, hw * 0.85), (fu_d, uf_d, hw * 0.76)):
+                _draw_segment_ridge_height(
+                    rough, hx(fc_r), hy(palmar_cy, uf_r - hw_r),
+                    hx(fc_r), hy(palmar_cy, uf_r + hw_r),
+                    sigma_px=max(1.1, h_span * 0.008), amp=0.065,
+                )
+        # Thumb dorsal IP/MCP taut satin sheen & palmar thumb pad satin
+        t_mcp_fu_r, t_mcp_uf_r = _b_fu_uf(f"thumb_{sfx}")
+        t_ip_fu_r, t_ip_uf_r = _b_fu_uf(f"thumb_tip_{sfx}")
+        _draw_oval_field(rough, hx(t_mcp_fu_r), hy(dorsal_cy, t_mcp_uf_r), rx=h_span * 0.032, ry=u_px_span * 0.11, amp=-0.085)
+        _draw_oval_field(rough, hx(t_ip_fu_r), hy(dorsal_cy, t_ip_uf_r), rx=h_span * 0.026, ry=u_px_span * 0.095, amp=-0.095)
+        _draw_oval_field(rough, hx(t_ip_fu_r + 0.08), hy(palmar_cy, t_ip_uf_r), rx=h_span * 0.036, ry=u_px_span * 0.105, amp=-0.060)
 
         _draw_oval_field(rough, hx(0.49 * mid_fu), hy(palmar_cy, -0.02), rx=h_span * 0.14, ry=u_px_span * 0.38, amp=0.075)
         for (fa, ua), (fb, ub) in (

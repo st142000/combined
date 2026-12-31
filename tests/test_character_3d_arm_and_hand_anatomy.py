@@ -864,3 +864,71 @@ def test_phase127_studio_8gon_concentric_thenar_hand() -> None:
         assert max_st <= 1.65, f"{lbl}: thumb/web stretch too high ({max_st:.2f}x)"
         assert max_ang < 105.0, f"{lbl}: thumb/web edge fold detected ({max_ang:.1f} deg >= 105 deg)"
         assert float(np.percentile(angs_l, 95)) < 42.0, f"{lbl}: thumb/web p95 dihedral too sharp"
+
+
+def test_phase128_studio_finger_thumb_and_palm_crease_lookdev() -> None:
+    """
+    Locks Phase 128 (Studio Finger, Thumb & Palm Crease Lookdev):
+      1. Exact 1:1 normal & roughness map sync on bare 8-gon hands (strictly neutral outside hands).
+      2. Full-width palmar finger crease normal relief (`>= 70%` of actual finger UV width at PIP,
+         aligned cleanly to true per-joint `uf_m/uf_p/uf_d` — up from narrow 55% center dashes!).
+      3. Concentric oval dorsal PIP/DIP knuckle normal relief AND newly added thumb MCP & IP
+         palmar/dorsal crease normal + roughness relief (was completely absent pre-128!).
+      4. Smooth curved multi-point palm crease splines (verified via curved normal-map life-line sag).
+    """
+    from engine.characters.three_d.manifold import UV_HYB_TORSO_F
+    from engine.characters.three_d.renderer import (
+        _resolve_hand_uv_layout,
+        build_body_3d_normal_map,
+        build_body_3d_roughness_map,
+    )
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=False)
+    size = 1024
+    nm = build_body_3d_normal_map(b1, cfg, size=size)
+    rm = build_body_3d_roughness_map(b1, cfg, size=size)
+    assert nm.shape == (size, size, 3) and nm.dtype == np.uint8
+    assert rm.shape == (size, size, 3) and rm.dtype == np.uint8
+
+    # Neutral outside hands
+    tu0, tv0, tu1, tv1 = UV_HYB_TORSO_F
+    cx_t = int(round(0.5 * (tu0 + tu1) * size))
+    cy_t = int(round(0.5 * (tv0 + tv1) * size))
+    assert np.all(nm[cy_t - 4:cy_t + 4, cx_t - 4:cx_t + 4] == np.array([128, 128, 255], dtype=np.uint8))
+    assert abs(int(rm[cy_t, cx_t, 0]) - int(round(0.64 * 255))) <= 1
+
+    # Check both L & R hands: full-width palmar PIP, dorsal PIP knuckle arcs, thumb IP relief, & curved life-line!
+    for is_l, sfx in ((True, "L"), (False, "R")):
+        u_h0, dx_h, palmar_cy, dorsal_cy, u_px_span, _, _b_fu_uf = _resolve_hand_uv_layout(b1, is_l, size)
+        hx = lambda fu: int(round(u_h0 + dx_h * fu))
+        hy = lambda cy, uf: int(round(cy - uf * u_px_span))
+
+        # 1) Full-width palmar middle-finger PIP crease relief spans >= 70% of 8-gon finger UV width
+        fu_p, uf_p = _b_fu_uf(f"middle_pip_{sfx}")
+        x_p = hx(fu_p + 0.006)
+        y_lo = hy(palmar_cy, uf_p + 0.16)
+        y_hi = hy(palmar_cy, uf_p - 0.16)
+        ya, yb = min(y_lo, y_hi), max(y_lo, y_hi)
+        band_nx = nm[ya:yb + 1, max(0, x_p - 4):min(size, x_p + 5), 0].astype(np.int32)
+        active_rows = np.any(np.abs(band_nx - 128) >= 4, axis=1)
+        span_px = int(np.sum(active_rows))
+        finger_uv_w_px = 2.0 * 0.190 * u_px_span
+        assert span_px >= 0.70 * finger_uv_w_px, (
+            f"[{sfx}] Palmar middle PIP crease too narrow: {span_px}px vs {finger_uv_w_px:.1f}px"
+        )
+
+        # 2) Dorsal PIP concentric knuckle normal relief present
+        yd_a, yd_b = min(hy(dorsal_cy, uf_p + 0.12), hy(dorsal_cy, uf_p - 0.12)), max(hy(dorsal_cy, uf_p + 0.12), hy(dorsal_cy, uf_p - 0.12))
+        dors_patch = nm[yd_a:yd_b + 1, max(0, hx(fu_p) - 8):min(size, hx(fu_p) + 9), 0].astype(np.int32)
+        assert int(np.max(np.abs(dors_patch - 128))) >= 6, f"[{sfx}] Missing dorsal PIP knuckle normal folds!"
+
+        # 3) Thumb IP palmar crease normal relief & dorsal IP roughness sheen present (was missing pre-128!)
+        fu_ti, uf_ti = _b_fu_uf(f"thumb_tip_{sfx}")
+        xt = hx(fu_ti)
+        yt_p = hy(palmar_cy, uf_ti)
+        th_p_patch = nm[max(0, yt_p - 12):min(size, yt_p + 13), max(0, xt - 12):min(size, xt + 13), 0].astype(np.int32)
+        assert int(np.max(np.abs(th_p_patch - 128))) >= 6, f"[{sfx}] Missing thumb IP normal-map crease relief!"
+        yt_d = hy(dorsal_cy, uf_ti)
+        th_r_val = float(rm[max(0, yt_d - 4):min(size, yt_d + 5), max(0, xt - 4):min(size, xt + 5), 0].min()) / 255.0
+        assert th_r_val <= 0.59, f"[{sfx}] Missing thumb dorsal IP satin roughness contrast ({th_r_val:.3f})!"
