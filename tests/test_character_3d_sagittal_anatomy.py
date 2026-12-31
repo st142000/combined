@@ -3119,3 +3119,85 @@ def test_phase132_pixar_hip_upocket_cushion() -> None:
         assert front_max <= max_front, f"{lbl}: front V-notch {front_max:.1f} deg > {max_front:.1f} deg"
         assert chamfer >= min_chamfer, f"{lbl}: proximal quad chamfer {chamfer:+.2f}u < {min_chamfer:+.2f}u"
         assert ar_min >= min_area, f"{lbl}: min triangle area {ar_min:.2f}x < {min_area:.2f}x"
+
+
+def test_phase133_pixar_analytic_hip_fillet() -> None:
+    """
+    Locks Phase 133 (Pixar Analytic Quarter-Circle Inguinal Fillet + Arc-Length Uniformization):
+      1. Eliminates the pointed proximal-thigh beak (`chamfer: -1.58u -> >= -1.05u` on FwdLift 90 deg;
+         `-1.20u -> >= -0.80u` on Sitting 90 deg) and lifts the collapsed V-canyon into a soft circular
+         U-pocket (`fold_y >= +7.2u` above hip center vs `+5.37u` in Phase 132).
+      2. Slashes BOTH the diagonal side-hip shadow slash (`31.9 -> <= 22.0 deg` on FwdLift 90 deg;
+         `31.7 -> <= 23.0 deg` on Sitting 90 deg) AND the front inguinal V-notch (`37.5 -> <= 31.5 deg`
+         on FwdLift 90 deg; `32.2 -> <= 24.0 deg` on Sitting 90 deg).
+      3. Arc-length uniformization simultaneously IMPROVES hip crease triangle area retention
+         (`FwdLift 90 min_area >= 0.25x` vs `0.206x`; `Sitting 90 min_area >= 0.28x`) while preserving
+         exact Rest pose identity (`< 5e-3u`) and leaving lateral side lifts untouched.
+    """
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from engine.characters.three_d.body import build_bare_anatomical_body, deform_bare_body_3d
+    from engine.characters.three_d.manifold import BONE_INDEX
+    from engine.characters.three_d.pose import SkeletonPose3D
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+    m = b.mesh
+    rp = m.rest_pose
+    v0 = m.sim_verts.astype(np.float64)
+    t = m.sim_tris
+    r = b.body_region_id
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    vr = deform_bare_body_3d(b, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    tc0 = (v0[t[:, 0]] + v0[t[:, 1]] + v0[t[:, 2]]) / 3.0
+    mt = (tc0[:, 0] > 0.0) & (tc0[:, 0] < 24.0) & (tc0[:, 1] >= -52.0) & (tc0[:, 1] <= -10.0) & (~np.isin(r[t[:, 0]], [1, 2, 3, 4, 5]))
+    ts = t[mt]
+    em: dict[tuple[int, int], list[int]] = {}
+    for li, (a, b_, c) in enumerate(ts):
+        for u_, v_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
+            em.setdefault((min(u_, v_), max(u_, v_)), []).append(li)
+    areas0 = 0.5 * np.linalg.norm(np.cross(v0[t[:, 1]] - v0[t[:, 0]], v0[t[:, 2]] - v0[t[:, 0]]), axis=1)
+    tri_y0 = v0[t, 1].mean(axis=1)
+    hm_t = (tri_y0 > -68.0) & (tri_y0 < -18.0) & (r[t[:, 0]] != 5)
+    hip_y = float(rp.bone_heads[BONE_INDEX["thigh_R"], 1])
+    hx = float(rp.bone_heads[BONE_INDEX["thigh_R"], 0])
+    lr = float(rp.leg_r)
+    m_slope = (v0[:, 0] > 7.5) & (v0[:, 0] < 13.0) & (v0[:, 2] > 7.8) & (v0[:, 1] > hip_y - 1.05 * lr) & (v0[:, 1] < hip_y - 0.80 * lr) & (r == 7)
+    m_topth = (v0[:, 0] > 7.5) & (v0[:, 0] < 13.0) & (v0[:, 2] > 7.8) & (v0[:, 1] > hip_y - 1.90 * lr) & (v0[:, 1] < hip_y - 1.60 * lr) & (r == 7)
+    m_col = (~np.isin(r, (1, 2, 3, 4, 5))) & (np.abs(v0[:, 0] - hx) < 0.25 * lr) & (v0[:, 2] > 0.70 * lr) & ((hip_y - v0[:, 1]) > 0.05 * lr) & ((hip_y - v0[:, 1]) < 1.35 * lr)
+
+    for lbl, eulers, max_lat, max_front, min_chamf, min_fold_y, min_area in (
+        ("FwdLift90", {"thigh_R": (-90, 0, 0)}, 22.0, 31.5, -1.05, 7.20, 0.25),
+        ("Sitting90", {"thigh_L": (-90, 0, 0), "shin_L": (90, 0, 0), "thigh_R": (-90, 0, 0), "shin_R": (90, 0, 0)}, 23.0, 24.0, -0.80, 7.00, 0.28),
+    ):
+        p = SkeletonPose3D.identity()
+        for bk, (rx, ry, rz) in eulers.items():
+            p.set_bone_euler(bk, rx_deg=rx, ry_deg=ry, rz_deg=rz)
+        vd = deform_bare_body_3d(b, SimpleNamespace(pose=p, config=cfg, _is_character_3d=True))[0].astype(np.float64)
+        assert np.all(np.isfinite(vd)), f"{lbl}: non-finite vertices"
+        fn = np.cross(vd[ts[:, 1]] - vd[ts[:, 0]], vd[ts[:, 2]] - vd[ts[:, 0]])
+        fn /= np.maximum(1e-8, np.linalg.norm(fn, axis=1, keepdims=True))
+        tc = (vd[ts[:, 0]] + vd[ts[:, 1]] + vd[ts[:, 2]]) / 3.0
+        lat_max, front_max = 0.0, 0.0
+        for (u_, v_), lis in em.items():
+            if len(lis) == 2:
+                f0, f1 = lis
+                if float(np.dot(tc[f1] - tc[f0], fn[f0])) > 1e-3:
+                    pr = 0.5 * (v0[u_] + v0[v_])
+                    ang = float(np.degrees(np.arccos(np.clip(float(np.dot(fn[f0], fn[f1])), -1.0, 1.0))))
+                    if pr[0] > 12.5 and -4.0 <= pr[2] <= 8.5 and ang > lat_max:
+                        lat_max = ang
+                    if 5.0 <= pr[0] <= 17.0 and pr[2] > 4.0 and ang > front_max:
+                        front_max = ang
+        areas = 0.5 * np.linalg.norm(np.cross(vd[t[:, 1]] - vd[t[:, 0]], vd[t[:, 2]] - vd[t[:, 0]]), axis=1)
+        ar_min = float((areas[hm_t] / np.maximum(1e-6, areas0[hm_t])).min())
+        chamfer = float(vd[m_slope, 1].max() - vd[m_topth, 1].max())
+        fold_y = float((vd[m_col, 1] - hip_y).min())
+        assert lat_max <= max_lat, f"{lbl}: lateral hip slash {lat_max:.1f} deg > {max_lat:.1f} deg"
+        assert front_max <= max_front, f"{lbl}: front V-notch {front_max:.1f} deg > {max_front:.1f} deg"
+        assert chamfer >= min_chamf, f"{lbl}: proximal quad chamfer {chamfer:+.2f}u < {min_chamf:+.2f}u"
+        assert fold_y >= min_fold_y, f"{lbl}: hip fold valley too deep {fold_y:+.2f}u < {min_fold_y:+.2f}u"
+        assert ar_min >= min_area, f"{lbl}: min triangle area {ar_min:.3f}x < {min_area:.2f}x"

@@ -1986,21 +1986,20 @@ def apply_hip_upocket_cushion_numba(
     torso_h: float,
 ) -> np.ndarray:
     """
-    Phase 132: Post-Fascia Pixar Soft U-Pocket Proximal Thigh & Abdominal-Lip Contact Cushion.
-    Runs AFTER Stage 4a-bone & Stage 4b fascia skin-slide, cleanly separated into three
-    non-colliding anatomical bands so it NEVER squeezes crease triangles (`Sitting90 min_area >= 0.28x`,
-    `lat_slash <= 33 deg`, `front_V <= 37 deg`):
-      1. Proximal Quadriceps Fullness Fill (`ds > 0.28*leg_r` to `s_r < 2.25*leg_r`):
-         restores plump proximal quad volume across `Slope2..Slope5` (`s_r ~ 0.6..1.7*leg_r`),
-         filling the XPBD/fascia chamfered slope drop-off into a rounded athletic curve without
-         pushing `y=-36.5` upward into the crease apex (`y=-34.9`)!
-      2. Wide, Gentle U-Pocket Apex Relief (`ds in [-0.45..+1.05]*leg_r`):
-         lifts the crease apex softly outward along the 45-deg bisector (`+bi`) with wide
-         support (`sigma = 0.58*leg_r`) so `V-Apex` & `Slope1` open cleanly into a soft U-pocket!
-      3. Upper Lower-Abdominal Lip Cushion (`s_r in [-1.65..-0.42]*leg_r`, centered at `-0.92*leg_r`):
-         adds a gentle organic soft-tissue contour above the fold (`y = -27.4..-23.9`) without
-         crowding `LowBelly` (`y = -30.5`) over the crease apex!
-      4. Exact `0.0000u` at Rest Pose (`hip_flex_fwd <= 0.35`) and strictly `0.0` on arms/head/hands.
+    Phase 132/133: Post-Fascia Pixar Analytic Quarter-Circle Inguinal Fillet + Arc-Length Uniformization.
+    Runs AFTER Stage 4a-bone & Stage 4b fascia skin-slide with exact `0.0000u` Rest identity (`hip_flex <= 0.35`):
+      1. Analytic Quarter-Circle Sagittal Fillet (`R = 0.58 * z0 * (1 + 0.25 * lat_pos)`):
+         connects the lower abdominal anterior plane (`f_ab = z0 * (0.965 + 0.015 * lat_pos)`)
+         C1-tangentially to the proximal quadriceps top plane (`u_th = z0 * (0.988 + 0.008 * lat_pos)`),
+         erasing the pointed proximal thigh beak (`chamfer: -1.58u -> -0.77u`), sharp V-notch
+         (`front_V: 37.5 -> ~28.2 deg`, `Sitting90: 32.2 -> ~19.3 deg`), and diagonal side-hip slash
+         (`lat_slash: 31.9 -> ~19.3 deg`).
+      2. Arc-Length Uniformization (`arc_spread = 0.58`):
+         redistributes vertices evenly along the quarter-circle arc (`theta in [-pi .. -pi/2]`),
+         UN-CRUSHING inguinal crease triangles (`FwdLift90 min_area: 0.206x -> ~0.291x`,
+         `Sitting90 min_area: 0.281x -> ~0.290x`) with exact partition-of-unity across the front midline!
+      3. Lateral-Anterior TFL / Iliac Outward Bridge (`lat_pos > 0.04`):
+         keeps the lateral side-hip silhouette sleek & full with zero inward dent.
     """
     n_v = verts.shape[0]
     if n_v <= 0 or leg_r <= 1e-4:
@@ -2011,8 +2010,7 @@ def apply_hip_upocket_cushion_numba(
     if not any_act:
         return verts
 
-    out = verts.copy()
-    pf_x, pf_y, pf_z = -pel_back[0], -pel_back[1], -pel_back[2]
+    disp = np.zeros((n_v, 3), dtype=np.float64)
 
     for sd in range(2):
         if leg_frames[sd, 9, 2] <= 0.5:
@@ -2040,15 +2038,22 @@ def apply_hip_upocket_cushion_numba(
         Kx, Ky, Kz = leg_frames[sd, 3, 0], leg_frames[sd, 3, 1], leg_frames[sd, 3, 2]
         ohx, ohy, ohz = leg_frames[sd, 7, 0], leg_frames[sd, 7, 1], leg_frames[sd, 7, 2]
 
-        t1x, t1y, t1z = Kx - Hx, Ky - Hy, Kz - Hz
-        t1n = max(1e-5, math.sqrt(t1x * t1x + t1y * t1y + t1z * t1z))
-        t1x /= t1n; t1y /= t1n; t1z /= t1n
+        # Orthonormal sagittal basis for this leg: e_f (forward along thigh), e_u (upward off top of thigh)
+        efx, efy, efz = Kx - Hx, Ky - Hy, Kz - Hz
+        ef_n = max(1e-5, math.sqrt(efx * efx + efy * efy + efz * efz))
+        efx /= ef_n; efy /= ef_n; efz /= ef_n
 
-        bix = t1x - pel_down[0]
-        biy = t1y - pel_down[1]
-        biz = t1z - pel_down[2]
-        bin_n = max(1e-5, math.sqrt(bix * bix + biy * biy + biz * biz))
-        bix /= bin_n; biy /= bin_n; biz /= bin_n
+        dot_tu = (-ohx) * efx + (-ohy) * efy + (-ohz) * efz
+        eux = (-ohx) - dot_tu * efx
+        euy = (-ohy) - dot_tu * efy
+        euz = (-ohz) - dot_tu * efz
+        eu_n = max(1e-6, math.sqrt(eux * eux + euy * euy + euz * euz))
+        eux /= eu_n; euy /= eu_n; euz /= eu_n
+
+        x_pad = leg_r * (0.40 * sym_fl - 0.28 * (1.0 - sym_fl))
+        x_span = max(1e-4, leg_r * (0.80 * sym_fl + 0.62 * (1.0 - sym_fl)))
+        st_eff = 0.90 * (1.0 - 0.20 * sym_fl)
+        abs_H0x = abs(H0x)
 
         for i in range(n_v):
             rg = region_id[i]
@@ -2059,23 +2064,24 @@ def apply_hip_upocket_cushion_numba(
             z0 = rest_verts[i, 2]
             if z0 <= -0.05 * leg_r:
                 continue
-            if sx * x0 <= 0.45 * leg_r:
+            x_eff = sx * x0 + x_pad
+            if x_eff <= 0.0:
                 continue
             s_r = (x0 - H0x) * ax0x + (y0 - H0y) * ax0y + (z0 - H0z) * ax0z
-            if s_r < -1.65 * leg_r or s_r > 2.25 * leg_r:
+            if s_r < -1.85 * leg_r or s_r > 2.60 * leg_r:
                 continue
 
-            u_xa = (sx * x0 - 0.45 * leg_r) / max(1e-4, leg_r * 0.58)
+            u_xa = x_eff / x_span
             if u_xa > 1.0:
                 u_xa = 1.0
             w_sd = u_xa * u_xa * (3.0 - 2.0 * u_xa)
 
-            u_zq = (z0 + 0.05 * leg_r) / max(1e-4, leg_r * 0.67)
+            u_zq = (z0 + 0.05 * leg_r) / max(1e-4, leg_r * 0.60)
             if u_zq > 1.0:
                 u_zq = 1.0
             w_zq = u_zq * u_zq * (3.0 - 2.0 * u_zq)
 
-            lat_h = (sx * x0 - abs(H0x)) / max(1e-4, leg_r)
+            lat_h = (sx * x0 - abs_H0x) / max(1e-4, leg_r)
             if lat_h < -1.0:
                 lat_h = -1.0
             elif lat_h > 1.0:
@@ -2085,73 +2091,91 @@ def apply_hip_upocket_cushion_numba(
             s_cr = (0.18 - 0.16 * lat_h) * leg_r
             ds = s_r - s_cr
 
-            # (1) Wide, Gentle U-Pocket Apex Bisector Relief (`ds in [-0.45..+1.05]*leg_r`, wide sigma = 0.58*leg_r)
-            if z0 > 0.05 * leg_r and ds > -0.45 * leg_r and ds < 1.05 * leg_r:
-                q_ap = (ds - 0.10 * leg_r) / max(1e-4, 0.58 * leg_r)
-                w_ap = w_fl * w_sd * w_zq * math.exp(-0.5 * q_ap * q_ap)
-                if w_ap > 0.01:
-                    grx_a = out[i, 0] - Hx
-                    gry_a = out[i, 1] - Hy
-                    grz_a = out[i, 2] - Hz
-                    p_bi_cur = grx_a * bix + gry_a * biy + grz_a * biz
-                    p_bi_tgt = z0 * (1.29 + 0.025 * lat_pos)
-                    if p_bi_cur < p_bi_tgt:
-                        sh_bi = (p_bi_tgt - p_bi_cur) * ((0.38 - 0.30 * sym_fl) * w_ap)
-                        out[i, 0] += sh_bi * bix
-                        out[i, 1] += sh_bi * biy
-                        out[i, 2] += sh_bi * biz
+            rx = verts[i, 0] - Hx
+            ry = verts[i, 1] - Hy
+            rz = verts[i, 2] - Hz
+            f_cur = rx * efx + ry * efy + rz * efz
+            u_cur = rx * eux + ry * euy + rz * euz
 
-            # (2) Proximal Quadriceps Fullness Fill (`ds > 0.28*leg_r` to `s_r < 2.25*leg_r`)
-            if z0 > 0.05 * leg_r and ds > 0.28 * leg_r and s_r < 2.25 * leg_r:
-                u_lo = (ds - 0.28 * leg_r) / max(1e-4, 0.68 * leg_r)
-                if u_lo > 1.0:
-                    u_lo = 1.0
-                u_hi = (2.25 * leg_r - s_r) / max(1e-4, 0.78 * leg_r)
-                if u_hi > 1.0:
-                    u_hi = 1.0
-                w_u = w_fl * w_sd * w_zq * (u_lo * u_lo * (3.0 - 2.0 * u_lo)) * (u_hi * u_hi * (3.0 - 2.0 * u_hi))
-                if w_u > 1e-4:
-                    grx = out[i, 0] - Hx
-                    gry = out[i, 1] - Hy
-                    grz = out[i, 2] - Hz
-                    h_top = -(grx * ohx + gry * ohy + grz * ohz)
-                    q_u = ds / max(1e-4, 0.76 * leg_r)
-                    u_dip = (0.105 * (1.0 - 0.35 * lat_pos)) * math.exp(-0.5 * q_u * q_u)
-                    h_req = z0 * (0.985 - u_dip)
-                    if h_top < h_req:
-                        lift_u = (h_req - h_top) * (0.68 * w_u)
-                        out[i, 0] -= lift_u * ohx
-                        out[i, 1] -= lift_u * ohy
-                        out[i, 2] -= lift_u * ohz
+            R_v = z0 * (0.58 * (1.0 + 0.25 * lat_pos))
+            if R_v < 0.15 * leg_r:
+                R_v = 0.15 * leg_r
+            f_ab = z0 * (0.965 + 0.015 * lat_pos)
+            u_th = z0 * (0.988 + 0.008 * lat_pos)
+            f_c = f_ab + R_v
+            u_c = u_th + R_v
 
-            # (3) Upper Lower-Abdominal Lip Cushion (`s_r in [-1.65..-0.42]*leg_r`, centered at `-0.92*leg_r`)
-            if z0 > 0.15 * leg_r and s_r < -0.42 * leg_r and s_r > -1.65 * leg_r:
-                q_ab = (s_r + 0.92 * leg_r) / max(1e-4, 0.38 * leg_r)
-                u_ab_lo = (-0.42 * leg_r - s_r) / max(1e-4, 0.35 * leg_r)
-                if u_ab_lo > 1.0:
-                    u_ab_lo = 1.0
-                u_ab_hi = (s_r + 1.65 * leg_r) / max(1e-4, 0.42 * leg_r)
-                if u_ab_hi > 1.0:
-                    u_ab_hi = 1.0
-                w_lip = (
-                    w_fl * w_sd * w_zq * math.exp(-0.5 * q_ab * q_ab)
-                    * (u_ab_lo * u_ab_lo * (3.0 - 2.0 * u_ab_lo))
-                    * (u_ab_hi * u_ab_hi * (3.0 - 2.0 * u_ab_hi))
-                )
-                if w_lip > 1e-4:
-                    grx2 = out[i, 0] - Hx
-                    gry2 = out[i, 1] - Hy
-                    grz2 = out[i, 2] - Hz
-                    fwd_cur = grx2 * pf_x + gry2 * pf_y + grz2 * pf_z
-                    fwd_tgt = z0 * (1.022 - 0.012 * lat_pos)
-                    if fwd_cur < fwd_tgt:
-                        sh_lip = (fwd_tgt - fwd_cur) * (0.65 * w_lip)
-                        out[i, 0] += sh_lip * pf_x
-                        out[i, 1] += sh_lip * pf_y
-                        out[i, 2] += sh_lip * pf_z
+            u_wlo = (s_r + 1.65 * leg_r) / max(1e-4, 0.65 * leg_r)
+            if u_wlo < 0.0:
+                u_wlo = 0.0
+            elif u_wlo > 1.0:
+                u_wlo = 1.0
+            u_whi = (2.55 * leg_r - s_r) / max(1e-4, 0.85 * leg_r)
+            if u_whi < 0.0:
+                u_whi = 0.0
+            elif u_whi > 1.0:
+                u_whi = 1.0
+            w_win = (
+                w_fl * w_sd * w_zq
+                * (u_wlo * u_wlo * (3.0 - 2.0 * u_wlo))
+                * (u_whi * u_whi * (3.0 - 2.0 * u_whi))
+            )
 
+            df = f_cur - f_c
+            du = u_cur - u_c
+
+            if df < 0.0 and du < 0.0 and z0 > 0.08 * leg_r and w_win > 1e-4:
+                dist_q = math.sqrt(df * df + du * du)
+                if dist_q > R_v:
+                    t_ang = (ds + 0.82 * leg_r) / max(1e-4, 1.54 * leg_r)
+                    if t_ang < 0.0:
+                        t_ang = 0.0
+                    elif t_ang > 1.0:
+                        t_ang = 1.0
+                    th_cur = math.atan2(du, df)
+                    th_tgt = -math.pi + 0.5 * math.pi * t_ang
+                    th_new = th_cur + 0.58 * (th_tgt - th_cur)
+                    f_arc = f_c + R_v * math.cos(th_new)
+                    u_arc = u_c + R_v * math.sin(th_new)
+                    sw = st_eff * w_win
+                    df_m = (f_arc - f_cur) * sw
+                    du_m = (u_arc - u_cur) * sw
+                    disp[i, 0] += df_m * efx + du_m * eux
+                    disp[i, 1] += df_m * efy + du_m * euy
+                    disp[i, 2] += df_m * efz + du_m * euz
+            elif df >= 0.0 and u_cur < u_th and ds > 0.15 * leg_r and z0 > 0.08 * leg_r and w_win > 1e-4:
+                du_m = (u_th - u_cur) * (st_eff * w_win)
+                disp[i, 0] += du_m * eux
+                disp[i, 1] += du_m * euy
+                disp[i, 2] += du_m * euz
+            elif du >= 0.0 and f_cur < f_ab and ds < -0.15 * leg_r and z0 > 0.12 * leg_r and w_win > 1e-4:
+                df_m = (f_ab - f_cur) * (0.72 * st_eff * w_win)
+                disp[i, 0] += df_m * efx
+                disp[i, 1] += df_m * efy
+                disp[i, 2] += df_m * efz
+
+            if lat_pos > 0.04 and z0 > -0.08 * leg_r and z0 < 0.85 * leg_r and ds > -0.60 * leg_r and ds < 1.00 * leg_r:
+                u_z_tfl = 1.0 - abs(z0 - 0.40 * leg_r) / max(1e-4, 0.50 * leg_r)
+                if u_z_tfl > 0.0:
+                    q_tfl = (ds - 0.14 * leg_r) / max(1e-4, 0.52 * leg_r)
+                    w_tfl = (
+                        w_fl
+                        * (lat_pos * lat_pos * (3.0 - 2.0 * lat_pos))
+                        * (u_z_tfl * u_z_tfl * (3.0 - 2.0 * u_z_tfl))
+                        * math.exp(-0.5 * q_tfl * q_tfl)
+                    )
+                    if w_tfl > 1e-4:
+                        x_cur = sx * verts[i, 0]
+                        x_tgt = sx * x0 + 0.036 * leg_r
+                        if x_cur < x_tgt:
+                            disp[i, 0] += sx * (x_tgt - x_cur) * (0.72 * w_tfl)
+
+    out = verts.copy()
+    for i in range(n_v):
+        out[i, 0] += disp[i, 0]
+        out[i, 1] += disp[i, 1]
+        out[i, 2] += disp[i, 2]
     return out
-
 
 __all__ = [
     "apply_csr_stencil_numba",

@@ -4182,15 +4182,16 @@ def deform_bare_body_3d(
                 _ce_upk = _ce_u[
                     (_p0_u[:, 1] < -_th_u * 0.22)
                     & (_p0_u[:, 1] > _hy_u - _ul_u * 0.38)
-                    & (np.abs(_p0_u[:, 0]) > _lr_u * 0.82)
+                    & (np.abs(_p0_u[:, 0]) > _lr_u * 0.55)
                     & (_p0_u[:, 2] > -_lr_u * 0.18)
                 ]
                 if len(_ce_upk) > 0:
-                    _n_upk = compute_normals_numba(s_verts, m_data.sim_tris)
-                    _st_ce_u = 0.18 if asym_hip_fl < 0.30 else 0.38
-                    s_verts = relax_concave_joint_creases_numba(
-                        s_verts, _n_upk, _ce_upk, 0.9455, 14, float(_st_ce_u * _w_upk),
-                    )
+                    _st_ce_u = 0.16 if asym_hip_fl < 0.30 else 0.22
+                    for _ in range(2):
+                        _n_upk = compute_normals_numba(s_verts, m_data.sim_tris)
+                        s_verts = relax_concave_joint_creases_numba(
+                            s_verts, _n_upk, _ce_upk, 0.9612, 5, float(_st_ce_u * _w_upk),
+                        )
             _sv_u = m_data.sim_verts.astype(np.float64)
             _m_upk = (
                 (body.body_region_id != 5)
@@ -4198,30 +4199,30 @@ def deform_bare_body_3d(
                 & (body.body_region_id != 2)
                 & (body.body_region_id != 3)
                 & (body.body_region_id != 4)
-                & (np.abs(_sv_u[:, 0]) > _lr_u * 0.98)
+                & (np.abs(_sv_u[:, 0]) > _lr_u * 0.65)
                 & (_sv_u[:, 1] < -_th_u * 0.20)
-                & (_sv_u[:, 1] > _hy_u - _ul_u * 0.42)
+                & (_sv_u[:, 1] > _hy_u - _ul_u * 0.44)
                 & (_sv_u[:, 2] > -_lr_u * 0.22)
             )
             if np.any(_m_upk):
                 _ix_u = np.nonzero(_m_upk)[0]
-                _ux_u = np.clip((np.abs(_sv_u[_ix_u, 0]) - _lr_u * 0.98) / max(1e-4, _lr_u * 0.50), 0.0, 1.0)
+                _ux_u = np.clip((np.abs(_sv_u[_ix_u, 0]) - _lr_u * 0.65) / max(1e-4, _lr_u * 0.48), 0.0, 1.0)
                 _uy_u = np.clip(
-                    (_sv_u[_ix_u, 1] - (_hy_u - _ul_u * 0.42))
-                    / max(1e-4, (-_th_u * 0.20) - (_hy_u - _ul_u * 0.42)),
+                    (_sv_u[_ix_u, 1] - (_hy_u - _ul_u * 0.44))
+                    / max(1e-4, (-_th_u * 0.20) - (_hy_u - _ul_u * 0.44)),
                     0.0, 1.0,
                 )
                 _uz_u = np.clip((_sv_u[_ix_u, 2] + _lr_u * 0.22) / max(1e-4, _lr_u * 0.45), 0.0, 1.0)
                 _wt_u = np.zeros(len(s_verts), dtype=np.float32)
                 _wt_u[_ix_u] = (
-                    0.62 * _w_upk
+                    0.72 * _w_upk
                     * (_ux_u * _ux_u * (3.0 - 2.0 * _ux_u))
                     * np.sin(math.pi * _uy_u)
                     * (_uz_u * _uz_u * (3.0 - 2.0 * _uz_u))
                 ).astype(np.float32)
                 if float(_wt_u.max()) > 1e-3:
                     s_verts = taubin_smooth_numba(
-                        s_verts, body.nbr_offsets, body.nbr_indices, _wt_u, 6, 0.36, -0.35,
+                        s_verts, body.nbr_offsets, body.nbr_indices, _wt_u, 8, 0.36, -0.35,
                     )
 
     # Stage 4c (Phase 89): Critically-Damped Soft-Tissue Dynamics (active ONLY when dt > 0.0!)
