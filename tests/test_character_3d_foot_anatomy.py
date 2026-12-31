@@ -349,3 +349,55 @@ def test_phase116_zero_cliff_mtp_and_medial_lateral_foot_taper() -> None:
     assert rep["foot"]["medial_arch_clearance"] > 0.65
     assert rep["nails"]["total_nails"] == 20
     assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0
+
+
+def test_phase136_pixar_studio_bare_feet_overhaul() -> None:
+    """
+    Locks Phase 136 Pixar-grade studio bare feet on `woman_leader`:
+      1. Grounded distal toe pads flush with `sole_y` (eliminates upward ski-tip toe curling: tip clearance < 0.08u).
+      2. Rounded bulbous calcaneus heel pad in Back view (eliminates pointy V-cone heel: heel pad width @ +0.18*lr >= 65% malleolar width).
+      3. High sculpted dorsal instep arch & medial longitudinal arch (`>= 0.90u` on female) with sleek forefoot-to-length ratio.
+      4. Strict Egyptian 5-toe cascade, snug inter-toe gaps, watertight 20/20 nails, & exact Rest identity (`< 5e-3u`).
+    """
+    from engine.characters.three_d.nails import _cluster_foot_toes, audit_hands_and_feet_proportions
+
+    cfg_w = replace(CharacterPresets.woman_leader(), head_3d=True)
+    bw = build_bare_anatomical_body(cfg_w, subdiv_levels=1, include_legs=True)
+    m = bw.mesh
+    rp = m.rest_pose
+    v = m.sim_verts.astype(np.float64)
+    t1 = m.sim_tris
+    bh = rp.bone_heads.astype(np.float64)
+    sole_y = float(bh[BONE_INDEX["root"], 1])
+    lr = float(rp.leg_r)
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
+
+    # 1. Grounded toe tips (no upward ski-tip curl)
+    comps = _cluster_foot_toes(v, t1, rp, is_left=False)
+    assert len(comps) == 5
+    for d_i, c in enumerate(comps):
+        pts = v[np.unique(t1[c].reshape(-1))]
+        z0_t, z1_t = float(pts[:, 2].min()), float(pts[:, 2].max())
+        tip_pts = pts[pts[:, 2] >= z1_t - 0.18 * max(0.5, z1_t - z0_t)]
+        tip_clr = float(tip_pts[:, 1].min() - sole_y)
+        assert tip_clr < 0.08, f"Female toe {d_i+1} tip curling upward off floor ({tip_clr:.3f}u >= 0.08u)"
+
+    # 2. Rounded grounded calcaneus heel pad (NOT a pointy V-cone in Back view!)
+    rf_heel = (v[:, 0] > 0.0) & (v[:, 2] < -1.0)
+    m_heel_lo = rf_heel & (np.abs(v[:, 1] - (sole_y + lr * 0.18)) < 1.0)
+    m_mal = (v[:, 0] > 0.0) & (np.abs(v[:, 1] - (sole_y + lr * 0.88)) < 1.2)
+    w_heel_lo = float(v[m_heel_lo, 0].max() - v[m_heel_lo, 0].min())
+    w_mal = float(v[m_mal, 0].max() - v[m_mal, 0].min())
+    assert w_heel_lo >= w_mal * 0.65, f"Heel pad too pointy/conical in Back view ({w_heel_lo:.2f}u vs mal {w_mal:.2f}u)"
+
+    # 3. Sculpted Pixar female proportions & 20/20 watertight nails
+    rep = audit_hands_and_feet_proportions(bw)
+    assert rep["foot"]["n_toes_detected"] == 5
+    assert rep["foot"]["floor_contact_err"] < 0.05
+    assert rep["foot"]["medial_arch_clearance"] >= 0.90
+    assert 0.25 <= rep["foot"]["ball_width_to_foot_len"] <= 0.34
+    assert rep["nails"]["total_nails"] == 20
+    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0

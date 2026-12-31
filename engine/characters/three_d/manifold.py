@@ -729,11 +729,11 @@ def compute_foot_dimensions(
     """Returns unified `(ankle_h, toe_z, ball_z, heel_z)` (~14.5-16.2% stature, 25/75 heel-toe split)."""
     lr = float(leg_r)
     lh = max(lr * 4.0, float(leg_h))
-    ankle_h = lr * (0.88 if is_female else 0.94)
+    ankle_h = lr * (0.93 if is_female else 0.94)
     if is_female and not is_dress:
-        # Phase 135: Sleeker, anatomically proportionate female foot matching longer female legs
-        toe_z = max(lr * 2.22, lh * 0.212)
-        heel_z = -max(lr * 0.80, lh * 0.078)
+        # Phase 136: Graceful Pixar female foot proportions (delicate length + tall sculpted instep arch!)
+        toe_z = max(lr * 2.12, lh * 0.198)
+        heel_z = -max(lr * 0.78, lh * 0.073)
     else:
         toe_z = max(lr * (2.55 if is_dress else 2.40), lh * (0.268 if is_dress else 0.252))
         heel_z = -max(lr * (0.88 if is_dress else 0.86), lh * (0.092 if is_dress else 0.090))

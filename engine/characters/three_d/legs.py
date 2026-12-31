@@ -199,6 +199,7 @@ def _append_studio_5toe_bare_foot(
     zone_front: str = "bare_leg_front",
     zone_back: str = "bare_leg_back",
     vert_meta: Optional[Dict[int, Tuple[float, float, float]]] = None,
+    is_female: bool = False,
 ) -> None:
     """
     Phase 110 Studio-Grade 5-Toe Welded Anatomical Bare Foot (100% Watertight All-Quad Manifold).
@@ -254,15 +255,25 @@ def _append_studio_5toe_bare_foot(
         _emit_q(b1, b2, m2, m1)
         _emit_q(b2, b3, a1, m2)
 
-    z_heel_back = heel_z * 0.88
+    z_heel_back = heel_z * (0.94 if is_female else 0.92)
     z_toe_max = toe_z * 0.96
     z_ball_web = z_toe_max * 0.725
-    # Phase 114/115: Refined calcaneus heel cup & fuller weight-bearing forefoot ball widths
-    w_heel = lr * 0.398
-    w_mid_med = lr * 0.350
-    w_mid_lat = lr * 0.488
-    w_ball_med = lr * 0.555
-    w_ball_lat = lr * 0.625
+    # Phase 136: Pixar anatomical foot widths:
+    # - Rounded bulbous calcaneus heel fat pad (`w_heel`) fuller than the slender Achilles waist
+    #   (eliminates the pointy V-cone heel in Back view!)
+    # - Graceful, sleek female forefoot (`w_ball_med/lat`) eliminating the wide paddle flare
+    if is_female:
+        w_heel = lr * 0.365
+        w_mid_med = lr * 0.285
+        w_mid_lat = lr * 0.422
+        w_ball_med = lr * 0.468
+        w_ball_lat = lr * 0.532
+    else:
+        w_heel = lr * 0.415
+        w_mid_med = lr * 0.350
+        w_mid_lat = lr * 0.488
+        w_ball_med = lr * 0.545
+        w_ball_lat = lr * 0.612
 
     def _add_foot_ring(
         y_top: float, z_top: float,
@@ -345,61 +356,68 @@ def _append_studio_5toe_bare_foot(
             ring.append(_add_v(u_lat, py, pz, w_shin=w_shin, ao=ao_v, s_prof=s_prof))
         return ring
 
-    z_a0 = max(lr * 0.44, float(builder.verts[ankle_ring_canon_12[0]][2]))
+    z_a0 = max(lr * 0.42, float(builder.verts[ankle_ring_canon_12[0]][2]))
+    rx_mal_m = lr * (0.348 if is_female else 0.402)
+    rx_mal_l = lr * (0.356 if is_female else 0.412)
+    rx_tal_m = lr * (0.336 if is_female else 0.388)
+    rx_tal_l = lr * (0.358 if is_female else 0.415)
+    instep_boost = 1.08 if is_female else 1.03
+    arch_peak = lr * (0.30 if is_female else 0.26)
     foot_rings = [
-        # Phase 114: Slender malleolar collar (`rx ~ 0.38-0.39*lr`) with distinct bony malleoli flare & Achilles hollows
+        # Phase 136: Refined malleolar collar with crisp medial/lateral ankle bones & slender Achilles hollows
         _add_foot_ring(
-            y_top=sole_y + lr * 0.87, z_top=z_a0 + lr * 0.04,
-            y_mid=sole_y + lr * 0.86, z_mid=-lr * 0.03,
-            y_bot=sole_y + lr * 0.82, z_bot=z_heel_back * 0.60,
-            rx_med=lr * 0.402, rx_lat=lr * 0.412, w_shin=0.58,
-            dorsal_crown=0.03, malleoli=1.08, achilles_pinch=1.00, s_prof=0.08,
+            y_top=sole_y + lr * 0.93, z_top=z_a0 + lr * 0.05,
+            y_mid=sole_y + lr * 0.89, z_mid=-lr * 0.03,
+            y_bot=sole_y + lr * 0.83, z_bot=z_heel_back * 0.56,
+            rx_med=rx_mal_m, rx_lat=rx_mal_l, w_shin=0.58,
+            dorsal_crown=0.04, malleoli=1.06, achilles_pinch=1.00, s_prof=0.08,
         ),
-        # Phase 116: Concave anterior talar neck crease + smooth Achilles-to-calcaneus expansion
+        # Smooth sweeping anterior talar neck (ZERO 90-deg L-bend!) flowing into rounded calcaneus heel
         _add_foot_ring(
-            y_top=sole_y + lr * 0.68, z_top=z_a0 + lr * 0.14,
-            y_mid=sole_y + lr * 0.57, z_mid=z_heel_back * 0.15,
-            y_bot=sole_y + lr * 0.42, z_bot=z_heel_back * 0.83,
-            rx_med=lr * 0.388, rx_lat=lr * 0.415, w_shin=0.30,
-            dorsal_crown=0.06, malleoli=0.26, achilles_pinch=0.45, s_prof=0.22,
+            y_top=sole_y + lr * (0.76 * instep_boost), z_top=max(z_a0 + lr * 0.22, z_ball_web * 0.30),
+            y_mid=sole_y + lr * 0.60, z_mid=z_heel_back * 0.14,
+            y_bot=sole_y + lr * 0.42, z_bot=z_heel_back * 0.86,
+            rx_med=rx_tal_m, rx_lat=rx_tal_l, w_shin=0.28,
+            dorsal_crown=0.09, lat_slope=0.08, malleoli=0.24, achilles_pinch=0.42, s_prof=0.22,
         ),
-        # Softly rounded calcaneus heel fat pad (zero squared corner!) + rising medial instep
+        # Plump, rounded bulbous calcaneus heel fat pad (`flat_sole=0.64` -> NO pointy V-cone in Back view!)
         _add_foot_ring(
-            y_top=sole_y + lr * 0.61, z_top=max(z_a0 + lr * 0.36, z_ball_web * 0.46),
-            y_mid=sole_y + lr * 0.36, z_mid=z_heel_back * 0.22,
-            y_bot=sole_y + lr * 0.14, z_bot=z_heel_back * 0.95,
-            rx_med=w_heel * 0.99, rx_lat=w_heel * 1.04, w_shin=0.10,
-            dorsal_crown=0.11, lat_slope=0.12, flat_sole=0.32, s_prof=0.36,
+            y_top=sole_y + lr * (0.68 * instep_boost), z_top=max(z_a0 + lr * 0.44, z_ball_web * 0.44),
+            y_mid=sole_y + lr * 0.35, z_mid=z_heel_back * 0.26,
+            y_bot=sole_y + lr * 0.045, z_bot=z_heel_back * 0.98,
+            rx_med=w_heel * 1.03, rx_lat=w_heel * 1.07, w_shin=0.08,
+            dorsal_crown=0.14, lat_slope=0.16, flat_sole=0.64, s_prof=0.36,
         ),
+        # Grounded heel-to-arch transition + tall sculptural cuneiform instep bridge
         _add_foot_ring(
-            y_top=sole_y + lr * 0.56, z_top=max(z_a0 + lr * 0.54, z_ball_web * 0.56),
-            y_mid=sole_y + lr * 0.27, z_mid=z_heel_back * 0.05,
-            y_bot=sole_y,             z_bot=z_heel_back * 0.62,
-            rx_med=w_heel * 0.97, rx_lat=w_heel * 1.04, w_shin=0.0,
-            dorsal_crown=0.13, lat_slope=0.22, flat_sole=0.84, arch_lift=lr * 0.04, s_prof=0.50,
+            y_top=sole_y + lr * (0.61 * instep_boost), z_top=max(z_a0 + lr * 0.62, z_ball_web * 0.56),
+            y_mid=sole_y + lr * 0.29, z_mid=z_heel_back * 0.04,
+            y_bot=sole_y,             z_bot=z_heel_back * 0.58,
+            rx_med=w_heel * 0.99, rx_lat=w_heel * 1.05, w_shin=0.0,
+            dorsal_crown=0.16, lat_slope=0.26, flat_sole=0.88, arch_lift=lr * 0.05, s_prof=0.50,
         ),
-        # Medial-high instep dome sloping cleanly down toward a grounded lateral 5th-metatarsal border!
+        # High arched medial instep dome sloping organically down toward a grounded lateral 5th-metatarsal border!
         _add_foot_ring(
-            y_top=sole_y + lr * 0.505, z_top=z_ball_web * 0.68,
-            y_mid=sole_y + lr * 0.255, z_mid=z_ball_web * 0.36,
+            y_top=sole_y + lr * (0.535 * instep_boost), z_top=z_ball_web * 0.69,
+            y_mid=sole_y + lr * 0.270, z_mid=z_ball_web * 0.37,
             y_bot=sole_y,              z_bot=z_ball_web * 0.16,
             rx_med=w_mid_med, rx_lat=w_mid_lat, w_shin=0.0,
-            dorsal_crown=0.13, lat_slope=0.36, lat_oblique=0.06, flat_sole=0.88, arch_lift=lr * 0.26, s_prof=0.64,
+            dorsal_crown=0.16, lat_slope=0.38, lat_oblique=0.06, flat_sole=0.90, arch_lift=arch_peak, s_prof=0.64,
         ),
         _add_foot_ring(
-            y_top=sole_y + lr * 0.388, z_top=z_ball_web * 0.84,
-            y_mid=sole_y + lr * 0.205, z_mid=z_ball_web * 0.65,
+            y_top=sole_y + lr * (0.382 * instep_boost), z_top=z_ball_web * 0.85,
+            y_mid=sole_y + lr * 0.202, z_mid=z_ball_web * 0.66,
             y_bot=sole_y,              z_bot=z_ball_web * 0.53,
-            rx_med=w_mid_med * 0.36 + w_ball_med * 0.64, rx_lat=w_mid_lat * 0.30 + w_ball_lat * 0.70, w_shin=0.0,
-            dorsal_crown=0.10, lat_slope=0.46, lat_oblique=0.16, flat_sole=0.91, arch_lift=lr * 0.16, s_prof=0.78,
+            rx_med=w_mid_med * 0.34 + w_ball_med * 0.66, rx_lat=w_mid_lat * 0.28 + w_ball_lat * 0.72, w_shin=0.0,
+            dorsal_crown=0.095, lat_slope=0.50, lat_oblique=0.16, flat_sole=0.92, arch_lift=arch_peak * 0.56, s_prof=0.78,
         ),
-        # Zero-cliff oblique MTP ball ring: tracks metatarsal parabola smoothly from Hallux (~3.45u) to 5th toe (~2.15u)!
+        # Smooth oblique MTP ball ring: tracks metatarsal parabola cleanly into all 5 toes with ZERO cliff!
         _add_foot_ring(
-            y_top=sole_y + lr * 0.302, z_top=z_ball_web * 0.99,
-            y_mid=sole_y + lr * 0.168, z_mid=z_ball_web * 0.92,
+            y_top=sole_y + lr * (0.286 if is_female else 0.288), z_top=z_ball_web * 0.99,
+            y_mid=sole_y + lr * 0.162, z_mid=z_ball_web * 0.92,
             y_bot=sole_y,              z_bot=z_ball_web * 0.85,
             rx_med=w_ball_med, rx_lat=w_ball_lat, w_shin=0.0,
-            dorsal_crown=0.06, lat_slope=0.52, lat_oblique=0.25, flat_sole=0.94, arch_lift=lr * 0.015, s_prof=0.90,
+            dorsal_crown=0.050, lat_slope=0.55, lat_oblique=0.25, flat_sole=0.95, arch_lift=lr * 0.015, s_prof=0.90,
         ),
     ]
 
@@ -414,8 +432,8 @@ def _append_studio_5toe_bare_foot(
     #   - Strictly descending widths (`Hallux > 2 > 3 > 4 > 5`) & plump natural cross-sections (`H/W ~ 0.88-1.08`)
     #   - Smooth parabolic metatarsal web line & monotonic tip arc (`Hallux longest -> smooth sweep to snug 5th pinky`)!
     w_tot = w_ball_med + w_ball_lat
-    toe_w_fracs = (0.342, 0.184, 0.168, 0.156, 0.144)
-    toe_gap_f = 0.0015
+    toe_w_fracs = (0.344, 0.192, 0.170, 0.154, 0.140)
+    toe_gap_f = 0.0055
     cur_u = -w_ball_med
     toe_centers: List[float] = []
     toe_r_u: List[float] = []
@@ -432,20 +450,22 @@ def _append_studio_5toe_bare_foot(
         z_ball_web + lr * 0.045,
         z_ball_web - lr * 0.095,
     )
+    tlen_sc = 0.92 if is_female else 1.00
     toe_lengths = (
-        lr * 0.435,
-        lr * 0.375,
-        lr * 0.320,
-        lr * 0.260,
-        lr * 0.205,
+        lr * 0.435 * tlen_sc,
+        lr * 0.375 * tlen_sc,
+        lr * 0.320 * tlen_sc,
+        lr * 0.260 * tlen_sc,
+        lr * 0.205 * tlen_sc,
     )
-    # Phase 116: Harmonized toe heights matching the oblique sloped MTP forefoot ring (zero step-down cliff!)
+    # Phase 116 / 136: Harmonized toe heights matching the oblique sloped MTP forefoot ring (zero cliff & snug pinky H/W!)
+    th_sc = 0.96 if is_female else 1.00
     toe_h_rad = (
-        lr * 0.158,
-        lr * 0.112,
-        lr * 0.104,
-        lr * 0.097,
-        lr * 0.089,
+        lr * 0.156 * th_sc,
+        lr * 0.114 * th_sc,
+        lr * 0.105 * th_sc,
+        lr * 0.095 * th_sc,
+        lr * 0.082 * th_sc,
     )
 
     top_p: List[int] = []
@@ -454,28 +474,28 @@ def _append_studio_5toe_bare_foot(
     s_lat: List[int] = []
     for d_i in range(5):
         uc, ru, rh, zb = toe_centers[d_i], toe_r_u[d_i], toe_h_rad[d_i], toe_base_z[d_i]
-        # Smooth MTP knuckle height bridge from the full-volume forefoot ball into each plump toe shaft
-        y_bot_d = sole_y + lr * 0.015
-        y_top_d = sole_y + 2.02 * rh + lr * (0.022 if d_i == 0 else 0.026)
+        # Smooth MTP knuckle height bridge from the full-volume forefoot ball into each grounded toe shaft
+        y_bot_d = sole_y + lr * 0.008
+        y_top_d = sole_y + 2.02 * rh + lr * (0.022 if d_i == 0 else 0.024)
         y_mid_d = 0.5 * (y_bot_d + y_top_d)
         if d_i == 0:
             cols_d = (uc - 0.68 * ru, uc, uc + 0.68 * ru)
             z_off_d = (-0.03 * lr, 0.02 * lr, -0.02 * lr)
             y_crown_d = (0.95, 1.04, 0.95)
         else:
-            cols_d = (uc - 0.56 * ru, uc + 0.56 * ru)
+            cols_d = (uc - 0.58 * ru, uc + 0.58 * ru)
             z_off_d = (0.0, 0.0)
             y_crown_d = (0.98, 0.98)
         for ci, (ux_c, zo_c, yc_c) in enumerate(zip(cols_d, z_off_d, y_crown_d)):
             is_web = (d_i > 0 and ci == 0) or (d_i < 4 and ci == len(cols_d) - 1)
-            zt_c = zb + zo_c - (0.035 * lr if is_web else 0.0)
-            zp_c = zb + zo_c + 0.025 * lr - (0.035 * lr if is_web else 0.0)
-            top_p.append(_add_v(ux_c, sole_y + (y_top_d - sole_y) * yc_c, zt_c, ao=0.86 if is_web else 0.99, s_prof=0.94))
-            bot_p.append(_add_v(ux_c, y_bot_d, zp_c, ao=0.84 if is_web else 0.94, s_prof=1.02))
-        zm_s = zb - (0.055 * lr if d_i > 0 else 0.025 * lr)
-        zl_s = zb - (0.055 * lr if d_i < 4 else 0.025 * lr)
-        s_med.append(_add_v(uc - 0.95 * ru, y_mid_d, zm_s, ao=0.72 if d_i > 0 else 0.99, s_prof=0.96))
-        s_lat.append(_add_v(uc + 0.95 * ru, y_mid_d, zl_s, ao=0.72 if d_i < 4 else 0.99, s_prof=0.96))
+            zt_c = zb + zo_c - (0.028 * lr if is_web else 0.0)
+            zp_c = zb + zo_c + 0.025 * lr - (0.028 * lr if is_web else 0.0)
+            top_p.append(_add_v(ux_c, sole_y + (y_top_d - sole_y) * yc_c, zt_c, ao=0.93 if is_web else 0.99, s_prof=0.94))
+            bot_p.append(_add_v(ux_c, y_bot_d, zp_c, ao=0.90 if is_web else 0.96, s_prof=1.02))
+        zm_s = zb - (0.042 * lr if d_i > 0 else 0.022 * lr)
+        zl_s = zb - (0.042 * lr if d_i < 4 else 0.022 * lr)
+        s_med.append(_add_v(uc - 0.955 * ru, y_mid_d, zm_s, ao=0.86 if d_i > 0 else 0.99, s_prof=0.96))
+        s_lat.append(_add_v(uc + 0.955 * ru, y_mid_d, zl_s, ao=0.86 if d_i < 4 else 0.99, s_prof=0.96))
 
     def _add_mid2(va: int, vb: int, vc0: int, vc3: int, is_top: bool) -> Tuple[int, int]:
         pa = np.array(builder.verts[va], dtype=np.float64)
@@ -538,29 +558,31 @@ def _append_studio_5toe_bare_foot(
         coords_t = oct_u_y if n_t == 8 else hex_u_y
         uc = toe_centers[d_i]
         # Phase 115: Strictly monotonic Catmull-Clark toe radii + natural resting toe arch & subtle 5th-toe roll!
-        ru = toe_r_u[d_i] * (1.040, 1.045, 1.035, 1.020, 0.985)[d_i]
+        ru = toe_r_u[d_i] * (1.045, 1.048, 1.038, 1.022, 0.985)[d_i]
         rh = toe_h_rad[d_i]
         zb = toe_base_z[d_i]
         tlen = toe_lengths[d_i]
-        u_drift = (0.04, -0.03, -0.09, -0.18, -0.34)[d_i] * ru
-        # Hallux lies flat & broad; lesser toes 2-4 have a gentle proximal arch & grounded distal pulp pad!
-        arch_m = 0.55 if d_i == 0 else (1.05 if d_i < 4 else 0.75)
+        # Subtle natural convergence of toes toward a sleek tapered forefoot silhouette (zero comb-splay & clean 4-5 separation!)
+        u_drift = (0.04, -0.02, -0.07, -0.12, -0.17)[d_i] * ru
+        # Phase 136: Grounded Pixar resting toes — gentle proximal arch followed by a planted downward-sloping
+        # dorsal nail plane & flush plantar pulp pad all the way to the tip (ZERO upward ski-tip curl!)
+        arch_m = 0.35 if d_i == 0 else (0.72 if d_i < 4 else 0.50)
         stations_t = (
-            (0.24, 0.98, 0.95, +0.10 * rh * arch_m, 0.00, 0.00),
-            (0.50, 0.98, 0.94, +0.15 * rh * arch_m, 0.00, 0.04),
-            (0.76, 1.03, 0.91, -0.02 * rh,          0.16, 0.22),
-            (0.92, 0.89, 0.77, -0.07 * rh,          0.20, 0.18),
-            (1.00, 0.55, 0.45, -0.10 * rh,          0.10, 0.06),
+            (0.24, 0.99, 0.94, +0.06 * rh * arch_m, 0.02, 0.02),
+            (0.50, 0.99, 0.92, +0.08 * rh * arch_m, 0.06, 0.08),
+            (0.76, 1.02, 0.86, -0.12 * rh,          0.18, 0.24),
+            (0.92, 0.88, 0.70, -0.28 * rh,          0.22, 0.16),
+            (1.00, 0.56, 0.40, -0.44 * rh,          0.12, 0.04),
         )
-        # Subtle outward axial roll (~10 deg) on the 5th pinky toe so it nestles organically against Toe 4
-        roll_rad = math.radians(10.0) if d_i == 4 else (math.radians(4.0) if d_i == 3 else 0.0)
+        # Subtle outward axial roll (~11 deg) on the 5th pinky toe so it nestles organically against Toe 4
+        roll_rad = math.radians(11.0) if d_i == 4 else (math.radians(4.5) if d_i == 3 else 0.0)
         cr_t, sr_t = math.cos(roll_rad), math.sin(roll_rad)
         prev_t = root_loop
         for st_i, (zf, rum, rhm, yoff, nflat, pbulg) in enumerate(stations_t):
             ring_t: List[int] = []
             z_cur = zb + zf * tlen
             u_cur = uc + zf * u_drift
-            y_ctr = sole_y + rh * 0.98 + yoff
+            y_ctr = sole_y + rh * 0.94 + yoff
             for (ku, ky) in coords_t:
                 du_loc = ku * ru * rum
                 if ky > 0.5:
@@ -578,13 +600,13 @@ def _append_studio_5toe_bare_foot(
                 if ky < -0.5:
                     py_c = max(sole_y, y_ctr + dy_r)
                 elif ky > 0.5:
-                    py_c = y_ctr + dy_r
+                    py_c = max(sole_y + rh * 0.18, y_ctr + dy_r)
                 else:
-                    py_c = max(sole_y + rh * 0.14, y_ctr + dy_r)
+                    py_c = max(sole_y + rh * 0.10, y_ctr + dy_r)
                 # Asymmetric rounded Hallux tip (slightly fuller medially, smoothly bevelled laterally)
                 z_asym = (-0.06 * tlen * max(0.0, ku)) if (d_i == 0 and st_i >= 3) else 0.0
                 pz_c = z_cur + z_asym + (0.045 * tlen if (st_i >= 3 and abs(ku) < 0.75) else 0.0)
-                ao_t = 0.86 if (st_i == 0 and abs(ku) > 0.8) else 1.0
+                ao_t = 0.92 if (st_i == 0 and abs(ku) > 0.8) else 1.0
                 ring_t.append(_add_v(px_u, py_c, pz_c, ao=ao_t, s_prof=0.96 if ky >= 0.0 else 1.04))
             for i in range(n_t):
                 j = (i + 1) % n_t
@@ -1251,6 +1273,7 @@ def _build_single_leg_and_shoe(
             s_b=s_b, f_b=f_b, toe_b=toe_b,
             uv_fn=_shoe_uv, zone_front="shoe_upper", zone_back="shoe_upper",
             vert_meta=vert_shoe_meta,
+            is_female=is_female,
         )
     else:
         sole_top_y = sole_y + lr * (0.19 if is_dress else 0.23)
@@ -3304,6 +3327,7 @@ def append_welded_bare_legs_and_feet_l0(
             toe_z=toe_z_root, ball_z=ball_z_root, heel_z=heel_z_root,
             s_b=s_b, f_b=f_b, toe_b=toe_b,
             uv_fn=uv_fn, zone_front="bare_leg_front", zone_back="bare_leg_back",
+            is_female=is_fem,
         )
 
     return float(sole_y)
