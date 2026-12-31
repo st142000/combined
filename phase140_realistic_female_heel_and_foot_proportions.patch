@@ -1,0 +1,135 @@
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -733,9 +733,9 @@
+     lh = max(lr * 4.0, float(leg_h))
+     ankle_h = lr * (0.95 if is_female else 0.94)
+     if is_female and not is_dress:
+-        # Phase 139: Studio-grade Pixar female foot proportions (~13.2% stature, 25/75 heel-toe split!)
+-        toe_z = max(lr * 2.28, lh * 0.214)
+-        heel_z = -max(lr * 0.85, lh * 0.079)
++        # Phase 140: Realistic female bare-foot 20/80 malleolar split (compact calcaneus heel ~26% ankle depth past Achilles!)
++        toe_z = max(lr * 2.44, lh * 0.228)
++        heel_z = -max(lr * 0.72, lh * 0.062)
+     else:
+         toe_z = max(lr * (2.55 if is_dress else 2.40), lh * (0.268 if is_dress else 0.252))
+         heel_z = -max(lr * (0.88 if is_dress else 0.86), lh * (0.092 if is_dress else 0.090))
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -255,18 +255,18 @@
+         _emit_q(b1, b2, m2, m1)
+         _emit_q(b2, b3, a1, m2)
+ 
+-    z_heel_back = heel_z * (0.95 if is_female else 0.93)
++    z_heel_back = heel_z * (0.94 if is_female else 0.93)
+     z_toe_max = toe_z * 0.96
+     z_ball_web = z_toe_max * 0.725
+-    # Phase 139: True Studio Anatomical Bean/Teardrop Footprint:
+-    # - Plump rounded calcaneus heel cushion (`w_heel`) -> sculpted concave medial arch waist (`w_mid_med`)
+-    #   & softly convex lateral 5th-metatarsal border (`w_mid_lat`) -> full anatomical ball (`W/L ~ 0.345-0.370`)!
++    # Phase 139 / 140: Realistic Human Female Bean/Teardrop Footprint:
++    # - Compact rounded calcaneus heel cushion (`w_heel`) -> sculpted concave medial arch waist (`w_mid_med`)
++    #   & softly convex lateral 5th-metatarsal border (`w_mid_lat`) -> balanced forefoot ball (`W/L ~ 0.34-0.36`)!
+     if is_female:
+-        w_heel = lr * 0.395
++        w_heel = lr * 0.388
+         w_mid_med = lr * 0.278
+-        w_mid_lat = lr * 0.520
+-        w_ball_med = lr * 0.585
+-        w_ball_lat = lr * 0.665
++        w_mid_lat = lr * 0.515
++        w_ball_med = lr * 0.580
++        w_ball_lat = lr * 0.658
+     else:
+         w_heel = lr * 0.415
+         w_mid_med = lr * 0.335
+@@ -365,43 +365,43 @@
+     instep_boost = 1.07 if is_female else 1.02
+     arch_peak = lr * (0.35 if is_female else 0.28)
+     foot_rings = [
+-        # Phase 139: Refined malleolar collar with crisp asymmetric ankle bones & concave Achilles tendon notch
++        # Phase 140: Realistic malleolar collar & smooth vertical Achilles-to-calcaneus flow (zero protruding heel hook!)
+         _add_foot_ring(
+             y_top=sole_y + lr * 0.95, z_top=z_a0 + lr * 0.04,
+             y_mid=sole_y + lr * 0.90, z_mid=-lr * 0.04,
+-            y_bot=sole_y + lr * 0.84, z_bot=z_heel_back * 0.50,
++            y_bot=sole_y + lr * 0.84, z_bot=z_heel_back * (0.60 if is_female else 0.52),
+             rx_med=rx_mal_m, rx_lat=rx_mal_l, w_shin=0.58,
+             dorsal_crown=0.03, malleoli=1.12, achilles_pinch=1.05, s_prof=0.08,
+         ),
+-        # Concave anterior talar flexure + slim posterior Achilles waist just above the rounded calcaneus bulb!
++        # Concave anterior talar flexure + smooth gentle Achilles insertion (no sharp backward kink!)
+         _add_foot_ring(
+             y_top=sole_y + lr * (0.71 * instep_boost), z_top=max(z_a0 + lr * 0.14, z_ball_web * 0.24),
+-            y_mid=sole_y + lr * 0.58, z_mid=z_heel_back * 0.10,
+-            y_bot=sole_y + lr * 0.44, z_bot=z_heel_back * 0.72,
++            y_mid=sole_y + lr * 0.58, z_mid=z_heel_back * 0.12,
++            y_bot=sole_y + lr * 0.45, z_bot=z_heel_back * (0.81 if is_female else 0.74),
+             rx_med=rx_tal_m, rx_lat=rx_tal_l, w_shin=0.28,
+-            dorsal_crown=0.07, lat_slope=0.08, malleoli=0.22, achilles_pinch=0.58, s_prof=0.22,
++            dorsal_crown=0.07, lat_slope=0.08, malleoli=0.22, achilles_pinch=0.52, s_prof=0.22,
+         ),
+-        # Bulbous posterior calcaneus heel curve projecting cleanly behind the Achilles tendon
++        # Compact, naturally rounded posterior calcaneus apex (`y_bot=+0.10*lr`, `z_bot=0.99*z_heel_back`)
+         _add_foot_ring(
+             y_top=sole_y + lr * (0.67 * instep_boost), z_top=max(z_a0 + lr * 0.34, z_ball_web * 0.38),
+-            y_mid=sole_y + lr * 0.38, z_mid=z_heel_back * 0.30,
+-            y_bot=sole_y + lr * 0.055, z_bot=z_heel_back * 1.04,
+-            rx_med=w_heel * 1.04, rx_lat=w_heel * 1.08, w_shin=0.08,
+-            dorsal_crown=0.12, lat_slope=0.14, flat_sole=0.78, s_prof=0.32,
++            y_mid=sole_y + lr * 0.37, z_mid=z_heel_back * 0.26,
++            y_bot=sole_y + lr * (0.095 if is_female else 0.060), z_bot=z_heel_back * (0.99 if is_female else 1.03),
++            rx_med=w_heel * 1.03, rx_lat=w_heel * 1.07, w_shin=0.08,
++            dorsal_crown=0.12, lat_slope=0.14, flat_sole=0.80, s_prof=0.32,
+         ),
+-        # Coplanar calcaneus plantar contact support loop #1 (locks L1 & L2 OpenSubdiv heel pad flush at `y=sole_y`!)
++        # Coplanar calcaneus plantar contact support loop #1 (rounds smoothly from back of heel onto `sole_y`!)
+         _add_foot_ring(
+             y_top=sole_y + lr * (0.65 * instep_boost), z_top=max(z_a0 + lr * 0.48, z_ball_web * 0.47),
+-            y_mid=sole_y + lr * 0.31, z_mid=z_heel_back * 0.16,
+-            y_bot=sole_y,             z_bot=z_heel_back * 0.78,
+-            rx_med=w_heel * 1.03, rx_lat=w_heel * 1.07, w_shin=0.02,
++            y_mid=sole_y + lr * 0.31, z_mid=z_heel_back * 0.14,
++            y_bot=sole_y,             z_bot=z_heel_back * 0.76,
++            rx_med=w_heel * 1.02, rx_lat=w_heel * 1.06, w_shin=0.02,
+             dorsal_crown=0.15, lat_slope=0.19, flat_sole=0.95, s_prof=0.42,
+         ),
+         # Coplanar calcaneus plantar contact support loop #2 + convex cuneiform instep dome!
+         _add_foot_ring(
+             y_top=sole_y + lr * (0.62 * instep_boost), z_top=max(z_a0 + lr * 0.62, z_ball_web * 0.57),
+             y_mid=sole_y + lr * 0.28, z_mid=z_heel_back * 0.02,
+-            y_bot=sole_y,             z_bot=z_heel_back * 0.36,
++            y_bot=sole_y,             z_bot=z_heel_back * 0.34,
+             rx_med=w_heel * 0.98, rx_lat=w_heel * 1.05, w_shin=0.0,
+             dorsal_crown=0.17, lat_slope=0.25, flat_sole=0.96, arch_lift=lr * 0.04, s_prof=0.52,
+         ),
+@@ -574,7 +574,7 @@
+         rh = toe_h_rad[d_i]
+         zb = toe_base_z[d_i]
+         tlen = toe_lengths[d_i]
+-        u_drift = ((0.06, 0.01, -0.04, -0.11, -0.18)[d_i] if is_female else (0.05, -0.02, -0.07, -0.12, -0.17)[d_i]) * ru
++        u_drift = ((0.05, 0.04, -0.07, -0.12, -0.19)[d_i] if is_female else (0.05, -0.02, -0.07, -0.12, -0.17)[d_i]) * ru
+         arch_m = 0.28 if d_i == 0 else (0.65 if d_i < 4 else 0.42)
+         stations_t = (
+             (0.24, 0.99, 0.95, +0.05 * rh * arch_m, 0.00, 0.04),
+diff --git a/tests/test_character_3d_foot_anatomy.py b/tests/test_character_3d_foot_anatomy.py
+--- a/tests/test_character_3d_foot_anatomy.py
++++ b/tests/test_character_3d_foot_anatomy.py
+@@ -469,6 +469,16 @@
+         assert float(tp[:, 1].max() - sole_y) >= min_h, f"Toe {d_i+1} distal bulb pinched flat ({tp[:,1].max()-sole_y:.2f}u < {min_h})"
+ 
+     rep = audit_hands_and_feet_proportions(bw)
++    # 5. Phase 140: Realistic compact heel overhang past Achilles (`<= 34%` of ankle AP depth & `17..23%` behind ankle center!)
++    ap_y = float(bh[BONE_INDEX["foot_R"], 1])
++    p_ank = v_loc[(v[:, 0] > 0.0) & (np.abs(v_loc[:, 1] - (ap_y - sole_y + lr * 0.25)) < 1.2)]
++    z_ank_b, z_ank_f = float(p_ank[:, 2].min()), float(p_ank[:, 2].max())
++    d_ank = max(1e-4, z_ank_f - z_ank_b)
++    heel_overhang = abs(z_min - z_ank_b)
++    heel_axis_pct = 100.0 * abs(z_min - 0.5 * (z_ank_b + z_ank_f)) / flen
++    assert heel_overhang <= d_ank * 0.34, f"Female heel protrudes too far behind Achilles ({heel_overhang:.2f}u = {100*heel_overhang/d_ank:.0f}% ankle depth)"
++    assert 17.0 <= heel_axis_pct <= 23.0, f"Female heel-to-foot-length split out of realistic human range ({heel_axis_pct:.1f}%)"
++
+     assert rep["foot"]["medial_arch_clearance"] >= 1.00
+     assert rep["nails"]["total_nails"] == 20
+     assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0

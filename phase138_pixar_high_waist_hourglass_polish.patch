@@ -1,0 +1,201 @@
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -2651,12 +2651,12 @@
+         zf_h, zb_h = 0.442, 0.482
+         zf_b, zb_b = 0.446, 0.486
+ 
+-    # Phase 134 / 135 / 137: Pixar female hourglass silhouette (distinct cinched waist + graceful hip curve)
++    # Phase 134 / 135 / 138: Pixar female high-waist hourglass silhouette (natural ribcage + cinched waist + smooth hip sweep)
+     if is_fem and not is_child:
+-        r_chest *= 0.975
+-        r_waist *= 0.900
+-        r_hip *= 1.102
+-        r_hem *= 1.088
++        r_chest *= 0.985
++        r_waist *= 0.905
++        r_hip *= 1.080
++        r_hem *= 1.068
+ 
+     # Apply independent Phase 2 torso proportion ratios relative to shoulder_width (already baked into sh_x_2d)
+     sh_mul = max(0.75, min(1.35, float(getattr(config, "shoulder_width", 1.0))))
+diff --git a/engine/characters/three_d/anatomy_profile.py b/engine/characters/three_d/anatomy_profile.py
+--- a/engine/characters/three_d/anatomy_profile.py
++++ b/engine/characters/three_d/anatomy_profile.py
+@@ -236,15 +236,16 @@
+         zf_sub_gl = zf_pel_base * 1.004
+         zf_thigh_hi = zf_pel_base * 0.990
+ 
+-    # Anchor lateral half-widths `rx(y)` (smooth hourglass waist -> iliac -> graceful female trochanter -> thigh flow)
+-    rx_axilla = sh_x_hyb * (0.885 if is_fem else 0.915) * cc_t
+-    rx_hip_full = hw_jeans * (1.082 if is_fem else 1.012)
+-    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.45 if is_fem else 0.36)
+-    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.79 if is_fem else 0.72)
+-    rx_weld = hw_jeans * (1.038 if is_fem else 0.985)
+-    rx_pel_hi = hw_jeans * (1.064 if is_fem else 1.002)
++    # Phase 138: High-set female hourglass waist -> early smooth iliac curve -> balanced trochanteric hip sweep
++    rx_axilla = sh_x_hyb * (0.925 if is_fem else 0.915) * cc_t
++    rx_hip_full = hw_jeans * (1.062 if is_fem else 1.012)
++    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.50 if is_fem else 0.36)
++    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.82 if is_fem else 0.72)
++    rx_weld = hw_jeans * (1.026 if is_fem else 0.985)
++    rx_pel_hi = hw_jeans * (1.048 if is_fem else 1.002)
+ 
+     # Knots in strictly increasing Y order (bottom -> top)
++    # Female natural anatomical waist sits higher (`-0.085*th`) right below the lower ribs, flowing smoothly into the iliac crest!
+     y_knots = (
+         -th * 0.660,
+         -th * 0.614,
+@@ -252,10 +253,10 @@
+         -th * 0.515,
+         -th * 0.480,
+         -th * 0.440,
+-        -th * 0.365,
+-        -th * 0.265,
+-        -th * 0.140,
+-        th * 0.060,
++        -th * (0.345 if is_fem else 0.365),
++        -th * (0.225 if is_fem else 0.265),
++        -th * (0.085 if is_fem else 0.140),
++        th * (0.070 if is_fem else 0.060),
+         float(axilla_y),
+     )
+     rx_y = (
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -1788,12 +1788,12 @@
+     z_jeans_f = min(float(rest.leg_r) * 1.48 * 1.016, hem_td_f * hem_turn * 0.915)
+     z_jeans_b = min(float(rest.leg_r) * 1.56 * 1.016, hem_td_b * hem_turn * 0.925)
+ 
+-    # Phase 135: True Pixar female hourglass taper (trim ribcage -> cinched waist -> full rounded iliac/hips)
+-    waist_taper = 0.93 if is_child else (0.775 if is_fem else 0.855)
+-    hw_chest_b = max(hw_chest * (0.90 if is_fem else 0.95), sh_x_hyb * (0.855 if is_fem else 0.88) * cc_t)
+-    hw_rib_b = hw_chest_b * (0.865 if is_fem else 0.925)
+-    hw_waist_b = min(hw_jeans * (0.81 if is_fem else 0.95), hw_chest_b * waist_taper)
+-    hw_iliac_b = min(hw_jeans * (1.00 if is_fem else 0.93), hw_waist_b * (1.16 if is_fem else 1.03))
++    # Phase 135 / 138: True Pixar female high-waist hourglass (natural ribcage -> crisp high waist -> early smooth iliac curve)
++    waist_taper = 0.93 if is_child else (0.770 if is_fem else 0.855)
++    hw_chest_b = max(hw_chest * (0.935 if is_fem else 0.95), sh_x_hyb * (0.905 if is_fem else 0.88) * cc_t)
++    hw_rib_b = hw_chest_b * (0.905 if is_fem else 0.925)
++    hw_waist_b = min(hw_jeans * (0.80 if is_fem else 0.95), hw_chest_b * waist_taper)
++    hw_iliac_b = min(hw_jeans * (0.99 if is_fem else 0.93), hw_waist_b * (1.18 if is_fem else 1.03))
+     hw_tuck_b = hw_jeans * 0.84
+     hw_bot_b = hw_jeans * 0.78
+ 
+@@ -1819,14 +1819,14 @@
+             chest_td_f, waist_td_f, waist_td_b, z_jeans_f, z_jeans_b,
+         )
+         _sp_specs = (
+-            (-th * 0.440, 0.00,   0.00),
+-            (-th * 0.365, 0.00,   0.10),
+-            (-th * 0.265, 0.00,   0.25),
+-            (-th * 0.140, 0.00,   0.44),
+-            (y_rib_low,   pec_r4, 0.64),
+-            (y_imf,       pec_r5, 0.70),
+-            (y_bust,      pec_r6, 0.75),
+-            (axilla_y,    pec_r7, 0.80),
++            (-th * 0.440,                        0.00,   0.00),
++            (-th * (0.345 if is_fem else 0.365), 0.00,   0.12 if is_fem else 0.10),
++            (-th * (0.225 if is_fem else 0.265), 0.00,   0.28 if is_fem else 0.25),
++            (-th * (0.085 if is_fem else 0.140), 0.00,   0.48 if is_fem else 0.44),
++            (y_rib_low,                          pec_r4, 0.64),
++            (y_imf,                              pec_r5, 0.70),
++            (y_bust,                             pec_r6, 0.75),
++            (axilla_y,                           pec_r7, 0.80),
+         )
+         torso_levels = []
+         torso_glute_amps = []
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -3026,7 +3026,7 @@
+     # Phase 104: Exact waist-to-pelvis cross-section parity (`exp_p = 2.14` matching `body.py:_torso_ring_16_coords`)
+     # + 3-ring D-shaped studio gluteus maximus dome + curved U-shaped perineal arch!
+     inv_p_pel = 2.0 / 2.14
+-    x_hip = hw_jeans * (1.080 if is_fem else 1.010)
++    x_hip = hw_jeans * (1.062 if is_fem else 1.010)
+     x_mid = max(x_hip * (0.072 if is_fem else 0.095), min(hip_x * (0.19 if is_fem else 0.24), x_hip * (0.095 if is_fem else 0.14)))
+     zf_hip = z_jeans_f * 0.968
+     zb_hip = z_jeans_b * 1.018
+diff --git a/tests/test_character_3d_sexual_dimorphism.py b/tests/test_character_3d_sexual_dimorphism.py
+--- a/tests/test_character_3d_sexual_dimorphism.py
++++ b/tests/test_character_3d_sexual_dimorphism.py
+@@ -178,8 +178,8 @@
+     assert 0.47 <= hip_frac <= 0.54, f"Female hip height fraction out of Pixar range: {hip_frac:.3f}"
+     assert 0.43 <= crotch_frac <= 0.50, f"Female crotch height fraction out of Pixar range: {crotch_frac:.3f}"
+ 
+-    # 2. Hourglass waist-to-hip ratio (`0.63..0.76`)
+-    m_waist = (r == 0) & (np.abs(v[:, 1] - (-th * 0.14)) < 2.8)
++    # 2. Hourglass waist-to-hip ratio (`0.63..0.76`, sampled at female high-waist `-0.085*th`)
++    m_waist = (r == 0) & (np.abs(v[:, 1] - (-th * 0.085)) < 2.8)
+     m_hip = ((r == 0) | (r == 6) | (r == 7)) & (np.abs(v[:, 1] - (-th * 0.51)) < 3.5)
+     w_waist = float(np.abs(v[m_waist, 0]).max())
+     w_hip = float(np.abs(v[m_hip, 0]).max())
+@@ -239,7 +239,7 @@
+     assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
+ 
+     # 2. Sleek sagittal waist (no forward epigastric bulge!) & Circumference WHR <= 0.725
+-    m_w = (r == 0) & (np.abs(v[:, 1] - (-th * 0.14)) < 2.8)
++    m_w = (r == 0) & (np.abs(v[:, 1] - (-th * 0.085)) < 2.8)
+     m_h = ((r == 0) | (r == 6) | (r == 7)) & (np.abs(v[:, 1] - (-th * 0.54)) < 3.5)
+     zf_w, zb_w = float(v[m_w, 2].max()), float(v[m_w, 2].min())
+     zf_h, zb_h = float(v[m_h, 2].max()), float(v[m_h, 2].min())
+@@ -271,3 +271,57 @@
+     assert 9.0 <= rep["hand_len_pct_stature"] <= 10.8, f"Female hand scale out of studio range: {rep['hand_len_pct_stature']}%"
+     assert rep["nails"]["total_nails"] == 20
+     assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0
++
++
++def test_phase138_pixar_high_waist_hourglass_silhouette() -> None:
++    """
++    Locks Phase 138 Pixar high-waist female hourglass silhouette on `woman_leader`:
++      1. Narrowest female waist sits cleanly high (`y_waist >= -0.125 * th`, eliminating elongated low-waist stalk!).
++      2. Visible ribcage-to-waist inward taper (`w_rib > w_waist + 1.5u`) instead of a flat vertical cylinder.
++      3. Early smooth iliac hip onset (`w_iliac > w_waist + 2.2u` at `-0.225 * th`).
++      4. Balanced natural hourglass width WHR (`0.65..0.72`) + exact Rest identity (`< 5e-3u`).
++    """
++    from dataclasses import replace
++
++    cfg_w = replace(CharacterPresets.woman_leader(), head_3d=True)
++    bw = build_bare_anatomical_body(cfg_w, subdiv_levels=1, include_legs=True)
++    assert bw.mesh.boundary_edges == 0 and bw.mesh.non_manifold_edges == 0
++
++    v = bw.mesh.sim_verts.astype(np.float64)
++    t = bw.mesh.sim_tris
++    r = bw.body_region_id
++    th = float(bw.mesh.rest_pose.torso_h)
++
++    vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
++
++    # Exact horizontal slice width profile across torso/pelvis
++    bm = (r == 0) | (r == 6) | (r == 7)
++    ts = t[bm[t[:, 0]] & bm[t[:, 1]] & bm[t[:, 2]]]
++    edges = np.vstack([ts[:, [0, 1]], ts[:, [1, 2]], ts[:, [2, 0]]])
++    p0, p1 = v[edges[:, 0]], v[edges[:, 1]]
++    ya, yb = p0[:, 1], p1[:, 1]
++
++    def _slice_w(y0: float) -> float:
++        cr = ((ya <= y0) & (yb >= y0)) | ((yb <= y0) & (ya >= y0))
++        dy = yb[cr] - ya[cr]
++        nz = np.abs(dy) > 1e-8
++        al = np.where(nz, (y0 - ya[cr]) / np.where(nz, dy, 1.0), 0.5)
++        xi = p0[cr, 0] + al * (p1[cr, 0] - p0[cr, 0])
++        return float(xi.max() - xi.min())
++
++    ys_w = np.linspace(-th * 0.24, th * 0.04, 29)
++    ws_w = np.array([_slice_w(float(yq)) for yq in ys_w])
++    i_min = int(np.argmin(ws_w))
++    y_waist_min = float(ys_w[i_min])
++    w_waist = float(ws_w[i_min])
++
++    w_rib = _slice_w(float(th * 0.14))
++    w_iliac = _slice_w(float(-th * 0.225))
++    w_hip = max(_slice_w(float(-th * f)) for f in (0.48, 0.51, 0.54, 0.57))
++
++    assert y_waist_min >= -th * 0.125, f"Female waist minimum still too low ({y_waist_min/th:.3f}*th < -0.125*th)"
++    assert w_rib > w_waist + 1.5, f"Upper ribcage lacks inward taper into waist ({w_rib:.2f}u vs {w_waist:.2f}u)"
++    assert w_iliac > w_waist + 2.2, f"Iliac hip curve starts too low ({w_iliac:.2f}u vs {w_waist:.2f}u)"
++    whr = w_waist / max(1e-4, w_hip)
++    assert 0.65 <= whr <= 0.725, f"Female hourglass WHR out of natural studio range: {whr:.3f}"

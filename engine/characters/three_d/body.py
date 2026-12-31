@@ -363,8 +363,8 @@ def _apply_studio_upper_torso_sculpt(
         # smooth rounded dome plateau, fuller curved lower pole & soft C2 inframammary crease!
         x_c = tw * (0.160 + 0.036 * bust_spacing)
         y_apex = th * (0.178 - 0.020 * bust_size + 0.014 * (bust_fullness - 0.50))
-        sig_up = th * (0.104 + 0.022 * bust_fullness)
-        sig_lo = th * (0.072 + 0.014 * bust_size)
+        sig_up = th * (0.106 + 0.022 * bust_fullness)
+        sig_lo = th * (0.082 + 0.014 * bust_size)
         sig_med = tw * (0.098 + 0.014 * bust_size)
         sig_lat = tw * (0.136 + 0.018 * bust_size)
 
@@ -404,13 +404,13 @@ def _apply_studio_upper_torso_sculpt(
         ))
         dz += (proj_z * 0.19) * g_tail * w_bust_band
 
-        # Soft curved Inframammary Fold (IMF) tuck beneath the lower pole (clean front-view shadow cue)
-        y_imf_c = (y_apex - sig_lo * 1.44) + th * 0.025 * np.minimum(1.8, ((ax_abs - x_c) / max(1e-4, tw * 0.135)) ** 2)
+        # Soft curved Inframammary Fold (IMF) tuck beneath the lower pole (silky L1/L2 transition)
+        y_imf_c = (y_apex - sig_lo * 1.42) + th * 0.025 * np.minimum(1.8, ((ax_abs - x_c) / max(1e-4, tw * 0.135)) ** 2)
         g_imf = (
-            np.exp(-0.5 * (((ax_abs - x_c) / max(1e-4, tw * 0.145)) ** 2))
-            * np.exp(-0.5 * (((y - y_imf_c) / max(1e-4, th * 0.044)) ** 2))
+            np.exp(-0.5 * (((ax_abs - x_c) / max(1e-4, tw * 0.150)) ** 2))
+            * np.exp(-0.5 * (((y - y_imf_c) / max(1e-4, th * 0.054)) ** 2))
         )
-        dz -= (td_base * (0.014 + 0.018 * bust_size)) * g_imf * w_med_sep * w_bust_band
+        dz -= (td_base * (0.011 + 0.015 * bust_size)) * g_imf * w_med_sep * w_bust_band
 
         # Gentle concave sternal valley separating left & right breasts cleanly
         g_stern_f = np.exp(-0.5 * (
@@ -1741,8 +1741,8 @@ def build_bare_anatomical_body(
     is_fem = (body_sex == "female") and (not is_child)
 
     # Anatomical glenohumeral ball center tucked cleanly inside the rounded shoulder dome
-    # Phase 134/135: Graceful narrower biacromial shoulder span on female builds
-    sh_x_hyb = float(sh_x_2d) * (0.892 if is_fem else 0.955)
+    # Phase 134/135/137: Graceful narrower biacromial shoulder span on female builds (~1.12x Idle shoulder/hip!)
+    sh_x_hyb = float(sh_x_2d) * (0.825 if is_fem else 0.955)
     sh_y_hyb = float(th) * (0.342 if is_fem else 0.348)
     for is_l_s, ck, uk, lk, hk, d_keys in (
         (
@@ -1788,12 +1788,12 @@ def build_bare_anatomical_body(
     z_jeans_f = min(float(rest.leg_r) * 1.48 * 1.016, hem_td_f * hem_turn * 0.915)
     z_jeans_b = min(float(rest.leg_r) * 1.56 * 1.016, hem_td_b * hem_turn * 0.925)
 
-    # Phase 135: True Pixar female hourglass taper (trim ribcage -> cinched waist -> full rounded iliac/hips)
-    waist_taper = 0.93 if is_child else (0.775 if is_fem else 0.855)
-    hw_chest_b = max(hw_chest * (0.90 if is_fem else 0.95), sh_x_hyb * (0.855 if is_fem else 0.88) * cc_t)
-    hw_rib_b = hw_chest_b * (0.865 if is_fem else 0.925)
-    hw_waist_b = min(hw_jeans * (0.81 if is_fem else 0.95), hw_chest_b * waist_taper)
-    hw_iliac_b = min(hw_jeans * (1.00 if is_fem else 0.93), hw_waist_b * (1.16 if is_fem else 1.03))
+    # Phase 135 / 138: True Pixar female high-waist hourglass (natural ribcage -> crisp high waist -> early smooth iliac curve)
+    waist_taper = 0.93 if is_child else (0.770 if is_fem else 0.855)
+    hw_chest_b = max(hw_chest * (0.935 if is_fem else 0.95), sh_x_hyb * (0.905 if is_fem else 0.88) * cc_t)
+    hw_rib_b = hw_chest_b * (0.905 if is_fem else 0.925)
+    hw_waist_b = min(hw_jeans * (0.80 if is_fem else 0.95), hw_chest_b * waist_taper)
+    hw_iliac_b = min(hw_jeans * (0.99 if is_fem else 0.93), hw_waist_b * (1.18 if is_fem else 1.03))
     hw_tuck_b = hw_jeans * 0.84
     hw_bot_b = hw_jeans * 0.78
 
@@ -1819,14 +1819,14 @@ def build_bare_anatomical_body(
             chest_td_f, waist_td_f, waist_td_b, z_jeans_f, z_jeans_b,
         )
         _sp_specs = (
-            (-th * 0.440, 0.00,   0.00),
-            (-th * 0.365, 0.00,   0.10),
-            (-th * 0.265, 0.00,   0.25),
-            (-th * 0.140, 0.00,   0.44),
-            (y_rib_low,   pec_r4, 0.64),
-            (y_imf,       pec_r5, 0.70),
-            (y_bust,      pec_r6, 0.75),
-            (axilla_y,    pec_r7, 0.80),
+            (-th * 0.440,                        0.00,   0.00),
+            (-th * (0.345 if is_fem else 0.365), 0.00,   0.12 if is_fem else 0.10),
+            (-th * (0.225 if is_fem else 0.265), 0.00,   0.28 if is_fem else 0.25),
+            (-th * (0.085 if is_fem else 0.140), 0.00,   0.48 if is_fem else 0.44),
+            (y_rib_low,                          pec_r4, 0.64),
+            (y_imf,                              pec_r5, 0.70),
+            (y_bust,                             pec_r6, 0.75),
+            (axilla_y,                           pec_r7, 0.80),
         )
         torso_levels = []
         torso_glute_amps = []
@@ -2041,7 +2041,7 @@ def build_bare_anatomical_body(
         nb_zc_eff = nk_zc_base
     y_trap = th * 0.490
     y_nk_base = th * 0.514
-    y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
+    y_nk_top = th * 0.500 + vis_neck + (0.095 if is_fem else 0.075) * float(scale_factor)
     y_nk_mid = 0.50 * (y_nk_base + y_nk_top)
     # Align cervical bone chain (`neck` + `head`) onto the exact lower cervical column center (`nb_zc_eff`)
     # so `neck` and `head` never shear in opposite directions during yaw (refined to exact C1 `portal_zc` when welded)!
@@ -2285,9 +2285,10 @@ def build_bare_anatomical_body(
         max_p_proj = max(float(np.dot(pt - sh_pos, ax)) for pt in portal_pts)
         d_delt = max(ul * 0.22, min(ul * 0.34, max_p_proj + ar * 0.28))
         delt_c = sh_pos + ax * d_delt
-        rt_d = ar * (1.01 + 0.04 * m_arm)
-        rb_d = ar * (0.88 + 0.018 * m_arm)
-        rz_d = ar * (0.94 + 0.025 * m_arm)
+        _fem_delt = 0.93 if is_fem else 1.00
+        rt_d = ar * (1.01 + 0.04 * m_arm) * _fem_delt
+        rb_d = ar * (0.88 + 0.018 * m_arm) * _fem_delt
+        rz_d = ar * (0.94 + 0.025 * m_arm) * (0.95 if is_fem else 1.00)
         delt_pts = [
             delt_c + up_v * (ku * (rt_d if ku >= 0.0 else rb_d)) + fwd_z * (kz * rz_d)
             for (ku, kz) in ang12

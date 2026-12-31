@@ -286,6 +286,7 @@ class SkeletonRestPose:
     bone_heads: np.ndarray  # (NUM_BONES, 3) float32 Y-UP
     bone_dirs: np.ndarray   # (NUM_BONES, 3) float32 unit aim axes at rest
     larm_len_raw: float = 0.0
+    hand_scale: float = 1.0
 
 
 @dataclass
@@ -661,16 +662,17 @@ def compute_head_center_y(rest: SkeletonRestPose) -> float:
     return chin_y + rest.head_h * 0.50
 
 
-def _compute_hand_width_wp(larm_len: float, arm_r_ref: float) -> float:
+def _compute_hand_width_wp(larm_len: float, arm_r_ref: float, hand_scale: float = 1.0) -> float:
     """Computes single rendered palm-width anchor W_p locked to wrist width and forearm length."""
     w_wrist_ren = (float(arm_r_ref) * 0.420) * 2.0 * 0.902
-    return float(0.65 * (1.68 * w_wrist_ren) + 0.35 * (0.382 * float(larm_len)))
+    return float((0.65 * (1.68 * w_wrist_ren) + 0.35 * (0.382 * float(larm_len))) * float(hand_scale))
 
 
 def _compute_hand_ref_radius(rest: "SkeletonRestPose", raw_arm_r: float) -> float:
     """Computes single arm-locked rendered palm-width anchor W_p from wrist thickness & forearm length."""
     ll_raw = float(rest.larm_len_raw) if float(rest.larm_len_raw) > 0.0 else float(rest.larm_len)
-    return _compute_hand_width_wp(ll_raw, float(raw_arm_r))
+    h_sc = float(getattr(rest, "hand_scale", 1.0))
+    return _compute_hand_width_wp(ll_raw, float(raw_arm_r), hand_scale=h_sc)
 
 
 def _resolve_3d_arm_muscle(config: Any) -> float:
@@ -729,11 +731,11 @@ def compute_foot_dimensions(
     """Returns unified `(ankle_h, toe_z, ball_z, heel_z)` (~14.5-16.2% stature, 25/75 heel-toe split)."""
     lr = float(leg_r)
     lh = max(lr * 4.0, float(leg_h))
-    ankle_h = lr * (0.93 if is_female else 0.94)
+    ankle_h = lr * (0.95 if is_female else 0.94)
     if is_female and not is_dress:
-        # Phase 136: Graceful Pixar female foot proportions (delicate length + tall sculpted instep arch!)
-        toe_z = max(lr * 2.12, lh * 0.198)
-        heel_z = -max(lr * 0.78, lh * 0.073)
+        # Phase 140: Realistic female bare-foot 20/80 malleolar split (compact calcaneus heel ~26% ankle depth past Achilles!)
+        toe_z = max(lr * 2.44, lh * 0.228)
+        heel_z = -max(lr * 0.72, lh * 0.062)
     else:
         toe_z = max(lr * (2.55 if is_dress else 2.40), lh * (0.268 if is_dress else 0.252))
         heel_z = -max(lr * (0.88 if is_dress else 0.86), lh * (0.092 if is_dress else 0.090))
@@ -769,8 +771,10 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
     # Phase 117 / Phase 135: Anatomical arm & leg segment lengths (graceful female arm reach & longer female legs)
     uarm_len = (0.332 if is_fem else 0.365) * sf * float(bp.get("arm_len", 1.0))
     larm_len_raw = (0.302 if is_fem else 0.335) * sf * float(bp.get("arm_len", 1.0))
+    # Phase 137: Keep female hand scale expressive (~9.4% stature) despite sleeker female wrist & forearm!
+    hand_scale_eff = 1.105 if is_fem else 1.0
     # Shift wrist boundary cleanly into proximal thumb heel (+delta_wri on forearm, -delta_wri on palm) keeping reach unchanged
-    W_p_raw = _compute_hand_width_wp(larm_len_raw, arm_r * 1.03)
+    W_p_raw = _compute_hand_width_wp(larm_len_raw, arm_r * 1.03, hand_scale=hand_scale_eff)
     palm_len_raw = 0.980 * W_p_raw
     delta_wri = 0.16 * palm_len_raw
     larm_len = larm_len_raw + delta_wri
@@ -908,7 +912,7 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
     _, _, _, hw_hem_r, hem_turn_r, _, _, _, _, _, _, _ = _compute_torso_profile_envelope(
         config, sh_x_2d_r, td_base_r, cc_t=1.055,
     )
-    hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else (0.446 if is_fem else 0.495))
+    hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else (0.440 if is_fem else 0.495))
     hip_y = -th * 0.44
     ap_y_est = hip_y - uleg_len - lleg_len
     shirt_s_r = getattr(config, "shirt_style", ShirtStyle.T_SHIRT) if config is not None else ShirtStyle.T_SHIRT
@@ -946,6 +950,7 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
         arm_r=arm_r, leg_r=leg_r, a_pose_deg=a_pose_deg,
         bone_heads=bone_heads, bone_dirs=bone_dirs,
         larm_len_raw=larm_len_raw,
+        hand_scale=hand_scale_eff,
     )
     sync_auxiliary_rest_bones(rest_out)
     return rest_out
@@ -2646,12 +2651,12 @@ def _compute_torso_profile_envelope(
         zf_h, zb_h = 0.442, 0.482
         zf_b, zb_b = 0.446, 0.486
 
-    # Phase 134 / 135: Pixar female hourglass silhouette (distinct cinched waist + fuller iliac/hip curve)
+    # Phase 134 / 135 / 138: Pixar female high-waist hourglass silhouette (natural ribcage + cinched waist + smooth hip sweep)
     if is_fem and not is_child:
-        r_chest *= 0.980
+        r_chest *= 0.985
         r_waist *= 0.905
-        r_hip *= 1.062
-        r_hem *= 1.052
+        r_hip *= 1.080
+        r_hem *= 1.068
 
     # Apply independent Phase 2 torso proportion ratios relative to shoulder_width (already baked into sh_x_2d)
     sh_mul = max(0.75, min(1.35, float(getattr(config, "shoulder_width", 1.0))))

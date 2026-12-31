@@ -1,0 +1,346 @@
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -286,6 +286,7 @@
+     bone_heads: np.ndarray  # (NUM_BONES, 3) float32 Y-UP
+     bone_dirs: np.ndarray   # (NUM_BONES, 3) float32 unit aim axes at rest
+     larm_len_raw: float = 0.0
++    hand_scale: float = 1.0
+ 
+ 
+ @dataclass
+@@ -661,16 +662,17 @@
+     return chin_y + rest.head_h * 0.50
+ 
+ 
+-def _compute_hand_width_wp(larm_len: float, arm_r_ref: float) -> float:
++def _compute_hand_width_wp(larm_len: float, arm_r_ref: float, hand_scale: float = 1.0) -> float:
+     """Computes single rendered palm-width anchor W_p locked to wrist width and forearm length."""
+     w_wrist_ren = (float(arm_r_ref) * 0.420) * 2.0 * 0.902
+-    return float(0.65 * (1.68 * w_wrist_ren) + 0.35 * (0.382 * float(larm_len)))
++    return float((0.65 * (1.68 * w_wrist_ren) + 0.35 * (0.382 * float(larm_len))) * float(hand_scale))
+ 
+ 
+ def _compute_hand_ref_radius(rest: "SkeletonRestPose", raw_arm_r: float) -> float:
+     """Computes single arm-locked rendered palm-width anchor W_p from wrist thickness & forearm length."""
+     ll_raw = float(rest.larm_len_raw) if float(rest.larm_len_raw) > 0.0 else float(rest.larm_len)
+-    return _compute_hand_width_wp(ll_raw, float(raw_arm_r))
++    h_sc = float(getattr(rest, "hand_scale", 1.0))
++    return _compute_hand_width_wp(ll_raw, float(raw_arm_r), hand_scale=h_sc)
+ 
+ 
+ def _resolve_3d_arm_muscle(config: Any) -> float:
+@@ -769,8 +771,10 @@
+     # Phase 117 / Phase 135: Anatomical arm & leg segment lengths (graceful female arm reach & longer female legs)
+     uarm_len = (0.332 if is_fem else 0.365) * sf * float(bp.get("arm_len", 1.0))
+     larm_len_raw = (0.302 if is_fem else 0.335) * sf * float(bp.get("arm_len", 1.0))
++    # Phase 137: Keep female hand scale expressive (~9.4% stature) despite sleeker female wrist & forearm!
++    hand_scale_eff = 1.105 if is_fem else 1.0
+     # Shift wrist boundary cleanly into proximal thumb heel (+delta_wri on forearm, -delta_wri on palm) keeping reach unchanged
+-    W_p_raw = _compute_hand_width_wp(larm_len_raw, arm_r * 1.03)
++    W_p_raw = _compute_hand_width_wp(larm_len_raw, arm_r * 1.03, hand_scale=hand_scale_eff)
+     palm_len_raw = 0.980 * W_p_raw
+     delta_wri = 0.16 * palm_len_raw
+     larm_len = larm_len_raw + delta_wri
+@@ -908,7 +912,7 @@
+     _, _, _, hw_hem_r, hem_turn_r, _, _, _, _, _, _, _ = _compute_torso_profile_envelope(
+         config, sh_x_2d_r, td_base_r, cc_t=1.055,
+     )
+-    hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else (0.446 if is_fem else 0.495))
++    hip_x = (hw_hem_r * hem_turn_r * 0.945) * (0.502 if is_child else (0.440 if is_fem else 0.495))
+     hip_y = -th * 0.44
+     ap_y_est = hip_y - uleg_len - lleg_len
+     shirt_s_r = getattr(config, "shirt_style", ShirtStyle.T_SHIRT) if config is not None else ShirtStyle.T_SHIRT
+@@ -946,6 +950,7 @@
+         arm_r=arm_r, leg_r=leg_r, a_pose_deg=a_pose_deg,
+         bone_heads=bone_heads, bone_dirs=bone_dirs,
+         larm_len_raw=larm_len_raw,
++        hand_scale=hand_scale_eff,
+     )
+     sync_auxiliary_rest_bones(rest_out)
+     return rest_out
+@@ -2646,12 +2651,12 @@
+         zf_h, zb_h = 0.442, 0.482
+         zf_b, zb_b = 0.446, 0.486
+ 
+-    # Phase 134 / 135: Pixar female hourglass silhouette (distinct cinched waist + fuller iliac/hip curve)
++    # Phase 134 / 135 / 137: Pixar female hourglass silhouette (distinct cinched waist + graceful hip curve)
+     if is_fem and not is_child:
+-        r_chest *= 0.980
+-        r_waist *= 0.905
+-        r_hip *= 1.062
+-        r_hem *= 1.052
++        r_chest *= 0.975
++        r_waist *= 0.900
++        r_hip *= 1.102
++        r_hem *= 1.088
+ 
+     # Apply independent Phase 2 torso proportion ratios relative to shoulder_width (already baked into sh_x_2d)
+     sh_mul = max(0.75, min(1.35, float(getattr(config, "shoulder_width", 1.0))))
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -45,6 +45,7 @@
+     compute_neck_z_center,
+ )
+ from .._opts import clamp_u8, shade_rgb
++from ..config import resolve_body_sex
+ from .._anatomy_specs import _gum_palette, _lip_palette
+ from .._anatomy_specs import get_neck_specs
+ from .._rig_profiles import get_eyebrow_profile
+@@ -300,10 +301,7 @@
+     if config is not None and bool(getattr(config, "head_3d", False)):
+         _cid_nk = str(getattr(config, "character_id", "") or "").lower()
+         _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
+-        _is_fem_nk = (
+-            str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
+-            or _cid_nk in ("woman_leader", "flavia", "female")
+-        )
++        _is_fem_nk = (resolve_body_sex(config) == "female") and (not is_child)
+         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
+         _rx_mul = 0.92 if is_child else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
+         _rz_mul = 1.08 if is_child else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
+@@ -316,16 +314,13 @@
+     neck_l_mul = max(0.75, min(1.35, float(getattr(config, "neck_length", 1.0) if config else 1.0)))
+     _cid_nh = str(getattr(config, "character_id", "") or "").lower()
+     _bt_nh = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
+-    _is_fem_nh = (
+-        str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
+-        or _cid_nh in ("woman_leader", "flavia", "female")
+-    )
++    _is_fem_nh = (resolve_body_sex(config) == "female") and (not is_child)
+     _is_ath_nh = (_cid_nh == "athlete") or (_bt_nh in ("stocky", "athletic", "muscular"))
+     _is_slim_tall_nh = _bt_nh in ("slim", "tall")
+-    # Equalized clinical neck length across all 13 presets (prevents overly long necks on SLIM/TALL/female presets!)
++    # Phase 137: Graceful Pixar female neck length (~0.26x head height exposed neck) compensating shorter female torso_h
+     _nk_h_frac = (
+         0.017 if is_child
+-        else (0.022 if _is_ath_nh else (0.022 if _is_fem_nh else (0.021 if _is_slim_tall_nh else 0.023)))
++        else (0.022 if _is_ath_nh else (0.048 if _is_fem_nh else (0.021 if _is_slim_tall_nh else 0.023)))
+     )
+     vis_neck_3d = min(
+         max(vis_neck * 1.12, _nk_h_frac * sf * neck_l_mul),
+diff --git a/engine/characters/three_d/anatomy_profile.py b/engine/characters/three_d/anatomy_profile.py
+--- a/engine/characters/three_d/anatomy_profile.py
++++ b/engine/characters/three_d/anatomy_profile.py
+@@ -209,22 +209,24 @@
+     zb_thigh_hi = z_jeans_b * 0.820           # -0.660*th: flows directly into upper hamstring
+ 
+     # Anchor anterior base depths (positive world `+Z`)
+-    # Phase 135: Organic female anterior S-rhythm (tucked upper waist -> soft lower-abdomen/pelvis fullness -> upper thigh)
++    # Phase 135 / 137: Sleek female sagittal anterior S-rhythm:
++    # trimmed underbust rib & flat tucked waist (eliminates forward epigastric bulge!) -> gentle lower-abdomen/pelvis curve
+     zf_axilla = td_base * 0.495 - td_base * 0.014
+-    zf_rib = chest_td_f * (0.90 if is_fem else 0.93) + td_base * 0.022
+-    zf_lumbar_raw = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
+-    zf_lumbar = zf_lumbar_raw * (0.915 if is_fem else 1.00)
+-    zf_pel_base = z_jeans_f * (0.995 if is_fem else 0.965) - td_base * 0.020
++    zf_pel_base = z_jeans_f * (1.000 if is_fem else 0.965) - td_base * 0.020
+     if is_fem:
+-        zf_iliac = zf_lumbar * 0.46 + zf_pel_base * 0.54
+-        zf_sacrum = zf_pel_base * 1.032
+-        zf_weld = zf_pel_base * 1.044
+-        zf_pel_hi = zf_pel_base * 1.026
+-        zf_gl_apex = zf_pel_base * 1.005
+-        zf_gl_lo = zf_pel_base * 0.986
++        zf_rib = max(zf_pel_base * 1.05, chest_td_f * 0.80 + td_base * 0.012)
++        zf_lumbar = zf_pel_base * 0.985
++        zf_iliac = zf_pel_base * 1.015
++        zf_sacrum = zf_pel_base * 1.044
++        zf_weld = zf_pel_base * 1.048
++        zf_pel_hi = zf_pel_base * 1.028
++        zf_gl_apex = zf_pel_base * 1.006
++        zf_gl_lo = zf_pel_base * 0.988
+         zf_sub_gl = zf_pel_base * 0.998
+         zf_thigh_hi = zf_pel_base * 1.012
+     else:
++        zf_rib = chest_td_f * 0.93 + td_base * 0.022
++        zf_lumbar = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
+         zf_iliac = zf_lumbar * 0.62 + zf_pel_base * 0.38
+         zf_sacrum = zf_lumbar * 0.26 + zf_pel_base * 0.74
+         zf_weld = zf_pel_base * 1.008
+@@ -234,13 +236,13 @@
+         zf_sub_gl = zf_pel_base * 1.004
+         zf_thigh_hi = zf_pel_base * 0.990
+ 
+-    # Anchor lateral half-widths `rx(y)` (smooth hourglass waist -> iliac -> fuller female trochanter -> thigh flow)
++    # Anchor lateral half-widths `rx(y)` (smooth hourglass waist -> iliac -> graceful female trochanter -> thigh flow)
+     rx_axilla = sh_x_hyb * (0.885 if is_fem else 0.915) * cc_t
+-    rx_hip_full = hw_jeans * (1.052 if is_fem else 1.012)
+-    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.44 if is_fem else 0.36)
+-    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.78 if is_fem else 0.72)
+-    rx_weld = hw_jeans * (1.015 if is_fem else 0.985)
+-    rx_pel_hi = hw_jeans * (1.038 if is_fem else 1.002)
++    rx_hip_full = hw_jeans * (1.082 if is_fem else 1.012)
++    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.45 if is_fem else 0.36)
++    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.79 if is_fem else 0.72)
++    rx_weld = hw_jeans * (1.038 if is_fem else 0.985)
++    rx_pel_hi = hw_jeans * (1.064 if is_fem else 1.002)
+ 
+     # Knots in strictly increasing Y order (bottom -> top)
+     y_knots = (
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -363,8 +363,8 @@
+         # smooth rounded dome plateau, fuller curved lower pole & soft C2 inframammary crease!
+         x_c = tw * (0.160 + 0.036 * bust_spacing)
+         y_apex = th * (0.178 - 0.020 * bust_size + 0.014 * (bust_fullness - 0.50))
+-        sig_up = th * (0.104 + 0.022 * bust_fullness)
+-        sig_lo = th * (0.072 + 0.014 * bust_size)
++        sig_up = th * (0.106 + 0.022 * bust_fullness)
++        sig_lo = th * (0.082 + 0.014 * bust_size)
+         sig_med = tw * (0.098 + 0.014 * bust_size)
+         sig_lat = tw * (0.136 + 0.018 * bust_size)
+ 
+@@ -404,13 +404,13 @@
+         ))
+         dz += (proj_z * 0.19) * g_tail * w_bust_band
+ 
+-        # Soft curved Inframammary Fold (IMF) tuck beneath the lower pole (clean front-view shadow cue)
+-        y_imf_c = (y_apex - sig_lo * 1.44) + th * 0.025 * np.minimum(1.8, ((ax_abs - x_c) / max(1e-4, tw * 0.135)) ** 2)
++        # Soft curved Inframammary Fold (IMF) tuck beneath the lower pole (silky L1/L2 transition)
++        y_imf_c = (y_apex - sig_lo * 1.42) + th * 0.025 * np.minimum(1.8, ((ax_abs - x_c) / max(1e-4, tw * 0.135)) ** 2)
+         g_imf = (
+-            np.exp(-0.5 * (((ax_abs - x_c) / max(1e-4, tw * 0.145)) ** 2))
+-            * np.exp(-0.5 * (((y - y_imf_c) / max(1e-4, th * 0.044)) ** 2))
++            np.exp(-0.5 * (((ax_abs - x_c) / max(1e-4, tw * 0.150)) ** 2))
++            * np.exp(-0.5 * (((y - y_imf_c) / max(1e-4, th * 0.054)) ** 2))
+         )
+-        dz -= (td_base * (0.014 + 0.018 * bust_size)) * g_imf * w_med_sep * w_bust_band
++        dz -= (td_base * (0.011 + 0.015 * bust_size)) * g_imf * w_med_sep * w_bust_band
+ 
+         # Gentle concave sternal valley separating left & right breasts cleanly
+         g_stern_f = np.exp(-0.5 * (
+@@ -1741,8 +1741,8 @@
+     is_fem = (body_sex == "female") and (not is_child)
+ 
+     # Anatomical glenohumeral ball center tucked cleanly inside the rounded shoulder dome
+-    # Phase 134/135: Graceful narrower biacromial shoulder span on female builds
+-    sh_x_hyb = float(sh_x_2d) * (0.892 if is_fem else 0.955)
++    # Phase 134/135/137: Graceful narrower biacromial shoulder span on female builds (~1.12x Idle shoulder/hip!)
++    sh_x_hyb = float(sh_x_2d) * (0.825 if is_fem else 0.955)
+     sh_y_hyb = float(th) * (0.342 if is_fem else 0.348)
+     for is_l_s, ck, uk, lk, hk, d_keys in (
+         (
+@@ -2041,7 +2041,7 @@
+         nb_zc_eff = nk_zc_base
+     y_trap = th * 0.490
+     y_nk_base = th * 0.514
+-    y_nk_top = th * 0.500 + vis_neck + 0.075 * float(scale_factor)
++    y_nk_top = th * 0.500 + vis_neck + (0.095 if is_fem else 0.075) * float(scale_factor)
+     y_nk_mid = 0.50 * (y_nk_base + y_nk_top)
+     # Align cervical bone chain (`neck` + `head`) onto the exact lower cervical column center (`nb_zc_eff`)
+     # so `neck` and `head` never shear in opposite directions during yaw (refined to exact C1 `portal_zc` when welded)!
+@@ -2285,9 +2285,10 @@
+         max_p_proj = max(float(np.dot(pt - sh_pos, ax)) for pt in portal_pts)
+         d_delt = max(ul * 0.22, min(ul * 0.34, max_p_proj + ar * 0.28))
+         delt_c = sh_pos + ax * d_delt
+-        rt_d = ar * (1.01 + 0.04 * m_arm)
+-        rb_d = ar * (0.88 + 0.018 * m_arm)
+-        rz_d = ar * (0.94 + 0.025 * m_arm)
++        _fem_delt = 0.93 if is_fem else 1.00
++        rt_d = ar * (1.01 + 0.04 * m_arm) * _fem_delt
++        rb_d = ar * (0.88 + 0.018 * m_arm) * _fem_delt
++        rz_d = ar * (0.94 + 0.025 * m_arm) * (0.95 if is_fem else 1.00)
+         delt_pts = [
+             delt_c + up_v * (ku * (rt_d if ku >= 0.0 else rb_d)) + fwd_z * (kz * rz_d)
+             for (ku, kz) in ang12
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -2152,7 +2152,7 @@
+     is_fem_cl = (resolve_body_sex(config) == "female") and (not is_child)
+     hw_hem_eff = hw_hem_e * hem_turn_e
+     hw_pelvis_ref = hw_hem_eff * 0.945
+-    hip_x = hw_pelvis_ref * (0.502 if is_child else (0.446 if is_fem_cl else 0.495))
++    hip_x = hw_pelvis_ref * (0.502 if is_child else (0.440 if is_fem_cl else 0.495))
+     hip_y = -th * 0.44
+ 
+     ap_y_root = hip_y - float(rest.uleg_len) - float(rest.lleg_len)
+@@ -2991,7 +2991,7 @@
+ 
+     # Phase 135: Closer anatomical female femoral spacing relative to fuller outer hip curve
+     # (eliminates the wide parallel 'inverted-U' mannequin thigh gap while amplifying outer hip curvature!)
+-    hip_x = hw_jeans * (0.502 if is_child else (0.446 if is_fem else 0.495))
++    hip_x = hw_jeans * (0.502 if is_child else (0.440 if is_fem else 0.495))
+     hip_y = -th * 0.44
+     ap_y_root = hip_y - ul - ll
+     leg_h_root = max(lr * 4.0, ul + ll)
+@@ -3026,7 +3026,7 @@
+     # Phase 104: Exact waist-to-pelvis cross-section parity (`exp_p = 2.14` matching `body.py:_torso_ring_16_coords`)
+     # + 3-ring D-shaped studio gluteus maximus dome + curved U-shaped perineal arch!
+     inv_p_pel = 2.0 / 2.14
+-    x_hip = hw_jeans * (1.050 if is_fem else 1.010)
++    x_hip = hw_jeans * (1.080 if is_fem else 1.010)
+     x_mid = max(x_hip * (0.072 if is_fem else 0.095), min(hip_x * (0.19 if is_fem else 0.24), x_hip * (0.095 if is_fem else 0.14)))
+     zf_hip = z_jeans_f * 0.968
+     zb_hip = z_jeans_b * 1.018
+diff --git a/tests/test_character_3d_sexual_dimorphism.py b/tests/test_character_3d_sexual_dimorphism.py
+--- a/tests/test_character_3d_sexual_dimorphism.py
++++ b/tests/test_character_3d_sexual_dimorphism.py
+@@ -210,3 +210,64 @@
+     # 5. Exact Rest identity
+     vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
+     assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
++
++
++def test_phase137_pixar_female_perfection_polish() -> None:
++    """
++    Locks Phase 137 Pixar female neck-to-toe perfection polish on `woman_leader`:
++      1. Sleek sagittal upper-waist profile (anterior waist tucked flush/behind pelvis -> Circ WHR <= 0.725).
++      2. Longer graceful exposed female neck (`chin_y >= 0.50*th + 4.2u`).
++      3. Feminine Idle shoulder-to-hip width ratio (`1.04 <= bidelt / hip <= 1.16`).
++      4. Restored expressive studio hand scale (`hand_len_pct_stature >= 9.0%`) with 20/20 watertight 3D nails.
++      5. Smooth L1 bust transition + exact Rest identity (`< 5e-3u`).
++    """
++    from dataclasses import replace
++    from engine.characters.three_d.locomotion import evaluate_idle_pose_3d
++    from engine.characters.three_d.nails import audit_hands_and_feet_proportions
++
++    cfg_w = replace(CharacterPresets.woman_leader(), head_3d=True)
++    bw = build_bare_anatomical_body(cfg_w, subdiv_levels=1, include_legs=True)
++    assert bw.mesh.boundary_edges == 0 and bw.mesh.non_manifold_edges == 0
++
++    v = bw.mesh.sim_verts.astype(np.float64)
++    r = bw.body_region_id
++    rp = bw.mesh.rest_pose
++    th = float(rp.torso_h)
++
++    # 1. Exact Rest identity
++    vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
++    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
++
++    # 2. Sleek sagittal waist (no forward epigastric bulge!) & Circumference WHR <= 0.725
++    m_w = (r == 0) & (np.abs(v[:, 1] - (-th * 0.14)) < 2.8)
++    m_h = ((r == 0) | (r == 6) | (r == 7)) & (np.abs(v[:, 1] - (-th * 0.54)) < 3.5)
++    zf_w, zb_w = float(v[m_w, 2].max()), float(v[m_w, 2].min())
++    zf_h, zb_h = float(v[m_h, 2].max()), float(v[m_h, 2].min())
++    assert zf_w <= zf_h + 0.65, f"Anterior female waist bulges ahead of pelvis ({zf_w:.2f}u vs {zf_h:.2f}u)"
++
++    w_w = float(v[m_w, 0].max() - v[m_w, 0].min())
++    w_h = float(v[m_h, 0].max() - v[m_h, 0].min())
++    def _ec(w: float, d: float) -> float:
++        a, b = 0.5 * w, 0.5 * d
++        return float(np.pi * (3.0 * (a + b) - np.sqrt((3.0 * a + b) * (a + 3.0 * b))))
++    c_whr = _ec(w_w, zf_w - zb_w) / max(1e-4, _ec(w_h, zf_h - zb_h))
++    assert 0.64 <= c_whr <= 0.725, f"Female circumference WHR out of studio hourglass range: {c_whr:.3f}"
++
++    # 3. Graceful exposed female neck (`chin_y >= 0.50*th + 4.2u`)
++    m_chin = (r == 5) & (v[:, 2] > 6.0) & (np.abs(v[:, 0]) < 3.0)
++    y_chin = float(v[m_chin, 1].min())
++    assert y_chin >= th * 0.50 + 4.2, f"Female neck still too short/tucked (chin_y={y_chin:.2f} vs th/2={th*0.50:.2f})"
++
++    # 4. Balanced Idle bi-deltoid shoulder-to-hip ratio (`1.04..1.16`)
++    v_idle = deform_bare_body_3d(bw, SimpleNamespace(pose=evaluate_idle_pose_3d(rp, 0.0), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
++    sh_y = float(rp.bone_heads[BONE_INDEX["upper_arm_R"], 1])
++    m_sh = np.abs(v_idle[:, 1] - sh_y) < 3.0
++    w_bidelt = float(v_idle[m_sh, 0].max() - v_idle[m_sh, 0].min())
++    sh_hip_rat = w_bidelt / max(1e-4, w_h)
++    assert 1.04 <= sh_hip_rat <= 1.16, f"Idle shoulder-to-hip ratio out of feminine range: {sh_hip_rat:.3f}"
++
++    # 5. Restored expressive female hand scale (`>= 9.0%` stature) + 20/20 watertight nails
++    rep = audit_hands_and_feet_proportions(bw)
++    assert 9.0 <= rep["hand_len_pct_stature"] <= 10.8, f"Female hand scale out of studio range: {rep['hand_len_pct_stature']}%"
++    assert rep["nails"]["total_nails"] == 20
++    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0

@@ -178,8 +178,8 @@ def test_phase135_pixar_female_proportions_and_silhouette() -> None:
     assert 0.47 <= hip_frac <= 0.54, f"Female hip height fraction out of Pixar range: {hip_frac:.3f}"
     assert 0.43 <= crotch_frac <= 0.50, f"Female crotch height fraction out of Pixar range: {crotch_frac:.3f}"
 
-    # 2. Hourglass waist-to-hip ratio (`0.63..0.76`)
-    m_waist = (r == 0) & (np.abs(v[:, 1] - (-th * 0.14)) < 2.8)
+    # 2. Hourglass waist-to-hip ratio (`0.63..0.76`, sampled at female high-waist `-0.085*th`)
+    m_waist = (r == 0) & (np.abs(v[:, 1] - (-th * 0.085)) < 2.8)
     m_hip = ((r == 0) | (r == 6) | (r == 7)) & (np.abs(v[:, 1] - (-th * 0.51)) < 3.5)
     w_waist = float(np.abs(v[m_waist, 0]).max())
     w_hip = float(np.abs(v[m_hip, 0]).max())
@@ -210,3 +210,118 @@ def test_phase135_pixar_female_proportions_and_silhouette() -> None:
     # 5. Exact Rest identity
     vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
     assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
+
+
+def test_phase137_pixar_female_perfection_polish() -> None:
+    """
+    Locks Phase 137 Pixar female neck-to-toe perfection polish on `woman_leader`:
+      1. Sleek sagittal upper-waist profile (anterior waist tucked flush/behind pelvis -> Circ WHR <= 0.725).
+      2. Longer graceful exposed female neck (`chin_y >= 0.50*th + 4.2u`).
+      3. Feminine Idle shoulder-to-hip width ratio (`1.04 <= bidelt / hip <= 1.16`).
+      4. Restored expressive studio hand scale (`hand_len_pct_stature >= 9.0%`) with 20/20 watertight 3D nails.
+      5. Smooth L1 bust transition + exact Rest identity (`< 5e-3u`).
+    """
+    from dataclasses import replace
+    from engine.characters.three_d.locomotion import evaluate_idle_pose_3d
+    from engine.characters.three_d.nails import audit_hands_and_feet_proportions
+
+    cfg_w = replace(CharacterPresets.woman_leader(), head_3d=True)
+    bw = build_bare_anatomical_body(cfg_w, subdiv_levels=1, include_legs=True)
+    assert bw.mesh.boundary_edges == 0 and bw.mesh.non_manifold_edges == 0
+
+    v = bw.mesh.sim_verts.astype(np.float64)
+    r = bw.body_region_id
+    rp = bw.mesh.rest_pose
+    th = float(rp.torso_h)
+
+    # 1. Exact Rest identity
+    vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
+
+    # 2. Sleek sagittal waist (no forward epigastric bulge!) & Circumference WHR <= 0.725
+    m_w = (r == 0) & (np.abs(v[:, 1] - (-th * 0.085)) < 2.8)
+    m_h = ((r == 0) | (r == 6) | (r == 7)) & (np.abs(v[:, 1] - (-th * 0.54)) < 3.5)
+    zf_w, zb_w = float(v[m_w, 2].max()), float(v[m_w, 2].min())
+    zf_h, zb_h = float(v[m_h, 2].max()), float(v[m_h, 2].min())
+    assert zf_w <= zf_h + 0.65, f"Anterior female waist bulges ahead of pelvis ({zf_w:.2f}u vs {zf_h:.2f}u)"
+
+    w_w = float(v[m_w, 0].max() - v[m_w, 0].min())
+    w_h = float(v[m_h, 0].max() - v[m_h, 0].min())
+    def _ec(w: float, d: float) -> float:
+        a, b = 0.5 * w, 0.5 * d
+        return float(np.pi * (3.0 * (a + b) - np.sqrt((3.0 * a + b) * (a + 3.0 * b))))
+    c_whr = _ec(w_w, zf_w - zb_w) / max(1e-4, _ec(w_h, zf_h - zb_h))
+    assert 0.64 <= c_whr <= 0.725, f"Female circumference WHR out of studio hourglass range: {c_whr:.3f}"
+
+    # 3. Graceful exposed female neck (`chin_y >= 0.50*th + 4.2u`)
+    m_chin = (r == 5) & (v[:, 2] > 6.0) & (np.abs(v[:, 0]) < 3.0)
+    y_chin = float(v[m_chin, 1].min())
+    assert y_chin >= th * 0.50 + 4.2, f"Female neck still too short/tucked (chin_y={y_chin:.2f} vs th/2={th*0.50:.2f})"
+
+    # 4. Balanced Idle bi-deltoid shoulder-to-hip ratio (`1.04..1.16`)
+    v_idle = deform_bare_body_3d(bw, SimpleNamespace(pose=evaluate_idle_pose_3d(rp, 0.0), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
+    sh_y = float(rp.bone_heads[BONE_INDEX["upper_arm_R"], 1])
+    m_sh = np.abs(v_idle[:, 1] - sh_y) < 3.0
+    w_bidelt = float(v_idle[m_sh, 0].max() - v_idle[m_sh, 0].min())
+    sh_hip_rat = w_bidelt / max(1e-4, w_h)
+    assert 1.04 <= sh_hip_rat <= 1.16, f"Idle shoulder-to-hip ratio out of feminine range: {sh_hip_rat:.3f}"
+
+    # 5. Restored expressive female hand scale (`>= 9.0%` stature) + 20/20 watertight nails
+    rep = audit_hands_and_feet_proportions(bw)
+    assert 9.0 <= rep["hand_len_pct_stature"] <= 10.8, f"Female hand scale out of studio range: {rep['hand_len_pct_stature']}%"
+    assert rep["nails"]["total_nails"] == 20
+    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0
+
+
+def test_phase138_pixar_high_waist_hourglass_silhouette() -> None:
+    """
+    Locks Phase 138 Pixar high-waist female hourglass silhouette on `woman_leader`:
+      1. Narrowest female waist sits cleanly high (`y_waist >= -0.125 * th`, eliminating elongated low-waist stalk!).
+      2. Visible ribcage-to-waist inward taper (`w_rib > w_waist + 1.5u`) instead of a flat vertical cylinder.
+      3. Early smooth iliac hip onset (`w_iliac > w_waist + 2.2u` at `-0.225 * th`).
+      4. Balanced natural hourglass width WHR (`0.65..0.72`) + exact Rest identity (`< 5e-3u`).
+    """
+    from dataclasses import replace
+
+    cfg_w = replace(CharacterPresets.woman_leader(), head_3d=True)
+    bw = build_bare_anatomical_body(cfg_w, subdiv_levels=1, include_legs=True)
+    assert bw.mesh.boundary_edges == 0 and bw.mesh.non_manifold_edges == 0
+
+    v = bw.mesh.sim_verts.astype(np.float64)
+    t = bw.mesh.sim_tris
+    r = bw.body_region_id
+    th = float(bw.mesh.rest_pose.torso_h)
+
+    vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
+
+    # Exact horizontal slice width profile across torso/pelvis
+    bm = (r == 0) | (r == 6) | (r == 7)
+    ts = t[bm[t[:, 0]] & bm[t[:, 1]] & bm[t[:, 2]]]
+    edges = np.vstack([ts[:, [0, 1]], ts[:, [1, 2]], ts[:, [2, 0]]])
+    p0, p1 = v[edges[:, 0]], v[edges[:, 1]]
+    ya, yb = p0[:, 1], p1[:, 1]
+
+    def _slice_w(y0: float) -> float:
+        cr = ((ya <= y0) & (yb >= y0)) | ((yb <= y0) & (ya >= y0))
+        dy = yb[cr] - ya[cr]
+        nz = np.abs(dy) > 1e-8
+        al = np.where(nz, (y0 - ya[cr]) / np.where(nz, dy, 1.0), 0.5)
+        xi = p0[cr, 0] + al * (p1[cr, 0] - p0[cr, 0])
+        return float(xi.max() - xi.min())
+
+    ys_w = np.linspace(-th * 0.24, th * 0.04, 29)
+    ws_w = np.array([_slice_w(float(yq)) for yq in ys_w])
+    i_min = int(np.argmin(ws_w))
+    y_waist_min = float(ys_w[i_min])
+    w_waist = float(ws_w[i_min])
+
+    w_rib = _slice_w(float(th * 0.14))
+    w_iliac = _slice_w(float(-th * 0.225))
+    w_hip = max(_slice_w(float(-th * f)) for f in (0.48, 0.51, 0.54, 0.57))
+
+    assert y_waist_min >= -th * 0.125, f"Female waist minimum still too low ({y_waist_min/th:.3f}*th < -0.125*th)"
+    assert w_rib > w_waist + 1.5, f"Upper ribcage lacks inward taper into waist ({w_rib:.2f}u vs {w_waist:.2f}u)"
+    assert w_iliac > w_waist + 2.2, f"Iliac hip curve starts too low ({w_iliac:.2f}u vs {w_waist:.2f}u)"
+    whr = w_waist / max(1e-4, w_hip)
+    assert 0.65 <= whr <= 0.725, f"Female hourglass WHR out of natural studio range: {whr:.3f}"

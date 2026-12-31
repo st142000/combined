@@ -209,22 +209,24 @@ def build_anatomical_profile_spline(
     zb_thigh_hi = z_jeans_b * 0.820           # -0.660*th: flows directly into upper hamstring
 
     # Anchor anterior base depths (positive world `+Z`)
-    # Phase 135: Organic female anterior S-rhythm (tucked upper waist -> soft lower-abdomen/pelvis fullness -> upper thigh)
+    # Phase 135 / 137: Sleek female sagittal anterior S-rhythm:
+    # trimmed underbust rib & flat tucked waist (eliminates forward epigastric bulge!) -> gentle lower-abdomen/pelvis curve
     zf_axilla = td_base * 0.495 - td_base * 0.014
-    zf_rib = chest_td_f * (0.90 if is_fem else 0.93) + td_base * 0.022
-    zf_lumbar_raw = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
-    zf_lumbar = zf_lumbar_raw * (0.915 if is_fem else 1.00)
-    zf_pel_base = z_jeans_f * (0.995 if is_fem else 0.965) - td_base * 0.020
+    zf_pel_base = z_jeans_f * (1.000 if is_fem else 0.965) - td_base * 0.020
     if is_fem:
-        zf_iliac = zf_lumbar * 0.46 + zf_pel_base * 0.54
-        zf_sacrum = zf_pel_base * 1.032
-        zf_weld = zf_pel_base * 1.044
-        zf_pel_hi = zf_pel_base * 1.026
-        zf_gl_apex = zf_pel_base * 1.005
-        zf_gl_lo = zf_pel_base * 0.986
+        zf_rib = max(zf_pel_base * 1.05, chest_td_f * 0.80 + td_base * 0.012)
+        zf_lumbar = zf_pel_base * 0.985
+        zf_iliac = zf_pel_base * 1.015
+        zf_sacrum = zf_pel_base * 1.044
+        zf_weld = zf_pel_base * 1.048
+        zf_pel_hi = zf_pel_base * 1.028
+        zf_gl_apex = zf_pel_base * 1.006
+        zf_gl_lo = zf_pel_base * 0.988
         zf_sub_gl = zf_pel_base * 0.998
         zf_thigh_hi = zf_pel_base * 1.012
     else:
+        zf_rib = chest_td_f * 0.93 + td_base * 0.022
+        zf_lumbar = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
         zf_iliac = zf_lumbar * 0.62 + zf_pel_base * 0.38
         zf_sacrum = zf_lumbar * 0.26 + zf_pel_base * 0.74
         zf_weld = zf_pel_base * 1.008
@@ -234,15 +236,16 @@ def build_anatomical_profile_spline(
         zf_sub_gl = zf_pel_base * 1.004
         zf_thigh_hi = zf_pel_base * 0.990
 
-    # Anchor lateral half-widths `rx(y)` (smooth hourglass waist -> iliac -> fuller female trochanter -> thigh flow)
-    rx_axilla = sh_x_hyb * (0.885 if is_fem else 0.915) * cc_t
-    rx_hip_full = hw_jeans * (1.052 if is_fem else 1.012)
-    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.44 if is_fem else 0.36)
-    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.78 if is_fem else 0.72)
-    rx_weld = hw_jeans * (1.015 if is_fem else 0.985)
-    rx_pel_hi = hw_jeans * (1.038 if is_fem else 1.002)
+    # Phase 138: High-set female hourglass waist -> early smooth iliac curve -> balanced trochanteric hip sweep
+    rx_axilla = sh_x_hyb * (0.925 if is_fem else 0.915) * cc_t
+    rx_hip_full = hw_jeans * (1.062 if is_fem else 1.012)
+    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.50 if is_fem else 0.36)
+    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.82 if is_fem else 0.72)
+    rx_weld = hw_jeans * (1.026 if is_fem else 0.985)
+    rx_pel_hi = hw_jeans * (1.048 if is_fem else 1.002)
 
     # Knots in strictly increasing Y order (bottom -> top)
+    # Female natural anatomical waist sits higher (`-0.085*th`) right below the lower ribs, flowing smoothly into the iliac crest!
     y_knots = (
         -th * 0.660,
         -th * 0.614,
@@ -250,10 +253,10 @@ def build_anatomical_profile_spline(
         -th * 0.515,
         -th * 0.480,
         -th * 0.440,
-        -th * 0.365,
-        -th * 0.265,
-        -th * 0.140,
-        th * 0.060,
+        -th * (0.345 if is_fem else 0.365),
+        -th * (0.225 if is_fem else 0.265),
+        -th * (0.085 if is_fem else 0.140),
+        th * (0.070 if is_fem else 0.060),
         float(axilla_y),
     )
     rx_y = (

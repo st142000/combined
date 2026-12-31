@@ -45,6 +45,7 @@ from .manifold import (
     compute_neck_z_center,
 )
 from .._opts import clamp_u8, shade_rgb
+from ..config import resolve_body_sex
 from .._anatomy_specs import _gum_palette, _lip_palette
 from .._anatomy_specs import get_neck_specs
 from .._rig_profiles import get_eyebrow_profile
@@ -300,10 +301,7 @@ def compute_head_landmark_specs(
     if config is not None and bool(getattr(config, "head_3d", False)):
         _cid_nk = str(getattr(config, "character_id", "") or "").lower()
         _bt_nk = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
-        _is_fem_nk = (
-            str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
-            or _cid_nk in ("woman_leader", "flavia", "female")
-        )
+        _is_fem_nk = (resolve_body_sex(config) == "female") and (not is_child)
         _is_ath_nk = (_cid_nk == "athlete") or (_bt_nk in ("stocky", "athletic", "muscular"))
         _rx_mul = 0.92 if is_child else (1.02 if _is_ath_nk else (0.94 if _is_fem_nk else 0.97))
         _rz_mul = 1.08 if is_child else (1.14 if _is_ath_nk else (1.08 if _is_fem_nk else 1.13))
@@ -316,16 +314,13 @@ def compute_head_landmark_specs(
     neck_l_mul = max(0.75, min(1.35, float(getattr(config, "neck_length", 1.0) if config else 1.0)))
     _cid_nh = str(getattr(config, "character_id", "") or "").lower()
     _bt_nh = str(getattr(getattr(config, "body_type", None), "value", "")).lower()
-    _is_fem_nh = (
-        str(getattr(config, "gender", "")).lower() in ("female", "woman", "f")
-        or _cid_nh in ("woman_leader", "flavia", "female")
-    )
+    _is_fem_nh = (resolve_body_sex(config) == "female") and (not is_child)
     _is_ath_nh = (_cid_nh == "athlete") or (_bt_nh in ("stocky", "athletic", "muscular"))
     _is_slim_tall_nh = _bt_nh in ("slim", "tall")
-    # Equalized clinical neck length across all 13 presets (prevents overly long necks on SLIM/TALL/female presets!)
+    # Phase 137: Graceful Pixar female neck length (~0.26x head height exposed neck) compensating shorter female torso_h
     _nk_h_frac = (
         0.017 if is_child
-        else (0.022 if _is_ath_nh else (0.022 if _is_fem_nh else (0.021 if _is_slim_tall_nh else 0.023)))
+        else (0.022 if _is_ath_nh else (0.048 if _is_fem_nh else (0.021 if _is_slim_tall_nh else 0.023)))
     )
     vis_neck_3d = min(
         max(vis_neck * 1.12, _nk_h_frac * sf * neck_l_mul),

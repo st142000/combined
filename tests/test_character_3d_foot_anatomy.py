@@ -398,6 +398,87 @@ def test_phase136_pixar_studio_bare_feet_overhaul() -> None:
     assert rep["foot"]["n_toes_detected"] == 5
     assert rep["foot"]["floor_contact_err"] < 0.05
     assert rep["foot"]["medial_arch_clearance"] >= 0.90
-    assert 0.25 <= rep["foot"]["ball_width_to_foot_len"] <= 0.34
+    assert 0.25 <= rep["foot"]["ball_width_to_foot_len"] <= 0.39
+    assert rep["nails"]["total_nails"] == 20
+    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0
+
+
+def test_phase139_pixar_studio_bare_feet_perfection() -> None:
+    """
+    Locks Phase 139 Pixar Studio-Grade Bare Foot Perfection on `woman_leader`:
+      1. Grounded weight-bearing tripod: calcaneus heel pad (`y_min <= 0.14u`), lateral 5th-metatarsal border
+         (`y_min <= 0.10u`), forefoot ball, and all 5 distal toe pads flush with `sole_y` (eliminates floating heel!).
+      2. True anatomical female bean/teardrop footprint (`W/L in [0.325..0.385]`, `Heel/Ball in [0.60..0.72]`,
+         sculpted medial arch clearance `>= 1.00u`, foot length `12.6..13.8%` stature).
+      3. Broad rounded Back-view calcaneus cushion (`w_heel @ y=0.35u >= 0.72 * w_heel @ y=2.5u`, zero egg-tip pinch!).
+      4. Plump rounded distal toe bulbs (Hallux tip height `>= 1.9u`, lesser toes `>= 1.05u`, zero flat spatula tips)
+         with snug cohesive interdigital gaps, 20/20 watertight 3D nails, and exact Rest identity (`< 5e-3u`).
+    """
+    from engine.characters.three_d.nails import _cluster_foot_toes, audit_hands_and_feet_proportions
+
+    cfg_w = replace(CharacterPresets.woman_leader(), head_3d=True)
+    bw = build_bare_anatomical_body(cfg_w, subdiv_levels=1, include_legs=True)
+    m = bw.mesh
+    rp = m.rest_pose
+    v = m.sim_verts.astype(np.float64)
+    t1 = m.sim_tris
+    bh = rp.bone_heads.astype(np.float64)
+    sole_y = float(bh[BONE_INDEX["root"], 1])
+    hx_r = float(bh[BONE_INDEX["foot_R"], 0])
+    lr = float(rp.leg_r)
+    stature = float(v[:, 1].max() - sole_y)
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v, axis=1))) < 5e-3
+
+    v_loc = v.copy()
+    v_loc[:, 0] -= hx_r
+    v_loc[:, 1] -= sole_y
+    pf = v_loc[(v[:, 0] > 0.0) & (v_loc[:, 1] < lr * 1.45)]
+    z_min, z_max = float(pf[:, 2].min()), float(pf[:, 2].max())
+    flen = max(1e-4, z_max - z_min)
+
+    sl_hl = pf[(pf[:, 2] >= z_min + 0.12 * flen) & (pf[:, 2] <= z_min + 0.24 * flen)]
+    sl_lat = pf[(pf[:, 2] >= z_min + 0.28 * flen) & (pf[:, 2] <= z_min + 0.65 * flen) & (pf[:, 0] > 0.5)]
+    assert float(sl_hl[:, 1].min()) <= 0.14, f"Heel still hovering off floor ({sl_hl[:,1].min():.3f}u > 0.14u)"
+    assert float(sl_lat[:, 1].min()) <= 0.10, f"Lateral sole border hovering off floor ({sl_lat[:,1].min():.3f}u > 0.10u)"
+
+    sl_bk03 = pf[(pf[:, 2] < 1.5) & (np.abs(pf[:, 1] - 0.35) < 0.35)]
+    sl_bk25 = pf[(pf[:, 2] < 1.5) & (np.abs(pf[:, 1] - 2.5) < 0.5)]
+    w_bk03 = float(sl_bk03[:, 0].max() - sl_bk03[:, 0].min())
+    w_bk25 = float(sl_bk25[:, 0].max() - sl_bk25[:, 0].min())
+    assert w_bk03 >= w_bk25 * 0.72, f"Back-view heel pad still pinched like an egg tip ({w_bk03:.2f}u / {w_bk25:.2f}u)"
+
+    sl_ball = pf[(pf[:, 2] >= z_min + 0.65 * flen) & (pf[:, 2] <= z_min + 0.78 * flen)]
+    sl_heel_pad = pf[(pf[:, 2] < z_min + 0.25 * flen) & (pf[:, 1] < lr * 0.45)]
+    w_ball = float(sl_ball[:, 0].max() - sl_ball[:, 0].min())
+    w_heel = float(sl_heel_pad[:, 0].max() - sl_heel_pad[:, 0].min())
+    assert 12.6 <= (100.0 * flen / stature) <= 13.8, f"Female foot length % stature out of studio range: {100*flen/stature:.2f}%"
+    assert 0.325 <= (w_ball / flen) <= 0.385, f"Female ball W/L out of anatomical bean range: {w_ball/flen:.3f}"
+    assert 0.60 <= (w_heel / w_ball) <= 0.72, f"Female heel/ball ratio out of studio range: {w_heel/w_ball:.3f}"
+
+    comps = _cluster_foot_toes(v, t1, rp, is_left=False)
+    assert len(comps) == 5
+    for d_i, c in enumerate(comps):
+        pts = v[np.unique(t1[c].reshape(-1))]
+        z0_t, z1_t = float(pts[:, 2].min()), float(pts[:, 2].max())
+        tp = pts[pts[:, 2] >= z1_t - 0.18 * max(0.5, z1_t - z0_t)]
+        assert float(tp[:, 1].min() - sole_y) < 0.06, f"Toe {d_i+1} curling off floor"
+        min_h = 1.90 if d_i == 0 else 1.05
+        assert float(tp[:, 1].max() - sole_y) >= min_h, f"Toe {d_i+1} distal bulb pinched flat ({tp[:,1].max()-sole_y:.2f}u < {min_h})"
+
+    rep = audit_hands_and_feet_proportions(bw)
+    # 5. Phase 140: Realistic compact heel overhang past Achilles (`<= 34%` of ankle AP depth & `17..23%` behind ankle center!)
+    ap_y = float(bh[BONE_INDEX["foot_R"], 1])
+    p_ank = v_loc[(v[:, 0] > 0.0) & (np.abs(v_loc[:, 1] - (ap_y - sole_y + lr * 0.25)) < 1.2)]
+    z_ank_b, z_ank_f = float(p_ank[:, 2].min()), float(p_ank[:, 2].max())
+    d_ank = max(1e-4, z_ank_f - z_ank_b)
+    heel_overhang = abs(z_min - z_ank_b)
+    heel_axis_pct = 100.0 * abs(z_min - 0.5 * (z_ank_b + z_ank_f)) / flen
+    assert heel_overhang <= d_ank * 0.34, f"Female heel protrudes too far behind Achilles ({heel_overhang:.2f}u = {100*heel_overhang/d_ank:.0f}% ankle depth)"
+    assert 17.0 <= heel_axis_pct <= 23.0, f"Female heel-to-foot-length split out of realistic human range ({heel_axis_pct:.1f}%)"
+
+    assert rep["foot"]["medial_arch_clearance"] >= 1.00
     assert rep["nails"]["total_nails"] == 20
     assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0
