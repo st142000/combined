@@ -26,7 +26,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from engine.utils.jit import jit_fast
-from .manifold import BONE_INDEX, SkeletonRestPose, _arm_ring_frame
+from .manifold import BONE_INDEX, SkeletonRestPose, _arm_ring_frame, _hand_ring_frame
 from .pose import axis_angle_to_quat, euler_xyz_to_quat, normalize_quat, quat_conj, quat_mul
 
 
@@ -789,7 +789,7 @@ def build_body_rbf_psd_data(
         b_tip_t = BONE_INDEX[f"thumb_tip_{sfx_th}"]
         p_cmc = rest_pose.bone_heads[b_cmc_t].astype(np.float64)
         p_mcp = rest_pose.bone_heads[b_mcp_t].astype(np.float64)
-        ax_h_r, up_h_r, fwd_h_r = _arm_ring_frame(rest_pose.bone_dirs[b_hd_t], is_l_th)
+        ax_h_r, up_h_r, fwd_h_r = _hand_ring_frame(rest_pose.bone_dirs[b_hd_t], is_l_th)
         d_cmc = rest_pose.bone_dirs[b_cmc_t].astype(np.float64)
         d_cmc /= max(1e-6, float(np.linalg.norm(d_cmc)))
         e_op = fwd_h_r * 0.65 - up_h_r * 0.76

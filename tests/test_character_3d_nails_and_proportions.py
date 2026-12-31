@@ -142,7 +142,9 @@ def test_phase112b_wide_studio_nail_proportions() -> None:
         d_len = float(np.linalg.norm(p_dip - p_pip)) / seg_span
         v_dig = (breg == 4) & (np.sum(np.where(m.bone_ids == b_tip, m.bone_weights, 0.0), axis=1) > 0.48)
         pts_d, nrm_d = bv[v_dig], bn[v_dig]
-        d_ref = np.array([0.0, 0.62, -0.78]) if dname == "thumb" else np.array([0.0, 0.0, -1.0])
+        from engine.characters.three_d.manifold import _hand_ring_frame
+        _, up_h_t, fwd_h_t = _hand_ring_frame(rp.bone_dirs[BONE_INDEX["hand_R"]], is_left=False)
+        d_ref = (0.62 * up_h_t - 0.78 * fwd_h_t) if dname == "thumb" else (-fwd_h_t)
         d_ref -= d_dir * float(np.dot(d_ref, d_dir))
         d_ref /= np.linalg.norm(d_ref)
         fr_d = frac_anchor + ((pts_d - p_dip[None, :]) @ d_dir) / d_len

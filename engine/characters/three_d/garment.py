@@ -30,6 +30,7 @@ from .manifold import (
     WatertightHumanoidData,
     _QuadCageBuilder,
     _arm_ring_frame,
+    _forearm_pronation_frame,
     _compile_quad_manifold_data,
     _compute_torso_profile_envelope,
     _resolve_effective_shirt_style,
@@ -1456,10 +1457,15 @@ def build_garment_shell(
                     out_w[larm_b] = w_pair * frac_eff
                 return out_w
 
+            elb_pt_g = sh_pos + ax * ul
             for c_pt, rt_s, rb_s, rz_s, w_st, teth_s, grav_s, ao_s, is_lin, u_ov, is_low_z in long_stations:
+                s_fa_g = float(np.dot(c_pt - elb_pt_g, ax))
+                u_pr_g = max(0.0, min(1.0, s_fa_g / max(1e-4, 0.88 * ll)))
+                p_pr_g = u_pr_g * u_pr_g * (3.0 - 2.0 * u_pr_g)
+                _, up_sg, fwd_sg = _forearm_pronation_frame(ax, is_l, p_pr_g)
                 ring_s = [
                     _add_gvert(
-                        c_pt + up_v * (ku * (rt_s if ku >= 0.0 else rb_s)) + fwd_z * (kz * rz_s),
+                        c_pt + up_sg * (ku * (rt_s if ku >= 0.0 else rb_s)) + fwd_sg * (kz * rz_s),
                         _asym_slv_weights(w_st, kz),
                         teth_s,
                         ao_s,

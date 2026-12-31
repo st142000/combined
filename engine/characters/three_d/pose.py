@@ -21,6 +21,7 @@ import numpy as np
 
 from .manifold import (
     BONE_INDEX,
+    _hand_ring_frame,
     BONE_NAMES,
     BONE_PARENT_IDS,
     BONE_TOPO_ORDER,
@@ -222,9 +223,7 @@ def _thumb_joint_basis(rest: SkeletonRestPose, bone_name: str, is_left: bool) ->
     ax_b /= max(1e-6, float(np.linalg.norm(ax_b)))
     ax_h = np.asarray(rest.bone_dirs[BONE_INDEX[f"hand_{sfx}"]], dtype=np.float64)
     ax_h /= max(1e-6, float(np.linalg.norm(ax_h)))
-    fwd_w = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-    up_h = np.cross(fwd_w, ax_h) * (-1.0 if is_left else 1.0)
-    up_h /= max(1e-6, float(np.linalg.norm(up_h)))
+    _, up_h, fwd_w = _hand_ring_frame(ax_h, is_left)
     e_pal = fwd_w - ax_b * float(np.dot(fwd_w, ax_b))
     e_pal /= max(1e-6, float(np.linalg.norm(e_pal)))
     e_uln = -up_h + ax_b * float(np.dot(up_h, ax_b))

@@ -141,14 +141,11 @@ def test_phase111_studio_hand_and_foot_digit_spacing() -> None:
     assert m.boundary_edges == 0 and m.non_manifold_edges == 0
 
     # 1. Hand inter-finger gaps: strictly positive (no clipping) AND tight/uniform (`<= 0.42u`, spread `<= 0.14u`)
+    from engine.characters.three_d.manifold import _hand_ring_frame
+
     p_el = bh[BONE_INDEX["lower_arm_R"]]
     p_wr = bh[BONE_INDEX["hand_R"]]
-    ax = p_wr - p_el
-    ax /= np.linalg.norm(ax)
-    up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
-    up_v /= np.linalg.norm(up_v)
-    if up_v[1] < 0.0:
-        up_v = -up_v
+    ax, up_v, _ = _hand_ring_frame(p_wr - p_el, is_left=False)
 
     f_spans: list[tuple[float, float, float]] = []
     for dg in ("index", "middle", "ring", "pinky"):

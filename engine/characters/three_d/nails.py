@@ -39,7 +39,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from engine.utils.jit import jit_fast
-from .manifold import BONE_INDEX, SkeletonRestPose, compute_foot_dimensions
+from .manifold import BONE_INDEX, SkeletonRestPose, _hand_ring_frame, compute_foot_dimensions
 from .skinning import compute_normals_numba
 
 
@@ -603,8 +603,9 @@ def build_nails_3d(
             nrm_d = bn[v_dig_m]
             fr_d = frac_anchor + ((pts_d - p_dip[None, :]) @ d_dir) / d_len
 
-            # Phase 117: Match 50-deg pronated thumb dorsal bed (`~[0.0, +0.62, -0.78]` in world/arm frame)
-            d_ref = np.array([0.0, 0.62, -0.78], dtype=np.float64) if dname == "thumb" else np.array([0.0, 0.0, -1.0], dtype=np.float64)
+            # Phase 117 / 141: Match dorsal bed & 50-deg canted thumb dorsal bed in mid-pronated hand bind frame
+            _, up_h_n, fwd_h_n = _hand_ring_frame(rp.bone_dirs[BONE_INDEX[f"hand{sfx}"]], is_l)
+            d_ref = (0.62 * up_h_n - 0.78 * fwd_h_n) if dname == "thumb" else (-fwd_h_n)
             d_ref -= d_dir * float(np.dot(d_ref, d_dir))
             d_ref /= max(1e-6, float(np.linalg.norm(d_ref)))
 
@@ -927,15 +928,10 @@ def audit_hands_and_feet_proportions(body: Any) -> Dict[str, Any]:
     sole_y = float(bh[BONE_INDEX["root"], 1])
     stature = max(50.0, float(v0[:, 1].max() - sole_y))
 
-    # ── Hand Proportions (Right Hand) ──
+    # ── Hand Proportions (Right Hand, Phase 141 mid-pronated basis) ──
     p_el = bh[BONE_INDEX["lower_arm_R"]]
     p_wr = bh[BONE_INDEX["hand_R"]]
-    ax = p_wr - p_el
-    ax /= max(1e-6, float(np.linalg.norm(ax)))
-    up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
-    up_v /= max(1e-6, float(np.linalg.norm(up_v)))
-    if up_v[1] < 0.0:
-        up_v = -up_v
+    ax, up_v, _ = _hand_ring_frame(p_wr - p_el, is_left=False)
 
     rh_v = v0[r == 4]
     h_ax_vals = (rh_v - p_wr[None, :]) @ ax

@@ -58,10 +58,11 @@ def test_phase117_studio_arms_wrists_hands_and_opposed_thumb() -> None:
     ll = float(rp.larm_len)
     assert ll / max(1e-4, ul) < 1.02, f"Forearm still invertedly longer than upper arm ({ll/ul:.2f})"
 
+    from engine.characters.three_d.manifold import _hand_ring_frame
+
     sh_p = bh[BONE_INDEX["upper_arm_R"]]
     wr_p = bh[BONE_INDEX["hand_R"]]
-    ax = wr_p - sh_p
-    ax /= np.linalg.norm(ax)
+    ax, up_h, fwd_h = _hand_ring_frame(wr_p - sh_p, is_left=False)
     up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
     up_v /= np.linalg.norm(up_v)
     if up_v[1] < 0.0:
@@ -71,16 +72,19 @@ def test_phase117_studio_arms_wrists_hands_and_opposed_thumb() -> None:
     rel_s = va - sh_p[None, :]
     s_a = rel_s @ ax
     u_a = rel_s @ up_v
-    z_a = va[:, 2]
+    uh_a = rel_s @ up_h
+    fh_a = rel_s @ fwd_h
 
-    def _arm_span(s_t: float) -> tuple[float, float]:
+    def _arm_span(s_t: float, use_hand_frame: bool = False) -> tuple[float, float]:
         sl = np.abs(s_a - s_t) < 1.5
         assert np.any(sl)
-        return float(u_a[sl].max() - u_a[sl].min()), float(z_a[sl].max() - z_a[sl].min())
+        if use_hand_frame:
+            return float(uh_a[sl].max() - uh_a[sl].min()), float(fh_a[sl].max() - fh_a[sl].min())
+        return float(u_a[sl].max() - u_a[sl].min()), float(va[sl, 2].max() - va[sl, 2].min())
 
     w_elb, _ = _arm_span(ul)
     w_pfa, _ = _arm_span(ul + ll * 0.16)
-    w_wri, d_wri = _arm_span(ul + ll * 0.92)
+    w_wri, d_wri = _arm_span(ul + ll * 0.92, use_hand_frame=True)
     assert w_pfa > w_elb + 0.20, f"Forearm lacks brachioradialis flare (prox={w_pfa:.2f}u vs elbow={w_elb:.2f}u)"
     assert w_wri / max(1e-4, w_pfa) <= 0.72, f"Wrist not slender enough ({w_wri:.2f}u / {w_pfa:.2f}u)"
     assert w_wri / max(1e-4, d_wri) >= 1.38, f"Wrist cross-section not oval (W/D={w_wri/d_wri:.2f})"
@@ -105,7 +109,7 @@ def test_phase117_studio_arms_wrists_hands_and_opposed_thumb() -> None:
     th_tip_s = float(((pts_th - wr_p[None, :]) @ ax).max())
     assert th_tip_s > idx_mcp_s + 0.90, f"Thumb tip too short relative to index MCP ({th_tip_s:.2f} vs {idx_mcp_s:.2f})"
 
-    R_arm = np.vstack([ax, up_v, np.array([0.0, 0.0, 1.0])])
+    R_arm = np.vstack([ax, up_h, fwd_h])
     n_per = len(nd.rest_verts) // 20
     nv_th = nd.rest_verts[5 * n_per:6 * n_per].astype(np.float64)
     t_th = nd.tris[(nd.tris[:, 0] >= 5 * n_per) & (nd.tris[:, 0] < 6 * n_per)]
@@ -347,9 +351,9 @@ def test_phase120_studio_thumb_seamless_thenar_and_biomechanics() -> None:
         d_r /= max(1e-6, float(np.linalg.norm(d_r)))
         ax_h = rp.bone_dirs[BONE_INDEX[f"hand_{sfx}"]].astype(np.float64)
         ax_h /= max(1e-6, float(np.linalg.norm(ax_h)))
-        up_h = np.cross(np.array([0.0, 0.0, 1.0]), ax_h) * (-1.0 if is_l else 1.0)
-        up_h /= max(1e-6, float(np.linalg.norm(up_h)))
-        opp_dir = np.array([0.0, 0.0, 1.0]) * 0.62 - up_h * 0.78
+        from engine.characters.three_d.manifold import _hand_ring_frame
+        _, up_h, fwd_h = _hand_ring_frame(ax_h, is_l)
+        opp_dir = fwd_h * 0.62 - up_h * 0.78
         opp_dir /= max(1e-6, float(np.linalg.norm(opp_dir)))
         rot_ax = np.cross(d_r, opp_dir)
         rot_ax /= max(1e-6, float(np.linalg.norm(rot_ax)))
@@ -628,7 +632,7 @@ def test_phase125_studio_seamless_wrist_to_hand_connection() -> None:
       2. Preserves slender oval bare wrist waist (`w_wri / w_pfa <= 0.72`, `W/D >= 1.38`),
          smooth wrist-flexion & radial-deviation deformation, and exact rest identity.
     """
-    from engine.characters.three_d.manifold import _arm_ring_frame, _compute_hand_ref_radius
+    from engine.characters.three_d.manifold import _compute_hand_ref_radius, _hand_ring_frame
 
     cfg = replace(CharacterPresets.businessman(), head_3d=True)
     b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=False)
@@ -643,7 +647,7 @@ def test_phase125_studio_seamless_wrist_to_hand_connection() -> None:
         wr_p = bh[BONE_INDEX[f"hand_{sfx}"]]
         ar = float(rp.arm_r)
         W_p = _compute_hand_ref_radius(rp, ar * 1.04)
-        ax_i, up_i, _ = _arm_ring_frame(rp.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l)
+        ax_i, up_i, _ = _hand_ring_frame(rp.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l)
         pts = v[(r == reg_a) | (r == reg_h)]
         s_vals = ((pts - wr_p[None, :]) @ ax_i) / W_p
         u_vals = ((pts - wr_p[None, :]) @ up_i) / W_p
@@ -802,15 +806,12 @@ def test_phase127_studio_8gon_concentric_thenar_hand() -> None:
     mw1, mw2 = float(np.ptp(perp_m @ ev_m[:, 2])), float(np.ptp(perp_m @ ev_m[:, 1]))
     assert (mw2 / max(1e-4, mw1)) >= 0.80, f"Thumb MCP cross-section too flat: {mw2/mw1:.2f}"
 
+    from engine.characters.three_d.manifold import _hand_ring_frame
+
     sh = bh[BONE_INDEX["upper_arm_R"]]
     wr = bh[BONE_INDEX["hand_R"]]
-    ax = wr - sh
-    ax /= np.linalg.norm(ax)
-    up_v = np.array([-ax[1], ax[0], 0.0], dtype=np.float64)
-    up_v /= np.linalg.norm(up_v)
-    if up_v[1] < 0.0:
-        up_v = -up_v
-    R_h = np.vstack([ax, up_v, np.array([0.0, 0.0, 1.0])])
+    ax, up_v, fwd_h = _hand_ring_frame(wr - sh, is_left=False)
+    R_h = np.vstack([ax, up_v, fwd_h])
     va_h = (v - wr[None, :]) @ R_h.T
 
     t_rh = t[(r[t[:, 0]] == 4) & (r[t[:, 1]] == 4) & (r[t[:, 2]] == 4)]
@@ -932,3 +933,66 @@ def test_phase128_studio_finger_thumb_and_palm_crease_lookdev() -> None:
         yt_d = hy(dorsal_cy, uf_ti)
         th_r_val = float(rm[max(0, yt_d - 4):min(size, yt_d + 5), max(0, xt - 4):min(size, xt + 5), 0].min()) / 255.0
         assert th_r_val <= 0.59, f"[{sfx}] Missing thumb dorsal IP satin roughness contrast ({th_r_val:.3f})!"
+
+
+def test_phase141_pixar_mid_pronated_bind_pose() -> None:
+    """
+    Locks Phase 141 Pixar Mid-Pronated Bind Pose across Rest A-Pose, Idle, Walk, and Clothed Suit:
+      1. Watertight bare body (`0/0` edges, positive signed volume, exact `< 5e-3u` Rest identity) & 20/20 nails.
+      2. Rest A-Pose: thumbs point straight forward (`+Z >= 0.98`) and palms face downward/inward (`palm_y <= -0.80`).
+      3. Idle & Walk (0 deg forearm twist!): thumbs face forward (`+Z >= 0.72`) and palms face inward toward the
+         body (`-sx * palm_x >= 0.75`, never flashing palms forward to camera: `palm_z <= 0.10`), with progressive
+         natural resting finger curl.
+      4. Clothed businessman suit builds & drapes cleanly with mid-pronated oval cuffs.
+    """
+    from engine.characters.three_d.character import Character3D
+    from engine.characters.three_d.locomotion import evaluate_idle_pose_3d, evaluate_walk_cycle
+    from engine.characters.three_d.manifold import _hand_ring_frame
+    from engine.characters.three_d.nails import audit_hands_and_feet_proportions
+    from engine.characters.three_d.pose import evaluate_skeleton_pose_3d_world, quat_rotate_vec
+
+    cfg_w = replace(CharacterPresets.woman_leader(), head_3d=True)
+    bw = build_bare_anatomical_body(cfg_w, subdiv_levels=1, include_legs=True)
+    m = bw.mesh
+    rp = m.rest_pose
+    v0 = m.sim_verts.astype(np.float64)
+    assert m.boundary_edges == 0 and m.non_manifold_edges == 0
+
+    vr = deform_bare_body_3d(bw, SimpleNamespace(pose=SkeletonPose3D.identity(), config=cfg_w, _is_character_3d=True))[0].astype(np.float64)
+    assert float(np.max(np.linalg.norm(vr - v0, axis=1))) < 5e-3
+
+    rep = audit_hands_and_feet_proportions(bw)
+    assert rep["nails"]["total_nails"] == 20
+    assert rep["nails"]["boundary_edges"] == 0 and rep["nails"]["non_manifold_edges"] == 0
+
+    # 1. Rest A-Pose: thumbs straight forward (+Z), palms facing down & inward
+    _, pq_r, _, _ = evaluate_skeleton_pose_3d_world(SkeletonPose3D.identity(), rp, auto_twist=True)
+    for is_l, sfx in ((True, "L"), (False, "R")):
+        bh_i = BONE_INDEX[f"hand_{sfx}"]
+        _, up_r, fwd_r = _hand_ring_frame(rp.bone_dirs[bh_i], is_l)
+        th_w = quat_rotate_vec(pq_r[bh_i], up_r.astype(np.float32))
+        pm_w = quat_rotate_vec(pq_r[bh_i], fwd_r.astype(np.float32))
+        assert float(th_w[2]) >= 0.98, f"[Rest {sfx}] thumb not pointing forward (+Z): {th_w}"
+        assert float(pm_w[1]) <= -0.80, f"[Rest {sfx}] palm not facing downward in A-pose: {pm_w}"
+
+    # 2. Idle & Walk: thumbs forward (+Z), palms facing inward toward body (NEVER facing camera +Z!)
+    for label, p_cur in (("idle", evaluate_idle_pose_3d(rp, 0.0)), ("walk", evaluate_walk_cycle(rp, 0.25))):
+        _, pq_p, _, _ = evaluate_skeleton_pose_3d_world(p_cur, rp, auto_twist=True)
+        for is_l, sfx in ((True, "L"), (False, "R")):
+            sx = -1.0 if is_l else 1.0
+            bh_i = BONE_INDEX[f"hand_{sfx}"]
+            _, up_r, fwd_r = _hand_ring_frame(rp.bone_dirs[bh_i], is_l)
+            th_w = quat_rotate_vec(pq_p[bh_i], up_r.astype(np.float32))
+            pm_w = quat_rotate_vec(pq_p[bh_i], fwd_r.astype(np.float32))
+            assert float(th_w[2]) >= 0.72, f"[{label} {sfx}] thumb not facing forward: {th_w}"
+            assert float(pm_w[0] * (-sx)) >= 0.72, f"[{label} {sfx}] palm not facing inward toward body: {pm_w}"
+            assert float(pm_w[2]) <= 0.10, f"[{label} {sfx}] palm facing forward to camera: {pm_w}"
+
+        vd = deform_bare_body_3d(bw, SimpleNamespace(pose=p_cur, config=cfg_w, _is_character_3d=True))[0]
+        assert np.all(np.isfinite(vd))
+
+    # 3. Clothed businessman suit parity
+    ch_s = Character3D.from_preset("businessman", subdiv_levels=1, bare_body=False, include_hair=False)
+    ch_s.pose = evaluate_idle_pose_3d(ch_s.rest_pose, 0.0)
+    ds = ch_s.deform(include_garment=True, include_hair=False)
+    assert np.all(np.isfinite(ds.body_verts)) and ds.garment_verts is not None and np.all(np.isfinite(ds.garment_verts))

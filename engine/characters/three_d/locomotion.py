@@ -27,7 +27,7 @@ from .ik import (
     solve_arm_ik_3d,
     solve_reverse_foot_ik,
 )
-from .manifold import BONE_INDEX, SkeletonRestPose
+from .manifold import BONE_INDEX, SkeletonRestPose, _hand_ring_frame
 from .pose import (
     SkeletonPose3D,
     axis_angle_to_quat,
@@ -82,7 +82,20 @@ def _place_relaxed_arms_ik(
         pole_w = sh_w + quat_rotate_vec(q_chest, pole_local)
         solve_arm_ik_3d(pose, rest, sfx, wrist_w, pole_world=pole_w, soft_ratio=0.996)
 
-        pose.set_bone_euler(f"hand_{sfx}", rx_deg=0.0, ry_deg=sx * 6.0, rz_deg=0.0)
+        # Phase 141: In mid-pronated bind pose, neutral wrist already aims thumb forward (+Z) & palm inward!
+        # Add subtle natural resting finger cascade (index->pinky progressive curl) so hands look alive.
+        _, up_h_r, _ = _hand_ring_frame(rest.bone_dirs[BONE_INDEX[f"hand_{sfx}"]], is_l)
+        curl_ax = tuple(float(c) for c in up_h_r)
+        pose.set_bone_axis_angle(f"hand_{sfx}", curl_ax, -sx * 4.0)
+        for dname, mcp_d, pip_d, dip_d in (
+            ("index",  10.0, 14.0, 8.0),
+            ("middle", 14.0, 20.0, 12.0),
+            ("ring",   19.0, 26.0, 16.0),
+            ("pinky",  24.0, 32.0, 20.0),
+        ):
+            pose.set_bone_axis_angle(f"{dname}_{sfx}", curl_ax, -sx * mcp_d)
+            pose.set_bone_axis_angle(f"{dname}_pip_{sfx}", curl_ax, -sx * pip_d)
+            pose.set_bone_axis_angle(f"{dname}_tip_{sfx}", curl_ax, -sx * dip_d)
 
 
 @dataclass

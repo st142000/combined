@@ -154,11 +154,11 @@ def _clamp_wrist_rom_ellipse(ext_deg: float, uln_deg: float) -> Tuple[float, flo
 
 
 def _wrist_rest_basis(rest_ax: np.ndarray, sx_sign: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Returns orthonormal rest wrist basis `(ax, radial_up, palmar_fwd)`."""
+    """Returns orthonormal Phase 141 mid-pronated rest wrist basis `(ax, radial_up=+Z, palmar_fwd=-up_arm)`."""
     ax = np.asarray(rest_ax, dtype=np.float64)
     ax /= max(1e-7, float(np.linalg.norm(ax)))
-    fwd = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-    up = np.cross(fwd, ax) * float(sx_sign)
+    rad_hint = np.array([0.0, 0.0, 1.0], dtype=np.float64)
+    up = rad_hint - ax * float(np.dot(rad_hint, ax))
     up_n = float(np.linalg.norm(up))
     if up_n < 1e-6:
         up = np.array([0.0, 1.0, 0.0], dtype=np.float64)
@@ -1775,9 +1775,8 @@ def apply_hand_psd_numba(
 def _thumb_rest_frame(
     rest: SkeletonRestPose, h_b: int, t_b: int, sx_sign: float,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Returns `(th_pad_rest, th_flex_rest)` with 28-deg anatomical rest pad cant."""
-    rest_fwd = np.array([0.0, 0.0, 1.0], dtype=np.float32)
-    rest_up = np.cross(rest_fwd, rest.bone_dirs[h_b]) * sx_sign
+    """Returns `(th_pad_rest, th_flex_rest)` with 28-deg anatomical rest pad cant in mid-pronated bind pose."""
+    _, rest_up, rest_fwd = _wrist_rest_basis(rest.bone_dirs[h_b], sx_sign)
     th_d = rest.bone_dirs[t_b]
     tf0 = rest_fwd - th_d * float(np.dot(rest_fwd, th_d))
     tf0 /= max(1e-6, float(np.linalg.norm(tf0)))

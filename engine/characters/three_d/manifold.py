@@ -848,7 +848,10 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
         palm_w_r = 0.540 * W_p
         palm_t_r = 0.205 * W_p
         palm_tip = wri_p + arm_dir * palm_len
-        up_n = np.array([sx * sa, ca, 0.0], dtype=np.float32)  # radial thumb side on both L and R
+        # Phase 141: Pixar Mid-Pronated Bind Pose (radial thumb side `up_n = +Z`, palmar normal `fwd_n = -up_arm`)
+        _, _uh_d, _fh_d = _hand_ring_frame(arm_dir.astype(np.float64), is_l)
+        up_n = _uh_d.astype(np.float32)
+        fwd_n = _fh_d.astype(np.float32)
         bone_heads[BONE_INDEX[ul_cup_k]] = wri_p + arm_dir * (palm_len * 0.08) - up_n * (palm_w_r * 0.02)
         bone_dirs[BONE_INDEX[ul_cup_k]] = arm_dir
 
@@ -862,19 +865,19 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
             if is_l else ("index_pip_R", "middle_pip_R", "ring_pip_R", "pinky_pip_R")
         )
         c_ax, c_up, c_fw = _THUMB_REST_DIR_COEFFS
-        t_dir = arm_dir * c_ax + up_n * c_up + np.array([0.0, 0.0, c_fw], dtype=np.float32)
+        t_dir = arm_dir * c_ax + up_n * c_up + fwd_n * c_fw
         t_dir /= max(1e-5, float(np.linalg.norm(t_dir)))
         th_len_r = 0.78 * W_p
         th_rad_r = 0.142 * W_p
-        tf0 = np.array([0.0, 0.0, 1.0], dtype=np.float32) - t_dir * float(t_dir[2])
+        tf0 = fwd_n - t_dir * float(np.dot(fwd_n, t_dir))
         tf0 /= max(1e-6, float(np.linalg.norm(tf0)))
         tu0 = -up_n + t_dir * float(np.dot(up_n, t_dir))
         tu0 /= max(1e-6, float(np.linalg.norm(tu0)))
         cant_r = math.radians(_THUMB_REST_CANT_DEG)
         t_fwd_r = tf0 * math.cos(cant_r) + tu0 * math.sin(cant_r)
         t_fwd_r /= max(1e-6, float(np.linalg.norm(t_fwd_r)))
-        t_cmc_pos = wri_p + arm_dir * (palm_len * 0.03) + up_n * (palm_w_r * 0.42) + np.array([0.0, 0.0, palm_t_r * 0.34], dtype=np.float32)
-        th_base_est = wri_p + arm_dir * (palm_len * 0.14) + up_n * (palm_w_r * 0.78) + np.array([0.0, 0.0, palm_t_r * 0.28], dtype=np.float32)
+        t_cmc_pos = wri_p + arm_dir * (palm_len * 0.03) + up_n * (palm_w_r * 0.42) + fwd_n * (palm_t_r * 0.34)
+        th_base_est = wri_p + arm_dir * (palm_len * 0.14) + up_n * (palm_w_r * 0.78) + fwd_n * (palm_t_r * 0.28)
         t_mcp_pos = th_base_est + t_dir * (0.04 * th_len_r) + t_fwd_r * (0.20 * th_rad_r)
         t_ip_pos = th_base_est + t_dir * (0.52 * th_len_r) + t_fwd_r * (0.20 * th_rad_r)
         cmc_axis = t_mcp_pos - t_cmc_pos
@@ -892,7 +895,7 @@ def _compute_rest_skeleton(sf: float, config: Any, a_pose_deg: float = 42.0) -> 
         t_tip_k = "thumb_tip_L" if is_l else "thumb_tip_R"
         bone_heads[BONE_INDEX[t_tip_k]] = t_ip_pos
         bone_dirs[BONE_INDEX[t_tip_k]] = t_dir
-        z_piv = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+        z_piv = fwd_n
         for d_key, d_pip_k, d_tip_k, uc_f, ax_off, f_len, r_u_f in rest_f_specs:
             r_z_piv = 1.04 * r_u_f * palm_w_r
             mcp_p = palm_tip + arm_dir * (palm_len_raw * ax_off) + up_n * (uc_f * palm_w_r)
@@ -1122,6 +1125,33 @@ def _arm_ring_frame(dir_v: np.ndarray, is_left: bool) -> Tuple[np.ndarray, np.nd
     else:
         up_v /= float(np.linalg.norm(up_v))
     return ax, up_v, fwd
+
+
+def _forearm_pronation_frame(
+    dir_v: np.ndarray,
+    is_left: bool,
+    pron_frac: float = 1.0,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Phase 141 Pixar Mid-Pronated Bind-Pose Frame (`pron_frac in [0, 1]`):
+      - `0.0`: supinated elbow frame (`up_v` up-outward in XY, `fwd = +Z`).
+      - `1.0`: neutral mid-pronated wrist/hand frame (`up_h = +Z` thumb forward, `fwd_h = -up_v` palm inward/downward).
+    Exact proper rigid rotation around `ax` (`det = +1`, zero quad winding flips!).
+    """
+    ax, up_v, fwd = _arm_ring_frame(dir_v, is_left)
+    p = max(0.0, min(1.0, float(pron_frac)))
+    if p <= 1e-6:
+        return ax, up_v, fwd
+    th = p * (0.5 * math.pi)
+    ct, st = math.cos(th), math.sin(th)
+    up_p = up_v * ct + fwd * st
+    fwd_p = fwd * ct - up_v * st
+    return ax, up_p, fwd_p
+
+
+def _hand_ring_frame(dir_v: np.ndarray, is_left: bool) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Returns mid-pronated rest hand basis `(ax, radial_up=+Z, palmar_fwd=-up_v)`."""
+    return _forearm_pronation_frame(dir_v, is_left, 1.0)
 
 
 def _bridge_edge_1_to_3(
@@ -3061,6 +3091,7 @@ def build_connected_torso_arms(
             return {larm_b: 1.0 - wt, twist_b: wt}
         sh_pos = rest.bone_heads[uarm_b].astype(np.float64)
         ax, up_v, fwd_z = _arm_ring_frame(rest.bone_dirs[uarm_b], is_l)
+        _, up_h, fwd_h = _hand_ring_frame(rest.bone_dirs[uarm_b], is_l)
         ar = rest.arm_r
         if long_sleeve:
             wri_ru = min(ar * 0.545, max(ar * 0.505, (0.540 * hand_ar_ref) * 0.72))
@@ -3144,7 +3175,7 @@ def build_connected_torso_arms(
                 d_cuff = max(0.0, float(np.dot(pt, ax)) - arm_end_dist)
                 t_c = max(0.0, min(1.0, d_cuff / max(1e-5, ar * 0.14)))
                 u_pt = (u_cuff - 0.002 - t_c * 0.013) if is_l else (u_cuff + 0.002 + t_c * 0.013)
-                v_up = float(np.dot(pt, up_v))
+                v_up = float(np.dot(pt, up_h))
                 v_pt = v_c_arm - v_up * iso_arm_uv
                 return (float(u_pt), max(av0 + 0.004, min(av1 - 0.004, v_pt)))
             # Clean Dorsal / Palmar split starting strictly at u_cuff +/- 0.015 measured from wri_pos
@@ -3155,7 +3186,7 @@ def build_connected_torso_arms(
             u_pt = (u_hand_start - frac_u * max(0.01, u_span_h)) if is_l else (u_hand_start + frac_u * max(0.01, u_span_h))
             v_h = av1 - av0
             v_mid_h = (av0 + 0.25 * v_h) if is_palmar else (av0 + 0.75 * v_h)
-            v_up = float(np.dot(v_xyz - wri_pos_uv, up_v))
+            v_up = float(np.dot(v_xyz - wri_pos_uv, up_h))
             v_pt = v_mid_h - (v_up / max(1e-4, hand_ar_ref * 0.90)) * (0.175 * v_h)
             if is_palmar:
                 v_pt = max(av0 + 0.012, min(v_c_arm - 0.012, v_pt))
@@ -3499,11 +3530,15 @@ def build_connected_torso_arms(
         b_el_slot = 2 if is_l else 3
         arm_low_zone = "arm_L_lower" if is_l else "arm_R_lower"
         for idx_s, (c_pt, r_top, r_bot, r_z, b_mix, teth, sh_b_w, el_b_w, z_fwd_off, is_low) in enumerate(arm_stations):
+            s_fa_m = float(np.dot(c_pt - elb_pos, ax))
+            u_pr_m = max(0.0, min(1.0, s_fa_m / max(1e-4, 0.86 * ll_eff)))
+            p_pr_m = u_pr_m * u_pr_m * (3.0 - 2.0 * u_pr_m)
+            _, up_s, fwd_s = _forearm_pronation_frame(ax, is_l, p_pr_m)
             ring = []
             for (ku, kz) in oct_angles:
                 r_u_eff = r_top if ku >= 0.0 else r_bot
                 bare_wri_flare = 1.00
-                pt = c_pt + up_v * (ku * r_u_eff * bare_wri_flare) + fwd_z * (kz * r_z + z_fwd_off * max(0.0, ku + 0.4) * 0.5)
+                pt = c_pt + up_s * (ku * r_u_eff * bare_wri_flare) + fwd_s * (kz * r_z + z_fwd_off * max(0.0, ku + 0.4) * 0.5)
                 if b_mix is None:
                     if ku >= 0.2:
                         w_v = {clav_b: 0.18, uarm_b: 0.82}
@@ -3628,7 +3663,7 @@ def build_connected_torso_arms(
         if long_sleeve:
             def _cuff_uv_at(vid: int, u_fixed: float) -> Tuple[float, float]:
                 pt = np.asarray(builder.verts[vid], dtype=np.float64) - sh_pos
-                v_up = float(np.dot(pt, up_v))
+                v_up = float(np.dot(pt, up_h))
                 v_pt = v_c_arm - v_up * iso_arm_uv
                 return (float(u_fixed), max(av0 + 0.004, min(av1 - 0.004, v_pt)))
 
@@ -3652,7 +3687,7 @@ def build_connected_torso_arms(
                 jkt_lip_pos = end_pos - ax * (ar * 0.022)
                 jkt_lip_ring: List[int] = [
                     builder.add_vert(
-                        jkt_lip_pos + up_v * (ku * jkt_ru * 0.915) + fwd_z * (kz * jkt_rz * 0.915),
+                        jkt_lip_pos + up_h * (ku * jkt_ru * 0.915) + fwd_h * (kz * jkt_rz * 0.915),
                         cuff_outer_w, tether=1.00, ao=0.66,
                     )
                     for (ku, kz) in oct_angles
@@ -3673,7 +3708,7 @@ def build_connected_torso_arms(
                 jkt_in_rz = max(sc_rz * 1.05, jkt_rz * 0.875)
                 jkt_in_ring: List[int] = [
                     builder.add_vert(
-                        jkt_in_pos + up_v * (ku * jkt_in_ru) + fwd_z * (kz * jkt_in_rz),
+                        jkt_in_pos + up_h * (ku * jkt_in_ru) + fwd_h * (kz * jkt_in_rz),
                         cuff_outer_w, tether=1.00, ao=0.28,
                     )
                     for (ku, kz) in oct_angles
@@ -3692,7 +3727,7 @@ def build_connected_torso_arms(
                 shirt_base_pos = end_pos - ax * (ar * 0.215)
                 shirt_base_ring: List[int] = [
                     builder.add_vert(
-                        shirt_base_pos + up_v * (ku * sc_ru * 0.96) + fwd_z * (kz * sc_rz * 0.96),
+                        shirt_base_pos + up_h * (ku * sc_ru * 0.96) + fwd_h * (kz * sc_rz * 0.96),
                         cuff_outer_w, tether=1.00, ao=0.42,
                     )
                     for (ku, kz) in oct_angles
@@ -3722,7 +3757,7 @@ def build_connected_torso_arms(
                 ):
                     shirt_cuff_ring: List[int] = [
                         builder.add_vert(
-                            sc_pos + up_v * (ku * sc_ru) + fwd_z * (kz * sc_rz),
+                            sc_pos + up_h * (ku * sc_ru) + fwd_h * (kz * sc_rz),
                             cuff_outer_w, tether=1.00, ao=ao_sc,
                         )
                         for (ku, kz) in oct_angles
@@ -3753,7 +3788,7 @@ def build_connected_torso_arms(
             cuff_lip_pos = cuff_outer_pos - ax * (ar * 0.025)
             cuff_lip_ring: List[int] = [
                 builder.add_vert(
-                    cuff_lip_pos + up_v * (ku * sc_ru * 0.90) + fwd_z * (kz * sc_rz * 0.90),
+                    cuff_lip_pos + up_h * (ku * sc_ru * 0.90) + fwd_h * (kz * sc_rz * 0.90),
                     cuff_outer_w, tether=1.00, ao=0.82,
                 )
                 for (ku, kz) in oct_angles
@@ -3771,7 +3806,7 @@ def build_connected_torso_arms(
             skin_in_pos = cuff_outer_pos - ax * (ar * 0.165)
             skin_in_ring: List[int] = [
                 builder.add_vert(
-                    skin_in_pos + up_v * (ku * skin_ru * 0.88) + fwd_z * (kz * skin_rz * 0.88),
+                    skin_in_pos + up_h * (ku * skin_ru * 0.88) + fwd_h * (kz * skin_rz * 0.88),
                     cuff_outer_w, tether=1.00, ao=0.92,
                 )
                 for (ku, kz) in oct_angles
@@ -3790,7 +3825,7 @@ def build_connected_torso_arms(
             skin_mid_pos = wri_pos - ax * (ar * 0.015)
             skin_mid_ring: List[int] = [
                 builder.add_vert(
-                    skin_mid_pos + up_v * (ku * skin_ru * 0.94) + fwd_z * (kz * skin_rz * 0.94),
+                    skin_mid_pos + up_h * (ku * skin_ru * 0.94) + fwd_h * (kz * skin_rz * 0.94),
                     {twist_b: 0.88, hand_b: 0.12}, tether=1.00, ao=0.98,
                 )
                 for (ku, kz) in oct_angles
@@ -3808,7 +3843,7 @@ def build_connected_torso_arms(
             skin_exit_pos = wri_pos + ax * (ar * 0.045)
             skin_exit_ring: List[int] = [
                 builder.add_vert(
-                    skin_exit_pos + up_v * (ku * skin_ru * (1.015 if ku > 0.25 else 0.98)) + fwd_z * (kz * skin_rz * 0.98),
+                    skin_exit_pos + up_h * (ku * skin_ru * (1.015 if ku > 0.25 else 0.98)) + fwd_h * (kz * skin_rz * 0.98),
                     {twist_b: 0.56, hand_b: 0.44}, tether=1.00, ao=0.99,
                 )
                 for (ku, kz) in oct_angles
@@ -3826,7 +3861,7 @@ def build_connected_torso_arms(
             skin_entry_pos = wri_pos + ax * (ar * 0.115)
             skin_wrist_ring: List[int] = [
                 builder.add_vert(
-                    skin_entry_pos + up_v * (ku * skin_ru * (1.07 if ku > 0.25 else 1.00)) + fwd_z * (kz * skin_rz),
+                    skin_entry_pos + up_h * (ku * skin_ru * (1.07 if ku > 0.25 else 1.00)) + fwd_h * (kz * skin_rz),
                     {twist_b: 0.15, hand_b: 0.85}, tether=1.00, ao=1.00,
                 )
                 for (ku, kz) in oct_angles
@@ -3851,8 +3886,8 @@ def build_connected_torso_arms(
             hand_entry_ring,
             wri_pos,
             ax,
-            up_v,
-            fwd_z,
+            up_h,
+            fwd_h,
             ar,
             is_l,
             oct_angles,
@@ -4308,6 +4343,8 @@ def build_connected_torso_arms(
         sfx = "L" if is_l_p else "R"
         side_i = 0 if is_l_p else 1
         hand_p_b = BONE_INDEX[f"hand_{sfx}"]
+        _, up_h_psd, fwd_h_psd_d = _hand_ring_frame(rest.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l_p)
+        fwd_h_psd = fwd_h_psd_d.astype(np.float32)
         uln_p_b = BONE_INDEX[f"metacarpal_ulnar_{sfx}"]
         t_cmc_p_b = BONE_INDEX[f"thumb_cmc_{sfx}"]
         th_mcp_p_b = BONE_INDEX[f"thumb_{sfx}"]
@@ -4325,7 +4362,7 @@ def build_connected_torso_arms(
             f_dir = rest.bone_dirs[b_mcp]
             # Derive exact finger length directly from rest skeleton (never stale hardcoded multipliers)
             f_len_n = max(1e-4, abs(float(np.dot(rest.bone_heads[b_pip] - rest.bone_heads[b_mcp], f_dir))) / 0.46)
-            f_z = fwd_world - f_dir * float(np.dot(fwd_world, f_dir))
+            f_z = fwd_h_psd - f_dir * float(np.dot(fwd_h_psd, f_dir))
             f_z /= max(1e-5, float(np.linalg.norm(f_z)))
             f_u = np.cross(f_z, f_dir)
             f_u /= max(1e-5, float(np.linalg.norm(f_u)))
@@ -4391,7 +4428,7 @@ def build_connected_torso_arms(
         if wri_cands.size > 0:
             rel_w = sv[wri_cands] - wri_p_r
             d_ax_w = rel_w @ ax_p_r
-            d_z_w = rel_w @ fwd_world
+            d_z_w = rel_w @ fwd_h_psd
             d_perp_w = np.linalg.norm(rel_w - np.outer(d_ax_w, ax_p_r), axis=1)
             # Only apply wrist-curl PSD/fairing on bare skin wrist vertices (avoid disturbing stiff suit cuffs)
             is_skin_w = np.abs(d_ax_w) <= wri_band_len
@@ -4407,14 +4444,14 @@ def build_connected_torso_arms(
                     psd_kn_idx_l.append(vi)
                     psd_kn_par_l.append(twist_p_b)
                     psd_kn_bone_l.append(hand_p_b)
-                    psd_kn_dir_l.append((0.0, 0.0, -1.0))
+                    psd_kn_dir_l.append((float(-fwd_h_psd[0]), float(-fwd_h_psd[1]), float(-fwd_h_psd[2])))
                     psd_kn_w_l.append(0.085 * 0.205 * float(hand_ar_ref) * bell_w * w_dw)
                 elif z_norm_w > 0.30:
                     w_pw = min(1.0, (z_norm_w - 0.30) / 0.55)
                     psd_cr_idx_l.append(vi)
                     psd_cr_par_l.append(twist_p_b)
                     psd_cr_bone_l.append(hand_p_b)
-                    psd_cr_dir_l.append((0.0, 0.0, -1.0))
+                    psd_cr_dir_l.append((float(-fwd_h_psd[0]), float(-fwd_h_psd[1]), float(-fwd_h_psd[2])))
                     psd_cr_w_l.append(0.055 * 0.205 * float(hand_ar_ref) * bell_w * w_pw)
                     fw_w = float(bell_w * w_pw * 0.85)
                     if fw_w > flex_w_arr[vi]:
@@ -4432,7 +4469,7 @@ def build_connected_torso_arms(
             for vi in th_cands:
                 cmc_slot = np.nonzero(mesh.bone_ids[vi] == t_cmc_p_b)[0]
                 cmc_w = float(mesh.bone_weights[vi, cmc_slot[0]]) if cmc_slot.size > 0 else 0.0
-                z_p = float(np.dot(sv[vi] - wri_p_r, fwd_world))
+                z_p = float(np.dot(sv[vi] - wri_p_r, fwd_h_psd))
                 z_w = max(0.0, min(1.0, (z_p / max(1e-4, palm_t_r) + 0.15) / 0.85))
                 w_c = max(0.0, min(1.0, (cmc_w - 0.10) / 0.45))
                 ax_t = float(np.dot(sv[vi] - th_mcp_r, th_dir_r))
@@ -4441,14 +4478,14 @@ def build_connected_torso_arms(
                 if w_th_psd > 0.02:
                     psd_th_idx_l.append(int(vi))
                     psd_th_side_l.append(side_i)
-                    psd_th_dir_l.append((0.0, 0.0, 1.0))
+                    psd_th_dir_l.append((float(fwd_h_psd[0]), float(fwd_h_psd[1]), float(fwd_h_psd[2])))
                     psd_th_w_l.append(0.10 * palm_t_r * w_th_psd)
 
         # Thumb MCP & IP joint-band PSD + dynamic palmar crease flexion tracking along canted th_fwd
-        _, up_p_r, _ = _arm_ring_frame(rest.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l_p)
+        up_p_r = up_h_psd
         th_dir_u = th_dir_r.astype(np.float64)
         th_dir_u /= max(1e-6, float(np.linalg.norm(th_dir_u)))
-        th_f0 = fwd_world.astype(np.float64) - th_dir_u * float(np.dot(fwd_world, th_dir_u))
+        th_f0 = fwd_h_psd_d - th_dir_u * float(np.dot(fwd_h_psd_d, th_dir_u))
         th_f0 /= max(1e-6, float(np.linalg.norm(th_f0)))
         th_u0 = -up_p_r + th_dir_u * float(np.dot(up_p_r, th_dir_u))
         th_u0 /= max(1e-6, float(np.linalg.norm(th_u0)))

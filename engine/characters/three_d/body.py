@@ -33,6 +33,8 @@ from .manifold import (
     _QuadCageBuilder,
     _append_sculpted_3d_hand,
     _arm_ring_frame,
+    _forearm_pronation_frame,
+    _hand_ring_frame,
     _compile_quad_manifold_data,
     _compute_hand_ref_radius,
     _compute_rest_skeleton,
@@ -2215,6 +2217,7 @@ def build_bare_anatomical_body(
 
         sh_pos = rest.bone_heads[uarm_b].astype(np.float64)
         ax, up_v, fwd_z = _arm_ring_frame(rest.bone_dirs[uarm_b], is_l)
+        _, up_h, fwd_h = _hand_ring_frame(rest.bone_dirs[uarm_b], is_l)
         elb_pos = sh_pos + ax * ul
         end_pos = sh_pos + ax * arm_end_dist
         rest.bone_heads[larm_b] = elb_pos.astype(np.float32)
@@ -2262,7 +2265,7 @@ def build_bare_anatomical_body(
                 d_cuff = max(0.0, float(np.dot(pt, ax)) - arm_end_dist)
                 t_c = max(0.0, min(1.0, d_cuff / max(1e-5, ar * 0.14)))
                 u_pt = (u_cuff - 0.002 - t_c * 0.013) if is_l else (u_cuff + 0.002 + t_c * 0.013)
-                v_up = float(np.dot(pt, up_v))
+                v_up = float(np.dot(pt, up_h))
                 v_pt = v_c_arm - v_up * iso_arm_uv
                 return (float(u_pt), max(av0 + 0.004, min(av1 - 0.004, v_pt)))
             d_hand = max(0.0, float(np.dot(v_xyz - end_pos, ax)))
@@ -2272,7 +2275,7 @@ def build_bare_anatomical_body(
             u_pt = (u_hand_start - frac_u * max(0.01, u_span_h)) if is_l else (u_hand_start + frac_u * max(0.01, u_span_h))
             v_h = av1 - av0
             v_mid_h = (av0 + 0.25 * v_h) if is_palmar else (av0 + 0.75 * v_h)
-            v_up = float(np.dot(v_xyz - end_pos, up_v))
+            v_up = float(np.dot(v_xyz - end_pos, up_h))
             v_pt = v_mid_h - (v_up / max(1e-4, hand_ar_ref * 0.90)) * (0.175 * v_h)
             if is_palmar:
                 v_pt = max(av0 + 0.012, min(v_c_arm - 0.012, v_pt))
@@ -2393,9 +2396,13 @@ def build_bare_anatomical_body(
         }
         for st_idx_12, (c_pt, r_top, r_bot, r_z, w_st, teth, is_low) in enumerate(stations_12):
             fan_e = _elb_fan_map.get(st_idx_12, 0.0)
+            s_fa_12 = float(np.dot(c_pt - elb_pos, ax))
+            u_pr_12 = max(0.0, min(1.0, s_fa_12 / max(1e-4, 0.88 * ll_eff)))
+            p_pr_12 = u_pr_12 * u_pr_12 * (3.0 - 2.0 * u_pr_12)
+            _, up_12, fwd_12 = _forearm_pronation_frame(ax, is_l, p_pr_12)
             ring_12 = [
                 builder.add_vert(
-                    c_pt + ax * (fan_e * kz) + up_v * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_z * (kz * r_z),
+                    c_pt + ax * (fan_e * kz) + up_12 * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_12 * (kz * r_z),
                     _asym_elbow_weights(w_st, kz), tether=teth, ao=1.0,
                 )
                 for (ku, kz) in ang12
@@ -2414,8 +2421,10 @@ def build_bare_anatomical_body(
         c_f8 = elb_pos + ax * (ll_eff * 0.65)
         r_f8_u = max(ar * (0.575 + 0.01 * m_arm), wri_ru * 1.08)
         r_f8_z = ar * 0.460
+        u_pr_f8 = min(1.0, 0.65 / 0.88)
+        _, up_f8, fwd_f8 = _forearm_pronation_frame(ax, is_l, u_pr_f8 * u_pr_f8 * (3.0 - 2.0 * u_pr_f8))
         ring_8_0 = [
-            builder.add_vert(c_f8 + up_v * (ku * r_f8_u) + fwd_z * (kz * r_f8_z), _fore_mix(0.65), tether=1.0, ao=1.0)
+            builder.add_vert(c_f8 + up_f8 * (ku * r_f8_u) + fwd_f8 * (kz * r_f8_z), _fore_mix(0.65), tether=1.0, ao=1.0)
             for (ku, kz) in oct_angles
         ]
         _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.55), arm_low_zone, _arm_uv, is_skin=True)
@@ -2427,9 +2436,13 @@ def build_bare_anatomical_body(
         ]
         prev_8 = ring_8_0
         for c_pt, r_top, r_bot, r_z, w_st in stations_8:
+            s_fa_8 = float(np.dot(c_pt - elb_pos, ax))
+            u_pr_8 = max(0.0, min(1.0, s_fa_8 / max(1e-4, 0.88 * ll_eff)))
+            p_pr_8 = u_pr_8 * u_pr_8 * (3.0 - 2.0 * u_pr_8)
+            _, up_8, fwd_8 = _forearm_pronation_frame(ax, is_l, p_pr_8)
             ring_8 = [
                 builder.add_vert(
-                    c_pt + up_v * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_z * (kz * r_z),
+                    c_pt + up_8 * (ku * (r_top if ku >= 0.0 else r_bot)) + fwd_8 * (kz * r_z),
                     w_st, tether=1.0, ao=1.0,
                 )
                 for (ku, kz) in oct_angles
@@ -2449,8 +2462,8 @@ def build_bare_anatomical_body(
             prev_8,
             end_pos,
             ax,
-            up_v,
-            fwd_z,
+            up_h,
+            fwd_h,
             ar,
             is_l,
             oct_angles,

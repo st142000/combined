@@ -81,6 +81,7 @@ from .manifold import (
     UV_HYB_TORSO_B,
     UV_HYB_TORSO_F,
     _arm_ring_frame,
+    _hand_ring_frame,
     _compute_hand_ref_radius,
     build_connected_torso_arms,
 )
@@ -210,7 +211,7 @@ def _fit_digit_nail_uv_frame(
     if sn_len <= 1e-6:
         return None
     side_n /= sn_len
-    if side_n[1] < 0.0:
+    if side_n[2] < 0.0:
         side_n = -side_n
 
     d_dors = np.dot(perp, dorsal_n)
@@ -875,7 +876,7 @@ def _draw_hybrid_atlas(
         uarm_b_h = BONE_INDEX[f"upper_arm_{sfx_h}"]
         hand_b_h = BONE_INDEX[f"hand_{sfx_h}"]
         wri_pos_h = rest.bone_heads[hand_b_h].astype(np.float64)
-        ax_h, up_h, _ = _arm_ring_frame(rest.bone_dirs[uarm_b_h], is_l)
+        ax_h, up_h, _ = _hand_ring_frame(rest.bone_dirs[uarm_b_h], is_l)
         hand_ar_h = _compute_hand_ref_radius(rest, float(rest.arm_r) * 1.04) if is_bare_body else _compute_hand_ref_radius(rest, float(rest.arm_r) / (1.03 if long_sleeve else 0.98) * 1.03)
 
         def _b_uv_px(p3d: np.ndarray, is_palmar: bool) -> Tuple[float, float]:
@@ -1951,7 +1952,7 @@ def _resolve_hand_uv_layout(body: Any, is_l: bool, size: int) -> Tuple[float, fl
     uarm_b = BONE_INDEX[f"upper_arm_{sfx}"]
     hand_b = BONE_INDEX[f"hand_{sfx}"]
     wri_pos = rest.bone_heads[hand_b].astype(np.float64)
-    ax_h, up_h, _ = _arm_ring_frame(rest.bone_dirs[uarm_b], is_l)
+    ax_h, up_h, _ = _hand_ring_frame(rest.bone_dirs[uarm_b], is_l)
     hand_ar = _compute_hand_ref_radius(rest, float(rest.arm_r) * 1.04)
 
     def _b_fu_uf(bone_name: str) -> Tuple[float, float]:
@@ -2106,7 +2107,7 @@ def build_body_3d_normal_map(
         # 2b. Phase 128: Full-width Thumb MCP & IP palmar + dorsal knuckle relief in normal map!
         rest_n = body.mesh.rest_pose
         wri_p_n = rest_n.bone_heads[BONE_INDEX[f"hand_{sfx}"]].astype(np.float64)
-        ax_n, up_n, fwd_n = _arm_ring_frame(rest_n.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l)
+        ax_n, up_n, fwd_n = _hand_ring_frame(rest_n.bone_dirs[BONE_INDEX[f"upper_arm_{sfx}"]], is_l)
         hand_ar_n = _compute_hand_ref_radius(rest_n, float(rest_n.arm_r) * 1.04)
         def _pt3_uv(p3: np.ndarray, is_palm_n: bool) -> Tuple[float, float]:
             rel = p3 - wri_p_n

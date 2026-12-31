@@ -21,7 +21,7 @@ import numpy as np
 
 from engine.utils.jit import jit_fast
 from ..types import BodyType
-from .manifold import BONE_INDEX, SkeletonRestPose
+from .manifold import BONE_INDEX, SkeletonRestPose, _hand_ring_frame
 
 
 _BODY_TYPE_MUSCLE_SCALE = {
@@ -281,6 +281,7 @@ def precompute_body_tissue_data(
             (f"thumb_{sfx}", f"thumb_tip_{sfx}", 0.070, 0.048, 0.22),
         ]
 
+        ax_h_t, up_h_t, fwd_h_t = _hand_ring_frame(rest_pose.bone_dirs[BONE_INDEX[f"hand_{sfx}"]], is_left=(sd == 0))
         hv_pts = sv[h_verts]
         hv_nrm = sn[h_verts]
         for p_nm, c_nm, k_amp, c_amp, r_sc in finger_joints:
@@ -304,24 +305,22 @@ def precompute_body_tissue_data(
                         w_pair += float(bone_weights[vi, sl])
                 if w_pair < 0.25:
                     continue
-                rz = float(rel[li, 2])
+                rz = float(np.dot(rel[li], fwd_h_t))
                 dist = math.sqrt(float(d2[li]))
                 g_dist = math.exp(-0.5 * (dist / max(0.35, r_rad * 0.62)) ** 2)
                 if g_dist < 0.08:
                     continue
-                nz_v = float(hv_nrm[li, 2])
+                nz_v = float(np.dot(hv_nrm[li], fwd_h_t))
                 if nz_v < -0.22 and rz < r_rad * 0.12:
                     w_dors = min(1.0, (-nz_v - 0.22) / 0.65)
                     w_k = float(k_amp * ar * g_dist * w_dors * (0.75 + 0.25 * m_scale))
                     if w_k > 0.015:
-                        ddx = 0.18 * float(j_dir[0])
-                        ddy = 0.18 * float(j_dir[1])
-                        ddz = -0.98
-                        dl = math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz)
+                        kd = 0.18 * j_dir - 0.98 * fwd_h_t
+                        kd /= max(1e-6, float(np.linalg.norm(kd)))
                         kn_idx_l.append(vi)
                         kn_par_l.append(pb)
                         kn_bon_l.append(cb)
-                        kn_dir_l.append((ddx / dl, ddy / dl, ddz / dl))
+                        kn_dir_l.append((float(kd[0]), float(kd[1]), float(kd[2])))
                         kn_w_l.append(w_k)
                 elif nz_v > 0.25 and rz > -r_rad * 0.10:
                     w_palm = min(1.0, (nz_v - 0.25) / 0.65)
@@ -330,17 +329,12 @@ def precompute_body_tissue_data(
                         cr_idx_l.append(vi)
                         cr_par_l.append(pb)
                         cr_bon_l.append(cb)
-                        cr_dir_l.append((0.0, 0.0, -1.0))
+                        cr_dir_l.append((float(-fwd_h_t[0]), float(-fwd_h_t[1]), float(-fwd_h_t[2])))
                         cr_w_l.append(w_c)
 
-        # Phase 120: Local hand-basis teardrop thenar dome PSD (orientation-invariant & signed opposition/abduction)
+        # Phase 120 / 141: Local mid-pronated hand-basis teardrop thenar dome PSD
         p_tcmc = rest_pose.bone_heads[BONE_INDEX[f"thumb_cmc_{sfx}"]].astype(np.float64)
         p_tmcp = rest_pose.bone_heads[BONE_INDEX[f"thumb_{sfx}"]].astype(np.float64)
-        ax_h_t = rest_pose.bone_dirs[BONE_INDEX[f"hand_{sfx}"]].astype(np.float64)
-        ax_h_t /= max(1e-6, float(np.linalg.norm(ax_h_t)))
-        fwd_h_t = np.array([0.0, 0.0, 1.0], dtype=np.float64)
-        up_h_t = np.cross(fwd_h_t, ax_h_t) * (-1.0 if sd == 0 else 1.0)
-        up_h_t /= max(1e-6, float(np.linalg.norm(up_h_t)))
         thenar_ctr = 0.54 * p_tcmc + 0.46 * p_tmcp + ax_h_t * (ar * 0.08) - up_h_t * (ar * 0.14) + fwd_h_t * (ar * 0.14)
         th_bdir = fwd_h_t * 0.94 - up_h_t * 0.26 + ax_h_t * 0.12
         th_bdir /= max(1e-6, float(np.linalg.norm(th_bdir)))
