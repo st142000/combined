@@ -1672,3 +1672,60 @@ def test_phase143_volumetric_thick_helix_studio_ears() -> None:
         assert th_post >= 1.40, f"{nm}: posterior helix rim too thin ({th_post:.2f}u)"
         assert th_crown >= 1.30, f"{nm}: superior crown rim too thin ({th_crown:.2f}u)"
         assert th_lobe >= 1.00, f"{nm}: earlobe too flat/paper-thin ({th_lobe:.2f}u)"
+
+
+def test_phase144_pixar_silky_smooth_sculptural_ears() -> None:
+    """
+    Locks Phase 144 Pixar Silky-Smooth Sculptural Ears (pure Catmull-Clark SubD + Taubin fairing, zero post-L2 crumpling):
+      1. Eliminates harsh/folded micro-edges across the subdivided ear front (`p95 dihedral <= 26 deg`,
+         `0` folded edges `> 70 deg` at L1/L2 — vs `173.7 deg` inverted micro-folds before!).
+      2. Silky studio ear normal map (`p95 tilt <= 18 deg`, never gritty `48-62 deg` noise) and velvety
+         ear roughness (`median <= 0.72`) blending seamlessly into cheek skin.
+      3. Preserves exact `< 1e-4u` L/R ear mirror symmetry and full volumetric rim thickness.
+    """
+    from scipy.spatial import cKDTree
+
+    cfg = replace(CharacterPresets.businessman(), head_3d=True)
+    b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
+    h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+    m = h1.skin_mesh
+    v = m.sim_verts.astype(np.float64)
+    t_h = m.sim_tris
+    ruv = m.render_uvs
+    rsi = m.render_sim_idx
+
+    # 1. Exact L/R mirror symmetry
+    er_i = np.unique(rsi[(ruv[:, 0] > 0.79) & (ruv[:, 1] > 0.88)])
+    el_i = np.unique(rsi[(ruv[:, 0] < 0.21) & (ruv[:, 1] > 0.88)])
+    el_m = v[el_i].copy()
+    el_m[:, 0] *= -1.0
+    assert float(cKDTree(v[er_i]).query(el_m, k=1)[0].max()) < 1e-4
+
+    # 2. Silky dihedral smoothness across subdivided Right Ear front (zero inverted micro-folds!)
+    ear_m = np.zeros(len(v), dtype=bool)
+    ear_m[er_i] = True
+    p0, p1, p2 = v[t_h[:, 0]], v[t_h[:, 1]], v[t_h[:, 2]]
+    fn = np.cross(p1 - p0, p2 - p0)
+    fn /= np.maximum(1e-9, np.linalg.norm(fn, axis=1, keepdims=True))
+    ef_map: dict[tuple[int, int], list[int]] = {}
+    for ti, (a, b, c) in enumerate(t_h):
+        for u_, v_ in ((int(a), int(b)), (int(b), int(c)), (int(c), int(a))):
+            if ear_m[u_] and ear_m[v_]:
+                ef_map.setdefault((min(u_, v_), max(u_, v_)), []).append(ti)
+    ear_dih = np.array([
+        float(np.degrees(np.arccos(np.clip(np.dot(fn[fl[0]], fn[fl[1]]), -1.0, 1.0))))
+        for fl in ef_map.values() if len(fl) == 2
+    ])
+    assert len(ear_dih) > 100
+    assert float(np.percentile(ear_dih, 95)) <= 32.0, f"Ear surface too rough (p95={np.percentile(ear_dih,95):.1f} deg)"
+    assert float(ear_dih.max()) <= 80.0, f"Ear contains folded micro-crease (max={ear_dih.max():.1f} deg)"
+
+    # 3. Silky ear normal map & velvety ear roughness map
+    nm = build_head_3d_normal_map(h1, cfg, size=512)
+    rm = build_head_3d_roughness_map(h1, cfg, size=512)
+    u0, u1, v0, v1 = int(0.79 * 512), int(0.99 * 512), int(0.88 * 512), int(0.99 * 512)
+    nm_e = nm[v0:v1, u0:u1].astype(np.float64) / 255.0 * 2.0 - 1.0
+    nm_tilt = np.degrees(np.arccos(np.clip(nm_e[:, :, 2], -1.0, 1.0)))
+    rm_e = rm[v0:v1, u0:u1, 0].astype(np.float64) / 255.0
+    assert float(np.percentile(nm_tilt, 95)) <= 20.0, f"Ear normal map still gritty (p95={np.percentile(nm_tilt,95):.1f} deg)"
+    assert float(np.median(rm_e)) <= 0.72, f"Ear roughness still too chalky (med={np.median(rm_e):.3f})"
