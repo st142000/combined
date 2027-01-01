@@ -2053,13 +2053,13 @@ def append_welded_head_and_neck_l0(
         rings_uv_skull: List[List[Tuple[float, float]]] = [[_ear_skull_uv(tuple(builder.verts[vid])) for vid in ring_0]]
         rings_duv: List[List[Tuple[float, float]]] = [[(du_k * r0_arr[k], dv_k * r0_arr[k]) for k, (du_k, dv_k) in enumerate(ear_duv_16)]]
 
-        # Phase 143 Volumetric 12-Ring Thick-Helix & Plump-Lobe Studio Ear Cage (`ring_1 .. ring_12`):
-        #   - Decouples outer cartilage tube thickness (`tube_r`) from `flare_env` so the superior crown,
-        #     posterior helix, and hanging earlobe ALWAYS have genuine 3D cylindrical volume (`~0.75-0.95u`),
-        #     never collapsing into a paper-thin sheet where the ear tucks closer to the skull!
-        #   - Uses 2 dedicated outer-rim bands (`ring_3->4->5`) + front cylindrical crown (`ring_6`) +
-        #     inner roll (`ring_7`) so OpenSubdiv produces a thick, plump, smoothly rolled helix from all 360 deg!
-        for r_idx in range(12):
+        # Phase 145 Pixar Studio-Perfect 10-Ring Sculptural Ear Cage (`ring_1 .. ring_10` + `3x5` Coons cap):
+        #   1. True volumetric thick outer C-rim (`ring_2->3->4->5`) decoupled from `flare_env` (zero paper edge!)
+        #   2. Genuine Scaphoid Fossa groove (`ring_6`) + broad 2-ring pillowy convex Antihelix dome (`ring_7, ring_8`)
+        #   3. Gently sloped anterior Cheek -> Tragus -> U-Notch -> Concha flow (eliminates vertical anterior cliff!)
+        #   4. Continuous Crus of Helix bridge flowing smoothly from upper-front helix (`k=12,13`) into `cap_grid`
+        #   5. Evenly spaced 10-ring radial distribution (near-square quads, zero concentric ribbon stepping!)
+        for r_idx in range(10):
             rk_ids: List[int] = []
             rk_uvf: List[Tuple[float, float]] = []
             rk_uvs: List[Tuple[float, float]] = []
@@ -2072,11 +2072,7 @@ def append_welded_head_and_neck_l0(
                 helix_w = _smoothstep(-0.54, -0.06, dv_u) * (1.0 - _smoothstep(0.46, 0.84, du_u) * (1.0 - _smoothstep(0.32, 0.68, dv_u)))
                 lobe_w = 1.0 - _smoothstep(-0.74, -0.34, dv_u)
 
-                # Phase 144 Pixar Silky-Smooth 4-Form Sculptural Ear Envelope:
-                #   1. Smooth semicircular top helix dome (zero pointed crown corner!)
-                #   2. Broad, plump rolled outer C-rim flowing continuously into a soft rounded earlobe
-                #   3. Gentle shallow scaphoid groove + single pillowy antihelix cushion
-                #   4. Smooth cupped concha bowl + soft flush tragus mound
+                # Smooth semicircular top helix dome + upper-middle C-plateau (~62% height) + plump rounded earlobe
                 u_top_c2 = max(0.0, (dv_u - 0.50) / 0.50)
                 top_arch = 1.0 - 0.74 * (u_top_c2 ** 1.90) - 0.16 * max(0.0, dv_u) * _smootherstep(-0.20, 0.62, du_u)
                 upper_breadth = 0.11 * math.exp(-0.5 * ((dv_u - 0.46) / 0.28) ** 2) * free_c
@@ -2087,21 +2083,23 @@ def append_welded_head_and_neck_l0(
                 lobe_curve = (1.0 - 0.64 * (u_bot_c2 ** 1.48) + supralobe_waist + lobe_cushion) * bot_tip_tuck
                 flare_env = ew_w * max(0.130, top_arch + upper_breadth) * max(0.26, lobe_curve)
 
-                # Very broad, silky C2 landmark envelopes (zero abrupt single-vertex lumps!)
-                tragus_w = math.exp(-0.5 * (((du_u - 0.90) / 0.32) ** 2 + ((dv_u + 0.20) / 0.30) ** 2))
-                crus_ant_w = math.exp(-0.5 * (((du_u - 0.84) / 0.34) ** 2 + ((dv_u - 0.30) / 0.32) ** 2))
-                antitrag_w = math.exp(-0.5 * (((du_u + 0.42) / 0.34) ** 2 + ((dv_u + 0.72) / 0.28) ** 2))
-                notch_w = math.exp(-0.5 * (((du_u - 0.26) / 0.30) ** 2 + ((dv_u + 0.84) / 0.28) ** 2))
-                anti_w = _smoothstep(-0.62, -0.06, dv_u) * (1.0 - _smoothstep(-0.14, 0.36, du_u)) * (1.0 - 0.34 * _smoothstep(0.60, 0.94, dv_u))
-                hroot_w = math.exp(-0.5 * (((du_u - 0.48) / 0.35) ** 2 + ((dv_u - 0.78) / 0.28) ** 2))
+                # Broad C2 landmark envelopes
+                tragus_w = math.exp(-0.5 * (((du_u - 0.92) / 0.28) ** 2 + ((dv_u + 0.18) / 0.26) ** 2))
+                # Continuous Crus of Helix band along upper-anterior arc (`k=12,13`, `+32..+10 deg`)
+                crus_ant_w = math.exp(-0.5 * (((du_u - 0.88) / 0.28) ** 2 + ((dv_u - 0.34) / 0.26) ** 2))
+                antitrag_w = math.exp(-0.5 * (((du_u + 0.36) / 0.32) ** 2 + ((dv_u + 0.70) / 0.24) ** 2))
+                notch_w = math.exp(-0.5 * (((du_u - 0.32) / 0.28) ** 2 + ((dv_u + 0.80) / 0.24) ** 2))
+                # Broad pillowy Antihelix envelope wrapping posterior & superior-mid ear (fading gently into lobe & front)
+                anti_w = _smoothstep(-0.62, -0.10, dv_u) * (1.0 - _smoothstep(-0.08, 0.42, du_u)) * (1.0 - 0.32 * _smoothstep(0.62, 0.94, dv_u))
+                hroot_w = math.exp(-0.5 * (((du_u - 0.48) / 0.34) ** 2 + ((dv_u - 0.78) / 0.28) ** 2))
                 lobe_jaw_stick = _smootherstep(-0.12, 0.52, du_u) * lobe_w
                 lobe_stick_m = 1.0 - 0.52 * lobe_jaw_stick
                 em_concha = math.exp(-0.5 * ((dv_u + 0.04) / 0.40) ** 2) * free_c * lobe_stick_m
 
-                # Plump tubular outer cartilage rim (`tube_r`) with smooth top-crown rounding!
+                # Decoupled solid cartilage tube radius (`tube_r`) -> plump outer helix & fleshy earlobe everywhere!
                 rim_pole_fade = (1.0 - 0.26 * _smootherstep(0.72, 0.995, dv_u)) * (1.0 - 0.20 * _smootherstep(0.78, 0.998, -dv_u))
-                tube_r = (eh_w * (0.044 * (1.0 - lobe_w) + 0.042 * lobe_w)) * free_c * (0.58 + 0.42 * lobe_stick_m) * rim_pole_fade
-                lat_front_peak = max(flare_env * 1.02 * lobe_stick_m, 1.88 * tube_r) * free_c
+                tube_r = (eh_w * (0.045 * (1.0 - lobe_w) + 0.042 * lobe_w)) * free_c * (0.58 + 0.42 * lobe_stick_m) * rim_pole_fade
+                lat_front_peak = max(flare_env * 1.02 * lobe_stick_m, 1.90 * tube_r) * free_c
                 if lobe_w > 0.05:
                     lobe_cap = ew_w * (0.64 - 0.16 * _smootherstep(0.72, 0.998, -dv_u)) * (0.62 + 0.38 * lobe_stick_m)
                     lat_front_peak = lat_front_peak * (1.0 - lobe_w) + min(lat_front_peak, lobe_cap) * lobe_w
@@ -2114,111 +2112,125 @@ def append_welded_head_and_neck_l0(
                 lat_front_peak = max(lat_front_peak, lat_back_rim + 1.32 * tube_r)
                 tube_eff = max(0.0, 0.5 * (lat_front_peak - lat_back_rim))
 
-                r_out_post = 1.025 - 0.125 * top_att_r - 0.200 * bot_att_r
-                r_out_open = 0.76
+                r_out_post = 1.03 - 0.120 * top_att_r - 0.195 * bot_att_r
+                r_out_open = 0.72
                 r_out_k = r_out_post * free_c + r_out_open * open_ant
                 ant_clamp_w = _smootherstep(-0.12, 0.26, du_u)
-                r_out_k = r_out_k * (1.0 - ant_clamp_w) + min(r_out_k, r0_k - 0.018) * ant_clamp_w
+                r_out_k = r_out_k * (1.0 - ant_clamp_w) + min(r_out_k, r0_k - 0.022) * ant_clamp_w
 
-                if r_idx <= 3:
-                    t_r = (r_idx + 1) / 4.0
-                    rr_k = r0_k * (1.0 - t_r) + r_out_k * t_r
-                elif r_idx == 4:
-                    rim_bulge = 0.010 * (free_c ** 2) * (1.0 - ant_clamp_w)
-                    rr_k = r_out_k + rim_bulge - 0.042 * open_ant - 0.012 * ant_clamp_w * free_c
+                # Equalized 10-ring radial trajectory (0-bowtie monotonic + wide antihelix & tragus slopes!):
+                #   - Free posterior C-rim (`free_c`): `ring_1..3` expand smoothly `r0 -> r_out`, `ring_4` turns thick rim,
+                #     `ring_5..10` step generously inward (`r_out -> 0.90 -> 0.77 -> 0.62 -> 0.48 -> 0.35 -> 0.23`) so
+                #     Helix -> Scapha -> Antihelix -> Concha has zero splay-shear pinch!
+                #   - Open anterior cheek (`open_ant`): stays broad over cheek->tragus (`0.93 -> 0.66` on `ring_1..5`)
+                #     then glides smoothly back into the concha (`0.66 -> 0.14` on `ring_5..10`) -> ZERO anterior cliff!
+                if r_idx <= 2:
+                    t_b = (r_idx + 1) / 3.0
+                    r_post_step = r0_k * (1.0 - t_b) + r_out_k * t_b
+                elif r_idx == 3:
+                    rim_bulge = 0.012 * (free_c ** 2) * (1.0 - ant_clamp_w)
+                    r_post_step = r_out_k + rim_bulge - 0.015 * ant_clamp_w * free_c
                 else:
-                    t_in = (r_idx - 4) / 7.0
-                    t_e = 0.76 * t_in + 0.24 * (t_in * t_in)
-                    rim_bulge = 0.010 * (free_c ** 2) * (1.0 - ant_clamp_w)
-                    r_start = r_out_k + rim_bulge - 0.042 * open_ant - 0.012 * ant_clamp_w * free_c
-                    r_end = 0.275 * free_c + 0.265 * open_ant
-                    rr_k = r_start * (1.0 - t_e) + r_end * t_e
+                    # Explicit studio-spaced front fractions (`ring_5..ring_10`): generous room across scapha & antihelix!
+                    front_fracs = (0.12, 0.29, 0.48, 0.66, 0.84, 1.00)
+                    t_e = front_fracs[r_idx - 4]
+                    rim_bulge = 0.012 * (free_c ** 2) * (1.0 - ant_clamp_w)
+                    r_start_p = r_out_k + rim_bulge - 0.015 * ant_clamp_w * free_c
+                    r_post_step = r_start_p * (1.0 - t_e) + 0.230 * t_e
 
-                # Very gentle spiral drift (keeps quads orthogonal & silky smooth under Catmull-Clark!)
+                # Smooth anterior radial spacing: gentle steps across cheek/tragus, wide sloped drop into concha!
+                open_fracs = (0.06, 0.13, 0.21, 0.30, 0.40, 0.52, 0.65, 0.78, 0.90, 1.00)
+                t_open = open_fracs[r_idx]
+                r_open_step = r0_k * (1.0 - t_open) + 0.155 * t_open
+                rr_k = r_post_step * free_c + r_open_step * open_ant
+
+                # Gentle spiral flow into Crus of Helix
                 spiral_w = _smootherstep(0.18, 0.76, du_u) * _smootherstep(0.28, 0.86, dv_u)
-                t_ring_in = max(0.0, min(1.0, (r_idx - 4.0) / 7.0))
-                t_spir_ease = t_ring_in * (1.0 - 0.40 * t_ring_in)
+                t_ring_in = max(0.0, min(1.0, (r_idx - 3.0) / 6.0))
+                t_spir_ease = t_ring_in * (1.0 - 0.35 * t_ring_in)
                 du_k = du_u * rr_k - 0.020 * spiral_w * t_spir_ease
                 dv_k = dv_u * rr_k - 0.036 * spiral_w * t_spir_ease
                 fwd_roll_k = 0.0
-                roll_env = helix_w * free_c * (1.0 - _smootherstep(0.06, 0.56, du_u)) * (1.0 - 0.42 * _smootherstep(0.66, 0.96, dv_u))
+                roll_env = helix_w * free_c * (1.0 - _smootherstep(0.06, 0.56, du_u)) * (1.0 - 0.40 * _smootherstep(0.66, 0.96, dv_u))
 
                 if r_idx == 0:
-                    lat_k = lat_back_rim * 0.35 + flare_env * 0.04 * em_concha
+                    # ring_1: Tucked mastoid pedicle back wall
+                    lat_k = lat_back_rim * 0.44 + flare_env * 0.08 * em_concha
                     ao_k = 0.84 + 0.16 * cheek_flat
                 elif r_idx == 1:
-                    lat_k = lat_back_rim * 0.72 + flare_env * 0.12 * em_concha
-                    ao_k = 0.91 + 0.09 * cheek_flat
+                    # ring_2: Back-medial shoulder of thick cylindrical rim + eminentia conchae
+                    lat_k = lat_back_rim * 0.96 + flare_env * 0.10 * em_concha
+                    fwd_roll_k = -ew_w * 0.02 * roll_env
+                    ao_k = 0.94 + 0.06 * cheek_flat
                 elif r_idx == 2:
-                    lat_k = lat_back_rim + flare_env * 0.02 * em_concha
-                    fwd_roll_k = -ew_w * 0.03 * roll_env
-                    ao_k = 0.97 + 0.03 * cheek_flat
-                elif r_idx == 3:
-                    lat_k = lat_back_rim + 0.62 * tube_eff + flare_env * 0.03 * hroot_w
-                    fwd_roll_k = -ew_w * 0.01 * roll_env
+                    # ring_3: Back-outer curve of thick cylindrical outer rim
+                    lat_k = lat_back_rim + 0.80 * tube_eff + flare_env * 0.04 * hroot_w
+                    fwd_roll_k = ew_w * 0.01 * roll_env
                     ao_k = 0.99
-                elif r_idx == 4:
-                    lat_k = lat_back_rim + 1.52 * tube_eff + flare_env * 0.07 * hroot_w
+                elif r_idx == 3:
+                    # ring_4: Outermost lateral apex of thick cylindrical outer rim + flush anterior rise
+                    lat_k = (
+                        lat_back_rim + 1.62 * tube_eff
+                        + flare_env * (
+                            0.08 * hroot_w
+                            + (0.10 * tragus_w + 0.10 * crus_ant_w) * open_ant
+                        )
+                    )
                     fwd_roll_k = ew_w * 0.06 * roll_env
                     ao_k = 1.00
-                elif r_idx == 5:
-                    # ring_6: Plump, velvety-smooth cylindrical Helix rim & fleshy Earlobe
+                elif r_idx == 4:
+                    # ring_5: Plump front cylindrical Helix crown & fleshy Earlobe + smooth rounded Tragus tab!
                     lat_k = (
                         lat_front_peak
                         + flare_env * (
-                            0.10 * hroot_w
-                            + (0.07 * tragus_w + 0.09 * crus_ant_w) * open_ant
+                            0.12 * hroot_w
+                            + (0.20 * tragus_w + 0.18 * crus_ant_w - 0.04 * notch_w) * open_ant
                         )
                     )
-                    fwd_roll_k = ew_w * (helix_roll_k * 0.65) * roll_env
+                    fwd_roll_k = ew_w * (helix_roll_k * 0.32) * roll_env
                     ao_k = 1.00
-                elif r_idx == 6:
-                    # ring_7: Soft rolled inner helix shoulder (gentle slope -> zero crease!)
-                    inner_roll_h = 1.38 * helix_w + 1.72 * lobe_w + 1.48 * max(0.0, 1.0 - helix_w - lobe_w)
-                    lat_k = (
-                        lat_back_rim + inner_roll_h * tube_eff
-                        + flare_env * (
-                            0.10 * hroot_w
-                            + (0.18 * tragus_w + 0.15 * crus_ant_w - 0.04 * notch_w) * open_ant
-                        )
-                    )
-                    fwd_roll_k = ew_w * 0.01 * roll_env
-                    ao_k = 0.96 if (helix_w > 0.35 and free_c > 0.45) else 1.00
-                elif r_idx == 7:
-                    # ring_8: Gentle, smooth Scaphoid Fossa hollow + soft rounded Tragus mound
-                    scapha_h = 0.72 * helix_w + 1.44 * lobe_w + 1.04 * max(0.0, 1.0 - helix_w - lobe_w)
+                elif r_idx == 5:
+                    # ring_6: Smooth velvety Scaphoid Fossa groove (`0.48*tube_eff` -> silky L1/L2) + Tragus back-slope!
+                    scapha_h = 0.48 * helix_w + 1.54 * lobe_w + 0.92 * max(0.0, 1.0 - helix_w - lobe_w)
                     lat_k = (
                         lat_back_rim + scapha_h * tube_eff
                         + flare_env * (
                             0.08 * hroot_w
-                            + (0.28 * tragus_w + 0.22 * crus_ant_w - 0.10 * notch_w) * open_ant
+                            + (0.16 * tragus_w + 0.22 * crus_ant_w - 0.10 * notch_w) * open_ant
                         )
                     )
-                    fwd_roll_k = -ew_w * 0.04 * tragus_w * open_ant
-                    ao_k = 0.93 if (helix_w > 0.35 and free_c > 0.45) else 1.00
-                elif r_idx == 8:
-                    # ring_9: Broad, pillowy Pixar Antihelix cushion + soft Antitragus & Crus flow
-                    anti_lat = lat_back_rim + (1.30 * anti_w + 0.94 * (1.0 - anti_w)) * tube_eff
+                    fwd_roll_k = -ew_w * 0.02 * tragus_w * open_ant
+                    ao_k = 0.91 if (helix_w > 0.35 and free_c > 0.45) else 1.00
+                elif r_idx == 6:
+                    # ring_7: Broad pillowy Pixar Antihelix outer crest (clean convex rise over scapha!) + Crus bridge!
+                    anti_crest_1 = lat_back_rim + (1.34 * anti_w + 0.92 * (1.0 - anti_w)) * tube_eff
                     lat_k = (
-                        anti_lat
+                        anti_crest_1
                         + flare_env * (
-                            (0.20 * antitrag_w - 0.16 * notch_w) * free_c
-                            + (0.18 * tragus_w + 0.22 * crus_ant_w + 0.06 * hroot_w - 0.14 * notch_w) * open_ant
+                            (0.26 * antitrag_w - 0.14 * notch_w) * free_c
+                            + (0.04 * tragus_w + 0.24 * crus_ant_w + 0.04 * hroot_w - 0.12 * notch_w) * open_ant
                         )
                     )
                     ao_k = 0.99 - 0.04 * notch_w
-                elif r_idx == 9:
-                    # ring_10: Gentle upper Concha Bowl curve
-                    lat_k = flare_env * (0.48 * free_c - 0.04 * open_ant - 0.05 * tragus_w + 0.22 * crus_ant_w)
-                    ao_k = 0.94
-                elif r_idx == 10:
-                    # ring_11: Smooth lower Concha Bowl curve
-                    lat_k = flare_env * (0.06 * free_c - 0.20 * open_ant - 0.14 * tragus_w + 0.18 * crus_ant_w)
-                    ao_k = 0.89
+                elif r_idx == 7:
+                    # ring_8: Broad pillowy Pixar Antihelix inner shoulder + smooth anterior descent into concha!
+                    anti_crest_2 = lat_back_rim + (1.08 * anti_w + 0.56 * (1.0 - anti_w)) * tube_eff
+                    lat_k = (
+                        anti_crest_2
+                        + flare_env * (
+                            (0.18 * antitrag_w - 0.14 * notch_w) * free_c
+                            + (-0.10 * open_ant - 0.04 * tragus_w + 0.22 * crus_ant_w - 0.08 * notch_w) * open_ant
+                        )
+                    )
+                    ao_k = 0.95 - 0.04 * notch_w
+                elif r_idx == 8:
+                    # ring_9: Gently curved Concha Bowl wall on ALL sides + continuous tapering Crus bridge!
+                    lat_k = flare_env * (0.32 * free_c - 0.16 * open_ant - 0.05 * tragus_w + 0.14 * crus_ant_w)
+                    ao_k = 0.90
                 else:
-                    # ring_12: Smooth cupped Concha floor & recessed acoustic meatus
-                    lat_k = flare_env * (-0.18 * free_c - 0.30 * open_ant - 0.14 * tragus_w + 0.14 * crus_ant_w)
-                    ao_k = 0.86
+                    # ring_10: Smooth cupped Concha floor perimeter + continuous Crus entry at `k=12,13`!
+                    lat_k = flare_env * (-0.14 * free_c - 0.24 * open_ant - 0.05 * tragus_w + 0.08 * crus_ant_w)
+                    ao_k = 0.85
 
                 pt_k = _ear_pt(sgn_e, du_k, dv_k, lat_k, fwd_roll=fwd_roll_k)
                 rk_ids.append(builder.add_vert(pt_k, {b_head: 1.0}, tether=1.0, ao=ao_k))
@@ -2252,10 +2264,9 @@ def append_welded_head_and_neck_l0(
                     p_r2_sm = p_r2 * 0.66 + (0.50 * p_r1_sm + 0.50 * p_r3) * 0.34
                     builder.verts[rings[2][k]] = [float(p_r2_sm[0]), float(p_r2_sm[1]), float(p_r2_sm[2])]
 
-        # 2c. Phase 144 Silky C2 Perimeter Fairing along outer helix, crown & lobe (`ring_2..ring_9`, `k = 1..10`):
-        #     Rounds off any polygonal L0 crown corner while preserving full lateral rim thickness!
+        # 2c. Silky C2 Perimeter Fairing along outer helix, crown & lobe (`ring_2..ring_8`, `k = 2..9`):
         for _ in range(2):
-            for ir_f in range(2, 10):
+            for ir_f in range(2, 9):
                 r_f = rings[ir_f]
                 pts_old = [np.asarray(builder.verts[vid], dtype=np.float64) for vid in r_f]
                 for k_f in range(2, 10):
@@ -2263,18 +2274,18 @@ def append_welded_head_and_neck_l0(
                     p_curr = pts_old[k_f]
                     p_next = pts_old[(k_f + 1) % 16]
                     p_mid = 0.5 * (p_prev + p_next)
-                    p_new = p_curr * 0.80 + p_mid * 0.20
-                    p_new[0] = p_curr[0] * 0.86 + p_mid[0] * 0.14
+                    p_new = p_curr * 0.82 + p_mid * 0.18
+                    p_new[0] = p_curr[0] * 0.88 + p_mid[0] * 0.12
                     builder.verts[r_f[k_f]] = [float(p_new[0]), float(p_new[1]), float(p_new[2])]
 
-        # 3. Emit the 12 concentric 16-gon quad rings with exact outward normals on both ears!
+        # 3. Emit the 10 evenly-spaced concentric 16-gon quad rings with exact outward normals on both ears!
         ear_zone_chain = (
-            "head_ear_back", "head_ear_back", "head_ear_back",
+            "head_ear_back", "head_ear_back",
             "head_ear_rim", "head_ear_rim",
-            "head_ear_front", "head_ear_front", "head_ear_front", "head_ear_front",
+            "head_ear_front", "head_ear_front", "head_ear_front",
             "head_ear_front", "head_ear_front", "head_ear_front",
         )
-        for ir in range(12):
+        for ir in range(10):
             ra, rb = rings[ir], rings[ir + 1]
             zn_e = ear_zone_chain[ir]
             use_skull_uv = (zn_e == "head_ear_back")
@@ -2298,10 +2309,10 @@ def append_welded_head_and_neck_l0(
                     zone=zn_e, uvs=eq_uvs, is_skin=True,
                 )
 
-        # 4. Seal `ring_12` (`16`-gon) with an exact `3x5` (`4x6` grid = 15 quads) Coons-interpolated concha floor cap!
-        r10 = rings[12]
-        r10_uv = rings_uv_front[12]
-        r10_duv = rings_duv[12]
+        # 4. Seal `ring_10` (`16`-gon) with an exact `3x5` (`4x6` grid = 15 quads) Coons-interpolated concha floor cap!
+        r10 = rings[10]
+        r10_uv = rings_uv_front[10]
+        r10_duv = rings_duv[10]
         cap_grid = [[-1] * 6 for _ in range(4)]
         cap_uv = [[(uc_ear, vc_ear)] * 6 for _ in range(4)]
         cap_duv = [[(0.0, 0.0)] * 6 for _ in range(4)]
@@ -2333,20 +2344,20 @@ def append_welded_head_and_neck_l0(
                     + (1.0 - tu) * tv * c01[1] + tu * tv * c11[1]
                 )
                 if iv_i == 3:
-                    # Smooth soft Crus of Helix bridge dividing upper & lower concha!
-                    lat_c = ew_w * (0.14 if iu_i == 2 else -0.02)
-                    ao_c = 0.97
+                    # Continuous tapering Crus of Helix shelf connecting `ring_10[13]` (`cap_grid[3][3]`) smoothly into bowl!
+                    lat_c = ew_w * (-0.10 if iu_i == 2 else -0.22)
+                    ao_c = 0.91
                 elif iu_i == 2 and iv_i == 2:
-                    lat_c = -ew_w * 0.46  # Smooth cupped External Acoustic Meatus tucked behind Tragus
+                    lat_c = -ew_w * 0.36  # Smooth cupped External Acoustic Meatus tucked behind Tragus
                     ao_c = 0.82
                 elif iv_i == 4:
-                    lat_c = -ew_w * 0.35  # Smooth upper concha hollow
-                    ao_c = 0.84
+                    lat_c = -ew_w * 0.28  # Smooth upper cymba conchae hollow above Crus
+                    ao_c = 0.85
                 elif iu_i == 2 and iv_i == 1:
-                    lat_c = -ew_w * 0.33  # Smooth lower concha bowl
+                    lat_c = -ew_w * 0.32  # Smooth lower cavum conchae ramp
                     ao_c = 0.84
                 else:
-                    lat_c = -ew_w * 0.35  # Smooth cupped Concha Bowl floor
+                    lat_c = -ew_w * 0.32  # Smooth cupped Concha Bowl floor
                     ao_c = 0.84
                 pt_c = _ear_pt(sgn_e, du_i, dv_i, lat_c)
                 cap_grid[iu_i][iv_i] = builder.add_vert(pt_c, {b_head: 1.0}, tether=1.0, ao=ao_c)
@@ -2741,9 +2752,9 @@ def apply_welded_head_detail_and_harmonic_neck(
                     if bool(np.all(is_ear_sim[nb_ids])):
                         ear_taubin_idx.append(int(vi))
                 if len(ear_taubin_idx) > 8:
-                    # 3 alternating Taubin (+lambda / -mu) sweeps eliminate micro-facets while preserving full rim volume!
+                    # Phase 145: 3 mild volume-preserving Taubin sweeps keep L1 p95 <= 31 deg while preserving Helix->Scapha->Antihelix!
                     for _ in range(3):
-                        for coeff_t in (0.42, -0.44):
+                        for coeff_t in (0.33, -0.34):
                             sv_snap = sv.astype(np.float64, copy=True)
                             for vi in ear_taubin_idx:
                                 s0, s1 = int(nbr_offsets[vi]), int(nbr_offsets[vi + 1])
