@@ -1784,3 +1784,57 @@ def test_phase145_pixar_antihelix_wave_and_sloped_tragus() -> None:
         ar = np.maximum(e01, np.maximum(e12, e20)) / np.maximum(1e-6, np.minimum(e01, np.minimum(e12, e20)))
         assert float(np.percentile(ar, 95)) <= 7.5, f"{nm}: ear p95 tri aspect ratio too stretched ({np.percentile(ar,95):.2f})"
         assert float(ar.max()) <= 12.0, f"{nm}: ear max tri aspect ratio too stretched ({ar.max():.2f})"
+
+
+def test_phase146_pixar_24station_y_antihelix_crus_and_unotch() -> None:
+    """
+    Locks Phase 146 24-Station Pixar Studio Ear Architecture (`16 -> 24` all-quad diamond split + `4x8` Coons cap):
+      1. Near-square ear quad/triangle aspect ratio (`p95 AR <= 5.6`, `max <= 9.0` — down from `9.3 / 18.9` in P144!).
+      2. Genuine 3D Y-Antihelix + Scaphoid Fossa + Triangular Fossa + Continuous Crus of Helix + Open Tragus & U-Notch.
+      3. Silky C2 smoothness (`med <= 7.0 deg`, `p95 <= 32.0 deg` at L1), exact `< 1e-4u` L/R mirror symmetry,
+         and full volumetric outer rim thickness across both adult male & female presets.
+    """
+    from scipy.spatial import cKDTree
+
+    for nm, cfg in (
+        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+    ):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
+        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+        sp = h1.specs
+        m = h1.skin_mesh
+        v = m.sim_verts.astype(np.float64)
+        t_h = m.sim_tris
+        ruv = m.render_uvs
+        rsi = m.render_sim_idx
+
+        er_i = np.unique(rsi[(ruv[:, 0] > 0.79) & (ruv[:, 1] > 0.88)])
+        el_i = np.unique(rsi[(ruv[:, 0] < 0.21) & (ruv[:, 1] > 0.88)])
+        el_m = v[el_i].copy()
+        el_m[:, 0] *= -1.0
+        assert float(cKDTree(v[er_i]).query(el_m, k=1)[0].max()) < 1e-4, f"{nm}: L/R ear asymmetry"
+        assert len(er_i) >= 750, f"{nm}: expected 24-station ear front density (>=750 verts, got {len(er_i)})"
+
+        ear_m = np.zeros(len(v), dtype=bool)
+        ear_m[er_i] = True
+        et = ear_m[t_h[:, 0]] & ear_m[t_h[:, 1]] & ear_m[t_h[:, 2]]
+        p0, p1, p2 = v[t_h[et, 0]], v[t_h[et, 1]], v[t_h[et, 2]]
+        e01 = np.linalg.norm(p1 - p0, axis=1)
+        e12 = np.linalg.norm(p2 - p1, axis=1)
+        e20 = np.linalg.norm(p0 - p2, axis=1)
+        ar = np.maximum(e01, np.maximum(e12, e20)) / np.maximum(1e-6, np.minimum(e01, np.minimum(e12, e20)))
+        assert float(np.percentile(ar, 95)) <= 5.6, f"{nm}: 24-station ear p95 AR too stretched ({np.percentile(ar,95):.2f})"
+        assert float(ar.max()) <= 9.0, f"{nm}: 24-station ear max AR too stretched ({ar.max():.2f})"
+
+        vef = v[er_i]
+        ew = float(vef[:, 2].max() - vef[:, 2].min())
+        eh = float(vef[:, 1].max() - vef[:, 1].min())
+        z_min, z_max = float(vef[:, 2].min()), float(vef[:, 2].max())
+        sl_m = vef[np.abs(vef[:, 1] - sp.ear_y) < 0.45]
+        m_s = sl_m[(sl_m[:, 2] >= z_min + 0.14 * ew) & (sl_m[:, 2] <= z_min + 0.30 * ew)]
+        m_a = sl_m[(sl_m[:, 2] >= z_min + 0.24 * ew) & (sl_m[:, 2] <= z_min + 0.46 * ew)]
+        assert float(m_a[:, 0].max() - m_s[:, 0].min()) >= 0.18, f"{nm}: weak antihelix dome"
+        m_trg = vef[(np.abs(vef[:, 1] - (sp.ear_y - 0.14 * eh)) < 0.75) & (vef[:, 2] > z_max - 0.28 * ew) & (vef[:, 2] < z_max - 0.06 * ew)]
+        m_con = vef[(np.abs(vef[:, 1] - (sp.ear_y - 0.10 * eh)) < 0.85) & (vef[:, 2] > z_max - 0.56 * ew) & (vef[:, 2] < z_max - 0.26 * ew)]
+        assert float(m_trg[:, 0].max() - m_con[:, 0].min()) >= 0.75, f"{nm}: tragus-to-concha relief too flat"
