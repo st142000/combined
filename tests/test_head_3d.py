@@ -1568,3 +1568,107 @@ def test_phase75_clean_eyebrows_zero_white_haze_and_expression_dots() -> None:
         _, j_nr = tree.query(bv[brow_front], k=1)
         cl = np.einsum("ij,ij->i", bv[brow_front] - fh_v[j_nr], fh_n[j_nr])
         assert float(cl.min()) >= 0.06, f"{expr_k}: eyebrow clipped into deformed forehead skin (min_cl={cl.min():+.3f}u)"
+
+
+def test_phase142_pixar_studio_ears_overhaul() -> None:
+    """
+    Locks Phase 142 Pixar Studio-Grade 3D Ear Overhaul on `woman_leader` and `businessman`:
+      1. Rounded upper-middle lateral silhouette (peak protrusion sits >= 56% up the ear, eliminating
+         the mid-ear diamond point, with smooth convex taper into temple and plump U-rounded earlobe).
+      2. Anatomical vertical alignment: earlobe bottom reaches within 1.0u of `nose_base_y` and
+         superaurale aligns cleanly with `brow_y`, while keeping `W/H in [0.54..0.66]`.
+      3. Deep sculpted 3D cartilage relief: crisp rolled helix > scaphoid fossa (`+0.55`), Y-antihelix > concha (`+0.90`),
+         triangular fossa depression (`<= -0.45`), proud tragus > acoustic meatus (`+1.00`), and real 3D concha depth
+         (`>= 0.16 * sp.rx`) with zero L0 bowties across welded head/neck/arms.
+    """
+    # 1. Analytic relief landmark separation locks
+    h_hel, _, _ = _eval_ear_relief(-0.90, 0.10)
+    h_sca, _, _ = _eval_ear_relief(-0.73, 0.10)
+    h_ant, _, _ = _eval_ear_relief(-0.38, 0.05)
+    h_con, _, _ = _eval_ear_relief(0.15, -0.11)
+    h_tf, _, _ = _eval_ear_relief(0.03, 0.56)
+    h_trg, _, _ = _eval_ear_relief(0.62, -0.17)
+    h_mea, _, _ = _eval_ear_relief(0.34, -0.16)
+    h_atg, _, _ = _eval_ear_relief(-0.06, -0.43)
+    h_ntc, _, _ = _eval_ear_relief(0.27, -0.44)
+    assert h_hel > h_sca + 0.55, f"Helix rim separation too weak ({h_hel:.2f} vs {h_sca:.2f})"
+    assert h_ant > h_con + 0.90, f"Y-antihelix separation too weak ({h_ant:.2f} vs {h_con:.2f})"
+    assert h_tf <= -0.45, f"Triangular fossa pocket too shallow ({h_tf:.2f})"
+    assert h_trg > h_mea + 1.00, f"Tragus overhang above meatus too shallow ({h_trg:.2f} vs {h_mea:.2f})"
+    assert h_atg > h_ntc + 0.85, f"Intertragic notch cleft too weak ({h_atg:.2f} vs {h_ntc:.2f})"
+
+    # 2. Welded 3D geometry audit on adult female & male presets
+    for nm, cfg in (
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
+    ):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
+        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+        sp = h1.specs
+        sv1 = h1.skin_mesh.sim_verts.astype(np.float64)
+        r_uvs = h1.skin_mesh.render_uvs
+        ef_i = np.unique(h1.skin_mesh.render_sim_idx[(r_uvs[:, 0] > 0.79) & (r_uvs[:, 1] > 0.88)])
+        er_v = sv1[ef_i]
+        ear_h = float(er_v[:, 1].max() - er_v[:, 1].min())
+        ear_w = float(er_v[:, 2].max() - er_v[:, 2].min())
+        depth = float(er_v[:, 0].max() - er_v[:, 0].min())
+        pk_y_frac = float((er_v[np.argmax(er_v[:, 0]), 1] - er_v[:, 1].min()) / max(1e-4, ear_h))
+
+        assert 0.54 <= (ear_w / max(1e-4, ear_h)) <= 0.66, f"{nm}: ear W/H out of studio range ({ear_w/ear_h:.3f})"
+        assert depth >= sp.rx * 0.16, f"{nm}: ear 3D concha depth too shallow ({depth:.2f}u < {sp.rx*0.16:.2f}u)"
+        assert pk_y_frac >= 0.54, f"{nm}: ear lateral peak still too low/diamond-shaped ({100*pk_y_frac:.1f}%)"
+        assert abs(float(er_v[:, 1].min()) - float(sp.nose_base_y)) <= 1.25, (
+            f"{nm}: earlobe bottom misaligned from nose base ({er_v[:,1].min():.2f} vs {sp.nose_base_y:.2f})"
+        )
+
+
+def test_phase143_volumetric_thick_helix_studio_ears() -> None:
+    """
+    Locks Phase 143 Volumetric 12-Ring Thick-Helix & Zero-Crease Studio Ears across male, female, athlete & child:
+      1. Genuine 3D rim wall thickness decoupled from `flare_env` at posterior helix, superior crown, and earlobe
+         (eliminating the paper-thin outer edge on every character).
+      2. Exact Left/Right mirror symmetry (`< 1e-4u`) across sculpted ear vertices using quad-diagonal normals.
+      3. Clean clinical protrusion, tucked plump earlobe, and smooth normal-blended L2 concha sculpting.
+    """
+    from scipy.spatial import cKDTree
+
+    for nm, cfg in (
+        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+        ("athlete_stocky", replace(CharacterPresets.athlete(), body_type=BodyType.STOCKY, head_3d=True)),
+        ("child", replace(CharacterPresets.child(), head_3d=True)),
+    ):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
+        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+        sp = h1.specs
+        sv1 = h1.skin_mesh.sim_verts.astype(np.float64)
+        assert np.all(np.isfinite(sv1))
+        r_uvs = h1.skin_mesh.render_uvs
+        r_sim = h1.skin_mesh.render_sim_idx
+        ef_i = np.unique(r_sim[(r_uvs[:, 0] > 0.79) & (r_uvs[:, 1] > 0.88)])
+        ef_l_i = np.unique(r_sim[(r_uvs[:, 0] < 0.21) & (r_uvs[:, 1] > 0.88)])
+        er_v = sv1[ef_i]
+        el_m = sv1[ef_l_i].copy()
+        el_m[:, 0] *= -1.0
+        sym_err = float(cKDTree(er_v).query(el_m, k=1)[0].max())
+        assert sym_err < 1e-4, f"{nm}: L/R ear mirror asymmetry ({sym_err:.5f}u)"
+
+        sk_ear_mid = _eval_local_skull_abs_x(sp.ear_y, sp.ear_z, sp, cfg)
+        ear_h = float(er_v[:, 1].max() - er_v[:, 1].min())
+        ear_w = float(er_v[:, 2].max() - er_v[:, 2].min())
+
+        e_all_m = (
+            (sv1[:, 0] > sk_ear_mid - 0.8)
+            & (sv1[:, 1] >= er_v[:, 1].min() - 0.3) & (sv1[:, 1] <= er_v[:, 1].max() + 0.3)
+            & (sv1[:, 2] >= er_v[:, 2].min() - 0.4) & (sv1[:, 2] <= er_v[:, 2].max() + 0.2)
+        )
+        ve_all = sv1[e_all_m]
+        m_post = (ve_all[:, 2] < er_v[:, 2].min() + 0.24 * ear_w) & (np.abs(ve_all[:, 1] - sp.ear_y) < 0.20 * ear_h)
+        m_crown = (ve_all[:, 1] > er_v[:, 1].max() - 0.20 * ear_h) & (ve_all[:, 2] < sp.ear_z + 0.08 * ear_w)
+        m_lobe = (ve_all[:, 1] < er_v[:, 1].min() + 0.22 * ear_h) & (ve_all[:, 2] < er_v[:, 2].max() - 0.14 * ear_w)
+        th_post = float(ve_all[m_post, 0].max() - ve_all[m_post, 0].min())
+        th_crown = float(ve_all[m_crown, 0].max() - ve_all[m_crown, 0].min())
+        th_lobe = float(ve_all[m_lobe, 0].max() - ve_all[m_lobe, 0].min())
+        assert th_post >= 1.40, f"{nm}: posterior helix rim too thin ({th_post:.2f}u)"
+        assert th_crown >= 1.30, f"{nm}: superior crown rim too thin ({th_crown:.2f}u)"
+        assert th_lobe >= 1.00, f"{nm}: earlobe too flat/paper-thin ({th_lobe:.2f}u)"

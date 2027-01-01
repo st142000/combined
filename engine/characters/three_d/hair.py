@@ -455,7 +455,9 @@ def _compute_ear_hairline_anchors(
 
                 phi_rt, _ = _pts_to_phi_vl(ev_root)
                 phi_all, vl_all = _pts_to_phi_vl(ev_r)
-                phi_ant = float(phi_rt.min())
+                # Phase 142: Deep recessed acoustic meatus sits medial to the skull surface, so anchor `phi_ant`
+                # to the true anterior-most ear border (`phi_all.min()`) rather than only the deep canal floor!
+                phi_ant = float(min(phi_rt.min(), phi_all.min()))
                 phi_root_back = float(phi_rt.max())
                 phi_post = float(phi_all.max())
                 idx_top = int(np.argmax(vl_all))

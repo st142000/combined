@@ -2421,7 +2421,8 @@ def build_bare_anatomical_body(
         c_f8 = elb_pos + ax * (ll_eff * 0.65)
         r_f8_u = max(ar * (0.575 + 0.01 * m_arm), wri_ru * 1.08)
         r_f8_z = ar * 0.460
-        u_pr_f8 = min(1.0, 0.65 / 0.88)
+        # Keep the 12->8 reduction bridge untwisted (`p_pr` matched to last 12-gon ring at 0.46*ll) -> 0 bridge bowties!
+        u_pr_f8 = min(1.0, 0.46 / 0.88)
         _, up_f8, fwd_f8 = _forearm_pronation_frame(ax, is_l, u_pr_f8 * u_pr_f8 * (3.0 - 2.0 * u_pr_f8))
         ring_8_0 = [
             builder.add_vert(c_f8 + up_f8 * (ku * r_f8_u) + fwd_f8 * (kz * r_f8_z), _fore_mix(0.65), tether=1.0, ao=1.0)
