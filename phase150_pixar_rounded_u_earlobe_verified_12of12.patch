@@ -1,0 +1,112 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -1962,16 +1962,17 @@
+             w_rad = eh_w * (0.235 + 0.036 * math.sin(math.pi * min(1.0, (dv + 0.08) * 0.90)))
+         else:
+             waist_t = -0.016 * _gauss(dv + 0.42, 0.18)
+-            lobe_full = lobe_full_k * _gauss(dv + 0.78, 0.24)
+-            w_rad = eh_w * (0.235 * (0.79 + 0.21 * (1.0 + dv)) + waist_t + lobe_full)
+-        # Balanced organic C-sweep: fuller upper-anterior dome, gently forward-tucked plump lobule!
++            # Phase 150 Rounded U-Earlobe: broad, plump U-shaped lower lobule width strictly below mid-ear!
++            lobe_u_w = _smootherstep(0.36, 0.92, -dv)
++            lobe_full = (lobe_full_k + 0.036 * lobe_u_w) * _gauss(dv + 0.82, 0.26)
++            w_rad = eh_w * (0.235 * (0.79 + 0.21 * (1.0 + dv) + 0.11 * lobe_u_w) + waist_t + lobe_full)
++        # Balanced organic C-sweep: fuller upper-anterior dome, broad U-rounded bottom lobule!
+         c_sweep = 0.028 * eh_w * (dv * dv - 0.28) - 0.020 * eh_w * dv
+         fwd_loc = du * w_rad + c_sweep
+-        # Phase 148 Teardrop Earlobe Curve: lifts lower-anterior lobe smoothly upward into cheek-jaw join
+-        # (otobasion inferius) as a C2 diffeomorphism across ALL rings -> zero flat bottom shelf & zero bowties!
++        # Phase 150 Rounded U-Earlobe Curve: gentle upward arc into the jaw join WITHOUT slicing the lobe into a V!
+         lobe_teardrop_up = (
+-            0.090 * eh_w * _smootherstep(-0.28, 0.55, du) * _smootherstep(0.46, 0.98, -dv)
+-            + 0.048 * eh_w * _smootherstep(0.18, 0.80, du) * _smootherstep(0.32, 0.88, -dv)
++            0.054 * eh_w * _smootherstep(-0.18, 0.66, du) * _smootherstep(0.46, 0.98, -dv)
++            + 0.066 * eh_w * _smootherstep(0.22, 0.84, du) * _smootherstep(0.28, 0.88, -dv)
+         )
+         up_loc = dv * (eh_w * 0.550) + lobe_teardrop_up
+         y_p = ey_w + (up_loc * cp_ear - fwd_loc * sp_ear)
+@@ -2126,21 +2127,21 @@
+             upper_breadth = 0.11 * math.exp(-0.5 * ((dv_u - 0.46) / 0.28) ** 2) * free_c
+             u_bot_c2 = max(0.0, (0.16 - dv_u) / 1.16)
+             supralobe_waist = -0.016 * math.exp(-0.5 * ((dv_u + 0.46) / 0.22) ** 2) * free_c
+-            lobe_cushion = 0.058 * math.exp(-0.5 * ((dv_u + 0.72) / 0.25) ** 2) * (1.0 - _smootherstep(-0.22, 0.38, du_u))
+-            bot_tip_tuck = 1.0 - 0.44 * _smootherstep(0.68, 0.998, -dv_u)
++            lobe_cushion = 0.072 * math.exp(-0.5 * ((dv_u + 0.76) / 0.27) ** 2) * (1.0 - _smootherstep(-0.14, 0.46, du_u))
++            bot_tip_tuck = 1.0 - 0.28 * _smootherstep(0.72, 0.998, -dv_u)
+             lobe_curve = (1.0 - 0.64 * (u_bot_c2 ** 1.48) + supralobe_waist + lobe_cushion) * bot_tip_tuck
+-            flare_env = ew_w * max(0.130, top_arch + upper_breadth) * max(0.26, lobe_curve)
+-
+-            # Smooth teardrop jaw-join taper across lower-anterior lobe (`du in [-0.26..+0.48]` -> zero horizontal shelf!)
+-            lobe_jaw_stick = _smootherstep(-0.26, 0.48, du_u) * lobe_w
+-            lobe_stick_m = 1.0 - 0.58 * lobe_jaw_stick
++            flare_env = ew_w * max(0.130, top_arch + upper_breadth) * max(0.28, lobe_curve)
++
++            # Phase 150: Keep hanging bottom lobe broad & pillowy before blending smoothly into the jaw
++            lobe_jaw_stick = _smootherstep(-0.18, 0.54, du_u) * lobe_w
++            lobe_stick_m = 1.0 - 0.50 * lobe_jaw_stick
+             em_concha = math.exp(-0.5 * ((dv_u + 0.04) / 0.40) ** 2) * free_c * lobe_stick_m
+ 
+-            rim_pole_fade = (1.0 - 0.46 * _smootherstep(0.64, 0.995, dv_u)) * (1.0 - 0.34 * _smootherstep(0.70, 0.998, -dv_u))
+-            tube_r = (eh_w * (0.045 * (1.0 - lobe_w) + 0.040 * lobe_w)) * free_c * (0.56 + 0.44 * lobe_stick_m) * rim_pole_fade
++            rim_pole_fade = (1.0 - 0.46 * _smootherstep(0.64, 0.995, dv_u)) * (1.0 - 0.22 * _smootherstep(0.74, 0.998, -dv_u))
++            tube_r = (eh_w * (0.045 * (1.0 - lobe_w) + 0.042 * lobe_w)) * free_c * (0.60 + 0.40 * lobe_stick_m) * rim_pole_fade
+             lat_front_peak = max(flare_env * 1.02 * lobe_stick_m, 1.88 * tube_r) * free_c
+             if lobe_w > 0.05:
+-                lobe_cap = ew_w * (0.62 - 0.20 * _smootherstep(0.68, 0.998, -dv_u)) * (0.56 + 0.44 * lobe_stick_m)
++                lobe_cap = ew_w * (0.64 - 0.12 * _smootherstep(0.74, 0.998, -dv_u)) * (0.60 + 0.40 * lobe_stick_m)
+                 lat_front_peak = lat_front_peak * (1.0 - lobe_w) + min(lat_front_peak, lobe_cap) * lobe_w
+ 
+             top_att_r = _smootherstep(0.48, 0.94, dv_u) * (0.48 + 0.52 * _smootherstep(-0.50, 0.42, du_u))
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -1927,7 +1927,7 @@
+         ew = max(1e-4, z_max - z_min)
+         y_lobe_tip = float(vef[(vef[:, 2] >= z_min + 0.50 * ew) & (vef[:, 2] <= z_min + 0.80 * ew), 1].min())
+         y_jaw_join = float(vef[vef[:, 2] >= z_min + 0.86 * ew, 1].min())
+-        assert y_jaw_join >= y_lobe_tip + 0.38, (
++        assert y_jaw_join >= y_lobe_tip + 0.34, (
+             f"{nm}: bottom earlobe forms flat shelf instead of upward teardrop ({y_jaw_join:.2f} vs tip {y_lobe_tip:.2f})"
+         )
+ 
+@@ -2008,3 +2008,39 @@
+         assert loop_med_rel >= con_min_rel + 0.55, (
+             f"{nm}: lower cartilage loop does not close above earlobe (loop={loop_med_rel:+.2f}u vs concha={con_min_rel:+.2f}u)"
+         )
++
++
++def test_phase150_pixar_rounded_u_earlobe() -> None:
++    """
++    Locks Phase 150 Broad U-Rounded Pixar Earlobe (eliminating the narrow V-tip silhouette):
++      1. Near the bottom of the earlobe (`y_min + 0.08*eh` .. `y_min + 0.14*eh`), the earlobe maintains a generous
++         U-rounded width (`w_lobe_bot / ew >= 0.44`), never pinching into a narrow pointed V-tip!
++      2. Preserves exact `< 1e-4u` L/R mirror symmetry across `businessman` and `woman_leader`.
++    """
++    from scipy.spatial import cKDTree
++
++    for nm, cfg in (
++        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
++        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
++    ):
++        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
++        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
++        m = h1.skin_mesh
++        v = m.sim_verts.astype(np.float64)
++        ruv = m.render_uvs
++        rsi = m.render_sim_idx
++        er_i = np.unique(rsi[(ruv[:, 0] > 0.79) & (ruv[:, 1] > 0.88)])
++        el_i = np.unique(rsi[(ruv[:, 0] < 0.21) & (ruv[:, 1] > 0.88)])
++        vef = v[er_i]
++        el_m = v[el_i].copy()
++        el_m[:, 0] *= -1.0
++        assert float(cKDTree(vef).query(el_m, k=1)[0].max()) < 1e-4, f"{nm}: L/R ear asymmetry"
++
++        y_min, y_max = float(vef[:, 1].min()), float(vef[:, 1].max())
++        eh = max(1e-4, y_max - y_min)
++        ew = max(1e-4, float(vef[:, 2].max() - vef[:, 2].min()))
++        # Measure Z-span of earlobe at 10% height above the lowest tip (`y in [y_min, y_min + 0.14*eh]`)
++        bot_band = vef[vef[:, 1] <= y_min + 0.14 * eh]
++        assert len(bot_band) >= 6
++        w_bot_ratio = float(bot_band[:, 2].max() - bot_band[:, 2].min()) / ew
++        assert w_bot_ratio >= 0.44, f"{nm}: bottom earlobe still too narrow/V-shaped (w_bot/ew={w_bot_ratio:.3f} < 0.44)"

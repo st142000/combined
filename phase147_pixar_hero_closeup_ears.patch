@@ -1,0 +1,228 @@
+diff --git a/engine/characters/three_d/head.py b/engine/characters/three_d/head.py
+--- a/engine/characters/three_d/head.py
++++ b/engine/characters/three_d/head.py
+@@ -2140,62 +2140,78 @@
+             )
+ 
+         def _pixar_interior_sculpt(du_q: float, dv_q: float, base_lat: float, flare_ref: float, back_rim_ref: float, tube_ref: float) -> Tuple[float, float]:
++            """
++            Phase 147 Pixar Hero-Closeup 3D Ear Sculpting Field (evaluated natively on the L0 24-station SubD cage):
++              - Breaks up the anterior vertical trench into 3 authentic anatomical zones:
++                  1. Upper continuous Crus of Helix bridge sweeping smoothly out of the anterior helix root into mid-concha
++                  2. Compact, soft rounded Tragus tab (`dv in [-0.26..+0.02]`) sloping gently (`<52 deg`) into the concha
++                  3. Unbroken, plump fleshy Earlobe below `dv = -0.46` (zero vertical trench pinching into the lobe base!)
++              - Distinct rolled outer Helix framing a clear Scaphoid Fossa channel + readable 3D Y-Antihelix
++                (Superior Crus + overhanging Inferior Crus) cradling a genuine recessed 3D Triangular Fossa pocket!
++            """
+             r_q = math.hypot(du_q, dv_q)
+-            # 1. Scaphoid Fossa groove framing the entire rolled outer helix
+-            scapha_arc = _smoothstep(-0.44, 0.00, dv_q) * (1.0 - _smoothstep(0.00, 0.38, du_q))
+-            w_sca = math.exp(-0.5 * ((r_q - 0.77) / 0.096) ** 2) * scapha_arc
++            cav_bot_fade = _smootherstep(-0.52, -0.22, dv_q)
++            ntc_bot_fade = _smootherstep(-0.58, -0.34, dv_q)
++
++            # 1. Scaphoid Fossa groove framing the rolled outer helix (`r ~ 0.77`, crisp shadow channel)
++            scapha_arc = _smoothstep(-0.42, 0.02, dv_q) * (1.0 - _smoothstep(0.02, 0.38, du_q))
++            w_sca = math.exp(-0.5 * ((r_q - 0.77) / 0.094) ** 2) * scapha_arc
+ 
+             # 2. True 3D Pixar Y-Antihelix (curved stem + broad Superior Crus + overhanging Inferior Crus!)
+             u_stem = -0.38 + 0.22 * ((dv_q + 0.06) ** 2)
+-            w_stem = math.exp(-0.5 * ((du_q - u_stem) / 0.155) ** 2) * _smoothstep(-0.48, -0.14, dv_q) * (1.0 - _smoothstep(0.18, 0.40, dv_q))
+-            w_sup = math.exp(-0.5 * ((du_q - (-0.30 - 0.09 * (dv_q - 0.32))) / 0.130) ** 2) * _smoothstep(0.16, 0.36, dv_q) * (1.0 - _smoothstep(0.66, 0.84, dv_q))
+-            v_inf = 0.30 + 0.24 * (du_q + 0.24)
+-            w_inf = math.exp(-0.5 * ((dv_q - v_inf) / 0.092) ** 2) * _smoothstep(-0.40, -0.16, du_q) * (1.0 - _smoothstep(0.24, 0.48, du_q))
+-            w_y_anti = min(1.30, w_stem + 0.96 * w_sup + 1.05 * w_inf)
+-
+-            # 3. Genuine 3D Triangular Fossa pocket cradled cleanly inside the upper Y-fork!
+-            w_tf = math.exp(-0.5 * (((du_q - 0.03) / 0.165) ** 2 + ((dv_q - 0.54) / 0.130) ** 2))
+-
+-            # 4. Continuous spiral Crus of Helix sweeping smoothly from upper-anterior rim into mid-concha!
+-            v_crus = 0.07 + 0.27 * max(-0.08, du_q)
+-            w_crus = math.exp(-0.5 * (((du_q - 0.34) / 0.34) ** 2 + ((dv_q - v_crus) / 0.098) ** 2))
+-
+-            # 5. Compact centered Concha Bowl (cymba above crus + cavum below crus) & smooth recessed Acoustic Meatus
+-            w_cymba = math.exp(-0.5 * (((du_q - 0.06) / 0.22) ** 2 + ((dv_q - 0.21) / 0.105) ** 2))
+-            w_cavum = math.exp(-0.5 * (((du_q - 0.08) / 0.23) ** 2 + ((dv_q + 0.13) / 0.19) ** 2))
+-            w_meatus = math.exp(-0.5 * (((du_q - 0.22) / 0.145) ** 2 + ((dv_q + 0.15) / 0.145) ** 2))
+-
+-            # 6. Proud soft rounded Tragus tab + open U-shaped Intertragic Notch + soft Antitragus pearl above lobule!
+-            w_trg = math.exp(-0.5 * (((du_q - 0.60) / 0.195) ** 2 + ((dv_q + 0.16) / 0.180) ** 2))
+-            w_atg = math.exp(-0.5 * (((du_q + 0.12) / 0.170) ** 2 + ((dv_q + 0.42) / 0.135) ** 2))
+-            u_ntc = 0.24 + 0.12 * (dv_q + 0.44)
+-            w_ntc = math.exp(-0.5 * (((du_q - u_ntc) / 0.135) ** 2 + ((dv_q + 0.44) / 0.150) ** 2))
+-
+-            m_in = (1.0 - _smootherstep(0.78, 0.94, r_q)) * (1.0 - _smootherstep(0.68, 0.88, du_q))
+-            m_trg = (1.0 - _smootherstep(0.80, 0.95, r_q)) * (1.0 - _smootherstep(0.76, 0.93, du_q))
++            w_stem = math.exp(-0.5 * ((du_q - u_stem) / 0.155) ** 2) * _smoothstep(-0.44, -0.12, dv_q) * (1.0 - _smoothstep(0.18, 0.40, dv_q))
++            w_sup = math.exp(-0.5 * ((du_q - (-0.32 - 0.08 * (dv_q - 0.32))) / 0.130) ** 2) * _smoothstep(0.16, 0.36, dv_q) * (1.0 - _smoothstep(0.68, 0.86, dv_q))
++            v_inf = 0.28 + 0.24 * (du_q + 0.26)
++            w_inf = math.exp(-0.5 * ((dv_q - v_inf) / 0.105) ** 2) * _smoothstep(-0.40, -0.16, du_q) * (1.0 - _smoothstep(0.24, 0.48, du_q))
++            w_y_anti = min(1.32, w_stem + 1.00 * w_sup + 1.04 * w_inf)
++
++            # 3. Genuine 3D Triangular Fossa pocket cradled cleanly inside the upper Y-fork (`du ~ +0.02, dv ~ +0.52`)!
++            w_tf = math.exp(-0.5 * (((du_q - 0.02) / 0.175) ** 2 + ((dv_q - 0.52) / 0.135) ** 2))
++
++            # 4. Continuous spiral Crus of Helix sweeping smoothly ALL the way from upper-anterior rim (`du ~ +0.72, dv ~ +0.30`)
++            #    into the mid-concha shelf (`du ~ +0.02, dv ~ +0.07`), breaking up the anterior vertical gully!
++            v_crus = 0.07 + 0.31 * max(-0.08, du_q)
++            w_crus = math.exp(-0.5 * (((du_q - 0.38) / 0.36) ** 2 + ((dv_q - v_crus) / 0.096) ** 2))
++
++            # 5. Compact centered Concha Bowl (shifted posterior -> gentle organic anterior tragus slope `< 52 deg`!)
++            w_cymba = math.exp(-0.5 * (((du_q + 0.02) / 0.22) ** 2 + ((dv_q - 0.20) / 0.100) ** 2))
++            w_cavum = math.exp(-0.5 * (((du_q + 0.05) / 0.23) ** 2 + ((dv_q + 0.11) / 0.170) ** 2)) * cav_bot_fade
++            w_meatus = math.exp(-0.5 * (((du_q - 0.02) / 0.165) ** 2 + ((dv_q + 0.12) / 0.145) ** 2)) * cav_bot_fade
++
++            # 6. Compact soft rounded Tragus tab (`dv in [-0.26..+0.02]`), U-shaped Intertragic Notch stopping cleanly
++            #    ABOVE the unbroken earlobe (`ntc_bot_fade`), and soft Antitragus pearl above the plump lobule!
++            w_trg = math.exp(-0.5 * (((du_q - 0.64) / 0.215) ** 2 + ((dv_q + 0.12) / 0.145) ** 2))
++            w_atg = math.exp(-0.5 * (((du_q + 0.14) / 0.175) ** 2 + ((dv_q + 0.38) / 0.130) ** 2))
++            u_ntc = 0.20 + 0.10 * (dv_q + 0.36)
++            w_ntc = math.exp(-0.5 * (((du_q - u_ntc) / 0.130) ** 2 + ((dv_q + 0.36) / 0.115) ** 2)) * ntc_bot_fade
++
++            # 7. Plump uninterrupted fleshy Earlobe cushion (`dv < -0.46`) preventing any bottom-front trench pinch!
++            w_lobe_pad = math.exp(-0.5 * (((du_q - 0.12) / 0.38) ** 2 + ((dv_q + 0.68) / 0.20) ** 2))
++
++            m_in = (1.0 - _smootherstep(0.78, 0.94, r_q)) * (1.0 - _smootherstep(0.66, 0.86, du_q))
++            m_ant = (1.0 - _smootherstep(0.80, 0.95, r_q)) * (1.0 - _smootherstep(0.76, 0.93, du_q))
+             sc_u = ew_w * 0.39
+             d_sculpt = sc_u * (
+                 (
+-                    +1.22 * w_y_anti
+-                    +0.52 * w_crus
+-                    +0.58 * w_atg
+-                    -1.02 * w_sca
+-                    -0.72 * w_tf
+-                    -0.46 * w_cymba
+-                    -0.54 * w_cavum
+-                    -0.36 * w_meatus
+-                    -0.52 * w_ntc
++                    +1.26 * w_y_anti
++                    +0.56 * w_atg
++                    -1.08 * w_sca
++                    -0.82 * w_tf
++                    -0.48 * w_cymba
++                    -0.58 * w_cavum
++                    -0.38 * w_meatus
++                    -0.46 * w_ntc
+                 ) * m_in
+-                + (0.54 * w_trg) * m_trg
++                + (0.78 * w_crus + 0.50 * w_trg + 0.36 * w_lobe_pad) * m_ant
+             )
+ 
+             ao_sc = 1.0 - (
+                 0.09 * w_sca
+-                + 0.11 * w_tf
++                + 0.12 * w_tf
+                 + 0.11 * w_cymba
+                 + 0.13 * w_cavum
+                 + 0.08 * w_meatus
+-                + 0.08 * w_ntc
++                + 0.07 * w_ntc
+             ) * m_in
+             ao_sc = max(0.80, min(1.00, ao_sc))
+ 
+@@ -2271,13 +2287,15 @@
+                     fwd_roll_j = ew_w * 0.01 * roll_env
+                     ao_j = 0.99
+                 elif r_idx == 3:
+-                    trg_ant = math.exp(-0.5 * (((du_u - 0.90) / 0.30) ** 2 + ((dv_u + 0.18) / 0.28) ** 2))
+-                    lat_j = lat_back_rim + 1.60 * tube_eff + flare_env * (0.07 * hroot_w + 0.08 * trg_ant * open_ant)
++                    trg_ant = math.exp(-0.5 * (((du_u - 0.90) / 0.28) ** 2 + ((dv_u + 0.14) / 0.22) ** 2))
++                    crus_ant = math.exp(-0.5 * (((du_u - 0.86) / 0.28) ** 2 + ((dv_u - 0.36) / 0.24) ** 2))
++                    lat_j = lat_back_rim + 1.60 * tube_eff + flare_env * (0.07 * hroot_w + (0.08 * trg_ant + 0.09 * crus_ant) * open_ant)
+                     fwd_roll_j = ew_w * 0.05 * roll_env
+                     ao_j = 1.00
+                 elif r_idx == 4:
+-                    trg_ant = math.exp(-0.5 * (((du_u - 0.90) / 0.30) ** 2 + ((dv_u + 0.18) / 0.28) ** 2))
+-                    lat_j = lat_front_peak + flare_env * (0.09 * hroot_w + 0.16 * trg_ant * open_ant)
++                    trg_ant = math.exp(-0.5 * (((du_u - 0.90) / 0.28) ** 2 + ((dv_u + 0.14) / 0.22) ** 2))
++                    crus_ant = math.exp(-0.5 * (((du_u - 0.86) / 0.28) ** 2 + ((dv_u - 0.36) / 0.24) ** 2))
++                    lat_j = lat_front_peak + flare_env * (0.09 * hroot_w + (0.15 * trg_ant + 0.16 * crus_ant) * open_ant)
+                     fwd_roll_j = ew_w * (helix_roll_k * 0.26) * roll_env
+                     ao_j = 1.00
+                 else:
+@@ -2289,9 +2307,12 @@
+                         + (lat_back_rim + 1.55 * tube_eff * (1.0 - 0.45 * w_drop)) * lobe_w
+                         + flare_env * (-0.14 * w_drop) * (1.0 - 0.65 * lobe_base_hold)
+                     )
+-                    w_open_drop = max(0.0, (t_front - 0.25) / 0.75)
++                    # Phase 147: Confine anterior concha descent strictly to central ear opening (`dv in [-0.42..+0.42]`)
++                    # so upper Crus bridge & lower plump Earlobe NEVER dip into a vertical front trench!
++                    w_open_drop = max(0.0, (t_front - 0.30) / 0.70)
+                     w_open_drop = w_open_drop * w_open_drop * (3.0 - 2.0 * w_open_drop)
+-                    base_open = flare_env * (-0.18 * w_open_drop)
++                    ant_mid_win = _smootherstep(-0.50, -0.18, dv_j) * (1.0 - _smootherstep(0.28, 0.64, dv_j))
++                    base_open = flare_env * (-0.12 * w_open_drop * ant_mid_win + 0.08 * lobe_w * (1.0 - 0.50 * w_drop))
+                     base_lat = base_post * free_c + base_open * open_ant + flare_env * 0.06 * hroot_w * (1.0 - w_drop)
+                     lat_j, ao_j = _pixar_interior_sculpt(du_j, dv_j, base_lat, flare_env, lat_back_rim, tube_eff)
+ 
+@@ -2443,7 +2464,8 @@
+                     (1.0 - tu) * (1.0 - tv) * c00[1] + tu * (1.0 - tv) * c10[1]
+                     + (1.0 - tu) * tv * c01[1] + tu * tv * c11[1]
+                 )
+-                base_cap = -ew_w * 0.12
++                cap_bot_lift = 1.0 - _smootherstep(-0.46, -0.14, dv_i)
++                base_cap = -ew_w * (0.12 * (1.0 - 0.80 * cap_bot_lift))
+                 lat_c, ao_c = _pixar_interior_sculpt(du_i, dv_i, base_cap, ew_w, 0.0, 0.0)
+                 pt_c = _ear_pt(sgn_e, du_i, dv_i, lat_c)
+                 cap_grid[iu_i][iv_i] = builder.add_vert(pt_c, {b_head: 1.0}, tether=1.0, ao=ao_c)
+diff --git a/tests/test_head_3d.py b/tests/test_head_3d.py
+--- a/tests/test_head_3d.py
++++ b/tests/test_head_3d.py
+@@ -1838,3 +1838,56 @@
+         m_trg = vef[(np.abs(vef[:, 1] - (sp.ear_y - 0.14 * eh)) < 0.75) & (vef[:, 2] > z_max - 0.28 * ew) & (vef[:, 2] < z_max - 0.06 * ew)]
+         m_con = vef[(np.abs(vef[:, 1] - (sp.ear_y - 0.10 * eh)) < 0.85) & (vef[:, 2] > z_max - 0.56 * ew) & (vef[:, 2] < z_max - 0.26 * ew)]
+         assert float(m_trg[:, 0].max() - m_con[:, 0].min()) >= 0.75, f"{nm}: tragus-to-concha relief too flat"
++
++
++def test_phase147_pixar_hero_closeup_ear_polish() -> None:
++    """
++    Locks Phase 147 Pixar Hero-Closeup Ear Polish on `businessman` and `woman_leader`:
++      1. Eliminates the anterior vertical trench cliff (`tragus -> concha slope <= 58 deg` at L1/L2, down from 68.8 deg).
++      2. Unbroken plump fleshy earlobe below `dv = -0.46` (zero vertical trench diving into front lobe base:
++         lower-front `-24%H` slice stays cleanly proud, `min(X - sk_mid) >= -0.22u` vs `-0.55u` before).
++      3. Continuous Crus of Helix bridge breaking up the anterior edge + deepened 3D Triangular Fossa pocket
++         between superior & inferior crura.
++    """
++    for nm, cfg in (
++        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
++        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
++    ):
++        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
++        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
++        sp = h1.specs
++        m = h1.skin_mesh
++        v = m.sim_verts.astype(np.float64)
++        ruv = m.render_uvs
++        rsi = m.render_sim_idx
++        er_i = np.unique(rsi[(ruv[:, 0] > 0.79) & (ruv[:, 1] > 0.88)])
++        vef = v[er_i]
++        sk_mid = _eval_local_skull_abs_x(sp.ear_y, sp.ear_z, sp, cfg)
++        eh = float(vef[:, 1].max() - vef[:, 1].min())
++        ew = float(vef[:, 2].max() - vef[:, 2].min())
++        z_min, z_max = float(vef[:, 2].min()), float(vef[:, 2].max())
++
++        # 1. Gentle anterior Tragus -> Concha slope (eliminates 68.8 deg vertical anterior wall!)
++        sl_m = vef[np.abs(vef[:, 1] - sp.ear_y) < 0.45]
++        m_con = sl_m[(sl_m[:, 2] > z_min + 0.46 * ew) & (sl_m[:, 2] < z_max - 0.14 * ew)]
++        m_trg = sl_m[sl_m[:, 2] >= z_max - 0.28 * ew]
++        con_min_i = int(np.argmin(m_con[:, 0]))
++        trg_max_i = int(np.argmax(m_trg[:, 0]))
++        dz_tc = float(m_trg[trg_max_i, 2] - m_con[con_min_i, 2])
++        dx_tc = float(m_trg[trg_max_i, 0] - m_con[con_min_i, 0])
++        ant_slope_deg = float(np.degrees(np.arctan2(dx_tc, max(1e-4, dz_tc))))
++        assert ant_slope_deg <= 58.0, f"{nm}: anterior tragus->concha wall still too vertical ({ant_slope_deg:.1f} deg > 58 deg)"
++
++        # 2. Unbroken plump fleshy earlobe (lower-front slice at `-28%H` stays flush/proud of local jaw — ZERO trench!)
++        sl_lo = vef[(np.abs(vef[:, 1] - (sp.ear_y - 0.28 * eh)) < 0.45) & (vef[:, 2] >= z_min + 0.55 * ew)]
++        assert len(sl_lo) > 0
++        lo_front_min = min(float(pt[0] - _eval_local_skull_abs_x(pt[1], pt[2], sp, cfg)) for pt in sl_lo)
++        assert lo_front_min >= -0.08, f"{nm}: anterior trench still pinches into earlobe ({lo_front_min:+.2f}u)"
++
++        # 3. Genuine 3D Triangular Fossa pocket in upper `+26%H` slice
++        sl_u = vef[np.abs(vef[:, 1] - (sp.ear_y + 0.26 * eh)) < 0.45]
++        u_sup = sl_u[(sl_u[:, 2] >= z_min + 0.22 * ew) & (sl_u[:, 2] <= z_min + 0.46 * ew)]
++        u_tf = sl_u[(sl_u[:, 2] >= z_min + 0.40 * ew) & (sl_u[:, 2] <= z_min + 0.68 * ew)]
++        assert len(u_sup) > 0 and len(u_tf) > 0
++        tf_depth = float(u_sup[:, 0].max() - u_tf[:, 0].min())
++        assert tf_depth >= 0.85, f"{nm}: upper triangular fossa pocket too shallow ({tf_depth:.2f}u)"

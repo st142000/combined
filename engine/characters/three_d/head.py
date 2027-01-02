@@ -1962,12 +1962,19 @@ def append_welded_head_and_neck_l0(
             w_rad = eh_w * (0.235 + 0.036 * math.sin(math.pi * min(1.0, (dv + 0.08) * 0.90)))
         else:
             waist_t = -0.016 * _gauss(dv + 0.42, 0.18)
-            lobe_full = lobe_full_k * _gauss(dv + 0.78, 0.24)
-            w_rad = eh_w * (0.235 * (0.79 + 0.21 * (1.0 + dv)) + waist_t + lobe_full)
-        # Balanced organic C-sweep: fuller upper-anterior dome, gently forward-tucked plump lobule!
+            # Phase 150 Rounded U-Earlobe: broad, plump U-shaped lower lobule width strictly below mid-ear!
+            lobe_u_w = _smootherstep(0.36, 0.92, -dv)
+            lobe_full = (lobe_full_k + 0.036 * lobe_u_w) * _gauss(dv + 0.82, 0.26)
+            w_rad = eh_w * (0.235 * (0.79 + 0.21 * (1.0 + dv) + 0.11 * lobe_u_w) + waist_t + lobe_full)
+        # Balanced organic C-sweep: fuller upper-anterior dome, broad U-rounded bottom lobule!
         c_sweep = 0.028 * eh_w * (dv * dv - 0.28) - 0.020 * eh_w * dv
         fwd_loc = du * w_rad + c_sweep
-        up_loc = dv * (eh_w * 0.550)
+        # Phase 150 Rounded U-Earlobe Curve: gentle upward arc into the jaw join WITHOUT slicing the lobe into a V!
+        lobe_teardrop_up = (
+            0.054 * eh_w * _smootherstep(-0.18, 0.66, du) * _smootherstep(0.46, 0.98, -dv)
+            + 0.066 * eh_w * _smootherstep(0.22, 0.84, du) * _smootherstep(0.28, 0.88, -dv)
+        )
+        up_loc = dv * (eh_w * 0.550) + lobe_teardrop_up
         y_p = ey_w + (up_loc * cp_ear - fwd_loc * sp_ear)
         z_p = ez_w + (up_loc * sp_ear + fwd_loc * cp_ear)
         sk_x = _eval_local_skull_abs_x(y_p, z_p, sp, config)
@@ -2036,11 +2043,12 @@ def append_welded_head_and_neck_l0(
         for k, (iy_r, iz_r) in enumerate(ear_rim_yz_16):
             vid_r = v_map[(ix_face, iy_r, iz_r)]
             du_k, dv_k = ear_duv_16[k]
-            # Smoothly spans the entire front cheek/temple/jaw attachment (`du > -0.05` -> `open_ant` ramps smoothly 0..1)
-            open_ant_k = _smootherstep(0.20, 0.68, du_k)
+            # Phase 148: Sync `ring_0` open_ant_k 1:1 with `_ear_params_for_duv` so `ring_0 -> ring_1` has 0 bowties!
+            pole_blend_k = 0.14 * max(0.0, dv_k - 0.35) + 0.14 * max(0.0, -dv_k - 0.45)
+            open_ant_k = _smootherstep(0.06 - pole_blend_k, 0.76, du_k)
             open_ant_arr.append(open_ant_k)
-            top_att = _smootherstep(0.54, 0.94, dv_k) * (0.50 + 0.50 * _smootherstep(-0.55, 0.40, du_k))
-            bot_att = _smootherstep(0.54, 0.94, -dv_k) * (0.55 + 0.45 * _smootherstep(-0.55, 0.30, du_k))
+            top_att = _smootherstep(0.50, 0.94, dv_k) * (0.48 + 0.52 * _smootherstep(-0.55, 0.40, du_k))
+            bot_att = _smootherstep(0.50, 0.94, -dv_k) * (0.52 + 0.48 * _smootherstep(-0.55, 0.32, du_k))
             # Phase 142: Compact tucked retroauricular mastoid pedicle (`0.69`) -> flush anterior cheek apron (`0.93`) & zero-gap poles!
             r0_k = min(0.95, 0.69 + 0.22 * open_ant_k + 0.20 * top_att * (1.0 - open_ant_k) + 0.23 * bot_att * (1.0 - open_ant_k))
             r0_arr.append(r0_k)
@@ -2061,7 +2069,8 @@ def append_welded_head_and_neck_l0(
         #        - Continuous spiral Crus of Helix sweeping cleanly out of upper-anterior helix into the concha
         #        - Open rounded Tragus + U-shaped Intertragic Notch + soft Antitragus pearl above the lobule
         #        - Compact, deeply cupped Concha Bowl (`4x8` = 32-quad Coons floor) & recessed Acoustic Meatus!
-        split_edges_16 = (1, 5, 9, 13)
+        # Phase 148: Keep bottom-front earlobe (`k=0, 1`) 100% regular quads (`split_edges_16 = (2, 6, 9, 13)`)!
+        split_edges_16 = (2, 6, 9, 13)
 
         def _ang_lerp_ccw(a0_d: float, a1_d: float, t_a: float) -> float:
             da = (a1_d - a0_d) % 360.0
@@ -2083,124 +2092,163 @@ def append_welded_head_and_neck_l0(
                 ang_24_raw.append(_ang_lerp_ccw(a0_p, a1_p, 2.0 / 3.0))
         assert len(ang_24_raw) == 24
 
-        ang_24_uni: List[float] = []
-        for j_u in range(24):
-            a_u = -60.0 - j_u * 15.0
-            while a_u <= -180.0:
-                a_u += 360.0
-            ang_24_uni.append(a_u)
+        # Smooth circular-unwrapped relaxation of `ang_24_raw` -> near-uniform 24-gon with ZERO diagonal skew!
+        ang_24_unw: List[float] = [ang_24_raw[0]]
+        for j_u in range(1, 24):
+            da_s = (ang_24_raw[j_u] - ang_24_unw[-1]) % 360.0
+            if da_s > 0.0:
+                da_s -= 360.0
+            ang_24_unw.append(ang_24_unw[-1] + da_s)
+        for _ in range(10):
+            nxt_u = [ang_24_unw[0]]
+            for j_u in range(1, 24):
+                p_prev = ang_24_unw[j_u - 1]
+                p_next = ang_24_unw[j_u + 1] if j_u + 1 < 24 else (ang_24_unw[0] - 360.0)
+                nxt_u.append(0.50 * ang_24_unw[j_u] + 0.25 * (p_prev + p_next))
+            ang_24_unw = nxt_u
+        ang_24_uni: List[float] = [((a_u + 180.0) % 360.0) - 180.0 for a_u in ang_24_unw]
 
         def _ear_params_for_duv(du_u: float, dv_u: float) -> Tuple[float, float, float, float, float, float, float, float, float, float, float, float, float, float, float, float]:
-            open_ant = _smootherstep(0.12, 0.72, du_u)
+            # Phase 148: Extra-wide C2 cheek-to-rim blend across BOTH the superior temple root (`dv > 0.35`)
+            # and the inferior earlobe-jaw join (`dv < -0.45`), eliminating top-left and bottom-lobe pinch seams!
+            pole_blend = 0.14 * max(0.0, dv_u - 0.35) + 0.14 * max(0.0, -dv_u - 0.45)
+            open_ant = _smootherstep(0.06 - pole_blend, 0.76, du_u)
             free_c = 1.0 - open_ant
-            cheek_flat = _smootherstep(0.14, 0.54, du_u)
-            helix_w = _smoothstep(-0.54, -0.06, dv_u) * (1.0 - _smoothstep(0.46, 0.84, du_u) * (1.0 - _smoothstep(0.32, 0.68, dv_u)))
+            cheek_flat = _smootherstep(0.10, 0.56, du_u)
+            helix_w = _smoothstep(-0.54, -0.06, dv_u) * (1.0 - _smoothstep(0.42, 0.84, du_u) * (1.0 - _smoothstep(0.30, 0.68, dv_u)))
             lobe_w = 1.0 - _smoothstep(-0.74, -0.34, dv_u)
 
-            top_att = _smootherstep(0.54, 0.94, dv_u) * (0.50 + 0.50 * _smootherstep(-0.55, 0.40, du_u))
-            bot_att = _smootherstep(0.54, 0.94, -dv_u) * (0.55 + 0.45 * _smootherstep(-0.55, 0.30, du_u))
+            top_att = _smootherstep(0.50, 0.94, dv_u) * (0.48 + 0.52 * _smootherstep(-0.55, 0.40, du_u))
+            bot_att = _smootherstep(0.50, 0.94, -dv_u) * (0.52 + 0.48 * _smootherstep(-0.55, 0.32, du_u))
             r0_v = min(0.95, 0.69 + 0.22 * open_ant + 0.20 * top_att * free_c + 0.23 * bot_att * free_c)
 
             u_top_c2 = max(0.0, (dv_u - 0.50) / 0.50)
             top_arch = 1.0 - 0.74 * (u_top_c2 ** 1.90) - 0.16 * max(0.0, dv_u) * _smootherstep(-0.20, 0.62, du_u)
             upper_breadth = 0.11 * math.exp(-0.5 * ((dv_u - 0.46) / 0.28) ** 2) * free_c
             u_bot_c2 = max(0.0, (0.16 - dv_u) / 1.16)
-            supralobe_waist = -0.018 * math.exp(-0.5 * ((dv_u + 0.46) / 0.22) ** 2) * free_c
-            lobe_cushion = 0.062 * math.exp(-0.5 * ((dv_u + 0.72) / 0.24) ** 2) * (1.0 - _smootherstep(-0.18, 0.42, du_u))
-            bot_tip_tuck = 1.0 - 0.46 * _smootherstep(0.70, 0.998, -dv_u)
+            supralobe_waist = -0.016 * math.exp(-0.5 * ((dv_u + 0.46) / 0.22) ** 2) * free_c
+            lobe_cushion = 0.072 * math.exp(-0.5 * ((dv_u + 0.76) / 0.27) ** 2) * (1.0 - _smootherstep(-0.14, 0.46, du_u))
+            bot_tip_tuck = 1.0 - 0.28 * _smootherstep(0.72, 0.998, -dv_u)
             lobe_curve = (1.0 - 0.64 * (u_bot_c2 ** 1.48) + supralobe_waist + lobe_cushion) * bot_tip_tuck
-            flare_env = ew_w * max(0.130, top_arch + upper_breadth) * max(0.26, lobe_curve)
+            flare_env = ew_w * max(0.130, top_arch + upper_breadth) * max(0.28, lobe_curve)
 
-            lobe_jaw_stick = _smootherstep(-0.12, 0.52, du_u) * lobe_w
-            lobe_stick_m = 1.0 - 0.52 * lobe_jaw_stick
+            # Phase 150: Keep hanging bottom lobe broad & pillowy before blending smoothly into the jaw
+            lobe_jaw_stick = _smootherstep(-0.18, 0.54, du_u) * lobe_w
+            lobe_stick_m = 1.0 - 0.50 * lobe_jaw_stick
             em_concha = math.exp(-0.5 * ((dv_u + 0.04) / 0.40) ** 2) * free_c * lobe_stick_m
 
-            rim_pole_fade = (1.0 - 0.42 * _smootherstep(0.68, 0.995, dv_u)) * (1.0 - 0.20 * _smootherstep(0.78, 0.998, -dv_u))
-            tube_r = (eh_w * (0.045 * (1.0 - lobe_w) + 0.042 * lobe_w)) * free_c * (0.58 + 0.42 * lobe_stick_m) * rim_pole_fade
-            lat_front_peak = max(flare_env * 1.02 * lobe_stick_m, 1.90 * tube_r) * free_c
+            rim_pole_fade = (1.0 - 0.46 * _smootherstep(0.64, 0.995, dv_u)) * (1.0 - 0.22 * _smootherstep(0.74, 0.998, -dv_u))
+            tube_r = (eh_w * (0.045 * (1.0 - lobe_w) + 0.042 * lobe_w)) * free_c * (0.60 + 0.40 * lobe_stick_m) * rim_pole_fade
+            lat_front_peak = max(flare_env * 1.02 * lobe_stick_m, 1.88 * tube_r) * free_c
             if lobe_w > 0.05:
-                lobe_cap = ew_w * (0.64 - 0.16 * _smootherstep(0.72, 0.998, -dv_u)) * (0.62 + 0.38 * lobe_stick_m)
+                lobe_cap = ew_w * (0.64 - 0.12 * _smootherstep(0.74, 0.998, -dv_u)) * (0.60 + 0.40 * lobe_stick_m)
                 lat_front_peak = lat_front_peak * (1.0 - lobe_w) + min(lat_front_peak, lobe_cap) * lobe_w
 
-            top_att_r = _smootherstep(0.50, 0.94, dv_u) * (0.48 + 0.52 * _smootherstep(-0.50, 0.42, du_u))
-            bot_att_r = _smootherstep(0.54, 0.94, -dv_u) * (0.55 + 0.45 * _smootherstep(-0.55, 0.30, du_u))
+            top_att_r = _smootherstep(0.48, 0.94, dv_u) * (0.48 + 0.52 * _smootherstep(-0.50, 0.42, du_u))
+            bot_att_r = _smootherstep(0.50, 0.94, -dv_u) * (0.55 + 0.45 * _smootherstep(-0.55, 0.30, du_u))
             pole_lat_min = (0.28 + 0.38 * max(top_att_r, bot_att_r)) * flare_env * free_c * lobe_stick_m
             lat_back_rim = max(pole_lat_min, lat_front_peak - 1.85 * tube_r)
-            lat_front_peak = max(lat_front_peak, lat_back_rim + 1.32 * tube_r)
+            lat_front_peak = max(lat_front_peak, lat_back_rim + 1.30 * tube_r)
             tube_eff = max(0.0, 0.5 * (lat_front_peak - lat_back_rim))
 
-            r_out_post = 1.03 - 0.145 * top_att_r - 0.195 * bot_att_r
-            r_out_open = 0.76
+            r_out_post = 1.03 - 0.145 * top_att_r - 0.190 * bot_att_r
+            r_out_open = 0.80
             r_out_v = r_out_post * free_c + r_out_open * open_ant
-            ant_clamp_w = _smootherstep(-0.12, 0.26, du_u)
-            r_out_v = r_out_v * (1.0 - ant_clamp_w) + min(r_out_v, r0_v - 0.022) * ant_clamp_w
+            ant_clamp_w = _smootherstep(-0.18, 0.32, du_u)
+            r_out_v = r_out_v * (1.0 - ant_clamp_w) + min(r_out_v, r0_v - 0.020) * ant_clamp_w
             return (
                 open_ant, free_c, cheek_flat, helix_w, lobe_w, r0_v, r_out_v, ant_clamp_w,
                 flare_env, lobe_stick_m, em_concha, lat_back_rim, lat_front_peak, tube_eff, top_att_r, bot_att_r,
             )
 
         def _pixar_interior_sculpt(du_q: float, dv_q: float, base_lat: float, flare_ref: float, back_rim_ref: float, tube_ref: float) -> Tuple[float, float]:
+            """
+            Phase 149 Pixar Closed-Loop Cartilage & Pure Soft Hanging Earlobe Field (evaluated natively on L0 24-station SubD):
+              - Upper ~75% is elastic cartilage forming a CLOSED inner loop above the earlobe:
+                  1. Outer rolled Helix + Scaphoid Fossa + 3D Y-Antihelix (Superior & Inferior Crura) + Triangular Fossa
+                  2. Lower antihelix curves FORWARD (`+du`) above the earlobe into the Antitragus (`du ~ -0.06, dv ~ -0.32`),
+                     wraps smoothly under the U-shaped Intertragic Notch (`dv ~ -0.38`) as a continuous U-loop sill,
+                     and connects cleanly into the base of the Tragus (`du ~ +0.58, dv ~ -0.16`)!
+              - Bottom ~22% (`dv < -0.48`) contains ZERO cartilage ridges: one smooth, plump, uninterrupted hanging teardrop earlobe!
+            """
             r_q = math.hypot(du_q, dv_q)
-            # 1. Scaphoid Fossa groove framing the entire rolled outer helix
-            scapha_arc = _smoothstep(-0.44, 0.00, dv_q) * (1.0 - _smoothstep(0.00, 0.38, du_q))
-            w_sca = math.exp(-0.5 * ((r_q - 0.77) / 0.096) ** 2) * scapha_arc
+            # Clean cartilage-vs-earlobe boundary: all inner bowl & cartilage ridges terminate smoothly ABOVE the hanging earlobe!
+            cart_above_lobe = _smootherstep(-0.54, -0.30, dv_q)
+            cav_bot_fade = _smootherstep(-0.50, -0.12, dv_q)
+            ntc_bot_fade = _smootherstep(-0.46, -0.22, dv_q)
 
-            # 2. True 3D Pixar Y-Antihelix (curved stem + broad Superior Crus + overhanging Inferior Crus!)
-            u_stem = -0.38 + 0.22 * ((dv_q + 0.06) ** 2)
-            w_stem = math.exp(-0.5 * ((du_q - u_stem) / 0.155) ** 2) * _smoothstep(-0.48, -0.14, dv_q) * (1.0 - _smoothstep(0.18, 0.40, dv_q))
-            w_sup = math.exp(-0.5 * ((du_q - (-0.30 - 0.09 * (dv_q - 0.32))) / 0.130) ** 2) * _smoothstep(0.16, 0.36, dv_q) * (1.0 - _smoothstep(0.66, 0.84, dv_q))
-            v_inf = 0.30 + 0.24 * (du_q + 0.24)
-            w_inf = math.exp(-0.5 * ((dv_q - v_inf) / 0.092) ** 2) * _smoothstep(-0.40, -0.16, du_q) * (1.0 - _smoothstep(0.24, 0.48, du_q))
-            w_y_anti = min(1.30, w_stem + 0.96 * w_sup + 1.05 * w_inf)
+            # 1. Scaphoid Fossa groove framing the rolled outer helix (terminates cleanly above the hanging earlobe!)
+            scapha_arc = _smoothstep(-0.38, 0.04, dv_q) * (1.0 - _smoothstep(0.02, 0.38, du_q))
+            w_sca = math.exp(-0.5 * ((r_q - 0.77) / 0.094) ** 2) * scapha_arc
 
-            # 3. Genuine 3D Triangular Fossa pocket cradled cleanly inside the upper Y-fork!
-            w_tf = math.exp(-0.5 * (((du_q - 0.03) / 0.165) ** 2 + ((dv_q - 0.54) / 0.130) ** 2))
+            # 2. True 3D Pixar Y-Antihelix whose lower tail hooks smoothly FORWARD (`+du`) above the earlobe!
+            #    As `dv_q` drops from `0.0 -> -0.34`, `u_stem` curves strongly forward from `-0.38 -> -0.18` toward antitragus!
+            dv_lo = max(0.0, -dv_q - 0.04)
+            u_stem = -0.38 + 0.16 * ((dv_q + 0.06) ** 2) + 1.65 * (dv_lo ** 2)
+            w_stem = math.exp(-0.5 * ((du_q - u_stem) / 0.150) ** 2) * _smoothstep(-0.38, -0.16, dv_q) * (1.0 - _smoothstep(0.18, 0.40, dv_q))
+            w_sup = math.exp(-0.5 * ((du_q - (-0.32 - 0.08 * (dv_q - 0.32))) / 0.130) ** 2) * _smoothstep(0.16, 0.36, dv_q) * (1.0 - _smoothstep(0.68, 0.86, dv_q))
+            v_inf = 0.28 + 0.24 * (du_q + 0.26)
+            w_inf = math.exp(-0.5 * ((dv_q - v_inf) / 0.105) ** 2) * _smoothstep(-0.40, -0.16, du_q) * (1.0 - _smoothstep(0.24, 0.48, du_q))
+            w_y_anti = min(1.32, w_stem + 1.00 * w_sup + 1.04 * w_inf)
+
+            # 3. Genuine 3D Triangular Fossa pocket cradled cleanly inside the upper Y-fork (`du ~ +0.02, dv ~ +0.52`)!
+            w_tf = math.exp(-0.5 * (((du_q - 0.02) / 0.175) ** 2 + ((dv_q - 0.52) / 0.135) ** 2))
 
             # 4. Continuous spiral Crus of Helix sweeping smoothly from upper-anterior rim into mid-concha!
-            v_crus = 0.07 + 0.27 * max(-0.08, du_q)
-            w_crus = math.exp(-0.5 * (((du_q - 0.34) / 0.34) ** 2 + ((dv_q - v_crus) / 0.098) ** 2))
+            v_crus = 0.07 + 0.31 * max(-0.08, du_q)
+            w_crus = math.exp(-0.5 * (((du_q - 0.38) / 0.36) ** 2 + ((dv_q - v_crus) / 0.096) ** 2))
 
-            # 5. Compact centered Concha Bowl (cymba above crus + cavum below crus) & smooth recessed Acoustic Meatus
-            w_cymba = math.exp(-0.5 * (((du_q - 0.06) / 0.22) ** 2 + ((dv_q - 0.21) / 0.105) ** 2))
-            w_cavum = math.exp(-0.5 * (((du_q - 0.08) / 0.23) ** 2 + ((dv_q + 0.13) / 0.19) ** 2))
-            w_meatus = math.exp(-0.5 * (((du_q - 0.22) / 0.145) ** 2 + ((dv_q + 0.15) / 0.145) ** 2))
+            # 5. Compact centered Concha Bowl (closes cleanly above the U-loop sill!)
+            w_cymba = math.exp(-0.5 * (((du_q + 0.02) / 0.22) ** 2 + ((dv_q - 0.20) / 0.100) ** 2))
+            w_cavum = math.exp(-0.5 * (((du_q + 0.08) / 0.23) ** 2 + ((dv_q + 0.09) / 0.160) ** 2)) * cav_bot_fade
+            w_meatus = math.exp(-0.5 * (((du_q + 0.06) / 0.170) ** 2 + ((dv_q + 0.10) / 0.135) ** 2)) * cav_bot_fade
 
-            # 6. Proud soft rounded Tragus tab + open U-shaped Intertragic Notch + soft Antitragus pearl above lobule!
-            w_trg = math.exp(-0.5 * (((du_q - 0.60) / 0.195) ** 2 + ((dv_q + 0.16) / 0.180) ** 2))
-            w_atg = math.exp(-0.5 * (((du_q + 0.12) / 0.170) ** 2 + ((dv_q + 0.42) / 0.135) ** 2))
-            u_ntc = 0.24 + 0.12 * (dv_q + 0.44)
-            w_ntc = math.exp(-0.5 * (((du_q - u_ntc) / 0.135) ** 2 + ((dv_q + 0.44) / 0.150) ** 2))
+            # 6. Closed Lower Cartilage U-Loop (`antitragus -> lower U-sill -> tragus`) sitting cleanly ABOVE the earlobe:
+            #    - `w_atg`: rounded antitragus hooking forward at `du ~ -0.04, dv ~ -0.32` (never descending into lobe!)
+            #    - `w_u_loop`: soft horizontal-U cartilage sill turning left (`du: -0.22 -> +0.58`) along `v_u_loop(du)`
+            #      to complete the loop into the lower tragus!
+            #    - `w_ntc`: subtle intertragic U-hollow nested INSIDE the U-loop (`dv ~ -0.29`), NEVER slicing into the earlobe!
+            w_trg = math.exp(-0.5 * (((du_q - 0.64) / 0.205) ** 2 + ((dv_q + 0.12) / 0.135) ** 2))
+            w_atg = math.exp(-0.5 * (((du_q + 0.04) / 0.180) ** 2 + ((dv_q + 0.32) / 0.118) ** 2)) * cart_above_lobe
+            v_u_loop = -0.35 - 0.040 * math.exp(-0.5 * ((du_q - 0.22) / 0.25) ** 2) + 0.15 * max(0.0, du_q - 0.34)
+            w_u_loop = (
+                math.exp(-0.5 * ((dv_q - v_u_loop) / 0.115) ** 2)
+                * _smoothstep(-0.36, -0.08, du_q)
+                * (1.0 - _smoothstep(0.46, 0.74, du_q))
+                * cart_above_lobe
+            )
+            w_ntc = math.exp(-0.5 * (((du_q - 0.22) / 0.145) ** 2 + ((dv_q + 0.27) / 0.110) ** 2)) * ntc_bot_fade
 
-            m_in = (1.0 - _smootherstep(0.78, 0.94, r_q)) * (1.0 - _smootherstep(0.68, 0.88, du_q))
-            m_trg = (1.0 - _smootherstep(0.80, 0.95, r_q)) * (1.0 - _smootherstep(0.76, 0.93, du_q))
+            m_in = (1.0 - _smootherstep(0.78, 0.94, r_q)) * (1.0 - _smootherstep(0.66, 0.86, du_q))
+            m_ant = (1.0 - _smootherstep(0.80, 0.95, r_q)) * (1.0 - _smootherstep(0.76, 0.93, du_q))
             sc_u = ew_w * 0.39
             d_sculpt = sc_u * (
                 (
-                    +1.22 * w_y_anti
-                    +0.52 * w_crus
-                    +0.58 * w_atg
-                    -1.02 * w_sca
-                    -0.72 * w_tf
-                    -0.46 * w_cymba
-                    -0.54 * w_cavum
-                    -0.36 * w_meatus
-                    -0.52 * w_ntc
+                    +1.26 * w_y_anti
+                    +0.46 * w_atg
+                    +0.34 * w_u_loop
+                    -1.08 * w_sca
+                    -0.82 * w_tf
+                    -0.48 * w_cymba
+                    -0.58 * w_cavum
+                    -0.38 * w_meatus
+                    -0.30 * w_ntc
                 ) * m_in
-                + (0.54 * w_trg) * m_trg
+                + (0.78 * w_crus + 0.50 * w_trg + 0.20 * w_u_loop) * m_ant
             )
 
             ao_sc = 1.0 - (
                 0.09 * w_sca
-                + 0.11 * w_tf
+                + 0.12 * w_tf
                 + 0.11 * w_cymba
                 + 0.13 * w_cavum
                 + 0.08 * w_meatus
-                + 0.08 * w_ntc
+                + 0.06 * w_ntc
             ) * m_in
             ao_sc = max(0.80, min(1.00, ao_sc))
 
             lat_out = base_lat + d_sculpt
-            if du_q < 0.05 and dv_q > -0.55 and r_q > 0.56:
+            if du_q < 0.05 and dv_q > -0.45 and r_q > 0.56:
                 lat_out = max(lat_out, back_rim_ref + 0.34 * tube_ref)
             return lat_out, ao_sc
 
@@ -2231,14 +2279,19 @@ def append_welded_head_and_neck_l0(
                     flare_env, lobe_stick_m, em_concha, lat_back_rim, lat_front_peak, tube_eff, top_att_r, bot_att_r,
                 ) = _ear_params_for_duv(du_u, dv_u)
 
+                # Phase 148: Gently tuck inner back-wall rings (`r_idx=0,1`) beneath the superior arch (`top_att_r`)
+                # so no retroauricular dome peeks above the front rim while keeping `ring_3 -> ring_4` silky (`<70 deg`)!
+                crown_back_tuck = 0.014 * top_att_r * (free_c ** 2) * (1.0 - ant_clamp_w)
                 if r_idx <= 2:
                     t_b = (r_idx + 1) / 3.0
-                    r_post_step = r0_v * (1.0 - t_b) + r_out_v * t_b
+                    t_b_e = t_b * (1.0 - 0.16 * top_att_r * free_c * (1.0 - t_b))
+                    r_post_step = r0_v * (1.0 - t_b_e) + (r_out_v - crown_back_tuck) * t_b_e
                 elif r_idx == 3:
                     rim_bulge = 0.012 * (free_c ** 2) * (1.0 - ant_clamp_w) * (1.0 - 0.50 * top_att_r)
                     r_post_step = r_out_v + rim_bulge - 0.015 * ant_clamp_w * free_c
                 else:
-                    front_f = (0.10, 0.27, 0.46, 0.65, 0.83, 1.00)
+                    f0_crown = 0.10 * (1.0 - 0.18 * top_att_r)
+                    front_f = (f0_crown, 0.27, 0.46, 0.65, 0.83, 1.00)
                     t_e = front_f[r_idx - 4]
                     rim_bulge = 0.012 * (free_c ** 2) * (1.0 - ant_clamp_w) * (1.0 - 0.50 * top_att_r)
                     r_start_p = r_out_v + rim_bulge - 0.015 * ant_clamp_w * free_c
@@ -2246,17 +2299,18 @@ def append_welded_head_and_neck_l0(
 
                 open_f = (0.06, 0.13, 0.21, 0.30, 0.41, 0.53, 0.65, 0.77, 0.89, 1.00)
                 t_open = open_f[r_idx]
-                r_open_step = r0_v * (1.0 - t_open) + 0.230 * t_open
+                t_open_eff = t_open * (1.0 - 0.32 * _smootherstep(0.35, 0.85, dv_u) * (1.0 - t_open))
+                r_open_step = r0_v * (1.0 - t_open_eff) + 0.230 * t_open_eff
                 rr_j = r_post_step * free_c + r_open_step * open_ant
 
                 spiral_w = _smootherstep(0.16, 0.74, du_u) * _smootherstep(0.24, 0.84, dv_u)
                 t_ring_in = max(0.0, min(1.0, (r_idx - 3.0) / 6.0))
                 t_spir_ease = t_ring_in * (1.0 - 0.35 * t_ring_in)
-                du_j = du_u * rr_j - 0.024 * spiral_w * t_spir_ease
-                dv_j = dv_u * rr_j - 0.042 * spiral_w * t_spir_ease
+                du_j = du_u * rr_j - 0.020 * spiral_w * t_spir_ease
+                dv_j = dv_u * rr_j - 0.036 * spiral_w * t_spir_ease
 
                 hroot_w = math.exp(-0.5 * (((du_u - 0.48) / 0.34) ** 2 + ((dv_u - 0.78) / 0.28) ** 2))
-                roll_env = helix_w * free_c * (1.0 - _smootherstep(0.06, 0.56, du_u)) * (1.0 - 0.50 * _smootherstep(0.62, 0.96, dv_u))
+                roll_env = helix_w * free_c * (1.0 - _smootherstep(0.06, 0.56, du_u)) * (1.0 - 0.52 * _smootherstep(0.60, 0.96, dv_u))
                 fwd_roll_j = 0.0
 
                 if r_idx == 0:
@@ -2271,27 +2325,33 @@ def append_welded_head_and_neck_l0(
                     fwd_roll_j = ew_w * 0.01 * roll_env
                     ao_j = 0.99
                 elif r_idx == 3:
-                    trg_ant = math.exp(-0.5 * (((du_u - 0.90) / 0.30) ** 2 + ((dv_u + 0.18) / 0.28) ** 2))
-                    lat_j = lat_back_rim + 1.60 * tube_eff + flare_env * (0.07 * hroot_w + 0.08 * trg_ant * open_ant)
+                    trg_ant = math.exp(-0.5 * (((du_u - 0.90) / 0.26) ** 2 + ((dv_u + 0.14) / 0.20) ** 2))
+                    crus_ant = math.exp(-0.5 * (((du_u - 0.86) / 0.26) ** 2 + ((dv_u - 0.36) / 0.22) ** 2))
+                    lat_j = lat_back_rim + 1.60 * tube_eff + flare_env * (0.06 * hroot_w + (0.05 * trg_ant + 0.07 * crus_ant) * open_ant)
                     fwd_roll_j = ew_w * 0.05 * roll_env
                     ao_j = 1.00
                 elif r_idx == 4:
-                    trg_ant = math.exp(-0.5 * (((du_u - 0.90) / 0.30) ** 2 + ((dv_u + 0.18) / 0.28) ** 2))
-                    lat_j = lat_front_peak + flare_env * (0.09 * hroot_w + 0.16 * trg_ant * open_ant)
-                    fwd_roll_j = ew_w * (helix_roll_k * 0.26) * roll_env
+                    trg_ant = math.exp(-0.5 * (((du_u - 0.90) / 0.26) ** 2 + ((dv_u + 0.14) / 0.20) ** 2))
+                    crus_ant = math.exp(-0.5 * (((du_u - 0.86) / 0.26) ** 2 + ((dv_u - 0.36) / 0.22) ** 2))
+                    lat_j = lat_front_peak + flare_env * (0.08 * hroot_w + (0.11 * trg_ant + 0.12 * crus_ant) * open_ant)
+                    fwd_roll_j = ew_w * (helix_roll_k * 0.24) * roll_env
                     ao_j = 1.00
                 else:
                     t_front = (r_idx - 4) / 5.0
                     w_drop = t_front * t_front * (3.0 - 2.0 * t_front)
                     lobe_base_hold = lobe_w * (1.0 - 0.55 * w_drop)
+                    # Phase 149: Smooth pillowy hanging earlobe baseline (`lobe_soft_lat`) that gently levels out
+                    # across front-to-back below `dv = -0.45` so NO vertical cartilage ridge runs down to the bottom edge!
+                    lobe_soft_lat = (lat_back_rim + 1.32 * tube_eff * (1.0 - 0.52 * w_drop)) * (1.0 - 0.35 * open_ant)
                     base_post = (
                         lat_front_peak * (1.0 - 0.84 * w_drop) * (1.0 - lobe_w)
-                        + (lat_back_rim + 1.55 * tube_eff * (1.0 - 0.45 * w_drop)) * lobe_w
-                        + flare_env * (-0.14 * w_drop) * (1.0 - 0.65 * lobe_base_hold)
+                        + lobe_soft_lat * lobe_w
+                        + flare_env * (-0.14 * w_drop) * (1.0 - 0.72 * lobe_base_hold)
                     )
-                    w_open_drop = max(0.0, (t_front - 0.25) / 0.75)
+                    w_open_drop = max(0.0, (t_front - 0.30) / 0.70)
                     w_open_drop = w_open_drop * w_open_drop * (3.0 - 2.0 * w_open_drop)
-                    base_open = flare_env * (-0.18 * w_open_drop)
+                    ant_mid_win = _smootherstep(-0.46, -0.16, dv_j) * (1.0 - _smootherstep(0.28, 0.64, dv_j))
+                    base_open = flare_env * (-0.12 * w_open_drop * ant_mid_win + 0.14 * lobe_w * (1.0 - 0.55 * w_drop))
                     base_lat = base_post * free_c + base_open * open_ant + flare_env * 0.06 * hroot_w * (1.0 - w_drop)
                     lat_j, ao_j = _pixar_interior_sculpt(du_j, dv_j, base_lat, flare_env, lat_back_rim, tube_eff)
 
@@ -2306,38 +2366,42 @@ def append_welded_head_and_neck_l0(
             rings_24_uvs.append(rk_uvs)
             rings_24_duv.append(rk_duv)
 
-        # 2b. Full-height C2 anterior cheek-to-ear tangent fairing (`ring_0` [16] <-> `ring_1..ring_3` [24])
+        # 2b. Full-height C2 anterior cheek-to-ear tangent fairing (INCLUDING bottom-front earlobe `k=0`
+        #     and superior temple root `k=10, 11` -> zero horizontal lobe shelf and zero top-left pinch seam!)
         for _ in range(2):
             for k, (iy_r, iz_r) in enumerate(ear_rim_yz_16):
                 du_k, dv_k = ear_duv_16[k]
-                if du_k <= 0.32:
+                if du_k <= 0.18:
                     continue
+                w_chk_f = _smootherstep(0.18, 0.46, du_k)
                 j_m = parent_map_16_to_24[k]
                 out_cheek = v_map.get((ix_face, iy_r, iz_r + 1))
                 if out_cheek is not None:
                     p_chk = np.asarray(builder.verts[out_cheek], dtype=np.float64)
                     p_r1 = np.asarray(builder.verts[rings_24[0][j_m]], dtype=np.float64)
                     p_cur = np.asarray(builder.verts[ring_0[k]], dtype=np.float64)
-                    p_sm = p_cur * 0.50 + (0.50 * p_chk + 0.50 * p_r1) * 0.50
+                    w0 = 0.50 * w_chk_f
+                    p_sm = p_cur * (1.0 - w0) + (0.50 * p_chk + 0.50 * p_r1) * w0
                     builder.verts[ring_0[k]] = [float(p_sm[0]), float(p_sm[1]), float(p_sm[2])]
                     p_r0 = p_sm
                     p_r2 = np.asarray(builder.verts[rings_24[1][j_m]], dtype=np.float64)
-                    p_r1_sm = p_r1 * 0.56 + (0.50 * p_r0 + 0.50 * p_r2) * 0.44
+                    w1 = 0.44 * w_chk_f
+                    p_r1_sm = p_r1 * (1.0 - w1) + (0.50 * p_r0 + 0.50 * p_r2) * w1
                     builder.verts[rings_24[0][j_m]] = [float(p_r1_sm[0]), float(p_r1_sm[1]), float(p_r1_sm[2])]
 
-        # 2c. Silky C2 Perimeter Fairing along outer helix, crown, temple root & lobe (`ring_2..ring_7` [24], `j = 2..16`)
+        # 2c. Silky C2 Perimeter Fairing along earlobe-jaw join, outer helix, crown & temple root (`ring_2..ring_7`, `j = 0..17`)
         for _ in range(2):
             for ir_f in (1, 2, 3, 4, 5, 6):
                 r_f = rings_24[ir_f]
                 pts_old = [np.asarray(builder.verts[vid], dtype=np.float64) for vid in r_f]
-                for j_f in range(2, 17):
+                for j_f in range(0, 18):
                     p_prev = pts_old[(j_f - 1) % 24]
                     p_curr = pts_old[j_f]
                     p_next = pts_old[(j_f + 1) % 24]
                     p_mid = 0.5 * (p_prev + p_next)
-                    w_pf = 0.10 if j_f in (2, 16) else 0.16
+                    w_pf = 0.14 if j_f in (0, 1, 16, 17) else 0.16
                     p_new = p_curr * (1.0 - w_pf) + p_mid * w_pf
-                    p_new[0] = p_curr[0] * (1.0 - 0.62 * w_pf) + p_mid[0] * (0.62 * w_pf)
+                    p_new[0] = p_curr[0] * (1.0 - 0.65 * w_pf) + p_mid[0] * (0.65 * w_pf)
                     builder.verts[r_f[j_f]] = [float(p_new[0]), float(p_new[1]), float(p_new[2])]
 
         def _emit_ear_quad(q_ids_ccw: Tuple[int, int, int, int], q_uvs_ccw: List[Tuple[float, float]], zn_q: str) -> None:
@@ -2443,11 +2507,27 @@ def append_welded_head_and_neck_l0(
                     (1.0 - tu) * (1.0 - tv) * c00[1] + tu * (1.0 - tv) * c10[1]
                     + (1.0 - tu) * tv * c01[1] + tu * tv * c11[1]
                 )
-                base_cap = -ew_w * 0.12
+                cap_bot_lift = 1.0 - _smootherstep(-0.68, -0.04, dv_i)
+                base_cap = -ew_w * (0.12 * (1.0 - 0.72 * cap_bot_lift))
                 lat_c, ao_c = _pixar_interior_sculpt(du_i, dv_i, base_cap, ew_w, 0.0, 0.0)
                 pt_c = _ear_pt(sgn_e, du_i, dv_i, lat_c)
                 cap_grid[iu_i][iv_i] = builder.add_vert(pt_c, {b_head: 1.0}, tether=1.0, ao=ao_c)
                 cap_uv[iu_i][iv_i] = _ear_front_uv(du_i, dv_i)
+
+        # Phase 148: 1 gentle interior relaxation pass across `cap_grid[1..3][1..7]` removes any horizontal cavity step!
+        cap_snap = {
+            (iu_s, iv_s): np.asarray(builder.verts[cap_grid[iu_s][iv_s]], dtype=np.float64)
+            for iu_s in range(5) for iv_s in range(9)
+        }
+        for iu_i in range(1, 4):
+            for iv_i in range(1, 8):
+                p_c0 = cap_snap[(iu_i, iv_i)]
+                p_nb = 0.25 * (
+                    cap_snap[(iu_i - 1, iv_i)] + cap_snap[(iu_i + 1, iv_i)]
+                    + cap_snap[(iu_i, iv_i - 1)] + cap_snap[(iu_i, iv_i + 1)]
+                )
+                p_sm = p_c0 * 0.62 + p_nb * 0.38
+                builder.verts[cap_grid[iu_i][iv_i]] = [float(p_sm[0]), float(p_sm[1]), float(p_sm[2])]
 
         for iu_q in range(4):
             for iv_q in range(8):
@@ -6579,29 +6659,31 @@ def build_head_3d_normal_map(
         w_crus = np.exp(-0.5 * (((du - 0.28) / 0.30) ** 2 + ((dv - v_crus) / 0.074) ** 2))
         scapha_arc = _ss_np(-0.48, 0.04, dv) * (1.0 - _ss_np(0.02, 0.42, du))
         w_scapha = np.exp(-0.5 * ((rr - 0.73) / 0.068) ** 2) * scapha_arc
-        u_stem = -0.40 + 0.28 * ((dv + 0.05) ** 2)
-        w_stem = np.exp(-0.5 * ((du - u_stem) / 0.108) ** 2) * _ss_np(-0.50, -0.18, dv) * (1.0 - _ss_np(0.24, 0.42, dv))
-        w_sup_cr = np.exp(-0.5 * ((du - (-0.28 - 0.11 * (dv - 0.34))) / 0.098) ** 2) * _ss_np(0.20, 0.36, dv) * (1.0 - _ss_np(0.72, 0.86, dv))
-        v_inf_c = 0.33 + 0.24 * (du + 0.24)
-        w_inf_cr = np.exp(-0.5 * ((dv - v_inf_c) / 0.056) ** 2) * _ss_np(-0.34, -0.14, du) * (1.0 - _ss_np(0.24, 0.42, du))
-        w_antihelix = np.minimum(1.42, w_stem + 1.02 * w_sup_cr + 1.18 * w_inf_cr)
-        w_tf = np.exp(-0.5 * (((du - 0.03) / 0.140) ** 2 + ((dv - 0.56) / 0.102) ** 2))
-        w_concha = np.exp(-0.5 * (((du - 0.15) / 0.26) ** 2 + ((dv + 0.11) / 0.22) ** 2))
-        w_cymba = np.exp(-0.5 * (((du - 0.06) / 0.20) ** 2 + ((dv - 0.23) / 0.082) ** 2))
-        w_meatus = np.exp(-0.5 * (((du - 0.34) / 0.130) ** 2 + ((dv + 0.16) / 0.130) ** 2))
-        w_tragus = np.exp(-0.5 * (((du - 0.62) / 0.130) ** 2 + ((dv + 0.17) / 0.125) ** 2))
-        w_antitrag = np.exp(-0.5 * (((du + 0.06) / 0.125) ** 2 + ((dv + 0.43) / 0.096) ** 2))
-        u_slit = 0.27 + 0.20 * (dv + 0.44)
-        w_notch = np.exp(-0.5 * (((du - u_slit) / 0.072) ** 2 + ((dv + 0.44) / 0.118) ** 2))
-        w_lobe = (1.0 - _ss_np(-0.68, -0.36, dv)) * (0.48 + 0.52 * np.exp(-0.5 * (((du + 0.06) / 0.50) ** 2 + ((dv + 0.76) / 0.24) ** 2)))
-        # Subtle sub-lobular underside fold & whisper-soft preauricular groove for crisp side-profile separation!
-        w_sublobe = np.exp(-0.5 * ((rr - 0.91) / 0.062) ** 2) * (1.0 - _ss_np(-0.76, -0.52, dv)) * (1.0 - _ss_np(0.32, 0.62, du))
+        # Phase 149: Sync normal map with closed lower U-loop cartilage above a pure soft cartilage-free hanging earlobe!
+        cart_abv_nm = _ss_np(-0.52, -0.28, dv)
+        dv_lo_nm = np.maximum(0.0, -dv - 0.04)
+        u_stem = -0.38 + 0.16 * ((dv + 0.06) ** 2) + 1.65 * (dv_lo_nm ** 2)
+        w_stem = np.exp(-0.5 * ((du - u_stem) / 0.118) ** 2) * _ss_np(-0.38, -0.16, dv) * (1.0 - _ss_np(0.24, 0.42, dv))
+        w_sup_cr = np.exp(-0.5 * ((du - (-0.30 - 0.09 * (dv - 0.34))) / 0.105) ** 2) * _ss_np(0.20, 0.36, dv) * (1.0 - _ss_np(0.72, 0.86, dv))
+        v_inf_c = 0.30 + 0.24 * (du + 0.24)
+        w_inf_cr = np.exp(-0.5 * ((dv - v_inf_c) / 0.068) ** 2) * _ss_np(-0.34, -0.14, du) * (1.0 - _ss_np(0.24, 0.42, du))
+        w_antihelix = np.minimum(1.40, w_stem + 1.02 * w_sup_cr + 1.12 * w_inf_cr)
+        w_tf = np.exp(-0.5 * (((du - 0.02) / 0.150) ** 2 + ((dv - 0.54) / 0.110) ** 2))
+        w_concha = np.exp(-0.5 * (((du + 0.04) / 0.25) ** 2 + ((dv + 0.09) / 0.19) ** 2)) * _ss_np(-0.48, -0.12, dv)
+        w_cymba = np.exp(-0.5 * (((du + 0.02) / 0.20) ** 2 + ((dv - 0.21) / 0.088) ** 2))
+        w_meatus = np.exp(-0.5 * (((du + 0.04) / 0.145) ** 2 + ((dv + 0.10) / 0.130) ** 2)) * _ss_np(-0.48, -0.12, dv)
+        w_tragus = np.exp(-0.5 * (((du - 0.63) / 0.145) ** 2 + ((dv + 0.12) / 0.120) ** 2))
+        w_antitrag = np.exp(-0.5 * (((du + 0.04) / 0.155) ** 2 + ((dv + 0.32) / 0.105) ** 2)) * cart_abv_nm
+        v_uloop_nm = -0.35 - 0.040 * np.exp(-0.5 * ((du - 0.22) / 0.25) ** 2) + 0.15 * np.maximum(0.0, du - 0.34)
+        w_uloop_nm = np.exp(-0.5 * ((dv - v_uloop_nm) / 0.102) ** 2) * _ss_np(-0.36, -0.08, du) * (1.0 - _ss_np(0.46, 0.74, du)) * cart_abv_nm
+        w_notch = np.exp(-0.5 * (((du - 0.22) / 0.105) ** 2 + ((dv + 0.28) / 0.088) ** 2)) * _ss_np(-0.44, -0.20, dv)
+        w_lobe = (1.0 - _ss_np(-0.66, -0.42, dv)) * (0.35 + 0.35 * np.exp(-0.5 * (((du + 0.04) / 0.54) ** 2 + ((dv + 0.74) / 0.28) ** 2)))
         u_pre = 0.77 - 0.05 * (dv * dv)
-        w_preaur = np.exp(-0.5 * ((du - u_pre) / 0.058) ** 2) * _ss_np(-0.54, -0.34, dv) * (1.0 - _ss_np(0.34, 0.54, dv))
+        w_preaur = np.exp(-0.5 * ((du - u_pre) / 0.062) ** 2) * _ss_np(-0.38, -0.20, dv) * (1.0 - _ss_np(0.34, 0.54, dv))
         h_e = ear_norm_gain * (
-            1.04 * w_helix + 0.90 * w_crus + 1.14 * w_antihelix + 0.94 * w_tragus + 0.80 * w_antitrag + 0.56 * w_lobe
-            - 0.88 * w_scapha - 0.88 * w_tf - 1.04 * w_concha - 0.78 * w_cymba - 0.84 * w_meatus - 0.84 * w_notch
-            - 0.34 * w_sublobe - 0.22 * w_preaur
+            1.02 * w_helix + 0.88 * w_crus + 1.10 * w_antihelix + 0.90 * w_tragus + 0.58 * w_antitrag + 0.40 * w_uloop_nm + 0.32 * w_lobe
+            - 0.86 * w_scapha - 0.86 * w_tf - 0.96 * w_concha - 0.76 * w_cymba - 0.76 * w_meatus - 0.58 * w_notch
+            - 0.18 * w_preaur
         )
         height += h_e * m_e
 

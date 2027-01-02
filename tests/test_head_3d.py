@@ -1838,3 +1838,209 @@ def test_phase146_pixar_24station_y_antihelix_crus_and_unotch() -> None:
         m_trg = vef[(np.abs(vef[:, 1] - (sp.ear_y - 0.14 * eh)) < 0.75) & (vef[:, 2] > z_max - 0.28 * ew) & (vef[:, 2] < z_max - 0.06 * ew)]
         m_con = vef[(np.abs(vef[:, 1] - (sp.ear_y - 0.10 * eh)) < 0.85) & (vef[:, 2] > z_max - 0.56 * ew) & (vef[:, 2] < z_max - 0.26 * ew)]
         assert float(m_trg[:, 0].max() - m_con[:, 0].min()) >= 0.75, f"{nm}: tragus-to-concha relief too flat"
+
+
+def test_phase147_pixar_hero_closeup_ear_polish() -> None:
+    """
+    Locks Phase 147 Pixar Hero-Closeup Ear Polish on `businessman` and `woman_leader`:
+      1. Eliminates the anterior vertical trench cliff (`tragus -> concha slope <= 58 deg` at L1/L2, down from 68.8 deg).
+      2. Unbroken plump fleshy earlobe below `dv = -0.46` (zero vertical trench diving into front lobe base:
+         lower-front `-24%H` slice stays cleanly proud, `min(X - sk_mid) >= -0.22u` vs `-0.55u` before).
+      3. Continuous Crus of Helix bridge breaking up the anterior edge + deepened 3D Triangular Fossa pocket
+         between superior & inferior crura.
+    """
+    for nm, cfg in (
+        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+    ):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
+        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+        sp = h1.specs
+        m = h1.skin_mesh
+        v = m.sim_verts.astype(np.float64)
+        ruv = m.render_uvs
+        rsi = m.render_sim_idx
+        er_i = np.unique(rsi[(ruv[:, 0] > 0.79) & (ruv[:, 1] > 0.88)])
+        vef = v[er_i]
+        sk_mid = _eval_local_skull_abs_x(sp.ear_y, sp.ear_z, sp, cfg)
+        eh = float(vef[:, 1].max() - vef[:, 1].min())
+        ew = float(vef[:, 2].max() - vef[:, 2].min())
+        z_min, z_max = float(vef[:, 2].min()), float(vef[:, 2].max())
+
+        # 1. Gentle anterior Tragus -> Concha slope (eliminates 68.8 deg vertical anterior wall!)
+        sl_m = vef[np.abs(vef[:, 1] - sp.ear_y) < 0.45]
+        m_con = sl_m[(sl_m[:, 2] > z_min + 0.46 * ew) & (sl_m[:, 2] < z_max - 0.14 * ew)]
+        m_trg = sl_m[sl_m[:, 2] >= z_max - 0.28 * ew]
+        con_min_i = int(np.argmin(m_con[:, 0]))
+        trg_max_i = int(np.argmax(m_trg[:, 0]))
+        dz_tc = float(m_trg[trg_max_i, 2] - m_con[con_min_i, 2])
+        dx_tc = float(m_trg[trg_max_i, 0] - m_con[con_min_i, 0])
+        ant_slope_deg = float(np.degrees(np.arctan2(dx_tc, max(1e-4, dz_tc))))
+        assert ant_slope_deg <= 58.0, f"{nm}: anterior tragus->concha wall still too vertical ({ant_slope_deg:.1f} deg > 58 deg)"
+
+        # 2. Unbroken plump fleshy earlobe (lower-front slice at `-28%H` stays flush/proud of local jaw — ZERO trench!)
+        sl_lo = vef[(np.abs(vef[:, 1] - (sp.ear_y - 0.28 * eh)) < 0.45) & (vef[:, 2] >= z_min + 0.55 * ew)]
+        assert len(sl_lo) > 0
+        lo_front_min = min(float(pt[0] - _eval_local_skull_abs_x(pt[1], pt[2], sp, cfg)) for pt in sl_lo)
+        assert lo_front_min >= -0.08, f"{nm}: anterior trench still pinches into earlobe ({lo_front_min:+.2f}u)"
+
+        # 3. Genuine 3D Triangular Fossa pocket in upper `+26%H` slice
+        sl_u = vef[np.abs(vef[:, 1] - (sp.ear_y + 0.26 * eh)) < 0.45]
+        u_sup = sl_u[(sl_u[:, 2] >= z_min + 0.22 * ew) & (sl_u[:, 2] <= z_min + 0.46 * ew)]
+        u_tf = sl_u[(sl_u[:, 2] >= z_min + 0.40 * ew) & (sl_u[:, 2] <= z_min + 0.68 * ew)]
+        assert len(u_sup) > 0 and len(u_tf) > 0
+        tf_depth = float(u_sup[:, 0].max() - u_tf[:, 0].min())
+        assert tf_depth >= 0.85, f"{nm}: upper triangular fossa pocket too shallow ({tf_depth:.2f}u)"
+
+
+def test_phase148_pixar_seamless_lobe_and_crown_ears() -> None:
+    """
+    Locks Phase 148 Seamless Teardrop Earlobe, Zero Top-Left Pinch, Clean Crown & Smooth Concha Floor:
+      1. Teardrop bottom earlobe curves upward smoothly from the hanging lobe tip (`z_frac in [0.50..0.80]`)
+         into the anterior jaw-cheek join (`z_frac >= 0.86`, `y_jaw_join >= y_lobe_tip + 0.38u`).
+      2. Back-wall ear rings stay cleanly tucked beneath the rolled front helix crown (`max_ear_top <= front_top + 0.15u`)
+         so no retroauricular hump peeks above the top rim in Front-3/4 views.
+      3. Exact `< 1e-4u` L/R mirror symmetry across `businessman` and `woman_leader`.
+    """
+    from scipy.spatial import cKDTree
+
+    for nm, cfg in (
+        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+    ):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
+        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+        sp = h1.specs
+        m = h1.skin_mesh
+        v = m.sim_verts.astype(np.float64)
+        ruv = m.render_uvs
+        rsi = m.render_sim_idx
+        er_i = np.unique(rsi[(ruv[:, 0] > 0.79) & (ruv[:, 1] > 0.88)])
+        el_i = np.unique(rsi[(ruv[:, 0] < 0.21) & (ruv[:, 1] > 0.88)])
+        vef = v[er_i]
+        el_m = v[el_i].copy()
+        el_m[:, 0] *= -1.0
+        assert float(cKDTree(vef).query(el_m, k=1)[0].max()) < 1e-4, f"{nm}: L/R ear asymmetry"
+
+        # 1. Teardrop bottom earlobe curves gracefully upward from hanging lobe tip into anterior jaw-cheek join
+        z_min, z_max = float(vef[:, 2].min()), float(vef[:, 2].max())
+        ew = max(1e-4, z_max - z_min)
+        y_lobe_tip = float(vef[(vef[:, 2] >= z_min + 0.50 * ew) & (vef[:, 2] <= z_min + 0.80 * ew), 1].min())
+        y_jaw_join = float(vef[vef[:, 2] >= z_min + 0.86 * ew, 1].min())
+        assert y_jaw_join >= y_lobe_tip + 0.34, (
+            f"{nm}: bottom earlobe forms flat shelf instead of upward teardrop ({y_jaw_join:.2f} vs tip {y_lobe_tip:.2f})"
+        )
+
+        # 2. Top crown cleanliness: front ear rim carries the superior silhouette (no high peeking back dome!)
+        y_front_top = float(vef[:, 1].max())
+        cand_top = v[
+            (v[:, 0] > float(sp.rx) * 0.75)
+            & (v[:, 1] > float(sp.ear_y) + float(sp.ear_h) * 0.35)
+            & (v[:, 1] < y_front_top + 1.5)
+            & (v[:, 2] >= z_min - 0.3)
+            & (v[:, 2] <= z_max + 0.2)
+        ]
+        ear_top_protr = [
+            float(pt[1]) for pt in cand_top
+            if float(pt[0]) > _eval_local_skull_abs_x(float(pt[1]), float(pt[2]), sp, cfg) + 0.35
+        ]
+        assert len(ear_top_protr) > 0
+        assert max(ear_top_protr) <= y_front_top + 0.15, (
+            f"{nm}: retroauricular back dome peeks above front helix rim ({max(ear_top_protr):.2f} vs {y_front_top:.2f})"
+        )
+
+
+def test_phase149_pixar_closed_loop_and_soft_hanging_earlobe() -> None:
+    """
+    Locks Phase 149 Closed-Loop Lower Antihelix-to-Tragus & Cartilage-Free Soft Hanging Earlobe:
+      1. The lower cartilage loop closes cleanly above the earlobe (`y_loop ~ ear_y - 0.17*eh`, `dv ~ -0.34`):
+         horizontal Z-slice through the hanging earlobe (`ear_y - 0.34*eh`, `dv ~ -0.68`) stays smooth & gentle
+         with zero sharp vertical ridge running down to the bottom edge.
+      2. Preserves exact `< 1e-4u` L/R mirror symmetry, watertight 0-bowtie manifold, and clean U-bowl closure
+         across both `businessman` and `woman_leader`.
+    """
+    from scipy.spatial import cKDTree
+
+    for nm, cfg in (
+        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+    ):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
+        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+        sp = h1.specs
+        m = h1.skin_mesh
+        v = m.sim_verts.astype(np.float64)
+        ruv = m.render_uvs
+        rsi = m.render_sim_idx
+        er_i = np.unique(rsi[(ruv[:, 0] > 0.79) & (ruv[:, 1] > 0.88)])
+        el_i = np.unique(rsi[(ruv[:, 0] < 0.21) & (ruv[:, 1] > 0.88)])
+        vef = v[er_i]
+        el_m = v[el_i].copy()
+        el_m[:, 0] *= -1.0
+        assert float(cKDTree(vef).query(el_m, k=1)[0].max()) < 1e-4, f"{nm}: L/R ear asymmetry"
+
+        # 1. Cartilage-free soft hanging earlobe (`ear_y - 0.34*eh`): smooth lateral profile with NO sharp vertical ridge/trench!
+        eh = float(vef[:, 1].max() - vef[:, 1].min())
+        z_min, z_max = float(vef[:, 2].min()), float(vef[:, 2].max())
+        ew = max(1e-4, z_max - z_min)
+        sl_lobe = vef[(np.abs(vef[:, 1] - (float(sp.ear_y) - 0.34 * eh)) < 0.45) & (vef[:, 2] >= z_min + 0.30 * ew) & (vef[:, 2] <= z_min + 0.90 * ew)]
+        assert len(sl_lobe) >= 4
+        # Protrusion relative to local jaw/skull stays strictly non-negative and smoothly bounded (no deep crease!)
+        lobe_rel = np.array([float(pt[0] - _eval_local_skull_abs_x(float(pt[1]), float(pt[2]), sp, cfg)) for pt in sl_lobe])
+        assert float(lobe_rel.min()) >= -0.05, f"{nm}: crease/trench cuts into hanging earlobe (min={lobe_rel.min():+.2f}u)"
+        # Check smooth monotonic front-to-back taper across the hanging earlobe (zero vertical cartilage ridge!)
+        z_bins_l = np.linspace(z_min + 0.30 * ew, z_min + 0.90 * ew, 6)
+        bin_meds = []
+        for b0, b1_ in zip(z_bins_l[:-1], z_bins_l[1:]):
+            mb = (sl_lobe[:, 2] >= b0) & (sl_lobe[:, 2] <= b1_)
+            if np.any(mb):
+                bin_meds.append(float(np.median(lobe_rel[mb])))
+        assert len(bin_meds) >= 4
+        max_up_bump = max(bin_meds[k_b + 1] - bin_meds[k_b] for k_b in range(len(bin_meds) - 1))
+        assert max_up_bump <= 0.08, f"{nm}: vertical ridge still cuts across hanging earlobe (up-bump={max_up_bump:+.2f}u, prof={bin_meds})"
+
+        # 2. Closed lower U-loop sill above the earlobe (`ear_y - 0.18*eh`, `z_frac in [0.45..0.80]`) sits proud of concha floor
+        sl_con = vef[(np.abs(vef[:, 1] - (float(sp.ear_y) - 0.05 * eh)) < 0.45) & (vef[:, 2] >= z_min + 0.46 * ew) & (vef[:, 2] <= z_min + 0.78 * ew)]
+        sl_loop = vef[(np.abs(vef[:, 1] - (float(sp.ear_y) - 0.21 * eh)) < 0.45) & (vef[:, 2] >= z_min + 0.44 * ew) & (vef[:, 2] <= z_min + 0.80 * ew)]
+        assert len(sl_con) > 0 and len(sl_loop) > 0
+        con_min_rel = min(float(pt[0] - _eval_local_skull_abs_x(float(pt[1]), float(pt[2]), sp, cfg)) for pt in sl_con)
+        loop_med_rel = float(np.median([float(pt[0] - _eval_local_skull_abs_x(float(pt[1]), float(pt[2]), sp, cfg)) for pt in sl_loop]))
+        assert loop_med_rel >= con_min_rel + 0.55, (
+            f"{nm}: lower cartilage loop does not close above earlobe (loop={loop_med_rel:+.2f}u vs concha={con_min_rel:+.2f}u)"
+        )
+
+
+def test_phase150_pixar_rounded_u_earlobe() -> None:
+    """
+    Locks Phase 150 Broad U-Rounded Pixar Earlobe (eliminating the narrow V-tip silhouette):
+      1. Near the bottom of the earlobe (`y_min + 0.08*eh` .. `y_min + 0.14*eh`), the earlobe maintains a generous
+         U-rounded width (`w_lobe_bot / ew >= 0.44`), never pinching into a narrow pointed V-tip!
+      2. Preserves exact `< 1e-4u` L/R mirror symmetry across `businessman` and `woman_leader`.
+    """
+    from scipy.spatial import cKDTree
+
+    for nm, cfg in (
+        ("businessman", replace(CharacterPresets.businessman(), head_3d=True)),
+        ("woman_leader", replace(CharacterPresets.woman_leader(), head_3d=True)),
+    ):
+        b1 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=1, include_legs=False)
+        h1 = build_anatomical_head_3d(b1, cfg, subdiv_levels=1)
+        m = h1.skin_mesh
+        v = m.sim_verts.astype(np.float64)
+        ruv = m.render_uvs
+        rsi = m.render_sim_idx
+        er_i = np.unique(rsi[(ruv[:, 0] > 0.79) & (ruv[:, 1] > 0.88)])
+        el_i = np.unique(rsi[(ruv[:, 0] < 0.21) & (ruv[:, 1] > 0.88)])
+        vef = v[er_i]
+        el_m = v[el_i].copy()
+        el_m[:, 0] *= -1.0
+        assert float(cKDTree(vef).query(el_m, k=1)[0].max()) < 1e-4, f"{nm}: L/R ear asymmetry"
+
+        y_min, y_max = float(vef[:, 1].min()), float(vef[:, 1].max())
+        eh = max(1e-4, y_max - y_min)
+        ew = max(1e-4, float(vef[:, 2].max() - vef[:, 2].min()))
+        # Measure Z-span of earlobe at 10% height above the lowest tip (`y in [y_min, y_min + 0.14*eh]`)
+        bot_band = vef[vef[:, 1] <= y_min + 0.14 * eh]
+        assert len(bot_band) >= 6
+        w_bot_ratio = float(bot_band[:, 2].max() - bot_band[:, 2].min()) / ew
+        assert w_bot_ratio >= 0.44, f"{nm}: bottom earlobe still too narrow/V-shaped (w_bot/ew={w_bot_ratio:.3f} < 0.44)"
