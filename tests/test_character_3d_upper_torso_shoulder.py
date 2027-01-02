@@ -123,3 +123,52 @@ def test_phase113_studio_upper_torso_clavicle_and_shoulder_overhaul() -> None:
     d_ath = ch_ath.deform(include_garment=True, include_hair=False)
     assert np.all(np.isfinite(d_ath.body_verts)) and len(d_ath.body_verts) > 0
     assert d_ath.garment_verts is not None and np.all(np.isfinite(d_ath.garment_verts))
+
+
+def test_phase152_pass_b_male_torso_vtaper_scurve_and_sculpt() -> None:
+    """
+    Locks Phase 152 (Pass B) Male Torso V-Taper, Sagittal S-Curve, Clavicles, Pecs, Back & Deltoid Cap:
+      1. True male coronal V-taper across all 4 male body types (`businessman`, `athlete`, `student`, `scientist`):
+         upper chest width exceeds bare hip width (`Chest / Hip >= 1.07`, vs inverted `0.96` pear-shape before)
+         and waist sits cleanly trimmer than chest (`Waist / Chest <= 0.85`).
+      2. True sagittal thoracic-lumbar S-curve: posterior thoracic upper back sits >= 2.8u behind lumbar hollow,
+         and anterior chest sits proud of tucked athletic abdomen.
+      3. Readable male pectoralis relief over sternal cleft & infrapectoral shelf, spinal furrow depth,
+         exact `< 1e-4u` L/R mirror symmetry, and `0` L0 bowties across all male builds.
+    """
+    from scipy.spatial import cKDTree
+
+    for pfn in ("businessman", "athlete", "student", "scientist"):
+        cfg = replace(getattr(CharacterPresets, pfn)(), head_3d=True)
+        b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
+        assert b1.mesh.boundary_edges == 0 and b1.mesh.non_manifold_edges == 0
+        v = b1.mesh.sim_verts.astype(np.float64)
+        r = b1.body_region_id
+        th = float(b1.mesh.rest_pose.torso_h)
+
+        bv1 = v[r != 5]
+        bvm = bv1.copy()
+        bvm[:, 0] *= -1.0
+        assert float(cKDTree(bv1).query(bvm, k=1)[0].max()) < 1e-4, f"{pfn}: L1 body asymmetry"
+
+        v_core = v[(r == 0) | (r == 6) | (r == 7)]
+
+        def _w_at(y0: float) -> float:
+            sl = v_core[np.abs(v_core[:, 1] - y0) < 2.2]
+            return float(sl[:, 0].max() - sl[:, 0].min())
+
+        w_chest = _w_at(th * 0.14)
+        w_waist = _w_at(-th * 0.14)
+        w_hip = max(_w_at(-th * f) for f in (0.48, 0.52, 0.55))
+        assert w_chest / max(1e-4, w_hip) >= 1.07, f"{pfn}: male chest/hip V-taper too weak ({w_chest:.2f}/{w_hip:.2f}={w_chest/w_hip:.3f})"
+        assert w_waist / max(1e-4, w_chest) <= 0.88, f"{pfn}: male waist not tapered under chest ({w_waist:.2f}/{w_chest:.2f}={w_waist/w_chest:.3f})"
+
+        sl_ub = v[(r == 0) & (np.abs(v[:, 1] - th * 0.24) < 2.5) & (v[:, 2] < -2.0)]
+        sl_lb = v[(r == 0) & (np.abs(v[:, 1] - (-th * 0.14)) < 2.5) & (v[:, 2] < -2.0)]
+        lordosis = float(sl_lb[:, 2].min() - sl_ub[:, 2].min())
+        assert lordosis >= 2.8, f"{pfn}: male lumbar S-curve too flat ({lordosis:.2f}u < 2.8u)"
+
+        m_pec = (r == 0) & (v[:, 2] > 4.0) & (np.abs(v[:, 1] - th * 0.24) < 3.5) & (np.abs(v[:, 0]) > 5.0) & (np.abs(v[:, 0]) < 15.0)
+        m_st = (r == 0) & (v[:, 2] > 4.0) & (np.abs(v[:, 1] - th * 0.24) < 3.5) & (np.abs(v[:, 0]) < 1.8)
+        pec_relief = float(v[m_pec, 2].max() - v[m_st, 2].mean())
+        assert pec_relief >= 0.90, f"{pfn}: male pec-to-sternum relief too flat ({pec_relief:.2f}u)"

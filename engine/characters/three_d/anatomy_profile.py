@@ -183,19 +183,25 @@ def build_anatomical_profile_spline(
     is_slim = (body_type == BodyType.SLIM and cid != "punk") or (bt_val == "slim" and cid != "punk")
     is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
 
+    is_male_adult = (not is_fem) and (not is_child)
+
     # Archetype- and sex-calibrated posterior glute fullness & lumbar lordosis (strictly monotone!)
     # Notice: every knot strictly satisfies `z_lumbar < z_iliac < z_sacrum < z_gl_up < z_gl_apex`!
     glute_peak_scale = 1.015 if is_child else (1.112 if is_fem else (1.078 if is_slim else (1.062 if is_ath else 1.052)))
     glute_lobe_peak = 0.064 if is_child else (0.138 if is_fem else (0.118 if is_slim else (0.112 if is_ath else 0.104)))
     cleft_peak = 0.036 if is_child else (0.068 if is_fem else (0.062 if is_slim else (0.056 if is_ath else 0.054)))
-    lumbar_depth_ratio = 0.80 if is_child else (0.62 if is_fem else (0.68 if is_slim else (0.71 if is_ath else 0.73)))
+    # Phase 152 (Pass B): True anatomical male lumbar lordosis S-curve (replaces vertical plank back!)
+    lumbar_depth_ratio = 0.80 if is_child else (0.62 if is_fem else (0.61 if is_slim else (0.63 if is_ath else 0.64)))
 
     # Anchor posterior base depths (all positive magnitudes representing world `-Z`)
-    zb_axilla = td_base * 0.480 + td_base * 0.014
-    zb_rib = td_base * 0.460 - td_base * 0.022
+    zb_axilla = td_base * (0.508 if is_male_adult else 0.480) + td_base * 0.014
+    zb_rib = td_base * (0.478 if is_male_adult else 0.460) - td_base * 0.022
     zb_gl_apex = z_jeans_b * glute_peak_scale + td_base * 0.020
     # Soft, natural lumbar hollow (`-0.14*th`)
-    zb_lumbar = min(zb_rib * 0.84, max(waist_td_b * 0.76, zb_gl_apex * lumbar_depth_ratio))
+    zb_lumbar = min(
+        zb_rib * (0.76 if is_male_adult else 0.84),
+        max(waist_td_b * (0.66 if is_male_adult else 0.76), zb_gl_apex * lumbar_depth_ratio),
+    )
     # True Pixar convex D-shaped gluteus maximus arc:
     # Curves outward cleanly above the hip (`-0.365*th` -> `-0.440*th`), holds a broad, full,
     # smoothly rounded dome across `-0.440*th .. -0.556*th`, and rounds smoothly into the hamstring!
@@ -209,9 +215,9 @@ def build_anatomical_profile_spline(
     zb_thigh_hi = z_jeans_b * 0.820           # -0.660*th: flows directly into upper hamstring
 
     # Anchor anterior base depths (positive world `+Z`)
-    # Phase 135 / 137: Sleek female sagittal anterior S-rhythm:
-    # trimmed underbust rib & flat tucked waist (eliminates forward epigastric bulge!) -> gentle lower-abdomen/pelvis curve
-    zf_axilla = td_base * 0.495 - td_base * 0.014
+    # Phase 135 / 137: Sleek female sagittal anterior S-rhythm
+    # Phase 152 (Pass B): Athletic male chest-to-abdomen anterior taper (proud upper ribcage -> tucked athletic waist!)
+    zf_axilla = td_base * (0.518 if is_male_adult else 0.495) - td_base * 0.014
     zf_pel_base = z_jeans_f * (1.000 if is_fem else 0.965) - td_base * 0.020
     if is_fem:
         zf_rib = max(zf_pel_base * 1.05, chest_td_f * 0.80 + td_base * 0.012)
@@ -224,6 +230,17 @@ def build_anatomical_profile_spline(
         zf_gl_lo = zf_pel_base * 0.988
         zf_sub_gl = zf_pel_base * 0.998
         zf_thigh_hi = zf_pel_base * 1.012
+    elif is_male_adult:
+        zf_rib = chest_td_f * 0.91 + td_base * 0.016
+        zf_lumbar = max(zf_pel_base * 0.99, min(z_jeans_f * 0.95, waist_td_f * 0.78 + td_base * 0.044))
+        zf_iliac = zf_lumbar * 0.58 + zf_pel_base * 0.42
+        zf_sacrum = zf_lumbar * 0.24 + zf_pel_base * 0.76
+        zf_weld = zf_pel_base * 1.004
+        zf_pel_hi = zf_pel_base * 1.000
+        zf_gl_apex = zf_pel_base * 0.996
+        zf_gl_lo = zf_pel_base * 0.992
+        zf_sub_gl = zf_pel_base * 1.002
+        zf_thigh_hi = zf_pel_base * 0.990
     else:
         zf_rib = chest_td_f * 0.93 + td_base * 0.022
         zf_lumbar = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
@@ -236,13 +253,27 @@ def build_anatomical_profile_spline(
         zf_sub_gl = zf_pel_base * 1.004
         zf_thigh_hi = zf_pel_base * 0.990
 
-    # Phase 138: High-set female hourglass waist -> early smooth iliac curve -> balanced trochanteric hip sweep
-    rx_axilla = sh_x_hyb * (0.925 if is_fem else 0.915) * cc_t
-    rx_hip_full = hw_jeans * (1.062 if is_fem else 1.012)
-    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.50 if is_fem else 0.36)
-    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.82 if is_fem else 0.72)
-    rx_weld = hw_jeans * (1.026 if is_fem else 0.985)
-    rx_pel_hi = hw_jeans * (1.048 if is_fem else 1.002)
+    # Phase 138 (Female Hourglass) + Phase 152 Pass B (Athletic Male V-Taper: Chest/Hip ~ 1.12-1.18!)
+    if is_male_adult:
+        # Keep `rx_axilla = 0.918 * sh_x_hyb * cc_t` so Idle arm-drop preserves clean axillary clearance (`p95 <= 24.5 deg`),
+        # while broad shoulders (`sh_x_hyb=0.985`) + trim bare male pelvis (`0.91*hw_jeans`) deliver a crisp 1.12-1.18 V-taper!
+        rx_axilla = sh_x_hyb * (0.925 if is_ath else 0.918) * cc_t
+        rx_rib_use = max(hw_rib_b, rx_axilla * (0.945 if is_ath else 0.935))
+        rx_hip_full = hw_jeans * (0.920 if is_ath else (0.900 if is_slim else 0.908))
+        rx_waist_use = min(hw_waist_b, rx_hip_full * (0.835 if is_ath else (0.828 if is_slim else 0.838)))
+        rx_iliac = rx_waist_use + (rx_hip_full - rx_waist_use) * 0.38
+        rx_sacrum = rx_waist_use + (rx_hip_full - rx_waist_use) * 0.74
+        rx_weld = rx_hip_full * 0.974
+        rx_pel_hi = rx_hip_full * 0.990
+    else:
+        rx_axilla = sh_x_hyb * (0.925 if is_fem else 0.915) * cc_t
+        rx_rib_use = hw_rib_b
+        rx_hip_full = hw_jeans * (1.062 if is_fem else 1.012)
+        rx_waist_use = hw_waist_b
+        rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.50 if is_fem else 0.36)
+        rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.82 if is_fem else 0.72)
+        rx_weld = hw_jeans * (1.026 if is_fem else 0.985)
+        rx_pel_hi = hw_jeans * (1.048 if is_fem else 1.002)
 
     # Knots in strictly increasing Y order (bottom -> top)
     # Female natural anatomical waist sits higher (`-0.085*th`) right below the lower ribs, flowing smoothly into the iliac crest!
@@ -268,8 +299,8 @@ def build_anatomical_profile_spline(
         rx_weld,
         rx_sacrum,
         rx_iliac,
-        hw_waist_b,
-        hw_rib_b,
+        rx_waist_use,
+        rx_rib_use,
         rx_axilla,
     )
     zf_y = (

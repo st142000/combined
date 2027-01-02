@@ -357,3 +357,61 @@ def test_phase89_fascia_skin_sliding_and_critically_damped_tissue_dynamics() -> 
     assert np.all(np.isfinite(d_big.body_verts)) and np.all(np.isfinite(d_big.legs_verts))
     ch0.reset_dynamics()
     assert ch0._body_tissue_dyn.disp is None and ch0._legs_tissue_dyn.disp is None
+
+
+def test_phase151_pass_a_body_symmetry_zero_bowties_and_web_smoothness() -> None:
+    """
+    Locks Phase 151 (Pass A) Full-Body Topology & Symmetry Foundation across all male & female builds:
+      1. Exact `< 1e-4u` L/R mirror symmetry across the entire neck-to-toe body (fixing the 3.26u forearm
+         12->8 bridge twist and 0.17u cos(pi/2) torso flank offset!).
+      2. Exact `0` L0 bowtie quads across the entire bare anatomical mesh (gluteal cleft, forearms, wrists, hands,
+         torso, legs, feet) and `0` boundary / non-manifold edges across all 5 presets.
+      3. Forward-facing interdigital finger & toe web saddles eliminating hairpin L1/L2 web folds
+         (L1 right-hand max dihedral <= 78 deg, L1 right-foot max dihedral <= 98 deg).
+    """
+    from dataclasses import replace
+    from scipy.spatial import cKDTree
+
+    for pfn in ("businessman", "athlete", "student", "scientist", "woman_leader"):
+        cfg = replace(getattr(CharacterPresets, pfn)(), head_3d=True)
+        bw0 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=0, include_legs=True)
+        m0 = bw0.mesh
+        assert m0.boundary_edges == 0, f"{pfn}: boundary_edges={m0.boundary_edges}"
+        assert m0.non_manifold_edges == 0, f"{pfn}: non_manifold_edges={m0.non_manifold_edges}"
+
+        v0 = m0.sim_verts.astype(np.float64)
+        q0 = m0.sim_quads
+        rid0 = np.asarray(bw0.body_region_id)
+
+        p0q, p1q, p2q, p3q = v0[q0[:, 0]], v0[q0[:, 1]], v0[q0[:, 2]], v0[q0[:, 3]]
+        dots = np.sum(np.cross(p1q - p0q, p2q - p0q) * np.cross(p2q - p0q, p3q - p0q), axis=1)
+        assert int(np.sum(dots < -1e-4)) == 0, f"{pfn}: L0 bowties={int(np.sum(dots < -1e-4))}"
+
+        body_v = v0[rid0 != 5]
+        bm = body_v.copy()
+        bm[:, 0] *= -1.0
+        sym_err = float(cKDTree(body_v).query(bm, k=1)[0].max())
+        assert sym_err < 1e-4, f"{pfn}: neck-to-toe L/R asymmetry ({sym_err:.5f}u >= 1e-4u)"
+
+    # Verify smooth forward-facing finger & toe web dihedrals at L1 on businessman
+    cfg_m = replace(CharacterPresets.businessman(), head_3d=True)
+    bw1 = build_bare_anatomical_body(cfg_m, scale_factor=100.0, subdiv_levels=1, include_legs=True)
+    v1 = bw1.mesh.sim_verts.astype(np.float64)
+    t1 = bw1.mesh.sim_tris
+    rid1 = np.asarray(bw1.body_region_id)
+    p0, p1, p2 = v1[t1[:, 0]], v1[t1[:, 1]], v1[t1[:, 2]]
+    fn = np.cross(p1 - p0, p2 - p0)
+    fn_u = fn / np.maximum(1e-12, np.linalg.norm(fn, axis=1, keepdims=True))
+
+    for trid, max_deg, lbl in ((4, 78.0, "right_hand"), (7, 98.0, "right_foot")):
+        em = {}
+        for ti, (a, b_, c) in enumerate(t1):
+            if rid1[a] == trid and rid1[b_] == trid and rid1[c] == trid:
+                for u_, w_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
+                    em.setdefault((min(u_, w_), max(u_, w_)), []).append(ti)
+        dihs = [
+            float(np.degrees(np.arccos(np.clip(np.dot(fn_u[fl[0]], fn_u[fl[1]]), -1.0, 1.0))))
+            for fl in em.values()
+            if len(fl) == 2
+        ]
+        assert max(dihs) <= max_deg, f"{lbl}: L1 max dihedral {max(dihs):.1f} deg > {max_deg:.1f} deg"

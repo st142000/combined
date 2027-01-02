@@ -1,0 +1,270 @@
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -263,11 +263,12 @@
+         rx = math.copysign(abs(s) ** inv_p, s) * hw_x
+         td = td_front if c >= 0.0 else td_back
+         rz = math.copysign(abs(c) ** inv_p, c) * td
+-        if c > 0.0 and pec > 0.0:
++        # Phase 151 Pass A: Guard exact +/-pi/2 lateral stations (`cos(pi/2) ~ +6e-17`) so L/R torso mirrors to 0.0000u!
++        if c > 1e-6 and pec > 0.0:
+             ang_f = phi if phi <= math.pi else 2.0 * math.pi - phi
+             pec_w = math.sin(min(math.pi, ang_f * 2.0))
+             rz += td_front * pec * (0.03 + 0.07 * pec_w)
+-        elif c < 0.0 and (glute_amp > 1e-5 or cleft_amp > 1e-5):
++        elif c < -1e-6 and (glute_amp > 1e-5 or cleft_amp > 1e-5):
+             rz += eval_posterior_glute_relief(c, abs(s), td_back, glute_amp, cleft_amp)
+         pts.append((float(rx), float(y), float(rz + z_shift)))
+     return pts
+@@ -608,12 +609,22 @@
+     zone: str,
+     uv_fn: Any,
+     is_skin: bool = True,
++    is_plus_x: bool = True,
+ ) -> None:
+     """
+     Watertight, 100% convex, symmetric all-quad `12 -> 8` ring reduction on the distal forearm.
+     Uses two mirrored 3-to-1 quad reductions (14 strictly convex quads, 0 bowties, 0 boundary edges).
+     """
+     def _q(v0: int, v1: int, v2: int, v3: int) -> None:
++        ep0 = np.asarray(builder.verts[v0], dtype=np.float64)
++        ep1 = np.asarray(builder.verts[v1], dtype=np.float64)
++        ep2 = np.asarray(builder.verts[v2], dtype=np.float64)
++        ep3 = np.asarray(builder.verts[v3], dtype=np.float64)
++        ed_ac = float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0)))
++        if ed_ac < 0.0:
++            ed_bd = float(np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1)))
++            if ed_bd > ed_ac:
++                v0, v1, v2, v3 = v1, v2, v3, v0
+         builder.add_quad(
+             v0, v1, v2, v3,
+             zone=zone,
+@@ -651,14 +662,26 @@
+         _q(a2, a3, c1, m2)
+         _q(c0, m1, m2, c1)
+ 
+-    _reduce_3_to_1(r12[10], r12[11], r12[0], r12[1], r8[7], r8[0])
+-    _q(r12[1], r12[2], r8[1], r8[0])
+-    _q(r12[2], r12[3], r8[2], r8[1])
+-    _q(r12[3], r12[4], r8[3], r8[2])
+-    _reduce_3_to_1(r12[4], r12[5], r12[6], r12[7], r8[3], r8[4])
+-    _q(r12[7], r12[8], r8[5], r8[4])
+-    _q(r12[8], r12[9], r8[6], r8[5])
+-    _q(r12[9], r12[10], r8[7], r8[6])
++    # Phase 151 Pass A: Mirror `12 -> 8` reduction stations on the left arm (`k_L = (4-k)%12`, `j_L = (2-j)%8`)
++    # so both distal forearms are exact 0.0000u L/R mirrors (eliminating the 3.26u L0 forearm twist asymmetry!).
++    if is_plus_x:
++        _reduce_3_to_1(r12[10], r12[11], r12[0], r12[1], r8[7], r8[0])
++        _q(r12[1], r12[2], r8[1], r8[0])
++        _q(r12[2], r12[3], r8[2], r8[1])
++        _q(r12[3], r12[4], r8[3], r8[2])
++        _reduce_3_to_1(r12[4], r12[5], r12[6], r12[7], r8[3], r8[4])
++        _q(r12[7], r12[8], r8[5], r8[4])
++        _q(r12[8], r12[9], r8[6], r8[5])
++        _q(r12[9], r12[10], r8[7], r8[6])
++    else:
++        _q(r12[0], r12[1], r8[0], r8[7])
++        _q(r12[1], r12[2], r8[1], r8[0])
++        _q(r12[2], r12[3], r8[2], r8[1])
++        _reduce_3_to_1(r12[3], r12[4], r12[5], r12[6], r8[2], r8[3])
++        _q(r12[6], r12[7], r8[4], r8[3])
++        _q(r12[7], r12[8], r8[5], r8[4])
++        _q(r12[8], r12[9], r8[6], r8[5])
++        _reduce_3_to_1(r12[9], r12[10], r12[11], r12[0], r8[6], r8[7])
+ 
+ 
+ def _solve_harmonic_shoulder_weights(
+@@ -2428,7 +2451,7 @@
+             builder.add_vert(c_f8 + up_f8 * (ku * r_f8_u) + fwd_f8 * (kz * r_f8_z), _fore_mix(0.65), tether=1.0, ao=1.0)
+             for (ku, kz) in oct_angles
+         ]
+-        _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.55), arm_low_zone, _arm_uv, is_skin=True)
++        _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.55), arm_low_zone, _arm_uv, is_skin=True, is_plus_x=is_plus_x)
+ 
+         stations_8 = [
+             (elb_pos + ax * (ll_eff * 0.790), max(ar * 0.530, wri_ru * 1.035), max(ar * 0.525, wri_ru * 1.030), ar * 0.400, _fore_mix(0.84)),
+diff --git a/engine/characters/three_d/legs.py b/engine/characters/three_d/legs.py
+--- a/engine/characters/three_d/legs.py
++++ b/engine/characters/three_d/legs.py
+@@ -496,14 +496,21 @@
+             cols_d = (uc - 0.58 * ru, uc + 0.58 * ru)
+             z_off_d = (0.0, 0.0)
+             y_crown_d = (0.98, 0.98)
++        # Phase 151 Pass A: Harmonize interdigital toe-web saddle Z across each adjacent toe pair so web quads
++        # face cleanly forward (+Z) instead of hairpin-folding 175 deg sideways over staggered toes 3-5!
++        zb_med_web = min(zb, toe_base_z[d_i - 1]) if d_i > 0 else zb
++        zb_lat_web = min(zb, toe_base_z[d_i + 1]) if d_i < 4 else zb
+         for ci, (ux_c, zo_c, yc_c) in enumerate(zip(cols_d, z_off_d, y_crown_d)):
+-            is_web = (d_i > 0 and ci == 0) or (d_i < 4 and ci == len(cols_d) - 1)
+-            zt_c = zb + zo_c - (0.028 * lr if is_web else 0.0)
+-            zp_c = zb + zo_c + 0.025 * lr - (0.028 * lr if is_web else 0.0)
++            is_med_w = (d_i > 0 and ci == 0)
++            is_lat_w = (d_i < 4 and ci == len(cols_d) - 1)
++            is_web = is_med_w or is_lat_w
++            zb_col = (0.24 * zb + 0.76 * zb_med_web) if is_med_w else ((0.24 * zb + 0.76 * zb_lat_web) if is_lat_w else zb)
++            zt_c = zb_col + zo_c - (0.022 * lr if is_web else 0.0)
++            zp_c = zb_col + zo_c + 0.020 * lr - (0.022 * lr if is_web else 0.0)
+             top_p.append(_add_v(ux_c, sole_y + (y_top_d - sole_y) * yc_c, zt_c, ao=0.93 if is_web else 0.99, s_prof=0.94))
+             bot_p.append(_add_v(ux_c, y_bot_d, zp_c, ao=0.90 if is_web else 0.96, s_prof=1.02))
+-        zm_s = zb - (0.042 * lr if d_i > 0 else 0.022 * lr)
+-        zl_s = zb - (0.042 * lr if d_i < 4 else 0.022 * lr)
++        zm_s = (0.10 * zb + 0.90 * zb_med_web) - (0.034 * lr if d_i > 0 else 0.022 * lr)
++        zl_s = (0.10 * zb + 0.90 * zb_lat_web) - (0.034 * lr if d_i < 4 else 0.022 * lr)
+         s_med.append(_add_v(uc - 0.955 * ru, y_mid_d, zm_s, ao=0.86 if d_i > 0 else 0.99, s_prof=0.96))
+         s_lat.append(_add_v(uc + 0.955 * ru, y_mid_d, zl_s, ao=0.86 if d_i < 4 else 0.99, s_prof=0.96))
+ 
+@@ -3103,12 +3110,14 @@
+         r_gl_mid_args = (-th * 0.518, x_hip * 1.012, zf_hip * 0.980, zb_hip * 1.048, x_mid * 0.96, pel_z_shift, 0.072, 0.068, 0.12, th * 0.015)
+         r_gl_lo_args = (-th * 0.556, x_hip * 1.012, zf_hip * 0.895, zb_hip * 1.036, x_mid * 0.92, pel_z_shift, 0.066, 0.076, 0.24, th * 0.018)
+     _add_q(r_pel_hi[18], r_pel_hi[19], r0[0], r0[15], True)
+-    _add_q(r_pel_hi[19], r_pel_hi[0], r_pel_hi[1], r0[0], True)
++    # Phase 151 Pass A: Align anterior & posterior midline dart diagonals sagittally (`0<->r0[0]`, `10<->r0[8]`)
++    # -> eliminates the `dot=-10.46` gluteal cleft L0 bowtie while preserving exact topology & outward winding!
++    _add_q(r_pel_hi[0], r_pel_hi[1], r0[0], r_pel_hi[19], True)
+     _add_q(r_pel_hi[1], r_pel_hi[2], r0[1], r0[0], True)
+     for k in range(6):
+         _add_q(r_pel_hi[2 + k], r_pel_hi[3 + k], r0[2 + k], r0[1 + k], k < 2)
+     _add_q(r_pel_hi[8], r_pel_hi[9], r0[8], r0[7], False)
+-    _add_q(r_pel_hi[9], r_pel_hi[10], r_pel_hi[11], r0[8], False)
++    _add_q(r_pel_hi[10], r_pel_hi[11], r0[8], r_pel_hi[9], False)
+     _add_q(r_pel_hi[11], r_pel_hi[12], r0[9], r0[8], False)
+     for k in range(6):
+         _add_q(r_pel_hi[12 + k], r_pel_hi[13 + k], r0[10 + k], r0[9 + k], k >= 4)
+diff --git a/engine/characters/three_d/manifold.py b/engine/characters/three_d/manifold.py
+--- a/engine/characters/three_d/manifold.py
++++ b/engine/characters/three_d/manifold.py
+@@ -1207,6 +1207,15 @@
+             return [uv_fn(v0), uv_fn(v1), uv_fn(v2), uv_fn(v3)]
+ 
+     def _q(v0: int, v1: int, v2: int, v3: int) -> None:
++        ep0 = np.asarray(builder.verts[v0], dtype=np.float64)
++        ep1 = np.asarray(builder.verts[v1], dtype=np.float64)
++        ep2 = np.asarray(builder.verts[v2], dtype=np.float64)
++        ep3 = np.asarray(builder.verts[v3], dtype=np.float64)
++        ed_ac = float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0)))
++        if ed_ac < 0.0:
++            ed_bd = float(np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1)))
++            if ed_bd > ed_ac:
++                v0, v1, v2, v3 = v1, v2, v3, v0
+         builder.add_quad(v0, v1, v2, v3, zone=zone, uvs=_uvs(v0, v1, v2, v3), is_skin=is_skin)
+ 
+     vp = [np.asarray(builder.verts[v], dtype=np.float64) for v in p]
+@@ -1347,6 +1356,17 @@
+             ]
+         except TypeError:
+             uvs_q = [uv_hand_fn(v0), uv_hand_fn(v1), uv_hand_fn(v2), uv_hand_fn(v3)]
++        # Phase 151 Pass A: Choose the strictly convex diagonal cycle when a curved wrist/web quad warps -> 0 L0 bowties!
++        ep0 = np.asarray(builder.verts[v0], dtype=np.float64)
++        ep1 = np.asarray(builder.verts[v1], dtype=np.float64)
++        ep2 = np.asarray(builder.verts[v2], dtype=np.float64)
++        ep3 = np.asarray(builder.verts[v3], dtype=np.float64)
++        ed_ac = float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0)))
++        if ed_ac < 0.0:
++            ed_bd = float(np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1)))
++            if ed_bd > ed_ac:
++                v0, v1, v2, v3 = v1, v2, v3, v0
++                uvs_q = [uvs_q[1], uvs_q[2], uvs_q[3], uvs_q[0]]
+         builder.add_quad(v0, v1, v2, v3, zone=arm_low_zone, uvs=uvs_q, is_skin=is_skin)
+ 
+     def _make_palm_ring_n(
+@@ -1789,12 +1809,19 @@
+         w_knu_fr = {k: v * 0.82 for k, v in w_base_k.items()}
+         w_knu_fr[fb_k] = w_knu_fr.get(fb_k, 0.0) + 0.18
+ 
++        # Phase 151 Pass A: Harmonize interdigital finger-web axial depth across adjacent knuckles so web quads
++        # face cleanly forward (+ax) instead of hairpin-folding 165 deg sideways on ring/pinky webs!
++        arch_rad_web = min(arch_x, palm_len_raw * knu_ax_offs[k_f - 1]) if k_f > 0 else arch_x
++        arch_uln_web = min(arch_x, palm_len_raw * knu_ax_offs[k_f + 1]) if k_f < 3 else arch_x
+         for ci, (ku_rel, kz_sh, dome_mul) in enumerate(((+0.68, 0.78, 0.82), (0.00, 1.00, 1.04), (-0.68, 0.78, 0.82))):
+             uf = uc + ku_rel * ruf
+             z_arch = 0.16 * palm_t * (uf * uf)
+-            is_web_edge = (ci == 0 and k_f > 0) or (ci == 2 and k_f < 3)
+-            ax_fr_c = arch_x + (0.056 if is_web_edge else 0.048) * palm_len_raw
+-            ax_bk_c = arch_x - (0.014 if is_web_edge else 0.008) * palm_len_raw
++            is_rad_w = (ci == 0 and k_f > 0)
++            is_uln_w = (ci == 2 and k_f < 3)
++            is_web_edge = is_rad_w or is_uln_w
++            arch_c = (0.45 * arch_x + 0.55 * arch_rad_web) if is_rad_w else ((0.45 * arch_x + 0.55 * arch_uln_web) if is_uln_w else arch_x)
++            ax_fr_c = arch_c + (0.054 if is_web_edge else 0.048) * palm_len_raw
++            ax_bk_c = arch_c - (0.014 if is_web_edge else 0.008) * palm_len_raw
+             f_pt = palm_end_p + ax * ax_fr_c + up_v * (uf * palm_w) + fwd_z * (1.00 * r_z_k * kz_sh + z_arch)
+             b_pt = palm_end_p + ax * ax_bk_c + up_v * (uf * palm_w) + fwd_z * (-mcp_dome_k * r_z_k * dome_mul + z_arch)
+             knu_ao = 0.985 if is_web_edge else 0.996
+@@ -1813,6 +1840,12 @@
+         p_bk_u = np.asarray(builder.verts[knu_bk[idx_uln]], dtype=np.float64)
+         ax_mid_r = float(np.dot(0.60 * (p_fr_r - palm_end_p) + 0.40 * (p_bk_r - palm_end_p), ax))
+         ax_mid_u = float(np.dot(0.60 * (p_fr_u - palm_end_p) + 0.40 * (p_bk_u - palm_end_p), ax))
++        if k_f > 0:
++            ax_prev_u = float(np.dot(0.60 * (np.asarray(builder.verts[knu_fr[idx_rad - 1]], dtype=np.float64) - palm_end_p) + 0.40 * (np.asarray(builder.verts[knu_bk[idx_rad - 1]], dtype=np.float64) - palm_end_p), ax))
++            ax_mid_r = min(ax_mid_r, 0.25 * ax_mid_r + 0.75 * ax_prev_u)
++        if k_f < 3:
++            ax_next_r = float(np.dot(0.60 * (np.asarray(builder.verts[knu_fr[idx_uln + 1]], dtype=np.float64) - palm_end_p) + 0.40 * (np.asarray(builder.verts[knu_bk[idx_uln + 1]], dtype=np.float64) - palm_end_p), ax))
++            ax_mid_u = min(ax_mid_u, 0.25 * ax_mid_u + 0.75 * ax_next_r)
+         z_mid = 0.25 * float(np.dot((p_fr_r - palm_end_p) + (p_bk_r - palm_end_p) + (p_fr_u - palm_end_p) + (p_bk_u - palm_end_p), fwd_z)) + 0.08 * r_z_k
+         rad_k = 1.00 if k_f == 0 else 0.85
+         uln_k = 1.00 if k_f == 3 else 0.85
+diff --git a/tests/test_bare_body_3d.py b/tests/test_bare_body_3d.py
+--- a/tests/test_bare_body_3d.py
++++ b/tests/test_bare_body_3d.py
+@@ -357,3 +357,61 @@
+     assert np.all(np.isfinite(d_big.body_verts)) and np.all(np.isfinite(d_big.legs_verts))
+     ch0.reset_dynamics()
+     assert ch0._body_tissue_dyn.disp is None and ch0._legs_tissue_dyn.disp is None
++
++
++def test_phase151_pass_a_body_symmetry_zero_bowties_and_web_smoothness() -> None:
++    """
++    Locks Phase 151 (Pass A) Full-Body Topology & Symmetry Foundation across all male & female builds:
++      1. Exact `< 1e-4u` L/R mirror symmetry across the entire neck-to-toe body (fixing the 3.26u forearm
++         12->8 bridge twist and 0.17u cos(pi/2) torso flank offset!).
++      2. Exact `0` L0 bowtie quads across the entire bare anatomical mesh (gluteal cleft, forearms, wrists, hands,
++         torso, legs, feet) and `0` boundary / non-manifold edges across all 5 presets.
++      3. Forward-facing interdigital finger & toe web saddles eliminating hairpin L1/L2 web folds
++         (L1 right-hand max dihedral <= 78 deg, L1 right-foot max dihedral <= 98 deg).
++    """
++    from dataclasses import replace
++    from scipy.spatial import cKDTree
++
++    for pfn in ("businessman", "athlete", "student", "scientist", "woman_leader"):
++        cfg = replace(getattr(CharacterPresets, pfn)(), head_3d=True)
++        bw0 = build_bare_anatomical_body(cfg, scale_factor=100.0, subdiv_levels=0, include_legs=True)
++        m0 = bw0.mesh
++        assert m0.boundary_edges == 0, f"{pfn}: boundary_edges={m0.boundary_edges}"
++        assert m0.non_manifold_edges == 0, f"{pfn}: non_manifold_edges={m0.non_manifold_edges}"
++
++        v0 = m0.sim_verts.astype(np.float64)
++        q0 = m0.sim_quads
++        rid0 = np.asarray(bw0.body_region_id)
++
++        p0q, p1q, p2q, p3q = v0[q0[:, 0]], v0[q0[:, 1]], v0[q0[:, 2]], v0[q0[:, 3]]
++        dots = np.sum(np.cross(p1q - p0q, p2q - p0q) * np.cross(p2q - p0q, p3q - p0q), axis=1)
++        assert int(np.sum(dots < -1e-4)) == 0, f"{pfn}: L0 bowties={int(np.sum(dots < -1e-4))}"
++
++        body_v = v0[rid0 != 5]
++        bm = body_v.copy()
++        bm[:, 0] *= -1.0
++        sym_err = float(cKDTree(body_v).query(bm, k=1)[0].max())
++        assert sym_err < 1e-4, f"{pfn}: neck-to-toe L/R asymmetry ({sym_err:.5f}u >= 1e-4u)"
++
++    # Verify smooth forward-facing finger & toe web dihedrals at L1 on businessman
++    cfg_m = replace(CharacterPresets.businessman(), head_3d=True)
++    bw1 = build_bare_anatomical_body(cfg_m, scale_factor=100.0, subdiv_levels=1, include_legs=True)
++    v1 = bw1.mesh.sim_verts.astype(np.float64)
++    t1 = bw1.mesh.sim_tris
++    rid1 = np.asarray(bw1.body_region_id)
++    p0, p1, p2 = v1[t1[:, 0]], v1[t1[:, 1]], v1[t1[:, 2]]
++    fn = np.cross(p1 - p0, p2 - p0)
++    fn_u = fn / np.maximum(1e-12, np.linalg.norm(fn, axis=1, keepdims=True))
++
++    for trid, max_deg, lbl in ((4, 78.0, "right_hand"), (7, 98.0, "right_foot")):
++        em = {}
++        for ti, (a, b_, c) in enumerate(t1):
++            if rid1[a] == trid and rid1[b_] == trid and rid1[c] == trid:
++                for u_, w_ in ((int(a), int(b_)), (int(b_), int(c)), (int(c), int(a))):
++                    em.setdefault((min(u_, w_), max(u_, w_)), []).append(ti)
++        dihs = [
++            float(np.degrees(np.arccos(np.clip(np.dot(fn_u[fl[0]], fn_u[fl[1]]), -1.0, 1.0))))
++            for fl in em.values()
++            if len(fl) == 2
++        ]
++        assert max(dihs) <= max_deg, f"{lbl}: L1 max dihedral {max(dihs):.1f} deg > {max_deg:.1f} deg"

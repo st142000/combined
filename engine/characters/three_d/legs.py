@@ -496,14 +496,21 @@ def _append_studio_5toe_bare_foot(
             cols_d = (uc - 0.58 * ru, uc + 0.58 * ru)
             z_off_d = (0.0, 0.0)
             y_crown_d = (0.98, 0.98)
+        # Phase 151 Pass A: Harmonize interdigital toe-web saddle Z across each adjacent toe pair so web quads
+        # face cleanly forward (+Z) instead of hairpin-folding 175 deg sideways over staggered toes 3-5!
+        zb_med_web = min(zb, toe_base_z[d_i - 1]) if d_i > 0 else zb
+        zb_lat_web = min(zb, toe_base_z[d_i + 1]) if d_i < 4 else zb
         for ci, (ux_c, zo_c, yc_c) in enumerate(zip(cols_d, z_off_d, y_crown_d)):
-            is_web = (d_i > 0 and ci == 0) or (d_i < 4 and ci == len(cols_d) - 1)
-            zt_c = zb + zo_c - (0.028 * lr if is_web else 0.0)
-            zp_c = zb + zo_c + 0.025 * lr - (0.028 * lr if is_web else 0.0)
+            is_med_w = (d_i > 0 and ci == 0)
+            is_lat_w = (d_i < 4 and ci == len(cols_d) - 1)
+            is_web = is_med_w or is_lat_w
+            zb_col = (0.24 * zb + 0.76 * zb_med_web) if is_med_w else ((0.24 * zb + 0.76 * zb_lat_web) if is_lat_w else zb)
+            zt_c = zb_col + zo_c - (0.022 * lr if is_web else 0.0)
+            zp_c = zb_col + zo_c + 0.020 * lr - (0.022 * lr if is_web else 0.0)
             top_p.append(_add_v(ux_c, sole_y + (y_top_d - sole_y) * yc_c, zt_c, ao=0.93 if is_web else 0.99, s_prof=0.94))
             bot_p.append(_add_v(ux_c, y_bot_d, zp_c, ao=0.90 if is_web else 0.96, s_prof=1.02))
-        zm_s = zb - (0.042 * lr if d_i > 0 else 0.022 * lr)
-        zl_s = zb - (0.042 * lr if d_i < 4 else 0.022 * lr)
+        zm_s = (0.10 * zb + 0.90 * zb_med_web) - (0.034 * lr if d_i > 0 else 0.022 * lr)
+        zl_s = (0.10 * zb + 0.90 * zb_lat_web) - (0.034 * lr if d_i < 4 else 0.022 * lr)
         s_med.append(_add_v(uc - 0.955 * ru, y_mid_d, zm_s, ao=0.86 if d_i > 0 else 0.99, s_prof=0.96))
         s_lat.append(_add_v(uc + 0.955 * ru, y_mid_d, zl_s, ao=0.86 if d_i < 4 else 0.99, s_prof=0.96))
 
@@ -3103,12 +3110,14 @@ def append_welded_bare_legs_and_feet_l0(
         r_gl_mid_args = (-th * 0.518, x_hip * 1.012, zf_hip * 0.980, zb_hip * 1.048, x_mid * 0.96, pel_z_shift, 0.072, 0.068, 0.12, th * 0.015)
         r_gl_lo_args = (-th * 0.556, x_hip * 1.012, zf_hip * 0.895, zb_hip * 1.036, x_mid * 0.92, pel_z_shift, 0.066, 0.076, 0.24, th * 0.018)
     _add_q(r_pel_hi[18], r_pel_hi[19], r0[0], r0[15], True)
-    _add_q(r_pel_hi[19], r_pel_hi[0], r_pel_hi[1], r0[0], True)
+    # Phase 151 Pass A: Align anterior & posterior midline dart diagonals sagittally (`0<->r0[0]`, `10<->r0[8]`)
+    # -> eliminates the `dot=-10.46` gluteal cleft L0 bowtie while preserving exact topology & outward winding!
+    _add_q(r_pel_hi[0], r_pel_hi[1], r0[0], r_pel_hi[19], True)
     _add_q(r_pel_hi[1], r_pel_hi[2], r0[1], r0[0], True)
     for k in range(6):
         _add_q(r_pel_hi[2 + k], r_pel_hi[3 + k], r0[2 + k], r0[1 + k], k < 2)
     _add_q(r_pel_hi[8], r_pel_hi[9], r0[8], r0[7], False)
-    _add_q(r_pel_hi[9], r_pel_hi[10], r_pel_hi[11], r0[8], False)
+    _add_q(r_pel_hi[10], r_pel_hi[11], r0[8], r_pel_hi[9], False)
     _add_q(r_pel_hi[11], r_pel_hi[12], r0[9], r0[8], False)
     for k in range(6):
         _add_q(r_pel_hi[12 + k], r_pel_hi[13 + k], r0[10 + k], r0[9 + k], k >= 4)

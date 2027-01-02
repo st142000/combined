@@ -263,11 +263,12 @@ def _torso_ring_16_coords(
         rx = math.copysign(abs(s) ** inv_p, s) * hw_x
         td = td_front if c >= 0.0 else td_back
         rz = math.copysign(abs(c) ** inv_p, c) * td
-        if c > 0.0 and pec > 0.0:
+        # Phase 151 Pass A: Guard exact +/-pi/2 lateral stations (`cos(pi/2) ~ +6e-17`) so L/R torso mirrors to 0.0000u!
+        if c > 1e-6 and pec > 0.0:
             ang_f = phi if phi <= math.pi else 2.0 * math.pi - phi
             pec_w = math.sin(min(math.pi, ang_f * 2.0))
             rz += td_front * pec * (0.03 + 0.07 * pec_w)
-        elif c < 0.0 and (glute_amp > 1e-5 or cleft_amp > 1e-5):
+        elif c < -1e-6 and (glute_amp > 1e-5 or cleft_amp > 1e-5):
             rz += eval_posterior_glute_relief(c, abs(s), td_back, glute_amp, cleft_amp)
         pts.append((float(rx), float(y), float(rz + z_shift)))
     return pts
@@ -315,12 +316,17 @@ def _apply_studio_upper_torso_sculpt(
     z = v[:, 2]
     ax_abs = np.abs(x)
 
+    is_male_adult = (not is_fem) and (not is_child)
     y_cut_hi = y_nk_base - th * 0.012
     u_hi = np.clip((y_cut_hi - y) / max(1e-4, th * 0.036), 0.0, 1.0)
     w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
     u_lo = np.clip(y / max(1e-4, th * 0.08), 0.0, 1.0)
     w_lo = u_lo * u_lo * (3.0 - 2.0 * u_lo)
     w_tor = np.where((body_region_id == 0) & (y > 0.0) & (y < y_cut_hi), w_hi * w_lo, 0.0)
+    # Phase 152 (Pass B): Extended full-torso sculpt mask (`y > -0.34*th`) for male abdomen, obliques, lats & spinal furrow
+    u_lo_m = np.clip((y - (-th * 0.34)) / max(1e-4, th * 0.09), 0.0, 1.0)
+    w_lo_m = u_lo_m * u_lo_m * (3.0 - 2.0 * u_lo_m)
+    w_tor_full = np.where((body_region_id == 0) & (y > -th * 0.34) & (y < y_cut_hi), w_hi * w_lo_m, 0.0)
 
     dz = np.zeros(len(v), dtype=np.float64)
     dy = np.zeros(len(v), dtype=np.float64)
@@ -331,32 +337,33 @@ def _apply_studio_upper_torso_sculpt(
     u_post = np.clip((-z - td_base * 0.04) / max(1e-4, td_base * 0.14), 0.0, 1.0)
     w_post = u_post * u_post * (3.0 - 2.0 * u_post)
 
+    m_cl_gain = 1.24 if is_male_adult else 1.00
     # 1. Suprasternal (Jugular) Notch Pit (`x = 0, y = 0.434*th, z > 0`)
-    g_notch = np.exp(-0.5 * ((x / max(1e-4, tw * 0.068)) ** 2 + ((y - th * 0.434) / max(1e-4, th * 0.030)) ** 2))
-    dz -= (td_base * 0.036 * sc_a) * g_notch * w_ant * w_tor
+    g_notch = np.exp(-0.5 * ((x / max(1e-4, tw * 0.072)) ** 2 + ((y - th * 0.434) / max(1e-4, th * 0.032)) ** 2))
+    dz -= (td_base * 0.036 * sc_a * (1.20 if is_male_adult else 1.0)) * g_notch * w_ant * w_tor
 
     # 2. Sternocleidomastoid (SCM) V-Columns rising from suprasternal notch to lateral neck
     t_scm = np.clip((y - th * 0.432) / max(1e-4, th * 0.072), 0.0, 1.0)
     x_scm = tw * (0.028 + 0.098 * t_scm)
     w_scm_y = np.sin(math.pi * t_scm) * np.where((y > th * 0.432) & (y < th * 0.504), 1.0, 0.0)
     g_scm = np.exp(-0.5 * (((ax_abs - x_scm) / max(1e-4, tw * 0.036)) ** 2)) * w_scm_y
-    dz += (td_base * 0.022 * sc_a) * g_scm * w_ant * w_tor
+    dz += (td_base * 0.022 * sc_a * m_cl_gain) * g_scm * w_ant * w_tor
 
     # 3. S-Curved Clavicles + Supraclavicular Fossa + Subclavicular / Deltopectoral Groove
     u_cl = np.clip((ax_abs - tw * 0.045) / max(1e-4, sh_x_hyb * 0.90 - tw * 0.045), 0.0, 1.0)
     w_cl_x = np.sin(math.pi * u_cl) * np.where((ax_abs > tw * 0.045) & (ax_abs < sh_x_hyb * 0.94), 1.0, 0.0)
     y_cl = th * 0.434 + (y_sh_top - th * 0.434) * (0.72 * (u_cl ** 1.12))
     s_curve_m = 1.0 - 0.30 * (u_cl ** 1.5)
-    g_cl_ridge = np.exp(-0.5 * (((y - y_cl) / max(1e-4, th * 0.022)) ** 2)) * w_cl_x
-    dz += (td_base * 0.034 * sc_a) * s_curve_m * g_cl_ridge * w_ant * w_tor
-    dy += (th * 0.0045 * sc_a) * g_cl_ridge * w_ant * w_tor
+    g_cl_ridge = np.exp(-0.5 * (((y - y_cl) / max(1e-4, th * 0.027)) ** 2)) * w_cl_x
+    dz += (td_base * 0.034 * sc_a * m_cl_gain) * s_curve_m * g_cl_ridge * w_ant * w_tor
+    dy += (th * 0.0045 * sc_a * m_cl_gain) * g_cl_ridge * w_ant * w_tor
     g_suprac = np.exp(-0.5 * (((y - (y_cl + th * 0.032)) / max(1e-4, th * 0.024)) ** 2)) * w_cl_x
-    dz -= (td_base * 0.020 * sc_a) * g_suprac * w_ant * w_tor
+    dz -= (td_base * 0.020 * sc_a * m_cl_gain) * g_suprac * w_ant * w_tor
     t_dp = np.clip((y - th * 0.23) / max(1e-4, th * 0.21), 0.0, 1.0)
     x_dp = sh_x_hyb * (0.94 - 0.28 * t_dp)
     w_dp_y = np.sin(math.pi * t_dp) * np.where((y > th * 0.23) & (y < th * 0.44), 1.0, 0.0)
     g_dp = np.exp(-0.5 * (((ax_abs - x_dp) / max(1e-4, tw * 0.055)) ** 2)) * w_dp_y
-    dz -= (td_base * 0.025 * sc_a) * g_dp * w_ant * w_tor
+    dz -= (td_base * 0.025 * sc_a * m_cl_gain) * g_dp * w_ant * w_tor
 
     # 4. Dimorphic Anterior Chest Sculpt: Female Anatomical Teardrop Breasts vs. Male Pectoralis Major Plates
     if is_fem and bust_size > 1e-4:
@@ -420,6 +427,43 @@ def _apply_studio_upper_torso_sculpt(
             + ((y - y_apex) / max(1e-4, th * 0.112)) ** 2
         ))
         dz -= (td_base * (0.020 + 0.032 * bust_size)) * g_stern_f * w_bust_band
+    elif is_male_adult:
+        # Phase 152 (Pass B): Architectural Studio Male Pectorals, Costal Arch, Rectus Abdominis & Obliques!
+        g_stern = np.exp(-0.5 * ((x / max(1e-4, tw * 0.056)) ** 2 + ((y - th * 0.255) / max(1e-4, th * 0.108)) ** 2))
+        dz -= (td_base * 0.036 * sc_pec) * g_stern * w_ant * w_tor
+        y_pec_c = th * 0.248 + th * 0.032 * np.clip((ax_abs - tw * 0.18) / max(1e-4, tw * 0.20), 0.0, 1.0)
+        r2_pec = (((ax_abs - tw * 0.205) / max(1e-4, tw * 0.132)) ** 2) + (((y - y_pec_c) / max(1e-4, th * 0.088)) ** 2)
+        g_pec_lobe = np.exp(-0.5 * (r2_pec ** 1.15))
+        u_pec_mid = np.clip(ax_abs / max(1e-4, tw * 0.068), 0.0, 1.0)
+        w_pec_mid = u_pec_mid * u_pec_mid * (3.0 - 2.0 * u_pec_mid)
+        dz += (td_base * 0.060 * sc_pec) * g_pec_lobe * w_pec_mid * w_ant * w_tor
+        y_sub_c = th * 0.128 + th * 0.036 * np.clip((ax_abs - tw * 0.19) / max(1e-4, tw * 0.18), 0.0, 1.0)
+        g_subpec = (
+            np.exp(-0.5 * (((ax_abs - tw * 0.195) / max(1e-4, tw * 0.145)) ** 2))
+            * np.exp(-0.5 * (((y - y_sub_c) / max(1e-4, th * 0.044)) ** 2))
+        )
+        dz -= (td_base * 0.030 * sc_pec) * g_subpec * w_pec_mid * w_ant * w_tor
+        g_ant_ax = np.exp(-0.5 * (
+            ((ax_abs - sh_x_hyb * 0.78) / max(1e-4, tw * 0.080)) ** 2
+            + ((y - th * 0.285) / max(1e-4, th * 0.065)) ** 2
+        ))
+        dz += (td_base * 0.024 * sc_pec) * g_ant_ax * w_ant * w_tor
+
+        # 4b. Tasteful Pixar Abdomen & External Obliques (`y in [-0.30..+0.08]*th`) — clean, athletic, never overly ripped
+        w_ab_y = np.exp(-0.5 * (((y - (-th * 0.08)) / max(1e-4, th * 0.145)) ** 2))
+        g_linea_alba = np.exp(-0.5 * ((x / max(1e-4, tw * 0.042)) ** 2)) * w_ab_y
+        dz -= (td_base * 0.018 * sc_pec) * g_linea_alba * w_ant * w_tor_full
+        g_rectus = np.exp(-0.5 * (((ax_abs - tw * 0.095) / max(1e-4, tw * 0.062)) ** 2)) * w_ab_y
+        dz += (td_base * 0.019 * sc_pec) * g_rectus * w_ant * w_tor_full
+        g_semilun = np.exp(-0.5 * (((ax_abs - tw * 0.195) / max(1e-4, tw * 0.052)) ** 2)) * w_ab_y
+        dz -= (td_base * 0.016 * sc_pec) * g_semilun * w_ant * w_tor_full
+        sgn_x_m = np.where(ax_abs > 1e-5, np.sign(x), 0.0)
+        g_oblique = (
+            np.exp(-0.5 * (((ax_abs - tw * 0.29) / max(1e-4, tw * 0.085)) ** 2))
+            * np.exp(-0.5 * (((y - (-th * 0.17)) / max(1e-4, th * 0.095)) ** 2))
+        )
+        dx += sgn_x_m * (tw * 0.012 * sc_pec) * g_oblique * w_tor_full
+        dz += (td_base * 0.014 * sc_pec) * g_oblique * w_ant * w_tor_full
     else:
         g_stern = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.27) / max(1e-4, th * 0.115)) ** 2))
         dz -= (td_base * 0.022 * sc_pec) * g_stern * w_ant * w_tor
@@ -434,22 +478,55 @@ def _apply_studio_upper_torso_sculpt(
         )
         dz -= (td_base * 0.020 * sc_pec) * g_subpec * w_ant * w_tor
 
-    # 5. Upper Back: Thoracic Spinal Furrow, Scapular Wing Planes & C7 Prominence
-    g_sp_fur = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.23) / max(1e-4, th * 0.165)) ** 2))
-    dz += (td_base * 0.022 * sc_a) * g_sp_fur * w_post * w_tor
-    g_scap = (
-        np.exp(-0.5 * (((ax_abs - tw * 0.20) / max(1e-4, tw * 0.105)) ** 2))
-        * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.105)) ** 2))
-    )
-    dz -= (td_base * 0.024 * sc_a) * g_scap * w_post * w_tor
-    g_c7 = np.exp(-0.5 * ((x / max(1e-4, tw * 0.058)) ** 2 + ((y - th * 0.476) / max(1e-4, th * 0.024)) ** 2))
-    dz -= (td_base * 0.013 * sc_a) * g_c7 * w_post * w_tor
+    # 5. Back: Spinal Furrow, Erector Spinae, Scapular Wing Planes, Trapezius Hood, Lat V-Wings & C7 Prominence
+    if is_male_adult:
+        g_sp_fur = np.exp(-0.5 * ((x / max(1e-4, tw * 0.060)) ** 2 + ((y - th * 0.08) / max(1e-4, th * 0.245)) ** 2))
+        dz += (td_base * 0.036 * sc_a) * g_sp_fur * w_post * w_tor_full
+        g_erect = (
+            np.exp(-0.5 * (((ax_abs - tw * 0.108) / max(1e-4, tw * 0.072)) ** 2))
+            * np.exp(-0.5 * (((y - (-th * 0.06)) / max(1e-4, th * 0.155)) ** 2))
+        )
+        dz -= (td_base * 0.024 * sc_a) * g_erect * w_post * w_tor_full
+        g_scap = (
+            np.exp(-0.5 * (((ax_abs - tw * 0.21) / max(1e-4, tw * 0.115)) ** 2))
+            * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.112)) ** 2))
+        )
+        dz -= (td_base * 0.038 * sc_a) * g_scap * w_post * w_tor
+        t_trp = np.clip((ax_abs - tw * 0.05) / max(1e-4, sh_x_hyb * 0.85 - tw * 0.05), 0.0, 1.0)
+        y_trp = th * 0.465 - (th * 0.465 - y_sh_top) * (0.45 * t_trp) - th * 0.045 * t_trp
+        g_trap = (
+            np.exp(-0.5 * (((y - y_trp) / max(1e-4, th * 0.055)) ** 2))
+            * np.sin(math.pi * t_trp)
+            * np.where((ax_abs > tw * 0.05) & (ax_abs < sh_x_hyb * 0.88), 1.0, 0.0)
+        )
+        dz -= (td_base * 0.028 * sc_a) * g_trap * w_post * w_tor
+        dy += (th * 0.011 * sc_a) * g_trap * w_post * w_tor
+        # Sweeping V-taper Latissimus Dorsi wings flaring cleanly below the axillary fold (`y in [-0.06..+0.21]*th`)!
+        t_lat = np.clip((y - (-th * 0.06)) / max(1e-4, th * 0.27), 0.0, 1.0)
+        x_lat = tw * (0.23 + 0.11 * t_lat)
+        w_lat_y = np.sin(math.pi * t_lat) * np.where((y > -th * 0.06) & (y < th * 0.21), 1.0, 0.0)
+        g_lat = np.exp(-0.5 * (((ax_abs - x_lat) / max(1e-4, tw * 0.095)) ** 2)) * w_lat_y
+        sgn_x_b = np.where(ax_abs > 1e-5, np.sign(x), 0.0)
+        dx += sgn_x_b * (tw * 0.014 * sc_a) * g_lat * (0.30 + 0.70 * w_post) * w_tor_full
+        dz -= (td_base * 0.028 * sc_a) * g_lat * w_post * w_tor_full
+        g_c7 = np.exp(-0.5 * ((x / max(1e-4, tw * 0.058)) ** 2 + ((y - th * 0.476) / max(1e-4, th * 0.024)) ** 2))
+        dz -= (td_base * 0.020 * sc_a) * g_c7 * w_post * w_tor
+    else:
+        g_sp_fur = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.23) / max(1e-4, th * 0.165)) ** 2))
+        dz += (td_base * 0.022 * sc_a) * g_sp_fur * w_post * w_tor
+        g_scap = (
+            np.exp(-0.5 * (((ax_abs - tw * 0.20) / max(1e-4, tw * 0.105)) ** 2))
+            * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.105)) ** 2))
+        )
+        dz -= (td_base * 0.024 * sc_a) * g_scap * w_post * w_tor
+        g_c7 = np.exp(-0.5 * ((x / max(1e-4, tw * 0.058)) ** 2 + ((y - th * 0.476) / max(1e-4, th * 0.024)) ** 2))
+        dz -= (td_base * 0.013 * sc_a) * g_c7 * w_post * w_tor
 
     v[:, 0] += dx
     v[:, 1] += dy
     v[:, 2] += dz
 
-    # 6. Teardrop Deltoid Cap Fullness on Proximal Upper Arms (`region 1/2`)
+    # 6. Rounded 3-Head Deltoid Cap Fullness on Proximal Upper Arms (`region 1/2`)
     for is_l_d, reg_d, uk_d in ((True, 1, "upper_arm_L"), (False, 2, "upper_arm_R")):
         m_arm_v = (body_region_id == reg_d)
         if not np.any(m_arm_v):
@@ -460,16 +537,28 @@ def _apply_studio_upper_torso_sculpt(
         rel = v[idx_a] - sh_p[None, :]
         s_u = rel @ ax_u
         u_u = rel @ up_u
-        g_ds = np.exp(-0.5 * (((s_u - ul * 0.19) / max(1e-4, ul * 0.12)) ** 2))
-        u_du = np.clip((u_u + ar * 0.15) / max(1e-4, ar * 0.90), 0.0, 1.0)
-        w_du = u_du * u_du * (3.0 - 2.0 * u_du)
-        u_p0 = np.clip((s_u - ul * 0.02) / max(1e-4, ul * 0.09), 0.0, 1.0)
-        w_p0 = u_p0 * u_p0 * (3.0 - 2.0 * u_p0)
-        w_delt = g_ds * w_du * w_p0 * sc_a
-        rad_dir = rel - s_u[:, None] * ax_u[None, :]
-        rad_n = np.linalg.norm(rad_dir, axis=1, keepdims=True)
-        rad_dir = rad_dir / np.maximum(1e-6, rad_n)
-        v[idx_a] += rad_dir * ((ar * 0.048) * w_delt)[:, None]
+        if is_male_adult:
+            g_ds = np.exp(-0.5 * (((s_u - ul * 0.21) / max(1e-4, ul * 0.145)) ** 2))
+            u_du = np.clip((u_u + ar * 0.28) / max(1e-4, ar * 1.05), 0.0, 1.0)
+            w_du = u_du * u_du * (3.0 - 2.0 * u_du)
+            u_p0 = np.clip((s_u - ul * 0.02) / max(1e-4, ul * 0.10), 0.0, 1.0)
+            w_p0 = u_p0 * u_p0 * (3.0 - 2.0 * u_p0)
+            w_delt = g_ds * w_du * w_p0 * sc_a
+            rad_dir = rel - s_u[:, None] * ax_u[None, :]
+            rad_n = np.linalg.norm(rad_dir, axis=1, keepdims=True)
+            rad_dir = rad_dir / np.maximum(1e-6, rad_n)
+            v[idx_a] += rad_dir * ((ar * 0.072) * w_delt)[:, None]
+        else:
+            g_ds = np.exp(-0.5 * (((s_u - ul * 0.19) / max(1e-4, ul * 0.12)) ** 2))
+            u_du = np.clip((u_u + ar * 0.15) / max(1e-4, ar * 0.90), 0.0, 1.0)
+            w_du = u_du * u_du * (3.0 - 2.0 * u_du)
+            u_p0 = np.clip((s_u - ul * 0.02) / max(1e-4, ul * 0.09), 0.0, 1.0)
+            w_p0 = u_p0 * u_p0 * (3.0 - 2.0 * u_p0)
+            w_delt = g_ds * w_du * w_p0 * sc_a
+            rad_dir = rel - s_u[:, None] * ax_u[None, :]
+            rad_n = np.linalg.norm(rad_dir, axis=1, keepdims=True)
+            rad_dir = rad_dir / np.maximum(1e-6, rad_n)
+            v[idx_a] += rad_dir * ((ar * 0.048) * w_delt)[:, None]
 
     return v.astype(np.float32)
 
@@ -608,12 +697,22 @@ def _bridge_ring_12_to_8(
     zone: str,
     uv_fn: Any,
     is_skin: bool = True,
+    is_plus_x: bool = True,
 ) -> None:
     """
     Watertight, 100% convex, symmetric all-quad `12 -> 8` ring reduction on the distal forearm.
     Uses two mirrored 3-to-1 quad reductions (14 strictly convex quads, 0 bowties, 0 boundary edges).
     """
     def _q(v0: int, v1: int, v2: int, v3: int) -> None:
+        ep0 = np.asarray(builder.verts[v0], dtype=np.float64)
+        ep1 = np.asarray(builder.verts[v1], dtype=np.float64)
+        ep2 = np.asarray(builder.verts[v2], dtype=np.float64)
+        ep3 = np.asarray(builder.verts[v3], dtype=np.float64)
+        ed_ac = float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0)))
+        if ed_ac < 0.0:
+            ed_bd = float(np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1)))
+            if ed_bd > ed_ac:
+                v0, v1, v2, v3 = v1, v2, v3, v0
         builder.add_quad(
             v0, v1, v2, v3,
             zone=zone,
@@ -651,14 +750,26 @@ def _bridge_ring_12_to_8(
         _q(a2, a3, c1, m2)
         _q(c0, m1, m2, c1)
 
-    _reduce_3_to_1(r12[10], r12[11], r12[0], r12[1], r8[7], r8[0])
-    _q(r12[1], r12[2], r8[1], r8[0])
-    _q(r12[2], r12[3], r8[2], r8[1])
-    _q(r12[3], r12[4], r8[3], r8[2])
-    _reduce_3_to_1(r12[4], r12[5], r12[6], r12[7], r8[3], r8[4])
-    _q(r12[7], r12[8], r8[5], r8[4])
-    _q(r12[8], r12[9], r8[6], r8[5])
-    _q(r12[9], r12[10], r8[7], r8[6])
+    # Phase 151 Pass A: Mirror `12 -> 8` reduction stations on the left arm (`k_L = (4-k)%12`, `j_L = (2-j)%8`)
+    # so both distal forearms are exact 0.0000u L/R mirrors (eliminating the 3.26u L0 forearm twist asymmetry!).
+    if is_plus_x:
+        _reduce_3_to_1(r12[10], r12[11], r12[0], r12[1], r8[7], r8[0])
+        _q(r12[1], r12[2], r8[1], r8[0])
+        _q(r12[2], r12[3], r8[2], r8[1])
+        _q(r12[3], r12[4], r8[3], r8[2])
+        _reduce_3_to_1(r12[4], r12[5], r12[6], r12[7], r8[3], r8[4])
+        _q(r12[7], r12[8], r8[5], r8[4])
+        _q(r12[8], r12[9], r8[6], r8[5])
+        _q(r12[9], r12[10], r8[7], r8[6])
+    else:
+        _q(r12[0], r12[1], r8[0], r8[7])
+        _q(r12[1], r12[2], r8[1], r8[0])
+        _q(r12[2], r12[3], r8[2], r8[1])
+        _reduce_3_to_1(r12[3], r12[4], r12[5], r12[6], r8[2], r8[3])
+        _q(r12[6], r12[7], r8[4], r8[3])
+        _q(r12[7], r12[8], r8[5], r8[4])
+        _q(r12[8], r12[9], r8[6], r8[5])
+        _reduce_3_to_1(r12[9], r12[10], r12[11], r12[0], r8[6], r8[7])
 
 
 def _solve_harmonic_shoulder_weights(
@@ -1744,7 +1855,7 @@ def build_bare_anatomical_body(
 
     # Anatomical glenohumeral ball center tucked cleanly inside the rounded shoulder dome
     # Phase 134/135/137: Graceful narrower biacromial shoulder span on female builds (~1.12x Idle shoulder/hip!)
-    sh_x_hyb = float(sh_x_2d) * (0.825 if is_fem else 0.955)
+    sh_x_hyb = float(sh_x_2d) * (0.825 if is_fem else (0.955 if is_child else 0.985))
     sh_y_hyb = float(th) * (0.342 if is_fem else 0.348)
     for is_l_s, ck, uk, lk, hk, d_keys in (
         (
@@ -2428,7 +2539,7 @@ def build_bare_anatomical_body(
             builder.add_vert(c_f8 + up_f8 * (ku * r_f8_u) + fwd_f8 * (kz * r_f8_z), _fore_mix(0.65), tether=1.0, ao=1.0)
             for (ku, kz) in oct_angles
         ]
-        _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.55), arm_low_zone, _arm_uv, is_skin=True)
+        _bridge_ring_12_to_8(builder, prev_12, ring_8_0, _fore_mix(0.55), arm_low_zone, _arm_uv, is_skin=True, is_plus_x=is_plus_x)
 
         stations_8 = [
             (elb_pos + ax * (ll_eff * 0.790), max(ar * 0.530, wri_ru * 1.035), max(ar * 0.525, wri_ru * 1.030), ar * 0.400, _fore_mix(0.84)),

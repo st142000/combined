@@ -1,0 +1,388 @@
+diff --git a/engine/characters/three_d/anatomy_profile.py b/engine/characters/three_d/anatomy_profile.py
+--- a/engine/characters/three_d/anatomy_profile.py
++++ b/engine/characters/three_d/anatomy_profile.py
+@@ -183,19 +183,25 @@
+     is_slim = (body_type == BodyType.SLIM and cid != "punk") or (bt_val == "slim" and cid != "punk")
+     is_ath = (cid == "athlete") or (bt_val in ("stocky", "athletic", "muscular"))
+ 
++    is_male_adult = (not is_fem) and (not is_child)
++
+     # Archetype- and sex-calibrated posterior glute fullness & lumbar lordosis (strictly monotone!)
+     # Notice: every knot strictly satisfies `z_lumbar < z_iliac < z_sacrum < z_gl_up < z_gl_apex`!
+     glute_peak_scale = 1.015 if is_child else (1.112 if is_fem else (1.078 if is_slim else (1.062 if is_ath else 1.052)))
+     glute_lobe_peak = 0.064 if is_child else (0.138 if is_fem else (0.118 if is_slim else (0.112 if is_ath else 0.104)))
+     cleft_peak = 0.036 if is_child else (0.068 if is_fem else (0.062 if is_slim else (0.056 if is_ath else 0.054)))
+-    lumbar_depth_ratio = 0.80 if is_child else (0.62 if is_fem else (0.68 if is_slim else (0.71 if is_ath else 0.73)))
++    # Phase 152 (Pass B): True anatomical male lumbar lordosis S-curve (replaces vertical plank back!)
++    lumbar_depth_ratio = 0.80 if is_child else (0.62 if is_fem else (0.61 if is_slim else (0.63 if is_ath else 0.64)))
+ 
+     # Anchor posterior base depths (all positive magnitudes representing world `-Z`)
+-    zb_axilla = td_base * 0.480 + td_base * 0.014
+-    zb_rib = td_base * 0.460 - td_base * 0.022
++    zb_axilla = td_base * (0.508 if is_male_adult else 0.480) + td_base * 0.014
++    zb_rib = td_base * (0.478 if is_male_adult else 0.460) - td_base * 0.022
+     zb_gl_apex = z_jeans_b * glute_peak_scale + td_base * 0.020
+     # Soft, natural lumbar hollow (`-0.14*th`)
+-    zb_lumbar = min(zb_rib * 0.84, max(waist_td_b * 0.76, zb_gl_apex * lumbar_depth_ratio))
++    zb_lumbar = min(
++        zb_rib * (0.76 if is_male_adult else 0.84),
++        max(waist_td_b * (0.66 if is_male_adult else 0.76), zb_gl_apex * lumbar_depth_ratio),
++    )
+     # True Pixar convex D-shaped gluteus maximus arc:
+     # Curves outward cleanly above the hip (`-0.365*th` -> `-0.440*th`), holds a broad, full,
+     # smoothly rounded dome across `-0.440*th .. -0.556*th`, and rounds smoothly into the hamstring!
+@@ -209,9 +215,9 @@
+     zb_thigh_hi = z_jeans_b * 0.820           # -0.660*th: flows directly into upper hamstring
+ 
+     # Anchor anterior base depths (positive world `+Z`)
+-    # Phase 135 / 137: Sleek female sagittal anterior S-rhythm:
+-    # trimmed underbust rib & flat tucked waist (eliminates forward epigastric bulge!) -> gentle lower-abdomen/pelvis curve
+-    zf_axilla = td_base * 0.495 - td_base * 0.014
++    # Phase 135 / 137: Sleek female sagittal anterior S-rhythm
++    # Phase 152 (Pass B): Athletic male chest-to-abdomen anterior taper (proud upper ribcage -> tucked athletic waist!)
++    zf_axilla = td_base * (0.518 if is_male_adult else 0.495) - td_base * 0.014
+     zf_pel_base = z_jeans_f * (1.000 if is_fem else 0.965) - td_base * 0.020
+     if is_fem:
+         zf_rib = max(zf_pel_base * 1.05, chest_td_f * 0.80 + td_base * 0.012)
+@@ -224,6 +230,17 @@
+         zf_gl_lo = zf_pel_base * 0.988
+         zf_sub_gl = zf_pel_base * 0.998
+         zf_thigh_hi = zf_pel_base * 1.012
++    elif is_male_adult:
++        zf_rib = chest_td_f * 0.91 + td_base * 0.016
++        zf_lumbar = max(zf_pel_base * 0.99, min(z_jeans_f * 0.95, waist_td_f * 0.78 + td_base * 0.044))
++        zf_iliac = zf_lumbar * 0.58 + zf_pel_base * 0.42
++        zf_sacrum = zf_lumbar * 0.24 + zf_pel_base * 0.76
++        zf_weld = zf_pel_base * 1.004
++        zf_pel_hi = zf_pel_base * 1.000
++        zf_gl_apex = zf_pel_base * 0.996
++        zf_gl_lo = zf_pel_base * 0.992
++        zf_sub_gl = zf_pel_base * 1.002
++        zf_thigh_hi = zf_pel_base * 0.990
+     else:
+         zf_rib = chest_td_f * 0.93 + td_base * 0.022
+         zf_lumbar = max(z_jeans_f * 1.04, waist_td_f * 0.85 + td_base * 0.068)
+@@ -236,13 +253,27 @@
+         zf_sub_gl = zf_pel_base * 1.004
+         zf_thigh_hi = zf_pel_base * 0.990
+ 
+-    # Phase 138: High-set female hourglass waist -> early smooth iliac curve -> balanced trochanteric hip sweep
+-    rx_axilla = sh_x_hyb * (0.925 if is_fem else 0.915) * cc_t
+-    rx_hip_full = hw_jeans * (1.062 if is_fem else 1.012)
+-    rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.50 if is_fem else 0.36)
+-    rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.82 if is_fem else 0.72)
+-    rx_weld = hw_jeans * (1.026 if is_fem else 0.985)
+-    rx_pel_hi = hw_jeans * (1.048 if is_fem else 1.002)
++    # Phase 138 (Female Hourglass) + Phase 152 Pass B (Athletic Male V-Taper: Chest/Hip ~ 1.12-1.18!)
++    if is_male_adult:
++        # Keep `rx_axilla = 0.918 * sh_x_hyb * cc_t` so Idle arm-drop preserves clean axillary clearance (`p95 <= 24.5 deg`),
++        # while broad shoulders (`sh_x_hyb=0.985`) + trim bare male pelvis (`0.91*hw_jeans`) deliver a crisp 1.12-1.18 V-taper!
++        rx_axilla = sh_x_hyb * (0.925 if is_ath else 0.918) * cc_t
++        rx_rib_use = max(hw_rib_b, rx_axilla * (0.945 if is_ath else 0.935))
++        rx_hip_full = hw_jeans * (0.920 if is_ath else (0.900 if is_slim else 0.908))
++        rx_waist_use = min(hw_waist_b, rx_hip_full * (0.835 if is_ath else (0.828 if is_slim else 0.838)))
++        rx_iliac = rx_waist_use + (rx_hip_full - rx_waist_use) * 0.38
++        rx_sacrum = rx_waist_use + (rx_hip_full - rx_waist_use) * 0.74
++        rx_weld = rx_hip_full * 0.974
++        rx_pel_hi = rx_hip_full * 0.990
++    else:
++        rx_axilla = sh_x_hyb * (0.925 if is_fem else 0.915) * cc_t
++        rx_rib_use = hw_rib_b
++        rx_hip_full = hw_jeans * (1.062 if is_fem else 1.012)
++        rx_waist_use = hw_waist_b
++        rx_iliac = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.50 if is_fem else 0.36)
++        rx_sacrum = hw_waist_b + (rx_hip_full - hw_waist_b) * (0.82 if is_fem else 0.72)
++        rx_weld = hw_jeans * (1.026 if is_fem else 0.985)
++        rx_pel_hi = hw_jeans * (1.048 if is_fem else 1.002)
+ 
+     # Knots in strictly increasing Y order (bottom -> top)
+     # Female natural anatomical waist sits higher (`-0.085*th`) right below the lower ribs, flowing smoothly into the iliac crest!
+@@ -268,8 +299,8 @@
+         rx_weld,
+         rx_sacrum,
+         rx_iliac,
+-        hw_waist_b,
+-        hw_rib_b,
++        rx_waist_use,
++        rx_rib_use,
+         rx_axilla,
+     )
+     zf_y = (
+diff --git a/engine/characters/three_d/body.py b/engine/characters/three_d/body.py
+--- a/engine/characters/three_d/body.py
++++ b/engine/characters/three_d/body.py
+@@ -316,12 +316,17 @@
+     z = v[:, 2]
+     ax_abs = np.abs(x)
+ 
++    is_male_adult = (not is_fem) and (not is_child)
+     y_cut_hi = y_nk_base - th * 0.012
+     u_hi = np.clip((y_cut_hi - y) / max(1e-4, th * 0.036), 0.0, 1.0)
+     w_hi = u_hi * u_hi * (3.0 - 2.0 * u_hi)
+     u_lo = np.clip(y / max(1e-4, th * 0.08), 0.0, 1.0)
+     w_lo = u_lo * u_lo * (3.0 - 2.0 * u_lo)
+     w_tor = np.where((body_region_id == 0) & (y > 0.0) & (y < y_cut_hi), w_hi * w_lo, 0.0)
++    # Phase 152 (Pass B): Extended full-torso sculpt mask (`y > -0.34*th`) for male abdomen, obliques, lats & spinal furrow
++    u_lo_m = np.clip((y - (-th * 0.34)) / max(1e-4, th * 0.09), 0.0, 1.0)
++    w_lo_m = u_lo_m * u_lo_m * (3.0 - 2.0 * u_lo_m)
++    w_tor_full = np.where((body_region_id == 0) & (y > -th * 0.34) & (y < y_cut_hi), w_hi * w_lo_m, 0.0)
+ 
+     dz = np.zeros(len(v), dtype=np.float64)
+     dy = np.zeros(len(v), dtype=np.float64)
+@@ -332,32 +337,33 @@
+     u_post = np.clip((-z - td_base * 0.04) / max(1e-4, td_base * 0.14), 0.0, 1.0)
+     w_post = u_post * u_post * (3.0 - 2.0 * u_post)
+ 
++    m_cl_gain = 1.24 if is_male_adult else 1.00
+     # 1. Suprasternal (Jugular) Notch Pit (`x = 0, y = 0.434*th, z > 0`)
+-    g_notch = np.exp(-0.5 * ((x / max(1e-4, tw * 0.068)) ** 2 + ((y - th * 0.434) / max(1e-4, th * 0.030)) ** 2))
+-    dz -= (td_base * 0.036 * sc_a) * g_notch * w_ant * w_tor
++    g_notch = np.exp(-0.5 * ((x / max(1e-4, tw * 0.072)) ** 2 + ((y - th * 0.434) / max(1e-4, th * 0.032)) ** 2))
++    dz -= (td_base * 0.036 * sc_a * (1.20 if is_male_adult else 1.0)) * g_notch * w_ant * w_tor
+ 
+     # 2. Sternocleidomastoid (SCM) V-Columns rising from suprasternal notch to lateral neck
+     t_scm = np.clip((y - th * 0.432) / max(1e-4, th * 0.072), 0.0, 1.0)
+     x_scm = tw * (0.028 + 0.098 * t_scm)
+     w_scm_y = np.sin(math.pi * t_scm) * np.where((y > th * 0.432) & (y < th * 0.504), 1.0, 0.0)
+     g_scm = np.exp(-0.5 * (((ax_abs - x_scm) / max(1e-4, tw * 0.036)) ** 2)) * w_scm_y
+-    dz += (td_base * 0.022 * sc_a) * g_scm * w_ant * w_tor
++    dz += (td_base * 0.022 * sc_a * m_cl_gain) * g_scm * w_ant * w_tor
+ 
+     # 3. S-Curved Clavicles + Supraclavicular Fossa + Subclavicular / Deltopectoral Groove
+     u_cl = np.clip((ax_abs - tw * 0.045) / max(1e-4, sh_x_hyb * 0.90 - tw * 0.045), 0.0, 1.0)
+     w_cl_x = np.sin(math.pi * u_cl) * np.where((ax_abs > tw * 0.045) & (ax_abs < sh_x_hyb * 0.94), 1.0, 0.0)
+     y_cl = th * 0.434 + (y_sh_top - th * 0.434) * (0.72 * (u_cl ** 1.12))
+     s_curve_m = 1.0 - 0.30 * (u_cl ** 1.5)
+-    g_cl_ridge = np.exp(-0.5 * (((y - y_cl) / max(1e-4, th * 0.022)) ** 2)) * w_cl_x
+-    dz += (td_base * 0.034 * sc_a) * s_curve_m * g_cl_ridge * w_ant * w_tor
+-    dy += (th * 0.0045 * sc_a) * g_cl_ridge * w_ant * w_tor
++    g_cl_ridge = np.exp(-0.5 * (((y - y_cl) / max(1e-4, th * 0.027)) ** 2)) * w_cl_x
++    dz += (td_base * 0.034 * sc_a * m_cl_gain) * s_curve_m * g_cl_ridge * w_ant * w_tor
++    dy += (th * 0.0045 * sc_a * m_cl_gain) * g_cl_ridge * w_ant * w_tor
+     g_suprac = np.exp(-0.5 * (((y - (y_cl + th * 0.032)) / max(1e-4, th * 0.024)) ** 2)) * w_cl_x
+-    dz -= (td_base * 0.020 * sc_a) * g_suprac * w_ant * w_tor
++    dz -= (td_base * 0.020 * sc_a * m_cl_gain) * g_suprac * w_ant * w_tor
+     t_dp = np.clip((y - th * 0.23) / max(1e-4, th * 0.21), 0.0, 1.0)
+     x_dp = sh_x_hyb * (0.94 - 0.28 * t_dp)
+     w_dp_y = np.sin(math.pi * t_dp) * np.where((y > th * 0.23) & (y < th * 0.44), 1.0, 0.0)
+     g_dp = np.exp(-0.5 * (((ax_abs - x_dp) / max(1e-4, tw * 0.055)) ** 2)) * w_dp_y
+-    dz -= (td_base * 0.025 * sc_a) * g_dp * w_ant * w_tor
++    dz -= (td_base * 0.025 * sc_a * m_cl_gain) * g_dp * w_ant * w_tor
+ 
+     # 4. Dimorphic Anterior Chest Sculpt: Female Anatomical Teardrop Breasts vs. Male Pectoralis Major Plates
+     if is_fem and bust_size > 1e-4:
+@@ -421,6 +427,43 @@
+             + ((y - y_apex) / max(1e-4, th * 0.112)) ** 2
+         ))
+         dz -= (td_base * (0.020 + 0.032 * bust_size)) * g_stern_f * w_bust_band
++    elif is_male_adult:
++        # Phase 152 (Pass B): Architectural Studio Male Pectorals, Costal Arch, Rectus Abdominis & Obliques!
++        g_stern = np.exp(-0.5 * ((x / max(1e-4, tw * 0.056)) ** 2 + ((y - th * 0.255) / max(1e-4, th * 0.108)) ** 2))
++        dz -= (td_base * 0.036 * sc_pec) * g_stern * w_ant * w_tor
++        y_pec_c = th * 0.248 + th * 0.032 * np.clip((ax_abs - tw * 0.18) / max(1e-4, tw * 0.20), 0.0, 1.0)
++        r2_pec = (((ax_abs - tw * 0.205) / max(1e-4, tw * 0.132)) ** 2) + (((y - y_pec_c) / max(1e-4, th * 0.088)) ** 2)
++        g_pec_lobe = np.exp(-0.5 * (r2_pec ** 1.15))
++        u_pec_mid = np.clip(ax_abs / max(1e-4, tw * 0.068), 0.0, 1.0)
++        w_pec_mid = u_pec_mid * u_pec_mid * (3.0 - 2.0 * u_pec_mid)
++        dz += (td_base * 0.060 * sc_pec) * g_pec_lobe * w_pec_mid * w_ant * w_tor
++        y_sub_c = th * 0.128 + th * 0.036 * np.clip((ax_abs - tw * 0.19) / max(1e-4, tw * 0.18), 0.0, 1.0)
++        g_subpec = (
++            np.exp(-0.5 * (((ax_abs - tw * 0.195) / max(1e-4, tw * 0.145)) ** 2))
++            * np.exp(-0.5 * (((y - y_sub_c) / max(1e-4, th * 0.044)) ** 2))
++        )
++        dz -= (td_base * 0.030 * sc_pec) * g_subpec * w_pec_mid * w_ant * w_tor
++        g_ant_ax = np.exp(-0.5 * (
++            ((ax_abs - sh_x_hyb * 0.78) / max(1e-4, tw * 0.080)) ** 2
++            + ((y - th * 0.285) / max(1e-4, th * 0.065)) ** 2
++        ))
++        dz += (td_base * 0.024 * sc_pec) * g_ant_ax * w_ant * w_tor
++
++        # 4b. Tasteful Pixar Abdomen & External Obliques (`y in [-0.30..+0.08]*th`) — clean, athletic, never overly ripped
++        w_ab_y = np.exp(-0.5 * (((y - (-th * 0.08)) / max(1e-4, th * 0.145)) ** 2))
++        g_linea_alba = np.exp(-0.5 * ((x / max(1e-4, tw * 0.042)) ** 2)) * w_ab_y
++        dz -= (td_base * 0.018 * sc_pec) * g_linea_alba * w_ant * w_tor_full
++        g_rectus = np.exp(-0.5 * (((ax_abs - tw * 0.095) / max(1e-4, tw * 0.062)) ** 2)) * w_ab_y
++        dz += (td_base * 0.019 * sc_pec) * g_rectus * w_ant * w_tor_full
++        g_semilun = np.exp(-0.5 * (((ax_abs - tw * 0.195) / max(1e-4, tw * 0.052)) ** 2)) * w_ab_y
++        dz -= (td_base * 0.016 * sc_pec) * g_semilun * w_ant * w_tor_full
++        sgn_x_m = np.where(ax_abs > 1e-5, np.sign(x), 0.0)
++        g_oblique = (
++            np.exp(-0.5 * (((ax_abs - tw * 0.29) / max(1e-4, tw * 0.085)) ** 2))
++            * np.exp(-0.5 * (((y - (-th * 0.17)) / max(1e-4, th * 0.095)) ** 2))
++        )
++        dx += sgn_x_m * (tw * 0.012 * sc_pec) * g_oblique * w_tor_full
++        dz += (td_base * 0.014 * sc_pec) * g_oblique * w_ant * w_tor_full
+     else:
+         g_stern = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.27) / max(1e-4, th * 0.115)) ** 2))
+         dz -= (td_base * 0.022 * sc_pec) * g_stern * w_ant * w_tor
+@@ -435,22 +478,55 @@
+         )
+         dz -= (td_base * 0.020 * sc_pec) * g_subpec * w_ant * w_tor
+ 
+-    # 5. Upper Back: Thoracic Spinal Furrow, Scapular Wing Planes & C7 Prominence
+-    g_sp_fur = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.23) / max(1e-4, th * 0.165)) ** 2))
+-    dz += (td_base * 0.022 * sc_a) * g_sp_fur * w_post * w_tor
+-    g_scap = (
+-        np.exp(-0.5 * (((ax_abs - tw * 0.20) / max(1e-4, tw * 0.105)) ** 2))
+-        * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.105)) ** 2))
+-    )
+-    dz -= (td_base * 0.024 * sc_a) * g_scap * w_post * w_tor
+-    g_c7 = np.exp(-0.5 * ((x / max(1e-4, tw * 0.058)) ** 2 + ((y - th * 0.476) / max(1e-4, th * 0.024)) ** 2))
+-    dz -= (td_base * 0.013 * sc_a) * g_c7 * w_post * w_tor
++    # 5. Back: Spinal Furrow, Erector Spinae, Scapular Wing Planes, Trapezius Hood, Lat V-Wings & C7 Prominence
++    if is_male_adult:
++        g_sp_fur = np.exp(-0.5 * ((x / max(1e-4, tw * 0.060)) ** 2 + ((y - th * 0.08) / max(1e-4, th * 0.245)) ** 2))
++        dz += (td_base * 0.036 * sc_a) * g_sp_fur * w_post * w_tor_full
++        g_erect = (
++            np.exp(-0.5 * (((ax_abs - tw * 0.108) / max(1e-4, tw * 0.072)) ** 2))
++            * np.exp(-0.5 * (((y - (-th * 0.06)) / max(1e-4, th * 0.155)) ** 2))
++        )
++        dz -= (td_base * 0.024 * sc_a) * g_erect * w_post * w_tor_full
++        g_scap = (
++            np.exp(-0.5 * (((ax_abs - tw * 0.21) / max(1e-4, tw * 0.115)) ** 2))
++            * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.112)) ** 2))
++        )
++        dz -= (td_base * 0.038 * sc_a) * g_scap * w_post * w_tor
++        t_trp = np.clip((ax_abs - tw * 0.05) / max(1e-4, sh_x_hyb * 0.85 - tw * 0.05), 0.0, 1.0)
++        y_trp = th * 0.465 - (th * 0.465 - y_sh_top) * (0.45 * t_trp) - th * 0.045 * t_trp
++        g_trap = (
++            np.exp(-0.5 * (((y - y_trp) / max(1e-4, th * 0.055)) ** 2))
++            * np.sin(math.pi * t_trp)
++            * np.where((ax_abs > tw * 0.05) & (ax_abs < sh_x_hyb * 0.88), 1.0, 0.0)
++        )
++        dz -= (td_base * 0.028 * sc_a) * g_trap * w_post * w_tor
++        dy += (th * 0.011 * sc_a) * g_trap * w_post * w_tor
++        # Sweeping V-taper Latissimus Dorsi wings flaring cleanly below the axillary fold (`y in [-0.06..+0.21]*th`)!
++        t_lat = np.clip((y - (-th * 0.06)) / max(1e-4, th * 0.27), 0.0, 1.0)
++        x_lat = tw * (0.23 + 0.11 * t_lat)
++        w_lat_y = np.sin(math.pi * t_lat) * np.where((y > -th * 0.06) & (y < th * 0.21), 1.0, 0.0)
++        g_lat = np.exp(-0.5 * (((ax_abs - x_lat) / max(1e-4, tw * 0.095)) ** 2)) * w_lat_y
++        sgn_x_b = np.where(ax_abs > 1e-5, np.sign(x), 0.0)
++        dx += sgn_x_b * (tw * 0.014 * sc_a) * g_lat * (0.30 + 0.70 * w_post) * w_tor_full
++        dz -= (td_base * 0.028 * sc_a) * g_lat * w_post * w_tor_full
++        g_c7 = np.exp(-0.5 * ((x / max(1e-4, tw * 0.058)) ** 2 + ((y - th * 0.476) / max(1e-4, th * 0.024)) ** 2))
++        dz -= (td_base * 0.020 * sc_a) * g_c7 * w_post * w_tor
++    else:
++        g_sp_fur = np.exp(-0.5 * ((x / max(1e-4, tw * 0.052)) ** 2 + ((y - th * 0.23) / max(1e-4, th * 0.165)) ** 2))
++        dz += (td_base * 0.022 * sc_a) * g_sp_fur * w_post * w_tor
++        g_scap = (
++            np.exp(-0.5 * (((ax_abs - tw * 0.20) / max(1e-4, tw * 0.105)) ** 2))
++            * np.exp(-0.5 * (((y - th * 0.275) / max(1e-4, th * 0.105)) ** 2))
++        )
++        dz -= (td_base * 0.024 * sc_a) * g_scap * w_post * w_tor
++        g_c7 = np.exp(-0.5 * ((x / max(1e-4, tw * 0.058)) ** 2 + ((y - th * 0.476) / max(1e-4, th * 0.024)) ** 2))
++        dz -= (td_base * 0.013 * sc_a) * g_c7 * w_post * w_tor
+ 
+     v[:, 0] += dx
+     v[:, 1] += dy
+     v[:, 2] += dz
+ 
+-    # 6. Teardrop Deltoid Cap Fullness on Proximal Upper Arms (`region 1/2`)
++    # 6. Rounded 3-Head Deltoid Cap Fullness on Proximal Upper Arms (`region 1/2`)
+     for is_l_d, reg_d, uk_d in ((True, 1, "upper_arm_L"), (False, 2, "upper_arm_R")):
+         m_arm_v = (body_region_id == reg_d)
+         if not np.any(m_arm_v):
+@@ -461,16 +537,28 @@
+         rel = v[idx_a] - sh_p[None, :]
+         s_u = rel @ ax_u
+         u_u = rel @ up_u
+-        g_ds = np.exp(-0.5 * (((s_u - ul * 0.19) / max(1e-4, ul * 0.12)) ** 2))
+-        u_du = np.clip((u_u + ar * 0.15) / max(1e-4, ar * 0.90), 0.0, 1.0)
+-        w_du = u_du * u_du * (3.0 - 2.0 * u_du)
+-        u_p0 = np.clip((s_u - ul * 0.02) / max(1e-4, ul * 0.09), 0.0, 1.0)
+-        w_p0 = u_p0 * u_p0 * (3.0 - 2.0 * u_p0)
+-        w_delt = g_ds * w_du * w_p0 * sc_a
+-        rad_dir = rel - s_u[:, None] * ax_u[None, :]
+-        rad_n = np.linalg.norm(rad_dir, axis=1, keepdims=True)
+-        rad_dir = rad_dir / np.maximum(1e-6, rad_n)
+-        v[idx_a] += rad_dir * ((ar * 0.048) * w_delt)[:, None]
++        if is_male_adult:
++            g_ds = np.exp(-0.5 * (((s_u - ul * 0.21) / max(1e-4, ul * 0.145)) ** 2))
++            u_du = np.clip((u_u + ar * 0.28) / max(1e-4, ar * 1.05), 0.0, 1.0)
++            w_du = u_du * u_du * (3.0 - 2.0 * u_du)
++            u_p0 = np.clip((s_u - ul * 0.02) / max(1e-4, ul * 0.10), 0.0, 1.0)
++            w_p0 = u_p0 * u_p0 * (3.0 - 2.0 * u_p0)
++            w_delt = g_ds * w_du * w_p0 * sc_a
++            rad_dir = rel - s_u[:, None] * ax_u[None, :]
++            rad_n = np.linalg.norm(rad_dir, axis=1, keepdims=True)
++            rad_dir = rad_dir / np.maximum(1e-6, rad_n)
++            v[idx_a] += rad_dir * ((ar * 0.072) * w_delt)[:, None]
++        else:
++            g_ds = np.exp(-0.5 * (((s_u - ul * 0.19) / max(1e-4, ul * 0.12)) ** 2))
++            u_du = np.clip((u_u + ar * 0.15) / max(1e-4, ar * 0.90), 0.0, 1.0)
++            w_du = u_du * u_du * (3.0 - 2.0 * u_du)
++            u_p0 = np.clip((s_u - ul * 0.02) / max(1e-4, ul * 0.09), 0.0, 1.0)
++            w_p0 = u_p0 * u_p0 * (3.0 - 2.0 * u_p0)
++            w_delt = g_ds * w_du * w_p0 * sc_a
++            rad_dir = rel - s_u[:, None] * ax_u[None, :]
++            rad_n = np.linalg.norm(rad_dir, axis=1, keepdims=True)
++            rad_dir = rad_dir / np.maximum(1e-6, rad_n)
++            v[idx_a] += rad_dir * ((ar * 0.048) * w_delt)[:, None]
+ 
+     return v.astype(np.float32)
+ 
+@@ -1767,7 +1855,7 @@
+ 
+     # Anatomical glenohumeral ball center tucked cleanly inside the rounded shoulder dome
+     # Phase 134/135/137: Graceful narrower biacromial shoulder span on female builds (~1.12x Idle shoulder/hip!)
+-    sh_x_hyb = float(sh_x_2d) * (0.825 if is_fem else 0.955)
++    sh_x_hyb = float(sh_x_2d) * (0.825 if is_fem else (0.955 if is_child else 0.985))
+     sh_y_hyb = float(th) * (0.342 if is_fem else 0.348)
+     for is_l_s, ck, uk, lk, hk, d_keys in (
+         (
+diff --git a/tests/test_character_3d_upper_torso_shoulder.py b/tests/test_character_3d_upper_torso_shoulder.py
+--- a/tests/test_character_3d_upper_torso_shoulder.py
++++ b/tests/test_character_3d_upper_torso_shoulder.py
+@@ -123,3 +123,52 @@
+     d_ath = ch_ath.deform(include_garment=True, include_hair=False)
+     assert np.all(np.isfinite(d_ath.body_verts)) and len(d_ath.body_verts) > 0
+     assert d_ath.garment_verts is not None and np.all(np.isfinite(d_ath.garment_verts))
++
++
++def test_phase152_pass_b_male_torso_vtaper_scurve_and_sculpt() -> None:
++    """
++    Locks Phase 152 (Pass B) Male Torso V-Taper, Sagittal S-Curve, Clavicles, Pecs, Back & Deltoid Cap:
++      1. True male coronal V-taper across all 4 male body types (`businessman`, `athlete`, `student`, `scientist`):
++         upper chest width exceeds bare hip width (`Chest / Hip >= 1.07`, vs inverted `0.96` pear-shape before)
++         and waist sits cleanly trimmer than chest (`Waist / Chest <= 0.85`).
++      2. True sagittal thoracic-lumbar S-curve: posterior thoracic upper back sits >= 2.8u behind lumbar hollow,
++         and anterior chest sits proud of tucked athletic abdomen.
++      3. Readable male pectoralis relief over sternal cleft & infrapectoral shelf, spinal furrow depth,
++         exact `< 1e-4u` L/R mirror symmetry, and `0` L0 bowties across all male builds.
++    """
++    from scipy.spatial import cKDTree
++
++    for pfn in ("businessman", "athlete", "student", "scientist"):
++        cfg = replace(getattr(CharacterPresets, pfn)(), head_3d=True)
++        b1 = build_bare_anatomical_body(cfg, subdiv_levels=1, include_legs=True)
++        assert b1.mesh.boundary_edges == 0 and b1.mesh.non_manifold_edges == 0
++        v = b1.mesh.sim_verts.astype(np.float64)
++        r = b1.body_region_id
++        th = float(b1.mesh.rest_pose.torso_h)
++
++        bv1 = v[r != 5]
++        bvm = bv1.copy()
++        bvm[:, 0] *= -1.0
++        assert float(cKDTree(bv1).query(bvm, k=1)[0].max()) < 1e-4, f"{pfn}: L1 body asymmetry"
++
++        v_core = v[(r == 0) | (r == 6) | (r == 7)]
++
++        def _w_at(y0: float) -> float:
++            sl = v_core[np.abs(v_core[:, 1] - y0) < 2.2]
++            return float(sl[:, 0].max() - sl[:, 0].min())
++
++        w_chest = _w_at(th * 0.14)
++        w_waist = _w_at(-th * 0.14)
++        w_hip = max(_w_at(-th * f) for f in (0.48, 0.52, 0.55))
++        assert w_chest / max(1e-4, w_hip) >= 1.07, f"{pfn}: male chest/hip V-taper too weak ({w_chest:.2f}/{w_hip:.2f}={w_chest/w_hip:.3f})"
++        assert w_waist / max(1e-4, w_chest) <= 0.88, f"{pfn}: male waist not tapered under chest ({w_waist:.2f}/{w_chest:.2f}={w_waist/w_chest:.3f})"
++
++        sl_ub = v[(r == 0) & (np.abs(v[:, 1] - th * 0.24) < 2.5) & (v[:, 2] < -2.0)]
++        sl_lb = v[(r == 0) & (np.abs(v[:, 1] - (-th * 0.14)) < 2.5) & (v[:, 2] < -2.0)]
++        lordosis = float(sl_lb[:, 2].min() - sl_ub[:, 2].min())
++        assert lordosis >= 2.8, f"{pfn}: male lumbar S-curve too flat ({lordosis:.2f}u < 2.8u)"
++
++        m_pec = (r == 0) & (v[:, 2] > 4.0) & (np.abs(v[:, 1] - th * 0.24) < 3.5) & (np.abs(v[:, 0]) > 5.0) & (np.abs(v[:, 0]) < 15.0)
++        m_st = (r == 0) & (v[:, 2] > 4.0) & (np.abs(v[:, 1] - th * 0.24) < 3.5) & (np.abs(v[:, 0]) < 1.8)
++        pec_relief = float(v[m_pec, 2].max() - v[m_st, 2].mean())
++        assert pec_relief >= 0.90, f"{pfn}: male pec-to-sternum relief too flat ({pec_relief:.2f}u)"

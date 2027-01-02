@@ -1207,6 +1207,15 @@ def _bridge_ring_8_to_10(
             return [uv_fn(v0), uv_fn(v1), uv_fn(v2), uv_fn(v3)]
 
     def _q(v0: int, v1: int, v2: int, v3: int) -> None:
+        ep0 = np.asarray(builder.verts[v0], dtype=np.float64)
+        ep1 = np.asarray(builder.verts[v1], dtype=np.float64)
+        ep2 = np.asarray(builder.verts[v2], dtype=np.float64)
+        ep3 = np.asarray(builder.verts[v3], dtype=np.float64)
+        ed_ac = float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0)))
+        if ed_ac < 0.0:
+            ed_bd = float(np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1)))
+            if ed_bd > ed_ac:
+                v0, v1, v2, v3 = v1, v2, v3, v0
         builder.add_quad(v0, v1, v2, v3, zone=zone, uvs=_uvs(v0, v1, v2, v3), is_skin=is_skin)
 
     vp = [np.asarray(builder.verts[v], dtype=np.float64) for v in p]
@@ -1347,6 +1356,17 @@ def _append_sculpted_3d_hand(
             ]
         except TypeError:
             uvs_q = [uv_hand_fn(v0), uv_hand_fn(v1), uv_hand_fn(v2), uv_hand_fn(v3)]
+        # Phase 151 Pass A: Choose the strictly convex diagonal cycle when a curved wrist/web quad warps -> 0 L0 bowties!
+        ep0 = np.asarray(builder.verts[v0], dtype=np.float64)
+        ep1 = np.asarray(builder.verts[v1], dtype=np.float64)
+        ep2 = np.asarray(builder.verts[v2], dtype=np.float64)
+        ep3 = np.asarray(builder.verts[v3], dtype=np.float64)
+        ed_ac = float(np.dot(np.cross(ep1 - ep0, ep2 - ep0), np.cross(ep2 - ep0, ep3 - ep0)))
+        if ed_ac < 0.0:
+            ed_bd = float(np.dot(np.cross(ep2 - ep1, ep3 - ep1), np.cross(ep3 - ep1, ep0 - ep1)))
+            if ed_bd > ed_ac:
+                v0, v1, v2, v3 = v1, v2, v3, v0
+                uvs_q = [uvs_q[1], uvs_q[2], uvs_q[3], uvs_q[0]]
         builder.add_quad(v0, v1, v2, v3, zone=arm_low_zone, uvs=uvs_q, is_skin=is_skin)
 
     def _make_palm_ring_n(
@@ -1789,12 +1809,19 @@ def _append_sculpted_3d_hand(
         w_knu_fr = {k: v * 0.82 for k, v in w_base_k.items()}
         w_knu_fr[fb_k] = w_knu_fr.get(fb_k, 0.0) + 0.18
 
+        # Phase 151 Pass A: Harmonize interdigital finger-web axial depth across adjacent knuckles so web quads
+        # face cleanly forward (+ax) instead of hairpin-folding 165 deg sideways on ring/pinky webs!
+        arch_rad_web = min(arch_x, palm_len_raw * knu_ax_offs[k_f - 1]) if k_f > 0 else arch_x
+        arch_uln_web = min(arch_x, palm_len_raw * knu_ax_offs[k_f + 1]) if k_f < 3 else arch_x
         for ci, (ku_rel, kz_sh, dome_mul) in enumerate(((+0.68, 0.78, 0.82), (0.00, 1.00, 1.04), (-0.68, 0.78, 0.82))):
             uf = uc + ku_rel * ruf
             z_arch = 0.16 * palm_t * (uf * uf)
-            is_web_edge = (ci == 0 and k_f > 0) or (ci == 2 and k_f < 3)
-            ax_fr_c = arch_x + (0.056 if is_web_edge else 0.048) * palm_len_raw
-            ax_bk_c = arch_x - (0.014 if is_web_edge else 0.008) * palm_len_raw
+            is_rad_w = (ci == 0 and k_f > 0)
+            is_uln_w = (ci == 2 and k_f < 3)
+            is_web_edge = is_rad_w or is_uln_w
+            arch_c = (0.45 * arch_x + 0.55 * arch_rad_web) if is_rad_w else ((0.45 * arch_x + 0.55 * arch_uln_web) if is_uln_w else arch_x)
+            ax_fr_c = arch_c + (0.054 if is_web_edge else 0.048) * palm_len_raw
+            ax_bk_c = arch_c - (0.014 if is_web_edge else 0.008) * palm_len_raw
             f_pt = palm_end_p + ax * ax_fr_c + up_v * (uf * palm_w) + fwd_z * (1.00 * r_z_k * kz_sh + z_arch)
             b_pt = palm_end_p + ax * ax_bk_c + up_v * (uf * palm_w) + fwd_z * (-mcp_dome_k * r_z_k * dome_mul + z_arch)
             knu_ao = 0.985 if is_web_edge else 0.996
@@ -1813,6 +1840,12 @@ def _append_sculpted_3d_hand(
         p_bk_u = np.asarray(builder.verts[knu_bk[idx_uln]], dtype=np.float64)
         ax_mid_r = float(np.dot(0.60 * (p_fr_r - palm_end_p) + 0.40 * (p_bk_r - palm_end_p), ax))
         ax_mid_u = float(np.dot(0.60 * (p_fr_u - palm_end_p) + 0.40 * (p_bk_u - palm_end_p), ax))
+        if k_f > 0:
+            ax_prev_u = float(np.dot(0.60 * (np.asarray(builder.verts[knu_fr[idx_rad - 1]], dtype=np.float64) - palm_end_p) + 0.40 * (np.asarray(builder.verts[knu_bk[idx_rad - 1]], dtype=np.float64) - palm_end_p), ax))
+            ax_mid_r = min(ax_mid_r, 0.25 * ax_mid_r + 0.75 * ax_prev_u)
+        if k_f < 3:
+            ax_next_r = float(np.dot(0.60 * (np.asarray(builder.verts[knu_fr[idx_uln + 1]], dtype=np.float64) - palm_end_p) + 0.40 * (np.asarray(builder.verts[knu_bk[idx_uln + 1]], dtype=np.float64) - palm_end_p), ax))
+            ax_mid_u = min(ax_mid_u, 0.25 * ax_mid_u + 0.75 * ax_next_r)
         z_mid = 0.25 * float(np.dot((p_fr_r - palm_end_p) + (p_bk_r - palm_end_p) + (p_fr_u - palm_end_p) + (p_bk_u - palm_end_p), fwd_z)) + 0.08 * r_z_k
         rad_k = 1.00 if k_f == 0 else 0.85
         uln_k = 1.00 if k_f == 3 else 0.85
